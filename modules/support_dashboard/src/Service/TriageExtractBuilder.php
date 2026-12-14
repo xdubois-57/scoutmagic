@@ -37,6 +37,19 @@ use PhpOffice\PhpSpreadsheet\Reader\Xlsx as XlsxReader;
  * (the report is not anonymous by design, ARCHITECTURE.md §8.47). The
  * ticket's contact address is not in the archive and is not added.
  *
+ * **Names are anonymised like contents** (issue #1535). An entry's name is
+ * written by another installation's collector from the host's own file
+ * names, and a log can be called `jean.dupont@example.com-error.log`. Every
+ * log is emitted as `logs/log-N-<type>.log`, the type — `error`, `access`,
+ * `ssl_error`… — kept only when it is one of the known ones; the folders
+ * of a `.htaccess` path are kept only when ScoutMagic itself has such a
+ * folder, and become `dir-N` otherwise; a server configuration file is kept
+ * under the name of the four the collector looks for. A name with a `..`
+ * segment, a leading `/`, a backslash or a control character is refused and
+ * named in the README under a token, never written. The `.htaccess` and
+ * server configuration files keep their content apart from the values
+ * {@see ServerConfigScrubber} masks.
+ *
  * **What the extract does not claim.** A site's own address can still
  * appear where the server wrote it — a log file's path, a virtual host
  * name in `webserver/summary.txt`. That names an organisation, not a
@@ -111,6 +124,40 @@ final class TriageExtractBuilder
     /** Directories whose every entry is copied as text, once scrubbed. */
     private const TEXT_PREFIXES = ['logs/', 'webserver/'];
 
+    /** What the collectors write under their own, fixed names — kept as they are. */
+    private const FIXED_NAMES = ['logs/summary.txt', 'logs/errors-resume.txt', 'webserver/summary.txt'];
+
+    /** The two summaries that list, one line per file, the names the host gave. */
+    private const SUMMARY_ENTRIES = ['logs/summary.txt', 'webserver/summary.txt'];
+
+    private const STATUS_ENTRY = 'collection-status.json';
+
+    private const HTACCESS_PREFIX = 'webserver/htaccess/';
+    private const CONFIG_PREFIX = 'webserver/config/';
+
+    /** @var list<string> the server configuration files the collector looks for, by name */
+    private const KNOWN_CONFIG_NAMES = ['apache2.conf', 'httpd.conf', 'nginx.conf'];
+
+    /**
+     * Folders of the installation itself: only these keep their name in the
+     * path of a `.htaccess`. Anything else is a folder somebody added, and
+     * may be named after a person.
+     *
+     * @var list<string>
+     */
+    private const OWN_FOLDERS = [
+        'public', 'assets', 'storage', 'core', 'modules', 'config', 'bootstrap', 'schema', 'scripts',
+        'docs', 'tests', 'types', 'vendor', 'files', 'uploads', 'cache', 'temp', 'logs',
+    ];
+
+    /**
+     * The kinds of log a web server or PHP writes, longest first so that
+     * `ssl_error` is not read as `error`.
+     *
+     * @var list<string>
+     */
+    private const LOG_TYPES = ['ssl_error', 'ssl_access', 'php_errors', 'php_error', 'error', 'access', 'debug'];
+
     /**
      * Spreadsheets converted to CSV. `tokenise` names the columns whose
      * every value becomes a token of that kind, whatever it looks like:
@@ -170,6 +217,9 @@ final class TriageExtractBuilder
 
             $copied = [];
             $omitted = [];
+            $written = [];
+            $renames = [];
+            $deferred = [];
             $totalBytes = 0;
 
             for ($i = 0; $i < $source->numFiles; $i++) {
@@ -183,20 +233,28 @@ final class TriageExtractBuilder
                     continue;
                 }
 
+                if (self::isUnsafeName($name)) {
+                    $omitted['entrée ' . $scrubber->token('refused', $name)]
+                        = 'nom refusé (segment « .. », chemin absolu ou caractère interdit) : non copiée';
+                    continue;
+                }
+
+                $label = self::omittedLabel($name, $scrubber);
+
                 if (isset(self::EXCLUDED_ENTRIES[$name])) {
-                    $omitted[$name] = self::EXCLUDED_ENTRIES[$name] . ' (retirée par décision)';
+                    $omitted[$label] = self::EXCLUDED_ENTRIES[$name] . ' (retirée par décision)';
                     continue;
                 }
 
                 $spreadsheet = self::SPREADSHEET_ENTRIES[$name] ?? null;
                 if ($spreadsheet === null && !self::isTextEntry($name)) {
-                    $omitted[$name] = 'rubrique inconnue de cette version du site, non copiée par précaution';
+                    $omitted[$label] = 'rubrique inconnue de cette version du site, non copiée par précaution';
                     continue;
                 }
 
                 $content = self::readBounded($source, $name);
                 if ($content === null) {
-                    $omitted[$name] = 'entrée trop volumineuse (plus de ' . self::MAX_ENTRY_BYTES . ' octets)';
+                    $omitted[$label] = 'entrée trop volumineuse (plus de ' . self::MAX_ENTRY_BYTES . ' octets)';
                     continue;
                 }
 
@@ -204,24 +262,61 @@ final class TriageExtractBuilder
                     $outputName = $spreadsheet['csv'];
                     $output = self::spreadsheetToCsv($content, $spreadsheet['tokenise'], $scrubber);
                     if ($output === null) {
-                        $omitted[$name] = 'feuille de calcul illisible ou trop volumineuse une fois décompressée,'
+                        $omitted[$label] = 'feuille de calcul illisible ou trop volumineuse une fois décompressée,'
                             . ' non copiée';
                         continue;
                     }
                 } else {
-                    $outputName = $name;
-                    $output = $scrubber->scrub(
-                        $name === self::STATISTICS_ENTRY ? self::withoutIdentity($content) : $content
-                    );
+                    $outputName = self::outputName($name, $scrubber);
+                    if (in_array($name, self::SUMMARY_ENTRIES, true)) {
+                        // Written once every other entry has its new name:
+                        // these two files list the host's original ones.
+                        $deferred[$name] = $content;
+                        continue;
+                    }
+                    if (str_starts_with($name, 'logs/')) {
+                        $content = self::withoutSourcePath($content, $outputName);
+                    } elseif ($name === self::STATUS_ENTRY) {
+                        $content = self::withoutNotePaths($content, $scrubber);
+                    }
+                    if (str_starts_with($name, self::HTACCESS_PREFIX) || str_starts_with($name, self::CONFIG_PREFIX)) {
+                        // A configuration is not a visitor's log: only what
+                        // identifies somebody changes (issue #1535).
+                        $output = $scrubber->scrubConfiguration(ServerConfigScrubber::scrub($content, $scrubber));
+                    } else {
+                        $output = $scrubber->scrub(
+                            $name === self::STATISTICS_ENTRY ? self::withoutIdentity($content) : $content
+                        );
+                    }
                 }
 
+                if (isset($written[$outputName])) {
+                    $omitted[$outputName . ' (doublon)'] = 'deux entrées de l\'archive portent le même nom une fois'
+                        . ' anonymisé, la seconde n\'est pas copiée';
+                    continue;
+                }
+
+                if ($totalBytes + strlen($output) > self::MAX_TOTAL_BYTES) {
+                    $omitted[$outputName] = 'volume total de l\'extrait atteint, non copiée';
+                    continue;
+                }
+
+                $written[$outputName] = true;
+                $renames[$name] = $outputName;
+                $target->addFromString($outputName, $output);
+                $copied[] = $outputName;
+                $totalBytes += strlen($output);
+            }
+
+            foreach ($deferred as $name => $content) {
+                $output = $scrubber->scrub(self::withoutListedNames($name, $content, $renames, $scrubber));
                 if ($totalBytes + strlen($output) > self::MAX_TOTAL_BYTES) {
                     $omitted[$name] = 'volume total de l\'extrait atteint, non copiée';
                     continue;
                 }
 
-                $target->addFromString($outputName, $output);
-                $copied[] = $outputName;
+                $target->addFromString($name, $output);
+                $copied[] = $name;
                 $totalBytes += strlen($output);
             }
 
@@ -244,6 +339,166 @@ final class TriageExtractBuilder
             @unlink($sourcePath);
             @unlink($targetPath);
         }
+    }
+
+    /**
+     * A name another installation wrote that could leave the archive's own
+     * tree once unpacked — a `..` segment, a leading slash, a backslash, a
+     * NUL or another control character. `unzip` refuses these too, but
+     * that is a defence held by a third-party tool, not by this class.
+     */
+    private static function isUnsafeName(string $name): bool
+    {
+        if (str_starts_with($name, '/') || preg_match('/[\\\\\\x00-\\x1f\\x7f]/', $name) === 1) {
+            return true;
+        }
+
+        return in_array('..', explode('/', $name), true);
+    }
+
+    /**
+     * The name an entry has in the extract. The collectors' own fixed names
+     * are kept; every name that comes from the host's file system is
+     * replaced by a token, the folders of a `.htaccess` kept only when they
+     * are the installation's own.
+     */
+    private static function outputName(string $name, TriageExtractScrubber $scrubber): string
+    {
+        if (in_array($name, self::TEXT_ENTRIES, true) || in_array($name, self::FIXED_NAMES, true)) {
+            return $name;
+        }
+
+        if (str_starts_with($name, 'logs/')) {
+            $normalised = str_replace('-', '_', strtolower(basename($name)));
+            $type = 'log';
+            foreach (self::LOG_TYPES as $known) {
+                if (str_contains($normalised, $known)) {
+                    $type = $known;
+                    break;
+                }
+            }
+
+            return 'logs/' . $scrubber->token('log', $name) . '-' . $type . '.log';
+        }
+
+        if (str_starts_with($name, self::HTACCESS_PREFIX)) {
+            $segments = explode('/', substr($name, strlen(self::HTACCESS_PREFIX)));
+            $file = array_pop($segments);
+            $kept = array_map(
+                fn (string $segment): string => in_array($segment, self::OWN_FOLDERS, true)
+                    ? $segment
+                    : $scrubber->token('dir', $segment),
+                $segments
+            );
+
+            return self::HTACCESS_PREFIX
+                . implode('/', array_merge($kept, [$file === '.htaccess' ? $file : $scrubber->token('file', $name)]));
+        }
+
+        if (str_starts_with($name, self::CONFIG_PREFIX)) {
+            $base = basename($name);
+
+            return self::CONFIG_PREFIX
+                . (in_array($base, self::KNOWN_CONFIG_NAMES, true)
+                    ? $base
+                    : $scrubber->token('config', $name) . '.conf');
+        }
+
+        return 'webserver/' . $scrubber->token('file', $name) . '.txt';
+    }
+
+    /**
+     * A copied log opens with `# Source : <path on the host>`: the path is
+     * replaced by the anonymised name the file now has.
+     */
+    private static function withoutSourcePath(string $content, string $outputName): string
+    {
+        return (string) preg_replace('/\A# Source : [^\n]*/', '# Source : ' . $outputName, $content, 1);
+    }
+
+    /**
+     * A note such as « /var/log/x.log tronqué à N octets » of
+     * `collection-status.json` names a host file: the path becomes a token.
+     */
+    private static function withoutNotePaths(string $json, TriageExtractScrubber $scrubber): string
+    {
+        return (string) preg_replace_callback(
+            '~"((?:[^"\\\\]|\\\\.)+) (tronqu(?:é|\\\\u00e9) (?:à|\\\\u00e0) \d+ octets)"~',
+            static fn (array $m): string => '"' . $scrubber->token('file', $m[1]) . ' ' . $m[2] . '"',
+            $json
+        );
+    }
+
+    /**
+     * `logs/summary.txt` and `webserver/summary.txt` list every file by the
+     * name the host gave it. Each line is rewritten with the anonymised name
+     * of the entry it describes, or a token when that entry was not copied;
+     * the lines about the server's own configuration paths are kept.
+     *
+     * @param array<string, string> $renames original entry name => anonymised name
+     */
+    private static function withoutListedNames(
+        string $entry,
+        string $text,
+        array $renames,
+        TriageExtractScrubber $scrubber
+    ): string {
+        $lines = explode("\n", $text);
+        foreach ($lines as $index => $line) {
+            if ($entry === 'logs/summary.txt') {
+                $lines[$index] = self::logSummaryLine($line, $renames, $scrubber);
+            } elseif (preg_match('/^- ([^\/].*?)( \(illisible\))?$/', $line, $m) === 1) {
+                $key = self::HTACCESS_PREFIX . $m[1];
+                $new = isset($renames[$key])
+                    ? substr($renames[$key], strlen(self::HTACCESS_PREFIX))
+                    : $scrubber->token('file', $m[1]);
+                $lines[$index] = '- ' . $new . ($m[2] ?? '');
+            }
+        }
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * @param array<string, string> $renames
+     */
+    private static function logSummaryLine(string $line, array $renames, TriageExtractScrubber $scrubber): string
+    {
+        if (preg_match('/^- (.+) : copié sous logs\/(.+?) (\(.*)$/', $line, $m) === 1) {
+            $new = $renames['logs/' . $m[2]] ?? $scrubber->token('file', $m[1]);
+
+            return '- ' . $new . ' : copié sous ' . $new . ' ' . $m[3];
+        }
+
+        if (preg_match('/^- (.+) : (indisponible|illisible|non copié.*)$/', $line, $m) === 1) {
+            return '- ' . $scrubber->token('file', $m[1]) . ' : ' . $m[2];
+        }
+
+        return $line;
+    }
+
+    /**
+     * How an entry that is NOT copied is named in the README: the same
+     * anonymised name it would have had, so the list of what was left out
+     * never writes down a person's file name.
+     */
+    private static function omittedLabel(string $name, TriageExtractScrubber $scrubber): string
+    {
+        if (
+            isset(self::EXCLUDED_ENTRIES[$name]) || isset(self::SPREADSHEET_ENTRIES[$name])
+            || in_array($name, self::TEXT_ENTRIES, true) || in_array($name, self::FIXED_NAMES, true)
+        ) {
+            return $name;
+        }
+
+        if (
+            str_starts_with($name, 'logs/') || str_starts_with($name, self::HTACCESS_PREFIX)
+            || str_starts_with($name, self::CONFIG_PREFIX)
+        ) {
+            return self::outputName($name, $scrubber);
+        }
+
+        return 'entrée ' . $scrubber->token('unknown', $name);
     }
 
     private static function isTextEntry(string $name): bool
@@ -478,7 +733,9 @@ final class TriageExtractBuilder
         ];
 
         foreach ($omitted as $name => $why) {
-            $lines[] = '- ' . $name . ' : ' . $why;
+            // A name is written by another installation's host, so it is
+            // scrubbed like any other text before it reaches this file.
+            $lines[] = '- ' . $scrubber->scrub((string) $name) . ' : ' . $why;
         }
         $lines[] = '- la description du ticket : un texte libre que rien ne peut anonymiser ; ce que le';
         $lines[] = '  rapporteur a écrit sur l\'issue publique est ce que le triage lit.';
@@ -503,6 +760,23 @@ final class TriageExtractBuilder
         $lines[] = '- Chaque jeton d\'accès porté par le chemin d\'une adresse — flux d\'agenda, partage,';
         $lines[] = '  tableau de rétro, lien court, fichier, ancre — devient ' . LogTokenRedaction::MARKER . ',';
         $lines[] = '  même si l\'installation l\'avait laissé en clair dans ses journaux.';
+        $lines[] = '- Les adresses IPv6 suivies d\'un port dans un champ [client …] ou [remote …] sont';
+        $lines[] = '  remplacées sans le port ; la forme ::ffff:a.b.c.d partage le jeton de l\'IPv4 ;';
+        $lines[] = '  les noms d\'hôte ip-a-b-c-d aussi.';
+        $lines[] = '- Les noms des fichiers de journal deviennent logs/log-N-<type>.log (le type —';
+        $lines[] = '  error, access, ssl_error… — est gardé s\'il est connu) ; les dossiers d\'un';
+        $lines[] = '  .htaccess qui ne sont pas ceux du site deviennent dir-N. Cela vaut aussi pour';
+        $lines[] = '  les noms cités dans ce fichier.';
+        $lines[] = '- Dans les .htaccess et les fichiers de configuration du serveur, le nom des';
+        $lines[] = '  directives et la structure restent ; sont remplacés par « '
+            . ServerConfigScrubber::MARKER . ' » la';
+        $lines[] = '  valeur de SetEnv, les affectations de SetEnvIf / BrowserMatch, la valeur de';
+        $lines[] = '  RequestHeader set|add|append|merge, le chemin de AuthUserFile / AuthGroupFile,';
+        $lines[] = '  et par user-N les noms après « Require user ». Les en-têtes de réponse (Header)';
+        $lines[] = '  restent : ils sont envoyés à tous les visiteurs.';
+        $lines[] = '- Le nom de compte d\'un chemin /home/<compte>/ ou /var/www/vhosts/<compte>/ devient';
+        $lines[] = '  account-N (' . $scrubber->count('account') . '), l\'utilisateur distant d\'un journal d\'accès';
+        $lines[] = '  remote-user-N, et une valeur de paramètre d\'URL de neuf chiffres ou plus num-N.';
         $lines[] = '- Les feuilles de calcul sont converties en CSV ; les colonnes « Compte';
         $lines[] = '  utilisateur » et « Adresse IP » du journal des événements sont tokenisées';
         $lines[] = '  en entier.';
@@ -514,6 +788,12 @@ final class TriageExtractBuilder
         $lines[] = '  une personne, et le rapporteur la donne en général sur l\'issue.';
         $lines[] = '- Des identifiants numériques hors des formes reconnues ci-dessus, qui ne';
         $lines[] = '  désignent rien sans la base de données du site.';
+        $lines[] = '- Un numéro de version à quatre groupes (8.4.1.2) est pris pour une adresse IPv4 et';
+        $lines[] = '  remplacé ; une adresse IPv6 écrite avec un :port hors d\'un champ [client …] ou';
+        $lines[] = '  [remote …] ne se distingue pas d\'une adresse plus longue et peut être lue de';
+        $lines[] = '  travers ; une adresse IPv4 collée à une lettre (v8.4.1.2, php192.0.2.33) est gardée.';
+        $lines[] = '- Un nom propre écrit dans un texte libre d\'un message d\'erreur, ou dans une valeur';
+        $lines[] = '  que les règles ci-dessus ne reconnaissent pas.';
         $lines[] = '';
         $lines[] = '## Contenu';
         $lines[] = '';

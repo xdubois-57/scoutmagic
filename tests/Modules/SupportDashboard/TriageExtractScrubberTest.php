@@ -174,4 +174,187 @@ class TriageExtractScrubberTest extends TestCase
         $this->assertSame(2, $this->scrubber->count('user'));
         $this->assertSame(0, $this->scrubber->count('ip'));
     }
+
+    public function testAnIpv6ClientWithItsPortIsOneTokenAndTheSamePortSurvives(): void
+    {
+        $out = $this->scrubber->scrub(
+            "[client 2a02:1811:b21f:4f00:8d5e:21ff:fe3c:9a01:52344] AH01630: denied\n"
+            . "[client 2001:db8::1:443] AH01630: denied\n"
+            . "[remote 2001:db8::1:8080] AH01630: denied\n"
+        );
+
+        $this->assertStringNotContainsString('2a02', $out);
+        $this->assertStringNotContainsString('db8', $out);
+        $this->assertStringContainsString('[client ip-1:52344]', $out);
+        $this->assertStringContainsString('[client ip-2:443]', $out);
+        $this->assertStringContainsString('[remote ip-2:8080]', $out);
+    }
+
+    public function testAMappedIpv4SharesTheTokenOfTheIpv4AndAnEmbeddedOneIsMasked(): void
+    {
+        $out = $this->scrubber->scrub("203.0.113.7 a ::ffff:203.0.113.7 b rl_203.0.113.7 c");
+
+        $this->assertStringNotContainsString('203.0.113.7', $out);
+        $this->assertSame(3, substr_count($out, 'ip-1'));
+        $this->assertStringNotContainsString('ip-2', $out);
+    }
+
+    public function testAHyphenatedHostNameThatEncodesAnAddressIsMasked(): void
+    {
+        $out = $this->scrubber->scrub('ip-192-0-2-33.dyn.example.net and 192.0.2.33');
+
+        $this->assertStringNotContainsString('192-0-2-33', $out);
+        $this->assertSame(2, substr_count($out, 'ip-1'));
+    }
+
+    public function testAVersionNumberIsAKnownLimitAndTheAddressNextToItIsStillMasked(): void
+    {
+        $out = $this->scrubber->scrub('v8.4.1.2 and 8.4.1.2 and 198.51.100.9x');
+
+        $this->assertStringContainsString('v8.4.1.2', $out, 'documented limit: glued to a letter');
+        $this->assertStringNotContainsString(' 8.4.1.2', $out);
+        $this->assertStringContainsString('198.51.100.9x', $out, 'documented limit: glued to a letter');
+    }
+
+    public function testALongNumberInAQueryValueIsMaskedAndAPageNumberKept(): void
+    {
+        $out = $this->scrubber->scrub('GET /search?phone=0470123456&page=2 HTTP/1.1');
+
+        $this->assertStringNotContainsString('0470123456', $out);
+        $this->assertStringContainsString('page=2', $out);
+    }
+
+    public function testAnEncodedOrAccentedEmailSharesTheTokenOfThePlainOne(): void
+    {
+        $out = $this->scrubber->scrub('a@example.org b%40example.org c@exämple.org a@example.org');
+
+        $this->assertStringNotContainsString('example', $out);
+        $this->assertSame(2, substr_count($out, 'email-1'));
+    }
+
+    public function testTheAuthenticatedUserOfAnAccessLogLineIsATokenAndAnAnonymousOneIsNot(): void
+    {
+        $out = $this->scrubber->scrub(
+            '203.0.113.7 - jdupont [06/Sep/2026:10:00:00 +0200] "GET / HTTP/1.1" 200 12' . "\n"
+            . '203.0.113.7 - - [06/Sep/2026:10:00:01 +0200] "GET / HTTP/1.1" 200 12'
+        );
+
+        $this->assertStringNotContainsString('jdupont', $out);
+        $this->assertStringContainsString('ip-1 - remote-user-1 [', $out);
+        $this->assertStringContainsString('ip-1 - - [', $out);
+    }
+
+    public function testAnAccountFolderInAPathIsATokenWhateverTheHost(): void
+    {
+        $out = $this->scrubber->scrub(
+            "/home/jdupont/public_html/index.php\n/var/www/vhosts/example.org/httpdocs\n/home2/jdupont/www"
+        );
+
+        $this->assertStringNotContainsString('jdupont', $out);
+        $this->assertStringNotContainsString('example.org', $out);
+        $this->assertStringContainsString('/public_html/index.php', $out);
+        $this->assertStringContainsString('/httpdocs', $out);
+        $this->assertSame(2, substr_count($out, 'account-1'));
+    }
+
+    public function testAClassConstantAndATimeOfDaySurviveTheIpv6Rule(): void
+    {
+        $text = 'Foo::bar called at 12:30:45 in Modules\\Finance::run';
+
+        $this->assertSame($text, $this->scrubber->scrub($text));
+    }
+
+    public function testAConfigurationKeepsAVisitorLogRuleOutOfItsText(): void
+    {
+        $comment = '# /files/… streams the application serves with Content-Length/Range';
+
+        $this->assertSame($comment, $this->scrubber->scrubConfiguration($comment));
+        $this->assertNotSame($comment, $this->scrubber->scrub($comment), 'the log rule would have rewritten it');
+        $this->assertStringNotContainsString(
+            'jdupont',
+            $this->scrubber->scrubConfiguration('AuthUserFile /home/jdupont/.htpasswd a@example.org')
+        );
+    }
+
+    /**
+     * A rule written as a regular expression escapes the dots of an address
+     * (`^203\.0\.113\.7$`): still the same address, still the same token.
+     */
+    public function testAConfigurationStillLosesItsCredentialsButKeepsItsUrlsAndPaths(): void
+    {
+        $text = "# see /files/guide?page=2\nRewriteRule ^a$ /b?x=1 [L]\n"
+            . "SomeDirective password=hunter2 token=abcdef\nKnown " . str_repeat('ab', 20) . "\n";
+        $out = $this->scrubber->scrubConfiguration($text);
+
+        $this->assertStringContainsString("# see /files/guide?page=2\nRewriteRule ^a$ /b?x=1 [L]\n", $out);
+        $this->assertStringNotContainsString('hunter2', $out);
+        $this->assertStringNotContainsString('abcdef', $out);
+        $this->assertStringNotContainsString(str_repeat('ab', 20), $out);
+    }
+
+    public function testAnIpv6AddressWithAnEmbeddedIpv4ClosingASentenceIsMaskedWhole(): void
+    {
+        $out = $this->scrubber->scrub("depuis 2001:db8::192.0.2.33. Puis 2001:db8:0:0:0:0:192.0.2.34.\n");
+
+        $this->assertStringNotContainsString('2001', $out);
+        $this->assertStringNotContainsString('db8', $out);
+        $this->assertMatchesRegularExpression('/^depuis ip-\d+\. Puis ip-\d+\.$/m', $out);
+    }
+
+    public function testAnAddressWithEscapedDotsInARuleIsMaskedLikeAPlainOne(): void
+    {
+        $rule = 'RewriteCond %{REMOTE_ADDR} ^203\.0\.113\.7$';
+        $setenv = 'SetEnvIf Remote_Addr "^198\.51\.100\.42$" BLOCK=1';
+
+        $cond = $this->scrubber->scrubConfiguration($rule);
+        $env = $this->scrubber->scrubConfiguration($setenv);
+        $plain = $this->scrubber->scrubConfiguration('from 203.0.113.7');
+
+        $this->assertSame('RewriteCond %{REMOTE_ADDR} ^ip-1$', $cond);
+        $this->assertSame('SetEnvIf Remote_Addr "^ip-2$" BLOCK=1', $env);
+        $this->assertSame('from ip-1', $plain, 'the escaped and the plain spelling share one token');
+        $this->assertSame('a \.1\.2\.3 b', $this->scrubber->scrubConfiguration('a \.1\.2\.3 b'));
+    }
+
+    public function testAnIpv6ClientWithoutAPortIsTheWholeAddress(): void
+    {
+        $out = $this->scrubber->scrub(
+            "[client 2001:db8::1] AH01630: denied\n[client 2001:db8::2] denied\n"
+            . "[client 2001:db8:0:0:0:0:0:6789] denied\n"
+        );
+
+        $this->assertStringNotContainsString('2001', $out);
+        $this->assertStringNotContainsString(':1]', $out);
+        $this->assertStringNotContainsString('6789', $out);
+        $this->assertStringContainsString('[client ip-1]', $out);
+        $this->assertStringContainsString('[client ip-2]', $out, 'two clients stay two tokens');
+        $this->assertStringContainsString('[client ip-3]', $out);
+    }
+
+    public function testADateShapedTextInTheUserAgentDoesNotMoveTheUserAnchor(): void
+    {
+        $out = $this->scrubber->scrub(
+            '203.0.113.7 - realuser [06/Sep/2026:10:00:00 +0200] "GET / HTTP/1.1" 200 1234 "-" '
+            . '"Mozilla/5.0 [06/Sep/2026:1"' . "\n"
+            . '203.0.113.7 - - [06/Sep/2026:10:00:01 +0200] "GET / HTTP/1.1" 200 12 "-" "UA [06/Sep/2026:1"'
+        );
+
+        $this->assertStringNotContainsString('realuser', $out);
+        $this->assertStringContainsString('ip-1 - remote-user-1 [06/Sep/2026:10:00:00', $out);
+        $this->assertStringContainsString('"Mozilla/5.0 [06/Sep/2026:1"', $out, 'the user agent is left alone');
+        $this->assertStringContainsString('ip-1 - - [06/Sep/2026:10:00:01', $out, 'an anonymous line stays anonymous');
+        $this->assertStringContainsString('"UA [06/Sep/2026:1"', $out);
+    }
+
+    public function testTheAuthenticatedUserIsFoundWhateverPrecedesTheClientField(): void
+    {
+        $out = $this->scrubber->scrub(
+            'example.org:443 203.0.113.7 - jdupont [06/Sep/2026:10:00:00 +0200] "GET / HTTP/1.1" 200 12' . "\n"
+            . 'example.org:443 203.0.113.7 - - [06/Sep/2026:10:00:01 +0200] "GET / HTTP/1.1" 200 12'
+        );
+
+        $this->assertStringNotContainsString('jdupont', $out);
+        $this->assertStringContainsString('ip-1 - remote-user-1 [', $out);
+        $this->assertStringContainsString('ip-1 - - [', $out);
+    }
 }
