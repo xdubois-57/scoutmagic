@@ -33,6 +33,8 @@ use Modules\SosStaff\Service\RedirectReconciler;
  * A failure is journaled, recorded for the urgent attention point and
  * alerted to the chefs d'unité inside RedirectService::apply(), once per
  * outage; the attention point stays up until the line reads back right.
+ * An unexpected exception gets the same treatment and a retry (issue
+ * #1520, SosTaskServices::reportUnexpectedFailure()).
  */
 final class ReconcileRedirectHandler implements TaskHandlerInterface
 {
@@ -64,6 +66,13 @@ final class ReconcileRedirectHandler implements TaskHandlerInterface
             if (in_array($result['status'], [RedirectReconciler::FAILED, RedirectReconciler::UNREADABLE], true)) {
                 self::scheduleRetry($scheduler, $attempt + 1);
             }
+        } catch (\Throwable $e) {
+            // An error nobody planned for (issue #1520) — reported as a
+            // monitoring failure, with the next quick retry armed, then left
+            // to the scheduler to mark the run failed. It used to stop at the
+            // scheduler's journal line: no alert, no retry.
+            SosTaskServices::reportUnexpectedFailure($context, $e, self::TASK_KEY, $attempt + 1);
+            throw $e;
         } finally {
             // Unconditionally, and only for the hourly chain: a retry is
             // not a link of it (see PurgeCampaignFilesHandler for why

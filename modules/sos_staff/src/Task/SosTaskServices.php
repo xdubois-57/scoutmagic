@@ -70,6 +70,52 @@ final class SosTaskServices
         ))->getCurrentPublicYear()['id'];
     }
 
+    /**
+     * A SOS task stopped on an error nobody planned for (issue #1520): it is
+     * reported as a monitoring failure — RedirectService::
+     * reportUnexpectedFailure() — and the reconciler's quick retries are
+     * armed. Best-effort at every step, since the services, the year or the
+     * database may be what failed: whatever cannot be done is left to the
+     * scheduler's own `scheduler_task_failed` line and the PHP error log,
+     * and the caller re-throws the original failure either way.
+     */
+    public static function reportUnexpectedFailure(
+        TaskContext $context,
+        \Throwable $failure,
+        string $task,
+        int $retryAttempt = 1
+    ): void {
+        try {
+            $services = self::build($context);
+            try {
+                $scoutYearId = self::operationalYearId($context);
+            } catch (\Throwable) {
+                $scoutYearId = null;
+            }
+            $services->redirectService->reportUnexpectedFailure($failure, $task, $scoutYearId);
+        } catch (\Throwable $reportFailure) {
+            error_log(sprintf(
+                'ScoutMagic sos_staff: could not report the failure of %s (%s) — %s',
+                $task,
+                $failure::class,
+                $reportFailure::class
+            ));
+        }
+
+        try {
+            ReconcileRedirectHandler::scheduleRetry(
+                SchedulerService::forPdo($context->connection->getPdo()),
+                $retryAttempt
+            );
+        } catch (\Throwable $retryFailure) {
+            error_log(sprintf(
+                'ScoutMagic sos_staff: could not arm a retry after the failure of %s (%s)',
+                $task,
+                $retryFailure::class
+            ));
+        }
+    }
+
     private static function sectionResponsableProvider(TaskContext $context): ?SectionResponsableProvider
     {
         $provider = $context->getOptional(SectionResponsableProvider::class);

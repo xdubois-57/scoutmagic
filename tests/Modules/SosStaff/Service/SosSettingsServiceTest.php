@@ -463,6 +463,57 @@ class SosSettingsServiceTest extends TestCase
         $this->service->setTransitionHour('25:99');
     }
 
+    /**
+     * Issue #1520: a stored hour that is no HH:MM hour — the generic
+     * settings page used to accept any text — is read as the default hour,
+     * and said so, instead of making every transition and check throw.
+     */
+    public function testAStoredHourThatIsNoHourIsReadAsTheDefaultAndReported(): void
+    {
+        $this->settingService->setInternal('transition_hour', '10h', 'sos_staff');
+
+        $this->assertSame('10:00', $this->service->getTransitionHour());
+        $this->assertSame('10h', $this->service->invalidStoredTransitionHour());
+
+        $this->service->setTransitionHour('09:30');
+        $this->assertSame('09:30', $this->service->getTransitionHour());
+        $this->assertNull($this->service->invalidStoredTransitionHour());
+    }
+
+    /**
+     * …and the generic settings page refuses it in the first place: the
+     * manifest declares the same HH:MM rule setTransitionHour() applies.
+     */
+    public function testTheGenericSettingsPageRefusesAnHourThatIsNoHour(): void
+    {
+        $manifest = \Core\Module\ModuleManifest::fromFile(dirname(__DIR__, 4) . '/modules/sos_staff/module.json');
+        $settings = new SettingService(new SettingRepository(DatabaseTestHelper::createTestDatabase()));
+        foreach ($manifest->settings as $setting) {
+            $settings->register(
+                $setting['key'],
+                $setting['default_value'],
+                $setting['type'],
+                $setting['label'],
+                $setting['description'],
+                'sos_staff',
+                $setting['validation_regex'],
+                null,
+                $setting['editable']
+            );
+        }
+
+        foreach (['10h', '25:00', '9:30', '10:60', '10:00 '] as $notAnHour) {
+            try {
+                $settings->set('transition_hour', $notAnHour, 'sos_staff');
+                $this->fail("« {$notAnHour} » was accepted");
+            } catch (\Core\Config\SettingException) {
+                $this->assertSame('10:00', $settings->get('transition_hour', 'sos_staff'));
+            }
+        }
+        $settings->set('transition_hour', '23:59', 'sos_staff');
+        $this->assertSame('23:59', $settings->get('transition_hour', 'sos_staff'));
+    }
+
     public function testSetTransitionHourPersistsValidValue(): void
     {
         $this->service->setTransitionHour('08:30');

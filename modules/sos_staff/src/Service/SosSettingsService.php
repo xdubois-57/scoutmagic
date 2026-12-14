@@ -30,6 +30,7 @@ use Modules\SosStaff\Repository\SosSettingsRepository;
 class SosSettingsService
 {
     private const TRANSITION_HOUR_KEY = 'transition_hour';
+    public const DEFAULT_TRANSITION_HOUR = '10:00';
     private const EMAIL_NOTIFICATIONS_KEY = 'email_notifications_enabled';
     private const REDIRECT_LAST_FAILURE_KEY = 'redirect_last_failure_at';
     private const UNREACHABLE_MEMBER_KEY = 'redirect_unreachable_member_id';
@@ -341,9 +342,45 @@ class SosSettingsService
         return $this->sectionService->hydrateMemberProfile($memberYear['id'])?->getDisplayNameFull();
     }
 
+    /**
+     * The changeover hour, HH:MM — always one (issue #1520). setTransitionHour()
+     * validates what this page writes, but the generic Paramètres page wrote
+     * any text into the same row, and a value like « 10h » made every
+     * transition, the expected destination and so the hourly check throw
+     * while building `{date} {hour}:00`. A stored value that is no hour is
+     * read as DEFAULT_TRANSITION_HOUR, and invalidStoredTransitionHour()
+     * raises the attention point until somebody saves a real one.
+     */
     public function getTransitionHour(): string
     {
-        return (string) $this->coreSettingService->get(self::TRANSITION_HOUR_KEY, 'sos_staff', '10:00');
+        return $this->invalidStoredTransitionHour() === null
+            ? $this->storedTransitionHour()
+            : self::DEFAULT_TRANSITION_HOUR;
+    }
+
+    /**
+     * The stored changeover hour when it is no HH:MM hour — what
+     * getTransitionHour() set aside for the default — else null.
+     */
+    public function invalidStoredTransitionHour(): ?string
+    {
+        $stored = $this->storedTransitionHour();
+
+        return self::isTransitionHour($stored) ? null : $stored;
+    }
+
+    private function storedTransitionHour(): string
+    {
+        return (string) $this->coreSettingService->get(
+            self::TRANSITION_HOUR_KEY,
+            'sos_staff',
+            self::DEFAULT_TRANSITION_HOUR
+        );
+    }
+
+    private static function isTransitionHour(string $hour): bool
+    {
+        return preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $hour) === 1;
     }
 
     /**
@@ -351,7 +388,7 @@ class SosSettingsService
      */
     public function setTransitionHour(string $hour): void
     {
-        if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $hour)) {
+        if (!self::isTransitionHour($hour)) {
             throw new SosException('Heure invalide — format HH:MM attendu (ex : 10:00).');
         }
         $this->coreSettingService->set(self::TRANSITION_HOUR_KEY, $hour, 'sos_staff');

@@ -201,6 +201,57 @@ class RedirectService
     }
 
     /**
+     * A SOS task stopped on an error nobody planned for — a database that
+     * went away, a stored value no code expected, a bug (issue #1520). It
+     * used to end as one `scheduler_task_failed` journal line: no attention
+     * point, no alert, no retry for the hourly check, so the line could stay
+     * on the previous holder for as long as the error held. It is now an
+     * outage like an operator refusal: journaled at `error` with the
+     * exception class only (its text can quote a number or an address,
+     * SECURITY.md §11), recorded for the urgent attention point, and alerted
+     * to every chef d'unité once per outage. Cleared by the next redirection
+     * that succeeds, or the next reading that finds the line where it
+     * should be.
+     *
+     * Best-effort all through: the report must never replace the failure
+     * it reports — the caller re-throws that one.
+     *
+     * @param string $task the task key, for the journal and the alert
+     */
+    public function reportUnexpectedFailure(\Throwable $failure, string $task, ?int $scoutYearId): void
+    {
+        try {
+            $this->journalService->log(
+                'sos_staff',
+                'redirect_task_failed',
+                'error',
+                "Une tâche du téléphone d'urgence s'est arrêtée sur une erreur inattendue.",
+                ['task' => $task, 'exception_class' => $failure::class]
+            );
+        } catch (\Throwable) {
+            // Nothing left to tell it to; the caller re-throws the failure.
+        }
+
+        try {
+            $alreadyFailing = $this->settingsService->lastRedirectFailureAt() !== null;
+            $this->settingsService->recordRedirectOutcome(true, AppClock::now());
+            if ($alreadyFailing || $scoutYearId === null) {
+                return;
+            }
+
+            $this->sendAdminAlert(
+                "Une erreur inattendue a interrompu une tâche du téléphone d'urgence : la redirection du numéro "
+                    . "SOS n'est peut-être plus celle du planning. Le site réessaie dans 5, 15 puis 60 minutes, puis "
+                    . 'à chaque contrôle horaire. Le journal du module donne la cause.',
+                $scoutYearId
+            );
+        } catch (\Throwable) {
+            // See above: the database the bookkeeping needs may be the very
+            // thing that failed.
+        }
+    }
+
+    /**
      * The number a redirection to $memberId means — the member's mobile when
      * it is a phone number, else the default number (the member is null, has
      * no mobile, or a mobile that is no number: issue #1260). apply() takes

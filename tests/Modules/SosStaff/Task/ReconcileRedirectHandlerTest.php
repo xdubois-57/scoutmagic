@@ -73,6 +73,8 @@ final class ReconcileRedirectHandlerTest extends TestCase
     /** The member year of the Staff d'U responsable, null for none. */
     private ?int $responsableMemberYearId = null;
     private bool $unreadable = false;
+    /** An error nobody planned for, thrown by the operator's line (issue #1520). */
+    private ?\Throwable $crash = null;
     /** @var list<string> */
     private array $changes = [];
     /** @var list<string> */
@@ -102,6 +104,9 @@ final class ReconcileRedirectHandlerTest extends TestCase
         $this->forwarding = new ForwardingState(true, '+32470000001');
         $provider = $this->createStub(PhoneProviderInterface::class);
         $provider->method('readForwardingState')->willReturnCallback(function () {
+            if ($this->crash !== null) {
+                throw $this->crash;
+            }
             if ($this->unreadable) {
                 throw new ProviderException('Identifiants expirés.');
             }
@@ -643,6 +648,84 @@ final class ReconcileRedirectHandlerTest extends TestCase
         self::assertSame([], $this->uncoveredDuties());
         self::assertSame('', $this->settings->get('oncall_uncovered_duties', 'sos_staff', ''));
         self::assertCount(2, $this->mailedTo, 'nothing to alert about a duty that is covered');
+    }
+
+    /**
+     * Issue #1520, part 2: an exception no code planned for, in the hourly
+     * check. It used to stop at the scheduler's journal line. It is now an
+     * outage: journaled with its class only, recorded for the urgent point,
+     * alerted once, and the quick retries armed — the hourly chain going on.
+     */
+    public function testAnUnexpectedErrorInTheHourlyCheckIsAnOutageAlertedOnceAndRetried(): void
+    {
+        $this->crash = new \RuntimeException('SQLSTATE[HY000] quoting +32470000099');
+        $this->queueNow(ReconcileRedirectHandler::REFERENCE_HOURLY, []);
+
+        $this->runner->processOverdue();
+
+        self::assertSame(['chef@example.test'], $this->mailedTo);
+        self::assertSame(['redirect_task_failed' => 'error'], $this->journal('redirect_task_failed'));
+        $context = (string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'redirect_task_failed'"
+        )->fetchColumn();
+        self::assertStringContainsString('RuntimeException', $context);
+        self::assertStringNotContainsString('+3247', $context, 'the class, never the text');
+        self::assertNotSame('', $this->settings->get('redirect_last_failure_at', 'sos_staff', ''));
+        $retry = $this->pending(ReconcileRedirectHandler::REFERENCE_RETRY);
+        self::assertCount(1, $retry);
+        self::assertSame(['attempt' => 1], json_decode((string) $retry[0]['payload'], true));
+        self::assertCount(1, $this->pending(ReconcileRedirectHandler::REFERENCE_HOURLY), 'the chain goes on');
+
+        // Still failing at the retry: no second alert, the next retry armed.
+        $this->makeDue((int) $retry[0]['id']);
+        $this->runner->processOverdue();
+        self::assertSame(['chef@example.test'], $this->mailedTo);
+        $retry = $this->pending(ReconcileRedirectHandler::REFERENCE_RETRY);
+        self::assertSame(['attempt' => 2], json_decode((string) $retry[0]['payload'], true));
+
+        // The error goes away: the line is read, put right, the outage over.
+        $this->crash = null;
+        $this->makeDue((int) $retry[0]['id']);
+        $this->runner->processOverdue();
+        self::assertSame([self::DEFAULT_NUMBER], $this->changes);
+        self::assertSame('', $this->settings->get('redirect_last_failure_at', 'sos_staff', ''));
+    }
+
+    /** The same for a scheduled transition: it stays failed, and is reported and retried. */
+    public function testAnUnexpectedErrorInAScheduledTransitionIsReportedAndRetried(): void
+    {
+        $this->crash = new \TypeError('boom');
+        $id = $this->tasks->create(
+            'sos_staff',
+            'apply_redirect',
+            (new \DateTimeImmutable('-1 minute'))->format('Y-m-d H:i:s'),
+            json_encode(['date' => date('Y-m-d'), 'member_id' => null, 'previous_member_id' => null]),
+            date('Y-m-d')
+        );
+
+        $this->runner->processOverdue();
+
+        self::assertSame('failed', $this->tasks->findById($id)['status']);
+        self::assertSame(['chef@example.test'], $this->mailedTo);
+        self::assertSame(['redirect_task_failed' => 'error'], $this->journal('redirect_task_failed'));
+        self::assertCount(1, $this->pending(ReconcileRedirectHandler::REFERENCE_RETRY));
+    }
+
+    /**
+     * A changeover hour that is no hour — the generic settings page used to
+     * take any text — no longer stops every transition and check: the
+     * default hour is used, and the line is checked as usual.
+     */
+    public function testAStoredHourThatIsNoHourDoesNotStopTheCheck(): void
+    {
+        $this->settings->setInternal('transition_hour', '10h', 'sos_staff');
+        $this->queueNow(ReconcileRedirectHandler::REFERENCE_HOURLY, []);
+
+        $this->runner->processOverdue();
+
+        self::assertSame([self::DEFAULT_NUMBER], $this->changes);
+        self::assertSame([], $this->journal('redirect_task_failed'));
+        self::assertSame([], $this->mailedTo);
     }
 
     public function testBootstrapSeedsTheHourlyChainOnce(): void

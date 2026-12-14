@@ -84,7 +84,7 @@ class SosAttentionProvider implements AttentionPointProvider
                 title: 'Le dernier changement de redirection du numéro SOS a échoué',
                 why: 'Le ' . $failedAt->format('d/m/Y à H:i') . ", le site n'a pas pu rediriger le numéro vers la "
                     . "personne de garde, et aucun changement n'a réussi depuis : les appels arrivent peut-être "
-                    . "encore chez la précédente. Le journal du module donne l'erreur de l'opérateur.",
+                    . "encore chez la précédente. Le journal du module donne la cause.",
                 actionLabel: "Voir le téléphone d'urgence",
                 actionUrl: '/admin/sos',
                 severity: AttentionPoint::SEVERITY_URGENT
@@ -94,6 +94,18 @@ class SosAttentionProvider implements AttentionPointProvider
         $unreachable = $this->unreachableOnDutyPoint($scoutYearId);
         if ($unreachable !== null) {
             $points[] = $unreachable;
+        }
+
+        if ($this->settings->invalidStoredTransitionHour() !== null) {
+            $points[] = new AttentionPoint(
+                title: "L'heure de changement de garde enregistrée n'est pas une heure",
+                why: "Le réglage n'est pas au format HH:MM (par exemple 10:00) : les gardes changent à "
+                    . SosSettingsService::DEFAULT_TRANSITION_HOUR . ' en attendant. Enregistrez l\'heure voulue '
+                    . 'dans les réglages du téléphone d\'urgence.',
+                actionLabel: 'Régler l\'heure',
+                actionUrl: '/admin/sos/reglages',
+                severity: AttentionPoint::SEVERITY_ATTENTION
+            );
         }
 
         $uncovered = $this->uncoveredDutiesPoint($scoutYearId);

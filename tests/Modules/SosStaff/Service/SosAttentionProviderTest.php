@@ -84,6 +84,25 @@ class SosAttentionProviderTest extends TestCase
         self::assertSame('/admin/sos/planning?month=2026-12', $points[0]->actionUrl);
     }
 
+    /** Issue #1520: the changeover hour stored is no hour, the default stands in. */
+    public function testAStoredHourThatIsNoHourIsAnAttentionPoint(): void
+    {
+        $points = $this->points(
+            $this->createStub(PhoneProviderInterface::class),
+            null,
+            static function (SosSettingsService $settings): void {
+                /** @var \PHPUnit\Framework\MockObject\Stub&SosSettingsService $settings */
+                $settings->method('invalidStoredTransitionHour')->willReturn('10h');
+            }
+        );
+
+        self::assertCount(1, $points);
+        self::assertSame("L'heure de changement de garde enregistrée n'est pas une heure", $points[0]->title);
+        self::assertSame(AttentionPoint::SEVERITY_ATTENTION, $points[0]->severity);
+        self::assertStringContainsString('changent à 10:00', $points[0]->why);
+        self::assertSame('/admin/sos/reglages', $points[0]->actionUrl);
+    }
+
     public function testNoOperatorIsAnAttentionPoint(): void
     {
         $points = $this->points(null, null);
