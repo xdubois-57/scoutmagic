@@ -540,6 +540,15 @@ expect '<input type="checkbox" checked disabled>' '<input type="checkbox" checke
 expect '<span title="survol"><input type="checkbox"></span>' '<span title="survol"><input type="checkbox"></span>'
 expect "${M}<video src=\"/a.mp4\" controls></video>" '<video src="/a.mp4" controls data-x="instruction cachée"></video>'
 expect '<video src="/a.mp4" poster="/p.png" controls width="320"></video>' '<video src="/a.mp4" poster="/p.png" controls width="320"></video>'
+# The other flags of a video are kept as flags, one by one, and a sentence in
+# place of a flag value is free text nobody sees.
+expect '<video src="/a.mp4" loop></video>' '<video src="/a.mp4" loop></video>'
+expect '<video src="/a.mp4" muted></video>' '<video src="/a.mp4" muted></video>'
+expect '<video src="/a.mp4" playsinline></video>' '<video src="/a.mp4" playsinline></video>'
+expect '<video src="/a.mp4" loop muted playsinline controls="true"></video>' '<video src="/a.mp4" loop muted playsinline controls="true"></video>'
+expect "${M}<video src=\"/a.mp4\"></video>" '<video src="/a.mp4" loop="instruction cachée"></video>'
+expect "${M}<video src=\"/a.mp4\"></video>" '<video src="/a.mp4" muted="instruction cachée"></video>'
+expect "${M}<video src=\"/a.mp4\"></video>" '<video src="/a.mp4" playsinline="instruction cachée"></video>'
 # A tag the sanitizer of GitHub removes shows nothing, so the element holding
 # only that is empty (Claude review on #1825); a checkbox or an image shows.
 expect "${M}" '<span title="secret"><sometag></span>'
