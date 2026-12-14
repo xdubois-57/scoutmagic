@@ -2935,13 +2935,21 @@ answer:**
    about a different booking.
 3. **The sender's address** — the renter's own, or one of the booking's
    « Autres adresses du locataire » (`rental_booking_emails`,
-   blind-indexed like the renter's, below). A renter with **exactly one booking**
-   is attached whatever the date: the window exists to tell two bookings
-   apart, and there is nothing to tell apart. With several, the message
-   must fall between the request and some weeks after the departure of
-   one of them, and a booking the unit refused, cancelled or let lapse
-   does not compete with the live one — left in, a group refused once and
-   booked again had every message filed nowhere.
+   blind-indexed like the renter's, below). **Only on the box the unit
+   reserved to rentals** (issue #1523, SECURITY.md §33): an address says
+   who writes, never what about, and a general box is read by every
+   module (#1333), so there `analyze()`, `analyzeSent()` and the address
+   path of `analyzeStored()` stop before this level
+   (`CandidateMessage::mailboxIsDedicatedTo()`,
+   `InboundMailInterface::isDedicatedTo()`) — no link, no proposition, no
+   candidate for the model — and the Chef d'Unité attaches by hand on
+   `/courrier`, after which the thread level carries the conversation.
+   On the reserved box the message must fall between the request and
+   some weeks after the departure of a booking — **one booking
+   included**: the former « whatever the date » rule filed a parent's
+   unrelated mail months later. A booking the unit refused, cancelled or
+   let lapse does not compete with the live one — left in, a group
+   refused once and booked again had every message filed nowhere.
 
 **What the unit sent is matched the same way, from the recipients**
 (#720, `HandlesOutboundMail`). A message read in the box's « Envoyés » is
@@ -2951,7 +2959,8 @@ nowhere, since the page already shows it from the site's own log with its
 document and « Renvoyer ». Otherwise the reference counts when one of the
 recipients is the renter, the thread headers count as they are, and the
 address level reads the recipients (`LinkOrigin::RECIPIENT`, shown as
-uncertain) with the same window and the same silence on ambiguity. There
+uncertain) with the same window, the same silence on ambiguity and the
+same restriction to the reserved box. There
 is no reply-address level: that is something the renter writes to. A sent
 message is never announced and never teaches the booking an address — its
 sender is the unit — unless a person or the AI filed it, below.
