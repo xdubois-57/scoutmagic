@@ -33,6 +33,7 @@ use Modules\SosStaff\Service\RedirectReconciler;
 use Modules\SosStaff\Service\RedirectService;
 use Modules\SosStaff\Service\SosException;
 use Modules\SosStaff\Service\SosSettingsService;
+use Modules\SosStaff\Service\StalePlanningException;
 use Modules\SosStaff\Task\ReconcileRedirectHandler;
 use Twig\Environment;
 
@@ -186,6 +187,7 @@ class SosAdminController extends AbstractController
             'next_month_param' => sprintf('%04d-%02d', $nextYear, $nextMonth),
             'days' => $grid['days'],
             'states' => $grid['states'],
+            'month_version' => $grid['version'],
             'section_activity' => $sectionActivity,
             // The phone layout only (the desktop .sos-grid still renders
             // `days` whole, and is not concerned by any of this).
@@ -846,13 +848,22 @@ class SosAdminController extends AbstractController
             $validCells[] = ['member_id' => $memberId, 'date' => $date, 'state' => (string) $cell['state']];
         }
 
-        $result = $this->onCallService->saveMonth(
-            $year,
-            $month,
-            $validCells,
-            $orderedStaffMemberIds,
-            $effectiveYear->id
-        );
+        // The month the page was drawn from (issue #1520). A page that
+        // sends none is one older than this check — stale by definition.
+        $version = is_string($data['version'] ?? null) ? $data['version'] : '';
+        try {
+            $result = $this->onCallService->saveMonth(
+                $year,
+                $month,
+                $validCells,
+                $orderedStaffMemberIds,
+                $effectiveYear->id,
+                $version
+            );
+        } catch (StalePlanningException $e) {
+            // Nothing was written, so the line is not touched either.
+            return $this->json(['success' => false, 'stale' => true, 'error' => $e->getMessage()], 409);
+        }
 
         $this->onCallService->cleanupOlderThanOneYear();
 
@@ -869,12 +880,17 @@ class SosAdminController extends AbstractController
             'oncall_saved',
             'info',
             'Planning de garde SOS mis à jour',
-            ['year' => $year, 'month' => $month],
+            [
+                'year' => $year,
+                'month' => $month,
+                'changes' => self::dutyChanges($result['previous'], $validCells),
+            ],
             AuthSession::getUserAccountId()
         );
 
         return $this->json([
             'success' => true,
+            'version' => $result['version'],
             'transitions' => count($result['transitions']),
             'message' => $this->destinationMessage($reconciled, $effectiveYear->id),
             'line_ok' => in_array(
@@ -883,6 +899,50 @@ class SosAdminController extends AbstractController
                 true
             ),
         ]);
+    }
+
+    /**
+     * Who was on call before and after a save, for each day that changed
+     * (issue #1520): member ids only — never a name or a number — so the
+     * journal can tell whose duty a save took away.
+     *
+     * @param OnCallAssignment[] $before
+     * @param array<int, array{member_id: int, date: string, state: string}> $after
+     * @return list<array{date: string, before: list<int>, after: list<int>}>
+     */
+    private static function dutyChanges(array $before, array $after): array
+    {
+        $onCall = static function (iterable $rows): array {
+            $byDate = [];
+            foreach ($rows as $row) {
+                if ($row['state'] === OnCallAssignment::STATE_ONCALL) {
+                    $byDate[$row['date']][] = $row['member_id'];
+                }
+            }
+            foreach ($byDate as &$memberIds) {
+                sort($memberIds);
+            }
+
+            return $byDate;
+        };
+        $was = $onCall(array_map(
+            static fn(OnCallAssignment $a): array => ['date' => $a->date, 'member_id' => $a->memberId, 'state' => $a->state],
+            $before
+        ));
+        $is = $onCall($after);
+
+        $dates = array_unique(array_merge(array_keys($was), array_keys($is)));
+        sort($dates);
+        $changes = [];
+        foreach ($dates as $date) {
+            $from = $was[$date] ?? [];
+            $to = $is[$date] ?? [];
+            if ($from !== $to) {
+                $changes[] = ['date' => (string) $date, 'before' => $from, 'after' => $to];
+            }
+        }
+
+        return $changes;
     }
 
     /**

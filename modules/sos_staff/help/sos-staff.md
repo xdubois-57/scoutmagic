@@ -27,7 +27,9 @@ Cliquez une case pour la faire tourner entre trois états : vide, **de
 garde** (coche verte), **indisponible** (croix rouge). Tout
 s'enregistre aussitôt. La confirmation dit où arrivent les appels
 maintenant et la prochaine bascule ; si le renvoi n'a pas pu suivre, elle
-devient un avertissement orange. Les
+devient un avertissement orange. Si quelqu'un a modifié ce mois depuis
+l'ouverture de la page, l'enregistrement est refusé et rien ne change :
+rechargez la page. Les
 colonnes orange, à gauche, montrent les activités des sections : de
 quoi éviter de donner la garde à quelqu'un déjà en week-end.
 

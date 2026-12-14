@@ -8,8 +8,17 @@ declare(strict_types=1);
 
 namespace Modules\SosStaff\Repository;
 
+use Core\Database\AdvisoryLock;
+
 class OnCallRepository
 {
+    /**
+     * One planning save at a time (issue #1520): the month a save was
+     * prepared from is compared with the month as stored, then replaced,
+     * and nothing may slip in between.
+     */
+    public const PLANNING_LOCK = 'sos_oncall_planning';
+
     public function __construct(private \PDO $pdo)
     {
     }
@@ -75,6 +84,36 @@ class OnCallRepository
         } catch (\Throwable $e) {
             $this->pdo->rollBack();
             throw $e;
+        }
+    }
+
+    /**
+     * replaceRange(), only if $accept agrees with the range as it is stored
+     * now (issue #1520: a planning saved from a tab loaded before somebody
+     * else's change). Reading, deciding and writing hold one advisory lock;
+     * a save that cannot take it at once is refused like a stale one — the
+     * other save is changing this very planning.
+     *
+     * @param OnCallAssignment[] $assignments
+     * @param \Closure(OnCallAssignment[]): bool $accept
+     * @return OnCallAssignment[]|null the range as it was before, null when
+     *         nothing was written
+     */
+    public function replaceRangeIf(string $fromDate, string $toDate, array $assignments, \Closure $accept): ?array
+    {
+        if (!AdvisoryLock::acquire($this->pdo, self::PLANNING_LOCK)) {
+            return null;
+        }
+        try {
+            $current = $this->findForRange($fromDate, $toDate);
+            if (!$accept($current)) {
+                return null;
+            }
+            $this->replaceRange($fromDate, $toDate, $assignments);
+
+            return $current;
+        } finally {
+            AdvisoryLock::release($this->pdo, self::PLANNING_LOCK);
         }
     }
 
