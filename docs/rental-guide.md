@@ -230,6 +230,11 @@ On y trouve aussi :
 - **Demandes de modification** : le locataire peut demander d'autres dates
   ou un autre nombre de participants ; rien ne change tant que vous n'avez
   pas décidé.
+- **Encoder un séjour passé** est possible — une réservation prise par
+  téléphone, saisie après coup —, mais pas un départ antérieur au début de
+  l'année scoute précédente. Un séjour déplacé vers un départ déjà passé
+  laisse une ligne au journal du site, avec les anciennes et les nouvelles
+  dates et son auteur.
 
 ## 7. L'argent
 
@@ -537,9 +542,16 @@ heures de retard.
 ## 14. Combien de temps les données sont conservées
 
 Une réservation est **entièrement supprimée** après un délai réglable,
-compté depuis la clôture de l'exercice comptable contenant le séjour — pas
-depuis le séjour lui-même, pour que toutes les locations d'un même exercice
-partent ensemble.
+compté depuis la clôture de l'exercice comptable contenant son dernier
+fait — pas depuis ce fait lui-même, pour que toutes les locations d'un même
+exercice partent ensemble.
+
+Ce **dernier fait** est le plus récent de : la date de départ, la réception
+de la demande, le passage à un statut final, la dernière entrée de son
+historique et, avec les Finances, le dernier paiement reçu. Déplacer les
+dates d'un séjour ne rapproche donc jamais sa suppression : une réservation
+reçue ou modifiée pendant le délai reste conservée, quelles que soient ses
+dates. Le journal du site garde la liste des références supprimées.
 
 Sont supprimés : la réservation, ses lignes, ses documents, ses jetons, ses
 relevés, son état des lieux, son décompte et les emails rattachés, fichiers

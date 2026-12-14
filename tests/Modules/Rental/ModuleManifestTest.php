@@ -199,10 +199,14 @@ class ModuleManifestTest extends TestCase
      * the unit reserved to rentals, and only inside the booking's window
      * (#1523): on the unit's general box it takes a reply to the signed
      * address, the thread or the reference the renter quotes.
+     *
+     * 1.59.0 purges a booking on its last fact rather than its departure,
+     * bounds a manager's change of dates to the previous scout year and
+     * journals a stay moved into the past (#1533).
      */
     public function testTheVersionIncludesPortableUnicodePdfs(): void
     {
-        $this->assertSame('1.58.0', $this->manifest->version);
+        $this->assertSame('1.59.0', $this->manifest->version);
     }
 
     /**

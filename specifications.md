@@ -1341,7 +1341,9 @@ Nothing fires *on* a date — every rule is "is this true today" — so a host w
 
 ### 22.12 Retention
 
-A booking is deleted in full — lines, documents, files, tokens, readings, inventory, incidents, settlement, attached emails — after a configurable delay **counted from the close of the accounting year the stay fell in**, so every letting of one financial year purges together. A refused or abandoned request is deleted on the same terms.
+A booking is deleted in full — lines, documents, files, tokens, readings, inventory, incidents, settlement, attached emails — after a configurable delay **counted from the close of the accounting year its last fact fell in**, so every letting of one financial year purges together. A refused or abandoned request is deleted on the same terms.
+
+**Its last fact, not its departure** (#1533): the most recent of the stay's departure, the request's receipt, its passage to a final state, the last entry of its history and — with Finance — the last payment imputed to its receivable. A manager can move a stay's dates; the other four are facts nobody edits, so a booking received or touched within the retention is never purged, whatever its dates say. A manager may still enter a past stay after the fact, but not one ending before the first day of the previous scout year, and moving a stay to a departure already past writes a line in the site journal — reference, old and new dates, author — which outlives the booking. The purge's own journal line names the references it deleted, and nothing about the people.
 
 **One anonymous row survives**: asset, month, days, amount. No identifier, no token, no file, nothing rattachable to a person. It exists so the asset's three figures — requests waiting, days let this year, this year's revenue — stay true after the purge instead of dropping to zero one morning. The default of seven years follows Belgian bookkeeping usage and is offered as an aid, never as legal advice.
 
