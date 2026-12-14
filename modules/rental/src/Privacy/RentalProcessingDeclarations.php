@@ -54,8 +54,8 @@ final class RentalProcessingDeclarations implements ProcessingDeclarationProvide
                     RentalRetentionService::SETTING_RETENTION_YEARS,
                     RentalRetentionService::DEFAULT_RETENTION_YEARS,
                     RetentionUnit::Years,
-                    'Supprimées {duration} après la fin de l\'année scoute du séjour, demandes refusées et annulées '
-                        . 'comprises.'
+                    'Supprimées {duration} après la fin de l\'année scoute de leur dernier mouvement (séjour, '
+                        . 'demande, clôture, modification ou paiement), demandes refusées et annulées comprises.'
                 ),
                 'Le contrat de location ; la facturation relève des obligations comptables de l\'unité.'
             ),

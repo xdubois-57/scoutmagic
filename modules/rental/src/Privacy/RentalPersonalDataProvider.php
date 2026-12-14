@@ -171,7 +171,8 @@ final class RentalPersonalDataProvider implements PersonalDataProvider, CitesPol
                 ErasureAction::Keep,
                 count($kept),
                 'Contrat et pièces comptables de l\'unité : conservés jusqu\'à la suppression automatique des '
-                    . 'locations, à la fin du délai compté depuis la fin de l\'année scoute du séjour.',
+                    . 'locations, à la fin du délai compté depuis la fin de l\'année scoute de leur dernier '
+                    . 'mouvement (séjour, demande, clôture, modification ou paiement).',
                 $this->keptUntil($kept)
             ),
             new ErasurePreviewLine(
@@ -254,11 +255,12 @@ final class RentalPersonalDataProvider implements PersonalDataProvider, CitesPol
 
     /**
      * When the purge will have taken the last of the kept bookings: the
-     * close of the scout year of the stay, plus the module's retention (a
+     * close of the scout year of each one's last fact (#1533), plus the
+     * module's retention (a
      * value that is not a positive integer falls back on the default, as
      * the purge itself does).
      *
-     * @param list<array{id: int, departure_date: string, year_end: ?string}> $kept
+     * @param list<array{id: int, last_fact: string, year_end: ?string}> $kept
      */
     private function keptUntil(array $kept): ?\DateTimeImmutable
     {
@@ -269,9 +271,9 @@ final class RentalPersonalDataProvider implements PersonalDataProvider, CitesPol
         $years = is_numeric($configured) && (int) $configured > 0
             ? (int) $configured
             : RentalRetentionService::DEFAULT_RETENTION_YEARS;
-        $latest = max(array_map(static fn(array $row): string => $row['year_end'] ?? $row['departure_date'], $kept));
+        $latest = max(array_map(static fn(array $row): string => $row['year_end'] ?? $row['last_fact'], $kept));
 
-        return DateInput::requireFromStorage($latest, 'rental_bookings.departure_date')
+        return DateInput::requireFromStorage($latest, 'a kept booking\'s last fact')
             ->modify('+' . $years . ' years');
     }
 

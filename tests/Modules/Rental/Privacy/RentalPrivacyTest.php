@@ -260,6 +260,51 @@ final class RentalPrivacyTest extends ModulePrivacyTestCase
         $this->assertSame(0, $this->countWhere('rental_bookings', 'id = ?', [$contract]), 'Gone on the date announced.');
     }
 
+    /**
+     * The preview counts from the same last fact as the purge (#1533): a
+     * kept booking changed after its stay is announced, and kept, for as
+     * much longer as the purge keeps it.
+     */
+    public function testAKeptBookingChangedLaterIsAnnouncedAndKeptUntilItsLastFactRunsOut(): void
+    {
+        $subject = new PrivacySubject([], [], ['renter@example.org']);
+        $provider = new RentalPersonalDataProvider($this->context);
+        $contract = $this->booking('LOC-2', 'renter@example.org', 'Léa Dupont', 'confirmed');
+        $atTheStay = self::previewLine($provider->erasurePreview($subject, self::erasureContext()), 'kept_bookings')
+            ->keptUntil;
+        $this->assertNotNull($atTheStay);
+
+        // The scout year of that change, as an installation running then has it.
+        $this->pdo->exec(
+            "INSERT INTO scout_years (label, start_date, end_date) VALUES ('2028-2029', '2028-09-01', '2029-08-31')"
+        );
+        $this->pdo->prepare(
+            "INSERT INTO entity_changes (entity_type, entity_id, field_key, source, created_at)
+             VALUES ('rental_booking', ?, 'status_changed', 'human', '2029-02-01 10:00:00')"
+        )->execute([$contract]);
+        $keptUntil = self::previewLine($provider->erasurePreview($subject, self::erasureContext()), 'kept_bookings')
+            ->keptUntil;
+        $this->assertNotNull($keptUntil);
+        $this->assertGreaterThan($atTheStay, $keptUntil);
+
+        $purge = new RentalRetentionService(
+            new RentalBookingRepository($this->pdo, $this->encryption),
+            new RentalDocumentRepository($this->pdo),
+            new RentalAggregateRepository($this->pdo),
+            new RentalReminderRepository($this->pdo),
+            $this->context->settings,
+            $this->context->journal,
+            $this->pdo,
+            new FileRepository($this->pdo),
+            null,
+            sys_get_temp_dir()
+        );
+        $purge->purge($keptUntil->modify('-1 day'));
+        $this->assertSame(1, $this->countWhere('rental_bookings', 'id = ?', [$contract]), 'Kept until the date announced.');
+        $purge->purge($keptUntil);
+        $this->assertSame(0, $this->countWhere('rental_bookings', 'id = ?', [$contract]), 'Gone on the date announced.');
+    }
+
     public function testAManagersActionsLoseTheirAuthorAndTheCoreCanDeleteTheMember(): void
     {
         $tom = $this->member('DESK-2', 'Martin', 'Tom');
