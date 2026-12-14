@@ -170,6 +170,9 @@ expect_title() { # expect_title <wanted> <input>
 expect_title '[Bug]: régression' '[Bug]: régression'
 expect_title "Bug${M}ici" "Bug$(codepoints 200b)ici"
 expect_title "Bug ${M}" 'Bug <!-- caché -->'
+# A title is shown as plain text: a tag named in it is read, not removed.
+expect_title "Corrige l'injection via <script> dans les commentaires" "Corrige l'injection via <script> dans les commentaires"
+expect_title 'Le <style> du bouton et <iframe> aussi' 'Le <style> du bouton et <iframe> aussi'
 
 # A footnote definition goes, referenced or not, with what continues it.
 expect "Le bouton ne répond pas.

@@ -162,7 +162,11 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
     # HTML parser reads it. The first unclosed one takes the rest, so a pile
     # of them costs one pass.
     my $removed = qr/<(?<rt>(?i:script|style|iframe|noscript|noembed|noframes))(?=[\s\/>])[^>]*>.*?(?:<\/(?i:\k<rt>)[ \t\r\n]*>|\z)/s;
-    my $html = qr/<!--.*?(?:-->|\z)|<!\[CDATA\[.*?(?:\]\]>|\z)|<![A-Za-z][^>]*(?:>|\z)|<\?.*?(?:\?>|\z)|$removed/s;
+    # A title is plain text, so `<script>` there is what it says, shown: the
+    # elements the sanitizer removes only count in a body or a comment.
+    my $html = $ENV{TITLE}
+        ? qr/<!--.*?(?:-->|\z)|<!\[CDATA\[.*?(?:\]\]>|\z)|<![A-Za-z][^>]*(?:>|\z)|<\?.*?(?:\?>|\z)/s
+        : qr/<!--.*?(?:-->|\z)|<!\[CDATA\[.*?(?:\]\]>|\z)|<![A-Za-z][^>]*(?:>|\z)|<\?.*?(?:\?>|\z)|$removed/s;
     s{($html)}{ my $c = $1; $ENV{BOT} && $c =~ m{\A$own\z} ? $c : $m }gse;
     # Invisible on their own. U+FE0E/U+FE0F choose text or emoji style, and
     # one alone after a character is ordinary (the ⚠️ of the marker ends in
