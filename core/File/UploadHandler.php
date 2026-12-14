@@ -10,6 +10,9 @@ namespace Core\File;
 
 class UploadHandler
 {
+    /** `files.original_name` is a VARCHAR(255): characters, under utf8mb4. */
+    public const MAX_ORIGINAL_NAME = 255;
+
     /**
      * @param \Core\Storage\DiskBudget|null $diskBudget checked before the
      *        upload is written, so a file that would not fit is refused
@@ -139,22 +142,56 @@ class UploadHandler
             }
         }
 
-        $originalName = (string) ($uploadedFile['name'] ?? 'file');
+        $originalName = self::boundedOriginalName((string) ($uploadedFile['name'] ?? 'file'));
         $finalSize = (int) filesize($targetPath);
 
-        return $this->fileRepository->create(
-            $relativePath,
-            $originalName,
-            $mimeType,
-            $finalSize,
-            $roleMin,
-            $moduleId,
-            $createdBy,
-            false,
-            null,
-            $ownerType,
-            $ownerId
-        );
+        // The bytes are in storage/ already, and a row the database refuses
+        // would leave them there with nothing pointing at them (issue
+        // #1466): removed before the failure goes on, whatever it is.
+        try {
+            return $this->fileRepository->create(
+                $relativePath,
+                $originalName,
+                $mimeType,
+                $finalSize,
+                $roleMin,
+                $moduleId,
+                $createdBy,
+                false,
+                null,
+                $ownerType,
+                $ownerId
+            );
+        } catch (\Throwable $e) {
+            @unlink($targetPath);
+            throw $e;
+        }
+    }
+
+    /**
+     * The name a `files` row keeps (issue #1466): valid UTF-8, a base name
+     * without control characters, at most `MAX_ORIGINAL_NAME` characters —
+     * `files.original_name` is a `VARCHAR(255)`, and a sender, a browser or
+     * a ZIP can supply any name at all. A name cut short keeps its
+     * extension, which is what a person downloading it needs to open it.
+     */
+    public static function boundedOriginalName(string $name): string
+    {
+        $name = mb_scrub($name, 'UTF-8');
+        $name = basename(str_replace('\\', '/', $name));
+        $name = trim((string) preg_replace('/[\p{Cc}\p{Cf}]/u', '', $name));
+        if ($name === '') {
+            return 'file';
+        }
+        if (mb_strlen($name, 'UTF-8') <= self::MAX_ORIGINAL_NAME) {
+            return $name;
+        }
+
+        $extension = pathinfo($name, PATHINFO_EXTENSION);
+        $suffix = $extension !== '' && mb_strlen($extension, 'UTF-8') <= 10 ? '.' . $extension : '';
+        $stem = $suffix !== '' ? mb_substr($name, 0, -mb_strlen($suffix, 'UTF-8'), 'UTF-8') : $name;
+
+        return mb_substr($stem, 0, self::MAX_ORIGINAL_NAME - mb_strlen($suffix, 'UTF-8'), 'UTF-8') . $suffix;
     }
 
     /**

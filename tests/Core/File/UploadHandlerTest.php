@@ -228,6 +228,71 @@ class UploadHandlerTest extends TestCase
         $this->assertNull($row['owner_id']);
     }
 
+    /**
+     * A name longer than `files.original_name` holds is cut, its extension
+     * kept (issue #1466): a sender or a browser can supply any name.
+     */
+    public function testANameLongerThanTheColumnIsCutKeepingItsExtension(): void
+    {
+        $tmpFile = $this->createTempImage();
+        $long = str_repeat('é', 300) . '.jpg';
+
+        $fileId = $this->handler->handle(
+            ['tmp_name' => $tmpFile, 'name' => $long, 'size' => filesize($tmpFile), 'error' => UPLOAD_ERR_OK],
+            'test', ['image/jpeg'], 10 * 1024 * 1024, 'public'
+        );
+
+        $name = (string) $this->pdo->query("SELECT original_name FROM files WHERE id = {$fileId}")->fetchColumn();
+        $this->assertSame(UploadHandler::MAX_ORIGINAL_NAME, mb_strlen($name, 'UTF-8'));
+        $this->assertStringEndsWith('é.jpg', $name);
+    }
+
+    /** Bytes that are not UTF-8, a path and control characters never reach the row. */
+    public function testANameIsMadeValidUtf8WithoutPathOrControlCharacters(): void
+    {
+        $this->assertSame('facture?.pdf', UploadHandler::boundedOriginalName("../../dossier/fac\x01ture\xFF.pdf"));
+        $this->assertSame('file', UploadHandler::boundedOriginalName("\x00\x1F"));
+        $this->assertSame('releve.pdf', UploadHandler::boundedOriginalName('C:\\Users\\x\\releve.pdf'));
+    }
+
+    /**
+     * A row the database refuses leaves no file in storage/ (issue #1466):
+     * the bytes were already moved, and nothing would ever point at them.
+     */
+    public function testARowTheDatabaseRefusesLeavesNoFileBehind(): void
+    {
+        $repository = new class ($this->pdo) extends FileRepository {
+            public function create(
+                string $relativePath,
+                string $originalName,
+                string $mimeType,
+                int $sizeBytes,
+                string $roleMin = 'public',
+                ?string $moduleId = null,
+                ?int $createdBy = null,
+                bool $encrypted = false,
+                ?int $ownerMemberId = null,
+                ?string $ownerType = null,
+                ?int $ownerId = null
+            ): int {
+                throw new \PDOException('SQLSTATE[22001]: Data too long for column original_name');
+            }
+        };
+        $handler = new TestUploadHandler($repository, $this->tmpDir);
+        $tmpFile = $this->createTempImage();
+
+        try {
+            $handler->handle(
+                ['tmp_name' => $tmpFile, 'name' => 'photo.jpg', 'size' => filesize($tmpFile), 'error' => UPLOAD_ERR_OK],
+                'test', ['image/jpeg'], 10 * 1024 * 1024, 'public'
+            );
+            $this->fail('The refusal must reach the caller.');
+        } catch (\PDOException) {
+        }
+
+        $this->assertSame([], glob($this->tmpDir . '/test/*') ?: []);
+    }
+
     public function testUploadErrorThrowsException(): void
     {
         $this->expectException(UploadException::class);
