@@ -49,6 +49,16 @@ use Modules\Rental\Service\RentalDocumentService;
  *    summer has five bookings under one address, and the window is what
  *    makes "which one" answerable.
  *
+ *    **Only on the box the unit reserved to rentals** (issue #1523). An
+ *    address says who writes, not what about: on the unit's general box,
+ *    which every module reads, the parent who once rented the hall writes
+ *    about their child's health months later, and the address a manager
+ *    typed into a booking request of their own may be a third party's —
+ *    the federation, a supplier. Either way the asset's managers would be
+ *    reading mail that is none of theirs (SECURITY.md §33). There, a
+ *    message is filed by levels 0 to 2 or not at all, and the Chef d'Unité
+ *    attaches the rest by hand from the unit's mail.
+ *
  * **Ambiguity is answered with silence, never with a guess.** Two bookings
  * matching the sender inside the window means no attachment at all —
  * putting a renter's email on whichever of their two stays sorted first is
@@ -271,6 +281,12 @@ class RentalMessageConsumer implements
             return AnalysisResult::linkedTo(self::CONSUMER_ID, $threaded, LinkOrigin::THREAD);
         }
 
+        // The address alone files nothing on the unit's general box
+        // (issue #1523): see the class comment.
+        if (!$message->mailboxIsDedicatedTo(self::CONSUMER_ID)) {
+            return AnalysisResult::nothing();
+        }
+
         return $this->fromSender($message);
     }
 
@@ -317,6 +333,12 @@ class RentalMessageConsumer implements
         );
         if ($threaded !== null) {
             return AnalysisResult::linkedTo(self::CONSUMER_ID, $threaded, LinkOrigin::THREAD);
+        }
+
+        // What the unit writes to that address from its general box is no
+        // more the booking's than what it receives from it (issue #1523).
+        if (!$message->mailboxIsDedicatedTo(self::CONSUMER_ID)) {
+            return AnalysisResult::nothing();
         }
 
         return $this->byAddress($message->toEmails, $message->sentAt, LinkOrigin::RECIPIENT);
@@ -397,16 +419,12 @@ class RentalMessageConsumer implements
             return [null, []];
         }
 
-        // A renter with exactly one booking that is still alive is not
-        // ambiguous, whatever the date: their enquiry sent before the
-        // request existed, or their question three months after the
-        // stay, is about the one booking they have. The window below is
-        // what tells two bookings apart, and it has nothing to tell here.
-        $alive = array_values(array_filter($all, static fn(RentalBooking $booking): bool => self::isAlive($booking)));
-        if (count($alive) === 1 && count($all) === 1) {
-            return [$alive[0], []];
-        }
-
+        // Even a renter's one booking is theirs inside its window only
+        // (issue #1523). It used to be « whatever the date »: one booking,
+        // so nothing to tell apart. But the address says who writes, not
+        // what about — the question a year after the stay is as likely a
+        // new enquiry, or nothing to do with the hall at all. Outside the
+        // window the message waits for a person, like any other.
         $inWindow = array_values(array_filter(
             $all,
             fn(RentalBooking $booking) => $this->covers($booking, $sentAt)
@@ -571,6 +589,13 @@ class RentalMessageConsumer implements
             // random reference is ever recognised (`BookingReference`), so
             // quoting one means having seen the booking's mail (#231).
             return [[$referenced], true];
+        }
+
+        // On the unit's general box the address puts nothing forward, not
+        // even to the model (issue #1523): the bookings it would weigh are
+        // the ones the address reached, which is exactly the doubt.
+        if (!$this->inboundMail->isDedicatedTo(self::CONSUMER_ID, $message->mailboxId)) {
+            return [[], false];
         }
 
         [$decided, $standing] = $this->addressMatch($people, $message->sentAt);

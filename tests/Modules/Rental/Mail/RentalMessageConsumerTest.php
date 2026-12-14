@@ -14,6 +14,7 @@ use Core\Member\MemberService;
 use Core\Security\EncryptionService;
 use Core\Security\HtmlSanitizer;
 use Modules\InboundMail\Api\LinkOrigin;
+use Modules\InboundMail\Api\MailboxPurpose;
 use Modules\InboundMail\Api\MessageLink;
 use Modules\InboundMail\Client\FakeMailboxClient;
 use Modules\InboundMail\Mailbox\ProviderType;
@@ -163,7 +164,12 @@ class RentalMessageConsumerTest extends TestCase
             'locations@unite.be',
             'mdp',
             ['INBOX'],
-            true
+            true,
+            // The box the unit reserved to rentals: the address files a
+            // message only there (issue #1523). The general-box tests
+            // switch it with generalBox().
+            MailboxPurpose::DEDICATED,
+            'rental'
         );
 
         $this->scoutYearId = (new \Core\Config\ScoutYearService($this->pdo))->getCurrentYear()['id'];
@@ -505,11 +511,12 @@ class RentalMessageConsumerTest extends TestCase
         $this->assertSame(LinkOrigin::SENDER, $messages[0]->linkOrigin);
     }
 
-    public function testTheOnlyBookingOfARenterIsAttachedWhateverTheDate(): void
+    public function testTheOnlyBookingOfARenterIsNotAttachedOutsideItsWindow(): void
     {
-        // The window exists to tell two bookings of one renter apart. A
-        // renter who has exactly one has nothing to tell apart: their
-        // question three months after the stay is about that stay.
+        // Issue #1523: an address says who writes, never what about. The
+        // parent who rented the hall once and writes two months later
+        // about their child is not writing about the hall, so even a
+        // renter's one booking takes their mail inside its window only.
         $booking = $this->createBooking(
             arrival: '2027-03-01',
             departure: '2027-03-04',
@@ -519,9 +526,7 @@ class RentalMessageConsumerTest extends TestCase
 
         $this->sync();
 
-        $messages = $this->communicationService->timeline($booking);
-        $this->assertCount(1, $messages);
-        $this->assertSame(LinkOrigin::SENDER, $messages[0]->linkOrigin);
+        $this->assertSame([], $this->communicationService->timeline($booking));
     }
 
     public function testTheSameAddressOutsideTheWindowOfEitherBookingAttachesNothing(): void
@@ -629,8 +634,8 @@ class RentalMessageConsumerTest extends TestCase
     }
 
     /**
-     * The renter's own address reaches their only booking whatever the
-     * date. A typed one does not: nobody vouched for it, and a
+     * No address reaches a booking from outside its window (issue
+     * #1523), and a typed one least of all: nobody vouched for it, and a
      * correspondent of the unit typed onto a booking must not bring
      * along everything they ever exchanged with it.
      */
@@ -692,8 +697,11 @@ class RentalMessageConsumerTest extends TestCase
         $this->assertCount(1, $this->communicationService->timeline($booking));
     }
 
-    /** An address a filing taught was vouched for by that filing: the old rule holds. */
-    public function testALearnedAddressStillReachesTheOnlyBookingWhateverTheDate(): void
+    /**
+     * A filing vouched for the address, not for everything it will ever
+     * write: a learned address is bounded by the window too (issue #1523).
+     */
+    public function testALearnedAddressDoesNotReachTheBookingFromOutsideTheWindow(): void
     {
         $booking = $this->aMarchBooking();
         $this->bookingRepository->addRenterEmail($booking->id, 'tresorier@groupe.example', 9);
@@ -701,7 +709,168 @@ class RentalMessageConsumerTest extends TestCase
 
         $this->sync();
 
+        $this->assertSame([], $this->communicationService->timeline($booking));
+    }
+
+    public function testALearnedAddressStillReachesTheBookingInsideTheWindow(): void
+    {
+        $booking = $this->createBooking();
+        $this->bookingRepository->addRenterEmail($booking->id, 'tresorier@groupe.example', 9);
+        $this->deliver(10, 'Une question', from: 'tresorier@groupe.example');
+
+        $this->sync();
+
         $this->assertCount(1, $this->communicationService->timeline($booking));
+    }
+
+    // ── The general box: the address alone files nothing (#1523) ───────
+
+    /**
+     * The unit's general box: every module reads it (#1333), so what
+     * reaches it from a renter's address is not therefore about renting.
+     */
+    private function generalBox(): void
+    {
+        $this->mailboxRepository->setPurpose($this->mailboxId, MailboxPurpose::SHARED, null);
+    }
+
+    public function testOnAGeneralBoxTheRentersAddressAloneFilesNothing(): void
+    {
+        // The parent who rented the hall writes about their child, inside
+        // the window even: who writes is not what about.
+        $this->generalBox();
+        $booking = $this->createBooking();
+        $this->deliver(10, 'La santé de Léon', from: 'jeanne@example.be');
+
+        $this->sync();
+
+        $this->assertSame([], $this->communicationService->timeline($booking));
+        $this->assertSame(0, $this->countRentalAssociations(), 'The message is kept; rental just does not claim it.');
+    }
+
+    public function testOnAGeneralBoxWhatTheUnitWroteToTheRenterFilesNothingEither(): void
+    {
+        $this->generalBox();
+        $booking = $this->createBooking();
+        $this->deliverSent(20, 'Le camp de Léon', to: 'jeanne@example.be');
+
+        $this->sync();
+
+        $this->assertSame([], $this->communicationService->timeline($booking));
+    }
+
+    public function testOnAGeneralBoxATypedAddressFilesNothing(): void
+    {
+        $this->generalBox();
+        $booking = $this->createBooking();
+        $this->bookingRepository->addRenterEmail($booking->id, 'tresorier@groupe.example');
+        $this->deliver(10, 'Question', from: 'tresorier@groupe.example');
+
+        $this->sync();
+
+        $this->assertSame([], $this->communicationService->timeline($booking));
+    }
+
+    public function testOnAGeneralBoxTheRenterQuotingTheReferenceIsStillFiled(): void
+    {
+        $this->generalBox();
+        $booking = $this->createBooking();
+        $this->deliver(10, 'Re: Votre réservation [LOC-K7Q2M4]');
+
+        $this->sync();
+
+        $messages = $this->communicationService->timeline($booking);
+        $this->assertCount(1, $messages);
+        $this->assertSame(LinkOrigin::REFERENCE, $messages[0]->linkOrigin);
+    }
+
+    public function testOnAGeneralBoxAReplyToTheSignedAddressIsStillFiled(): void
+    {
+        $this->generalBox();
+        $booking = $this->createBooking();
+        $address = $this->replyAddresses->addressFor(RentalMessageConsumer::CONSUMER_ID, $booking->reference);
+        $this->assertNotNull($address);
+        $this->deliver(10, 'Re: Votre demande', from: 'tresorier@groupe.example', extraHeaders: ['To' => $address]);
+
+        $this->sync();
+
+        $messages = $this->communicationService->timeline($booking);
+        $this->assertCount(1, $messages);
+        $this->assertSame(LinkOrigin::REPLY_ADDRESS, $messages[0]->linkOrigin);
+    }
+
+    public function testOnAGeneralBoxTheRestOfAFiledThreadIsStillFiled(): void
+    {
+        $this->generalBox();
+        $booking = $this->createBooking();
+        $this->deliver(10, 'Re: [LOC-K7Q2M4]', messageId: 'first@example.be');
+        $this->sync();
+        $this->deliver(
+            11,
+            'Une question de plus',
+            messageId: 'second@example.be',
+            extraHeaders: ['In-Reply-To' => '<first@example.be>']
+        );
+
+        $this->sync();
+
+        $messages = $this->communicationService->timeline($booking);
+        $this->assertCount(2, $messages);
+        $this->assertSame(LinkOrigin::THREAD, $messages[1]->linkOrigin);
+    }
+
+    public function testARequestMadeWithAThirdPartysAddressDoesNotOpenTheirMailToTheManager(): void
+    {
+        // A manager files a public request for their own asset with the
+        // federation's address as the renter's: nothing the general box
+        // receives from the federation, or sends it, reaches the booking.
+        $this->generalBox();
+        $booking = $this->createBooking(email: 'federation@example.org');
+        $this->deliver(10, 'Assurance des camps', from: 'federation@example.org');
+        $this->deliverSent(20, 'Re: Assurance des camps', to: 'federation@example.org');
+
+        $this->sync();
+
+        $this->assertSame([], $this->communicationService->timeline($booking));
+        $this->assertSame(0, $this->countRentalAssociations());
+    }
+
+    public function testOnAGeneralBoxTheAddressAloneIsNotEvenAProposition(): void
+    {
+        $this->createBooking();
+
+        $result = $this->plainConsumer()->analyze($this->senderMessage(dedicatedTo: null));
+
+        $this->assertSame([], $result->links);
+        $this->assertSame([], $result->candidates);
+    }
+
+    public function testOnAGeneralBoxTheAddressAloneNeverReachesTheModel(): void
+    {
+        $this->generalBox();
+        $this->twoBookingsOfOneRenter();
+        [$consumer, $llm] = $this->modelConsumer('LOC-K7Q2M5');
+
+        $result = $consumer->analyzeStored($this->storedMessage());
+
+        $this->assertSame([], $result->links);
+        $this->assertSame(0, $llm->calls);
+    }
+
+    public function testOnAGeneralBoxTheModelStillConfirmsAQuotedReference(): void
+    {
+        // The deferred pass keeps its strong sign: a reference quoted by
+        // an address the booking does not know is the model's to confirm.
+        $this->generalBox();
+        $this->createBooking('LOC-K7Q2MX');
+        $this->deliver(10, 'Re: [LOC-K7Q2MX]', from: 'tresorier@groupe.example', body: 'Le trésorier de Jeanne.');
+        $this->sync();
+        [$consumer, $llm] = $this->modelConsumer('LOC-K7Q2MX');
+
+        $result = $consumer->analyzeStored($this->storedMessage());
+
+        $this->assertCount(1, $result->links);
+        $this->assertSame(1, $llm->calls);
     }
 
     public function testAManualAssociationTeachesTheBookingTheSendersAddress(): void
@@ -1184,8 +1353,10 @@ class RentalMessageConsumerTest extends TestCase
         );
     }
 
-    private function senderMessage(string $subject = 'Bonjour'): \Modules\InboundMail\Api\CandidateMessage
-    {
+    private function senderMessage(
+        string $subject = 'Bonjour',
+        ?string $dedicatedTo = 'rental'
+    ): \Modules\InboundMail\Api\CandidateMessage {
         return new \Modules\InboundMail\Api\CandidateMessage(
             mailboxId: $this->mailboxId,
             subject: $subject,
@@ -1197,7 +1368,8 @@ class RentalMessageConsumerTest extends TestCase
             toEmails: [],
             sentAt: new \DateTimeImmutable('2027-07-02 09:30:00'),
             bodyText: '',
-            bodyHtml: ''
+            bodyHtml: '',
+            mailboxDedicatedTo: $dedicatedTo
         );
     }
 
@@ -1984,7 +2156,7 @@ class RentalMessageConsumerTest extends TestCase
 
         // The pass asks only the modules a box is open to; this one is
         // the rentals' own.
-        $this->mailboxRepository->setPurpose($this->mailboxId, \Modules\InboundMail\Api\MailboxPurpose::DEDICATED, 'rental');
+        $this->mailboxRepository->setPurpose($this->mailboxId, MailboxPurpose::DEDICATED, 'rental');
         [$consumer] = $this->modelConsumer('LOC-K7Q2MX');
         $registry = new MessageConsumerRegistry();
         $registry->register($consumer);

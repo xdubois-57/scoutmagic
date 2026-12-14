@@ -175,7 +175,11 @@ final class ScheduledRentalMailTest extends TestCase
             'locations@unite.be',
             'mdp',
             ['INBOX'],
-            true
+            true,
+            // The box the unit reserved to rentals: only there does the
+            // address alone file a message (issue #1523).
+            \Modules\InboundMail\Api\MailboxPurpose::DEDICATED,
+            'rental'
         );
         $this->assetId = (new RentalAssetRepository($this->pdo, $this->encryption))
             ->create('Local', 'Local Saint-Georges', 'local-saint-georges', 60, 1, '18:00', '11:00', null, true);
