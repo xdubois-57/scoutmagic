@@ -22,7 +22,18 @@ while [[ $i -lt ${#args[@]} ]]; do
   a="${args[$i]}"
   case "$a" in
     api|--paginate) ;;
-    -f|-F) if [[ "${path}" == graphql ]]; then i=$((i+1)); else echo "gh: a read must not write ($a)" >&2; exit 9; fi ;;
+    -f|-F)
+      # Only the GraphQL read may carry a field, and only a query: a
+      # mutation or a subscription is a write whatever the path.
+      [[ "${path}" == graphql ]] || { echo "gh: a read must not write ($a)" >&2; exit 9; }
+      i=$((i+1))
+      value="${args[$i]}"
+      if [[ "${value}" == query=* ]]; then
+        is_query='^[[:space:]]*query[[:space:]({]'
+        is_write='(^|[^A-Za-z_])(mutation|subscription)([^A-Za-z_]|$)'
+        [[ "${value#query=}" =~ ${is_query} ]] || { echo "gh: a read must send a query ($a)" >&2; exit 9; }
+        if [[ "${value}" =~ ${is_write} ]]; then echo "gh: a read must not mutate ($a)" >&2; exit 9; fi
+      fi ;;
     -X|--method|--input) echo "gh: a read must not write ($a)" >&2; exit 9 ;;
     --jq) i=$((i+1)); jq_filter="${args[$i]}" ;;
     *) path="$a" ;;
@@ -42,6 +53,13 @@ echo "${n}" >"${count_file}"
 if [[ -n "$jq_filter" ]]; then jq -r "$jq_filter" "$file"; else cat "$file"; fi
 MOCK
 chmod +x "${tmp}/gh"
+# The guard itself: a mutation, or anything that is not a query, is refused on
+# the GraphQL path too (Claude review, issue #1583).
+for bad in 'query=mutation { x }' 'query=query { a } mutation { b }' 'query=subscription { s }'; do
+  code=0
+  "${tmp}/gh" api graphql -f "${bad}" >/dev/null 2>&1 || code=$?
+  [[ "${code}" == 9 ]] || fail "the mock must refuse [${bad}] on the GraphQL path"
+done
 
 repo="repos/xdubois-57/scoutmagic"
 fixture() { # fixture <api path> <json>
