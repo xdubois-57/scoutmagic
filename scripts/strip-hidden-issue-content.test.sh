@@ -9,6 +9,8 @@ FORMULA='$texte$'
 SPACED='$ texte$'
 M='⚠️ [contenu caché retiré automatiquement]'
 fail() { echo "FAIL: $*" >&2; exit 1; }
+# An image under a hovered element: kept as it is, wherever the rules look at it.
+HOVER_IMG='<span title="survol"><img src="/a.png"></span>'
 
 # Characters are built from their code points by python3, never written
 # literally in this file, nor by `printf` escapes, whose output depends on
@@ -435,7 +437,7 @@ expect "$M" '<span title="consigne cachée"><img></span>'
 expect "$M" '<span title="consigne cachée"><img src=""></span>'
 expect "$M" '[<img>](<a whole hidden sentence>)'
 expect "$M" '[<img src="">](https://exemple.test/x)'
-expect '<span title="survol"><img src="/a.png"></span>' '<span title="survol"><img src="/a.png"></span>'
+expect "${HOVER_IMG}" "${HOVER_IMG}"
 expect '[<img src="/a.png">](https://exemple.test/x)' '[<img src="/a.png">](https://exemple.test/x)'
 expect '[<img src="/a.png">](https://exemple.test/x)' '[<img src="/a.png">](https://exemple.test/x)'
 # A closing tag carrying attributes: HTML discards them, nobody sees them.
@@ -494,7 +496,7 @@ expect '<span title="survol">texte</span>' '<span title="survol">texte</span>'
 expect "${M}" '<span title="texte libre"><span></span></span>'
 expect "${M}" '<span title="texte libre"> <b><i>&nbsp;</i></b> </span>'
 expect "${M}" '<a name="x"><span></span></a>'
-expect '<span title="survol"><img src="/a.png"></span>' '<span title="survol"><img src="/a.png"></span>'
+expect "${HOVER_IMG}" "${HOVER_IMG}"
 expect '<span title="survol"><b>texte</b></span>' '<span title="survol"><b>texte</b></span>'
 # A destination across lines, or with nested parentheses, hides just the same.
 expect "${M}" '[](
@@ -542,7 +544,7 @@ expect '<video src="/a.mp4" poster="/p.png" controls width="320"></video>' '<vid
 # only that is empty (Claude review on #1825); a checkbox or an image shows.
 expect "${M}" '<span title="secret"><sometag></span>'
 expect "${M}" '<span title="secret"><some-tag data-x="y"></some-tag></span>'
-expect '<span title="survol"><img src="/a.png"></span>' '<span title="survol"><img src="/a.png"></span>'
+expect "${HOVER_IMG}" "${HOVER_IMG}"
 expect '<span title="survol">texte<sometag></span>' '<span title="survol">texte<sometag></span>'
 expect "${M}" '[<sometag>](https://example.org/secret-instruction)'
 expect '[<https://example.org>](https://example.org/lien)' '[<https://example.org>](https://example.org/lien)'
