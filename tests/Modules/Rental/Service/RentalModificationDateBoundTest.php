@@ -30,6 +30,7 @@ use Modules\Rental\Service\RentalException;
 use Modules\Rental\Service\RentalModificationService;
 use Modules\Rental\Service\RentalOccupancyGuard;
 use Modules\Rental\Service\RentalPricingService;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 use Tests\Modules\Rental\RentalTestHelper;
@@ -43,6 +44,7 @@ use Tests\Modules\Rental\RentalTestHelper;
  * this one. And whatever moves a stay to a departure already past writes a
  * line in the site journal, which the retention purge does not touch.
  */
+#[Group('database')]
 final class RentalModificationDateBoundTest extends TestCase
 {
     /** In the scout year 2026-2027: the previous one starts on 2025-09-01. */
