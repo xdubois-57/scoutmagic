@@ -64,4 +64,5 @@ qu'à repartir de zéro après des essais.
 > Les mouvements plus vieux que la durée de conservation réglée (cinq
 > ans par défaut, un an au minimum) sont purgés automatiquement, un
 > exercice par mois, le plus ancien d'abord. Une créance qu'ils
-> payaient reste payée : son règlement est conservé.
+> payaient reste payée : son règlement est conservé. Un mouvement ne
+> se rattache pas à un exercice antérieur au précédent.

@@ -16,6 +16,8 @@ use Core\Privacy\ErasureResult;
 use Core\Privacy\PersonalDataProvider;
 use Core\Privacy\PrivacySubject;
 use Core\Security\EncryptionService;
+use Modules\Finance\Api\ExpectedReceivableInterface;
+use Modules\Finance\Api\ReceivableMovement;
 use Modules\InboundMail\Api\LinkOrigin;
 use Modules\InboundMail\Privacy\InboundMailPersonalDataProvider;
 use Modules\InboundMail\Repository\InboundMessageRepository;
@@ -24,8 +26,11 @@ use Modules\Rental\Privacy\RentalProcessingDeclarations;
 use Modules\Rental\Repository\RentalAggregateRepository;
 use Modules\Rental\Repository\RentalBookingRepository;
 use Modules\Rental\Repository\RentalDocumentRepository;
+use Modules\Rental\Repository\RentalPaymentRepository;
 use Modules\Rental\Repository\RentalReminderRepository;
+use Modules\Rental\Service\RentalPaymentService;
 use Modules\Rental\Service\RentalRetentionService;
+use Tests\Modules\Rental\RentalTestHelper;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Support\Privacy\ModulePrivacyTestCase;
 
@@ -258,6 +263,100 @@ final class RentalPrivacyTest extends ModulePrivacyTestCase
 
         $purge->purge($keptUntil);
         $this->assertSame(0, $this->countWhere('rental_bookings', 'id = ?', [$contract]), 'Gone on the date announced.');
+    }
+
+    /**
+     * The preview counts from the same last fact as the purge (#1533): a
+     * kept booking changed after its stay is announced, and kept, for as
+     * much longer as the purge keeps it.
+     */
+    public function testAKeptBookingChangedLaterIsAnnouncedAndKeptUntilItsLastFactRunsOut(): void
+    {
+        $subject = new PrivacySubject([], [], ['renter@example.org']);
+        $provider = new RentalPersonalDataProvider($this->context);
+        $contract = $this->booking('LOC-2', 'renter@example.org', 'Léa Dupont', 'confirmed');
+        $atTheStay = self::previewLine($provider->erasurePreview($subject, self::erasureContext()), 'kept_bookings')
+            ->keptUntil;
+        $this->assertNotNull($atTheStay);
+
+        // The scout year of that change, as an installation running then has it.
+        $this->pdo->exec(
+            "INSERT INTO scout_years (label, start_date, end_date) VALUES ('2028-2029', '2028-09-01', '2029-08-31')"
+        );
+        $this->pdo->prepare(
+            "INSERT INTO entity_changes (entity_type, entity_id, field_key, source, created_at)
+             VALUES ('rental_booking', ?, 'status_changed', 'human', '2029-02-01 10:00:00')"
+        )->execute([$contract]);
+        $keptUntil = self::previewLine($provider->erasurePreview($subject, self::erasureContext()), 'kept_bookings')
+            ->keptUntil;
+        $this->assertNotNull($keptUntil);
+        $this->assertGreaterThan($atTheStay, $keptUntil);
+
+        $purge = new RentalRetentionService(
+            new RentalBookingRepository($this->pdo, $this->encryption),
+            new RentalDocumentRepository($this->pdo),
+            new RentalAggregateRepository($this->pdo),
+            new RentalReminderRepository($this->pdo),
+            $this->context->settings,
+            $this->context->journal,
+            $this->pdo,
+            new FileRepository($this->pdo),
+            null,
+            sys_get_temp_dir()
+        );
+        $purge->purge($keptUntil->modify('-1 day'));
+        $this->assertSame(1, $this->countWhere('rental_bookings', 'id = ?', [$contract]), 'Kept until the date announced.');
+        $purge->purge($keptUntil);
+        $this->assertSame(0, $this->countWhere('rental_bookings', 'id = ?', [$contract]), 'Gone on the date announced.');
+    }
+
+    public function testAConfirmedBookingPaidLaterIsAnnouncedAndKeptUntilItsPaymentRunsOut(): void
+    {
+        // Confirmed, never closed: no final state to stand for the payment.
+        $contract = $this->booking('LOC-2', 'renter@example.org', 'Léa Dupont', 'confirmed');
+        $this->pdo->prepare('UPDATE rental_bookings SET rental_receivable_id = 4242 WHERE id = ?')
+            ->execute([$contract]);
+        $this->pdo->exec(
+            "INSERT INTO scout_years (label, start_date, end_date) VALUES ('2029-2030', '2029-09-01', '2030-08-31')"
+        );
+        $receivables = $this->createStub(ExpectedReceivableInterface::class);
+        $receivables->method('getReceivableMovements')->willReturn([
+            new ReceivableMovement('', '', null, 30000, true, null, null, null, false, true),
+            new ReceivableMovement('2030-03-01', 'Location', 'Léa Dupont', 45000, true, 17),
+        ]);
+        $subject = new PrivacySubject([], [], ['renter@example.org']);
+
+        $provider = new RentalPersonalDataProvider($this->context, $receivables);
+        $keptUntil = self::previewLine($provider->erasurePreview($subject, self::erasureContext()), 'kept_bookings')
+            ->keptUntil;
+        $this->assertSame(
+            '2037-08-31',
+            $keptUntil?->format('Y-m-d'),
+            'Seven years after the close of the scout year of the payment, not of the stay.'
+        );
+
+        $purge = new RentalRetentionService(
+            new RentalBookingRepository($this->pdo, $this->encryption),
+            new RentalDocumentRepository($this->pdo),
+            new RentalAggregateRepository($this->pdo),
+            new RentalReminderRepository($this->pdo),
+            $this->context->settings,
+            $this->context->journal,
+            $this->pdo,
+            new FileRepository($this->pdo),
+            null,
+            sys_get_temp_dir(),
+            new RentalPaymentService(
+                new RentalPaymentRepository($this->pdo, $this->encryption),
+                RentalTestHelper::bookingAudit($this->pdo, $this->encryption),
+                $this->context->journal,
+                $receivables
+            )
+        );
+        $purge->purge($keptUntil->modify('-1 day'));
+        $this->assertSame(1, $this->countWhere('rental_bookings', 'id = ?', [$contract]), 'Kept until that date.');
+        $purge->purge($keptUntil);
+        $this->assertSame(0, $this->countWhere('rental_bookings', 'id = ?', [$contract]), 'Gone on that date.');
     }
 
     public function testAManagersActionsLoseTheirAuthorAndTheCoreCanDeleteTheMember(): void

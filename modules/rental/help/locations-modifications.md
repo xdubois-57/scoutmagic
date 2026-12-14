@@ -15,8 +15,8 @@ related: locations-reservation, locations-signatures, locations-documents, locat
 
 Les dates, les participants, les unités ou une remise sur le prix se
 changent sur la page « Modifications » de la réservation. Le locataire
-ne modifie rien lui-même : il contacte l'unité, et vous faites le
-changement ici.
+ne modifie rien lui-même : il vous contacte. Un départ antérieur à
+l'année scoute précédente est refusé.
 
 ## Avant le premier envoi du contrat
 

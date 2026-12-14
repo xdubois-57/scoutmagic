@@ -228,6 +228,18 @@ class ScoutYearService
     }
 
     /**
+     * The first day of the scout year before the one $date falls in — the
+     * earliest a stay may still be entered or moved to (#1533).
+     * September 2026 → "2025-09-01". August 2026 → "2024-09-01".
+     */
+    public static function previousYearStart(\DateTimeInterface $date): string
+    {
+        $startYear = (int) explode('-', self::previousLabel(self::labelForDate($date)))[0];
+
+        return sprintf('%d-09-01', $startYear);
+    }
+
+    /**
      * Determine the scout year label for a given date.
      * September 2025 → "2025-2026". August 2026 → "2025-2026".
      */

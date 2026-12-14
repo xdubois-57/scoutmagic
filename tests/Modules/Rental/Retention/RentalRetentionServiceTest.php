@@ -527,8 +527,10 @@ class RentalRetentionServiceTest extends TestCase
         );
     }
 
-    public function testTheJournalEntryIsNotTheLastSurvivingTraceOfWhatWasDeleted(): void
+    public function testTheJournalEntryNamesTheReferencesAndNothingAboutThePerson(): void
     {
+        // The references, so a booking that should not have gone can be
+        // named afterwards (#1533) — and nothing a renter typed.
         $this->createBooking('LOC-2A3B4C', '2018-07-01', '2018-07-04');
         $this->service->purge(new \DateTimeImmutable('2026-01-01'));
 
@@ -536,9 +538,126 @@ class RentalRetentionServiceTest extends TestCase
             ->fetchAll(\PDO::FETCH_ASSOC);
 
         $this->assertCount(1, $rows);
+        $this->assertSame(
+            ['count' => 1, 'cutoff' => '2018-08-31', 'references' => ['LOC-2A3B4C']],
+            json_decode((string) $rows[0]['context'], true)
+        );
         $text = (string) $rows[0]['description'] . (string) $rows[0]['context'];
-        $this->assertStringNotContainsString('Jeanne', $text);
-        $this->assertStringNotContainsString('LOC-2A3B4C', $text);
+        foreach (['Jeanne', 'Martin', 'jeanne@example.be', '495', 'Nulle Part'] as $personal) {
+            $this->assertStringNotContainsString($personal, $text);
+        }
+    }
+
+    // ── The last fact, not the departure (#1533) ────────────────────────
+
+    public function testABookingReceivedRecentlyAndMovedTo2010Survives(): void
+    {
+        // Received within the retention, its stay then moved far back.
+        $booking = $this->createBooking('LOC-4C5D6E', '2025-07-01', '2025-07-04', BookingStatus::CONFIRMED);
+        $this->bookingRepository->setStay($booking->id, '2010-01-01', '2010-01-02', 1, 20);
+
+        $this->assertSame(0, $this->service->purge(new \DateTimeImmutable('2026-01-01')));
+        $this->assertSame(1, $this->countBookings());
+    }
+
+    public function testAnOldBookingWithARecentHistoryEntrySurvives(): void
+    {
+        $booking = $this->createBooking('LOC-2A3B4C', '2018-07-01', '2018-07-04');
+        $this->historyEntryAt($booking->id, '2024-03-01 09:00:00');
+
+        $this->assertSame(0, $this->service->purge(new \DateTimeImmutable('2026-01-01')));
+        $this->assertSame(1, $this->countBookings());
+    }
+
+    public function testAHistoryEntryOnTheCutoffDayItselfIsOutOfRetention(): void
+    {
+        $booking = $this->createBooking('LOC-2A3B4C', '2018-07-01', '2018-07-04');
+        $this->historyEntryAt($booking->id, '2018-08-31 23:59:59');
+
+        $this->assertSame(1, $this->service->purge(new \DateTimeImmutable('2026-01-01')));
+    }
+
+    public function testAnOldBookingWithARecentFinalStateSurvives(): void
+    {
+        $booking = $this->createBooking('LOC-2A3B4C', '2018-07-01', '2018-07-04', BookingStatus::CONFIRMED);
+        $this->bookingRepository->setStatus(
+            $booking->id,
+            BookingStatus::CLOSED,
+            new \DateTimeImmutable('2023-05-02 08:00')
+        );
+
+        $this->assertSame(0, $this->service->purge(new \DateTimeImmutable('2026-01-01')));
+    }
+
+    public function testAnOldBookingWithNoActivityDuringTheRetentionIsStillPurged(): void
+    {
+        $booking = $this->createBooking('LOC-2A3B4C', '2018-07-01', '2018-07-04');
+        $this->historyEntryAt($booking->id, '2018-07-05 10:00:00');
+
+        $this->assertSame(1, $this->service->purge(new \DateTimeImmutable('2026-01-01')));
+        $this->assertSame(0, $this->countBookings());
+    }
+
+    public function testAnOldBookingWithAPaymentWithinTheRetentionSurvives(): void
+    {
+        $booking = $this->createBooking('LOC-2A3B4C', '2018-07-01', '2018-07-04');
+        $this->payments->ensureReceivable($booking, $this->paymentSettings());
+        $this->imputePayment($booking, '2022-10-03');
+
+        $this->assertSame(0, $this->service->purge(new \DateTimeImmutable('2026-01-01')));
+        $this->assertSame(1, $this->countReceivables());
+    }
+
+    public function testAnOldBookingWhosePaymentIsOutOfRetentionTooIsPurged(): void
+    {
+        $booking = $this->createBooking('LOC-2A3B4C', '2018-07-01', '2018-07-04');
+        $this->payments->ensureReceivable($booking, $this->paymentSettings());
+        $this->imputePayment($booking, '2018-07-10');
+
+        $this->assertSame(1, $this->service->purge(new \DateTimeImmutable('2026-01-01')));
+        $this->assertSame(0, $this->countReceivables());
+    }
+
+    /** A payment matched to the booking's receivable by its communication, booked on $date. */
+    private function imputePayment(RentalBooking $booking, string $date): void
+    {
+        $yearId = (int) $this->pdo->query("SELECT id FROM scout_years WHERE label = '2018-2019'")->fetchColumn();
+        $transactionId = (new TransactionRepository($this->pdo, $this->encryption))->create(
+            $this->accountId,
+            $yearId,
+            null,
+            $date,
+            'Location',
+            450.00,
+            null,
+            null,
+            'import',
+            null,
+            'Jeanne Martin'
+        );
+        $receivableId = (int) $this->pdo->query(
+            "SELECT id FROM finance_expected_receivables WHERE source_module = 'rental' AND source_reference_id = "
+            . $booking->id . ' ORDER BY id LIMIT 1'
+        )->fetchColumn();
+        $stmt = $this->pdo->prepare(
+            'INSERT INTO finance_receivable_allocations'
+            . " (transaction_id, receivable_id, amount_cents, source, created_at) VALUES (?, ?, 45000, 'auto', ?)"
+        );
+        $stmt->execute([$transactionId, $receivableId, $date . ' 06:00:00']);
+    }
+
+    private function historyEntryAt(int $bookingId, string $at): void
+    {
+        RentalTestHelper::bookingAudit($this->pdo, $this->encryption)->record(
+            $bookingId,
+            BookingAudit::STATUS_CHANGED,
+            'Demande reçue',
+            'Confirmé',
+            null,
+            7
+        );
+        $stmt = $this->pdo->prepare('UPDATE entity_changes SET created_at = ? WHERE entity_id = ? AND entity_type = ?');
+        $stmt->execute([$at, $bookingId, BookingAudit::ENTITY_TYPE]);
     }
 
     // ── The statistics keep working afterwards (§6.34) ──────────────────
@@ -620,14 +739,9 @@ class RentalRetentionServiceTest extends TestCase
     public function testThePurgeTakesTheBookingsChangeHistoryWithIt(): void
     {
         $bookingId = $this->createBooking('LOC-2A3B4C', '2018-07-01', '2018-07-04')->id;
-        RentalTestHelper::bookingAudit($this->pdo, $this->encryption)->record(
-            $bookingId,
-            \Modules\Rental\Audit\BookingAudit::STATUS_CHANGED,
-            'Demande reçue',
-            'Confirmé',
-            null,
-            7
-        );
+        // Written while the stay was still within the retention: a recent
+        // entry would keep the booking (#1533).
+        $this->historyEntryAt($bookingId, '2018-07-05 10:00:00');
         $this->assertCount(
             1,
             RentalTestHelper::bookingHistory($this->pdo, $this->encryption, $bookingId)

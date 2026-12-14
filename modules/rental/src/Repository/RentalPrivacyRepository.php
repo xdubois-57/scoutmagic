@@ -148,28 +148,59 @@ class RentalPrivacyRepository
     }
 
     /**
-     * Of $bookingIds, those the unit keeps — with the date each one's stay ended
-     * and the end of the scout year it fell in (null when no year covers it).
+     * Of $bookingIds, those the unit keeps — with each one's last fact and
+     * the end of the scout year it fell in (null when no year covers it).
+     *
+     * The last fact is what the retention purge reads (#1533): the most
+     * recent of the departure, the request's receipt, its passage to a
+     * final state and the last entry of its history. The last payment,
+     * which lives in Finance, is not read here: the caller adds it through
+     * the receivable this returns, and asks yearEndOf() again when it is
+     * the later date.
      *
      * @param list<int> $bookingIds
-     * @return list<array{id: int, departure_date: string, year_end: ?string}>
+     * @return list<array{id: int, last_fact: string, year_end: ?string, receivable_id: ?int}>
      */
     public function keptBookings(array $bookingIds): array
     {
-        return array_map(static fn(array $row): array => [
-            'id' => (int) $row['id'],
-            'departure_date' => (string) $row['departure_date'],
-            'year_end' => $row['year_end'] !== null ? (string) $row['year_end'] : null,
-        ], $this->rows->fetchAll(
-            "SELECT b.id, b.departure_date,
-                (SELECT MAX(y.end_date) FROM scout_years y
-                 WHERE y.start_date <= b.departure_date AND y.end_date >= b.departure_date) AS year_end
+        $rows = $this->rows->fetchAll(
+            "SELECT b.id, b.departure_date, b.received_at, b.final_at, b.rental_receivable_id,
+                (SELECT MAX(c.created_at) FROM entity_changes c
+                 WHERE c.entity_type = 'rental_booking' AND c.entity_id = b.id) AS last_history
              FROM rental_bookings b
              WHERE b.id IN ({in}) AND (b.status IN ('confirmed', 'closed') OR b.conditions_accepted_at IS NOT NULL
                 OR b.rental_receivable_id IS NOT NULL OR b.security_deposit_status <> 'none')
              ORDER BY b.id",
             $bookingIds
-        ));
+        );
+        $kept = [];
+        foreach ($rows as $row) {
+            $lastFact = max(array_map(
+                static fn(mixed $date): string => substr((string) $date, 0, 10),
+                array_filter(
+                    [$row['departure_date'], $row['received_at'], $row['final_at'], $row['last_history']],
+                    static fn(mixed $date): bool => $date !== null && $date !== ''
+                )
+            ));
+            $kept[] = [
+                'id' => (int) $row['id'],
+                'last_fact' => $lastFact,
+                'year_end' => $this->yearEndOf($lastFact),
+                'receivable_id' => $row['rental_receivable_id'] !== null ? (int) $row['rental_receivable_id'] : null,
+            ];
+        }
+
+        return $kept;
+    }
+
+    /** The end of the scout year $date (`Y-m-d`) falls in; null when no year covers it. */
+    public function yearEndOf(string $date): ?string
+    {
+        $stmt = $this->pdo->prepare('SELECT MAX(end_date) FROM scout_years WHERE start_date <= ? AND end_date >= ?');
+        $stmt->execute([$date, $date]);
+        $end = $stmt->fetchColumn();
+
+        return $end !== false && $end !== null ? (string) $end : null;
     }
 
     /**

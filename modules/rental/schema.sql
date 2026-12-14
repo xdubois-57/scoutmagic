@@ -447,8 +447,9 @@ CREATE TABLE IF NOT EXISTS rental_bookings (
     -- the dates, so it can never disagree with the calendar.
     status VARCHAR(30) NOT NULL DEFAULT 'received',
     received_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    -- When the booking reached a final state, and therefore when its
-    -- retention clock starts. Never `received_at`.
+    -- When the booking reached a final state: one of the facts the
+    -- retention purge reads, with the departure, `received_at`, the last
+    -- history entry and the last payment — the most recent decides (#1533).
     final_at DATETIME NULL,
 
     -- ── Temporary hold (§6.14) ───────────────────────────────────────

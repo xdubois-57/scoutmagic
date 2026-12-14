@@ -26,10 +26,12 @@ use Core\Privacy\PrivacySubject;
 use Core\Scheduler\TaskContext;
 use Core\Service\DateInput;
 use Core\Security\EncryptionService;
+use Modules\Finance\Api\ExpectedReceivableInterface;
 use Modules\Rental\Booking\BookingStatus;
 use Modules\Rental\Mail\RentalMessageConsumer;
 use Modules\Rental\Repository\RentalBookingRepository;
 use Modules\Rental\Repository\RentalPrivacyRepository;
+use Modules\Rental\Service\RentalPaymentService;
 use Modules\Rental\Service\RentalRetentionService;
 
 /**
@@ -77,12 +79,21 @@ final class RentalPersonalDataProvider implements PersonalDataProvider, CitesPol
 
     private string $storagePath;
 
-    public function __construct(TaskContext $context)
+    /**
+     * Finance's receivables, for the date of a kept booking's last payment
+     * (#1533) — resolved as the purge resolves them, so the preview and the
+     * purge read the same facts. Null with Finance disabled.
+     */
+    private ?ExpectedReceivableInterface $receivables;
+
+    public function __construct(TaskContext $context, ?ExpectedReceivableInterface $receivables = null)
     {
         $this->repository = new RentalPrivacyRepository($context->connection->getPdo(), $context->encryption);
         $this->encryption = $context->encryption;
         $this->settings = $context->settings;
         $this->storagePath = $context->storagePath;
+        $resolved = $receivables ?? $context->getOptional(ExpectedReceivableInterface::class);
+        $this->receivables = $resolved instanceof ExpectedReceivableInterface ? $resolved : null;
     }
 
     public function moduleId(): string
@@ -171,8 +182,9 @@ final class RentalPersonalDataProvider implements PersonalDataProvider, CitesPol
                 ErasureAction::Keep,
                 count($kept),
                 'Contrat et pièces comptables de l\'unité : conservés jusqu\'à la suppression automatique des '
-                    . 'locations, à la fin du délai compté depuis la fin de l\'année scoute du séjour.',
-                $this->keptUntil($kept)
+                    . 'locations, à la fin du délai compté depuis la fin de l\'année scoute de leur dernier '
+                    . 'mouvement (séjour, demande, clôture, modification ou paiement).',
+                $this->keptUntil($this->withLastPayment($kept))
             ),
             new ErasurePreviewLine(
                 self::LEARNED_ADDRESSES,
@@ -253,12 +265,52 @@ final class RentalPersonalDataProvider implements PersonalDataProvider, CitesPol
     }
 
     /**
+     * $kept with each booking's last payment counted as a fact (#1533),
+     * read from Finance exactly as RentalRetentionService::purge() reads
+     * it — a confirmed booking never closed can be paid long after its
+     * stay, and the purge waits for that payment to run out too.
+     *
+     * When Finance cannot answer, the purge keeps the booking until it can;
+     * the preview then announces what the booking's own dates give, the
+     * earliest the purge could act.
+     *
+     * @param list<array{id: int, last_fact: string, year_end: ?string, receivable_id: ?int}> $kept
+     * @return list<array{id: int, last_fact: string, year_end: ?string, receivable_id: ?int}>
+     */
+    private function withLastPayment(array $kept): array
+    {
+        if ($this->receivables === null) {
+            return $kept;
+        }
+        foreach ($kept as $i => $row) {
+            if ($row['receivable_id'] === null) {
+                continue;
+            }
+            try {
+                $lastPayment = RentalRetentionService::lastPaymentDate($this->receivables->getReceivableMovements(
+                    RentalPaymentService::SOURCE_MODULE,
+                    $row['receivable_id']
+                ));
+            } catch (\Throwable) {
+                continue;
+            }
+            if ($lastPayment !== null && $lastPayment > $row['last_fact']) {
+                $kept[$i]['last_fact'] = $lastPayment;
+                $kept[$i]['year_end'] = $this->repository->yearEndOf($lastPayment);
+            }
+        }
+
+        return $kept;
+    }
+
+    /**
      * When the purge will have taken the last of the kept bookings: the
-     * close of the scout year of the stay, plus the module's retention (a
+     * close of the scout year of each one's last fact (#1533), plus the
+     * module's retention (a
      * value that is not a positive integer falls back on the default, as
      * the purge itself does).
      *
-     * @param list<array{id: int, departure_date: string, year_end: ?string}> $kept
+     * @param list<array{id: int, last_fact: string, year_end: ?string, receivable_id: ?int}> $kept
      */
     private function keptUntil(array $kept): ?\DateTimeImmutable
     {
@@ -269,9 +321,9 @@ final class RentalPersonalDataProvider implements PersonalDataProvider, CitesPol
         $years = is_numeric($configured) && (int) $configured > 0
             ? (int) $configured
             : RentalRetentionService::DEFAULT_RETENTION_YEARS;
-        $latest = max(array_map(static fn(array $row): string => $row['year_end'] ?? $row['departure_date'], $kept));
+        $latest = max(array_map(static fn(array $row): string => $row['year_end'] ?? $row['last_fact'], $kept));
 
-        return DateInput::requireFromStorage($latest, 'rental_bookings.departure_date')
+        return DateInput::requireFromStorage($latest, 'a kept booking\'s last fact')
             ->modify('+' . $years . ' years');
     }
 
