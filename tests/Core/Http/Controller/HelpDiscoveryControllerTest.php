@@ -12,12 +12,16 @@ namespace Tests\Core\Http\Controller;
 use Core\Config\AppClock;
 use Core\Config\SettingRepository;
 use Core\Config\SettingService;
+use Core\GettingStarted\GettingStartedRepository;
+use Core\GettingStarted\GettingStartedStep;
 use Core\Help\Discovery\DiscoveryService;
 use Core\Help\Discovery\SeenTopicRepository;
 use Core\Help\HelpRegistry;
 use Core\Help\HelpService;
 use Core\Http\Controller\HelpDiscoveryController;
+use Core\Http\FlashMessage;
 use Core\Http\Request;
+use Core\Http\Response;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use PHPUnit\Framework\TestCase;
@@ -237,9 +241,68 @@ final class HelpDiscoveryControllerTest extends TestCase
         $this->assertNull($this->seenTopics->snoozedUntil($this->accountId));
     }
 
+    public function testTheResetGivesTheGettingStartedCardBackAndLeavesEverythingElse(): void
+    {
+        $gettingStarted = new GettingStartedRepository($this->pdo);
+        $gettingStarted->hide($this->accountId);
+        $gettingStarted->settle($this->accountId, GettingStartedStep::Calendar);
+        $gettingStarted->settle($this->accountId, GettingStartedStep::FamilyEmail);
+        // The welcome dialog's own refusals (§8.111) are not the card's:
+        // giving them back would open that dialog again by itself.
+        $this->pdo->prepare(
+            'UPDATE user_accounts SET push_invitation_dismissed_at = ?, '
+            . 'passkey_invitation_dismissed_at = ? WHERE id = ?'
+        )->execute(['2026-01-01 10:00:00', '2026-01-01 10:00:00', $this->accountId]);
+        $other = $this->otherAccount();
+        $gettingStarted->hide($other);
+        $gettingStarted->settle($other, GettingStartedStep::Calendar);
+
+        $this->postReset($this->controller($gettingStarted));
+        // Twice: the second press finds nothing left to give back.
+        $this->postReset($this->controller($gettingStarted));
+
+        $this->assertFalse($gettingStarted->isHidden($this->accountId));
+        $this->assertSame([], $gettingStarted->settledSteps($this->accountId));
+        $this->assertFalse($gettingStarted->hasAnythingToReset($this->accountId));
+        $dismissed = $this->pdo->query(
+            'SELECT push_invitation_dismissed_at, passkey_invitation_dismissed_at FROM user_accounts WHERE id = '
+            . $this->accountId
+        )->fetch(\PDO::FETCH_NUM);
+        $this->assertSame(['2026-01-01 10:00:00', '2026-01-01 10:00:00'], $dismissed);
+        $this->assertTrue($gettingStarted->isHidden($other), 'Another account keeps its own choices.');
+        $this->assertSame([GettingStartedStep::Calendar], $gettingStarted->settledSteps($other));
+    }
+
+    public function testTheResetWithoutAValidTokenLeavesTheCardHidden(): void
+    {
+        $gettingStarted = new GettingStartedRepository($this->pdo);
+        $gettingStarted->hide($this->accountId);
+
+        $this->controller($gettingStarted)->reset(new Request('POST', '/account/discovery/reset', [], [], [], []), []);
+
+        $this->assertTrue($gettingStarted->isHidden($this->accountId));
+    }
+
+    public function testAResetThatFailsSaysSoAndForgetsNoTip(): void
+    {
+        $this->seenTopics->markSeen($this->accountId, ['publipostage']);
+        $failing = new class ($this->pdo) extends GettingStartedRepository {
+            public function reset(int $accountId): void
+            {
+                throw new \PDOException('database gone');
+            }
+        };
+
+        $response = $this->postReset($this->controller($failing));
+
+        $this->assertSame('/account', $response->getHeaders()['Location'] ?? null);
+        $this->assertSame('error', FlashMessage::get()['type'] ?? null);
+        $this->assertSame(['publipostage'], $this->seenTopics->findSeenIds($this->accountId));
+    }
+
     // --- Plumbing ------------------------------------------------------
 
-    private function controller(): HelpDiscoveryController
+    private function controller(?GettingStartedRepository $gettingStarted = null): HelpDiscoveryController
     {
         $twig = TestTwig::create();
 
@@ -250,8 +313,25 @@ final class HelpDiscoveryControllerTest extends TestCase
                 $this->seenTopics,
                 $this->settings
             ),
-            $this->seenTopics
+            $this->seenTopics,
+            $gettingStarted
         );
+    }
+
+    private function postReset(HelpDiscoveryController $controller): Response
+    {
+        return $controller->reset(
+            new Request('POST', '/account/discovery/reset', [], ['_csrf_token' => CsrfGuard::generateToken()], [], []),
+            []
+        );
+    }
+
+    private function otherAccount(): int
+    {
+        $stmt = $this->pdo->prepare('INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES (?, ?)');
+        $stmt->execute(['other@test.be', hash('sha256', 'other@test.be')]);
+
+        return (int) $this->pdo->lastInsertId();
     }
 
     /**

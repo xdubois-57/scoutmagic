@@ -107,4 +107,33 @@ final class GettingStartedRepositoryTest extends TestCase
         $count = $this->pdo->query('SELECT COUNT(*) FROM getting_started_settled_steps')->fetchColumn();
         $this->assertSame(0, (int) $count);
     }
+
+    public function testThereIsNothingToResetUntilTheCardIsHiddenOrAStepSettled(): void
+    {
+        $this->assertFalse($this->repository->hasAnythingToReset($this->accountId));
+
+        $this->repository->settle($this->accountId, GettingStartedStep::FamilyEmail);
+        $this->assertTrue($this->repository->hasAnythingToReset($this->accountId));
+        $this->assertFalse($this->repository->hasAnythingToReset($this->otherAccountId));
+
+        $this->repository->reset($this->accountId);
+        $this->repository->hide($this->accountId);
+        $this->assertTrue($this->repository->hasAnythingToReset($this->accountId));
+    }
+
+    public function testTheResetGivesBackThatAccountsCardOnlyAndCanBeRepeated(): void
+    {
+        $this->repository->hide($this->accountId);
+        $this->repository->settle($this->accountId, GettingStartedStep::Calendar);
+        $this->repository->hide($this->otherAccountId);
+        $this->repository->settle($this->otherAccountId, GettingStartedStep::Calendar);
+
+        $this->repository->reset($this->accountId);
+        $this->repository->reset($this->accountId);
+
+        $this->assertFalse($this->repository->isHidden($this->accountId));
+        $this->assertSame([], $this->repository->settledSteps($this->accountId));
+        $this->assertTrue($this->repository->isHidden($this->otherAccountId));
+        $this->assertSame([GettingStartedStep::Calendar], $this->repository->settledSteps($this->otherAccountId));
+    }
 }

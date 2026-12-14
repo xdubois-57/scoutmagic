@@ -7180,12 +7180,17 @@ $frontController->registerController(
 // endpoint recomputes the account's eligible set to revalidate the ids a
 // browser claims to have read, which needs every module's topics
 // registered.
+// « Bien démarrer dans votre unité » (§8.131): built here because
+// « Revoir les astuces » gives its card back too (#1829); the home page's
+// card and its controller below share this same repository.
+$gettingStartedRepository = new \Core\GettingStarted\GettingStartedRepository($pdo);
 $frontController->registerController(
     \Core\Http\Controller\HelpDiscoveryController::class,
     new \Core\Http\Controller\HelpDiscoveryController(
         $twig,
         $helpDiscoveryService,
-        $seenHelpTopicRepository
+        $seenHelpTopicRepository,
+        $gettingStartedRepository
     )
 );
 // The welcome dialog (§8.111). Here rather than next to the other
@@ -7479,8 +7484,8 @@ $memberPageService = new \Core\Member\MemberPageService(
 // answers, share one repository. The card reads the welcome dialog's two
 // refusals (§8.111) — a « Plus tard » there settles the same step here —
 // and asks the calendar module through $moduleHooks at request time, so it
-// sees that hook whichever later block registers it.
-$gettingStartedRepository = new \Core\GettingStarted\GettingStartedRepository($pdo);
+// sees that hook whichever later block registers it. The repository is
+// built with « Revoir les astuces » above, which resets it (#1829).
 $frontController->registerController(
     PageController::class,
     new PageController(
@@ -7619,7 +7624,8 @@ $frontController->registerController(
         $accountSecurityAlertService,
         $accountAccessRevoker,
         $accountSecondaryEmailService,
-        $notificationService
+        $notificationService,
+        $gettingStartedRepository
     )
 );
 $frontController->registerController(

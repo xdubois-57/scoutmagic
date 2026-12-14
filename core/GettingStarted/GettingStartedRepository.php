@@ -49,6 +49,48 @@ class GettingStartedRepository
     }
 
     /**
+     * Whether « Revoir les astuces » has anything of this card to give
+     * back (#1829): the card hidden, or a step settled by hand.
+     */
+    public function hasAnythingToReset(int $accountId): bool
+    {
+        return $this->isHidden($accountId) || $this->settledSteps($accountId) !== [];
+    }
+
+    /**
+     * « Revoir les astuces » (#1829): the card shows again and the steps
+     * settled by hand are offered again — the account's own two pieces of
+     * state, nothing else. What the site reads every time (a key, a push
+     * subscription, the welcome dialog's refusals, an address, a calendar
+     * subscription) is not touched, so a step stays out for as long as
+     * that reading keeps it out.
+     *
+     * Both writes or neither, so a failure halfway never leaves a card
+     * shown with its old marks, and repeating it changes nothing.
+     */
+    public function reset(int $accountId): void
+    {
+        $ownTransaction = !$this->pdo->inTransaction();
+        if ($ownTransaction) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $this->pdo->prepare('UPDATE user_accounts SET getting_started_hidden_at = NULL WHERE id = ?')
+                ->execute([$accountId]);
+            $this->pdo->prepare('DELETE FROM getting_started_settled_steps WHERE user_account_id = ?')
+                ->execute([$accountId]);
+            if ($ownTransaction) {
+                $this->pdo->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($ownTransaction) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
      * The steps this account has settled. A code left in the table by a
      * step that no longer exists is skipped rather than failing the page.
      *

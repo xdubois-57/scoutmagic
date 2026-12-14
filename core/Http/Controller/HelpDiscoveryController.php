@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Http\Controller;
 
+use Core\GettingStarted\GettingStartedRepository;
 use Core\Help\Discovery\DiscoveryService;
 use Core\Help\Discovery\SeenTopicRepository;
 use Core\Help\HelpTopic;
@@ -57,6 +58,9 @@ class HelpDiscoveryController extends AbstractController
         Environment $twig,
         private readonly DiscoveryService $discovery,
         private readonly SeenTopicRepository $seenTopics,
+        // « Revoir les astuces » also gives back the home page's « Bien
+        // démarrer » card (#1829). Null leaves the tips alone to reset.
+        private readonly ?GettingStartedRepository $gettingStarted = null,
     ) {
         parent::__construct($twig);
     }
@@ -121,9 +125,15 @@ class HelpDiscoveryController extends AbstractController
      * POST /account/discovery/reset — « Revoir les astuces ».
      *
      * Forgets everything this account was shown and releases any delay,
-     * so the dialog starts again from the top of the corpus. Scoped to
-     * the session's own account: there is no id in the request to get
-     * wrong.
+     * so the dialog starts again from the top of the corpus — and gives
+     * back the « Bien démarrer » card: unhidden, its steps settled by hand
+     * offered again (#1829, §8.131). Nothing the person actually set up is
+     * undone, and the welcome dialog's own refusals (§8.111) stay, so no
+     * dialog opens by itself because of this. Scoped to the session's own
+     * account: there is no id in the request to get wrong.
+     *
+     * Every write here can be repeated without harm, so a failure says so
+     * and asks for another try rather than claiming a half-done reset.
      *
      * @param array<string, string> $params
      */
@@ -138,9 +148,22 @@ class HelpDiscoveryController extends AbstractController
             return $guard;
         }
 
-        $this->seenTopics->clear($accountId);
-        $this->seenTopics->snooze($accountId, null);
-        FlashMessage::set('success', 'Les astuces vous seront proposées à nouveau.');
+        try {
+            $this->gettingStarted?->reset($accountId);
+            $this->seenTopics->clear($accountId);
+            $this->seenTopics->snooze($accountId, null);
+        } catch (\PDOException) {
+            FlashMessage::set('error', 'Les astuces n\'ont pas pu être remises à zéro. Réessayez dans un instant.');
+
+            return $this->redirect('/account');
+        }
+        FlashMessage::set(
+            'success',
+            $this->gettingStarted !== null
+                ? 'Les astuces vous seront proposées à nouveau, et la carte « Bien démarrer » revient sur '
+                    . 'l\'accueil s\'il vous reste une étape.'
+                : 'Les astuces vous seront proposées à nouveau.'
+        );
 
         return $this->redirect('/account');
     }

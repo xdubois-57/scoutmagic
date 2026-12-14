@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Http\Controller;
 
+use Core\GettingStarted\GettingStartedRepository;
 use Core\Help\Discovery\SeenTopicRepository;
 use Core\Http\FlashMessage;
 use Core\Http\Request;
@@ -63,7 +64,11 @@ class AccountController extends AbstractController
         // Same rule: with none, « Déconnecter partout » lists no secondary
         // address and the page no notification device (issue #1531).
         private ?AccountSecondaryEmailService $secondaryEmails = null,
-        private ?NotificationService $notifications = null
+        private ?NotificationService $notifications = null,
+        // Same rule: with none, « Revoir les astuces » counts the tips
+        // alone (#1829) — the « Bien démarrer » card has nothing to give
+        // back as far as this page knows.
+        private ?GettingStartedRepository $gettingStarted = null
     ) {
     }
 
@@ -100,6 +105,10 @@ class AccountController extends AbstractController
             // at all (ARCHITECTURE.md §8.95) — a button proposing to undo
             // nothing is a button that reads as broken.
             'discovery_tips_seen' => $this->seenHelpTopics?->countSeen($userId) ?? 0,
+            // And whether the « Bien démarrer » card has something to give
+            // back — hidden, or a step settled by hand (#1829): the same
+            // button resets both, so either one is reason to offer it.
+            'getting_started_resettable' => $this->gettingStarted?->hasAnythingToReset($userId) ?? false,
             // Null without the service, which hides the card.
             'has_personal_signature' => $this->personalSignatures?->has($userId),
             'personal_signature_saved_at' => $this->personalSignatures?->savedAt($userId),
