@@ -420,7 +420,21 @@ portait l'e-mail du site, puis par la **référence** dans le sujet — quand
 c'est le locataire qui écrit —, puis par la **conversation**, puis, à
 défaut, par l'**adresse de l'expéditeur** si le message tombe dans une
 fenêtre autour du séjour. Un e-mail envoyé suit les mêmes règles, en
-lisant ses **destinataires** au lieu de l'expéditeur. **En cas
+lisant ses **destinataires** au lieu de l'expéditeur.
+
+**L'adresse seule ne rattache que sur une boîte réservée aux locations.**
+Une adresse dit qui écrit, pas de quoi : le parent qui a loué la salle
+pour un anniversaire et écrit deux mois plus tard au sujet de la santé de
+son enfant n'écrit pas au sujet de la location. Sur le **courrier général
+de l'unité**, seuls l'adresse de réponse signée, la référence citée par le
+locataire et la conversation rattachent un message ; un **nouveau**
+message du locataire, sans référence ni réponse, reste dans le courrier
+général, où le Chef d'Unité le rattache à la main sur la page Courrier, et
+la suite de la conversation suit alors d'elle-même. Pour un rattachement
+entièrement automatique, créez une adresse **réservée au module
+Locations** (voir `docs/inbound-mail-setup.md`, §2). Même là, l'adresse ne
+rattache que dans la fenêtre de la réservation, y compris quand le
+locataire n'en a qu'une. **En cas
 d'ambiguïté, rien n'est rattaché à l'arrivée** : mieux vaut un e-mail qui
 reste dans la boîte qu'un e-mail dans le mauvais dossier. Si le connecteur
 IA est configuré, le modèle tranche dans l'heure, **uniquement parmi les

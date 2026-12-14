@@ -34,12 +34,20 @@ Un e-mail écrit depuis une adresse personnelle n'apparaît pas ici.
 
 Une réponse à un e-mail du site est reconnue grâce à l'adresse de
 réponse signée qu'il porte. Un message du locataire qui cite la
-référence de sa réservation y est rattaché. Un locataire qui n'a qu'une
-réservation chez l'unité voit tous ses messages y arriver ; s'il en a
-plusieurs, le message doit tomber dans la période de l'une d'elles.
+référence de sa réservation y est rattaché, de même que la suite d'une
+conversation déjà rattachée. Citée depuis une adresse inconnue de la
+réservation, la référence ne suffit pas : l'IA ou le Chef d'Unité tranche.
 
-Un e-mail écrit au locataire depuis la boîte de l'unité se reconnaît de
-la même façon, d'après ses destinataires : il apparaît « À : » suivi de
+L'adresse du locataire, seule, ne suffit que sur une **adresse réservée
+aux Locations**, pour un message daté de la demande à 60 jours après le
+départ. Sur le **courrier général de l'unité**, elle ne rattache rien :
+elle dit qui écrit, pas de quoi. Un nouveau message du locataire y attend
+que le Chef d'Unité le rattache à la main ; la suite de la conversation
+suit alors d'elle-même.
+
+Un e-mail écrit au locataire depuis une boîte de l'unité se reconnaît de
+la même façon, d'après ses destinataires — par la seule adresse, sur une
+adresse réservée aux Locations uniquement : il apparaît « À : » suivi de
 l'adresse. Un e-mail du site n'y apparaît jamais deux fois, même si la
 boîte en garde une copie dans ses envoyés.
 
