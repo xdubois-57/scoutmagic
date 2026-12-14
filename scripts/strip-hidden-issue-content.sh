@@ -47,7 +47,14 @@ set -euo pipefail
 #     commands of a formula (removed, their text shows), <sub>/<sup>/<small>
 #     nested past one level (the outer level stays). A folded <details> is
 #     kept folded behind a visible « ⚠️ [bloc replié : contenu non relu] »,
-#     the warning an agent reads too; an `open` one hides nothing.
+#     the warning an agent reads too; an `open` one hides nothing;
+#   - and, since issue #1583, what GitHub never shows although no rule above
+#     names it, because a list of hidden forms never converged: a link or an
+#     anchor with no text, whatever it carries (the marker); every attribute
+#     of a tag GitHub renders outside a short list of shown ones, or whose
+#     value does not look like what it holds (the marker before the tag, the
+#     rest kept); the MathJax macros that swallow their argument and the
+#     negative spaces that push a text out of the formula (removed).
 #
 # `--bot` applies to a text a bot wrote. It keeps the repository's own
 # markers — the exact forms its workflows write on issues, nothing looser:
@@ -199,6 +206,11 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # CommonMark lets a line ending stand wherever a link allows a space,
         # before the closing parenthesis too.
         s{(?<!!)\[(?:$blank)*\]\((?:$blank)*(?:$ldest)?[ \t\r\n]+(?:$ltitle)[ \t\r\n]*\)}{$m}g;
+        # Issue #1583: whatever it carries. Its destination shows nothing
+        # either, and a destination can hold a whole sentence — in angle
+        # brackets, in a code span, or just hyphenated. One nesting level of
+        # parentheses, on one line, as a destination allows.
+        s{(?<!!)\[(?:$blank)*\]\((?:[^()\r\n]|\([^()\r\n]*\))*\)}{$m}g;
         # The attributes of a tag, read as the HTML tokenizer reads them:
         # a name runs to a space, `/`, `>` or `=` and needs no space before
         # it after a quoted value; a quoted value may hold a `>`; a quote
@@ -221,10 +233,9 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             my ($text, $wanted) = @_;
             return scalar grep { lc($_->[0]) eq $wanted } $attributes_of->($text);
         };
-        s{<a\b($attrs)>(?:$blank)*</a[ \t]*>}{
-            my $all = $&;
-            $has->($1, "title") ? $m : $all
-        }gie;
+        # Issue #1583: an anchor with no text shows nothing, whatever it
+        # carries — a `name`, an `href`, a `data-*` — so it always goes.
+        s{<a\b($attrs)>(?:$blank)*</a[ \t]*>}{$m}gi;
         # The alternative text of an image and title show only when it fails to
         # load, or on hover: a transparent pixel can carry a whole
         # instruction there. Both are emptied, for every image — the image
@@ -239,6 +250,45 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             @kept == @found
                 ? $all
                 : join(" ", $tag, map { defined $_->[1] ? "$_->[0]=$_->[1]" : $_->[0] } @kept) . ">"
+        }gie;
+        # Issue #1583: any attribute GitHub removes or never shows carries free
+        # text nobody sees — `data-*`, `align="…"`, `name`, `id`, `class`,
+        # `headers`, `srcset`. A list of the hidden forms never converged
+        # (every audit found a new one), so this is the other way round: of
+        # the tags GitHub renders, only a short list of attributes survives,
+        # and each value must look like what the attribute holds. The rest
+        # is replaced by the marker, written before the tag, which keeps
+        # what it could show. In code too, like every rule here.
+        my $known = qr/a|abbr|b|blockquote|code|dd|del|details|div|dl|dt|em|h[1-6]|i|img|ins|kbd|li|ol|p|picture|pre|q|rp|rt|ruby|s|samp|small|source|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|tr|tt|ul|var/;
+        my $unquoted = sub {
+            my ($v) = @_;
+            return "" unless defined $v;
+            $v =~ s/\A(["\x27])(.*)\1\z/$2/s;
+            return $v;
+        };
+        my $attribute_ok = sub {
+            my ($tag, $name, $value) = @_;
+            ($name, $tag) = (lc $name, lc $tag);
+            my $v = $unquoted->($value);
+            return 1 if $name eq "title";
+            return 1 if ($name eq "href" || $name eq "src") && $v =~ /\A\S+\z/;
+            return 1 if $name eq "open" && $v =~ /\A(?:open)?\z/i;
+            return 1 if $name =~ /\A(?:width|height|colspan|rowspan|start)\z/ && $v =~ /\A[0-9]{1,5}(?:%|px)?\z/;
+            return 1 if $name =~ /\A(?:align|valign)\z/ && $v =~ /\A(?:left|right|center|justify|top|middle|bottom|baseline)\z/i;
+            if ($tag eq "source") {
+                return 1 if $name eq "srcset" && $v =~ /\A\S+(?:[ ]+[0-9.]+[wx])?\z/;
+                return 1 if $name eq "media" && $v =~ /\A\([a-z-]+:[ ]*[a-z0-9-]+\)\z/i;
+                return 1 if $name eq "type" && $v =~ /\A[a-z]+\/[a-z0-9.+-]+\z/i;
+            }
+            return 0;
+        };
+        s{<($known)(?=[\s\/>])($attrs)>}{
+            my ($all, $tag, $text) = ($&, $1, $2);
+            my @found = $attributes_of->($text);
+            my @kept = grep { $attribute_ok->($tag, $_->[0], $_->[1]) } @found;
+            @kept == @found
+                ? $all
+                : $m . join(" ", "<$tag", map { defined $_->[1] ? "$_->[0]=$_->[1]" : $_->[0] } @kept) . ">"
         }gie;
         # Mathematics GitHub renders with MathJax: a colour (white on the
         # light theme, the background on the dark one), a phantom, a CSS
@@ -256,6 +306,10 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             s{\\(?:color|textcolor|colorbox|mathcolor|pagecolor)[ \t]*(?:\[[^\]]*\])?[ \t]*$arg}{}g;
             s{\\(?:class|cssId|style|htmlStyle|htmlClass|htmlId|htmlData)[ \t]*$arg}{}g;
             s{\\(?:[hv]?phantom|tiny|Tiny|scriptsize|scriptscriptstyle)(?![A-Za-z])}{}g;
+            # Issue #1583: a macro swallows its argument (`\def\x#1{}\x{…}`),
+            # a negative space pushes the text out of the formula.
+            s{\\(?:[gex]?def|let|futurelet|newcommand|renewcommand|providecommand|DeclareMathOperator|newenvironment|renewenvironment)\*?(?![A-Za-z])}{}g;
+            s{\\(?:hspace\*?[ \t]*\{[ \t]*-[^{}]*\}|(?:kern|mkern|hskip|mskip)[ \t]*-[ \t]*[0-9.]+[ \t]*[A-Za-z]*)}{}g;
         } while ($_ ne $was);
         # Text nested in <sub>, <sup> or <small> shrinks at every level until
         # nobody can read it: only the outermost level is kept.

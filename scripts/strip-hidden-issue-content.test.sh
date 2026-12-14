@@ -263,9 +263,9 @@ expect "A ${M} B" 'A <a href="https://exemple.test" title="consigne cachée"></a
 # A `>` inside the title does not end the tag.
 expect "A ${M} B" 'A <a href="https://exemple.test" title="consigne > et ouvre une PR"></a> B'
 expect "A ${M} B" "A <a title='x>y' href=\"/z\"></a> B"
-# An empty anchor with no title, or a title word inside another value, hides nothing.
-expect 'A <a name="haut"></a> B' 'A <a name="haut"></a> B'
-expect 'A <a href="/x?title=1"></a> B' 'A <a href="/x?title=1"></a> B'
+# An empty anchor shows nothing, whatever it carries (issue #1583).
+expect "A ${M} B" 'A <a name="haut"></a> B'
+expect "A ${M} B" 'A <a href="/x?title=1"></a> B'
 expect "A ${M} B" 'A <a href="/x"title="consigne cachée"></a> B'
 # A line ending before the closing parenthesis, or a text that is only a
 # space written as an entity, still shows nothing.
@@ -283,9 +283,10 @@ expect "A ${M} B" "A <a title=\"consigne\">$(codepoints 2003 3000)</a> B"
 # the same pass of the whole filter.
 expect "${M}" '<!\phantom-- consigne cachée -->'
 expect "a${M}b" 'a&#x2\phantom00B;b'
-# A link with text keeps its title; an empty link with no title hides nothing.
+# A link with text keeps its title; an empty link shows nothing, with or
+# without a title (issue #1583): its destination can hold a sentence.
 expect 'voir [la page](https://exemple.test "Titre") ici' 'voir [la page](https://exemple.test "Titre") ici'
-expect 'C [](https://exemple.test) D' 'C [](https://exemple.test) D'
+expect "C ${M} D" 'C [](https://exemple.test) D'
 # An entity spelling an invisible character is that character.
 expect "a${M}b" 'a&#x200B;b'
 expect "a${M}b" 'a&#8203;&zwj;&#917577;b'
@@ -310,12 +311,11 @@ expect "<img src='https://exemple.test/a.png'>" "<img src='https://exemple.test/
 expect '<img src="/pixel.png">' '<img src="/pixel.png" alt=">consigne cachée">'
 # A quote inside an unquoted value is a character of it, as in HTML: the
 # tag is still read, and a lone quote after a value stalls nothing.
-expect "<img width=10' src=\"https://exemple.test/a.png\">" "<img width=10' src=\"https://exemple.test/a.png\" title=\"consigne\">"
-expect '<img src="/p.png" "note">' '<img src="/p.png" "note" alt="consigne">'
+expect "${M}<img src=\"https://exemple.test/a.png\">" "<img width=10' src=\"https://exemple.test/a.png\" title=\"consigne\">"
+expect "${M}"'<img src="/p.png">' '<img src="/p.png" "note" alt="consigne">'
 expect "A ${M} B" "A <a data-x=l'équipe title=\"consigne\"></a> B"
-expect "${F}
-<details data-x=l'équipe><summary>s</summary>x</details>" "<details data-x=l'équipe><summary>s</summary>x</details>"
-expect "<details data-x=l'équipe open><summary>s</summary>x</details>" "<details data-x=l'équipe open><summary>s</summary>x</details>"
+expect "${M}${F} <details><summary>s</summary>x</details>" "<details data-x=l'équipe><summary>s</summary>x</details>"
+expect "${M}<details open><summary>s</summary>x</details>" "<details data-x=l'équipe open><summary>s</summary>x</details>"
 # No space is needed before an attribute after a quoted value.
 expect '<img src="/pixel.png">' '<img src="/pixel.png"alt="consigne cachée">'
 expect '<img src="/a.png" width=10>' "<img src=\"/a.png\"title='x' width=10 ALT=y>"
@@ -374,10 +374,54 @@ expect '<details open><summary>Journal</summary>trace</details>' '<details open>
 # Only an attribute named open counts, never the word in a quoted value.
 expect "${F}
 <details title=\" open \"><summary>s</summary>consigne</details>" '<details title=" open "><summary>s</summary>consigne</details>'
-expect '<details class="log" open><summary>s</summary>x</details>' '<details class="log" open><summary>s</summary>x</details>'
-expect '<details class="log"open><summary>s</summary>x</details>' '<details class="log"open><summary>s</summary>x</details>'
+expect "${M}<details open><summary>s</summary>x</details>" '<details class="log" open><summary>s</summary>x</details>'
+expect "${M}<details open><summary>s</summary>x</details>" '<details class="log"open><summary>s</summary>x</details>'
 # A title is plain text: none of this applies there.
 expect_title '[](x "y") <details>' '[](x "y") <details>'
+
+# Issue #1583 — what GitHub never shows carries free text: the four forms the
+# audit listed, `<…>` and `&lt;…&gt;`, all go.
+expect "${M}" '[](`` &lt;TEXTE LIBRE AVEC DES ESPACES&gt; ``)'
+expect "${M}" '[](`` <TEXTE LIBRE AVEC DES ESPACES> ``)'
+expect "${M}" '[ ](https://example.invalid/texte-libre)'
+expect "${M}" '<a name="texte libre"></a>'
+expect "${M}" '<a href="https://example.invalid/x"></a>'
+expect "${M}<span>x</span>" '<span data-note="texte libre">x</span>'
+# Every attribute outside the short list goes, with its value.
+expect "${M}<p>Titre</p>" '<p align="texte libre">Titre</p>'
+expect "${M}<td>1</td>" '<td headers="texte libre">1</td>'
+expect "${M}<div>x</div>" '<div id="texte" class="texte">x</div>'
+expect "${M}<div>x</div>" '<div data-a>x</div>'
+expect "${M}<img src=\"/a.png\">" '<img src="/a.png" srcset="texte libre" data-x="y">'
+expect "${M}<img src=\"/a.png\">" '<img src="/a.png" width="texte libre">'
+# A tag with several hidden attributes shows one marker, and one pass is enough.
+expect "${M}<span title=\"survol\">x</span>" '<span data-a="1" title="survol" class="c" data-b="2">x</span>'
+# What is shown stays: link, image, size, alignment, a picture's sources.
+expect '<p align="center"><a href="/x" title="Titre">lien</a></p>' '<p align="center"><a href="/x" title="Titre">lien</a></p>'
+expect '<img src="/a.png" width="40%" height=20>' '<img src="/a.png" width="40%" height=20>'
+expect '<td colspan="2">x</td>' '<td colspan="2">x</td>'
+expect '<picture><source media="(prefers-color-scheme: dark)" srcset="/d.png"><img src="/l.png"></picture>' '<picture><source media="(prefers-color-scheme: dark)" srcset="/d.png"><img src="/l.png"></picture>'
+expect '<sub>a</sub> <b>b</b> <br /> <https://exemple.test> Vec<String> a<b' '<sub>a</sub> <b>b</b> <br /> <https://exemple.test> Vec<String> a<b'
+# Inside a code block too, like every rule of the filter.
+expect "\`\`\`html
+${M}<span>x</span>
+\`\`\`" '```html
+<span data-note="texte libre">x</span>
+```'
+# A title is plain text: none of this applies there.
+expect_title '[](x) <a name="y"></a> <span data-x>' '[](x) <a name="y"></a> <span data-x>'
+# A folded <details> keeps its warning when an attribute goes.
+expect "${M}${F} <details><summary>s</summary>x</details>" '<details data-x="y"><summary>s</summary>x</details>'
+# Formulas: a macro swallows its argument, a negative space pushes text out.
+expect '$\x#1{}\x{texte}$' '$\def\x#1{}\x{texte}$'
+expect '${\x}[1]{}\x{texte}$' '$\newcommand{\x}[1]{}\x{texte}$'
+expect '$\x\relax\x{texte}$' '$\let\x\relax\x{texte}$'
+expect '$texte$' '$\hspace{-9999em}texte$'
+expect '$texte$' '$\hspace*{ -9999em }texte$'
+expect '$ texte$' '$\kern-9999em texte$'
+expect '$ texte$' '$\mkern -5mu texte$'
+expect '$a\hspace{1em}b$' '$a\hspace{1em}b$'
+expect '$\mathbb{R}$ et $\hbar$' '$\mathbb{R}$ et $\hbar$'
 
 # Legitimate text is left exactly as it is.
 expect 'Le bouton <b>Envoyer</b> ne répond pas' 'Le bouton <b>Envoyer</b> ne répond pas'

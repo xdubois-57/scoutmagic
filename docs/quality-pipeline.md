@@ -454,7 +454,9 @@ agent starts, since nothing makes this workflow finish first, and so does
 (the `read` action of `backlog-project.yml` for a session without `gh`)
 prints the filtered thread and exits 3, naming each text, when it still had
 something to remove — the sign the rewrite was skipped, on which the session
-gives the ticket up and reports it. What it does not do: detect a malicious
+gives the ticket up and reports it. It prints only the body and the comments of
+the maintainer and of the repository bot; the others are listed, never quoted,
+and a body last edited by someone else carries a warning (issue #1583). What it does not do: detect a malicious
 instruction that is visible — the maintainer reads it before moving an issue
 to Ready — nor anything rendered misleadingly but visibly (a link whose text
 differs from its target).
