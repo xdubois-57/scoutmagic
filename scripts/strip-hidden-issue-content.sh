@@ -240,9 +240,11 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             my ($text, $wanted) = @_;
             return scalar grep { lc($_->[0]) eq $wanted } $attributes_of->($text);
         };
-        # Issue #1583: an anchor with no text shows nothing, whatever it
-        # carries — a `name`, an `href`, a `data-*` — so it always goes.
-        s{<a\b($attrs)>(?:$blank)*</a[ \t]*>}{$m}gi;
+        # The tags GitHub renders, void ones included (`<br data-x>`).
+        # Case-insensitive on its own: a flagless qr// resets the `i` of the
+        # substitution around it, and GitHub renders `<SPAN>` like `<span>`.
+        my $void  = qr/br|hr|wbr|img|source/i;
+        my $known = qr/$void|a|abbr|b|bdo|blockquote|caption|cite|code|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|h[1-8]|i|ins|kbd|li|mark|ol|p|picture|pre|q|rp|rt|ruby|s|samp|small|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|ul|var/i;
         # The alternative text of an image and title show only when it fails to
         # load, or on hover: a transparent pixel can carry a whole
         # instruction there. Both are emptied, for every image — the image
@@ -258,6 +260,46 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                 ? $all
                 : join(" ", $tag, map { defined $_->[1] ? "$_->[0]=$_->[1]" : $_->[0] } @kept) . ">"
         }gie;
+        # An element with nothing to show — blanks, or elements that hold only
+        # such, `<span><span></span></span>`, up to 64 tokens deep (an `<img>`
+        # or text shows, so stops the search) — shows nothing: an anchor then
+        # goes whatever it carries, a `name`, an `href`, a `data-*`; any other
+        # element goes when it carries a title, shown only on hovering its
+        # text. Read as a loop over a bounded number of tokens, never a
+        # recursive pattern: an unclosed pile of tags then costs time in
+        # proportion to its size, not to its square.
+        {
+            my ($out, $copied, $at) = ("", 0, 0);
+            pos($_) = 0;
+            while (/<($known)(?=[\s\/>])($attrs)>/gi) {
+                my ($tag, $text, $start, $after) = ($1, $2, $-[0], $+[0]);
+                next if $tag =~ /\A(?:br|hr|wbr|img|source)\z/i;
+                next unless lc($tag) eq "a" || $has->($text, "title");
+                my ($q, $end, @stack) = ($after);
+                for my $step (1 .. 64) {
+                    pos($_) = $q;
+                    if (/\G(?:$blank)+/gc) { $q = pos($_); next; }
+                    if (/\G<(?!(?:br|hr|wbr|img|source)[\s\/>])($known)(?=[\s\/>])$attrs>/gci) {
+                        push @stack, lc $1;
+                        $q = pos($_);
+                        next;
+                    }
+                    if (/\G<\/($known)[ \t]*>/gci) {
+                        if (@stack) { pop @stack; $q = pos($_); next; }
+                        $end = pos($_) if lc($1) eq lc($tag);
+                    }
+                    last;
+                }
+                if (defined $end) {
+                    $out .= substr($_, $copied, $start - $copied) . $m;
+                    $copied = $end;
+                    pos($_) = $end;
+                } else {
+                    pos($_) = $after;
+                }
+            }
+            $_ = $out . substr($_, $copied) if $copied;
+        }
         # Issue #1583: any attribute GitHub removes or never shows carries free
         # text nobody sees — `data-*`, `align="…"`, `name`, `id`, `class`,
         # `headers`, `srcset`. A list of the hidden forms never converged
@@ -266,11 +308,6 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # and each value must look like what the attribute holds. The rest
         # is replaced by the marker, written before the tag, which keeps
         # what it could show. In code too, like every rule here.
-        # The tags GitHub renders, void ones included (`<br data-x>`).
-        # Case-insensitive on its own: a flagless qr// resets the `i` of the
-        # substitution around it, and GitHub renders `<SPAN>` like `<span>`.
-        my $void  = qr/br|hr|wbr|img|source/i;
-        my $known = qr/$void|a|abbr|b|bdo|blockquote|caption|cite|code|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|h[1-8]|i|ins|kbd|li|mark|ol|p|picture|pre|q|rp|rt|ruby|s|samp|small|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|ul|var/i;
         my $unquoted = sub {
             my ($v) = @_;
             return "" unless defined $v;
@@ -308,12 +345,6 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             @kept == @found
                 ? $all
                 : $m . join(" ", "<$tag", map { defined $_->[1] ? "$_->[0]=$_->[1]" : $_->[0] } @kept) . ">"
-        }gie;
-        # A title shows on hovering the text of the element: an element with none
-        # shows it to nobody (`<span title="…"></span>`), as an empty link.
-        s{<((?:$known)(?<!br|hr|wbr|img|source))(?=[\s\/>])($attrs)>(?:$blank)*</\1[ \t]*>}{
-            my ($all, $text) = ($&, $2);
-            $has->($text, "title") ? $m : $all
         }gie;
         # Mathematics GitHub renders with MathJax: a colour (white on the
         # light theme, the background on the dark one), a phantom, a CSS

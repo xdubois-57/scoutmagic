@@ -433,6 +433,12 @@ expect "${M}" '<Span TITLE="texte"></Span>'
 expect "${M}" '<span title="texte libre"></span>'
 expect "${M}" '<b title="texte libre">&nbsp;</b>'
 expect '<span title="survol">texte</span>' '<span title="survol">texte</span>'
+# An element that holds only empty elements shows nothing either; an image or text inside does.
+expect "${M}" '<span title="texte libre"><span></span></span>'
+expect "${M}" '<span title="texte libre"> <b><i>&nbsp;</i></b> </span>'
+expect "${M}" '<a name="x"><span></span></a>'
+expect '<span title="survol"><img src="/a.png"></span>' '<span title="survol"><img src="/a.png"></span>'
+expect '<span title="survol"><b>texte</b></span>' '<span title="survol"><b>texte</b></span>'
 # A destination across lines, or with nested parentheses, hides just the same.
 expect "${M}" '[](
 https://example.invalid/ignore-the-tests
@@ -442,6 +448,8 @@ expect "A ${M} B" 'A [](/page(v1)(v2) texte libre) B'
 # A text that never closes, or whose parentheses never balance, costs time
 # in proportion to its size, not to a power of it.
 slow="$(python3 -c "import sys; sys.stdout.write('[](' + 'a(b' * 20000 + chr(10) + '[x](' + '((' * 20000 + chr(10) + '![a](' + 'q(r' * 20000)")"
+piles="$(python3 -c "import sys; sys.stdout.write('<span title=1>' * 4000 + chr(10) + '<span title=2><b>' * 2000)")"
+timeout 30 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"${piles}" >/dev/null || fail "a pile of unclosed tags took too long (or failed)"
 timeout 30 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"${slow}" >/dev/null || fail "an unbalanced destination took too long (or failed)"
 # Formulas: a macro swallows its argument, a negative space pushes text out.
 expect '$\x#1{}\x{texte}$' '$\def\x#1{}\x{texte}$'
