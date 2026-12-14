@@ -211,7 +211,8 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # exclamation mark: either way it is replaced by the marker, never
         # silently dropped (`\![](…)` is not an image, and the removal
         # shows), and before the link rules so a second pass changes nothing.
-        s{(?<!\\)(?:\\!)+}{$m}g;
+        # An escaped backslash pair before it does not escape the exclamation mark.
+        s{(?<!\\)((?:\\\\)*)(?:\\!)+}{$1$m}g;
         # CommonMark lets a line ending stand wherever a link allows a space,
         # before the closing parenthesis too.
         s{(?<!!)\[(?:$blank)*\]\((?:$blank)*(?:$ldest)?[ \t\r\n]+(?:$ltitle)[ \t\r\n]*\)}{$m}g;
