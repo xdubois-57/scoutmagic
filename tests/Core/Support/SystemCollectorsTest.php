@@ -848,6 +848,40 @@ class SystemCollectorsTest extends TestCase
     }
 
     /**
+     * PHP's own error_log is collected for where it is. When it also sits in
+     * a shared directory under a name that file filter would refuse, the
+     * summary must not claim it was left behind.
+     */
+    public function testAFileCollectedForItsPlaceIsNotReportedAsOmitted(): void
+    {
+        $this->settings->register('base_url', '', 'text', 'base', 'test', null, null, null, false, 900);
+        $this->settings->setInternal('base_url', 'https://www.unite.example.be');
+        $home = $this->projectRoot . '/home';
+        $recent = (new \DateTimeImmutable('-1 hour'))->format('d/M/Y:H:i:s O');
+        $line = "203.0.113.9 - - [{$recent}] \"GET /x HTTP/1.1\" 200 1\n";
+
+        mkdir($home . '/logs', 0700, true);
+        foreach (['php.log', 'voisin.example.com-access.log'] as $name) {
+            file_put_contents($home . '/logs/' . $name, $line);
+        }
+
+        $previousHome = getenv('HOME');
+        $previousErrorLog = ini_get('error_log');
+        putenv('HOME=' . $home);
+        ini_set('error_log', $home . '/logs/php.log');
+        try {
+            $entries = $this->runCollector(new LogsCollector())['entries'];
+        } finally {
+            ini_set('error_log', (string) $previousErrorLog);
+            putenv($previousHome === false ? 'HOME' : 'HOME=' . $previousHome);
+        }
+
+        $this->assertArrayHasKey('logs/php.log', $entries);
+        $this->assertStringNotContainsString('php.log : non copié', $entries['logs/summary.txt']);
+        $this->assertStringContainsString('voisin.example.com-access.log : non copié', $entries['logs/summary.txt']);
+    }
+
+    /**
      * A per-vhost `logs/` folder (Plesk-style) holds this site's files only:
      * the generically named access log is collected, as it was before the
      * shared-directory filter.

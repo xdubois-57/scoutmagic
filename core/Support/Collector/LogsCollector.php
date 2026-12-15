@@ -369,11 +369,20 @@ class LogsCollector implements SupportCollectorInterface
             $unique[$key] = $candidate;
         }
 
+        // A file collected for where it is (PHP's own error_log, storage/logs)
+        // is never reported as left behind because it also sits in a shared
+        // directory.
+        $this->omittedFromSharedDirectories = array_values(array_filter(
+            $this->omittedFromSharedDirectories,
+            static fn(string $path): bool => !isset($unique[realpath($path) !== false ? realpath($path) : $path])
+        ));
+
         return array_values($unique);
     }
 
     /** A host name written in a file name: another site's, unless it is this one's. */
-    private const FOREIGN_HOST = '/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|be|fr|eu|nl|de|lu|ch|uk|info|io|app)(?![a-z0-9])/';
+    private const FOREIGN_HOST = '/[a-z0-9-]+(?:\.[a-z0-9-]+)*'
+        . '\.(?:com|net|org|be|fr|eu|nl|de|lu|ch|uk|info|io|app)(?![a-z0-9])/';
 
     /**
      * Whether a file found in a log directory SHARED with other sites may be
