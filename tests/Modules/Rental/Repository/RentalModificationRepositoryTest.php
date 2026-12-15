@@ -210,11 +210,28 @@ final class RentalModificationRepositoryTest extends TestCase
         $this->assertSame(9, $modification->createdByAccountId);
         $this->assertSame(7, $modification->closedByMemberId);
         $this->assertNull($modification->closedByAccountId);
-        $this->assertSame(
-            9,
-            (int) $this->pdo->query("SELECT sent_by_account_id FROM rental_booking_modifications WHERE id = {$id}")
-                ->fetchColumn()
-        );
+        $statement = $this->pdo->prepare('SELECT sent_by_account_id FROM rental_booking_modifications WHERE id = ?');
+        $statement->execute([$id]);
+        $this->assertSame(9, (int) $statement->fetchColumn());
+    }
+
+    /** A superadmin's cancellation names their account, never a member (issue #1418). */
+    public function testWithNoMemberTheClosureNamesTheActingAccount(): void
+    {
+        $acting = new ActingAccount();
+        $acting->actAs(9);
+        $repository = new RentalModificationRepository($this->pdo, $acting);
+        $booking = $this->booking();
+        $id = $repository->createDraft($booking, self::terms('2027-07-10', '2027-07-14'), 7, $this->now);
+
+        $this->assertTrue($repository->markCancelled($id, null, $this->now));
+
+        $modification = $repository->findById($id);
+        $this->assertSame(ModificationStatus::CANCELLED, $modification?->status);
+        $this->assertSame(7, $modification->createdByMemberId);
+        $this->assertNull($modification->createdByAccountId);
+        $this->assertNull($modification->closedByMemberId);
+        $this->assertSame(9, $modification->closedByAccountId);
     }
 
     /** Nobody acting — the expiry sweep — names nobody. */

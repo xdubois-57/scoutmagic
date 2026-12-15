@@ -98,10 +98,9 @@ class RentalDocumentRepositoryTest extends TestCase
 
         $id = $repository->create(1, 1, DocumentType::SIGNED_COPY, 1, false, null, null);
 
-        $this->assertSame(
-            9,
-            (int) $this->pdo->query("SELECT created_by_account_id FROM rental_documents WHERE id = {$id}")->fetchColumn()
-        );
+        $statement = $this->pdo->prepare('SELECT created_by_account_id FROM rental_documents WHERE id = ?');
+        $statement->execute([$id]);
+        $this->assertSame(9, (int) $statement->fetchColumn());
     }
 
     public function testAReviewCopyIsKeptAndFollowsItsCopyToAnotherBooking(): void
