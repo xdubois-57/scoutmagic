@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Mail\Transport;
 
+use Core\Database\AdvisoryLock;
 use Core\Security\EncryptionService;
 use Core\Service\DateInput;
 
@@ -39,14 +40,18 @@ class MailRoutingRuleRepository
     public const SEED_MAXIMUM = 50;
 
     /**
-     * What {@see all()} reads at most: twice the two ceilings. The ceilings
-     * are checked before a write, not under a lock, so two writes at once
-     * can leave a row or two above them — and a read bounded at the exact
-     * sum would then drop a rule the send path should follow. The headroom
-     * keeps such a row read; the bound still guards against a table grown
-     * by something other than this class.
+     * What {@see all()} reads at most: twice the two ceilings. The manual
+     * ceiling is held under a lock since #1844, but the seed ceiling is not
+     * (its proposals are suggestions, and the oldest making way is a
+     * best-effort trim), and a table can be written by something other than
+     * this class — a read bounded at the exact sum would then drop a rule the
+     * send path should follow. The headroom keeps such a row read; the bound
+     * still guards against a table grown by something other than this class.
      */
     public const READ_MAXIMUM = 2 * (self::MANUAL_MAXIMUM + self::SEED_MAXIMUM);
+
+    /** The advisory lock around « count the manual exceptions, then insert one » (#1844). */
+    public const MANUAL_CEILING_LOCK = 'mail_routing_manual_ceiling';
 
     private const CONTEXT = 'mail_routing_rules.domain';
     private const BLIND_INDEX_PURPOSE = 'mail_domain';
@@ -118,9 +123,19 @@ class MailRoutingRuleRepository
     /**
      * A new manual exception.
      *
+     * Counting and inserting are two statements, and two superadmins saving
+     * at the same instant could both count {@see MANUAL_MAXIMUM} - 1 and both
+     * insert (issue #1844). A named advisory lock
+     * ({@see \Core\Database\AdvisoryLock} — timeout 0, never a wait) puts the
+     * pair under one holder; the one that cannot have it is told to try again
+     * a moment later rather than queued behind the other. A row lock would not
+     * do here: the ceiling is a count over the whole origin, not over a row
+     * both writers would touch.
+     *
      * @param array<string, ?int> $providers lane value => relay id or null
-     * @throws MailRoutingRuleException when the target already has one, or
-     *         the ceiling is reached — never by evicting another
+     * @throws MailRoutingRuleException when the target already has one, the
+     *         ceiling is reached — never by evicting another — or another
+     *         exception is being saved at this very moment
      */
     public function createManual(
         MailRoutingTarget $target,
@@ -128,18 +143,26 @@ class MailRoutingRuleRepository
         ?int $accountId,
         \DateTimeImmutable $now
     ): int {
-        if ($this->countByOrigin(MailRoutingRule::ORIGIN_MANUAL) >= self::MANUAL_MAXIMUM) {
-            throw MailRoutingRuleException::limitReached();
+        if (!AdvisoryLock::acquire($this->pdo, self::MANUAL_CEILING_LOCK)) {
+            throw MailRoutingRuleException::busy();
         }
 
         try {
-            return $this->insert($target, MailRoutingRule::ORIGIN_MANUAL, $providers, $accountId, $now);
-        } catch (\PDOException $failure) {
-            if (self::isDuplicateKey($failure)) {
-                throw MailRoutingRuleException::duplicate();
+            if ($this->countByOrigin(MailRoutingRule::ORIGIN_MANUAL) >= self::MANUAL_MAXIMUM) {
+                throw MailRoutingRuleException::limitReached();
             }
 
-            throw $failure;
+            try {
+                return $this->insert($target, MailRoutingRule::ORIGIN_MANUAL, $providers, $accountId, $now);
+            } catch (\PDOException $failure) {
+                if (self::isDuplicateKey($failure)) {
+                    throw MailRoutingRuleException::duplicate();
+                }
+
+                throw $failure;
+            }
+        } finally {
+            AdvisoryLock::release($this->pdo, self::MANUAL_CEILING_LOCK);
         }
     }
 

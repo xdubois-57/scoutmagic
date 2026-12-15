@@ -80,7 +80,7 @@ On compare deux options :
 
 - **Unicité** sur (`target_key`, `origin`), deux colonnes **non nulles** : MySQL et MariaDB l'appliquent vraiment, ce qui ne serait pas le cas d'un index composé de colonnes qui peuvent valoir NULL. Il y a donc au plus une exception manuelle et une proposition des témoins par cible.
 - **Pas de clé étrangère vers `mail_providers`.** Un relais supprimé laisse une exception lisible « relais supprimé », signalée comme inapplicable (D6).
-- **Plafonds.** 50 propositions `seed` (éviction de la plus ancienne). 200 exceptions `manual`, avec refus explicite à l'écran au-delà, **jamais d'éviction**.
+- **Plafonds.** 50 propositions `seed` (éviction de la plus ancienne). 200 exceptions `manual`, avec refus explicite à l'écran au-delà, **jamais d'éviction**. Le comptage et l'insertion d'une exception se font sous un verrou nommé (`mail_routing_manual_ceiling`, délai 0, #1844) : deux enregistrements simultanés ne peuvent plus dépasser 200 ; le second est invité à réessayer.
 
 **Résolveur.** `DomainPreferences` reste le seul point de lecture du chemin d'envoi. Sa signature `reorder($candidates, $lane, $recipient)` ne change pas. Il lit la table **une fois par processus et par minute** (mémoire), pour qu'un publipostage de 400 messages ne fasse pas 400 lectures. Ordre de résolution pour une voie donnée :
 

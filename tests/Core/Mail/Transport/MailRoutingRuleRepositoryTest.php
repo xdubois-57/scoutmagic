@@ -115,7 +115,7 @@ class MailRoutingRuleRepositoryTest extends TestCase
     /** Its refusals are written for the page, and `UserFacingMessage` keeps them. */
     public function testTheRefusalsReachThePageAsWritten(): void
     {
-        foreach ([MailRoutingRuleException::duplicate(), MailRoutingRuleException::limitReached()] as $refusal) {
+        foreach ([MailRoutingRuleException::duplicate(), MailRoutingRuleException::limitReached(), MailRoutingRuleException::busy()] as $refusal) {
             $this->assertSame(
                 $refusal->getMessage(),
                 \Core\Exception\UserFacingMessage::from($refusal, 'repli générique')
