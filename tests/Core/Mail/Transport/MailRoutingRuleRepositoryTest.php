@@ -86,6 +86,32 @@ class MailRoutingRuleRepositoryTest extends TestCase
         $this->rules->createManual(MailRoutingTarget::domain('Famille.BE'), [], 7, new \DateTimeImmutable());
     }
 
+    /**
+     * **A row above the ceilings is still read.** Two writes at once can
+     * leave one more rule than the ceilings allow; the resolver must not
+     * lose a seed proposal for it.
+     */
+    public function testARuleAboveTheCeilingsIsStillRead(): void
+    {
+        $now = new \DateTimeImmutable();
+        for ($i = 0; $i < MailRoutingRuleRepository::MANUAL_MAXIMUM; $i++) {
+            $this->rules->createManual(MailRoutingTarget::domain('famille-' . $i . '.be'), [], 7, $now);
+        }
+        // One more manual rule, as a race past the ceiling check would leave it.
+        $this->pdo->prepare(
+            "INSERT INTO mail_routing_rules (target_key, target_kind, family, origin, updated_at)
+             VALUES ('family:google', 'family', 'google', 'manual', '2026-01-01 00:00:00')"
+        )->execute();
+        for ($i = 0; $i < MailRoutingRuleRepository::SEED_MAXIMUM; $i++) {
+            $this->rules->putSeed(MailRoutingTarget::domain('temoin-' . $i . '.be'), 2, $now);
+        }
+
+        $all = $this->rules->all();
+        $expected = MailRoutingRuleRepository::MANUAL_MAXIMUM + 1 + MailRoutingRuleRepository::SEED_MAXIMUM;
+        $this->assertCount($expected, $all);
+        $this->assertSame(MailRoutingRule::ORIGIN_SEED, $all[array_key_last($all)]->origin);
+    }
+
     /** Its refusals are written for the page, and `UserFacingMessage` keeps them. */
     public function testTheRefusalsReachThePageAsWritten(): void
     {

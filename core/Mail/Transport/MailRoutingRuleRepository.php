@@ -38,6 +38,16 @@ class MailRoutingRuleRepository
     public const MANUAL_MAXIMUM = 200;
     public const SEED_MAXIMUM = 50;
 
+    /**
+     * What {@see all()} reads at most: twice the two ceilings. The ceilings
+     * are checked before a write, not under a lock, so two writes at once
+     * can leave a row or two above them — and a read bounded at the exact
+     * sum would then drop a rule the send path should follow. The headroom
+     * keeps such a row read; the bound still guards against a table grown
+     * by something other than this class.
+     */
+    public const READ_MAXIMUM = 2 * (self::MANUAL_MAXIMUM + self::SEED_MAXIMUM);
+
     private const CONTEXT = 'mail_routing_rules.domain';
     private const BLIND_INDEX_PURPOSE = 'mail_domain';
 
@@ -52,8 +62,8 @@ class MailRoutingRuleRepository
     }
 
     /**
-     * Every rule, manual first, then by id. Bounded by the two ceilings, so
-     * the whole table is a few hundred rows at most.
+     * Every rule, manual first, then by id. Bounded by {@see READ_MAXIMUM},
+     * so the whole table is a few hundred rows at most.
      *
      * @return list<MailRoutingRule>
      */
@@ -65,7 +75,7 @@ class MailRoutingRuleRepository
               LIMIT :limit'
         );
         $statement->bindValue(':manual', MailRoutingRule::ORIGIN_MANUAL);
-        $statement->bindValue(':limit', self::MANUAL_MAXIMUM + self::SEED_MAXIMUM, \PDO::PARAM_INT);
+        $statement->bindValue(':limit', self::READ_MAXIMUM, \PDO::PARAM_INT);
         $statement->execute();
 
         $rules = [];
