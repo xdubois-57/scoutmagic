@@ -489,7 +489,12 @@ class ModuleManifest
                         . "audiences)");
                 }
             }
-            $helpAudiences = self::validateHelpAudiences($id, $data['help']['audiences'] ?? []);
+            // Absent means none; present — `null` included — is validated,
+            // so a malformed declaration names the manifest instead of
+            // surfacing later as a topic whose audience nobody declares.
+            if (array_key_exists('audiences', $data['help'])) {
+                $helpAudiences = self::validateHelpAudiences($id, $data['help']['audiences']);
+            }
             $dir = $data['help']['dir'] ?? 'help';
             // A bare directory name, never a path: the topics always live
             // inside the module's own tree.

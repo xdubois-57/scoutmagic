@@ -14450,11 +14450,12 @@ if ($isEnabled('rental')) {
     // same question as the menu entry below, for the management topics
     // whose `audience: rental.asset_manager` keeps them from every other
     // identified account.
-    $helpAudienceRegistry->register('rental', new \Modules\Rental\Service\RentalHelpAudienceProvider(
+    $rentalHelpAudienceProvider = new \Modules\Rental\Service\RentalHelpAudienceProvider(
         $rentalAuthorizationService,
         $userAccountRepo,
         $rentalCurrentYearId
-    ));
+    );
+    $helpAudienceRegistry->register('rental', $rentalHelpAudienceProvider);
     $rentalMenuHookService = new \Modules\Rental\Service\RentalMenuHookService(
         $rentalAssetRepository,
         $rentalAuthorizationService,

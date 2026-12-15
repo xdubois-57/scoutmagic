@@ -110,6 +110,7 @@ class ModuleManifestHelpTest extends TestCase
         return [
             'not a list' => [['manager' => 'asset_manager'], 'must be a list of names'],
             'a string' => ['asset_manager', 'must be a list of names'],
+            'null' => [null, 'must be a list of names'],
             'qualified' => [['rental.asset_manager'], 'invalid name'],
             'capitals' => [['Asset_manager'], 'invalid name'],
             'a dash' => [['asset-manager'], 'invalid name'],
