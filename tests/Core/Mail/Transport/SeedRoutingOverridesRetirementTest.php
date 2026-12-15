@@ -29,9 +29,11 @@ class SeedRoutingOverridesRetirementTest extends TestCase
 
         SeedRoutingOverridesRetirement::journal($journal, '{"outlook.com":2,"dupont-famille.be":3}');
 
-        $row = $pdo->query(
+        $read = $pdo->prepare(
             "SELECT level, description, context FROM event_log WHERE event_type = 'mail_seed_routing_overrides_retired'"
-        )->fetch(\PDO::FETCH_ASSOC);
+        );
+        $read->execute();
+        $row = $read->fetch(\PDO::FETCH_ASSOC);
         $this->assertIsArray($row);
         $this->assertSame('info', $row['level']);
         $this->assertSame(['removed' => 2], json_decode((string) $row['context'], true));
@@ -45,7 +47,9 @@ class SeedRoutingOverridesRetirementTest extends TestCase
 
         SeedRoutingOverridesRetirement::journal(new JournalService(new JournalRepository($pdo)), null);
 
-        $this->assertSame(0, (int) $pdo->query('SELECT COUNT(*) FROM event_log')->fetchColumn());
+        $count = $pdo->prepare('SELECT COUNT(*) FROM event_log');
+        $count->execute();
+        $this->assertSame(0, (int) $count->fetchColumn());
     }
 
     public function testAnEmptyOrUnreadableMapHeldNothing(): void

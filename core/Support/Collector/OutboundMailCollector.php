@@ -18,6 +18,7 @@ use Core\Mail\Probe\MailProbeRepository;
 use Core\Mail\Transport\DeferredMailQueue;
 use Core\Mail\Transport\DeferredMailRepository;
 use Core\Mail\Transport\LaneChainRepository;
+use Core\Mail\Transport\MailFamily;
 use Core\Mail\Transport\MailLane;
 use Core\Mail\Transport\MailProvider;
 use Core\Mail\Transport\MailProviderDirectory;
@@ -597,7 +598,7 @@ class OutboundMailCollector implements SupportCollectorInterface
         foreach ($readings as $reading) {
             $rows[] = sprintf(
                 '%-26s %6d  %7d  %6d  %6d  %5d  %s',
-                mb_substr($reading['provider'], 0, 26),
+                mb_substr(self::measuredLabel($reading['provider']), 0, 26),
                 $reading['runs'],
                 $reading['inbox'],
                 $reading['spam'],
@@ -654,6 +655,19 @@ class OutboundMailCollector implements SupportCollectorInterface
         $lines[] = '';
 
         return $lines;
+    }
+
+    /**
+     * A measured provider as the archive may name it: a family's public
+     * domain is a company and is printed; anything else is a domain no MX
+     * reading has attributed yet — a seed box on a personal domain — and
+     * reads « domaine exact », as an exception does (issue #1831).
+     */
+    private static function measuredLabel(string $provider): string
+    {
+        return MailFamily::fromProviderKey($provider) !== null || MailFamily::ofAlias($provider) !== null
+            ? $provider
+            : 'domaine exact';
     }
 
     /**

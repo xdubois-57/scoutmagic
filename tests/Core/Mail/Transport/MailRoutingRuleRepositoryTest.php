@@ -63,7 +63,9 @@ class MailRoutingRuleRepositoryTest extends TestCase
         $target = MailRoutingTarget::domain('dupont-famille.be');
         $id = $this->rules->createManual($target, [], 7, new \DateTimeImmutable());
 
-        $raw = $this->pdo->query('SELECT * FROM mail_routing_rules')->fetch(\PDO::FETCH_ASSOC);
+        $read = $this->pdo->prepare('SELECT * FROM mail_routing_rules');
+        $read->execute();
+        $raw = $read->fetch(\PDO::FETCH_ASSOC);
         $this->assertIsArray($raw);
         foreach ($raw as $column => $value) {
             $this->assertStringNotContainsString('dupont', (string) $value, $column . ' must not hold the domain');
@@ -82,6 +84,43 @@ class MailRoutingRuleRepositoryTest extends TestCase
 
         $this->expectException(MailRoutingRuleException::class);
         $this->rules->createManual(MailRoutingTarget::domain('Famille.BE'), [], 7, new \DateTimeImmutable());
+    }
+
+    /**
+     * **A row above the ceilings is still read.** Two writes at once can
+     * leave one more rule than the ceilings allow; the resolver must not
+     * lose a seed proposal for it.
+     */
+    public function testARuleAboveTheCeilingsIsStillRead(): void
+    {
+        $now = new \DateTimeImmutable();
+        for ($i = 0; $i < MailRoutingRuleRepository::MANUAL_MAXIMUM; $i++) {
+            $this->rules->createManual(MailRoutingTarget::domain('famille-' . $i . '.be'), [], 7, $now);
+        }
+        // One more manual rule, as a race past the ceiling check would leave it.
+        $this->pdo->prepare(
+            "INSERT INTO mail_routing_rules (target_key, target_kind, family, origin, updated_at)
+             VALUES ('family:google', 'family', 'google', 'manual', '2026-01-01 00:00:00')"
+        )->execute();
+        for ($i = 0; $i < MailRoutingRuleRepository::SEED_MAXIMUM; $i++) {
+            $this->rules->putSeed(MailRoutingTarget::domain('temoin-' . $i . '.be'), 2, $now);
+        }
+
+        $all = $this->rules->all();
+        $expected = MailRoutingRuleRepository::MANUAL_MAXIMUM + 1 + MailRoutingRuleRepository::SEED_MAXIMUM;
+        $this->assertCount($expected, $all);
+        $this->assertSame(MailRoutingRule::ORIGIN_SEED, $all[array_key_last($all)]->origin);
+    }
+
+    /** Its refusals are written for the page, and `UserFacingMessage` keeps them. */
+    public function testTheRefusalsReachThePageAsWritten(): void
+    {
+        foreach ([MailRoutingRuleException::duplicate(), MailRoutingRuleException::limitReached()] as $refusal) {
+            $this->assertSame(
+                $refusal->getMessage(),
+                \Core\Exception\UserFacingMessage::from($refusal, 'repli générique')
+            );
+        }
     }
 
     /** A manual exception and a seed proposal on the same target are two rows. */
@@ -186,14 +225,14 @@ class MailRoutingRuleRepositoryTest extends TestCase
     public function testAnUnreadableRowIsLeftOutRatherThanThrown(): void
     {
         $this->rules->createManual(MailRoutingTarget::family(MailFamily::Google), [], 7, new \DateTimeImmutable());
-        $this->pdo->exec(
+        $this->pdo->prepare(
             "INSERT INTO mail_routing_rules (target_key, target_kind, family, origin, updated_at)
              VALUES ('family:aol', 'family', 'aol', 'manual', '2026-01-01 00:00:00')"
-        );
-        $this->pdo->exec(
+        )->execute();
+        $this->pdo->prepare(
             "INSERT INTO mail_routing_rules (target_key, target_kind, domain_encrypted, origin, updated_at)
              VALUES ('domain:x', 'domain', 'pas-un-chiffre', 'manual', '2026-01-01 00:00:00')"
-        );
+        )->execute();
 
         $rules = $this->rules->all();
         $this->assertCount(1, $rules);

@@ -117,6 +117,65 @@ class SupportRedactionTest extends TestCase
     }
 
     /**
+     * A short whole-word secret that sits inside a longer one ("scout" in
+     * "scout-2026-xyz") must not be masked first: the longer value would be
+     * split and its tail left readable.
+     */
+    public function testALongerSecretIsMaskedBeforeAShorterOneItContains(): void
+    {
+        foreach ([['scout', 'scout-2026-xyz'], ['scout-2026-xyz', 'scout']] as $needles) {
+            $this->assertSame(
+                'password=[REDACTED]',
+                $this->context($needles)->redactSecrets('password=scout-2026-xyz'),
+                'needles in the order ' . implode(', ', $needles)
+            );
+        }
+    }
+
+    /**
+     * #1580: a secret of 4 to 7 characters was never masked at all. It is
+     * now, but only as a whole word — masked inside a longer word it would
+     * blank half of every message and show which letters the secret holds.
+     */
+    public function testAShortSecretIsMaskedAsAWholeWordOnly(): void
+    {
+        $context = $this->context(['k7Qz']);
+
+        $this->assertSame(
+            "pass=[REDACTED] user\n[REDACTED], but k7Qzard and xk7Qz stay",
+            $context->redactSecrets("pass=k7Qz user\nK7QZ, but k7Qzard and xk7Qz stay")
+        );
+    }
+
+    public function testASecretTooShortToBeAWordIsNeverANeedle(): void
+    {
+        $context = $this->context(['ab', 'abc']);
+
+        $this->assertSame('ab abc stays', $context->redactSecrets('ab abc stays'));
+    }
+
+    /**
+     * A file copied into the archive keeps its lines: redactSecrets() is
+     * the substitution alone, unlike redact() which flattens the text.
+     */
+    public function testRedactSecretsKeepsTheLayoutOfTheText(): void
+    {
+        $context = $this->context(['SuperSecret123']);
+
+        $this->assertSame(
+            "SetEnv KEY [REDACTED]\n\n\tHeader x [REDACTED]\n",
+            $context->redactSecrets("SetEnv KEY supersecret123\n\n\tHeader x SUPERSECRET123\n")
+        );
+    }
+
+    public function testAShortSecretIsStillMaskedInTextThatIsNotValidUtf8(): void
+    {
+        $context = $this->context(['k7Qz']);
+
+        $this->assertSame("\xFF [REDACTED] \xFE", $context->redactSecrets("\xFF k7Qz \xFE"));
+    }
+
+    /**
      * A driver error, a log line or a command banner is routinely not valid
      * UTF-8. `preg_replace()` with the `/u` flag returns null on such a
      * subject, and the old `(string)` cast turned that into an empty
@@ -222,6 +281,44 @@ class SupportRedactionTest extends TestCase
 
         $this->assertContains('a database password', $needles);
         $this->assertContains('an smtp password', $needles);
+    }
+
+    /**
+     * #1580: `secrets.enc` also holds plain configuration. A short one
+     * (`local`, `3306`) is no credential and must not become a needle that
+     * erases `/usr/local` from a log; a short value under a credential key
+     * does, and a long one always does.
+     */
+    public function testAShortConfigurationValueIsNotANeedleButAShortCredentialIs(): void
+    {
+        $secretManager = new SecretManager(
+            $this->storagePath . '/keys/master.key',
+            $this->storagePath . '/config/secrets.enc'
+        );
+        $secretManager->generateMasterKey();
+        $secretManager->writeSecrets([
+            'mail_mode' => 'local',
+            'db_port' => '3306',
+            'db_user' => 'root',
+            'smtp_password' => 'k7Qz',
+            'encryption_key' => 'k3y-0f-a-long-fictional-length',
+            'db_host' => 'database.example.test',
+        ]);
+
+        $needles = SupportPackageFactory::secretsToRedact($secretManager);
+
+        $this->assertNotContains('local', $needles);
+        $this->assertNotContains('3306', $needles);
+        $this->assertNotContains('root', $needles);
+        $this->assertContains('k7Qz', $needles);
+        $this->assertContains('k3y-0f-a-long-fictional-length', $needles);
+        $this->assertContains('database.example.test', $needles);
+
+        $context = $this->context($needles);
+        $this->assertSame(
+            'cd /usr/local, SMTP on 3306, password [REDACTED]',
+            $context->redactSecrets('cd /usr/local, SMTP on 3306, password k7Qz')
+        );
     }
 
     /**
