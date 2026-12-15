@@ -143,7 +143,7 @@ class LogsCollector implements SupportCollectorInterface
 
             $name = $this->uniqueName($path, $usedNames);
             $context->addFileFromContent('logs/' . $name, $extract['content']);
-            $this->accumulateDigest($extract['classifiable']);
+            $this->accumulateDigest($context, $extract['classifiable']);
             $collected++;
             $totalBytes += strlen($extract['content']);
 
@@ -193,7 +193,7 @@ class LogsCollector implements SupportCollectorInterface
      * php-fpm, a bare error_log), and there is no format to parse. What
      * every one of them has in common is the words PHP itself writes.
      */
-    private function accumulateDigest(string $content): void
+    private function accumulateDigest(SupportCollectorContext $context, string $content): void
     {
         foreach (explode("\n", $content) as $line) {
             if ($line === '' || str_starts_with($line, '#')) {
@@ -206,7 +206,13 @@ class LogsCollector implements SupportCollectorInterface
             ) === 1) {
                 $this->fatalCount++;
                 $key = self::signature($line);
-                $this->fatals[$key] ??= ['count' => 0, 'example' => self::firstLine($line)];
+                // Masked BEFORE it is cut to its first line and length: cut
+                // first, a secret straddling the limit would leave its
+                // beginning, which no needle matches any more.
+                $this->fatals[$key] ??= [
+                    'count' => 0,
+                    'example' => self::firstLine($context->redactSecrets($line)),
+                ];
                 $this->fatals[$key]['count']++;
                 continue;
             }

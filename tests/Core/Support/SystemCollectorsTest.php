@@ -787,6 +787,27 @@ class SystemCollectorsTest extends TestCase
     }
 
     /**
+     * #1580: the digest cuts an example to its first 500 characters; a
+     * secret straddling that limit must not leave its beginning there.
+     */
+    public function testASecretStraddlingTheDigestExampleLimitLeavesNoPrefix(): void
+    {
+        $secret = 'quiet-fictional-banana-passphrase-example';
+        $recent = (new \DateTimeImmutable('-1 hour'))->format('d/M/Y:H:i:s O');
+        $head = "[{$recent}] PHP Fatal error: ";
+        // The secret starts 20 characters before the 500th: cut there, only
+        // its beginning would be left.
+        $line = $head . str_repeat('x', 480 - strlen($head)) . $secret . " tail\n";
+        file_put_contents($this->storagePath . '/logs/error.log', $line);
+
+        $entries = $this->runCollector(new LogsCollector(), [$secret])['entries'];
+
+        $this->assertStringContainsString('1 ×', $entries['logs/errors-resume.txt']);
+        $this->assertStringNotContainsString('quiet-fiction', $entries['logs/errors-resume.txt']);
+        $this->assertStringNotContainsString('quiet-fiction', $entries['logs/error.log']);
+    }
+
+    /**
      * #1580: on shared hosting one `logs/` folder holds every site of the
      * account. Only this site's files (its host in the name, or an error
      * log) are collected; a neighbour's are not even listed by content.
