@@ -1038,8 +1038,8 @@ chasse, espace final) ; la reprise ne publie jamais une ligne `privacy.policy_te
 à jour (un texte non vide, ni celui que le mode désignait ni une version archivée, est remplacé par
 compare-and-swap sur ses octets, et la ligne prend l'orthographe de la clé) et vide le dernier résultat
 de l'IA d'avant IT-07, non nettoyé ; l'empreinte des faits porte l'identité du délégué (hachée) — sans
-coût, aucune empreinte n'ayant encore été enregistrée par une version publiée ; la page montre la notice
-vivante en lecture seule sous un texte de l'unité ; une relecture refusée faute de faits lisibles le
+coût, aucune empreinte n'ayant encore été enregistrée par une version publiée ; la page montrait la notice
+vivante en lecture seule sous un texte de l'unité (retiré par l'issue #1838, voir plus bas) ; une relecture refusée faute de faits lisibles le
 dit ; un journal en échec après l'enregistrement du brouillon ne le transforme plus en échec ; le
 compare-and-swap des réglages compare des octets ; l'archivage ne réessaie sans auteur que sur le refus
 de la clé étrangère et relit la version gagnante par une lecture verrouillante ; seul le refus du
@@ -1063,6 +1063,17 @@ pas au brouillon. Les tableaux sont conservés par `HtmlSanitizer` (attributs `s
 `rowspan` seulement) et défilent horizontalement sur un téléphone. Ce qui précède décrit IT-07 tel
 qu'il a été livré ; le journal gagne `rgpd_draft_saved` (`origin`), et `rgpd_content_updated` porte
 aussi `draft_origin`.
+
+**Évolution après #1756 (issue #1838).** La page ne montre plus la notice vivante en lecture seule sous
+un texte de l'unité : le bloc « Comparer avec la notice remplie par le site » (`rgpd-notice-preview`) et
+la variable `notice_content` du contrôleur sont retirés, et les deux points d'attention de revue
+(`facts_changed`, faits non enregistrés) ne le citent plus — ils demandent toujours de relire le texte
+publié, et « Confirmer la relecture » reste. La notice, elle, est toujours générée
+(`RgpdContentService::getDefaultContent()`) : politique par défaut, « Réinitialiser » et point de départ
+de l'IA. Les cartes « Politique publiée » (`rgpd-policy-state`) et « Personnaliser avec l'IA »
+(`ai-prompt-card`) sont deux `<details>` natifs indépendants, repliés par défaut, sans réglage mémorisé :
+le badge de la carte repliée dit quel texte est en vigueur, et une pastille `ai-prompt-busy` garde une
+rédaction en cours visible ; `rgpd-config.js` rouvre la carte de l'IA quand la rédaction échoue.
 
 ### À faire
 
