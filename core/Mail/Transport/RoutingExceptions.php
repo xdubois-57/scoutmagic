@@ -108,7 +108,10 @@ final class RoutingExceptions
                 $rule->target->isFamily() => 'family',
                 default => 'domain',
             };
-            $groups[$group][] = $row;
+            // Within the boxes' proposals, an exact domain's comes before a
+            // family's: the resolver takes the domain's first, and the page
+            // promises that the first matching row from the top applies.
+            $groups[$group][] = ['tier' => $rule->target->isFamily() ? 1 : 0, 'row' => $row];
         }
 
         $labels = [
@@ -122,8 +125,9 @@ final class RoutingExceptions
                 continue;
             }
 
-            usort($rows, static fn(array $a, array $b): int => strcoll((string) $a['label'], (string) $b['label']));
-            $rendered[] = ['label' => $labels[$key], 'rows' => $rows];
+            usort($rows, static fn(array $a, array $b): int => $a['tier'] <=> $b['tier']
+                ?: strcoll((string) $a['row']['label'], (string) $b['row']['label']));
+            $rendered[] = ['label' => $labels[$key], 'rows' => array_column($rows, 'row')];
         }
 
         $default = [];

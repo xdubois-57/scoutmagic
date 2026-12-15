@@ -3038,9 +3038,30 @@ class OutboundMailControllerTest extends TestCase
         $this->assertStringContainsString('Exception inapplicable', $routing);
         $this->assertStringContainsString('Premier — désactivé dans cette voie', $routing);
         $this->assertStringContainsString(
-            'Une exception d’acheminement désigne un relais qu’elle ne peut pas utiliser',
+            'Une règle d’acheminement par destinataire désigne un relais qu’elle ne peut pas utiliser',
             $dashboard
         );
+    }
+
+    /**
+     * The count behind the dashboard warning covers the boxes' proposals
+     * too, so its sentence names a routing rule, not an « exception » the
+     * superadmin would then look for in vain.
+     */
+    public function testTheDashboardDoesNotCallAnUnusableProposalAnException(): void
+    {
+        [$first] = $this->twoRelaysOnEveryLane();
+        $this->routingRules->putSeed(
+            \Core\Mail\Transport\MailRoutingTarget::domain('ecole-exemple.be'),
+            $first,
+            new \DateTimeImmutable()
+        );
+        $this->chains->setEnabled(MailLane::Bulk, $first, false);
+
+        $dashboard = (string) $this->controller->dashboard($this->getRequest(), [])->getBody();
+
+        $this->assertStringContainsString('Une règle d’acheminement par destinataire désigne', $dashboard);
+        $this->assertStringNotContainsString('exception d’acheminement', $dashboard);
     }
 
     /**

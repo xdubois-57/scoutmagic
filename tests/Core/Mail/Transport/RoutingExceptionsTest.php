@@ -88,6 +88,24 @@ class RoutingExceptionsTest extends TestCase
     }
 
     /**
+     * Among the boxes' proposals too, an exact domain's comes first: the
+     * resolver takes it over the family's, and a family's capitalised label
+     * would otherwise sort above every domain.
+     */
+    public function testAnExactDomainsProposalComesBeforeAFamilysProposal(): void
+    {
+        $this->rules->putSeed(MailRoutingTarget::family(MailFamily::Microsoft), $this->mailjet, $this->at());
+        $this->rules->putSeed(MailRoutingTarget::domain('hotmail.com'), $this->mailjet, $this->at());
+
+        $groups = array_column($this->service()->overview()['groups'], 'rows', 'label');
+
+        $this->assertSame(
+            ['hotmail.com', 'Microsoft'],
+            array_column($groups['Proposé par les boîtes témoins'] ?? [], 'label')
+        );
+    }
+
+    /**
      * D8: every cell shows the complete order — the chosen relay first and
      * marked as changed, an untouched lane on the usual order.
      */
