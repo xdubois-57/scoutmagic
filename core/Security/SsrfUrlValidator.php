@@ -96,7 +96,8 @@ final class SsrfUrlValidator
             }
         }
 
-        return $ips[0];
+        // Pinned in canonical form, whichever way the resolver spelled it.
+        return self::canonicalIp($ips[0]) ?? $ips[0];
     }
 
     /**
@@ -172,7 +173,12 @@ final class SsrfUrlValidator
         $host = self::unbracketed($host);
 
         if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
-            return [$host];
+            // **The address the client dials is the canonical one** (#1524):
+            // `::ffff:7f00:1`, `0:0:0:0:0:ffff:127.0.0.1` and `127.0.0.1`
+            // are one destination, and the verdict, the pinned address and
+            // the connection have to agree on it rather than on the text
+            // the caller typed.
+            return [self::canonicalIp($host) ?? $host];
         }
 
         $ips = [];
@@ -385,35 +391,149 @@ final class SsrfUrlValidator
     }
 
     /**
+     * The one canonical spelling of an IP address, or null for text that is
+     * not one.
+     *
+     * Read through `inet_pton()`, so that every way of writing the same
+     * address gives the same answer: case, leading zeros, the expanded and
+     * the compressed forms. An IPv4-mapped IPv6 address (`::ffff:0:0/96`)
+     * — in its dotted (`::ffff:127.0.0.1`), hexadecimal (`::ffff:7f00:1`)
+     * or expanded (`0:0:0:0:0:ffff:127.0.0.1`) spelling — comes back as the
+     * IPv4 address it carries, because that is the machine a connection to
+     * it reaches (#1524).
+     */
+    public static function canonicalIp(string $ip): ?string
+    {
+        $packed = @inet_pton(self::unbracketed($ip));
+        if ($packed === false) {
+            return null;
+        }
+
+        if (
+            strlen($packed) === 16
+            && substr($packed, 0, 10) === str_repeat("\0", 10)
+            && substr($packed, 10, 2) === "\xff\xff"
+        ) {
+            $packed = substr($packed, 12);
+        }
+
+        $canonical = inet_ntop($packed);
+
+        return $canonical === false ? null : $canonical;
+    }
+
+    /**
      * Rejects loopback, private (RFC1918/RFC4193), link-local — including the
-     * cloud-metadata address 169.254.169.254 — and reserved ranges, for both
-     * IPv4 and IPv6, plus two shapes PHP's own filter flags don't cover: an
-     * IPv4-mapped IPv6 literal (::ffff:127.0.0.1), normalised to its embedded
-     * IPv4 form before re-checking, and multicast (224.0.0.0/4 and ff00::/8),
-     * which FILTER_FLAG_NO_RES_RANGE does not include.
+     * cloud-metadata address 169.254.169.254 — and every other range that is
+     * not the public internet, for IPv4 and IPv6 alike.
+     *
+     * **The address is judged as what it designates, not as how it is
+     * written** (#1524): it goes through {@see canonicalIp()} first, so the
+     * hexadecimal and expanded spellings of an IPv4-mapped address are the
+     * IPv4 address they carry. Anything that is not an address at all is not
+     * public.
+     *
+     * **The ranges are written down here and not left to
+     * `FILTER_FLAG_NO_RES_RANGE`**, whose behaviour was measured to differ
+     * from its documentation (it does not class `::ffff:0:0/96` as
+     * reserved, for one). IPv4 refuses what is not globally routable —
+     * « this network », RFC1918, CGNAT (`100.64.0.0/10`, the metadata
+     * address at a large host and the range of mesh VPNs), loopback,
+     * link-local, the IETF and documentation blocks, benchmarking, multicast
+     * and the reserved class E. IPv6 is the other way round, because its
+     * unicast space is small and its tunnelling prefixes are many: only
+     * global unicast (`2000::/3`) is public, less the blocks that embed or
+     * relay an IPv4 address or are not routable (`2001::/23` with Teredo,
+     * `2001:db8::/32`, `2002::/16` 6to4, `3fff::/20`). NAT64 (`64:ff9b::/96`
+     * and `64:ff9b:1::/48`), the IPv4-compatible form (`::/96`), site-local
+     * (`fec0::/10`) and the discard prefix (`100::/64`) all sit outside
+     * `2000::/3` and fall to the same rule.
      */
     public static function isPublicIp(string $ip): bool
     {
-        if (str_starts_with(strtolower($ip), '::ffff:')) {
-            $embedded = substr($ip, 7);
-            if (filter_var($embedded, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
-                $ip = $embedded;
-            }
-        }
-
-        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+        $canonical = self::canonicalIp($ip);
+        if ($canonical === null) {
             return false;
         }
 
-        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
-            $long = ip2long($ip);
-            if ($long !== false && $long >= ip2long('224.0.0.0') && $long <= ip2long('239.255.255.255')) {
+        $packed = (string) inet_pton($canonical);
+
+        return strlen($packed) === 4
+            ? self::isPublicIpv4($packed)
+            : self::isPublicIpv6($packed);
+    }
+
+    /** @param string $packed the 4 bytes of an IPv4 address */
+    private static function isPublicIpv4(string $packed): bool
+    {
+        // 64-bit PHP: ip2long() is never negative here.
+        $long = (int) ip2long((string) inet_ntop($packed));
+
+        foreach (
+            [
+                ['0.0.0.0', 8],        // this network
+                ['10.0.0.0', 8],       // RFC1918
+                ['100.64.0.0', 10],    // CGNAT, shared address space
+                ['127.0.0.0', 8],      // loopback
+                ['169.254.0.0', 16],   // link-local, cloud metadata
+                ['172.16.0.0', 12],    // RFC1918
+                ['192.0.0.0', 24],     // IETF protocol assignments
+                ['192.0.2.0', 24],     // documentation (TEST-NET-1)
+                ['192.168.0.0', 16],   // RFC1918
+                ['198.18.0.0', 15],    // benchmarking
+                ['198.51.100.0', 24],  // documentation (TEST-NET-2)
+                ['203.0.113.0', 24],   // documentation (TEST-NET-3)
+                ['224.0.0.0', 4],      // multicast
+                ['240.0.0.0', 4],      // reserved, and the broadcast address
+            ] as [$network, $bits]
+        ) {
+            $mask = (0xFFFFFFFF << (32 - $bits)) & 0xFFFFFFFF;
+            if (($long & $mask) === ((int) ip2long($network) & $mask)) {
                 return false;
             }
-        } elseif (str_starts_with(strtolower($ip), 'ff')) {
-            return false;
         }
 
         return true;
+    }
+
+    /** @param string $packed the 16 bytes of an IPv6 address */
+    private static function isPublicIpv6(string $packed): bool
+    {
+        // Only global unicast, 2000::/3.
+        if ((ord($packed[0]) & 0xE0) !== 0x20) {
+            return false;
+        }
+
+        foreach (
+            [
+                ['2001::', 23],        // IETF assignments: Teredo, ORCHID, benchmarking…
+                ['2001:db8::', 32],    // documentation
+                ['2002::', 16],        // 6to4, which carries an IPv4 address
+                ['3fff::', 20],        // documentation
+            ] as [$network, $bits]
+        ) {
+            if (self::sharesPrefix($packed, (string) inet_pton($network), $bits)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static function sharesPrefix(string $a, string $b, int $bits): bool
+    {
+        $whole = intdiv($bits, 8);
+        if (substr($a, 0, $whole) !== substr($b, 0, $whole)) {
+            return false;
+        }
+
+        $rest = $bits % 8;
+        if ($rest === 0) {
+            return true;
+        }
+
+        $mask = (0xFF << (8 - $rest)) & 0xFF;
+
+        return (ord($a[$whole]) & $mask) === (ord($b[$whole]) & $mask);
     }
 }

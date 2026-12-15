@@ -160,6 +160,17 @@ class UrlMetadataFetcherTest extends TestCase
         yield 'IPv6 multicast' => ['http://[ff02::1]/x'];
         yield 'IPv4-mapped IPv6 loopback' => ['http://[::ffff:127.0.0.1]/x'];
         yield 'https scheme, loopback' => ['https://127.0.0.1/x'];
+        // The same machines under another spelling (#1524): none of these
+        // may open a connection, directly or as an og:image target.
+        yield 'IPv4-mapped loopback, hexadecimal' => ['http://[::ffff:7f00:1]/x'];
+        yield 'IPv4-mapped loopback, expanded' => ['http://[0:0:0:0:0:ffff:127.0.0.1]/x'];
+        yield 'IPv4-mapped cloud metadata' => ['http://[::ffff:a9fe:a9fe]/latest/meta-data/'];
+        yield 'IPv4-mapped private network' => ['http://[::ffff:c0a8:0101]/x'];
+        yield 'IPv4-compatible loopback' => ['http://[::127.0.0.1]/x'];
+        yield 'NAT64 to loopback' => ['http://[64:ff9b::7f00:1]/x'];
+        yield '6to4 to loopback' => ['http://[2002:7f00:1::]/x'];
+        yield 'CGNAT, metadata at a large host' => ['http://100.100.100.200/x'];
+        yield 'benchmarking range' => ['http://198.18.0.1/x'];
     }
 
     #[DataProvider('ssrfTargetUrls')]
