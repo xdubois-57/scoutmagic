@@ -387,7 +387,7 @@
                       ~ 'avec son formulaire mais sans les réponses. Les dates restent à compléter.' }}"
                   data-confirm-title="Dupliquer l'article ?" data-confirm-label="Dupliquer"
                   data-confirm-variant="primary">
-                <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+                {{ csrf_field()|raw }}
                 <input type="hidden" name="duplicate_token" value="{{ duplicate_token }}">
             </form>
         {% endif %}
