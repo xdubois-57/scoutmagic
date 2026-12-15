@@ -6205,7 +6205,11 @@ not follow the Microsoft rule » is written. There is no foreign key to
 as inapplicable. Two ceilings, by origin: 200 manual rows, refused beyond
 (`MailRoutingRuleException::limitReached()`) and never evicted, because a
 person's choice does not disappear to make room; 50 seed rows, the oldest
-evicted.
+evicted. The manual ceiling is counted and written under an advisory lock
+(`createManual()`, #1844) held until the transaction that writes the rule
+commits, so two saves cannot both read 199; a save that finds the lock
+taken is refused (`MailRoutingRuleException::busy()`) rather than kept
+waiting.
 
 **Three origins of a decision, in one fixed order** (D7,
 `DomainPreferences::decide()`): a manual exception on the recipient's
@@ -6315,8 +6319,14 @@ chain at write time; `mail_routing_rule_created`, `_updated` and
 can move where sign-in links leave from). Saving a person's exception on
 a target deletes the seed proposal under it, so it does not come back
 the day the exception is removed. The rule, that deletion and the journal
-line are one transaction (`MailRoutingRuleRepository::transactionally()`):
-a change the journal cannot record is not made. `RoutingDiagnostic` is « Tester une
+line are one transaction (`MailRoutingRuleRepository::transactionally()`;
+for a new rule, the writes `createManual()` runs alongside its insert):
+a change the journal cannot record is not made. The table lists the exact
+domains, then the families, each tier sorted by name — the boxes'
+proposals follow the same tiers, the order the send path reads them in.
+The default-order dialog posts a lane's order only when it differs from
+the one the page was rendered with (`data-stored-order`), so a dialog
+saved untouched writes no `security` line. `RoutingDiagnostic` is « Tester une
 adresse »: the rule from `decideForDomain()`, the order right now from
 `MailTransportChain::availability()` — the screening `deliver()` applies,
 with the reason each relay is left out — and the promotion from
