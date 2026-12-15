@@ -145,11 +145,13 @@ final class DomainRouting
      *
      * @return list<array{provider: string, measured: bool, runs: int, inbox: int, spam: int,
      *     missing: int, elsewhere: int, enough: bool, troubled: bool, routed_to: ?string,
-     *     routing_readable: bool, alternative: ?string, manual_rule: bool, verdict: string}>
+     *     routing_readable: bool, alternative: ?string, manual_rule: bool, verdict: string,
+     *     relays: list<array{name: string, copies: int}>}>
      */
     public function readings(\DateTimeImmutable $since): array
     {
         $readings = [];
+        $relayMix = $this->relayMix($since);
 
         foreach ($this->copies->tallyByProviderSince($since) as $row) {
             // Answered copies only: a `pending` one is not evidence yet,
@@ -217,6 +219,10 @@ final class DomainRouting
                     $troubled => 'Ce fournisseur écarte une part notable de vos envois',
                     default => 'Rien à signaler',
                 },
+                // Which relays carried the copies measured here (#1831,
+                // C4): the row stays one per mailbox provider, and says
+                // when its figures blend two relays.
+                'relays' => $relayMix[$row['provider']] ?? [],
             ];
         }
 
@@ -242,7 +248,8 @@ final class DomainRouting
      * @param list<array{provider: string}> $measured
      * @return list<array{provider: string, measured: bool, runs: int, inbox: int, spam: int,
      *     missing: int, elsewhere: int, enough: bool, troubled: bool, routed_to: ?string,
-     *     routing_readable: bool, alternative: ?string, manual_rule: bool, verdict: string}>
+     *     routing_readable: bool, alternative: ?string, manual_rule: bool, verdict: string,
+     *     relays: list<array{name: string, copies: int}>}>
      */
     private function unmeasuredDecisions(array $measured): array
     {
@@ -277,6 +284,7 @@ final class DomainRouting
                 'verdict' => $counted !== $domain
                     ? 'Choix toujours appliqué ; ses envois sont désormais comptés sous ' . $counted
                     : 'Choix toujours appliqué, sans envoi mesuré sous ce nom',
+                'relays' => [],
             ];
         }
 
@@ -471,6 +479,79 @@ final class DomainRouting
         }
 
         return 'relais nº ' . $providerId . ' (supprimé)';
+    }
+
+    /**
+     * The relays behind each provider's measured copies, named, most copies
+     * first — « mesuré via Mailjet (12), Brevo (3) » on the page.
+     *
+     * **A mix that cannot be read is no mix**, never a page that fails: the
+     * column arrived with #1831, and the figures beside it rendered without
+     * it before.
+     *
+     * @return array<string, list<array{name: string, copies: int}>>
+     */
+    private function relayMix(\DateTimeImmutable $since): array
+    {
+        try {
+            $byProvider = $this->copies->relaysByProviderSince($since);
+        } catch (\Throwable) {
+            return [];
+        }
+
+        try {
+            $relays = $this->directory?->all();
+        } catch (\Throwable) {
+            $relays = null;
+        }
+
+        $mix = [];
+        foreach ($byProvider as $provider => $counts) {
+            $named = [];
+            foreach ($counts as $count) {
+                $name = self::relayName($count['relay_id'], $relays);
+                $named[$name] = ($named[$name] ?? 0) + $count['copies'];
+            }
+            // Again after naming: two deleted relays are one « relais
+            // supprimé », whose total may now come first.
+            arsort($named);
+
+            $mix[$provider] = array_map(
+                static fn(string $name, int $copies): array => ['name' => $name, 'copies' => $copies],
+                array_map('strval', array_keys($named)),
+                array_values($named)
+            );
+        }
+
+        return $mix;
+    }
+
+    /**
+     * What a measured copy's relay is called on the page.
+     *
+     * Any relay that still exists is named, wherever it now sits in the
+     * lanes: the copy was carried by it. A relay gone since is « relais
+     * supprimé »; a copy that never said is « relais inconnu ». Without the
+     * directory — a reading built for display only — the number is all
+     * there is to show.
+     *
+     * @param array<int, MailProvider>|null $relays
+     */
+    private static function relayName(?int $relayId, ?array $relays): string
+    {
+        if ($relayId === null) {
+            return 'relais inconnu';
+        }
+
+        if ($relayId === MailProvider::LOCAL_ID) {
+            return MailProvider::LOCAL_NAME;
+        }
+
+        if ($relays === null) {
+            return 'relais nº ' . $relayId;
+        }
+
+        return isset($relays[$relayId]) ? $relays[$relayId]->name : 'relais supprimé';
     }
 
     /**

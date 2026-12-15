@@ -214,7 +214,19 @@
                         <tbody>
                             {% for reading in readings %}
                                 <tr>
-                                    <td>{{ reading.provider }}</td>
+                                    <td>
+                                        {{ reading.provider }}
+                                        {# Which relays carried the copies measured here (#1831):
+                                           the row stays one per mailbox provider, and says when
+                                           its figures blend two relays. #}
+                                        {% if reading.relays is not empty %}
+                                            <span class="d-block small text-body-secondary">
+                                                mesuré via {{ reading.relays
+                                                    |map(relay => relay.name ~ ' (' ~ relay.copies ~ ')')
+                                                    |join(', ') }}
+                                            </span>
+                                        {% endif %}
+                                    </td>
                                     <td class="text-end">{{ reading.runs }}</td>
                                     <td class="text-end">{{ reading.inbox }}</td>
                                     <td class="text-end">
