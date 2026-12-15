@@ -33,6 +33,12 @@ final class MailRoutingRuleException extends \RuntimeException implements \Core\
         return new self($sentence);
     }
 
+    /** Another exception is being saved at this very moment (#1844). */
+    public static function busy(): self
+    {
+        return new self('Une autre exception est en cours d’enregistrement : réessayez dans un instant.');
+    }
+
     public static function duplicate(): self
     {
         return new self('Une exception existe déjà pour ce destinataire : modifiez-la plutôt.');

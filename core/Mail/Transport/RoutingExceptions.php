@@ -196,18 +196,23 @@ final class RoutingExceptions
 
         // The rule, the proposal it replaces and its journal line are one
         // transaction: a change the journal could not record is not made.
-        return $this->rules->transactionally(function () use ($target, $providers, $actorId): int {
-            $id = $this->rules->createManual($target, $providers, $actorId, $this->now());
-            // **A person's choice replaces the boxes' proposal**, as the
-            // dialog says: the proposal would otherwise wait underneath and
-            // come back the day the exception is deleted, which is not what
-            // « Enregistrer remplace leur proposition » promised.
-            $this->rules->deleteSeed($target);
+        // createManual() opens it inside the ceiling's lock (#1844), so the
+        // lock outlasts the commit rather than the insert alone.
+        return $this->rules->createManual(
+            $target,
+            $providers,
+            $actorId,
+            $this->now(),
+            function (int $id) use ($target, $providers, $actorId): void {
+                // **A person's choice replaces the boxes' proposal**, as the
+                // dialog says: the proposal would otherwise wait underneath
+                // and come back the day the exception is deleted, which is not
+                // what « Enregistrer remplace leur proposition » promised.
+                $this->rules->deleteSeed($target);
 
-            $this->log(self::EVENT_CREATED, 'Exception d’acheminement ajoutée', $id, $target, $providers, $actorId);
-
-            return $id;
-        });
+                $this->log(self::EVENT_CREATED, 'Exception d’acheminement ajoutée', $id, $target, $providers, $actorId);
+            }
+        );
     }
 
     /**

@@ -130,8 +130,9 @@ class TaskContext
     /**
      * Another module's capability for ERASING what that module still holds
      * about a business object of the caller's — available whether or not
-     * the module is enabled (null only when it was never registered, or
-     * this context carries no capabilities).
+     * the module is enabled (null when it was never registered, when its
+     * module was never installed on this site, or when this context
+     * carries no capabilities).
      *
      * A disabled module keeps its data and its schema, so a retention
      * purge that stops at « the module is off » leaves the rows and the

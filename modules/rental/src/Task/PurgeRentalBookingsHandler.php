@@ -26,10 +26,11 @@ use Modules\Rental\Service\RentalRetentionService;
  * which §6.35 names as the model.
  *
  * **`inbound_mail` and Finance arrive as capabilities** —
- * `TaskContext::getOptional()` for Finance, `TaskContext::getForErasure()`
- * for `inbound_mail` (ARCHITECTURE.md §7.5 on the scheduled path; the
- * latter answers while the module is DISABLED, because a disabled module
- * keeps the mail attached to a booking, #1682) — so the purge takes a
+ * `TaskContext::getOptional()` for what Finance is asked to DO,
+ * `TaskContext::getForErasure()` for `inbound_mail` and for Finance's
+ * receivables (ARCHITECTURE.md §7.5 on the scheduled path; the latter
+ * answers while the module is DISABLED, because a disabled module keeps
+ * the mail and the receivables attached to a booking, #1682, #1806) — so the purge takes a
  * booking's emails and its receivables with it on BOTH entry points, from one single construction. It used to be
  * hand-registered with a wired service in each entry point instead, and
  * the two constructions drifted (`public/cron.php`'s could never reach
@@ -76,8 +77,8 @@ class PurgeRentalBookingsHandler implements TaskHandlerInterface
         );
 
         // A purged booking's receivables must go with it: Finance's tables
-        // are outside every cascade this module's schema declares. Null —
-        // Finance disabled — means there was nothing to forget.
+        // are outside every cascade this module's schema declares — and
+        // they go whether or not Finance is enabled right now (#1806).
         $payments = new \Modules\Rental\Service\RentalPaymentService(
             new \Modules\Rental\Repository\RentalPaymentRepository($pdo, $context->encryption),
             $bookingAudit,
@@ -85,7 +86,14 @@ class PurgeRentalBookingsHandler implements TaskHandlerInterface
             $context->getOptional(\Modules\Finance\Api\ExpectedReceivableInterface::class),
             $context->getOptional(\Modules\Finance\Api\StructuredCommunicationInterface::class),
             $context->getOptional(\Modules\Finance\Api\SepaQrCodeInterface::class),
-            $context->getOptional(\Modules\Finance\Api\FinanceAccountInterface::class)
+            $context->getOptional(\Modules\Finance\Api\FinanceAccountInterface::class),
+            null,
+            // The one thing the purge asks of Finance that it must still do
+            // with Finance DISABLED (#1806): a disabled module keeps its
+            // tables, so the receivables a booking raised while it was on
+            // would outlive the booking, naming a renter, with no deadline.
+            // The other capabilities above stay refused to a disabled one.
+            $context->getForErasure(\Modules\Finance\Api\ExpectedReceivableInterface::class)
         );
 
         return new RentalRetentionService(

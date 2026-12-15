@@ -81,7 +81,15 @@ class RentalPaymentService
          * « Rapprocher un virement » says when no statement came in since
          * the search starts. Null says nothing about it.
          */
-        private ?StatementImportStatusInterface $statementStatus = null
+        private ?StatementImportStatusInterface $statementStatus = null,
+        /**
+         * Finance's receivables, for ERASING a purged booking's only
+         * (#1806): given whether or not Finance is enabled, because a
+         * disabled module keeps its tables. Never used to create, change
+         * or read a receivable — that stays `$receivables`, which a
+         * disabled Finance refuses.
+         */
+        private ?ExpectedReceivableInterface $receivablesForErasure = null
     ) {
     }
 
@@ -1374,7 +1382,8 @@ class RentalPaymentService
      */
     public function forgetBooking(int $bookingId): void
     {
-        $this->receivables?->deleteReceivablesForSource(self::SOURCE_MODULE, $bookingId);
+        ($this->receivablesForErasure ?? $this->receivables)
+            ?->deleteReceivablesForSource(self::SOURCE_MODULE, $bookingId);
     }
 
     // ── Internals ───────────────────────────────────────────────────────

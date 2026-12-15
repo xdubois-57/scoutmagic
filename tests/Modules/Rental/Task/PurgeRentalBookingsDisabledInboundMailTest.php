@@ -97,6 +97,7 @@ class PurgeRentalBookingsDisabledInboundMailTest extends TestCase
     {
         $moduleManager = $this->createStub(ModuleManager::class);
         $moduleManager->method('getEnabledModuleIds')->willReturn($enabledModuleIds);
+        $moduleManager->method('isInstalled')->willReturn(true);
         $capabilities = new TaskCapabilities($moduleManager);
         $capabilities->register(
             InboundMailInterface::class,
