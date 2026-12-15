@@ -126,4 +126,73 @@ class ResponseTest extends TestCase
 
         $this->assertSame($response, $result);
     }
+
+    /** Issue #1748: a single-use answer spends what it spends only when it is settled. */
+    public function testASettledResponseRunsItsAcceptanceHookOnceAndCompletesTheResponse(): void
+    {
+        $runs = 0;
+        $response = (new Response())->whenAccepted(function (Response $accepted) use (&$runs): ?Response {
+            $runs++;
+            $accepted->setBodyFile('/tmp/sending-file', true);
+
+            return null;
+        });
+
+        $this->assertTrue($response->hasPendingAcceptance());
+        $this->assertNull($response->getBodyFilePath(), 'Nothing has run before settle().');
+
+        $this->assertSame($response, $response->settle());
+        $this->assertSame($response, $response->settle(), 'A second settle() does nothing.');
+
+        $this->assertSame(1, $runs);
+        $this->assertFalse($response->hasPendingAcceptance());
+        $this->assertSame('/tmp/sending-file', $response->getBodyFilePath());
+        $this->assertTrue($response->deletesBodyFileAfterSend());
+    }
+
+    public function testASettledResponseIsReplacedByWhatTheHookReturns(): void
+    {
+        $other = new Response('', 302);
+        $response = (new Response('file'))->whenAccepted(static fn(Response $accepted): ?Response => $other);
+
+        $this->assertSame($other, $response->settle());
+    }
+
+    public function testAResponseWithoutAHookSettlesToItself(): void
+    {
+        $response = new Response('page');
+
+        $this->assertFalse($response->hasPendingAcceptance());
+        $this->assertSame($response, $response->settle());
+    }
+
+    /**
+     * A hook that throws is not run again, and the response it guarded is
+     * never settled: settling a second time meets the same failure rather
+     * than an answer that looks claimed (a copy streamed without having
+     * been spent).
+     */
+    public function testAHookThatThrowsIsNotRunAgainAndTheResponseNeverSettles(): void
+    {
+        $runs = 0;
+        $response = (new Response())->whenAccepted(function () use (&$runs): ?Response {
+            $runs++;
+            throw new \RuntimeException('claim failed');
+        });
+
+        try {
+            $response->settle();
+            $this->fail('The failure must reach the caller.');
+        } catch (\RuntimeException) {
+        }
+
+        $this->assertFalse($response->hasPendingAcceptance());
+        try {
+            $response->settle();
+            $this->fail('A response whose claim failed must not settle on a second call.');
+        } catch (\RuntimeException $again) {
+            $this->assertSame('claim failed', $again->getMessage());
+        }
+        $this->assertSame(1, $runs);
+    }
 }

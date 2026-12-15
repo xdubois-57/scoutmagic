@@ -125,8 +125,11 @@ final class RoutingExceptions
                 continue;
             }
 
-            usort($rows, static fn(array $a, array $b): int => $a['tier'] <=> $b['tier']
-                ?: strcoll((string) $a['row']['label'], (string) $b['row']['label']));
+            usort(
+                $rows,
+                static fn(array $a, array $b): int => $a['tier'] <=> $b['tier']
+                    ?: strcoll((string) $a['row']['label'], (string) $b['row']['label']),
+            );
             $rendered[] = ['label' => $labels[$key], 'rows' => array_column($rows, 'row')];
         }
 

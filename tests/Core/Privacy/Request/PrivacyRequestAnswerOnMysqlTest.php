@@ -273,6 +273,60 @@ final class PrivacyRequestAnswerOnMysqlTest extends ModulePrivacyTestCase
         unlink($path);
     }
 
+    /**
+     * Issue #1748: clearing a download spends nothing. The archive stays
+     * where it is, named by the copy, until claim() — which spends it once.
+     */
+    public function testBeginningADownloadSpendsNothingUntilItIsClaimed(): void
+    {
+        $request = $this->builtCopy();
+        $name = (string) $this->exportRow($request->id)['archive_name'];
+
+        $download = $this->exports->beginDownload($request->id, $this->superadmin, self::now());
+
+        $this->assertSame($this->storage . '/' . PrivacyExportArchive::DIRECTORY . '/' . $name, $download->path());
+        $this->assertFileExists($download->path());
+        $this->assertSame('ready', $this->exportRow($request->id)['status']);
+        $this->assertSame($name, $this->exportRow($request->id)['archive_name']);
+        $this->assertCount(1, $this->requests->notes($request->id), 'No « downloaded » note yet.');
+        $lines = $this->pdo->prepare("SELECT COUNT(*) FROM event_log WHERE event_type = 'privacy_export_downloaded'");
+        $lines->execute();
+        $this->assertSame(0, (int) $lines->fetchColumn(), 'Nor a journal line.');
+
+        // A refused transfer drops the download: the same copy clears again.
+        unset($download);
+        $again = $this->exports->beginDownload($request->id, $this->superadmin, self::now());
+        $path = $again->claim();
+
+        $this->assertFileExists($path);
+        $this->assertSame('downloaded', $this->exportRow($request->id)['status']);
+        $this->assertNull($this->exportRow($request->id)['archive_name']);
+        unlink($path);
+    }
+
+    public function testADownloadIsClaimedOnceAndAClearedOneLosesToAClaimedCopy(): void
+    {
+        $request = $this->builtCopy();
+        $first = $this->exports->beginDownload($request->id, $this->superadmin, self::now());
+        $second = $this->exports->beginDownload($request->id, $this->superadmin, self::now());
+
+        $path = $first->claim();
+        try {
+            $second->claim();
+            self::fail('A copy was spent twice.');
+        } catch (PrivacyExportException $e) {
+            $this->assertStringContainsString('qu\'une fois', $e->getMessage());
+        }
+        try {
+            $first->claim();
+            self::fail('A claim ran twice.');
+        } catch (PrivacyExportException $e) {
+            $this->assertStringContainsString('qu\'une fois', $e->getMessage());
+        }
+        $this->assertSame('downloaded', $this->exportRow($request->id)['status']);
+        unlink($path);
+    }
+
     public function testAnAccountReplacedForTheAddressSinceThePreviewWasShownIsRefused(): void
     {
         $address = 'personne@example.org';

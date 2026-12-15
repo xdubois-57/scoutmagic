@@ -289,6 +289,127 @@ final class InstalledAppFileInterceptorTest extends TestCase
         $this->assertSame(0, $this->heldCount());
     }
 
+    /**
+     * Issue #1748: a single-use answer spends what it spends only when the
+     * file is accepted — and what the viewer holds is the file the hook
+     * completed, not the one the controller first named.
+     */
+    public function testAnAcceptedFileSettlesASingleUseAnswerBeforeItIsHeld(): void
+    {
+        $runs = 0;
+        $archive = tempnam(sys_get_temp_dir(), 'held_single_use_');
+        file_put_contents($archive, self::PDF);
+        $response = $this->pdf()->whenAccepted(function (Response $accepted) use (&$runs, $archive): ?Response {
+            $runs++;
+            $accepted->setBodyFile($archive, true);
+
+            return null;
+        });
+
+        $out = $this->intercept($this->request('GET', '/copie/telecharger'), $response);
+
+        $this->assertSame(1, $runs);
+        $this->assertStringContainsString('held=/', $out->getBody());
+        $this->assertSame(1, $this->heldCount());
+        $this->assertFileDoesNotExist($archive, 'The sending file is deleted once held.');
+    }
+
+    /**
+     * A claim that fails inside the interceptor is logged and swallowed by
+     * the tail of public/index.php, which then sends the original response.
+     * That response must not be one that streams an unclaimed archive: the
+     * tail's own settle() meets the failure again and ends in the error page.
+     */
+    public function testAClaimThatFailsInTheInterceptorStillFailsTheTailsSettle(): void
+    {
+        $response = $this->pdf()->whenAccepted(static function (): ?Response {
+            throw new \PDOException('claim failed');
+        });
+
+        try {
+            $this->intercept($this->request('POST', '/copie/telecharger'), $response);
+            $this->fail('The failure must reach the tail, which logs it.');
+        } catch (\PDOException) {
+        }
+
+        $this->expectException(\PDOException::class);
+        $response->settle();
+    }
+
+    public function testAnAcceptedFileThatLostItsClaimAnswersWhatTheHookSays(): void
+    {
+        $other = new Response('', 302);
+        $response = $this->pdf()->whenAccepted(static fn(Response $accepted): ?Response => $other);
+
+        $this->assertSame($other, $this->intercept($this->request('GET', '/copie/telecharger'), $response));
+        $this->assertSame(0, $this->heldCount());
+    }
+
+    /**
+     * A refusal spends nothing: the hook is not run and the file, which is
+     * not a temporary one yet, is left where it is.
+     */
+    public function testARefusedFileLeavesASingleUseAnswerUnspent(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'held_big_');
+        $handle = fopen($path, 'w');
+        ftruncate($handle, HeldDocumentService::MAX_BYTES + 1);
+        fclose($handle);
+        $runs = 0;
+        $big = (new Response())
+            ->setHeader('Content-Type', 'application/zip')
+            ->setHeader('Content-Disposition', 'attachment; filename="copie.zip"')
+            ->setBodyFile($path)
+            ->whenAccepted(function () use (&$runs): ?Response {
+                $runs++;
+
+                return null;
+            });
+
+        try {
+            $out = $this->intercept($this->request('POST', '/copie/telecharger'), $big);
+            $this->assertStringContainsString('reason=too_large', $out->getBody());
+            $this->assertFileExists($path, 'The archive is still there for the next attempt.');
+        } finally {
+            @unlink($path);
+        }
+
+        $this->assertSame(0, $runs);
+        $this->assertTrue($big->hasPendingAcceptance());
+    }
+
+    public function testASessionThatCannotHoldMoreLeavesASingleUseAnswerUnspent(): void
+    {
+        for ($i = 0; $i < HeldDocumentService::MAX_LIVE_PER_SESSION; $i++) {
+            $this->intercept($this->request('GET', '/trombinoscope/pdf'), $this->pdf());
+        }
+        $runs = 0;
+        $response = $this->pdf()->whenAccepted(function () use (&$runs): ?Response {
+            $runs++;
+
+            return null;
+        });
+
+        $out = $this->intercept($this->request('POST', '/copie/telecharger'), $response);
+
+        $this->assertStringContainsString('reason=unavailable', $out->getBody());
+        $this->assertSame(0, $runs);
+    }
+
+    /** What the interceptor leaves unsettled, the tail of public/index.php settles — before it sends. */
+    public function testThePublicIndexSettlesWhateverTheInterceptorLeavesBeforeSending(): void
+    {
+        $index = (string) file_get_contents(dirname(__DIR__, 4) . '/public/index.php');
+
+        $intercepted = strpos($index, 'new \\Core\\File\\Held\\InstalledAppFileInterceptor(');
+        $settled = strpos($index, '$response = $response->settle();');
+        $sent = strrpos($index, '$response->send();');
+
+        $this->assertNotFalse($settled, 'public/index.php no longer settles a single-use answer before sending it.');
+        $this->assertGreaterThan($intercepted, $settled);
+        $this->assertLessThan($sent, $settled);
+    }
+
     public function testABackAddressFromAnotherSiteIsNotFollowed(): void
     {
         $out = $this->intercept(

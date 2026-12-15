@@ -3043,6 +3043,33 @@ class OutboundMailControllerTest extends TestCase
         );
     }
 
+    /** Two unusable rules: the sentence agrees with its plural subject on both pages. */
+    public function testTwoInapplicableExceptionsAreCountedInThePlural(): void
+    {
+        [$first] = $this->twoRelaysOnEveryLane();
+        foreach (['ecole-exemple.be', 'mairie-exemple.be'] as $domain) {
+            $this->routingRules->createManual(
+                \Core\Mail\Transport\MailRoutingTarget::domain($domain),
+                ['bulk' => $first],
+                1,
+                new \DateTimeImmutable()
+            );
+        }
+        $this->chains->setEnabled(MailLane::Bulk, $first, false);
+
+        $routing = (string) $this->controller->routing($this->getRequest(), [])->getBody();
+        $dashboard = (string) $this->controller->dashboard($this->getRequest(), [])->getBody();
+
+        $this->assertMatchesRegularExpression(
+            '/2 lignes du tableau désignent un relais qu’elles ne peuvent\s+pas utiliser/u',
+            $routing
+        );
+        $this->assertStringContainsString(
+            '2 règles d’acheminement par destinataire désignent un relais qu’elles ne peuvent pas utiliser',
+            $dashboard
+        );
+    }
+
     /**
      * The count behind the dashboard warning covers the boxes' proposals
      * too, so its sentence names a routing rule, not an « exception » the

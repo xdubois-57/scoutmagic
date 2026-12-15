@@ -1416,6 +1416,13 @@ mot de passe (`BackupPasswords::generate()`), remplace la copie précédente et 
 avec le seul `export_id`, dans la même transaction. Le mot de passe est affiché dans la réponse à ce
 POST (`no-store`), une seule fois, nulle part ailleurs.
 
+**Le téléchargement ne consomme la copie qu'une fois le transfert accepté** (#1748). `PrivacyExportService::beginDownload()` vérifie
+que la copie se télécharge et date l'archive, sans rien réclamer ; la réponse du contrôleur porte la réclamation
+(`PrivacyExportDownload::claim()`, à usage unique) dans `Response::whenAccepted()`. Elle s'exécute à `Response::settle()` :
+quand `InstalledAppFileInterceptor` accepte le fichier, ou en fin de `public/index.php` pour tout autre transfert. Un refus
+de l'application installée (plus de 64 Mio, 20 documents déjà gardés) ne règle rien : la copie reste prête. Le mécanisme sert
+à toute réponse à usage unique.
+
 **La génération** en tâche de fond (`Task\BuildPrivacyExportHandler` → `build()`) réserve la ligne,
 vérifie que la demande est toujours ouverte et du bon type et que la personne existe encore, relit la
 copie relue — **jamais les données à nouveau** : ce qui arrive entre-temps (une notification, une
