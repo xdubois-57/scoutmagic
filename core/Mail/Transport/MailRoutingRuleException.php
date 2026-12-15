@@ -10,9 +10,11 @@ namespace Core\Mail\Transport;
 
 /**
  * A manual routing exception the table refused (issue #1831). The message
- * is French because it is what the page shows.
+ * is French because it is what the page shows — hence the
+ * {@see \Core\Exception\UserFacingException} marker, without which
+ * `UserFacingMessage::from()` would swap it for its generic fallback.
  */
-final class MailRoutingRuleException extends \RuntimeException
+final class MailRoutingRuleException extends \RuntimeException implements \Core\Exception\UserFacingException
 {
     public static function limitReached(): self
     {

@@ -260,6 +260,14 @@ final class DomainRouting
             }
 
             $counted = $this->providerOf($domain);
+            // A person's exception on the same target outranks this
+            // proposal (#1831, D2): the row must not offer to « undo » a
+            // choice the send path is not following.
+            try {
+                $manual = $this->hasManualRule($domain);
+            } catch (\Throwable) {
+                $manual = false;
+            }
             $rows[] = [
                 'provider' => $domain,
                 'measured' => false,
@@ -273,7 +281,7 @@ final class DomainRouting
                 'routed_to' => $this->nameOf($providerId),
                 'routing_readable' => true,
                 'alternative' => null,
-                'manual_rule' => false,
+                'manual_rule' => $manual,
                 'verdict' => $counted !== $domain
                     ? 'Choix toujours appliqué ; ses envois sont désormais comptés sous ' . $counted
                     : 'Choix toujours appliqué, sans envoi mesuré sous ce nom',

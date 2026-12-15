@@ -175,6 +175,15 @@ class MailRoutingRuleRepository
      */
     public function putSeed(MailRoutingTarget $target, int $providerId, \DateTimeImmutable $now): bool
     {
+        return $this->writeSeed($target, $providerId, $now, true);
+    }
+
+    private function writeSeed(
+        MailRoutingTarget $target,
+        int $providerId,
+        \DateTimeImmutable $now,
+        bool $mayRetry
+    ): bool {
         $existing = $this->findFor($target, MailRoutingRule::ORIGIN_SEED);
         if ($existing !== null) {
             if ($existing->providerFor(MailLane::Bulk) === $providerId) {
@@ -198,11 +207,15 @@ class MailRoutingRuleRepository
                 $now
             );
         } catch (\PDOException $failure) {
-            // The daily task and the page wrote the same proposal at once:
-            // that is the outcome both wanted.
-            if (!self::isDuplicateKey($failure)) {
+            if (!$mayRetry || !self::isDuplicateKey($failure)) {
                 throw $failure;
             }
+
+            // The daily task and the page wrote a proposal for this target
+            // at once. The other one may name another relay: written over
+            // through the update branch, so the relay this call reports is
+            // the one stored — never a loser's « done » on a row it lost.
+            return $this->writeSeed($target, $providerId, $now, false);
         }
 
         $this->evictOldestSeeds();
