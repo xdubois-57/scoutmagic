@@ -15356,6 +15356,19 @@ try {
     error_log('Installed-app file interception failed: ' . $heldDocumentError->getMessage());
 }
 
+// A single-use answer (the copy of a privacy request) spends what it
+// spends only here, once it is certain to leave: the interception above
+// settles it when it accepts the file, and a refusal leaves it intact
+// (issue #1748). Anything not settled yet is settled now. A hook that
+// fails must never fall back to sending the file it was to guard: that
+// would hand out a download that was never claimed.
+try {
+    $response = $response->settle();
+} catch (\Throwable $settleError) {
+    \Core\Http\ErrorHandler::handleThrowable($settleError);
+    exit;
+}
+
 $response->setCspNonce($cspNonce);
 
 // Photos served straight from an S3-compatible bucket need their origin

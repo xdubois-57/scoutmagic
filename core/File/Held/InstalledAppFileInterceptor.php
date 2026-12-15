@@ -150,6 +150,12 @@ class InstalledAppFileInterceptor
         } elseif (!$this->documents->canHold($sessionId, $now)) {
             $reason = 'unavailable';
         } else {
+            // Accepted: only now does a single-use answer spend what it
+            // spends (issue #1748) — a refusal above leaves it intact.
+            $settled = $response->settle();
+            if ($settled !== $response) {
+                return $settled;
+            }
             $document = $this->documents->hold(
                 $response->getBody(),
                 $mimeType,

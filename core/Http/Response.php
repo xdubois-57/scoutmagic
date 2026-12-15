@@ -16,6 +16,8 @@ class Response
     private array $extraImgSrc = [];
     private ?string $bodyFilePath = null;
     private bool $deleteBodyFileAfterSend = false;
+    /** @var (\Closure(Response): ?Response)|null */
+    private ?\Closure $acceptance = null;
 
     /**
      * @param array<string, string> $headers
@@ -131,6 +133,50 @@ class Response
     public function deletesBodyFileAfterSend(): bool
     {
         return $this->deleteBodyFileAfterSend;
+    }
+
+    /**
+     * Defers what a single-use answer must not do before it is certain to
+     * leave (issue #1748): a copy claimed, a token consumed. The hook runs
+     * once, at {@see settle()} — when the answer is about to be sent, or
+     * when Core\File\Held\InstalledAppFileInterceptor has accepted to put
+     * the file aside; never when it refuses, which leaves the thing
+     * claimable. It receives this response, which it may complete (the file
+     * to stream), and returns null to go on or another response to send
+     * instead (the claim was lost to a concurrent request).
+     *
+     * @param \Closure(Response): ?Response $hook
+     */
+    public function whenAccepted(\Closure $hook): self
+    {
+        $this->acceptance = $hook;
+        return $this;
+    }
+
+    /**
+     * Runs the hook of {@see whenAccepted()}, once, and answers the
+     * response to send: this one, or the hook's replacement. Without a
+     * pending hook, this one — so every caller may call it.
+     */
+    public function settle(): self
+    {
+        if ($this->acceptance === null) {
+            return $this;
+        }
+        $hook = $this->acceptance;
+        // Cleared first: a hook that throws is not run a second time by a
+        // caller that settles again on its way out.
+        $this->acceptance = null;
+
+        return $hook($this) ?? $this;
+    }
+
+    /**
+     * Whether a hook of {@see whenAccepted()} is still waiting.
+     */
+    public function hasPendingAcceptance(): bool
+    {
+        return $this->acceptance !== null;
     }
 
     /**

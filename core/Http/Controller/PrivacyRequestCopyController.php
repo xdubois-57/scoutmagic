@@ -153,16 +153,20 @@ class PrivacyRequestCopyController extends AbstractController
         }
 
         try {
-            $file = $this->exports->download($privacyRequest->id, $actor, AppClock::now());
+            $download = $this->exports->beginDownload($privacyRequest->id, $actor, AppClock::now());
         } catch (PrivacyExportException $e) {
             FlashMessage::set('warning', $e->getMessage());
 
             return $this->redirect($path);
         }
-        $size = @filesize($file);
+        // The archive where it lies, for its size: the copy is not spent
+        // yet. It is once the transfer is certain to leave (issue #1748) —
+        // the installed application may still refuse the file after this
+        // method returns, and a copy spent on a refusal is lost.
+        $size = @filesize($download->path());
 
         $response = (new Response())
-            ->setBodyFile($file, true)
+            ->setBodyFile($download->path())
             ->setHeader('Content-Type', 'application/zip')
             ->setHeader(
                 'Content-Disposition',
@@ -174,7 +178,19 @@ class PrivacyRequestCopyController extends AbstractController
             $response->setHeader('Content-Length', (string) $size);
         }
 
-        return $response;
+        return $response->whenAccepted(function (Response $accepted) use ($download, $path): ?Response {
+            try {
+                $accepted->setBodyFile($download->claim(), true);
+            } catch (PrivacyExportException $e) {
+                // Lost to a concurrent download, or the file is gone:
+                // nothing is sent.
+                FlashMessage::set('warning', $e->getMessage());
+
+                return $this->redirect($path);
+            }
+
+            return null;
+        });
     }
 
     /**
