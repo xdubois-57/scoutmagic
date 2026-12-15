@@ -109,7 +109,7 @@ dialog form{padding:18px 18px 16px;display:flex;flex-direction:column;gap:14px;m
 .dlg-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .dlg-actions .btn-danger{margin-left:auto}
 .dlane{border:1px solid var(--line);border-radius:8px;padding:10px 12px}
-.default-row td{background:var(--surface-2)}.xcard.default-row{background:var(--surface-2)}
+.default-row td,.default-row th{background:var(--surface-2)}.xcard.default-row{background:var(--surface-2)}
 .ord{display:inline}.ord .arrow{color:var(--muted)}
 td .btn{min-height:34px;padding:4px 10px}
 .group th{background:none;border-bottom:2px solid var(--line);padding-top:14px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
@@ -117,12 +117,34 @@ td .btn{min-height:34px;padding:4px 10px}
 .icon-btn{border:1px solid transparent;background:none;border-radius:6px;width:36px;height:36px;display:inline-flex;align-items:center;justify-content:center;color:var(--primary)}
 .icon-btn:hover{border-color:var(--line);background:var(--surface-2)}
 td.act{width:44px;text-align:right}
-tbody th[scope=row]{font-weight:600;text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+tbody th[scope=row]{font-weight:600;text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);text-transform:none;letter-spacing:0;font-size:14px;color:var(--fg)}
+.editor .row button:disabled{opacity:.35;cursor:not-allowed}
 .changed .ord{font-weight:600}
 .ord.muted{color:var(--muted)}
 .warnico{color:var(--warn);cursor:help}
 table{min-width:640px}
 .xhead{display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:600}
+
+/* Dialog header with a close button, sticky actions */
+.dlg-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.dlg-head h2{min-width:0;overflow-wrap:anywhere}
+.dlg-x{flex:none;font-size:22px;line-height:1;color:var(--muted)}
+.dlg-actions{position:sticky;bottom:-16px;background:var(--surface);padding-block:10px;margin-bottom:-16px;border-top:1px solid var(--line)}
+/* Real phones (and the mockup's phone frame for the page itself) */
+@media (max-width:640px){
+  dialog{width:100%;max-width:100%;height:100%;max-height:100%;margin:0;border:0;border-radius:0}
+  dialog form{height:100%;max-height:none;padding:calc(12px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 0 max(16px,env(safe-area-inset-left,0px));gap:16px}
+  .lanegrid{grid-template-columns:minmax(0,1fr);gap:14px}
+  .lanegrid select.fc{min-height:44px}
+  .dlg-actions{margin-top:auto;bottom:0;margin-bottom:0;padding-bottom:calc(12px + env(safe-area-inset-bottom,0px));display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .dlg-actions .btn{width:100%;min-height:44px}
+  .dlg-actions .btn-danger,.dlg-actions .btn-link{grid-column:1 / -1;margin-left:0;order:3}
+  .editor .row{gap:6px}
+  .editor .row button{min-width:44px;min-height:40px}
+  .dlane{padding:10px}
+  .tablewrap{display:none}.cards{display:flex}
+  .diag{grid-template-columns:minmax(0,1fr)}
+}
 </style>
 </head>
 <body>
@@ -226,7 +248,7 @@ function cardHtml(t,cells,who,act,isDefault){
 /* ---- dialogs ---- */
 function defaultDialogHtml(){
   var d=dialog.draft;
-  var h='<h2 id="dlg-title">Ordre par défaut</h2><p class="hint">Pour chaque voie, l’ordre est la chaîne de repli : on essaie le premier actif, puis le suivant s’il échoue ou atteint son quota.</p>';
+  var h='<div class="dlg-head"><h2 id="dlg-title">Ordre par défaut</h2><button type="button" class="icon-btn dlg-x" data-close aria-label="Fermer">×</button></div><p class="hint">Pour chaque voie, l’ordre est la chaîne de repli : on essaie le premier actif, puis le suivant s’il échoue ou atteint son quota.</p>';
   d.forEach(function(l,li){
     h+='<fieldset class="dlane"><legend>'+l.label+' <span class="hint" style="font-weight:400">— '+l.detail+'</span></legend><div class="editor">';
     l.chain.forEach(function(e,i){
@@ -244,7 +266,7 @@ function defaultDialogHtml(){
 }
 function ruleDialogHtml(){
   var r=dialog.rule, isNew=dialog.isNew;
-  var h='<h2 id="dlg-title">'+(isNew?'Nouvelle exception':'Exception — <span id="dlg-name"></span>')+'</h2>'+(!isNew?'<p class="hint">'+(r.by?'Modifiée par '+esc(r.by)+' le '+r.at:esc(r.seed.label))+(r.kind==='family'?' · '+esc(families[r.target].aka):'')+'</p>':'');
+  var h='<div class="dlg-head"><h2 id="dlg-title">'+(isNew?'Nouvelle exception':'Exception — <span id="dlg-name"></span>')+'</h2><button type="button" class="icon-btn dlg-x" data-close aria-label="Fermer">×</button></div>'+(!isNew?'<p class="hint">'+(r.by?'Modifiée par '+esc(r.by)+' le '+r.at:esc(r.seed.label))+(r.kind==='family'?' · '+esc(families[r.target].aka):'')+'</p>':'');
   if(isNew){
     h+='<fieldset><legend>Destinataires</legend>';
     h+='<label class="radio"><input type="radio" name="kind" value="family" '+(r.kind==='family'?'checked':'')+'><span>Une famille de messagerie<span class="hint" style="display:block">Ses domaines publics (ex. hotmail.com, live.be) et les domaines hébergés chez elle, reconnus automatiquement.</span></span></label>';
@@ -267,8 +289,9 @@ function ruleDialogHtml(){
     h+='</div>';
   });
   h+='</div></fieldset>';
+  if(!isNew&&r.by)h+='<p class="hint">Supprimer l’exception : ces destinataires suivent de nouveau leur famille (puis les témoins sur Masse), ou l’ordre par défaut.</p>';
   h+='<div class="dlg-actions"><button type="submit" class="btn btn-primary">Enregistrer</button><button type="button" class="btn" data-close>Annuler</button>'+(isNew||!r.by?'':'<button type="button" class="btn btn-danger" id="del">Supprimer l’exception</button>')+(!r.by&&r.seed?'<a href="#" class="btn btn-link">Retirer la proposition (page Boîtes témoins)</a>':'')+'</div>';
-  h+='<p class="hint">Supprimer l’exception : ces destinataires suivent de nouveau leur famille (puis les témoins sur Masse), ou l’ordre par défaut.</p>';
+  
   return h;
 }
 function openDialog(d){
