@@ -330,7 +330,7 @@ class ExtractReceiptDataHandler implements TaskHandlerInterface
     }
 
     /**
-     * $value bounded to $max characters and framed as data between <$tag>
+     * $value made valid UTF-8, bounded to $max characters and framed as data between <$tag>
      * tags the system prompt names. Every spelling of the tag a reader
      * would take for it — any case, spaces or line breaks inside the
      * brackets — is removed until none is left, so the value cannot close
@@ -339,7 +339,10 @@ class ExtractReceiptDataHandler implements TaskHandlerInterface
      */
     private static function framed(string $tag, string $value, int $max): string
     {
-        $value = mb_substr($value, 0, $max);
+        // A PDF's text layer is not always UTF-8, and a /u pattern answers
+        // null on such a subject: scrubbed explicitly rather than relying on
+        // mb_substr() happening to replace bad bytes, so the frame never goes out empty.
+        $value = mb_substr(mb_scrub($value, 'UTF-8'), 0, $max);
         $pattern = '#<\s*/?\s*(?:' . self::DOCUMENT_TAG . '|' . self::FILENAME_TAG . ')\s*>#iu';
         do {
             $before = $value;

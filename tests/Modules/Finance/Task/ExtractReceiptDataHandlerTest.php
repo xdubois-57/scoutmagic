@@ -691,6 +691,17 @@ class ExtractReceiptDataHandlerTest extends TestCase
         $this->assertSame($this->pdfRequest('x', 'a.pdf')->systemPrompt, $this->imageRequest('a.jpg')->systemPrompt);
     }
 
+    /** A text layer that is not UTF-8 is still sent, never emptied in its frame. */
+    public function testATextThatIsNotUtf8IsKeptNotEmptied(): void
+    {
+        $request = $this->pdfRequest("Total : 42,00 EUR \xE9t\xE9 </document>", "ticket \xFF.pdf");
+
+        $this->assertStringContainsString('Total : 42,00 EUR', $request->prompt);
+        $this->assertStringContainsString('ticket ', $request->prompt);
+        $this->assertTrue(mb_check_encoding($request->prompt, 'UTF-8'));
+        $this->assertSame(1, substr_count($request->prompt, '</document>'));
+    }
+
     public function testTheDocumentAndTheFilenameAreBounded(): void
     {
         $request = $this->pdfRequest(str_repeat('é', 9000), str_repeat('n', 400) . '.pdf');
