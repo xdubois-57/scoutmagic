@@ -123,6 +123,20 @@ class ModuleManagerTest extends TestCase
         $this->assertStringContainsString('Ce module est invalide', $error);
     }
 
+    /**
+     * #1806: « installed » is what the registry knows, enabled or not — a
+     * disabled module keeps its tables, a module never enabled has none.
+     */
+    public function testIsInstalledIsWhatTheRegistryKnowsWhetherOrNotTheModuleIsEnabled(): void
+    {
+        $this->registryRepo->upsert('kept_module', false, '1.0.0', null);
+        $this->registryRepo->upsert('running_module', true, '1.0.0', null);
+
+        $this->assertTrue($this->manager->isInstalled('kept_module'), 'disabled, tables kept');
+        $this->assertTrue($this->manager->isInstalled('running_module'));
+        $this->assertFalse($this->manager->isInstalled('never_enabled_module'));
+    }
+
     public function testDiscoverModulesDetectsModulesMissingFromDisk(): void
     {
         // Add a registry entry for a module not on disk

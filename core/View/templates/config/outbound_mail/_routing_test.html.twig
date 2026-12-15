@@ -1,0 +1,25 @@
+{# « Tester une adresse » (issue #1831): which rule and which relay order each
+   lane would use for this recipient, right now — nothing sent, nothing stored.
+   Filled by public/assets/js/outbound-mail-routing-test.js from the JSON of
+   OutboundMailRoutingTestController. The button stays disabled until that
+   script runs, and the form posts, so an address typed is never put in a
+   URL. #}
+<div class="card mb-3">
+    <div class="card-body">
+        <div class="d-flex flex-wrap align-items-baseline justify-content-between gap-2 mb-2">
+            <h2 class="h5 mb-0">Tester une adresse</h2>
+            <span class="small text-body-secondary">Rien n’est envoyé ni enregistré.</span>
+        </div>
+        <form id="routing-test-form" method="post" action="/config/courrier-sortant/acheminement/tester"
+              data-url="/config/courrier-sortant/acheminement/tester" novalidate>
+            <div class="input-group">
+                <label class="visually-hidden" for="routing-test-address">Adresse ou domaine</label>
+                <input type="text" class="form-control" id="routing-test-address" name="address"
+                       placeholder="prenom@hotmail.be ou domaine-exemple.be" maxlength="320"
+                       autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="email">
+                <button type="submit" class="btn btn-primary" id="routing-test-submit" disabled>Tester</button>
+            </div>
+        </form>
+        <output id="routing-test-output" class="d-block" aria-live="polite"></output>
+    </div>
+</div>

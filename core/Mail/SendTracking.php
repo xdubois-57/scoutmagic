@@ -38,6 +38,8 @@ final class SendTracking
 
     private ?Transport\MailLane $deferredOn = null;
 
+    private ?int $acceptedBy = null;
+
     /**
      * @param string|null $origin The caller's reference for this message,
      *        or null when nobody needs to hear what becomes of it after a
@@ -78,5 +80,21 @@ final class SendTracking
     public function markDeferred(Transport\MailLane $lane): void
     {
         $this->deferredOn = $lane;
+    }
+
+    /**
+     * The relay that accepted the message, or null when it is not known:
+     * deferred, or sent without a chain (issue #1831, C4). What a seed copy
+     * records, so a measurement says which relay it measured.
+     */
+    public function acceptedBy(): ?int
+    {
+        return $this->acceptedBy;
+    }
+
+    /** Written by `MailService::send()` once a relay of the chain has accepted the message. */
+    public function markAcceptedBy(int $providerId): void
+    {
+        $this->acceptedBy = $providerId;
     }
 }

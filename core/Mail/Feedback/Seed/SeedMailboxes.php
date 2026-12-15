@@ -332,4 +332,19 @@ final class SeedMailboxes
 
         return $claimed;
     }
+
+    /**
+     * Writes down which relay accepted this box's copy of this run (issue
+     * #1831, C4). **Never an exception**: the copy has left, and losing
+     * which relay carried it costs the measurement its detail, not more —
+     * the row then reads « relais inconnu ».
+     */
+    public function recordRelay(string $runReference, string $address, int $providerId): void
+    {
+        try {
+            $this->copies->recordRelay($runReference, $address, $providerId);
+        } catch (\Throwable) {
+            // Silent for the reason claimFor() gives.
+        }
+    }
 }

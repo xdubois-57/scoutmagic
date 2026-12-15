@@ -1212,9 +1212,11 @@ class RentalPaymentServiceTest extends TestCase
 
     public function testForgettingABookingIsSafeWithoutFinance(): void
     {
-        // Finance disabled after the receivables were written: rental has
-        // no way to reach them, so it must leave them exactly as they are
-        // rather than reach around the missing capability.
+        // Finance disabled after the receivables were written, and no
+        // erasure capability given either: rental has no way to reach
+        // them, so it must leave them exactly as they are rather than reach
+        // around the missing capability. (The retention purge is given one:
+        // see the next test.)
         $booking = $this->createBooking();
         $this->service->ensureReceivable($booking, $this->settings(securityDeposit: true, securityDepositCents: 50000));
         $before = (int) $this->pdo->query('SELECT COUNT(*) FROM finance_expected_receivables')->fetchColumn();
@@ -1223,6 +1225,33 @@ class RentalPaymentServiceTest extends TestCase
         $this->withoutFinance()->forgetBooking($booking->id);
 
         $this->assertSame($before, (int) $this->pdo->query(
+            'SELECT COUNT(*) FROM finance_expected_receivables'
+        )->fetchColumn());
+    }
+
+    /**
+     * #1806: the retention purge erases a purged booking's receivables with
+     * Finance DISABLED, through a capability that is only for erasing — the
+     * service stays unavailable for everything else a disabled Finance
+     * refuses.
+     */
+    public function testAnErasureOnlyCapabilityDropsTheReceivablesAndEnablesNothingElse(): void
+    {
+        $booking = $this->createBooking();
+        $this->service->ensureReceivable($booking, $this->settings(securityDeposit: true, securityDepositCents: 50000));
+        $this->assertGreaterThan(0, (int) $this->pdo->query('SELECT COUNT(*) FROM finance_expected_receivables')->fetchColumn());
+
+        $erasureOnly = new RentalPaymentService(
+            $this->paymentRepository,
+            $this->bookingAudit,
+            new JournalService(new JournalRepository($this->pdo)),
+            receivablesForErasure: FinanceTestHelper::receivableService($this->pdo, $this->encryption)
+        );
+
+        $this->assertFalse($erasureOnly->isAvailable(), 'a disabled Finance still does nothing else');
+        $erasureOnly->forgetBooking($booking->id);
+
+        $this->assertSame(0, (int) $this->pdo->query(
             'SELECT COUNT(*) FROM finance_expected_receivables'
         )->fetchColumn());
     }

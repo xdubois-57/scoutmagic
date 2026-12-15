@@ -5051,6 +5051,29 @@ $router->addRoute(
     ['label' => 'Acheminement', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)],
         'ancestors' => [['label' => 'Courrier sortant', 'path' => '/config/courrier-sortant']]],
 );
+// The per-recipient exceptions (issue #1831): plain forms posted from the
+// page's dialogs, each answering with a redirect and a flash.
+$router->addRoute(
+    'POST',
+    '/config/courrier-sortant/acheminement/exceptions',
+    \Core\Http\Controller\OutboundMailController::class,
+    'createRoutingException',
+    'superadmin',
+);
+$router->addRoute(
+    'POST',
+    '/config/courrier-sortant/acheminement/exceptions/{id}',
+    \Core\Http\Controller\OutboundMailController::class,
+    'updateRoutingException',
+    'superadmin',
+);
+$router->addRoute(
+    'POST',
+    '/config/courrier-sortant/acheminement/exceptions/{id}/suppression',
+    \Core\Http\Controller\OutboundMailController::class,
+    'deleteRoutingException',
+    'superadmin',
+);
 $router->addRoute(
     'POST',
     '/config/courrier-sortant/acheminement/{lane}/ordre',
@@ -5063,6 +5086,16 @@ $router->addRoute(
     '/config/courrier-sortant/acheminement/{lane}/activation',
     \Core\Http\Controller\OutboundMailController::class,
     'toggle',
+    'superadmin',
+);
+// « Tester une adresse » (issue #1831): a diagnosis, nothing sent and
+// nothing stored. POST with a JSON body so the address typed never sits in
+// a URL, and therefore in no access log.
+$router->addRoute(
+    'POST',
+    '/config/courrier-sortant/acheminement/tester',
+    \Core\Http\Controller\OutboundMailRoutingTestController::class,
+    'diagnose',
     'superadmin',
 );
 $router->addRoute(
@@ -8571,6 +8604,25 @@ if ($isEnabled('presences')) {
     ));
 }
 
+// The same pair the other way round: the calendar tells this module that
+// an evening is gone, so its states, its comments, what the families said
+// and its short code go with it. Wired whether or not the module is
+// enabled (issue #1731): a disabled module keeps its tables, and deleting
+// the evening while it is off used to leave all of that behind, with no
+// screen left to reach it. Only a site that never installed the module has
+// nothing to forget — the registry row says so, asked when an evening is
+// deleted rather than on every request.
+if ($calendarPresenceEventCleanup !== null) {
+    $calendarPresenceEventCleanup->provide(new \Modules\Presences\Service\InstalledPresenceEventCleanup(
+        new \Modules\Presences\Service\PresenceEventCleanupService(
+            new \Modules\Presences\Repository\PresenceRepository($pdo, $encryptionService),
+            new \Modules\Presences\Repository\PresenceEventLinkRepository($pdo),
+            new \Modules\Presences\Repository\FamilyNoteRepository($pdo, $encryptionService)
+        ),
+        static fn (): bool => $moduleRegistryRepo->findByModuleId('presences') !== null
+    ));
+}
+
 if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
     \Core\Debug\RequestTimeline::mark('module_presences');
     $presenceRepository = new \Modules\Presences\Repository\PresenceRepository($pdo, $encryptionService);
@@ -8650,15 +8702,6 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
         new \Modules\Presences\Service\EventLinkCodes($presenceEventLinkRepository, $shortUrlService),
         (string) ($settingService->get('base_url') ?: '')
     ));
-    // The same pair the other way round: the calendar tells this module
-    // that an evening is gone, so its states, its comments and its short
-    // code go with it.
-    $calendarPresenceEventCleanup->provide(new \Modules\Presences\Service\PresenceEventCleanupService(
-        $presenceRepository,
-        $presenceEventLinkRepository,
-        $presenceFamilyNoteRepository
-    ));
-
     $presenceExportService = new \Modules\Presences\Service\PresenceExportService(
         $presenceRegisterService,
         $sectionService,
@@ -9578,7 +9621,31 @@ $frontController->registerController(
         // positional; see the parameter's own note.
         $inboundMailForOthers === null
             ? null
-            : \Core\Mail\Feedback\Dmarc\SpfCoverage::remembered($settingService)
+            : \Core\Mail\Feedback\Dmarc\SpfCoverage::remembered($settingService),
+        // The per-recipient exceptions of « Acheminement » (issue #1831).
+        new \Core\Mail\Transport\RoutingExceptions(
+            new \Core\Mail\Transport\MailRoutingRuleRepository($pdo, $encryptionService),
+            $laneChainRepository,
+            $mailProviderDirectory,
+            $journalService,
+            $userAccountRepo
+        )
+    )
+);
+
+// « Tester une adresse » on Acheminement (issue #1831). The very preferences
+// and chain the send path holds, so the diagnosis is the send path's own
+// answer and not a second reading of it.
+$frontController->registerController(
+    \Core\Http\Controller\OutboundMailRoutingTestController::class,
+    new \Core\Http\Controller\OutboundMailRoutingTestController(
+        $twig,
+        new \Core\Mail\Transport\RoutingDiagnostic(
+            $mailDomainPreferences,
+            $mailTransportChain,
+            $mailProviderDirectory,
+            $journalService
+        )
     )
 );
 

@@ -97,7 +97,9 @@ final class TaskCapabilities
 
     /**
      * The capability for ERASING what a module still holds, whether or not
-     * that module is enabled — null only when it was never registered.
+     * that module is enabled — null when it was never registered, or when
+     * its providing module was never installed on this site (no table of
+     * it exists, so there is nothing to erase and a delete would fail).
      *
      * **A disabled module keeps its data and its schema** (ARCHITECTURE.md,
      * « A disabled module »): the rows and the files of its messages are
@@ -114,8 +116,11 @@ final class TaskCapabilities
     public function resolveForErasure(string $interface): ?object
     {
         $entry = $this->factories[$interface] ?? null;
+        if ($entry === null || !$this->moduleManager->isInstalled($entry['moduleId'])) {
+            return null;
+        }
 
-        return $entry === null ? null : $this->build($interface, $entry['factory']);
+        return $this->build($interface, $entry['factory']);
     }
 
     /**

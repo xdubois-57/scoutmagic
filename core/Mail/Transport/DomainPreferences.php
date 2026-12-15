@@ -81,7 +81,19 @@ final class DomainPreferences
      */
     public function decide(MailLane $lane, string $recipient): RoutingDecision
     {
-        $domain = MailDomainName::ofAddress($recipient);
+        return $this->decideForDomain($lane, MailDomainName::ofAddress($recipient));
+    }
+
+    /**
+     * {@see decide()} for a bare domain, already normalised — what « Tester
+     * une adresse » asks when somebody typed « domaine-exemple.be » rather
+     * than an address. The same resolution, and nothing written: unlike
+     * {@see route()}, the domain is not noted.
+     *
+     * @throws \Throwable when the rules cannot be read
+     */
+    public function decideForDomain(MailLane $lane, string $domain): RoutingDecision
+    {
         if ($domain === '') {
             return RoutingDecision::none();
         }
@@ -195,6 +207,55 @@ final class DomainPreferences
         }
 
         return $this->rules;
+    }
+
+    /**
+     * Every relay some rule may put first on this lane, whoever the
+     * recipient — what `BulkCadence` paces a mailing on (decision D4).
+     *
+     * A manual exception counts on every lane; a proposal of the seed boxes
+     * counts on the mailing lane only, and not when a manual exception on
+     * the same target outranks it (D2). Whether the relay is still in the
+     * lane, enabled or has quota is the caller's question: this reads the
+     * rules and nothing else.
+     *
+     * @throws \Throwable when the rules cannot be read — absorbed by the caller
+     * @return list<int>
+     */
+    public function designatedRelays(MailLane $lane): array
+    {
+        $rules = $this->rules();
+        $designated = [];
+        foreach ($rules as $rule) {
+            $providerId = $rule->providerFor($lane);
+            if ($providerId === null) {
+                continue;
+            }
+
+            if (!$rule->isManual() && ($lane !== MailLane::Bulk || self::outranked($rule, $rules))) {
+                continue;
+            }
+
+            $designated[$providerId] = true;
+        }
+
+        return array_keys($designated);
+    }
+
+    /**
+     * Whether a manual exception on the same target hides this proposal.
+     *
+     * @param list<MailRoutingRule> $rules
+     */
+    private static function outranked(MailRoutingRule $proposal, array $rules): bool
+    {
+        foreach ($rules as $rule) {
+            if ($rule->isManual() && $rule->target->equals($proposal->target)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** Forget the rules read, so the next question reads the table again. */
@@ -347,6 +408,23 @@ final class DomainPreferences
         }
 
         return $family === null ? [null, null] : [$family, RoutingDecision::FAMILY_VIA_MX];
+    }
+
+    /**
+     * What the MX cache says about a domain, for the diagnostic: null when
+     * it was never noted (or the cache cannot be read — which the send path
+     * reads as « no family » too), otherwise the provider key found, null
+     * for nobody recognised, and when the records were last read.
+     *
+     * @return array{provider: ?string, resolved_at: ?string}|null
+     */
+    public function mxReading(string $domain): ?array
+    {
+        try {
+            return $this->mailboxProviders?->reading(MailDomainName::normalize($domain));
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     private function decision(

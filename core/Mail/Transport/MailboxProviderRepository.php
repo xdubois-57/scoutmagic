@@ -71,7 +71,7 @@ class MailboxProviderRepository
      * a query per message would cost more than the reordering it serves.
      * Stale within one process is harmless — the task resolves once a day.
      *
-     * @var array<string, array{provider: ?string, noted_at: string}>|null
+     * @var array<string, array{provider: ?string, noted_at: string, resolved_at: ?string}>|null
      */
     private ?array $known = null;
 
@@ -88,6 +88,22 @@ class MailboxProviderRepository
     public function providerOf(string $domain): ?string
     {
         return $this->known()[self::normalize($domain)]['provider'] ?? null;
+    }
+
+    /**
+     * What the cache holds about this domain, for « Tester une adresse »
+     * (issue #1831): null when the domain was never noted, otherwise the
+     * provider the task found (null for nobody recognised) and when it last
+     * read the MX records (null while it has not yet). **No lookup, and no
+     * write**: a domain typed into the diagnostic is not noted.
+     *
+     * @return array{provider: ?string, resolved_at: ?string}|null
+     */
+    public function reading(string $domain): ?array
+    {
+        $known = $this->known()[self::normalize($domain)] ?? null;
+
+        return $known === null ? null : ['provider' => $known['provider'], 'resolved_at' => $known['resolved_at']];
     }
 
     /**
@@ -140,7 +156,7 @@ class MailboxProviderRepository
             }
         }
 
-        $this->known[$domain] = ['provider' => null, 'noted_at' => $now->format('Y-m-d H:i:s')];
+        $this->known[$domain] = ['provider' => null, 'noted_at' => $now->format('Y-m-d H:i:s'), 'resolved_at' => null];
 
         return true;
     }
@@ -248,7 +264,7 @@ class MailboxProviderRepository
         return $statement->rowCount();
     }
 
-    /** @return array<string, array{provider: ?string, noted_at: string}> */
+    /** @return array<string, array{provider: ?string, noted_at: string, resolved_at: ?string}> */
     private function known(): array
     {
         if ($this->known !== null) {
@@ -260,7 +276,8 @@ class MailboxProviderRepository
         // reading this query without that method beside it.
         $known = [];
         $statement = $this->pdo->prepare(
-            'SELECT domain_encrypted, provider, noted_at FROM mail_domain_providers ORDER BY id ASC LIMIT :limit'
+            'SELECT domain_encrypted, provider, noted_at, resolved_at FROM mail_domain_providers'
+                . ' ORDER BY id ASC LIMIT :limit'
         );
         $statement->bindValue(':limit', self::MAXIMUM, \PDO::PARAM_INT);
         $statement->execute();
@@ -269,6 +286,7 @@ class MailboxProviderRepository
             $known[$domain] = [
                 'provider' => $row['provider'] === null ? null : (string) $row['provider'],
                 'noted_at' => (string) $row['noted_at'],
+                'resolved_at' => $row['resolved_at'] === null ? null : (string) $row['resolved_at'],
             ];
         }
 

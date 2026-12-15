@@ -197,6 +197,11 @@
                     qu'un constat veuille dire quelque chose : en dessous, une seule campagne malchanceuse fait
                     la majorité des observations.
                 </p>
+                <p class="text-body-secondary small">
+                    Ce qui est appliqué apparaît dans <a href="/config/courrier-sortant/acheminement">Acheminement</a>,
+                    sous « Proposé par les boîtes témoins », sur la seule voie Masse : c'est là qu'une exception le
+                    remplace.
+                </p>
                 <div class="table-responsive">
                     <table class="table table-sm align-middle">
                         <thead>
@@ -214,7 +219,19 @@
                         <tbody>
                             {% for reading in readings %}
                                 <tr>
-                                    <td>{{ reading.provider }}</td>
+                                    <td>
+                                        {{ reading.provider }}
+                                        {# Which relays carried the copies measured here (#1831):
+                                           the row stays one per mailbox provider, and says when
+                                           its figures blend two relays. #}
+                                        {% if reading.relays is not empty %}
+                                            <span class="d-block small text-body-secondary">
+                                                mesuré via {{ reading.relays
+                                                    |map(relay => relay.name ~ ' (' ~ relay.copies ~ ')')
+                                                    |join(', ') }}
+                                            </span>
+                                        {% endif %}
+                                    </td>
                                     <td class="text-end">{{ reading.runs }}</td>
                                     <td class="text-end">{{ reading.inbox }}</td>
                                     <td class="text-end">

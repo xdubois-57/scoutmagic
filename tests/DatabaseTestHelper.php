@@ -1090,6 +1090,7 @@ class DatabaseTestHelper
             verdict TEXT NOT NULL DEFAULT \'pending\',
             landed_folder TEXT NULL,
             recorded_at TEXT NULL,
+            relay_id INTEGER NULL,
             UNIQUE (run_reference, seed_address_blind_index)
         )');
 

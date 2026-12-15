@@ -744,6 +744,17 @@ class ModuleManager implements \Core\Privacy\ModulePrivacySource
     }
 
     /**
+     * Whether the module was ever installed on this site — enabled now or
+     * not. A module's tables are created when it is first enabled and kept
+     * when it is disabled (« A disabled module: data and schema remain »),
+     * so this is what says whether there is anything of it to erase from.
+     */
+    public function isInstalled(string $moduleId): bool
+    {
+        return $this->registryRepo->findByModuleId($moduleId) !== null;
+    }
+
+    /**
      * Every module on disk with its RGPD providers (Core\Privacy, chantier
      * #1672 IT-02) — the source the core's PrivacyProviderRegistry reads.
      *

@@ -215,6 +215,23 @@ class SeedCopyRepository
     }
 
     /**
+     * Writes down which relay accepted this box's copy of this run (issue
+     * #1831, C4) — after the send, since the row is claimed before it.
+     *
+     * The local send is relay 0, like everywhere else in the chain. No
+     * foreign key: a relay deleted later leaves a number the page names
+     * « relais supprimé ».
+     */
+    public function recordRelay(string $runReference, string $address, int $providerId): void
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE mail_seed_copies SET relay_id = ?
+              WHERE run_reference = ? AND seed_address_blind_index = ?'
+        );
+        $statement->execute([$providerId, $runReference, $this->blindIndex($address)]);
+    }
+
+    /**
      * Turns copies nobody ever saw into `missing`.
      *
      * **A separate step rather than a computed state**, because « not yet »
@@ -401,6 +418,55 @@ class SeedCopyRepository
         }
 
         return $tally;
+    }
+
+    /**
+     * Which relays carried the answered copies of each provider — the mix
+     * the seeds page prints beside a row (issue #1831, C4), so a figure that
+     * blends two relays says so.
+     *
+     * Answered copies only, the ones {@see tallyByProviderSince()} draws its
+     * verdicts from; a pending copy has measured nothing yet. Folded under
+     * the attributed provider like the tally. A null relay is a copy sent
+     * before the column existed, deferred, or sent without a chain.
+     *
+     * @return array<string, list<array{relay_id: ?int, copies: int}>>
+     *   keyed by attributed provider, most copies first
+     */
+    public function relaysByProviderSince(\DateTimeImmutable $since): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT provider, relay_id, COUNT(*) AS copies
+               FROM mail_seed_copies
+              WHERE sent_at >= :since AND verdict <> :pending
+              GROUP BY provider, relay_id'
+        );
+        $statement->bindValue(':since', $since->format('Y-m-d H:i:s'));
+        $statement->bindValue(':pending', SeedVerdict::Pending->value);
+        $statement->execute();
+
+        /** @var array<string, array<string, array{relay_id: ?int, copies: int}>> $mix */
+        $mix = [];
+        foreach ($statement->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $provider = $this->attributed((string) $row['provider']);
+            $relayId = $row['relay_id'] === null ? null : (int) $row['relay_id'];
+            $key = $relayId === null ? '' : (string) $relayId;
+            $mix[$provider][$key] ??= ['relay_id' => $relayId, 'copies' => 0];
+            $mix[$provider][$key]['copies'] += (int) $row['copies'];
+        }
+
+        $byProvider = [];
+        foreach ($mix as $provider => $relays) {
+            $relays = array_values($relays);
+            usort(
+                $relays,
+                static fn(array $a, array $b): int => [$b['copies'], $a['relay_id'] ?? PHP_INT_MAX]
+                    <=> [$a['copies'], $b['relay_id'] ?? PHP_INT_MAX]
+            );
+            $byProvider[(string) $provider] = $relays;
+        }
+
+        return $byProvider;
     }
 
     /**

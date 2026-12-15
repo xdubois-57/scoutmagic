@@ -187,8 +187,12 @@ final class EncryptedCoreColumnsAreAccountedForTest extends TestCase
         // author to read nothing: the judgement that the address is not a
         // member's is right, and it is that paragraph that says why and
         // bounds it.
+        // `relay_id` (#1831) names which of the unit's own relays carried a
+        // copy — a relay, not a person — and the two sentences of section
+        // 4.1 and of the retention list that enumerate the « constat » now
+        // name it too.
         'mail_seed_copies' => [
-            9,
+            10,
             'section 4.1 « Boîtes témoins de délivrabilité » (the box is the unit\'s own)',
         ],
 

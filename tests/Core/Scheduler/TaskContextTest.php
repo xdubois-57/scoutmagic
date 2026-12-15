@@ -122,6 +122,7 @@ class TaskContextTest extends TestCase
     {
         $moduleManager = $this->createStub(\Core\Module\ModuleManager::class);
         $moduleManager->method('getEnabledModuleIds')->willReturn([]);
+        $moduleManager->method('isInstalled')->willReturn(true);
         $capabilities = new \Core\Scheduler\TaskCapabilities($moduleManager);
         $instance = new class implements \Tests\Core\Scheduler\FakeCapabilityInterface {
         };
