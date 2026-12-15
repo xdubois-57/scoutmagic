@@ -8,6 +8,7 @@ use Core\File\AttachedFileRemover;
 use Core\File\FilePublicIds;
 use Core\File\FileRepository;
 use Core\File\UploadHandler;
+use Core\Photo\ImageVariantService;
 use Core\Security\EncryptionService;
 use Core\Url\ShortUrlRepository;
 use Core\Url\ShortUrlService;
@@ -321,6 +322,37 @@ final class ArticleDuplicatorTest extends TestCase
         $this->assertFalse($this->pdo->inTransaction());
     }
 
+    public function testAFailedVariantTakesTheCopiedCoverWithIt(): void
+    {
+        $source = $this->sourceArticle();
+        $variants = $this->createStub(ImageVariantService::class);
+        $variants->method('generate')->willThrowException(new \RuntimeException('variants down'));
+
+        $this->assertNothingLeftBehindBy(
+            fn () => $this->duplicator(null, $variants)->duplicate($source, $this->copierId, null, $this->today()),
+            \RuntimeException::class
+        );
+    }
+
+    public function testATransactionThatCannotStartTakesTheCopiedCoverWithIt(): void
+    {
+        $source = $this->sourceArticle();
+        // Only the duplicator's own transaction fails to start; the
+        // repositories keep writing through the test connection.
+        $refusing = new class ('sqlite::memory:') extends \PDO {
+            public function beginTransaction(): bool
+            {
+                throw new \PDOException('connection lost');
+            }
+        };
+
+        $this->assertNothingLeftBehindBy(
+            fn () => $this->duplicator(null, null, $refusing)
+                ->duplicate($source, $this->copierId, null, $this->today()),
+            \PDOException::class
+        );
+    }
+
     public function testACoverWhoseBytesAreGoneIsRefusedBeforeAnythingIsWritten(): void
     {
         $source = $this->sourceArticle();
@@ -355,17 +387,41 @@ final class ArticleDuplicatorTest extends TestCase
         $this->assertStringStartsWith(ArticleDuplicator::TITLE_PREFIX, $title);
     }
 
-    private function duplicator(?FinanceAccountInterface $finance = null): ArticleDuplicator
+    /**
+     * @param callable(): mixed $duplicate
+     * @param class-string<\Throwable> $expected
+     */
+    private function assertNothingLeftBehindBy(callable $duplicate, string $expected): void
     {
+        $filesBefore = $this->countFiles();
+        $imagesBefore = glob($this->storage . '/news/images/*') ?: [];
+
+        try {
+            $duplicate();
+            $this->fail('the copy went through');
+        } catch (\Throwable $e) {
+            $this->assertInstanceOf($expected, $e);
+        }
+
+        $this->assertSame(1, $this->countArticles(), 'no orphan article');
+        $this->assertSame($filesBefore, $this->countFiles(), 'the copied cover row is gone');
+        $this->assertSame($imagesBefore, glob($this->storage . '/news/images/*') ?: [], 'and its bytes');
+    }
+
+    private function duplicator(
+        ?FinanceAccountInterface $finance = null,
+        ?ImageVariantService $variants = null,
+        ?\PDO $pdo = null
+    ): ArticleDuplicator {
         return new ArticleDuplicator(
-            $this->pdo,
+            $pdo ?? $this->pdo,
             $this->articles,
             $this->forms,
             new UploadHandler($this->files, $this->storage),
             $this->files,
             $this->storage,
             new AttachedFileRemover($this->files, $this->storage),
-            null,
+            $variants,
             $finance
         );
     }
