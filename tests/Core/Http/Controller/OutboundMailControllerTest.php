@@ -3090,6 +3090,25 @@ class OutboundMailControllerTest extends TestCase
     }
 
     /**
+     * The default-order dialog sends a lane's order only when it differs from
+     * the one stored — each reorder is a security journal line — so every
+     * lane list carries the order as rendered, in the order of its rows.
+     */
+    public function testEachLaneListCarriesTheOrderItWasRenderedIn(): void
+    {
+        $this->twoRelaysOnEveryLane();
+
+        $body = (string) $this->controller->routing($this->getRequest(), [])->getBody();
+
+        $this->assertSame(3, preg_match_all('/<ol[^>]*data-stored-order="([^"]*)"[^>]*>(.*?)<\/ol>/s', $body, $lists));
+        foreach ($lists[1] as $index => $stored) {
+            preg_match_all('/<li[^>]*data-id="(\d+)"/', $lists[2][$index], $rows);
+            $this->assertNotSame([], $rows[1]);
+            $this->assertSame(implode(',', $rows[1]), $stored);
+        }
+    }
+
+    /**
      * « Tous les autres » is the order a message follows: a relay switched
      * on but with no SMTP server is skipped by the send path, so not listed.
      */

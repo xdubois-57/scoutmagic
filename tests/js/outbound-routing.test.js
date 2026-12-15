@@ -23,12 +23,12 @@ function render() {
     document.body.innerHTML = `
         <div class="modal" id="routing-default">
             <div id="routing-default-editor" data-routing-url="/config/courrier-sortant/acheminement">
-                <fieldset data-lane="authentication"><ol data-lane-list>
+                <fieldset data-lane="authentication"><ol data-lane-list data-stored-order="1,2,0">
                     ${laneItem('authentication', 1, 'Brevo')}
                     ${laneItem('authentication', 2, 'Mailjet')}
                     ${laneItem('authentication', 0, 'Envoi local', { local: true })}
                 </ol><p class="d-none" data-lane-empty></p></fieldset>
-                <fieldset data-lane="bulk"><ol data-lane-list>
+                <fieldset data-lane="bulk"><ol data-lane-list data-stored-order="1,2,0">
                     ${laneItem('bulk', 1, 'Brevo')}
                     ${laneItem('bulk', 2, 'Mailjet', { enabled: false })}
                     ${laneItem('bulk', 0, 'Envoi local', { enabled: false, local: true })}
@@ -131,22 +131,56 @@ describe('the default order dialog', () => {
         await flush();
 
         const calls = global.fetch.mock.calls.map(([url, init]) => [url, JSON.parse(init.body)]);
+        // The bulk lane's order is untouched, so it is not sent again.
         expect(calls.map(([url]) => url)).toEqual([
             '/config/courrier-sortant/acheminement/authentication/ordre',
-            '/config/courrier-sortant/acheminement/bulk/ordre',
             '/config/courrier-sortant/acheminement/bulk/activation',
             '/config/courrier-sortant/acheminement/bulk/activation',
         ]);
         expect(calls[0][1].ids).toEqual([2, 1, 0]);
-        expect(calls[2][1]).toMatchObject({ id: 2, active: true });
-        expect(calls[3][1]).toMatchObject({ id: 1, active: false });
+        expect(calls[1][1]).toMatchObject({ id: 2, active: true });
+        expect(calls[2][1]).toMatchObject({ id: 1, active: false });
         expect(window.location.reload).toHaveBeenCalled();
+    });
+
+    it('sends nothing for a dialog saved untouched — each reorder is a security journal line', async () => {
+        await boot();
+
+        document.querySelector('[data-save-default]').click();
+        await flush();
+
+        expect(global.fetch).not.toHaveBeenCalled();
+        expect(window.location.reload).toHaveBeenCalled();
+    });
+
+    it('does not send an order again on a retry once the server has stored it', async () => {
+        global.fetch = vi.fn((url, init) => {
+            const refused = url.endsWith('/activation') && JSON.parse(init.body).id === 2;
+            return jsonResponse(refused ? { success: false, error: 'Refusé.' } : { success: true }, !refused);
+        });
+        await boot();
+        lane('authentication').querySelector('li[data-id="2"] [data-move="up"]').click();
+        const mailjet = lane('bulk').querySelector('li[data-id="2"] [data-active]');
+        mailjet.checked = true;
+        mailjet.dispatchEvent(new Event('change', { bubbles: true }));
+        document.querySelector('[data-save-default]').click();
+        await flush();
+        expect(window.location.reload).not.toHaveBeenCalled();
+
+        global.fetch.mockClear();
+        document.querySelector('[data-save-default]').click();
+        await flush();
+
+        const urls = global.fetch.mock.calls.map(([url]) => url);
+        expect(urls).toEqual(['/config/courrier-sortant/acheminement/bulk/activation']);
     });
 
     it('stops at the first refusal and shows the server sentence', async () => {
         const refusal = { success: false, error: 'La voie doit garder un fournisseur.' };
         global.fetch = vi.fn(() => jsonResponse(refusal, false));
         await boot();
+        lane('authentication').querySelector('li[data-id="2"] [data-move="up"]').click();
+        lane('bulk').querySelector('li[data-id="2"] [data-move="up"]').click();
 
         document.querySelector('[data-save-default]').click();
         await flush();
@@ -252,6 +286,7 @@ describe('the default order dialog', () => {
             pending.push(() => resolve(jsonResponse({ success: true })));
         }));
         await boot();
+        lane('authentication').querySelector('li[data-id="2"] [data-move="up"]').click();
         const mailjet = lane('bulk').querySelector('li[data-id="2"] [data-active]');
         mailjet.checked = true;
         mailjet.dispatchEvent(new Event('change', { bubbles: true }));
@@ -276,8 +311,10 @@ describe('the default order dialog', () => {
         const refusal = { success: false, error: 'La voie doit garder un fournisseur.' };
         global.fetch = vi.fn(() => jsonResponse(refusal, false));
         await boot();
+        lane('authentication').querySelector('li[data-id="2"] [data-move="up"]').click();
         document.querySelector('[data-save-default]').click();
         await flush();
+        expect(global.fetch).toHaveBeenCalledTimes(1);
 
         document.getElementById('routing-default').dispatchEvent(new Event('hidden.bs.modal'));
 

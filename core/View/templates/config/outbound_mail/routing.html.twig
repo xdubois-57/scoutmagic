@@ -195,7 +195,7 @@
             {% for lane in lanes %}
                 <fieldset class="mb-3" data-lane="{{ lane.key }}">
                     <legend class="h6 mb-1">{{ lane.label }} <span class="small fw-normal text-body-secondary">— {{ lane.detail }}</span></legend>
-                    <ol class="list-unstyled mb-1" data-lane-list>
+                    <ol class="list-unstyled mb-1" data-lane-list data-stored-order="{{ lane.items|map(i => i.id)|join(',') }}">
                         {% for item in lane.items %}
                             <li class="d-flex flex-wrap align-items-center gap-2 border rounded px-2 py-1 mb-1"
                                 data-id="{{ item.id }}" data-name="{{ item.name }}"

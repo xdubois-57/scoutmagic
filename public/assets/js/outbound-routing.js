@@ -163,11 +163,12 @@
         var base = editor.dataset.routingUrl || '';
         save.disabled = true;
 
-        /** @type {Array<{url: string, body: object, row?: HTMLElement, enabled?: string}>} */
+        /** @typedef {{url: string, body: object, row?: HTMLElement, enabled?: string, list?: HTMLElement, order?: string}} SaveCall */
+        /** @type {SaveCall[]} */
         var orders = [];
-        /** @type {Array<{url: string, body: object, row?: HTMLElement, enabled?: string}>} */
+        /** @type {SaveCall[]} */
         var enables = [];
-        /** @type {Array<{url: string, body: object, row?: HTMLElement, enabled?: string}>} */
+        /** @type {SaveCall[]} */
         var disables = [];
 
         lists.forEach(function (list) {
@@ -177,10 +178,18 @@
             if (rows.length === 0) {
                 return;
             }
-            orders.push({
-                url: base + '/' + encodeURIComponent(lane) + '/ordre',
-                body: { ids: rows.map(function (row) { return Number.parseInt(row.dataset.id || '', 10); }) }
-            });
+            var ids = rows.map(function (row) { return Number.parseInt(row.dataset.id || '', 10); });
+            // An order the server already holds is not sent again: each
+            // reorder is a line in the security journal, and saving an
+            // untouched dialog would record changes nobody made.
+            if (ids.join(',') !== list.dataset.storedOrder) {
+                orders.push({
+                    url: base + '/' + encodeURIComponent(lane) + '/ordre',
+                    body: { ids: ids },
+                    list: list,
+                    order: ids.join(',')
+                });
+            }
             rows.forEach(function (row) {
                 var active = /** @type {HTMLInputElement} */ (row.querySelector('[data-active]')).checked;
                 if (active === (row.dataset.enabled === '1')) {
@@ -218,6 +227,9 @@
             editor.dataset.stored = '1';
             if (done.row && done.enabled) {
                 done.row.dataset.enabled = done.enabled;
+            }
+            if (done.list && done.order !== undefined) {
+                done.list.dataset.storedOrder = done.order;
             }
         }
 
