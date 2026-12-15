@@ -156,6 +156,41 @@ describe('the default order dialog', () => {
         expect(window.location.reload).not.toHaveBeenCalled();
     });
 
+    it('retries against what the server already stored, not the page as loaded', async () => {
+        // Switching Brevo off fails after Mailjet was switched on.
+        global.fetch = vi.fn((url, init) => {
+            const body = JSON.parse(init.body);
+            const refused = body.id === 1 && body.active === false;
+            return jsonResponse(refused ? { success: false, error: 'Refusé.' } : { success: true }, !refused);
+        });
+        await boot();
+        const mailjet = lane('bulk').querySelector('li[data-id="2"] [data-active]');
+        const brevo = lane('bulk').querySelector('li[data-id="1"] [data-active]');
+        mailjet.checked = true;
+        mailjet.dispatchEvent(new Event('change', { bubbles: true }));
+        brevo.checked = false;
+        brevo.dispatchEvent(new Event('change', { bubbles: true }));
+        document.querySelector('[data-save-default]').click();
+        await flush();
+        expect(window.location.reload).not.toHaveBeenCalled();
+
+        // Back to the boxes as the page showed them, then save again.
+        global.fetch.mockClear();
+        mailjet.checked = false;
+        mailjet.dispatchEvent(new Event('change', { bubbles: true }));
+        brevo.checked = true;
+        brevo.dispatchEvent(new Event('change', { bubbles: true }));
+        document.querySelector('[data-save-default]').click();
+        await flush();
+
+        const activations = global.fetch.mock.calls
+            .filter(([url]) => url.endsWith('/activation'))
+            .map(([, init]) => JSON.parse(init.body));
+        expect(activations).toHaveLength(1);
+        expect(activations[0]).toMatchObject({ id: 2, active: false });
+        expect(window.location.reload).toHaveBeenCalled();
+    });
+
     it('puts the dialog back as rendered when it is closed', async () => {
         await boot();
         lane('authentication').querySelector('li[data-id="2"] [data-move="up"]').click();

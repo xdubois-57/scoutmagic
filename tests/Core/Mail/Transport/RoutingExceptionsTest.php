@@ -376,6 +376,58 @@ class RoutingExceptionsTest extends TestCase
     }
 
     /**
+     * A change the journal cannot record is not made: the rule, the
+     * proposal it replaces and the line are one transaction.
+     */
+    public function testAChangeTheJournalCannotRecordIsRolledBack(): void
+    {
+        $this->rules->putSeed(MailRoutingTarget::family(MailFamily::Google), $this->mailjet, $this->at());
+        $kept = $this->rules->createManual(
+            MailRoutingTarget::family(MailFamily::Microsoft),
+            ['bulk' => $this->brevo],
+            7,
+            $this->at()
+        );
+        $failing = new class (new JournalRepository($this->pdo)) extends JournalService {
+            public function log(
+                string $category,
+                string $type,
+                string $level,
+                string $description,
+                array $context = [],
+                ?int $userId = null
+            ): void {
+                throw new \RuntimeException('journal unavailable');
+            }
+        };
+        $service = $this->service(null, $failing);
+
+        foreach (
+            [
+                fn() => $service->create('family', MailFamily::Google->value, '', ['bulk' => (string) $this->brevo], 7),
+                fn() => $service->update($kept, ['bulk' => (string) $this->mailjet], 7),
+                fn() => $service->delete($kept, 7),
+            ] as $change
+        ) {
+            try {
+                $change();
+                $this->fail('The journal failure must reach the caller.');
+            } catch (\RuntimeException $failure) {
+                $this->assertSame('journal unavailable', $failure->getMessage());
+            }
+        }
+
+        $rules = $this->rules->all();
+        $this->assertCount(2, $rules);
+        $kept = $this->rules->find($kept);
+        $this->assertNotNull($kept);
+        $this->assertSame($this->brevo, $kept->providerFor(MailLane::Bulk));
+        $this->assertNotNull(
+            $this->rules->findFor(MailRoutingTarget::family(MailFamily::Google), MailRoutingRule::ORIGIN_SEED)
+        );
+    }
+
+    /**
      * One journal line per change, with the rule's number and its public
      * label — **never the domain**, which can name a family.
      */
@@ -386,10 +438,11 @@ class RoutingExceptionsTest extends TestCase
         $service->update($id, [], 7);
         $service->delete($id, 7);
 
-        $rows = $this->pdo->query(
-            "SELECT event_type, level, description, context FROM event_log WHERE event_type LIKE 'mail_routing_rule_%'
-              ORDER BY id"
-        )->fetchAll(\PDO::FETCH_ASSOC);
+        $statement = $this->pdo->prepare(
+            'SELECT event_type, level, description, context FROM event_log WHERE event_type LIKE ? ORDER BY id'
+        );
+        $statement->execute(['mail_routing_rule_%']);
+        $rows = $statement->fetchAll(\PDO::FETCH_ASSOC);
 
         $this->assertSame(
             [RoutingExceptions::EVENT_CREATED, RoutingExceptions::EVENT_UPDATED, RoutingExceptions::EVENT_DELETED],
@@ -409,15 +462,17 @@ class RoutingExceptionsTest extends TestCase
 
     // ── Helpers ───────────────────────────────────────────────────────────
 
-    private function service(?UserAccountRepository $accounts = null): RoutingExceptions
-    {
+    private function service(
+        ?UserAccountRepository $accounts = null,
+        ?JournalService $journal = null
+    ): RoutingExceptions {
         $settings = new SettingService(new SettingRepository($this->pdo));
 
         return new RoutingExceptions(
             $this->rules,
             $this->chains,
             new MailProviderDirectory($this->providers, new ProviderConnections($this->secrets), $settings),
-            new JournalService(new JournalRepository($this->pdo)),
+            $journal ?? new JournalService(new JournalRepository($this->pdo)),
             $accounts,
             fn(): \DateTimeImmutable => $this->at()
         );

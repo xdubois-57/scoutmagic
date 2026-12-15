@@ -66,7 +66,11 @@ final class RoutingExceptions
      */
     public function overview(): array
     {
-        $usual = $this->usualOrders();
+        // One read of each per page, not one per row: every row is judged
+        // against the same relays and lanes.
+        $providers = $this->directory->all();
+        $chains = $this->chains->all();
+        $usual = $this->usualOrders($providers, $chains);
         $rules = $this->rules->all();
 
         $manualTargets = [];
@@ -90,7 +94,7 @@ final class RoutingExceptions
                 continue;
             }
 
-            $row = $this->row($rule, $usual, $names);
+            $row = $this->row($rule, $usual, $names, $providers, $chains);
             if ($row['inapplicable']) {
                 $inapplicable++;
             }
@@ -190,16 +194,20 @@ final class RoutingExceptions
         $target = $this->target($kind, $family, $domain);
         $providers = $this->providers($lanes);
 
-        $id = $this->rules->createManual($target, $providers, $actorId, $this->now());
-        // **A person's choice replaces the boxes' proposal**, as the
-        // dialog says: the proposal would otherwise wait underneath and
-        // come back the day the exception is deleted, which is not what
-        // « Enregistrer remplace leur proposition » promised.
-        $this->rules->deleteSeed($target);
+        // The rule, the proposal it replaces and its journal line are one
+        // transaction: a change the journal could not record is not made.
+        return $this->rules->transactionally(function () use ($target, $providers, $actorId): int {
+            $id = $this->rules->createManual($target, $providers, $actorId, $this->now());
+            // **A person's choice replaces the boxes' proposal**, as the
+            // dialog says: the proposal would otherwise wait underneath and
+            // come back the day the exception is deleted, which is not what
+            // « Enregistrer remplace leur proposition » promised.
+            $this->rules->deleteSeed($target);
 
-        $this->log(self::EVENT_CREATED, 'Exception d’acheminement ajoutée', $id, $target, $providers, $actorId);
+            $this->log(self::EVENT_CREATED, 'Exception d’acheminement ajoutée', $id, $target, $providers, $actorId);
 
-        return $id;
+            return $id;
+        });
     }
 
     /**
@@ -214,33 +222,42 @@ final class RoutingExceptions
         }
 
         $providers = $this->providers($lanes);
-        if (!$this->rules->updateManual($id, $providers, $actorId, $this->now())) {
-            return false;
-        }
 
-        $this->rules->deleteSeed($rule->target);
-        $this->log(
-            self::EVENT_UPDATED,
-            'Exception d’acheminement modifiée',
-            $id,
-            $rule->target,
-            $providers,
-            $actorId
-        );
+        return $this->rules->transactionally(function () use ($id, $rule, $providers, $actorId): bool {
+            if (!$this->rules->updateManual($id, $providers, $actorId, $this->now())) {
+                return false;
+            }
 
-        return true;
+            $this->rules->deleteSeed($rule->target);
+            $this->log(
+                self::EVENT_UPDATED,
+                'Exception d’acheminement modifiée',
+                $id,
+                $rule->target,
+                $providers,
+                $actorId
+            );
+
+            return true;
+        });
     }
 
     public function delete(int $id, ?int $actorId): bool
     {
         $rule = $this->rules->find($id);
-        if ($rule === null || !$rule->isManual() || !$this->rules->deleteManual($id)) {
+        if ($rule === null || !$rule->isManual()) {
             return false;
         }
 
-        $this->log(self::EVENT_DELETED, 'Exception d’acheminement supprimée', $id, $rule->target, [], $actorId);
+        return $this->rules->transactionally(function () use ($id, $rule, $actorId): bool {
+            if (!$this->rules->deleteManual($id)) {
+                return false;
+            }
 
-        return true;
+            $this->log(self::EVENT_DELETED, 'Exception d’acheminement supprimée', $id, $rule->target, [], $actorId);
+
+            return true;
+        });
     }
 
     /**
@@ -331,12 +348,12 @@ final class RoutingExceptions
     /**
      * The relays switched on in each lane, in order: the « ordre habituel ».
      *
+     * @param array<int, MailProvider> $providers
+     * @param array<string, array<int, LaneEntry>> $chains
      * @return array<string, array<int, string>> lane value => id => name
      */
-    private function usualOrders(): array
+    private function usualOrders(array $providers, array $chains): array
     {
-        $providers = $this->directory->all();
-        $chains = $this->chains->all();
 
         $usual = [];
         foreach (MailLane::ordered() as $lane) {
@@ -361,16 +378,16 @@ final class RoutingExceptions
     /**
      * @param array<string, array<int, string>> $usual
      * @param array<int, string> $names
+     * @param array<int, MailProvider> $providers
+     * @param array<string, array<int, LaneEntry>> $chains
      * @return array<string, mixed>
      */
-    private function row(MailRoutingRule $rule, array $usual, array $names): array
+    private function row(MailRoutingRule $rule, array $usual, array $names, array $providers, array $chains): array
     {
         $cells = [];
         $values = [];
         $stale = [];
         $inapplicable = false;
-        $providers = $this->directory->all();
-        $chains = $this->chains->all();
 
         foreach (MailLane::ordered() as $lane) {
             $chosen = $rule->isManual()

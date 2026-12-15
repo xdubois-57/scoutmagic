@@ -149,11 +149,11 @@
         var base = editor.dataset.routingUrl || '';
         save.disabled = true;
 
-        /** @type {Array<{url: string, body: object}>} */
+        /** @type {Array<{url: string, body: object, row?: HTMLElement, enabled?: string}>} */
         var orders = [];
-        /** @type {Array<{url: string, body: object}>} */
+        /** @type {Array<{url: string, body: object, row?: HTMLElement, enabled?: string}>} */
         var enables = [];
-        /** @type {Array<{url: string, body: object}>} */
+        /** @type {Array<{url: string, body: object, row?: HTMLElement, enabled?: string}>} */
         var disables = [];
 
         lists.forEach(function (list) {
@@ -174,7 +174,9 @@
                 }
                 var call = {
                     url: base + '/' + encodeURIComponent(lane) + '/activation',
-                    body: { id: Number.parseInt(row.dataset.id || '', 10), active: active }
+                    body: { id: Number.parseInt(row.dataset.id || '', 10), active: active },
+                    row: row,
+                    enabled: active ? '1' : '0'
                 };
                 (active ? enables : disables).push(call);
             });
@@ -189,6 +191,13 @@
                 error.classList.remove('d-none');
                 save.disabled = false;
                 return;
+            }
+            // Each switch is stored on its own: once one has gone through,
+            // the row's state is the server's, so a retry after a later
+            // failure compares against it rather than against page load.
+            var done = calls[i];
+            if (done.row && done.enabled) {
+                done.row.dataset.enabled = done.enabled;
             }
         }
 

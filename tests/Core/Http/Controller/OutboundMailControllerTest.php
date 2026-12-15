@@ -3154,11 +3154,9 @@ class OutboundMailControllerTest extends TestCase
         $rules = $this->routingRules->all();
         $this->assertCount(1, $rules);
         $this->assertNull($rules[0]->providerFor(MailLane::Bulk));
-        $this->assertSame(
-            0,
-            (int) $this->pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type LIKE 'mail_routing_rule_%'")
-                ->fetchColumn()
-        );
+        $count = $this->pdo->prepare('SELECT COUNT(*) FROM event_log WHERE event_type LIKE ?');
+        $count->execute(['mail_routing_rule_%']);
+        $this->assertSame(0, (int) $count->fetchColumn());
     }
 
     /**

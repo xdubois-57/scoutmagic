@@ -62,6 +62,35 @@ class MailRoutingRuleRepository
     }
 
     /**
+     * Runs $writes in one transaction, joining the caller's when there is
+     * one: a rule change, the proposal it replaces and its journal line
+     * stand or fall together. Whatever $writes throws rolls back and
+     * propagates.
+     *
+     * @template T
+     * @param callable(): T $writes
+     * @return T
+     */
+    public function transactionally(callable $writes): mixed
+    {
+        if ($this->pdo->inTransaction()) {
+            return $writes();
+        }
+
+        $this->pdo->beginTransaction();
+        try {
+            $result = $writes();
+            $this->pdo->commit();
+
+            return $result;
+        } catch (\Throwable $failure) {
+            $this->pdo->rollBack();
+
+            throw $failure;
+        }
+    }
+
+    /**
      * Every rule, manual first, then by id. Bounded by {@see READ_MAXIMUM},
      * so the whole table is a few hundred rows at most.
      *
