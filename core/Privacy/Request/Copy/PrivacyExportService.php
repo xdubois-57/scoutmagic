@@ -345,6 +345,23 @@ class PrivacyExportService
      */
     public function download(int $requestId, int $actorUserId, \DateTimeImmutable $now): string
     {
+        return $this->beginDownload($requestId, $actorUserId, $now)->claim();
+    }
+
+    /**
+     * The copy cleared for download, and nothing spent (issue #1748): its
+     * archive stays where it is, named by the copy, until
+     * {@see PrivacyExportDownload::claim()} — which the caller makes only
+     * once the transfer is certain to leave. In the installed application
+     * the answer passes a decision made AFTER the controller returns
+     * (Core\File\Held\InstalledAppFileInterceptor refuses a file over 64 Mio
+     * or a session already holding 20); a copy claimed before it was a copy
+     * lost to a refusal, and the only recourse was to prepare another.
+     *
+     * @throws PrivacyExportException
+     */
+    public function beginDownload(int $requestId, int $actorUserId, \DateTimeImmutable $now): PrivacyExportDownload
+    {
         $request = $this->openCopyRequest($requestId);
         $export = $this->exports->findByRequest($requestId);
         if ($export === null || !$export->isDownloadableBy($actorUserId, $now) || $export->archiveName === null) {
@@ -366,6 +383,33 @@ class PrivacyExportService
                     . 'Réessayez dans un instant ; si cela se répète, préparez une nouvelle copie.'
             );
         }
+        $path = $this->archive->pathOf($name);
+        if ($path === null) {
+            throw new PrivacyExportException(
+                'Le fichier de cette copie n\'est plus sur le serveur : préparez-en une nouvelle.'
+            );
+        }
+
+        return new PrivacyExportDownload(
+            $path,
+            fn(): string => $this->claimDownload($request, $export, $name, $actorUserId, $now)
+        );
+    }
+
+    /**
+     * The single-use step of a download: the copy marked downloaded and its
+     * archive name forgotten, in one transaction, then the archive moved
+     * aside for sending.
+     *
+     * @throws PrivacyExportException
+     */
+    private function claimDownload(
+        PrivacyRequest $request,
+        PrivacyExport $export,
+        string $name,
+        int $actorUserId,
+        \DateTimeImmutable $now
+    ): string {
         $claimed = $this->requests->atomically(function () use ($export, $name, $actorUserId, $request, $now): bool {
             if (!$this->exports->claimDownload($export->id, $name, $actorUserId, $now)) {
                 return false;

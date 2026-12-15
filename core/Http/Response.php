@@ -16,6 +16,9 @@ class Response
     private array $extraImgSrc = [];
     private ?string $bodyFilePath = null;
     private bool $deleteBodyFileAfterSend = false;
+    /** @var (\Closure(Response): ?Response)|null */
+    private ?\Closure $acceptance = null;
+    private ?\Throwable $acceptanceFailure = null;
 
     /**
      * @param array<string, string> $headers
@@ -131,6 +134,65 @@ class Response
     public function deletesBodyFileAfterSend(): bool
     {
         return $this->deleteBodyFileAfterSend;
+    }
+
+    /**
+     * Defers what a single-use answer must not do before it is certain to
+     * leave (issue #1748): a copy claimed, a token consumed. The hook runs
+     * once, at {@see settle()} — when the answer is about to be sent, or
+     * when Core\File\Held\InstalledAppFileInterceptor has accepted to put
+     * the file aside; never when it refuses, which leaves the thing
+     * claimable. It receives this response, which it may complete (the file
+     * to stream), and returns null to go on or another response to send
+     * instead (the claim was lost to a concurrent request). A hook that
+     * throws leaves the response unsendable: every later {@see settle()}
+     * throws the same failure.
+     *
+     * @param \Closure(Response): ?Response $hook
+     */
+    public function whenAccepted(\Closure $hook): self
+    {
+        $this->acceptance = $hook;
+        return $this;
+    }
+
+    /**
+     * Runs the hook of {@see whenAccepted()}, once, and answers the
+     * response to send: this one, or the hook's replacement. Without a
+     * pending hook, this one — so every caller may call it.
+     */
+    public function settle(): self
+    {
+        // A hook that failed is a claim that was not made: the answer it
+        // guarded must never go out as if it had been. Whoever settles
+        // again — the tail of public/index.php, after an interceptor whose
+        // failure it logged and swallowed — meets the same failure, and not
+        // an answer that looks settled.
+        if ($this->acceptanceFailure !== null) {
+            throw $this->acceptanceFailure;
+        }
+        if ($this->acceptance === null) {
+            return $this;
+        }
+        $hook = $this->acceptance;
+        // Cleared first: a hook that throws is not run a second time.
+        $this->acceptance = null;
+
+        try {
+            return $hook($this) ?? $this;
+        } catch (\Throwable $failure) {
+            $this->acceptanceFailure = $failure;
+
+            throw $failure;
+        }
+    }
+
+    /**
+     * Whether a hook of {@see whenAccepted()} is still waiting.
+     */
+    public function hasPendingAcceptance(): bool
+    {
+        return $this->acceptance !== null;
     }
 
     /**

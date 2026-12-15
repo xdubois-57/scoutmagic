@@ -44,7 +44,11 @@ La copie est préparée en arrière-plan. La page du mot de passe reste
 affichée : quand la copie est prête, cliquez sur « J'ai noté le mot de
 passe — voir la copie ». Si la préparation dure plus d'une heure, la
 page cesse d'attendre et le dit : revenez voir la copie plus tard. « Télécharger l'archive chiffrée » ne fonctionne qu'une fois, et
-seulement pour le compte qui l'a préparée. L'archive contient un document
+seulement pour le compte qui l'a préparée. Dans l'application installée,
+si l'archive est refusée (plus de 64 Mo, ou déjà 20 documents mis de côté
+dans cette session), la copie n'est pas consommée : elle reste prête, et
+vous pouvez la télécharger de nouveau, depuis un navigateur ordinaire par
+exemple. L'archive contient un document
 lisible dans un navigateur, les mêmes données dans un fichier JSON et les
 fichiers gardés.
 

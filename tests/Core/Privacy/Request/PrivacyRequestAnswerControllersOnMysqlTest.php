@@ -248,6 +248,12 @@ final class PrivacyRequestAnswerControllersOnMysqlTest extends TestCase
 
         $response = $this->copy->download($this->post($id, '/copie/telecharger', []), ['id' => (string) $id]);
 
+        // Not spent yet (issue #1748): the answer waits for the transfer to
+        // be accepted — the installed application may still refuse it.
+        $this->assertTrue($response->hasPendingAcceptance());
+        $this->assertSame('ready', $this->pdo->query('SELECT status FROM privacy_exports')->fetchColumn());
+        $response = $response->settle();
+
         $this->assertSame(200, $response->getStatusCode());
         $headers = $response->getHeaders();
         $this->assertSame('application/zip', $headers['Content-Type'] ?? null);
@@ -258,10 +264,62 @@ final class PrivacyRequestAnswerControllersOnMysqlTest extends TestCase
         $this->assertStringStartsWith($this->storage . '/' . PrivacyExportArchive::DIRECTORY . '/', $file);
         $this->assertTrue($response->deletesBodyFileAfterSend(), 'Deleted once sent.');
         unlink($file);
+        $this->assertSame('downloaded', $this->pdo->query('SELECT status FROM privacy_exports')->fetchColumn());
 
         $second = $this->copy->download($this->post($id, '/copie/telecharger', []), ['id' => (string) $id]);
         $this->assertSame(302, $second->getStatusCode());
         $this->assertSame('warning', FlashMessage::get()['type'] ?? null);
+    }
+
+    /**
+     * Issue #1748: a transfer the installed application refuses leaves the
+     * copy ready and downloadable. The refusal never settles the answer.
+     */
+    public function testARefusedTransferLeavesTheCopyReadyToDownload(): void
+    {
+        if (!PrivacyExportArchive::probe()) {
+            self::markTestSkipped('This host\'s libzip cannot encrypt.');
+        }
+        $id = $this->readyCopy();
+        $response = $this->copy->download($this->post($id, '/copie/telecharger', []), ['id' => (string) $id]);
+        $inPlace = $response->getBodyFilePath();
+        $this->assertNotNull($inPlace);
+        $this->assertFalse($response->deletesBodyFileAfterSend(), 'The archive is not deleted before it is spent.');
+
+        // The answer is dropped, as the interceptor drops it when it refuses.
+        unset($response);
+
+        $this->assertFileExists($inPlace);
+        $this->assertSame('ready', $this->pdo->query('SELECT status FROM privacy_exports')->fetchColumn());
+        $again = $this->copy->download($this->post($id, '/copie/telecharger', []), ['id' => (string) $id]);
+        $this->assertSame(200, $again->getStatusCode(), 'The copy downloads.');
+        $file = $again->settle()->getBodyFilePath();
+        $this->assertNotNull($file);
+        unlink($file);
+    }
+
+    /**
+     * Two downloads cleared at once: the first to settle spends the copy,
+     * the other is told so and nothing is sent.
+     */
+    public function testTheSecondOfTwoConcurrentDownloadsIsRefusedWithoutAFile(): void
+    {
+        if (!PrivacyExportArchive::probe()) {
+            self::markTestSkipped('This host\'s libzip cannot encrypt.');
+        }
+        $id = $this->readyCopy();
+        $first = $this->copy->download($this->post($id, '/copie/telecharger', []), ['id' => (string) $id]);
+        $second = $this->copy->download($this->post($id, '/copie/telecharger', []), ['id' => (string) $id]);
+
+        $sent = $first->settle();
+        $refused = $second->settle();
+
+        $this->assertSame(200, $sent->getStatusCode());
+        $this->assertNotNull($sent->getBodyFilePath());
+        $this->assertSame(302, $refused->getStatusCode(), 'The copy was spent by the other: a page, not a file.');
+        $this->assertNull($refused->getBodyFilePath());
+        $this->assertSame('warning', FlashMessage::get()['type'] ?? null);
+        unlink((string) $sent->getBodyFilePath());
     }
 
     public function testTheRequestPageOffersTheCopyOrTheErasureByType(): void
@@ -315,6 +373,18 @@ final class PrivacyRequestAnswerControllersOnMysqlTest extends TestCase
         $this->assertSame(PrivacyRequestController::PATH . '/' . $id, $done->getHeaders()['Location'] ?? null);
         $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM members')->fetchColumn());
         $this->assertSame('request', $this->journal('privacy_erasure_done')['context']['origin']);
+    }
+
+    /** A copy built and ready, the request id. */
+    private function readyCopy(): int
+    {
+        $id = $this->filed('access', $this->member('Léa', 'Dupont'));
+        preg_match('/name="fingerprint" value="([a-f0-9]{64})"/', $this->copy->show($this->get($id, '/copie'), ['id' => (string) $id])->getBody(), $m);
+        $this->copy->prepare($this->post($id, '/copie', ['fingerprint' => $m[1], 'review_complete' => '1']), ['id' => (string) $id]);
+        $exportId = (int) $this->pdo->query('SELECT id FROM privacy_exports')->fetchColumn();
+        (new \Core\Privacy\Request\Copy\Task\BuildPrivacyExportHandler())->handle(['export_id' => $exportId], $this->contextForTask());
+
+        return $id;
     }
 
     private function contextForTask(): TaskContext
