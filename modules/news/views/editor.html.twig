@@ -283,6 +283,15 @@
                                     <i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Télécharger le PDF
                                 </a>
                             {% endif %}
+                            {# « Dupliquer » (issue #1775): its own form below,
+                               outside the editor's — the copy starts from
+                               the last saved version, never from this page. #}
+                            {% if duplicate_token|default(null) %}
+                                <button type="submit" form="news-duplicate-form" class="btn btn-outline-secondary"
+                                        data-news-duplicate>
+                                    <i class="bi bi-copy" aria-hidden="true"></i> Dupliquer
+                                </button>
+                            {% endif %}
                             {% for action in article_actions|default([]) %}
                                 {% if action.iconOnly %}
                                     <a class="btn btn-outline-secondary d-inline-flex align-items-center justify-content-center contributed-action-icon"
@@ -371,6 +380,17 @@
                 <p class="form-text mb-0 mt-2">Pour supprimer cette actualité, repassez-la d'abord en brouillon.</p>
             {% endif %}
         </form>
+
+        {% if article and duplicate_token|default(null) %}
+            <form method="POST" action="/news/{{ article.id }}/dupliquer" id="news-duplicate-form" data-submit-once
+                  data-confirm="{{ 'Une copie de la dernière version enregistrée sera créée en brouillon, '
+                      ~ 'avec son formulaire mais sans les réponses. Les dates restent à compléter.' }}"
+                  data-confirm-title="Dupliquer l'article ?" data-confirm-label="Dupliquer"
+                  data-confirm-variant="primary">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="duplicate_token" value="{{ duplicate_token }}">
+            </form>
+        {% endif %}
 
         {% if article and state == 'draft' %}
             {# article_id rides along in the embed context: with `only`, the

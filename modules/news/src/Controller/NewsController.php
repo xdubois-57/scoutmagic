@@ -29,6 +29,7 @@ use Core\Security\CsrfGuard;
 use Core\Security\HumanCheck\HumanCheckChallenge;
 use Core\Security\HumanCheck\HumanCheckService;
 use Core\Security\Role;
+use Core\Security\SessionStore;
 use Core\Security\UserAccountRepository;
 use Core\Service\DateInput;
 use Core\View\SectionPickerHelper;
@@ -36,6 +37,7 @@ use Modules\Finance\Api\FinanceAccountInterface;
 use Modules\News\Repository\Article;
 use Modules\News\Repository\FormField;
 use Modules\News\Repository\NewsForm;
+use Modules\News\Service\ArticleDuplicator;
 use Modules\News\Service\ArticleService;
 use Modules\News\Service\BodyImageVariants;
 use Modules\News\Service\FormService;
@@ -98,6 +100,12 @@ class NewsController extends AbstractController
      */
     private const HUMAN_CHECK_FORM_KEY = 'news_form_response';
 
+    /** Session key of the « Dupliquer » one-time tokens (issue #1775). */
+    private const DUPLICATE_TOKENS_KEY = 'news_duplicate_tokens';
+
+    /** How many of them a session keeps — a handful of open editors. */
+    private const DUPLICATE_TOKENS_KEEP = 20;
+
     public function __construct(
         protected Environment $twig,
         private ArticleService $articleService,
@@ -127,7 +135,9 @@ class NewsController extends AbstractController
          * The buttons other modules add to the editor (ARCHITECTURE.md
          * §7.6) — the object, not a snapshot. Null: no buttons.
          */
-        private ?\Modules\News\Service\ArticleActionRegistry $articleActions = null
+        private ?\Modules\News\Service\ArticleActionRegistry $articleActions = null,
+        /** « Dupliquer » (issue #1775). Null: the route answers 404. */
+        private ?ArticleDuplicator $articleDuplicator = null
     ) {
     }
 
@@ -456,6 +466,132 @@ class NewsController extends AbstractController
         $context['preview'] = (string) $request->getQuery('tab', '') === 'preview';
 
         return $this->render('@news/editor.html.twig', $context);
+    }
+
+    /**
+     * POST /news/{id}/dupliquer — « Dupliquer » (issue #1775): a new
+     * draft built from this article and its form, then its editor.
+     * In-controller: author or admin, as the editor itself; never an
+     * imported article (D11).
+     *
+     * **One copy per click, whatever the browser sends.** The editor's
+     * form carries a token issued for this article; it is spent here, in
+     * the session reopened — and so locked — before it is read: a second
+     * POST of the same token waits for the first, then finds the copy it
+     * made and goes there instead of making another.
+     *
+     * @param array<string, string> $params
+     */
+    public function duplicate(Request $request, array $params): Response
+    {
+        $sourceId = (int) ($params['id'] ?? 0);
+        $editor = '/news/' . $sourceId . '/gerer';
+        if (($guard = $this->guardCsrf($request, $editor)) !== null) {
+            return $guard;
+        }
+
+        $article = $this->articleService->findById($sourceId);
+        if ($article === null) {
+            return new Response('Not Found', 404);
+        }
+
+        $role = Role::fromString(AuthSession::getRole());
+        $accountId = (int) AuthSession::getUserAccountId();
+        if (!$this->articleService->canEdit($article, $role, $accountId)) {
+            return $this->forbidden(self::NOT_THE_AUTHOR_MESSAGE, $request);
+        }
+        if ($article->isImported()) {
+            FlashMessage::set('warning', ArticleService::IMPORTED_READ_ONLY_MESSAGE);
+
+            return $this->redirect('/news/' . $article->id);
+        }
+        if ($this->articleDuplicator === null) {
+            return new Response('Not Found', 404);
+        }
+
+        SessionStore::ensureWritable();
+        $token = (string) $request->getBody('duplicate_token', '');
+        $tokens = self::duplicateTokens();
+        if ($token === '' || !array_key_exists($token, $tokens) || $tokens[$token]['source'] !== $article->id) {
+            FlashMessage::set('error', 'Cette page n\'était plus à jour : rien n\'a été dupliqué. Réessayez.');
+
+            return $this->redirect($editor);
+        }
+        if ($tokens[$token]['copy'] !== null) {
+            return $this->redirect('/news/' . $tokens[$token]['copy'] . '/gerer');
+        }
+
+        try {
+            $duplication = $this->articleDuplicator->duplicate($article, $accountId, AuthSession::getEmail());
+        } catch (NewsException $e) {
+            FlashMessage::set('error', $e->getMessage());
+
+            return $this->redirect($editor);
+        }
+
+        $copy = $duplication->copy;
+        $tokens[$token]['copy'] = $copy->id;
+        SessionStore::set(self::DUPLICATE_TOKENS_KEY, $tokens);
+
+        $this->journalService->log(
+            'news',
+            'article_duplicated',
+            'info',
+            "Article « {$copy->title} » créé par duplication de « {$article->title} »",
+            ['article_id' => $copy->id, 'source_id' => $article->id],
+            $accountId
+        );
+
+        FlashMessage::set('warning', self::duplicateReviewMessage($duplication->financeLeftOut));
+
+        return $this->redirect('/news/' . $copy->id . '/gerer');
+    }
+
+    /** What the copy's editor asks the person to check before publishing. */
+    public static function duplicateReviewMessage(bool $financeLeftOut): string
+    {
+        $message = 'Copie créée en brouillon. Avant de la publier, vérifiez le titre, les dates '
+            . '(ouverture, fermeture, évènement — laissées vides), les prix, les capacités et les années '
+            . 'citées dans le texte.';
+        if ($financeLeftOut) {
+            $message .= ' Le compte ou la catégorie Finances de l\'original n\'est plus proposé : '
+                . 'choisissez-les à nouveau dans l\'onglet Paramètres.';
+        }
+
+        return $message;
+    }
+
+    /**
+     * A token for the « Dupliquer » form of article $articleId, kept in
+     * the session with the newest ones (DUPLICATE_TOKENS_KEEP).
+     */
+    private static function issueDuplicateToken(int $articleId): string
+    {
+        SessionStore::ensureWritable();
+        $tokens = self::duplicateTokens();
+        $token = bin2hex(random_bytes(16));
+        $tokens[$token] = ['source' => $articleId, 'copy' => null];
+        SessionStore::set(
+            self::DUPLICATE_TOKENS_KEY,
+            array_slice($tokens, -self::DUPLICATE_TOKENS_KEEP, null, true)
+        );
+
+        return $token;
+    }
+
+    /** @return array<string, array{source: int, copy: ?int}> */
+    private static function duplicateTokens(): array
+    {
+        $stored = SessionStore::get(self::DUPLICATE_TOKENS_KEY, []);
+        $tokens = [];
+        foreach (is_array($stored) ? $stored : [] as $token => $entry) {
+            if (is_string($token) && is_array($entry) && is_int($entry['source'] ?? null)) {
+                $copy = $entry['copy'] ?? null;
+                $tokens[$token] = ['source' => $entry['source'], 'copy' => is_int($copy) ? $copy : null];
+            }
+        }
+
+        return $tokens;
     }
 
     /**
@@ -1096,8 +1232,20 @@ class NewsController extends AbstractController
             // Usability review defaults for a brand-new form: open
             // immediately (today) and close 6 months later, rather than
             // leaving both blank (forever-open, easy to forget about).
-            'default_opens_at' => $form->opensAt ?? (new \DateTimeImmutable())->format('Y-m-d'),
-            'default_closes_at' => $form->closesAt ?? (new \DateTimeImmutable('+6 months'))->format('Y-m-d'),
+            // A form that exists shows what it holds, empty included: a
+            // duplicated article's dates are left empty on purpose
+            // (issue #1775), and a default shown here would be saved.
+            'default_opens_at' => $form !== null
+                ? ($form->opensAt ?? '')
+                : (new \DateTimeImmutable())->format('Y-m-d'),
+            'default_closes_at' => $form !== null
+                ? ($form->closesAt ?? '')
+                : (new \DateTimeImmutable('+6 months'))->format('Y-m-d'),
+            // « Dupliquer » (issue #1775): the one-time token its form
+            // carries, for a saved article only.
+            'duplicate_token' => $article !== null && !$article->isImported()
+                ? self::issueDuplicateToken($article->id)
+                : null,
             ...$this->publicationContext($article, $form),
             'short_url' => $article?->shortUrlCode !== null
                 ? rtrim((string) ($this->settingService->get('base_url') ?: ''), '/') . '/s/' . $article->shortUrlCode

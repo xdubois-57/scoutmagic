@@ -10868,7 +10868,18 @@ if ($isEnabled('news')) {
             $financeAccountForOthers,
             $humanCheckService,
             $imageVariantService,
-            $newsArticleActions
+            $newsArticleActions,
+            new \Modules\News\Service\ArticleDuplicator(
+                $pdo,
+                $newsArticleService,
+                $newsFormService,
+                $uploadHandler,
+                $fileRepository,
+                $storagePath,
+                $attachedFileRemover,
+                $imageVariantService,
+                $financeAccountForOthers
+            )
         )
     );
     $newsShareSourceForOthers = new \Modules\News\Service\ArticleShareSourceService(
