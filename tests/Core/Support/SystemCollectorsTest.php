@@ -808,6 +808,29 @@ class SystemCollectorsTest extends TestCase
     }
 
     /**
+     * A secret that holds a long token-shaped run (a base64 key) must be
+     * masked whole: token masking first would turn the run into `[jeton]`,
+     * the needle would no longer match, and the rest would ship readable.
+     */
+    public function testASecretWithATokenShapedPartIsMaskedWholeInLogsAndDigest(): void
+    {
+        $secret = 'Ab3dEf7hIj1lMn5pQr9tUv2xYz0B/restOfTheFictionalSecret';
+        $recent = (new \DateTimeImmutable('-1 hour'))->format('d-M-Y H:i:s');
+        file_put_contents(
+            $this->storagePath . '/logs/error.log',
+            "[{$recent}] PHP Fatal error:  Uncaught Exception: bad key {$secret} in /app/x.php:3\n"
+        );
+
+        $entries = $this->runCollector(new LogsCollector(), [$secret])['entries'];
+
+        foreach (['logs/error.log', 'logs/errors-resume.txt'] as $file) {
+            $this->assertStringNotContainsString('restOfTheFictionalSecret', $entries[$file], $file);
+            $this->assertStringNotContainsString('Ab3dEf7hIj1l', $entries[$file], $file);
+        }
+        $this->assertStringContainsString('1 ×', $entries['logs/errors-resume.txt']);
+    }
+
+    /**
      * #1580: on shared hosting one `logs/` folder holds every site of the
      * account. Only this site's files (its host in the name, or an error
      * log) are collected; a neighbour's are not even listed by content.

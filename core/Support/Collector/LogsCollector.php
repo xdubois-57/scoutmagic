@@ -222,13 +222,15 @@ class LogsCollector implements SupportCollectorInterface
                 $line
             ) === 1) {
                 $this->fatalCount++;
-                $key = self::signature($line);
+                // Grouped on the token-masked line: the query values that
+                // differ between two occurrences of one fault are not part of it.
+                $key = self::signature(LogTokenRedaction::redact($line));
                 // Masked BEFORE it is cut to its first line and length: cut
                 // first, a secret straddling the limit would leave its
                 // beginning, which no needle matches any more.
                 $this->fatals[$key] ??= [
                     'count' => 0,
-                    'example' => self::firstLine($context->redactSecrets($line)),
+                    'example' => self::firstLine(LogTokenRedaction::redact($context->redactSecrets($line))),
                 ];
                 $this->fatals[$key]['count']++;
                 continue;
@@ -517,17 +519,20 @@ class LogsCollector implements SupportCollectorInterface
             }
             $timestamp = self::timestampOf($line);
             if ($timestamp === null || $timestamp >= $cutoff) {
-                // Tokens first (the shape of an address), then every secret this
-                // site holds (a value, wherever it was written): a log line
-                // quotes whatever the server was handed.
-                $tokensMasked = LogTokenRedaction::redact($line);
-                $kept[] = $context->redactSecrets($tokensMasked);
-                // What the digest classifies: a secret that happens to be a
-                // word of the message (a database called `error`) would
-                // otherwise turn « Fatal error » into « Fatal [REDACTED] »
-                // and the fault would no longer be counted. Its examples are
-                // masked when the digest is written (redact()).
-                $classifiable[] = $tokensMasked;
+                // Every secret this site holds first (a value, wherever it
+                // was written, and whole: token masking first would rewrite
+                // a long base64-looking part of it to `[jeton]` and the
+                // needle would no longer match what is left), then the
+                // tokens (the shape of an address): a log line quotes
+                // whatever the server was handed.
+                $kept[] = LogTokenRedaction::redact($context->redactSecrets($line));
+                // What the digest classifies, as it stands in the file: a
+                // secret that happens to be a word of the message (a database
+                // called `error`) would otherwise turn « Fatal error » into
+                // « Fatal [REDACTED] » and the fault would no longer be
+                // counted. It is never written: the digest's examples are
+                // masked, secrets then tokens, when they are taken.
+                $classifiable[] = $line;
             }
         }
 
