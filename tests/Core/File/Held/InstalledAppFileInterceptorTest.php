@@ -314,6 +314,28 @@ final class InstalledAppFileInterceptorTest extends TestCase
         $this->assertFileDoesNotExist($archive, 'The sending file is deleted once held.');
     }
 
+    /**
+     * A claim that fails inside the interceptor is logged and swallowed by
+     * the tail of public/index.php, which then sends the original response.
+     * That response must not be one that streams an unclaimed archive: the
+     * tail's own settle() meets the failure again and ends in the error page.
+     */
+    public function testAClaimThatFailsInTheInterceptorStillFailsTheTailsSettle(): void
+    {
+        $response = $this->pdf()->whenAccepted(static function (): ?Response {
+            throw new \PDOException('claim failed');
+        });
+
+        try {
+            $this->intercept($this->request('POST', '/copie/telecharger'), $response);
+            $this->fail('The failure must reach the tail, which logs it.');
+        } catch (\PDOException) {
+        }
+
+        $this->expectException(\PDOException::class);
+        $response->settle();
+    }
+
     public function testAnAcceptedFileThatLostItsClaimAnswersWhatTheHookSays(): void
     {
         $other = new Response('', 302);

@@ -166,8 +166,13 @@ class ResponseTest extends TestCase
         $this->assertSame($response, $response->settle());
     }
 
-    /** A hook that throws is cleared first: settling again on the way out does not run it twice. */
-    public function testAHookThatThrowsIsNotRunAgain(): void
+    /**
+     * A hook that throws is not run again, and the response it guarded is
+     * never settled: settling a second time meets the same failure rather
+     * than an answer that looks claimed (a copy streamed without having
+     * been spent).
+     */
+    public function testAHookThatThrowsIsNotRunAgainAndTheResponseNeverSettles(): void
     {
         $runs = 0;
         $response = (new Response())->whenAccepted(function () use (&$runs): ?Response {
@@ -181,7 +186,13 @@ class ResponseTest extends TestCase
         } catch (\RuntimeException) {
         }
 
-        $this->assertSame($response, $response->settle());
+        $this->assertFalse($response->hasPendingAcceptance());
+        try {
+            $response->settle();
+            $this->fail('A response whose claim failed must not settle on a second call.');
+        } catch (\RuntimeException $again) {
+            $this->assertSame('claim failed', $again->getMessage());
+        }
         $this->assertSame(1, $runs);
     }
 }
