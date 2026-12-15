@@ -166,8 +166,8 @@ class LogsCollector implements SupportCollectorInterface
 
         if ($this->omittedFromSharedDirectories !== []) {
             $summary[] = '';
-            $summary[] = '# Dossier de journaux partagé avec d\'autres sites : les fichiers suivants ne sont pas copiés '
-                . '(journal d\'un autre site, ou site non identifiable par le nom du fichier).';
+            $summary[] = '# Dossier de journaux partagé avec d\'autres sites : les fichiers suivants ne sont '
+                . 'pas copiés (journal d\'un autre site, ou site non identifiable par le nom du fichier).';
             foreach ($this->omittedFromSharedDirectories as $omitted) {
                 $summary[] = '- ' . $omitted . ' : non copié (journal partagé)';
             }
