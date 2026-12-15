@@ -171,37 +171,76 @@ final class RgpdConfigDpoTest extends TestCase
     }
 
     /**
-     * Under a unit's text the page shows the living notice read-only, for
-     * the review that asks to compare the two — and the text in force stays
-     * the unit's (review of #1715). Under the notice there is nothing to
-     * compare.
+     * Issue #1838: the comparison with the living notice is gone altogether
+     * — whether or not the unit published its own text — and the text in
+     * force stays the unit's. The notice is still generated (default
+     * policy, reset, AI), just no longer shown beside the unit's text.
      */
-    public function testUnderTheUnitsTextThePageShowsTheLivingNoticeReadOnly(): void
+    public function testThePageNeverShowsAComparisonWithTheLivingNotice(): void
     {
-        $body = $this->controller('<p>Notre texte</p>', twig: TestTwig::create())
+        $withUnitText = $this->controller('<p>Notre texte</p>', twig: TestTwig::create())
+            ->index(new Request('GET', '/config/rgpd', [], [], [], []), [])
+            ->getBody();
+        $withNotice = $this->controller('', twig: TestTwig::create())
             ->index(new Request('GET', '/config/rgpd', [], [], [], []), [])
             ->getBody();
 
         $this->assertMatchesRegularExpression(
             '#id="rgpd-current-text"[^>]*>\s*<p>Notre texte</p>\s*</div>#',
-            $body,
+            $withUnitText,
             'The text in force is the unit\'s.'
         );
-        $this->assertMatchesRegularExpression(
-            '#<details[^>]*id="rgpd-notice-preview"[^>]*>\s*<summary>Comparer avec la notice remplie par le site \(non publiée\)</summary>'
-                . '.*?<h2>Notice</h2>\s*</div>\s*</details>#s',
-            $body
-        );
+        foreach ([$withUnitText, $withNotice] as $body) {
+            $this->assertStringNotContainsString('rgpd-notice-preview', $body);
+            $this->assertStringNotContainsString('Comparer avec la notice', $body);
+        }
+        $this->assertStringNotContainsString('NOTICE_VIVANTE', $withUnitText, 'The living notice is not shown under the unit\'s text.');
+        $this->assertSame(1, substr_count($withNotice, '<h2>Notice</h2>'));
     }
 
-    public function testUnderTheLivingNoticeThereIsNoSecondCopyOfIt(): void
+    /**
+     * Issue #1838: « Politique publiée » and « Personnaliser avec l'IA » are
+     * two independent native <details>, folded by default — no `open`.
+     */
+    public function testThePolicyStateAndTheAiCardAreIndependentFoldedDetails(): void
     {
-        $body = $this->controller('', twig: TestTwig::create())
+        $body = $this->controller('<p>Notre texte</p>', twig: TestTwig::create())
             ->index(new Request('GET', '/config/rgpd', [], [], [], []), [])
             ->getBody();
 
-        $this->assertStringNotContainsString('rgpd-notice-preview', $body);
-        $this->assertSame(1, substr_count($body, '<h2>Notice</h2>'));
+        foreach (['rgpd-policy-state', 'ai-prompt-card'] as $id) {
+            $this->assertMatchesRegularExpression('#<details[^>]*\sid="' . $id . '"#', $body);
+            $this->assertDoesNotMatchRegularExpression('#<details[^>]*\sid="' . $id . '"[^>]*\sopen[\s>=]#', $body);
+        }
+        $this->assertMatchesRegularExpression('#<details[^>]*id="rgpd-policy-state".*?id="reset-btn".*?</details>#s', $body, '« Réinitialiser » stays in the folded card.');
+        $this->assertStringContainsString('id="ai-prompt-busy"', $body);
+    }
+
+    /**
+     * Issue #1838: both review alerts (facts changed, facts not recorded)
+     * no longer point to the removed comparison, still ask to verify the
+     * published text and still offer « Confirmer la relecture ».
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function reviewReasons(): iterable
+    {
+        yield 'facts changed' => ['previous-facts'];
+        yield 'facts not recorded' => [''];
+    }
+
+    #[DataProvider('reviewReasons')]
+    public function testTheReviewAlertDoesNotPointToTheRemovedComparison(string $reviewedFacts): void
+    {
+        $body = $this->controller('<p>Notre texte</p>', twig: TestTwig::create(), facts: 'current-facts', reviewedFacts: $reviewedFacts)
+            ->index(new Request('GET', '/config/rgpd', [], [], [], []), [])
+            ->getBody();
+
+        $this->assertStringContainsString('id="rgpd-review"', $body, 'The alert is shown.');
+        $this->assertStringContainsString('relisez-le, corrigez-le avec « Modifier » puis « Publier »', $body);
+        $this->assertStringContainsString('Confirmer la relecture', $body);
+        $this->assertStringNotContainsString('Comparer avec', $body);
+        $this->assertStringNotContainsString('plus haut', $body);
     }
 
     public function testThePageShowsTheSavedDelegate(): void
@@ -215,12 +254,13 @@ final class RgpdConfigDpoTest extends TestCase
 
     // ── Helpers ─────────────────────────────────────────────────────────
 
-    private function controller(string $stored = '', string $dpo = '', ?Environment $twig = null): RgpdConfigController
+    private function controller(string $stored = '', string $dpo = '', ?Environment $twig = null, ?string $facts = null, string $reviewedFacts = ''): RgpdConfigController
     {
         $settings = $this->createStub(SettingService::class);
         $settings->method('get')->willReturnCallback(
             fn(string $key) => match ($key) {
                 RgpdContentService::DPO_SETTING => $dpo,
+                PrivacyPolicyService::REVIEWED_FACTS_SETTING => $reviewedFacts,
                 default => '',
             }
         );
@@ -235,6 +275,7 @@ final class RgpdConfigDpoTest extends TestCase
 
         $content = $this->createStub(RgpdContentService::class);
         $content->method('getDefaultContent')->willReturn('<h2>Notice</h2>');
+        $content->method('factsFingerprint')->willReturn($facts);
 
         $twig ??= new Environment(new ArrayLoader([
             'config/rgpd.html.twig' => '{{ unit_text ? "TEXTE_UNITE" : "NOTICE_VIVANTE" }} DPO={{ dpo_contact }}',

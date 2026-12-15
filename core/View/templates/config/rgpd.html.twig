@@ -19,12 +19,20 @@
 
 {# The state of the one document in force (IT-07): no modes any more. It
    says which text /rgpd publishes; the document itself is shown once, in
-   the box below (issue #1756). #}
-<div class="card mb-4" id="rgpd-policy-state">
-    <div class="card-body">
-        <h2 class="h6 mb-3">Politique publiée</h2>
+   the box below (issue #1756). A native <details>, closed by default
+   (issue #1838): keyboard and touch work without a script, and the badge
+   in the summary says which text is in force even when it is folded. #}
+<details class="card mb-4" id="rgpd-policy-state">
+    <summary class="card-body py-3">
+        <h2 class="h6 d-inline me-2">Politique publiée</h2>
         {% if unit_text %}
-            <p class="mb-2"><span class="badge text-bg-primary">Texte de l'unité</span></p>
+            <span class="badge text-bg-primary">Texte de l'unité</span>
+        {% else %}
+            <span class="badge text-bg-success">Notice remplie par le site</span>
+        {% endif %}
+    </summary>
+    <div class="card-body pt-0">
+        {% if unit_text %}
             <p class="mb-3">
                 La page publique affiche le texte que l'unité a publié. Le site ne le met plus à jour : quand un module est activé ou un prestataire ajouté, un point d'attention vous invite à le relire.
             </p>
@@ -36,36 +44,21 @@
                     <i class="bi bi-arrow-counterclockwise"></i> Réinitialiser
                 </button>
             </form>
-            {# The living notice, read-only: what a review compares the unit's
-               text with. Folded, so the page does not show a second whole
-               document by default; nothing publishes it. #}
-            {% if notice_content %}
-            <details class="mt-3" id="rgpd-notice-preview">
-                <summary>Comparer avec la notice remplie par le site (non publiée)</summary>
-                <p class="small text-body-secondary mt-2 mb-2">
-                    Ce que le site publierait aujourd'hui à la place de votre texte. Lecture seule : rien n'est modifié.
-                </p>
-                <div class="rich-text border rounded p-3">
-                    {{ notice_content|raw }}
-                </div>
-            </details>
-            {% endif %}
         {% else %}
-            <p class="mb-2"><span class="badge text-bg-success">Notice remplie par le site</span></p>
             <p class="mb-0">
                 La page publique affiche la notice que le site remplit lui-même : modules actifs, prestataires réellement configurés, durées de conservation en vigueur. Elle se met à jour toute seule. Dès que vous publiez un texte modifié, il devient le texte de l'unité et cesse de suivre le site.
             </p>
         {% endif %}
     </div>
-</div>
+</details>
 
 {% if review_reason %}
 <output class="alert alert-info d-block" id="rgpd-review">
     <i class="bi bi-info-circle-fill me-2"></i>
     {% if review_reason == 'facts_changed' %}
-        <strong>Les faits ont changé depuis la publication de votre texte.</strong> Un module, un prestataire ou une durée de conservation n'est plus ce qu'il était. Le site ne modifie jamais votre texte : relisez-le face à la notice remplie par le site (« Comparer avec la notice remplie par le site », plus haut), corrigez-le avec « Modifier » puis « Publier » si besoin.
+        <strong>Les faits ont changé depuis la publication de votre texte.</strong> Un module, un prestataire ou une durée de conservation n'est plus ce qu'il était. Le site ne modifie jamais votre texte : relisez-le, corrigez-le avec « Modifier » puis « Publier » si besoin.
     {% else %}
-        <strong>Le site ne sait pas sur quels faits votre texte repose.</strong> Il a été publié sans que le site ait pu les noter — avant la nouvelle notice, ou un jour où un module ne répondait pas : relisez-le face à la notice remplie par le site (« Comparer avec la notice remplie par le site », plus haut), corrigez-le avec « Modifier » puis « Publier » si besoin.
+        <strong>Le site ne sait pas sur quels faits votre texte repose.</strong> Il a été publié sans que le site ait pu les noter — avant la nouvelle notice, ou un jour où un module ne répondait pas : relisez-le, corrigez-le avec « Modifier » puis « Publier » si besoin.
     {% endif %}
     <form method="post" action="/config/rgpd/review" class="mt-2">
         {{ csrf_field()|raw }}
@@ -78,10 +71,15 @@
    state and not a fetch: the run outlives the request that asked for it,
    so the button has to be right on the first paint rather than after a
    round trip. #}
-<div class="card mb-4" id="ai-prompt-card"
-     data-generation-running="{{ generation_running|default(false) ? '1' : '0' }}">
-    <div class="card-body">
-        <h2 class="h6 mb-3">Personnaliser avec l'IA</h2>
+<details class="card mb-4" id="ai-prompt-card"
+         data-generation-running="{{ generation_running|default(false) ? '1' : '0' }}">
+    <summary class="card-body py-3">
+        <h2 class="h6 d-inline me-2">Personnaliser avec l'IA</h2>
+        {# Folded or not, a run in flight stays visible; rgpd-config.js
+           shows and hides it as the run starts and ends (issue #1838). #}
+        <span class="badge text-bg-info{{ generation_running|default(false) ? '' : ' d-none' }}" id="ai-prompt-busy">Brouillon en cours de rédaction</span>
+    </summary>
+    <div class="card-body pt-0">
         {% if llm_available %}
         <p class="text-body-secondary">
             L'IA part de la notice remplie par le site, des faits qu'il déclare et de vos instructions (ton, ajouts, précisions). Elle propose un brouillon, affiché dans la boîte « Politique RGPD » plus bas : rien n'est publié avant « Publier ». Si un brouillon existe déjà, le site vous demande d'abord si vous voulez le remplacer. Vos instructions ne peuvent pas retirer une mention obligatoire.
@@ -100,7 +98,7 @@
         </p>
         {% endif %}
     </div>
-</div>
+</details>
 
 <div class="card mb-4">
     <div class="card-body">
