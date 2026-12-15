@@ -122,11 +122,11 @@
 
         void api.withDisabled(submit, function () {
             return api.postJson(form.dataset.url || form.action, { address: address }).then(function (res) {
-                if (res.ok && res.data && res.data.success) {
+                if (res.ok && res.data?.success) {
                     showResult(res.data);
                     return;
                 }
-                showError((res.data && res.data.error) || FAILED);
+                showError(res.data?.error || FAILED);
             });
         });
     });

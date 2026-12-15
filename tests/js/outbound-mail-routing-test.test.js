@@ -16,7 +16,7 @@ const PAGE = `
         <input type="text" id="routing-test-address" name="address">
         <button type="submit" id="routing-test-submit" disabled>Tester</button>
     </form>
-    <div id="routing-test-output" role="status" aria-live="polite"></div>`;
+    <output id="routing-test-output" class="d-block" aria-live="polite"></output>`;
 
 const DIAGNOSIS = {
     success: true,
