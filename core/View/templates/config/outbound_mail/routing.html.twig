@@ -66,8 +66,10 @@
         </p>
     </div>
 </div>
+{% include 'config/outbound_mail/_routing_test.html.twig' %}
 {% endblock %}
 {% block scripts %}
 <script src="{{ asset('/assets/js/sortable.js') }}" defer></script>
 <script src="{{ asset('/assets/js/list-editor.js') }}" defer></script>
+<script src="{{ asset('/assets/js/outbound-mail-routing-test.js') }}" defer></script>
 {% endblock %}
