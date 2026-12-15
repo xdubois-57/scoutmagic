@@ -444,8 +444,33 @@ class MailTransportChainTest extends TestCase
         $raw = (string) $statement->fetchColumn();
         $context = json_decode($raw, true);
         $this->assertSame('Premier', $context['relay']);
+        $this->assertSame('Second', $context['planned'], 'The relay the rule put first, as it was at send time.');
         $this->assertTrue($context['fallback']);
         $this->assertStringContainsString('domaine exact', $context['rule']);
+        $this->assertStringNotContainsString('famille.be', $raw);
+    }
+
+    /**
+     * No chain configured: the message leaves through the direct
+     * transport, and the account-access line is still written — every
+     * such send leaves its road in the journal.
+     */
+    public function testAnAccountAccessMessageSentDirectlyStillJournalsItsRoad(): void
+    {
+        $delivery = $this->recordingTransport();
+        $this->chain($delivery, preferences: new DomainPreferences($this->rules()))
+            ->deliver($this->message('prenom@famille.be'), MailPurpose::AccountAccess);
+
+        $statement = $this->pdo->prepare(
+            "SELECT context FROM event_log WHERE event_type = 'mail_account_access_routed'"
+        );
+        $statement->execute();
+        $raw = (string) $statement->fetchColumn();
+        $context = json_decode($raw, true);
+        $this->assertIsArray($context, 'One line, for a send no chain decided.');
+        $this->assertSame('configuration directe', $context['relay']);
+        $this->assertNull($context['rule_id']);
+        $this->assertFalse($context['fallback']);
         $this->assertStringNotContainsString('famille.be', $raw);
     }
 

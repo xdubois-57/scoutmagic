@@ -61,6 +61,40 @@ class JournalService
         array $context = [],
         ?int $userId = null
     ): void {
+        $this->write($category, $type, $level, $description, $context, $userId, self::currentIp());
+    }
+
+    /**
+     * log() for a line that must not carry the client's address, nor an
+     * account: one written for every visitor, such as a measurement
+     * window's timeline, would otherwise be a trace of who looked at which
+     * page (#1580). Everything else — redaction, fitting, the failure
+     * contract — is log()'s.
+     *
+     * @param array<string, mixed> $context
+     */
+    public function logWithoutClient(
+        string $category,
+        string $type,
+        string $level,
+        string $description,
+        array $context = []
+    ): void {
+        $this->write($category, $type, $level, $description, $context, null, null);
+    }
+
+    /**
+     * @param array<string, mixed> $context
+     */
+    private function write(
+        string $category,
+        string $type,
+        string $level,
+        string $description,
+        array $context,
+        ?int $userId,
+        ?string $ipAddress
+    ): void {
         // The one door every journal line goes through, so it is the one
         // place that makes a line fit (issue #1438). A description longer
         // than its VARCHAR(500) is refused by MySQL/MariaDB in strict mode
@@ -93,7 +127,7 @@ class JournalService
         // caller's decision, and some say no (a reactivated address rolls
         // back when its audit cannot be written). A caller that must carry
         // on regardless catches it, as SchedulerRunner does.
-        $this->repository->insert($category, $type, $level, $description, $contextJson, $userId, self::currentIp());
+        $this->repository->insert($category, $type, $level, $description, $contextJson, $userId, $ipAddress);
     }
 
     /**

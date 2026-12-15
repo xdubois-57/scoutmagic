@@ -668,7 +668,7 @@ class DomainRoutingTest extends TestCase
             'The premise: an unmeasured decision is a row of its own.'
         );
 
-        $this->pdo->exec('DROP TABLE mail_routing_rules');
+        $this->pdo->prepare('DROP TABLE mail_routing_rules')->execute();
         $routing = new DomainRouting(
             $this->copies,
             $this->settings,
@@ -738,5 +738,36 @@ class DomainRoutingTest extends TestCase
 
         $this->assertSame(2, $readings[0]['inbox']);
         $this->assertSame([], $readings[0]['relays']);
+    }
+
+    /**
+     * **An unmeasured proposal under a person's exception says so** (issue
+     * #1831, D2): the send path follows the exception, so the row must not
+     * offer to « undo » a proposal nothing obeys.
+     */
+    public function testAnUnmeasuredProposalUnderAManualExceptionPointsAtTheException(): void
+    {
+        $brevo = $this->relay('Brevo', 1);
+        $ovh = $this->relay('OVH', 2);
+        $this->preferences->prefer('dupont-famille.be', $brevo);
+        $rows = $this->routingWithChain()->readings(new \DateTimeImmutable('-30 days'));
+        $this->assertFalse($rows[0]['manual_rule'], 'The premise: a proposal alone.');
+
+        $repository = new MailRoutingRuleRepository(
+            $this->pdo,
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        );
+        $repository->createManual(
+            \Core\Mail\Transport\MailRoutingTarget::domain('dupont-famille.be'),
+            ['bulk' => $ovh],
+            7,
+            new \DateTimeImmutable()
+        );
+        $routing = new DomainRouting($this->copies, $this->settings, new DomainPreferences($repository));
+
+        $rows = $routing->readings(new \DateTimeImmutable('-30 days'));
+        $this->assertCount(1, $rows);
+        $this->assertFalse($rows[0]['measured']);
+        $this->assertTrue($rows[0]['manual_rule']);
     }
 }

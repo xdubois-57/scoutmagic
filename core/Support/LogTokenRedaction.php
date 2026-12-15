@@ -62,7 +62,7 @@ final class LogTokenRedaction
      * package built with the weaker rules then stops being sendable and is
      * regenerated before a ticket takes it.
      */
-    public const VERSION = 1;
+    public const VERSION = 2;
 
     /** What replaces a token. No space, so a log line keeps its fields. */
     public const MARKER = '[jeton]';

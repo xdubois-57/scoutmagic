@@ -71,6 +71,14 @@ class LogsCollector implements SupportCollectorInterface
      */
     private const SUMMARY_NAME = 'summary.txt';
 
+    /**
+     * Files of a directory shared with other sites that were left behind
+     * (not this site's, or not identifiable as such); named in the summary.
+     *
+     * @var array<int, string>
+     */
+    private array $omittedFromSharedDirectories = [];
+
     /** Reserved for the same reason as SUMMARY_NAME above. */
     private const DIGEST_NAME = 'errors-resume.txt';
 
@@ -135,7 +143,7 @@ class LogsCollector implements SupportCollectorInterface
                 continue;
             }
 
-            $extract = $this->extractRecent($path, $remaining);
+            $extract = $this->extractRecent($context, $path, $remaining);
             if ($extract === null) {
                 $summary[] = '- ' . $path . ' : illisible';
                 continue;
@@ -143,7 +151,7 @@ class LogsCollector implements SupportCollectorInterface
 
             $name = $this->uniqueName($path, $usedNames);
             $context->addFileFromContent('logs/' . $name, $extract['content']);
-            $this->accumulateDigest($extract['content']);
+            $this->accumulateDigest($context, $extract['classifiable']);
             $collected++;
             $totalBytes += strlen($extract['content']);
 
@@ -153,6 +161,15 @@ class LogsCollector implements SupportCollectorInterface
 
             if ($extract['truncated']) {
                 $context->addNote($path . ' tronqué à ' . self::MAX_BYTES_PER_FILE . ' octets');
+            }
+        }
+
+        if ($this->omittedFromSharedDirectories !== []) {
+            $summary[] = '';
+            $summary[] = '# Dossier de journaux partagé avec d\'autres sites : les fichiers suivants ne sont '
+                . 'pas copiés (journal d\'un autre site, ou site non identifiable par le nom du fichier).';
+            foreach ($this->omittedFromSharedDirectories as $omitted) {
+                $summary[] = '- ' . $omitted . ' : non copié (journal partagé)';
             }
         }
 
@@ -193,7 +210,7 @@ class LogsCollector implements SupportCollectorInterface
      * php-fpm, a bare error_log), and there is no format to parse. What
      * every one of them has in common is the words PHP itself writes.
      */
-    private function accumulateDigest(string $content): void
+    private function accumulateDigest(SupportCollectorContext $context, string $content): void
     {
         foreach (explode("\n", $content) as $line) {
             if ($line === '' || str_starts_with($line, '#')) {
@@ -205,8 +222,16 @@ class LogsCollector implements SupportCollectorInterface
                 $line
             ) === 1) {
                 $this->fatalCount++;
-                $key = self::signature($line);
-                $this->fatals[$key] ??= ['count' => 0, 'example' => self::firstLine($line)];
+                // Grouped on the token-masked line: the query values that
+                // differ between two occurrences of one fault are not part of it.
+                $key = self::signature(LogTokenRedaction::redact($line));
+                // Masked BEFORE it is cut to its first line and length: cut
+                // first, a secret straddling the limit would leave its
+                // beginning, which no needle matches any more.
+                $this->fatals[$key] ??= [
+                    'count' => 0,
+                    'example' => self::firstLine(LogTokenRedaction::redact($context->redactSecrets($line))),
+                ];
                 $this->fatals[$key]['count']++;
                 continue;
             }
@@ -308,12 +333,34 @@ class LogsCollector implements SupportCollectorInterface
         if (is_string($home) && $home !== '') {
             $logDirectories[] = rtrim($home, '/') . '/logs';
         }
+        $siteHost = self::siteHost($context);
+        $this->omittedFromSharedDirectories = [];
         foreach ($logDirectories as $directory) {
             if (!is_dir($directory)) {
                 continue;
             }
-            foreach (glob(rtrim($directory, '/') . '/*') ?: [] as $path) {
-                $candidates[] = $path;
+            $found = glob(rtrim($directory, '/') . '/*') ?: [];
+
+            // Only a directory that visibly holds other sites' logs is
+            // shared (shared hosting keeps every site of the account in one
+            // `logs/`, and none of the others is this site's to hand over,
+            // #1580). A directory whose files name no other host is this
+            // site's own — a per-vhost `logs/` — and keeps every file, the
+            // generically named access log included.
+            $shared = false;
+            foreach ($found as $path) {
+                if (self::namesAnotherHost(basename($path), $siteHost)) {
+                    $shared = true;
+                    break;
+                }
+            }
+
+            foreach ($found as $path) {
+                if (!$shared || self::isThisSitesLog(basename($path), $siteHost)) {
+                    $candidates[] = $path;
+                } else {
+                    $this->omittedFromSharedDirectories[] = $path;
+                }
             }
         }
 
@@ -324,7 +371,105 @@ class LogsCollector implements SupportCollectorInterface
             $unique[$key] = $candidate;
         }
 
+        // A file collected for where it is (PHP's own error_log, storage/logs)
+        // is never reported as left behind because it also sits in a shared
+        // directory.
+        // One line per physical file: the sibling and home directories can be
+        // spellings of the same folder.
+        $omitted = [];
+        foreach ($this->omittedFromSharedDirectories as $path) {
+            $real = realpath($path);
+            $key = $real !== false ? $real : $path;
+            if (!isset($unique[$key])) {
+                $omitted[$key] = $path;
+            }
+        }
+        $this->omittedFromSharedDirectories = array_values($omitted);
+
         return array_values($unique);
+    }
+
+    /** A host name written in a file name: another site's, unless it is this one's. */
+    private const FOREIGN_HOST = '/[a-z0-9-]+(?:\.[a-z0-9-]+)*'
+        . '\.(?:com|net|org|be|fr|eu|nl|de|lu|ch|uk|info|io|app)(?![a-z0-9])/';
+
+    /**
+     * Whether a file found in a log directory SHARED with other sites may be
+     * collected: its name carries this site's host, or it is an error log
+     * (`error.log`, `php_errors`, `site-error_log`). An access log that names
+     * no host cannot be told from a neighbour's, so it stays behind — as does
+     * one that names another host, error log or not (the common top-level
+     * domains are recognised; an error log with no host in its name is kept,
+     * since the name alone cannot say whose it is).
+     *
+     * Files in this installation's own `storage/logs` and the `error_log`
+     * PHP is configured with are not asked this: they are this site's by
+     * where they are.
+     */
+    public static function isThisSitesLog(string $fileName, ?string $siteHost): bool
+    {
+        $name = strtolower($fileName);
+        // The host as a whole name, never a piece of a longer one: `scouts.be`
+        // is inside `lesscouts.be` and `sub.scouts.be`, and neither is this
+        // site's; nor is `scouts.be.autre.com`, which continues into another
+        // host. A leading `www.` is this site's own spelling.
+        $own = self::ownHostPattern($siteHost);
+        if ($own !== null && preg_match($own, $name) === 1) {
+            return preg_match(self::FOREIGN_HOST, (string) preg_replace($own, '', $name, 1)) !== 1;
+        }
+
+        if (preg_match(self::FOREIGN_HOST, $name) === 1) {
+            return false;
+        }
+
+        return str_contains($name, 'error');
+    }
+
+    /** Pattern matching this site's host as a whole name, or null without a host. */
+    private static function ownHostPattern(?string $siteHost): ?string
+    {
+        if ($siteHost === null || $siteHost === '') {
+            return null;
+        }
+
+        return '/(?<![a-z0-9.-])(?:www\.)?' . preg_quote($siteHost, '/') . '(?![a-z0-9])/';
+    }
+
+    /**
+     * Whether a log file name carries a host that is not this site's — the
+     * sign of a directory shared with other sites.
+     */
+    public static function namesAnotherHost(string $fileName, ?string $siteHost): bool
+    {
+        $name = strtolower($fileName);
+        $own = self::ownHostPattern($siteHost);
+        if ($own !== null) {
+            $name = (string) preg_replace($own, '', $name, 1);
+        }
+
+        return preg_match(self::FOREIGN_HOST, $name) === 1;
+    }
+
+    /**
+     * This site's host as configured (`base_url`), lower-case, without `www.`;
+     * null when it is not set or not readable.
+     */
+    private static function siteHost(SupportCollectorContext $context): ?string
+    {
+        try {
+            $configured = trim((string) ($context->settings()->get('base_url') ?? ''));
+        } catch (\Throwable) {
+            return null;
+        }
+
+        $host = parse_url($configured, PHP_URL_HOST);
+        if (!is_string($host) || $host === '') {
+            return null;
+        }
+
+        $host = strtolower($host);
+
+        return str_starts_with($host, 'www.') ? substr($host, 4) : $host;
     }
 
     /**
@@ -339,11 +484,17 @@ class LogsCollector implements SupportCollectorInterface
      * carry no timestamp of their own would mangle exactly the entries
      * worth reading.
      *
+     * @param SupportCollectorContext $context its known secrets are masked in
+     *        every kept line (SupportCollectorContext::redactSecrets())
      * @param int $byteBudget how much of the run's total budget is left —
      *        the effective cap is the smaller of this and MAX_BYTES_PER_FILE
-     * @return array{content: string, lines: int, truncated: bool}|null
+     * @return array{content: string, classifiable: string, lines: int, truncated: bool}|null
      */
-    private function extractRecent(string $path, int $byteBudget = self::MAX_BYTES_PER_FILE): ?array
+    private function extractRecent(
+        SupportCollectorContext $context,
+        string $path,
+        int $byteBudget = self::MAX_BYTES_PER_FILE
+    ): ?array
     {
         $size = @filesize($path);
         if ($size === false) {
@@ -368,13 +519,27 @@ class LogsCollector implements SupportCollectorInterface
 
         $cutoff = time() - self::WINDOW_HOURS * 3600;
         $kept = [];
+        $classifiable = [];
         foreach (explode("\n", $raw) as $line) {
             if ($line === '') {
                 continue;
             }
             $timestamp = self::timestampOf($line);
             if ($timestamp === null || $timestamp >= $cutoff) {
-                $kept[] = LogTokenRedaction::redact($line);
+                // Every secret this site holds first (a value, wherever it
+                // was written, and whole: token masking first would rewrite
+                // a long base64-looking part of it to `[jeton]` and the
+                // needle would no longer match what is left), then the
+                // tokens (the shape of an address): a log line quotes
+                // whatever the server was handed.
+                $kept[] = LogTokenRedaction::redact($context->redactSecrets($line));
+                // What the digest classifies, as it stands in the file: a
+                // secret that happens to be a word of the message (a database
+                // called `error`) would otherwise turn « Fatal error » into
+                // « Fatal [REDACTED] » and the fault would no longer be
+                // counted. It is never written: the digest's examples are
+                // masked, secrets then tokens, when they are taken.
+                $classifiable[] = $line;
             }
         }
 
@@ -397,11 +562,13 @@ class LogsCollector implements SupportCollectorInterface
         $cutAfterMasking = $first > 0;
         if ($cutAfterMasking) {
             $kept = array_slice($kept, $first);
+            $classifiable = array_slice($classifiable, $first);
         }
 
         return [
             'content' => self::extractHeader($path, $truncated || $cutAfterMasking, $cutAfterMasking)
                 . ($kept === [] ? '' : implode("\n", $kept) . "\n"),
+            'classifiable' => implode("\n", $classifiable),
             'lines' => count($kept),
             'truncated' => $truncated || $cutAfterMasking,
         ];

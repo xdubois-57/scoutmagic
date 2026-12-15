@@ -38,6 +38,16 @@ class MailRoutingRuleRepository
     public const MANUAL_MAXIMUM = 200;
     public const SEED_MAXIMUM = 50;
 
+    /**
+     * What {@see all()} reads at most: twice the two ceilings. The ceilings
+     * are checked before a write, not under a lock, so two writes at once
+     * can leave a row or two above them — and a read bounded at the exact
+     * sum would then drop a rule the send path should follow. The headroom
+     * keeps such a row read; the bound still guards against a table grown
+     * by something other than this class.
+     */
+    public const READ_MAXIMUM = 2 * (self::MANUAL_MAXIMUM + self::SEED_MAXIMUM);
+
     private const CONTEXT = 'mail_routing_rules.domain';
     private const BLIND_INDEX_PURPOSE = 'mail_domain';
 
@@ -52,8 +62,8 @@ class MailRoutingRuleRepository
     }
 
     /**
-     * Every rule, manual first, then by id. Bounded by the two ceilings, so
-     * the whole table is a few hundred rows at most.
+     * Every rule, manual first, then by id. Bounded by {@see READ_MAXIMUM},
+     * so the whole table is a few hundred rows at most.
      *
      * @return list<MailRoutingRule>
      */
@@ -65,7 +75,7 @@ class MailRoutingRuleRepository
               LIMIT :limit'
         );
         $statement->bindValue(':manual', MailRoutingRule::ORIGIN_MANUAL);
-        $statement->bindValue(':limit', self::MANUAL_MAXIMUM + self::SEED_MAXIMUM, \PDO::PARAM_INT);
+        $statement->bindValue(':limit', self::READ_MAXIMUM, \PDO::PARAM_INT);
         $statement->execute();
 
         $rules = [];
@@ -175,6 +185,15 @@ class MailRoutingRuleRepository
      */
     public function putSeed(MailRoutingTarget $target, int $providerId, \DateTimeImmutable $now): bool
     {
+        return $this->writeSeed($target, $providerId, $now, true);
+    }
+
+    private function writeSeed(
+        MailRoutingTarget $target,
+        int $providerId,
+        \DateTimeImmutable $now,
+        bool $mayRetry
+    ): bool {
         $existing = $this->findFor($target, MailRoutingRule::ORIGIN_SEED);
         if ($existing !== null) {
             if ($existing->providerFor(MailLane::Bulk) === $providerId) {
@@ -198,11 +217,15 @@ class MailRoutingRuleRepository
                 $now
             );
         } catch (\PDOException $failure) {
-            // The daily task and the page wrote the same proposal at once:
-            // that is the outcome both wanted.
-            if (!self::isDuplicateKey($failure)) {
+            if (!$mayRetry || !self::isDuplicateKey($failure)) {
                 throw $failure;
             }
+
+            // The daily task and the page wrote a proposal for this target
+            // at once. The other one may name another relay: written over
+            // through the update branch, so the relay this call reports is
+            // the one stored — never a loser's « done » on a row it lost.
+            return $this->writeSeed($target, $providerId, $now, false);
         }
 
         $this->evictOldestSeeds();
