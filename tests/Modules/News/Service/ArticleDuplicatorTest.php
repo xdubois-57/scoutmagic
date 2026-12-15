@@ -253,6 +253,22 @@ final class ArticleDuplicatorTest extends TestCase
         $this->assertTrue($result->financeLeftOut);
     }
 
+    /** A paying form saved before the category existed: an account, no category. */
+    public function testAnAccountWithoutItsCategoryIsLeftOutSoThatTheCopyCanBeSaved(): void
+    {
+        $source = $this->sourceArticle(financeAccountId: 4, financeCategoryId: 8);
+        $this->pdo->prepare('UPDATE news_forms SET finance_category_id = NULL WHERE news_article_id = ?')
+            ->execute([$source->id]);
+
+        $result = $this->duplicator($this->finance([4], [8]))
+            ->duplicate($source, $this->copierId, null, $this->today());
+
+        $form = $this->forms->findByArticleId($result->copy->id);
+        $this->assertNull($form->financeAccountId);
+        $this->assertNull($form->financeCategoryId);
+        $this->assertTrue($result->financeLeftOut);
+    }
+
     public function testAnImportedArticleIsNeverASource(): void
     {
         $source = $this->sourceArticle();

@@ -206,8 +206,9 @@ final class ArticleDuplicator
     }
 
     /**
-     * The source's account and category, each only while the picker still
-     * offers it. A category that went drops the account with it: a priced
+     * The source's account and category, together and only while the picker
+     * still offers both. A category that went, or was never chosen, drops
+     * the account with it: a priced
      * form naming an account and no category is refused by FormService,
      * and the copy must be saved — the person picks both again.
      *
@@ -233,7 +234,10 @@ final class ArticleDuplicator
             true
         );
 
-        if (!$accountOffered || ($category !== null && !$categoryOffered)) {
+        // Both, or neither: an account without its category — a form saved
+        // before the category existed — is what FormService refuses on a
+        // priced form, and the copy must be saved.
+        if (!$accountOffered || !$categoryOffered) {
             return [null, null, true];
         }
 
@@ -264,6 +268,9 @@ final class ArticleDuplicator
 
         $temporary = tempnam(sys_get_temp_dir(), 'news-cover-');
         if ($temporary === false || !copy($path, $temporary)) {
+            if ($temporary !== false) {
+                @unlink($temporary);
+            }
             throw new NewsException('L\'image de cette actualité n\'a pas pu être copiée. Réessayez.');
         }
 

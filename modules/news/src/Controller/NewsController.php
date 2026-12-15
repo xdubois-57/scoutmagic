@@ -554,8 +554,8 @@ class NewsController extends AbstractController
             . '(ouverture, fermeture, évènement — laissées vides), les prix, les capacités et les années '
             . 'citées dans le texte.';
         if ($financeLeftOut) {
-            $message .= ' Le compte ou la catégorie Finances de l\'original n\'est plus proposé : '
-                . 'choisissez-les à nouveau dans l\'onglet Paramètres.';
+            $message .= ' Le compte ou la catégorie Finances de l\'original n\'a pas été repris (plus proposé '
+                . 'ou incomplet) : choisissez-les à nouveau dans l\'onglet Paramètres.';
         }
 
         return $message;
