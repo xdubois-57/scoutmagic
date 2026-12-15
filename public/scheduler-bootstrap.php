@@ -340,6 +340,11 @@ function scoutmagicBootstrapScheduler(
             new \Core\Mail\Transport\MailReserve(
                 new \Core\Mail\Transport\SendCounterRepository($pdo),
                 new \Core\Mail\Transport\LaneChainRepository($pdo)
+            ),
+            // The routing rules (issue #1831, D4): while one sends part of
+            // a mailing through another relay, the pace suits both.
+            new \Core\Mail\Transport\DomainPreferences(
+                new \Core\Mail\Transport\MailRoutingRuleRepository($pdo, $encryptionService)
             )
         ),
         // Where the modules declare their RGPD providers (Core\Privacy,

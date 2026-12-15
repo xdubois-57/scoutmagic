@@ -28,6 +28,13 @@ namespace Core\Mail\Transport;
  * the local send's prudent default is the answer, which is the same
  * degradation as everywhere else in this namespace: slower, never
  * stopped.
+ *
+ * **A routing rule can send part of a mailing through another relay**
+ * (issue #1831, decision D4). The pace then has to suit every relay the
+ * mailing may reach, so {@see current()} takes the smallest batch and the
+ * longest interval among the first relay with room and the relays a rule
+ * puts first on this lane — without reordering or splitting the mailing,
+ * which the prediction of a fallback could not make right anyway.
  */
 final class BulkCadence
 {
@@ -40,7 +47,13 @@ final class BulkCadence
          * (D8) — what {@see hasRoomLeft()} takes off, as the chain does.
          * Null reads every quota whole, which is what a narrow test wants.
          */
-        private ?MailReserve $reserve = null
+        private ?MailReserve $reserve = null,
+        /**
+         * The routing rules (issue #1831), for the prudent cadence of
+         * {@see current()}. Null is « no rule », which is today's answer:
+         * the first relay with room sets the pace alone.
+         */
+        private ?DomainPreferences $preferences = null
     ) {
     }
 
@@ -151,15 +164,80 @@ final class BulkCadence
     }
 
     /**
+     * How many messages the next batch may hold, and how long to wait
+     * before the one after it.
+     *
+     * **The prudent cadence** (decision D4 of #1831): as long as a manual
+     * exception, or a proposal of the seed boxes, puts on this lane a relay
+     * other than the first one with room, the batch is the smallest and the
+     * interval the longest among that first relay and the designated ones.
+     * Only a designated relay the chain could actually use counts — in the
+     * lane, enabled, usable, quota left — since the send path ignores the
+     * others too (D6). A rule that cannot be read changes nothing.
+     *
      * @return array{batch_size: int, interval_minutes: int}
      */
     public function current(): array
     {
         $provider = $this->activeProvider();
+        $batchSize = $provider->batchSize;
+        $interval = $provider->batchIntervalMinutes;
+
+        foreach ($this->designatedBesides($provider) as $designated) {
+            $batchSize = min($batchSize, $designated->batchSize);
+            $interval = max($interval, $designated->batchIntervalMinutes);
+        }
 
         return [
-            'batch_size' => $provider->batchSize,
-            'interval_minutes' => $provider->batchIntervalMinutes,
+            'batch_size' => $batchSize,
+            'interval_minutes' => $interval,
         ];
+    }
+
+    /**
+     * The relays a routing rule puts first on the mailing lane, other than
+     * $first, that the chain could hand a message to right now.
+     *
+     * **Never an exception**, like every reading here: rules or a chain that
+     * cannot be read are « none », which is the pace of $first alone. No
+     * DNS either — only the rules are read, never a recipient's domain.
+     *
+     * @return list<MailProvider>
+     */
+    private function designatedBesides(MailProvider $first): array
+    {
+        if ($this->preferences === null) {
+            return [];
+        }
+
+        try {
+            $wanted = array_flip($this->preferences->designatedRelays(MailLane::Bulk));
+            unset($wanted[$first->id]);
+            if ($wanted === []) {
+                return [];
+            }
+
+            $entries = $this->chains->forLane(MailLane::Bulk);
+            $providers = $this->directory->all();
+            $usedToday = $this->counters->totalsForDay();
+        } catch (\Throwable) {
+            return [];
+        }
+
+        $designated = [];
+        foreach ($entries as $entry) {
+            if (!$entry->enabled || !isset($wanted[$entry->providerId])) {
+                continue;
+            }
+
+            $provider = $providers[$entry->providerId] ?? null;
+            if ($provider === null || !$provider->isUsable() || $this->isFull($provider, $usedToday)) {
+                continue;
+            }
+
+            $designated[] = $provider;
+        }
+
+        return $designated;
     }
 }

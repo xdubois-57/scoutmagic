@@ -197,6 +197,55 @@ final class DomainPreferences
         return $this->rules;
     }
 
+    /**
+     * Every relay some rule may put first on this lane, whoever the
+     * recipient — what `BulkCadence` paces a mailing on (decision D4).
+     *
+     * A manual exception counts on every lane; a proposal of the seed boxes
+     * counts on the mailing lane only, and not when a manual exception on
+     * the same target outranks it (D2). Whether the relay is still in the
+     * lane, enabled or has quota is the caller's question: this reads the
+     * rules and nothing else.
+     *
+     * @throws \Throwable when the rules cannot be read — absorbed by the caller
+     * @return list<int>
+     */
+    public function designatedRelays(MailLane $lane): array
+    {
+        $rules = $this->rules();
+        $designated = [];
+        foreach ($rules as $rule) {
+            $providerId = $rule->providerFor($lane);
+            if ($providerId === null) {
+                continue;
+            }
+
+            if (!$rule->isManual() && ($lane !== MailLane::Bulk || self::outranked($rule, $rules))) {
+                continue;
+            }
+
+            $designated[$providerId] = true;
+        }
+
+        return array_keys($designated);
+    }
+
+    /**
+     * Whether a manual exception on the same target hides this proposal.
+     *
+     * @param list<MailRoutingRule> $rules
+     */
+    private static function outranked(MailRoutingRule $proposal, array $rules): bool
+    {
+        foreach ($rules as $rule) {
+            if ($rule->isManual() && $rule->target->equals($proposal->target)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** Forget the rules read, so the next question reads the table again. */
     public function refresh(): void
     {
