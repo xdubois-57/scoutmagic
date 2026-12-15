@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Core\Mail\Transport;
 
 use Core\Security\EncryptionService;
+use Core\Service\DateInput;
 
 /**
  * `mail_routing_rules` (issue #1831): the manual exceptions of the page
@@ -334,12 +335,19 @@ class MailRoutingRuleRepository
             $providers[$lane] = $row[$column] === null ? null : (int) $row[$column];
         }
 
+        // A date that does not read costs this rule, like an unreadable
+        // domain, never the whole list.
+        $updatedAt = DateInput::fromStorage((string) $row['updated_at']);
+        if ($updatedAt === null) {
+            return null;
+        }
+
         return new MailRoutingRule(
             (int) $row['id'],
             $target,
             (string) $row['origin'],
             $providers,
-            new \DateTimeImmutable((string) $row['updated_at']),
+            $updatedAt,
             $row['updated_by'] === null ? null : (int) $row['updated_by']
         );
     }
