@@ -79,6 +79,12 @@ class SendPathResolvesNothingTest extends TestCase
             $files,
             'The cache the send path reads must be among the files checked.'
         );
+        // And the routing rules, read on all three lanes since #1831.
+        $this->assertContains(
+            dirname(__DIR__, 4) . '/core/Mail/Transport/MailRoutingRuleRepository.php',
+            $files,
+            'The rules the send path reads must be among the files checked.'
+        );
 
         foreach ($files as $path) {
             $code = (string) file_get_contents($path);

@@ -80,10 +80,10 @@ final class MailTransportChain implements MailTransportInterface
         private ?ProviderHealthRepository $health = null,
         private ?MailReserve $reserve = null,
         /**
-         * Which relay a recipient domain prefers, on the mailing lane
-         * (roadmap IT-07, D13). Null everywhere the preference has no
-         * meaning — the tests of the chain itself above all, which are
-         * about order and failure, not about who is receiving.
+         * Which relay a recipient prefers, on any lane (roadmap IT-07,
+         * issue #1831). Null everywhere the preference has no meaning —
+         * the tests of the chain itself above all, which are about order
+         * and failure, not about who is receiving.
          */
         private ?DomainPreferences $preferences = null
     ) {
@@ -119,7 +119,8 @@ final class MailTransportChain implements MailTransportInterface
             throw new LaneExhaustedException($lane, 'aucun fournisseur disponible');
         }
 
-        $candidates = $this->preferred($candidates, $lane, $mail);
+        [$candidates, $decision] = $this->preferred($candidates, $lane, $mail);
+        $plannedFirst = $candidates[0];
 
         $lastReason = '';
         $attemptFailures = [];
@@ -147,6 +148,10 @@ final class MailTransportChain implements MailTransportInterface
 
             $this->recordSuccess($provider);
 
+            if ($lane === MailLane::Authentication) {
+                $this->journalAccountAccessRoute($provider, $plannedFirst, $decision);
+            }
+
             // After the transport returned, never before: a counter moved
             // on an attempt would step the lane past a provider that is
             // working perfectly the moment anything else goes wrong.
@@ -172,65 +177,96 @@ final class MailTransportChain implements MailTransportInterface
     }
 
     /**
-     * The same candidates, with this recipient's preferred relay first
-     * (roadmap IT-07, D13).
+     * The same candidates, with this recipient's preferred relay first, and
+     * the decision that put it there (roadmap IT-07, issue #1831).
+     *
+     * **On every lane** since #1831 (decision D1): the authentication lane
+     * may carry a preference like the two others. The decision comes back
+     * with the list so an account-access message can journal which rule and
+     * which relay it took — the diagnosis D13 asked for, given instead of a
+     * prohibition.
      *
      * **A preference is never allowed to cost a message.** It reorders a
      * list the lane has already vetted, so the worst a wrong or stale
      * preference can do is try a working relay in a different order; and
-     * anything that goes wrong reading it — a `settings` read that fails,
-     * for whatever reason — leaves the order untouched rather than
-     * stopping a mailing that has nothing to do with it.
+     * anything that goes wrong reading it — `mail_routing_rules` unreadable,
+     * a row that no longer decrypts — leaves the order untouched rather than
+     * stopping a message that has nothing to do with it. `candidates()` has
+     * already read `mail_lane_entries` and `mail_send_counters` by then, so
+     * a connection that is gone altogether was absorbed one layer earlier;
+     * what reaches here is this one table failing while those still answer,
+     * which a publipostage of four hundred can meet halfway through (#449).
      *
-     * **A failing `settings` read, precisely, and not « the database went
-     * away »**: `candidates()` has already read `mail_lane_entries` and
-     * `mail_send_counters` uncached by the time this runs, so anything
-     * that takes the whole connection down is absorbed there, one layer
-     * earlier and into a different branch — the message goes out with no
-     * relay applied at all. What reaches here is `settings` unreadable
-     * while those two still answer.
+     * **One `To`, or no preference.** A mailing is sent one message per
+     * member, so a message with several `To:` is not one this reading has
+     * an opinion about — picking the first would route the rest by somebody
+     * else's domain. The `Cc` travel in the same message, untouched.
      *
-     * **And only once a mailing is under way**, which is where the rule
-     * earns its keep and not where you would look first. `candidates()`
-     * reads `settings` too, through `MailProviderDirectory::local()`, so
-     * on the first send of a process even that failure lands one layer
-     * earlier. Once the directory has memoised it reads no setting, and a
-     * settings cache invalidated since — which every setting write does —
-     * leaves `DomainPreferences::all()` to make the first SETTINGS query
-     * of the send, right here; two table reads have already succeeded. A
-     * publipostage of four hundred is hundreds of messages through one
-     * chain, and the one in flight when that read starts failing is the
-     * one this catch keeps (#449, lot 8, which stated the reachable
-     * condition wrongly twice before measuring it).
+     * The recipient is read from the message rather than passed in because
+     * `MailTransportInterface` is the boundary every transport implements,
+     * and widening it for a preference would oblige every implementation to
+     * carry a parameter only this one reads.
      *
-     * The recipient is read from the message rather than passed in
-     * because `MailTransportInterface` is the boundary every transport
-     * implements, and widening it for one lane's preference would oblige
-     * every implementation to carry a parameter only this one reads.
-     *
-     * @param array<int, MailProvider> $candidates
-     * @return array<int, MailProvider>
+     * @param non-empty-array<int, MailProvider> $candidates
+     * @return array{0: non-empty-array<int, MailProvider>, 1: ?RoutingDecision}
      */
     private function preferred(array $candidates, MailLane $lane, PHPMailer $mail): array
     {
-        if ($this->preferences === null || $lane !== MailLane::Bulk) {
-            return $candidates;
+        if ($this->preferences === null) {
+            return [$candidates, null];
         }
 
         try {
             $recipients = $mail->getToAddresses();
-            // One recipient, or no preference: a mailing is sent one
-            // message per member, so a message with several `To:` is not
-            // one this reading has an opinion about — and picking the
-            // first of them would route the rest by somebody else's
-            // domain.
             if (count($recipients) !== 1) {
-                return $candidates;
+                return [$candidates, null];
             }
 
-            return $this->preferences->reorder($candidates, $lane, (string) ($recipients[0][0] ?? ''));
+            [$reordered, $decision] = $this->preferences->route(
+                $candidates,
+                $lane,
+                (string) ($recipients[0][0] ?? '')
+            );
+
+            return $reordered === [] ? [$candidates, $decision] : [$reordered, $decision];
         } catch (\Throwable) {
-            return $candidates;
+            return [$candidates, null];
+        }
+    }
+
+    /**
+     * Which relay carried an account-access message — a sign-in link, a
+     * password reset, an address confirmation — and by which rule
+     * (decision D1 of #1831).
+     *
+     * One line per message on the authentication lane, and that is the
+     * price of letting this lane follow a preference at all: on the day
+     * somebody cannot sign in, « which road did my link take » has to have
+     * an answer. **Never the address nor the domain** (SECURITY.md §11):
+     * the relay, the rule by its kind and id, and whether a fallback was
+     * needed.
+     */
+    private function journalAccountAccessRoute(
+        MailProvider $provider,
+        MailProvider $plannedFirst,
+        ?RoutingDecision $decision
+    ): void {
+        try {
+            $this->journal?->log(
+                'core',
+                'mail_account_access_routed',
+                'info',
+                'Message d\'accès au compte envoyé par « ' . $provider->name . ' »',
+                [
+                    'relay' => $provider->name,
+                    'rule' => $decision?->describe() ?? 'ordre habituel',
+                    'rule_id' => $decision?->rule?->id,
+                    'fallback' => $provider->id !== $plannedFirst->id,
+                ]
+            );
+        } catch (\Throwable) {
+            // Same posture as every other journal call on this path: the
+            // message is sent, and a journal insert must not say otherwise.
         }
     }
 

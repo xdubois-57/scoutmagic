@@ -94,19 +94,9 @@ class OutboundMailCollectorTest extends TestCase
             false,
             59
         );
-        $this->settings->register(
-            \Core\Mail\Transport\DomainPreferences::SETTING_KEY,
-            '',
-            'text',
-            'Routage par domaine',
-            '',
-            null,
-            null,
-            null,
-            false,
-            60
+        $this->domainPreferences = new \Core\Mail\Transport\DomainPreferences(
+            new \Core\Mail\Transport\MailRoutingRuleRepository($this->pdo, $encryption)
         );
-        $this->domainPreferences = new \Core\Mail\Transport\DomainPreferences($this->settings);
 
         $this->projectRoot = sys_get_temp_dir() . '/scoutmagic-outbound-' . bin2hex(random_bytes(6));
         $this->storagePath = $this->projectRoot . '/storage';
@@ -637,12 +627,26 @@ class OutboundMailCollectorTest extends TestCase
      */
     public function testADecidedDomainAppearsEvenWithNoRecentMeasurement(): void
     {
-        $this->domainPreferences->prefer('orange.fr', 3);
+        $this->domainPreferences->prefer('outlook.com', 3);
 
         $report = $this->collect();
 
-        $this->assertStringContainsString('orange.fr', $report);
+        $this->assertStringContainsString('famille Microsoft', $report);
         $this->assertStringContainsString('routé', $report);
+    }
+
+    /**
+     * **A proposal on a personal domain is counted, never named** (issue
+     * #1831, SECURITY.md §11): the archive is read by a third party.
+     */
+    public function testAProposalOnAnExactDomainNeverNamesTheDomain(): void
+    {
+        $this->domainPreferences->prefer('dupont-famille.be', 3);
+
+        $report = $this->collect();
+
+        $this->assertStringNotContainsString('dupont-famille', $report);
+        $this->assertStringContainsString('domaine exact', $report);
     }
 
     public function testTheArchiveSaysSoWhenNothingHasBeenMeasured(): void

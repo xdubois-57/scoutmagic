@@ -218,7 +218,10 @@ final class SupportPackageFactory
 
         $chains = new \Core\Mail\Transport\LaneChainRepository($pdo);
         $deferred = new \Core\Mail\Transport\DeferredMailRepository($pdo, $context->encryption);
-        $domainPreferences = new \Core\Mail\Transport\DomainPreferences($context->settings);
+        $domainPreferences = new \Core\Mail\Transport\DomainPreferences(
+            new \Core\Mail\Transport\MailRoutingRuleRepository($pdo, $context->encryption),
+            new \Core\Mail\Transport\MailboxProviderRepository($pdo, $context->encryption)
+        );
 
         return new OutboundMailCollector(
             new \Core\Mail\Transport\MailProviderDirectory(

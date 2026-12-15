@@ -8,47 +8,49 @@ declare(strict_types=1);
 
 namespace Tests\Core\Mail\Transport;
 
-use Core\Config\SettingRepository;
-use Core\Config\SettingService;
 use Core\Mail\Transport\DomainPreferences;
+use Core\Mail\Transport\MailboxProviderRepository;
+use Core\Mail\Transport\MailFamily;
 use Core\Mail\Transport\MailLane;
 use Core\Mail\Transport\MailProvider;
+use Core\Mail\Transport\MailRoutingRuleRepository;
+use Core\Mail\Transport\MailRoutingTarget;
+use Core\Mail\Transport\RoutingDecision;
+use Core\Security\EncryptionService;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 
 /**
- * Which relay a recipient domain's mailings try first (roadmap IT-07,
- * D13).
+ * Which relay a recipient tries first, on each lane — the one resolver of
+ * the send path (roadmap IT-07, issue #1831).
  *
  * **Most of this file is about what a preference may NOT do.** It sits on
- * the path every message of every mailing takes, so the interesting
- * failures are not « the wrong relay was preferred » — they are « a
- * message did not leave » and « a login link took a different road
- * because of who was receiving it ».
+ * the path every message takes, so the interesting failures are not « the
+ * wrong relay was preferred » — they are « a message did not leave » and
+ * « a rule reached a recipient it was not written for ».
  */
 #[Group('database')]
 class DomainPreferencesTest extends TestCase
 {
-    private SettingService $settings;
+    private \PDO $pdo;
+    private EncryptionService $encryption;
+    private MailRoutingRuleRepository $rules;
+    private MailboxProviderRepository $cache;
     private DomainPreferences $preferences;
 
     protected function setUp(): void
     {
-        $this->settings = new SettingService(new SettingRepository(DatabaseTestHelper::createTestDatabase()));
-        $this->settings->register(
-            DomainPreferences::SETTING_KEY,
-            '',
-            'text',
-            'Routage par domaine',
-            '',
-            null,
-            null,
-            null,
-            false,
-            60
-        );
-        $this->preferences = new DomainPreferences($this->settings);
+        $this->pdo = DatabaseTestHelper::createTestDatabase();
+        $this->encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $this->rules = new MailRoutingRuleRepository($this->pdo, $this->encryption);
+        $this->cache = new MailboxProviderRepository($this->pdo, $this->encryption);
+        $this->preferences = $this->fresh();
+    }
+
+    private function fresh(): DomainPreferences
+    {
+        return new DomainPreferences($this->rules, $this->cache);
     }
 
     private function provider(int $id, string $name): MailProvider
@@ -68,7 +70,7 @@ class DomainPreferencesTest extends TestCase
     /** @return array<int, MailProvider> */
     private function chain(): array
     {
-        return [$this->provider(1, 'Brevo'), $this->provider(2, 'OVH'), $this->provider(0, 'Envoi local')];
+        return [$this->provider(1, 'Brevo'), $this->provider(2, 'Mailjet'), $this->provider(0, 'Envoi local')];
     }
 
     /** @param array<int, MailProvider> $candidates @return list<string> */
@@ -77,291 +79,309 @@ class DomainPreferencesTest extends TestCase
         return array_map(static fn(MailProvider $p): string => $p->name, $candidates);
     }
 
-    /**
-     * **An MX cache that cannot be read leaves a domain as its own
-     * provider, and the message leaves all the same.** This is the send
-     * path: a preference recorded under « gmail.com » then no longer
-     * reaches « famille.be », which is the lane's own order — never an
-     * exception costing the message. Both halves, the table being the
-     * only difference.
-     */
-    public function testAnUnreadableMxCacheIsTheDomainItselfAndTheLaneKeepsItsOrder(): void
+    /** @return list<string> */
+    private function order(MailLane $lane, string $recipient, ?DomainPreferences $preferences = null): array
     {
-        $pdo = DatabaseTestHelper::createTestDatabase();
-        $settings = new SettingService(new SettingRepository($pdo));
-        $settings->register(DomainPreferences::SETTING_KEY, '', 'text', 'Routage par domaine', '');
-        $encryption = new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
-        $cache = new \Core\Mail\Transport\MailboxProviderRepository($pdo, $encryption);
-        $cache->note('famille.be', new \DateTimeImmutable());
-        $cache->recordResolved('famille.be', 'gmail.com', new \DateTimeImmutable());
-        (new DomainPreferences($settings))->prefer('gmail.com', 2);
-
-        $readable = new DomainPreferences($settings, $cache);
-        $this->assertSame('gmail.com', $readable->providerOf('famille.be'), 'The premise: the cache folds it.');
-        $this->assertSame(['OVH', 'Brevo', 'Envoi local'], $this->names(
-            $readable->reorder($this->chain(), MailLane::Bulk, 'parent@famille.be')
-        ));
-
-        $pdo->exec('DROP TABLE mail_domain_providers');
-        $unreadable = new DomainPreferences(
-            $settings,
-            new \Core\Mail\Transport\MailboxProviderRepository($pdo, $encryption)
-        );
-
-        $this->assertSame('famille.be', $unreadable->providerOf(' Famille.BE '));
-        $this->assertSame(['Brevo', 'OVH', 'Envoi local'], $this->names(
-            $unreadable->reorder($this->chain(), MailLane::Bulk, 'parent@famille.be')
-        ), 'The lane keeps its own order.');
+        return $this->names(($preferences ?? $this->fresh())->reorder($this->chain(), $lane, $recipient));
     }
 
-    public function testADomainWithNoPreferenceHasNone(): void
+    /** @param array<string, ?int> $providers */
+    private function manual(MailRoutingTarget $target, array $providers): int
     {
-        $this->assertNull($this->preferences->forDomain('gmail.com'));
+        return $this->rules->createManual($target, $providers, 7, new \DateTimeImmutable());
     }
 
-    public function testAPreferenceSurvivesTheRoundTripThroughTheSetting(): void
+    private function allLanes(int $providerId): array
     {
-        $this->assertTrue($this->preferences->prefer('gmail.com', 2));
-
-        $this->assertSame(2, (new DomainPreferences($this->settings))->forDomain('gmail.com'));
+        return ['authentication' => $providerId, 'transactional' => $providerId, 'bulk' => $providerId];
     }
 
-    /** Writing the same decision twice is not a change, so nothing journals it. */
-    public function testWritingTheSameDecisionTwiceReportsNoChange(): void
+    // ── No rule ──────────────────────────────────────────────────────────
+
+    public function testWithoutAnyRuleEveryLaneKeepsItsOrder(): void
     {
-        $this->preferences->prefer('gmail.com', 2);
-
-        $this->assertFalse($this->preferences->prefer('gmail.com', 2));
-    }
-
-    public function testForgettingADomainReportsWhetherThereWasAnything(): void
-    {
-        $this->assertFalse($this->preferences->forget('gmail.com'));
-
-        $this->preferences->prefer('gmail.com', 2);
-
-        $this->assertTrue($this->preferences->forget('gmail.com'));
-        $this->assertNull($this->preferences->forDomain('gmail.com'));
-    }
-
-    /** « Gmail.COM » and « gmail.com » are one domain, on both ends. */
-    public function testCaseAndSpacingAreNotTwoDomains(): void
-    {
-        $this->preferences->prefer('  Gmail.COM ', 2);
-
-        $this->assertSame(2, $this->preferences->forDomain('gmail.com'));
-        $this->assertSame(2, $this->preferences->forDomain('GMAIL.com'));
-    }
-
-    /**
-     * **A setting somebody edited by hand is « no preference », never a
-     * crash.** This value is read on every message of every mailing, and
-     * an exception here would stop a whole publipostage over a routing
-     * nicety nobody would have missed.
-     */
-    public function testAnUnreadableSettingIsNoPreference(): void
-    {
-        $this->settings->setInternal(DomainPreferences::SETTING_KEY, 'pas du JSON');
-
-        $this->assertSame([], $this->preferences->all());
-        $this->assertNull($this->preferences->forDomain('gmail.com'));
-    }
-
-    /** And so is one holding the right JSON with the wrong shapes in it. */
-    public function testEntriesThatAreNotProviderIdsAreIgnored(): void
-    {
-        $this->settings->setInternal(
-            DomainPreferences::SETTING_KEY,
-            (string) json_encode(['gmail.com' => 'Brevo', 'orange.fr' => -1, 'laposte.net' => 3])
-        );
-
-        $this->assertSame(['laposte.net' => 3], $this->preferences->all());
-    }
-
-    /**
-     * **The map has a ceiling**, because it is read on the send path: one
-     * entry per recipient domain a unit has ever written to would turn a
-     * cheap lookup into a payload.
-     */
-    public function testTheMapStopsGrowingAtItsCeiling(): void
-    {
-        for ($i = 0; $i < DomainPreferences::MAXIMUM + 10; $i++) {
-            $this->preferences->prefer('domaine-' . $i . '.test', 2);
+        foreach (MailLane::ordered() as $lane) {
+            $this->assertSame(['Brevo', 'Mailjet', 'Envoi local'], $this->order($lane, 'parent@hotmail.com'));
         }
-
-        $this->assertCount(DomainPreferences::MAXIMUM, $this->preferences->all());
-        $this->assertNull($this->preferences->forDomain('domaine-0.test'), 'the oldest made way');
-        $this->assertSame(
-            2,
-            $this->preferences->forDomain('domaine-' . (DomainPreferences::MAXIMUM + 9) . '.test'),
-            'and the newest is in.'
-        );
     }
 
-    /** A domain decided again is decided again, not dropped as the oldest. */
-    public function testRedecidingADomainMovesItToTheEndOfTheQueue(): void
+    // ── A family rule, on all three lanes (D1) ───────────────────────────
+
+    /**
+     * **The Microsoft rule reaches Hotmail from the very first message**,
+     * through the public aliases — before the MX task has ever read
+     * « hotmail.com » (finding C1).
+     */
+    public function testAFamilyRuleReachesItsPublicAliasesOnEveryLane(): void
     {
-        for ($i = 0; $i < DomainPreferences::MAXIMUM; $i++) {
-            $this->preferences->prefer('domaine-' . $i . '.test', 2);
+        $this->manual(MailRoutingTarget::family(MailFamily::Microsoft), $this->allLanes(2));
+
+        foreach (MailLane::ordered() as $lane) {
+            foreach (['parent@hotmail.com', 'parent@outlook.be', 'parent@live.fr', 'parent@msn.com'] as $address) {
+                $this->assertSame(
+                    ['Mailjet', 'Brevo', 'Envoi local'],
+                    $this->order($lane, $address),
+                    $address . ' on ' . $lane->value
+                );
+            }
         }
-        $this->preferences->prefer('domaine-0.test', 1);
-        $this->preferences->prefer('un-de-plus.test', 2);
-
-        $this->assertSame(1, $this->preferences->forDomain('domaine-0.test'));
-        $this->assertNull($this->preferences->forDomain('domaine-1.test'), 'the next oldest made way instead.');
     }
 
-    // ── Reordering ────────────────────────────────────────────────────
-
-    public function testThePreferredRelayIsTriedFirst(): void
+    public function testAFamilyRuleReachesAPersonalDomainTheMxCacheAttributesToIt(): void
     {
-        $this->preferences->prefer('gmail.com', 2);
+        $this->cache->note('famille.be', new \DateTimeImmutable());
+        $this->cache->recordResolved('famille.be', 'outlook.com', new \DateTimeImmutable());
+        $this->manual(MailRoutingTarget::family(MailFamily::Microsoft), ['bulk' => 2]);
 
-        $this->assertSame(
-            ['OVH', 'Brevo', 'Envoi local'],
-            $this->names($this->preferences->reorder($this->chain(), MailLane::Bulk, 'famille@gmail.com'))
-        );
+        $decision = $this->fresh()->decide(MailLane::Bulk, 'parent@famille.be');
+
+        $this->assertSame(RoutingDecision::SOURCE_MANUAL_FAMILY, $decision->source);
+        $this->assertSame(RoutingDecision::FAMILY_VIA_MX, $decision->familyVia);
+        $this->assertSame(['Mailjet', 'Brevo', 'Envoi local'], $this->order(MailLane::Bulk, 'parent@famille.be'));
+    }
+
+    public function testAnotherFamilyKeepsItsRoute(): void
+    {
+        $this->manual(MailRoutingTarget::family(MailFamily::Microsoft), $this->allLanes(2));
+
+        $this->assertSame(['Brevo', 'Mailjet', 'Envoi local'], $this->order(MailLane::Bulk, 'parent@gmail.com'));
+        $this->assertSame(['Brevo', 'Mailjet', 'Envoi local'], $this->order(MailLane::Bulk, 'parent@famille.be'));
+    }
+
+    /** Never a suffix nor a substring: « hotmail.com.example » is nobody's Hotmail. */
+    public function testAFamilyIsMatchedExactlyNeverBySuffix(): void
+    {
+        $this->manual(MailRoutingTarget::family(MailFamily::Microsoft), $this->allLanes(2));
+
+        foreach (['parent@hotmail.com.example', 'parent@myhotmail.com', 'parent@sub.hotmail.com'] as $address) {
+            $this->assertSame(['Brevo', 'Mailjet', 'Envoi local'], $this->order(MailLane::Bulk, $address), $address);
+        }
+    }
+
+    // ── Order of resolution (D2, D7) ─────────────────────────────────────
+
+    public function testAnExactDomainOutranksItsFamily(): void
+    {
+        $this->manual(MailRoutingTarget::family(MailFamily::Microsoft), $this->allLanes(2));
+        $this->manual(MailRoutingTarget::domain('hotmail.be'), $this->allLanes(0));
+
+        $this->assertSame(['Envoi local', 'Brevo', 'Mailjet'], $this->order(MailLane::Bulk, 'parent@hotmail.be'));
+        $this->assertSame(['Mailjet', 'Brevo', 'Envoi local'], $this->order(MailLane::Bulk, 'parent@hotmail.com'));
     }
 
     /**
-     * **The fallbacks keep their own order behind it.** A preferred relay
-     * that refuses the message must fall through to exactly the chain it
-     * would have had, or a preference would quietly cost a unit its
-     * second and third chances.
+     * **« Ordre par défaut » has one meaning: the lane's usual order** (D2).
+     * An exception on the exact domain whose bulk column is empty stops the
+     * family rule AND the seed proposal for that recipient.
      */
-    public function testTheRestOfTheChainKeepsItsOrder(): void
+    public function testAnExceptionLaneLeftEmptyIsTheUsualOrderNotTheFamilyNorTheSeeds(): void
     {
-        $this->preferences->prefer('gmail.com', 0);
+        $this->manual(MailRoutingTarget::family(MailFamily::Microsoft), $this->allLanes(2));
+        $this->rules->putSeed(MailRoutingTarget::family(MailFamily::Microsoft), 0, new \DateTimeImmutable());
+        $this->manual(MailRoutingTarget::domain('hotmail.be'), ['transactional' => 0]);
 
+        $decision = $this->fresh()->decide(MailLane::Bulk, 'parent@hotmail.be');
+        $this->assertSame(RoutingDecision::SOURCE_MANUAL_DOMAIN, $decision->source);
+        $this->assertNull($decision->providerId);
+        $this->assertSame(['Brevo', 'Mailjet', 'Envoi local'], $this->order(MailLane::Bulk, 'parent@hotmail.be'));
         $this->assertSame(
-            ['Envoi local', 'Brevo', 'OVH'],
-            $this->names($this->preferences->reorder($this->chain(), MailLane::Bulk, 'famille@gmail.com'))
+            ['Envoi local', 'Brevo', 'Mailjet'],
+            $this->order(MailLane::Transactional, 'parent@hotmail.be')
         );
     }
 
-    /**
-     * **The rule of D13 that nothing may relax: only the mailing lane.**
-     *
-     * A magic link lives fifteen minutes. A login path that varies with
-     * the recipient's provider is a login path nobody can reason about,
-     * and « delivered tomorrow through the relay gmail.com prefers » is
-     * indistinguishable from not delivered at all.
-     */
-    public function testAuthenticationAndTransactionalMailIgnoreThePreferenceEntirely(): void
+    public function testAManualFamilyRuleOutranksTheSeedsEvenWithItsBulkColumnEmpty(): void
     {
-        $this->preferences->prefer('gmail.com', 2);
+        $this->rules->putSeed(MailRoutingTarget::family(MailFamily::Microsoft), 0, new \DateTimeImmutable());
+        $this->manual(MailRoutingTarget::family(MailFamily::Microsoft), ['authentication' => 2]);
+
+        $this->assertSame(['Brevo', 'Mailjet', 'Envoi local'], $this->order(MailLane::Bulk, 'parent@hotmail.com'));
+    }
+
+    public function testWithoutAManualRuleTheSeedsDecideOnTheMailingLane(): void
+    {
+        $this->rules->putSeed(MailRoutingTarget::family(MailFamily::Microsoft), 2, new \DateTimeImmutable());
+
+        $decision = $this->fresh()->decide(MailLane::Bulk, 'parent@hotmail.com');
+        $this->assertSame(RoutingDecision::SOURCE_SEED, $decision->source);
+        $this->assertSame(['Mailjet', 'Brevo', 'Envoi local'], $this->order(MailLane::Bulk, 'parent@hotmail.com'));
+    }
+
+    /** The seed boxes only measure mailings, so they only route mailings. */
+    public function testTheSeedsNeverReachTheAuthenticationOrTransactionalLanes(): void
+    {
+        $this->rules->putSeed(MailRoutingTarget::family(MailFamily::Microsoft), 2, new \DateTimeImmutable());
 
         foreach ([MailLane::Authentication, MailLane::Transactional] as $lane) {
-            $this->assertSame(
-                ['Brevo', 'OVH', 'Envoi local'],
-                $this->names($this->preferences->reorder($this->chain(), $lane, 'famille@gmail.com')),
-                $lane->value . ' must not be routed by recipient.'
-            );
+            $decision = $this->fresh()->decide($lane, 'parent@hotmail.com');
+            $this->assertSame(RoutingDecision::SOURCE_NONE, $decision->source);
+            $this->assertSame(['Brevo', 'Mailjet', 'Envoi local'], $this->order($lane, 'parent@hotmail.com'));
         }
     }
 
-    /**
-     * **A preference never conjures a relay back.** The lane already
-     * dropped the ones that are disabled, out of quota or behind an open
-     * breaker, and every one of those reasons outranks a preference.
-     */
+    public function testASeedProposalOnTheExactDomainOutranksOneOnTheFamily(): void
+    {
+        $this->rules->putSeed(MailRoutingTarget::family(MailFamily::Microsoft), 2, new \DateTimeImmutable());
+        $this->rules->putSeed(MailRoutingTarget::domain('hotmail.be'), 0, new \DateTimeImmutable());
+
+        $this->assertSame(['Envoi local', 'Brevo', 'Mailjet'], $this->order(MailLane::Bulk, 'parent@hotmail.be'));
+    }
+
+    // ── What a preference may not do ─────────────────────────────────────
+
+    /** A relay the lane did not offer (disabled, out of quota, breaker open) is never conjured back. */
     public function testAPreferenceForARelayTheLaneDidNotOfferChangesNothing(): void
     {
-        $this->preferences->prefer('gmail.com', 7);
+        $this->manual(MailRoutingTarget::family(MailFamily::Microsoft), $this->allLanes(9));
 
-        $this->assertSame(
-            ['Brevo', 'OVH', 'Envoi local'],
-            $this->names($this->preferences->reorder($this->chain(), MailLane::Bulk, 'famille@gmail.com'))
-        );
+        $this->assertSame(['Brevo', 'Mailjet', 'Envoi local'], $this->order(MailLane::Bulk, 'parent@hotmail.com'));
     }
 
-    public function testADomainWithoutAPreferenceKeepsTheLanesOwnOrder(): void
+    /** One candidate is never reordered — the breaker's last-candidate rule stays whole. */
+    public function testALaneOfOneIsLeftAlone(): void
     {
-        $this->preferences->prefer('gmail.com', 2);
+        $this->manual(MailRoutingTarget::family(MailFamily::Microsoft), $this->allLanes(2));
+        $only = [$this->provider(1, 'Brevo')];
 
-        $this->assertSame(
-            ['Brevo', 'OVH', 'Envoi local'],
-            $this->names($this->preferences->reorder($this->chain(), MailLane::Bulk, 'famille@laposte.net'))
-        );
+        $this->assertSame($only, $this->fresh()->reorder($only, MailLane::Bulk, 'parent@hotmail.com'));
     }
 
-    /** Nothing is dropped, ever: the reordered chain is the same chain. */
     public function testReorderingNeverLosesACandidate(): void
     {
-        $this->preferences->prefer('gmail.com', 2);
+        $this->manual(MailRoutingTarget::family(MailFamily::Microsoft), $this->allLanes(0));
 
-        $reordered = $this->preferences->reorder($this->chain(), MailLane::Bulk, 'famille@gmail.com');
-
+        $reordered = $this->fresh()->reorder($this->chain(), MailLane::Authentication, 'parent@hotmail.com');
+        $this->assertSame(['Envoi local', 'Brevo', 'Mailjet'], $this->names($reordered));
         $this->assertCount(3, $reordered);
     }
 
-    public function testAnAddressWithoutADomainMatchesNoPreference(): void
+    public function testAnAddressWithoutADomainMatchesNoRule(): void
     {
-        $this->preferences->prefer('gmail.com', 2);
+        $this->manual(MailRoutingTarget::family(MailFamily::Microsoft), $this->allLanes(2));
+
+        $this->assertSame(RoutingDecision::SOURCE_NONE, $this->fresh()->decide(MailLane::Bulk, 'nobody')->source);
+        $this->assertSame(['Brevo', 'Mailjet', 'Envoi local'], $this->order(MailLane::Bulk, 'nobody'));
+    }
+
+    public function testCaseSpacingAndAFinalDotAreOneDomain(): void
+    {
+        $this->manual(MailRoutingTarget::domain(' Famille.BE. '), $this->allLanes(2));
+
+        $this->assertSame(['Mailjet', 'Brevo', 'Envoi local'], $this->order(MailLane::Bulk, 'Parent@FAMILLE.be'));
+    }
+
+    public function testAnInternationalisedDomainMatchesItsAsciiForm(): void
+    {
+        if (!function_exists('idn_to_ascii')) {
+            $this->markTestSkipped('intl is not installed: the screen asks for the xn-- form.');
+        }
+
+        $this->manual(MailRoutingTarget::domain('société.be'), $this->allLanes(2));
 
         $this->assertSame(
-            ['Brevo', 'OVH', 'Envoi local'],
-            $this->names($this->preferences->reorder($this->chain(), MailLane::Bulk, 'pas-une-adresse'))
+            ['Mailjet', 'Brevo', 'Envoi local'],
+            $this->order(MailLane::Bulk, 'parent@xn--socit-esab.be')
+        );
+        $this->assertSame(['Mailjet', 'Brevo', 'Envoi local'], $this->order(MailLane::Bulk, 'parent@société.be'));
+    }
+
+    // ── Reading the rules ─────────────────────────────────────────────────
+
+    /**
+     * **A mailing of four hundred makes one read, not four hundred**: the
+     * rules are kept for a minute per process — and read again after it.
+     */
+    public function testTheRulesAreReadOncePerMinute(): void
+    {
+        $now = 1_000_000;
+        $preferences = new DomainPreferences($this->rules, $this->cache, static function () use (&$now): int {
+            return $now;
+        });
+        $this->assertSame([], $preferences->rules());
+
+        $this->manual(MailRoutingTarget::family(MailFamily::Microsoft), $this->allLanes(2));
+        $now += DomainPreferences::CACHE_SECONDS - 1;
+        $this->assertSame([], $preferences->rules(), 'Still the copy read a moment ago.');
+
+        $now += 1;
+        $this->assertCount(1, $preferences->rules(), 'Read again once the minute is over.');
+    }
+
+    /**
+     * **An unreadable rules table is the caller's to absorb**, and the MX
+     * cache gone is « no family » — never an exception from the cache.
+     */
+    public function testAnUnreadableMxCacheIsNoFamilyAndThePublicAliasesStillApply(): void
+    {
+        $this->manual(MailRoutingTarget::family(MailFamily::Microsoft), $this->allLanes(2));
+        $this->cache->note('famille.be', new \DateTimeImmutable());
+        $this->cache->recordResolved('famille.be', 'outlook.com', new \DateTimeImmutable());
+        $this->pdo->exec('DROP TABLE mail_domain_providers');
+
+        $preferences = new DomainPreferences(
+            $this->rules,
+            new MailboxProviderRepository($this->pdo, $this->encryption)
+        );
+
+        $this->assertSame('famille.be', $preferences->providerOf(' Famille.BE '));
+        $this->assertSame(
+            ['Brevo', 'Mailjet', 'Envoi local'],
+            $this->order(MailLane::Bulk, 'parent@famille.be', $preferences)
+        );
+        $this->assertSame(
+            ['Mailjet', 'Brevo', 'Envoi local'],
+            $this->order(MailLane::Bulk, 'parent@hotmail.com', $preferences)
         );
     }
 
-    public function testTheDomainIsReadFromTheLastAtSign(): void
+    /** Every lane notes its domains, so a personal domain that only receives sign-in links gets its family. */
+    public function testEveryLaneNotesTheRecipientDomain(): void
     {
-        $this->assertSame('gmail.com', DomainPreferences::domainOf('pré.nom@gmail.com'));
-        $this->assertSame('gmail.com', DomainPreferences::domainOf('"a@b"@Gmail.com'));
-        $this->assertSame('', DomainPreferences::domainOf('pas-une-adresse'));
+        $this->fresh()->reorder($this->chain(), MailLane::Authentication, 'parent@famille.be');
+
+        $due = (new MailboxProviderRepository($this->pdo, $this->encryption))->due(
+            new \DateTimeImmutable(),
+            new \DateTimeImmutable(),
+            10
+        );
+        $this->assertSame(['famille.be'], array_column($due, 'domain'));
     }
 
-    /**
-     * The empty domain is never written, so the two ends agree without
-     * either trusting the other: a malformed address reads `''`, and
-     * `''` is a key nothing can have stored.
-     */
-    public function testTheEmptyDomainCannotBeStored(): void
+    // ── The seed boxes' side ──────────────────────────────────────────────
+
+    public function testTheSeedSideSpeaksInSeedKeys(): void
     {
-        $this->assertFalse($this->preferences->prefer('   ', 2));
-        $this->assertSame([], $this->preferences->all());
+        $preferences = $this->fresh();
+        $this->assertTrue($preferences->prefer('outlook.com', 2));
+        $this->assertTrue($preferences->prefer('skynet.be', 0));
+
+        $this->assertSame(['outlook.com' => 2, 'skynet.be' => 0], $preferences->all());
+        $this->assertSame(2, $preferences->forDomain('outlook.com'));
+        $this->assertFalse($preferences->prefer('outlook.com', 2), 'The same proposal twice changes nothing.');
+        $this->assertTrue($preferences->forget('outlook.com'));
+        $this->assertFalse($preferences->forget('outlook.com'));
+        $this->assertNull($preferences->forDomain('outlook.com'));
     }
 
-    /**
-     * **Only something that could be the right-hand side of an address.**
-     *
-     * The decision arrives from a form, is journalled, is printed into
-     * the support archive a third party reads, and is matched against
-     * every mailing's recipient. A newline or a hundred lines of text
-     * reaching any of those is a defect, and the guard sits at the single
-     * writer rather than at each of the four readers.
-     */
-    public function testSomethingThatIsNotADomainIsNotStored(): void
+    /** The seed boxes never write over a person's choice (D2, roadmap lot A). */
+    public function testTheSeedsAbstainInFrontOfAManualRule(): void
     {
-        foreach (
-            [
-                'gmail',
-                'deux lignes' . "\n" . 'gmail.com',
-                '-gmail.com',
-                'gmail-.com',
-                'gmail.com/chemin',
-                'famille@gmail.com',
-                str_repeat('a', 64) . '.com',
-                str_repeat('a.', 200) . 'com',
-            ] as $notADomain
-        ) {
-            $this->assertFalse(
-                $this->preferences->prefer($notADomain, 2),
-                var_export($notADomain, true) . ' is not a domain.'
-            );
+        $this->manual(MailRoutingTarget::family(MailFamily::Microsoft), ['authentication' => 2]);
+        $preferences = $this->fresh();
+
+        $this->assertTrue($preferences->hasManualRule('outlook.com'));
+        $this->assertFalse($preferences->prefer('outlook.com', 2));
+        $this->assertSame([], $preferences->all());
+        $this->assertFalse($preferences->hasManualRule('gmail.com'));
+    }
+
+    public function testSomethingThatIsNotADomainIsNeverAProposal(): void
+    {
+        $preferences = $this->fresh();
+
+        foreach (['', '-bad.com', 'no spaces.com', 'localhost', str_repeat('a', 64) . '.com'] as $key) {
+            $this->assertFalse($preferences->prefer($key, 2), var_export($key, true));
         }
-
-        $this->assertSame([], $this->preferences->all());
-    }
-
-    /** And the ordinary ones are, including the awkward-looking ones. */
-    public function testRealDomainsAreStored(): void
-    {
-        foreach (['gmail.com', 'sous.domaine.co.uk', 'xn--dmain-0sa.be', 'a-b.fr'] as $domain) {
-            $this->assertTrue($this->preferences->prefer($domain, 2), $domain);
-        }
-
-        $this->assertCount(4, $this->preferences->all());
+        $this->assertSame([], $preferences->all());
     }
 }

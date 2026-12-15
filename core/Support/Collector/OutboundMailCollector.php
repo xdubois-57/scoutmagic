@@ -620,9 +620,11 @@ class OutboundMailCollector implements SupportCollectorInterface
                 continue;
             }
 
+            // A family by name, an exact domain never (issue #1831,
+            // SECURITY.md §11): a proposal can now sit on a personal domain.
             $rows[] = sprintf(
                 '%-26s %6s  %7s  %6s  %6s  %5s  %s',
-                mb_substr($domain, 0, 26),
+                mb_substr(\Core\Mail\Feedback\Seed\DomainRouting::publicLabelOf((string) $domain), 0, 26),
                 '—',
                 '—',
                 '—',

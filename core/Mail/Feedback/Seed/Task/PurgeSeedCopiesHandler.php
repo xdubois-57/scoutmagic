@@ -13,8 +13,10 @@ use Core\Mail\Feedback\Seed\SeedCopyRepository;
 use Core\Mail\Feedback\Seed\SeedMailboxes;
 use Core\Mail\Transport\DomainPreferences;
 use Core\Mail\Transport\LaneChainRepository;
+use Core\Mail\Transport\MailboxProviderRepository;
 use Core\Mail\Transport\MailProviderDirectory;
 use Core\Mail\Transport\MailProviderRepository;
+use Core\Mail\Transport\MailRoutingRuleRepository;
 use Core\Mail\Transport\ProviderConnections;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
@@ -159,7 +161,10 @@ class PurgeSeedCopiesHandler implements TaskHandlerInterface
     private function routeIfAsked(SeedCopyRepository $copies, TaskContext $context): void
     {
         $pdo = $context->connection->getPdo();
-        $preferences = new DomainPreferences($context->settings);
+        $preferences = new DomainPreferences(
+            new MailRoutingRuleRepository($pdo, $context->encryption),
+            new MailboxProviderRepository($pdo, $context->encryption)
+        );
         $routing = new DomainRouting(
             $copies,
             $context->settings,
@@ -216,13 +221,19 @@ class PurgeSeedCopiesHandler implements TaskHandlerInterface
         $applied = [];
 
         foreach ($routing->readings($since) as $reading) {
-            if (!$reading['troubled'] || $preferences->forDomain($reading['provider']) !== null) {
+            // A manual exception on the same target outranks any proposal
+            // (#1831, D2): the boxes abstain in front of it.
+            if (
+                !$reading['troubled']
+                || $preferences->forDomain($reading['provider']) !== null
+                || $preferences->hasManualRule($reading['provider'])
+            ) {
                 continue;
             }
 
             $moved = $routing->apply($reading['provider']);
             if ($moved !== null) {
-                $applied[] = $reading['provider'] . ' → ' . $moved->name;
+                $applied[] = DomainRouting::publicLabelOf($reading['provider']) . ' → ' . $moved->name;
             }
         }
 
