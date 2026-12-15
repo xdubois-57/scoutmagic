@@ -26,8 +26,8 @@
         {%- endfor -%}
     </span>
     {%- if cell.warning %}
-        <i class="bi bi-exclamation-triangle-fill text-warning ms-1" role="img"
-           aria-label="Exception inapplicable : {{ cell.warning }}" title="{{ cell.warning }}"></i>
+        <i class="bi bi-exclamation-triangle-fill text-warning ms-1" aria-hidden="true" title="{{ cell.warning }}"></i>
+        <span class="visually-hidden">Exception inapplicable : {{ cell.warning }}</span>
     {%- endif -%}
 {% endmacro %}
 {% macro edit_button(target, label) %}
@@ -211,6 +211,7 @@
                                 <button type="button" class="btn btn-sm btn-outline-secondary" data-move="down" aria-label="Descendre {{ item.name }}">↓</button>
                                 <div class="form-check form-switch mb-0">
                                     <input class="form-check-input" type="checkbox" role="switch" id="active-{{ lane.key }}-{{ item.id }}"
+                                           aria-checked="{{ item.is_active ? 'true' : 'false' }}"
                                            data-active {{ item.is_active ? 'checked' : '' }}>
                                     <label class="form-check-label small" for="active-{{ lane.key }}-{{ item.id }}">Actif</label>
                                 </div>

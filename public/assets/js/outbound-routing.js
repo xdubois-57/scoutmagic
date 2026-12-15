@@ -198,15 +198,15 @@
 
         var calls = orders.concat(enables, disables);
         editor.dataset.saving = '1';
-        for (var i = 0; i < calls.length; i++) {
-            var res = await window.ScoutMagicApi.postJson(calls[i].url, calls[i].body);
-            if (!res.ok || !res.data || res.data.success !== true) {
+        for (const done of calls) {
+            const res = await window.ScoutMagicApi.postJson(done.url, done.body);
+            if (!res.ok || res.data?.success !== true) {
                 delete editor.dataset.saving;
                 if (editor.dataset.closed === '1') {
                     window.location.reload();
                     return;
                 }
-                error.textContent = (res.data && res.data.error)
+                error.textContent = res.data?.error
                     || 'L’enregistrement n’a pas abouti. Rechargez la page pour voir ce qui a été pris en compte.';
                 error.classList.remove('d-none');
                 save.disabled = false;
@@ -216,7 +216,6 @@
             // the row's state is the server's, so a retry after a later
             // failure compares against it rather than against page load.
             editor.dataset.stored = '1';
-            var done = calls[i];
             if (done.row && done.enabled) {
                 done.row.dataset.enabled = done.enabled;
             }
@@ -264,7 +263,7 @@
         if (domain && hint) {
             domain.addEventListener('input', function () {
                 var value = domain.value.trim().toLowerCase().replace(/\.$/, '');
-                var owner = Object.prototype.hasOwnProperty.call(aliases, value) ? aliases[value] : '';
+                var owner = Object.hasOwn(aliases, value) ? aliases[value] : '';
                 hint.textContent = owner
                     ? '⚠ ' + value + ' fait déjà partie de la famille ' + owner + '. Une exception exacte remplacera '
                         + 'la règle ' + owner + ' pour ce seul domaine, sur les trois voies.'
