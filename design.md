@@ -1224,6 +1224,19 @@ fait à la rédaction :
   `mon-compte`, `reinitialisation`, `installation-serveur`,
   `sauvegardes`, `mises-a-jour`.
 
+**Une astuce pour une partie seulement d'un rôle — la clé `audience`**
+(#1813). `role_min` ne sait pas dire « les gestionnaires d'un bien loué » :
+n'importe quel membre peut en être nommé un, donc les sujets de gestion des
+locations sont `identified`, et proposés en astuce ils atteindraient chaque
+parent pour un espace qu'il n'a pas. Un sujet peut alors écrire
+`audience: rental.asset_manager` : il n'est **proposé** qu'aux comptes que
+le module désigne — ici, ceux qui voient « Gérer mes locations ». La clé ne
+restreint que les astuces : l'article reste lisible, cherchable et dans
+l'index pour tout son rôle. Elle ne remplace donc pas une bonne carte :
+une carte ciblée se lit tout autant hors de sa page. Une audience
+qu'aucun module activé ne déclare rend le sujet non proposé, avec une
+erreur de chargement visible ; `audience` avec `discovery: off` est refusé.
+
 **Les quatre valeurs ci-dessus sont une convention du corpus, pas une
 limite du format.** La clé accepte n'importe quel entier — 15 s'intercale
 entre 3 et le reste, 900 relègue — précisément pour qu'un arbitrage

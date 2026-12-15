@@ -4,6 +4,7 @@ title: Signer l'état des lieux avec le locataire
 summary: Le locataire tape son nom et signe du doigt sur votre téléphone, vous signez à votre tour, et le PDF part par e-mail. Une fois signé, l'état des lieux ne se modifie plus.
 category: Espace membres
 role_min: identified
+audience: rental.asset_manager
 question: Comment faire signer l'état des lieux par le locataire sur mon téléphone ?
 question: Que faire si le locataire est absent ou refuse de signer ?
 question: Pourquoi ne puis-je plus modifier un état des lieux ?

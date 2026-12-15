@@ -78,6 +78,14 @@ final class HelpInvariantsTest extends TestCase
             if (is_dir($helpDir)) {
                 $registry->registerModuleTopics($moduleId, $helpDir);
             }
+            // The tip audiences the module answers for (#1813), as
+            // ModuleManager registers them — without them every topic that
+            // names one would read as a load error.
+            $audiences = is_array($data) ? ($data['help']['audiences'] ?? []) : [];
+            if (is_array($audiences) && $audiences !== []) {
+                $names = array_values(array_filter($audiences, 'is_string'));
+                $registry->registerModuleAudiences($moduleId, $names);
+            }
         }
 
         return $registry;

@@ -187,6 +187,61 @@ class ModuleManagerTest extends TestCase
     }
 
     /**
+     * A module's `help.audiences` (#1813) reach the help registry through
+     * the loader, so a topic naming one loads as a tip — and the same topic
+     * with the module off is reported, never offered to the whole role.
+     */
+    public function testLoadEnabledModulesRegistersTheHelpAudiencesOfEnabledModulesOnly(): void
+    {
+        $topicsDir = sys_get_temp_dir() . '/help_audience_' . bin2hex(random_bytes(4));
+        mkdir($topicsDir);
+        file_put_contents($topicsDir . '/pour-public.md', implode("\n", [
+            '---',
+            'id: pour-public',
+            'title: Titre',
+            'summary: Résumé du sujet.',
+            'category: Test',
+            'role_min: identified',
+            'audience: valid_module.fixture_audience',
+            '---',
+            '',
+            'Corps.',
+        ]));
+        $load = function (bool $enabled) use ($topicsDir): \Core\Help\HelpRegistry {
+            $this->registryRepo->upsert('valid_module', $enabled, '1.0.0', null);
+            $registry = new \Core\Help\HelpRegistry($topicsDir);
+            (new ModuleManager(
+                $this->fixturesDir,
+                $this->settingService,
+                $this->cookieConsentService,
+                new MenuBuilder(Role::fromString('admin')),
+                $this->registryRepo,
+                new JournalService(new JournalRepository($this->pdo)),
+                new Router(),
+                null,
+                new OfflineWhitelist(),
+                new InstallationProfile(),
+                $registry
+            ))->loadEnabledModules();
+
+            return $registry;
+        };
+
+        try {
+            $on = $load(true);
+            $this->assertSame([], $on->loadErrors());
+            $this->assertFalse($on->all()['pour-public']->discovery->isOff());
+
+            $off = $load(false);
+            $this->assertCount(1, $off->loadErrors());
+            $this->assertTrue($off->all()['pour-public']->discovery->isOff());
+        } finally {
+            @unlink($topicsDir . '/pour-public.md');
+            @rmdir($topicsDir);
+        }
+    }
+
+    /**
      * A route the loader registered remembers which module registered it.
      *
      * This is the regression the whole `Router::$moduleRoutes` table exists

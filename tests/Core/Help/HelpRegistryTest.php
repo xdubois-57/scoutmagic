@@ -117,4 +117,59 @@ class HelpRegistryTest extends TestCase
 
         $this->assertCount(2, $registry->all());
     }
+
+    public function testAnAudienceSomeModuleDeclaresIsKeptAsWritten(): void
+    {
+        $moduleDir = $this->makeTopicDir();
+        $this->writeTopic($moduleDir, 'gestion', ['role_min' => 'identified', 'audience' => 'rental.asset_manager']);
+
+        $registry = new HelpRegistry($this->makeTopicDir());
+        $registry->registerModuleTopics('rental', $moduleDir);
+        $registry->registerModuleAudiences('rental', ['asset_manager']);
+
+        $topic = $registry->all()['gestion'];
+        $this->assertSame([], $registry->loadErrors());
+        $this->assertSame('rental.asset_manager', $topic->audience);
+        $this->assertFalse($topic->discovery->isOff());
+    }
+
+    /**
+     * The module is switched off, or the name is misspelt: the topic stays
+     * readable — the audience narrows the tips only — but is offered to
+     * nobody, and the reason is visible like a role_min nobody can read.
+     */
+    public function testAnAudienceNoModuleDeclaresCostsTheTipsAndIsReported(): void
+    {
+        $coreDir = $this->makeTopicDir();
+        $this->writeTopic($coreDir, 'mal-cible', ['role_min' => 'identified', 'audience' => 'rental.asset_manger']);
+        $this->writeTopic($coreDir, 'module-absent', ['role_min' => 'identified', 'audience' => 'camps.staff']);
+
+        $registry = new HelpRegistry($coreDir);
+        $registry->registerModuleAudiences('rental', ['asset_manager']);
+
+        $topics = $registry->all();
+        $this->assertArrayHasKey('mal-cible', $topics);
+        $this->assertArrayHasKey('module-absent', $topics);
+        $this->assertTrue($topics['mal-cible']->discovery->isOff());
+        $this->assertTrue($topics['module-absent']->discovery->isOff());
+        $this->assertSame('rental.asset_manger', $topics['mal-cible']->audience);
+
+        $errors = $registry->loadErrors();
+        $this->assertCount(2, $errors);
+        $this->assertStringContainsString("'rental.asset_manger'", $errors[0]);
+        $this->assertStringContainsString("'camps.staff'", $errors[1]);
+    }
+
+    public function testAudiencesRegisteredAfterAFirstReadAreStillPickedUp(): void
+    {
+        $coreDir = $this->makeTopicDir();
+        $this->writeTopic($coreDir, 'gestion', ['role_min' => 'identified', 'audience' => 'rental.asset_manager']);
+        $registry = new HelpRegistry($coreDir);
+        $this->assertTrue($registry->all()['gestion']->discovery->isOff());
+
+        $registry->registerModuleAudiences('rental', ['asset_manager']);
+
+        $this->assertFalse($registry->all()['gestion']->discovery->isOff());
+        $this->assertSame([], $registry->loadErrors());
+    }
 }

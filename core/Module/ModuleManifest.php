@@ -150,6 +150,7 @@ class ModuleManifest
      *         variables: array<int, array{name: string, label: string, example: string, required: bool}>
      *     }
      * > $emails
+     * @param string[] $helpAudiences
      */
     public function __construct(
         public readonly string $id,
@@ -222,7 +223,17 @@ class ModuleManifest
         // every composition root, never wired by hand. Null when the module
         // declares none. Same "last parameter with a default" rule as above.
         public readonly ?string $privacyDeclarations = null,
-        public readonly ?string $privacyDataProvider = null
+        public readonly ?string $privacyDataProvider = null,
+        // The tip audiences this module answers for (module.json's
+        // `help.audiences`, ARCHITECTURE.md §8.95, #1813): short names,
+        // which a help topic writes qualified as `<module>.<name>` on its
+        // `audience:` line. Declared here so that Core\Help\HelpRegistry
+        // knows, without building anything, which audiences exist on this
+        // installation — the answer itself comes from a
+        // Core\Help\Discovery\HelpAudienceProvider the module's block of
+        // the composition root registers. Same "last parameter with a
+        // default" rule as above.
+        public readonly array $helpAudiences = []
     ) {
     }
 
@@ -464,6 +475,7 @@ class ModuleManifest
         // no manifest section at all (ModuleManager scans the default name),
         // so adding a topic never requires touching code or JSON.
         $helpDirectory = null;
+        $helpAudiences = [];
         if (array_key_exists('help', $data)) {
             // json_decode turns an empty JSON object into an empty PHP
             // array, which array_is_list() reports as a list — accept it
@@ -472,10 +484,16 @@ class ModuleManifest
                 throw new ModuleException("Module '{$id}' help must be an object");
             }
             foreach (array_keys($data['help']) as $key) {
-                if ($key !== 'dir') {
-                    throw new ModuleException("Module '{$id}' help declares an unknown key '{$key}' (only 'dir' is "
-                        . "supported)");
+                if ($key !== 'dir' && $key !== 'audiences') {
+                    throw new ModuleException("Module '{$id}' help declares an unknown key '{$key}' (known: dir, "
+                        . "audiences)");
                 }
+            }
+            // Absent means none; present — `null` included — is validated,
+            // so a malformed declaration names the manifest instead of
+            // surfacing later as a topic whose audience nobody declares.
+            if (array_key_exists('audiences', $data['help'])) {
+                $helpAudiences = self::validateHelpAudiences($id, $data['help']['audiences']);
             }
             $dir = $data['help']['dir'] ?? 'help';
             // A bare directory name, never a path: the topics always live
@@ -535,8 +553,42 @@ class ModuleManifest
             $category,
             $memberMergeStays,
             $privacyDeclarations,
-            $privacyDataProvider
+            $privacyDataProvider,
+            $helpAudiences
         );
+    }
+
+    /**
+     * `help.audiences`: a list of short names, each the second half of an
+     * `audience: <module>.<name>` line a help topic may carry (§8.95).
+     *
+     * The same shape as an id anywhere else in a manifest — lowercase,
+     * digits and underscores — because it is code, not a label: the
+     * reader never sees it. A duplicate is refused rather than collapsed,
+     * like every other repeated declaration of this file.
+     *
+     * @return string[]
+     * @throws ModuleException
+     */
+    private static function validateHelpAudiences(string $moduleId, mixed $audiences): array
+    {
+        if (!is_array($audiences) || !array_is_list($audiences)) {
+            throw new ModuleException("Module '{$moduleId}' help.audiences must be a list of names");
+        }
+
+        $names = [];
+        foreach ($audiences as $name) {
+            if (!is_string($name) || preg_match('/^[a-z][a-z0-9_]*$/', $name) !== 1) {
+                throw new ModuleException("Module '{$moduleId}' help.audiences holds an invalid name (lowercase "
+                    . 'letters, digits and underscores, starting with a letter)');
+            }
+            if (in_array($name, $names, true)) {
+                throw new ModuleException("Module '{$moduleId}' help.audiences declares '{$name}' twice");
+            }
+            $names[] = $name;
+        }
+
+        return $names;
     }
 
     /**

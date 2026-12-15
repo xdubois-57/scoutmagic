@@ -300,4 +300,61 @@ class HelpFrontMatterParserTest extends TestCase
         $this->expectExceptionMessage($path);
         $this->parser->parse($path);
     }
+
+    public function testAudienceIsAbsentUnlessDeclared(): void
+    {
+        $dir = $this->makeTopicDir();
+
+        $this->assertNull($this->parser->parse($this->writeTopic($dir, 'sans-audience'))->audience);
+    }
+
+    public function testAudienceIsReadAsModuleDotName(): void
+    {
+        $dir = $this->makeTopicDir();
+        $path = $this->writeTopic($dir, 'gestionnaires', ['audience' => 'rental.asset_manager']);
+
+        $this->assertSame('rental.asset_manager', $this->parser->parse($path)->audience);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function unreadableAudiences(): array
+    {
+        return [
+            'no module' => ['asset_manager'],
+            'empty name' => ['rental.'],
+            'capitals' => ['Rental.Asset_manager'],
+            'a list' => ['rental.asset_manager, camps.staff'],
+            'three parts' => ['rental.asset.manager'],
+            'written then left empty' => [''],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('unreadableAudiences')]
+    public function testAnUnreadableAudienceThrowsAndNamesTheFile(string $declared): void
+    {
+        $dir = $this->makeTopicDir();
+        $path = $this->writeTopic($dir, 'audience-refusee', ['audience' => $declared]);
+
+        $this->expectException(HelpException::class);
+        $this->expectExceptionMessage($path);
+        $this->parser->parse($path);
+    }
+
+    public function testAnAudienceOnATopicThatIsNeverOfferedIsRefused(): void
+    {
+        // A condition nobody would ever evaluate, written by somebody who
+        // believed it did something — the topic's page and search do not
+        // look at it.
+        $dir = $this->makeTopicDir();
+        $path = $this->writeTopic($dir, 'audience-inutile', [
+            'audience' => 'rental.asset_manager',
+            'discovery' => 'off',
+        ]);
+
+        $this->expectException(HelpException::class);
+        $this->expectExceptionMessage('discovery: off');
+        $this->parser->parse($path);
+    }
 }

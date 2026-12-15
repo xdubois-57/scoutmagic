@@ -4223,6 +4223,10 @@ $helpService = new \Core\Help\HelpService($helpRegistry);
 // Built here so both the Twig global below and
 // Core\Http\Controller\HelpDiscoveryController share one instance.
 $seenHelpTopicRepository = new \Core\Help\Discovery\SeenTopicRepository($pdo);
+// Who, within a role, a tip is for (§8.95, #1813): each module that
+// declares `help.audiences` registers its HelpAudienceProvider here, in
+// its own block below. Built before any of them, read only at dispatch.
+$helpAudienceRegistry = new \Core\Help\Discovery\HelpAudienceRegistry();
 // The stored state behind the welcome dialog's push proposal
 // (§8.111): whether this account has already answered « Plus tard ».
 // Built here for the same reason as the line above — the Twig global that
@@ -6932,17 +6936,15 @@ $twig->addGlobal(
 // now is "a subject this account has never been offered" a question with
 // a complete answer.
 //
-// The whole decision is dialogForRequest()'s, not this file's: the
-// account, the request method, the page, the unit's switch, the account's
-// own delay and what it has already seen. It answers null far more often
-// than not, and the global is then never set at all — base.html.twig
-// includes the partial only when it is there, the same server-side
-// decision as the cookie banner rather than a class on markup that
-// shipped anyway.
+// The service only: the decision itself is taken just before dispatch,
+// below, once every module's block has registered its HelpAudienceProvider
+// into $helpAudienceRegistry (#1813) — a topic narrowed to the managers of
+// a rented asset asks the Locations block, which runs far below this line.
 $helpDiscoveryService = new \Core\Help\Discovery\DiscoveryService(
     $helpService,
     $seenHelpTopicRepository,
-    $settingService
+    $settingService,
+    $helpAudienceRegistry
 );
 // An account that has not given its name yet (ProfileCompletionGate) is
 // sent to the completion form from every non-public page, and a dialog
@@ -6951,24 +6953,10 @@ $helpDiscoveryService = new \Core\Help\Discovery\DiscoveryService(
 // (#1777). One verdict for both, from the account already loaded above.
 $profileGate = \Core\Security\ProfileCompletionGate::forAccount($currentAccountForAvatar);
 $profileComplete = !$profileGate->isProfileIncomplete();
-$helpDiscovery = $helpDiscoveryService->dialogForRequest(
-    Role::fromString($currentRole),
-    AuthSession::getUserAccountId(),
-    $request->getMethod(),
-    $request->getPath(),
-    // Whether the cookie banner has been ANSWERED, either way — not
-    // whether it was accepted. A tip must never stack on top of a
-    // decision the site is asking for: see dialogForRequest().
-    $cookieConsentService->hasConsented(),
-    $profileComplete
-);
-if ($helpDiscovery !== null) {
-    $twig->addGlobal('help_discovery', $helpDiscovery);
-}
 
 // « Bienvenue dans votre application ! » (Core\Notification,
 // ARCHITECTURE.md §8.111, #1810) — the same server-side shape as the tips
-// dialog just above: the global is set only when this account may be
+// dialog (decided just before dispatch, below): the global is set only when this account may be
 // offered at least one proposal, so base.html.twig includes the partial or
 // does not, and the partial renders only the proposals listed.
 //
@@ -14458,6 +14446,16 @@ if ($isEnabled('rental')) {
     // as null rather than the block being skipped. Same rebuild-and-
     // re-derive dance as the registration block above; see
     // Core\View\DynamicMenuRegistrar for why it cannot happen earlier.
+    // The « gestionnaires d'un bien » tip audience (§8.95, #1813) — the
+    // same question as the menu entry below, for the management topics
+    // whose `audience: rental.asset_manager` keeps them from every other
+    // identified account.
+    $rentalHelpAudienceProvider = new \Modules\Rental\Service\RentalHelpAudienceProvider(
+        $rentalAuthorizationService,
+        $userAccountRepo,
+        $rentalCurrentYearId
+    );
+    $helpAudienceRegistry->register('rental', $rentalHelpAudienceProvider);
     $rentalMenuHookService = new \Modules\Rental\Service\RentalMenuHookService(
         $rentalAssetRepository,
         $rentalAuthorizationService,
@@ -15258,6 +15256,34 @@ $frontController->registerController(
 // gone rather than merely defaulted to false.
 if (!$secretManager->isInitialized()) {
     $frontController->setRbacBypassPrefix('/setup');
+}
+
+// « Le saviez-vous ? » (Core\Help\Discovery, ARCHITECTURE.md §8.95) —
+// decided here, the last thing before dispatch, because only now has every
+// enabled module both registered its topics and, in its own block above,
+// its HelpAudienceProvider (#1813): before that, a topic kept to some
+// accounts of a role would be offered to none of them.
+//
+// The whole decision is dialogForRequest()'s, not this file's: the
+// account, the request method, the page, the unit's switch, the account's
+// own delay, what it has already seen and, for a topic that names one,
+// its audience. It answers null far more often than not, and the global is
+// then never set at all — base.html.twig includes the partial only when it
+// is there, the same server-side decision as the cookie banner rather than
+// a class on markup that shipped anyway.
+$helpDiscovery = $helpDiscoveryService->dialogForRequest(
+    Role::fromString($currentRole),
+    AuthSession::getUserAccountId(),
+    $request->getMethod(),
+    $request->getPath(),
+    // Whether the cookie banner has been ANSWERED, either way — not
+    // whether it was accepted. A tip must never stack on top of a
+    // decision the site is asking for: see dialogForRequest().
+    $cookieConsentService->hasConsented(),
+    $profileComplete
+);
+if ($helpDiscovery !== null) {
+    $twig->addGlobal('help_discovery', $helpDiscovery);
 }
 
 \Core\Debug\RequestTimeline::mark('services_ready');

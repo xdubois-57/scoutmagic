@@ -1,10 +1,11 @@
 ---
 id: locations-gabarits
 title: Les gabarits d'un bien
-summary: Le contrat, la facture et les conditions de location, les compteurs et le modèle d'état des lieux.
+summary: La page Gabarits d'un bien prépare une fois pour toutes ce dont ses réservations ont besoin : le contrat, la facture, les conditions de location, les compteurs et le modèle d'état des lieux.
 category: Espace membres
 role_min: identified
-discovery: off
+audience: rental.asset_manager
+discovery: 3
 question: Où écrire les conditions de location d'un bien ?
 question: Comment modifier le modèle de contrat d'un bien ?
 question: Comment préparer la liste de l'état des lieux ?

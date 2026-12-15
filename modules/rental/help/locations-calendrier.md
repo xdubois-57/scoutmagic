@@ -4,6 +4,7 @@ title: Le calendrier d'un bien et les dates de l'unité
 summary: Touchez ou glissez sur des jours du calendrier d'un bien loué pour les garder à l'unité — week-end, travaux, camp. Le calendrier public les montre simplement « occupé ».
 category: Espace membres
 role_min: identified
+audience: rental.asset_manager
 question: Comment bloquer des dates pour l'unité sur le calendrier d'un bien ?
 question: Comment remettre en location un jour réservé par l'unité ?
 paths: /mes-locations/*/calendrier

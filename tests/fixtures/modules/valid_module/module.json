@@ -57,5 +57,10 @@
       "role_min": "identified"
     }
   ],
-  "category": "communication"
+  "category": "communication",
+  "help": {
+    "audiences": [
+      "fixture_audience"
+    ]
+  }
 }
