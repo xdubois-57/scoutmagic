@@ -1297,7 +1297,7 @@ An address confirmed **on the old site** therefore becomes a login identity **he
 
 **Not done, left to the maintainer:** one sentence on the import preview screen (« Les adresses confirmées sur l'ancien site seront actives ici sans nouvelle confirmation »), so the superadmin knows at the moment of validating. No behaviour changes with this section.
 
-## 32. External commands run under a time limit
+## 40. External commands run under a time limit
 
 The scheduler pass holds the « one pass at a time » lock for as long as the slowest thing it runs, so a command that never returns keeps every other task of the unit waiting — mailings, mailbox reads, the emergency-phone check — while the cron still reads as active. Reachable by anyone who can hand the server a file that a program then processes: an animateur uploading a video whose header declares ten seconds and whose stream holds hours of frames (CWE-400).
 
