@@ -79,6 +79,39 @@ class UploadHandlerTest extends TestCase
         $this->assertFileExists($this->tmpDir . '/' . $row['relative_path']);
     }
 
+    /** A move cut short (disk full, a size limit) leaves nothing behind in storage. */
+    public function testAMoveCutShortLeavesNoPartialFile(): void
+    {
+        $tmpFile = $this->createTempImage();
+        $handler = new class (new FileRepository($this->pdo), $this->tmpDir) extends UploadHandler {
+            protected function moveFile(string $from, string $to): bool
+            {
+                file_put_contents($to, 'part');
+
+                return false;
+            }
+        };
+
+        try {
+            $handler->handle(
+                ['tmp_name' => $tmpFile, 'name' => 'photo.jpg', 'size' => filesize($tmpFile), 'error' => UPLOAD_ERR_OK],
+                'test',
+                ['image/jpeg', 'image/png'],
+                10 * 1024 * 1024,
+                'public',
+                null,
+                1,
+                null,
+                null,
+                false
+            );
+            $this->fail('the failed move went through');
+        } catch (UploadException) {
+        }
+
+        $this->assertSame([], glob($this->tmpDir . '/test/*') ?: []);
+    }
+
     public function testRejectedMimeTypeThrowsException(): void
     {
         $tmpFile = tempnam(sys_get_temp_dir(), 'test');

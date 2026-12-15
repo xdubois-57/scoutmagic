@@ -242,22 +242,43 @@ class NewsRbacTest extends TestCase
      */
     public function testDuplicationIsOpenToAChiefThroughTheGuard(): void
     {
-        AuthSession::login($this->chiefAccountId, 'allowed@test.com', 'chief');
+        $roleMin = self::declaredRoleMin('/news/{id}/dupliquer', 'POST');
+        $this->assertSame('chief', $roleMin, 'module.json declares the route\'s floor');
+        AuthSession::login($this->chiefAccountId, 'allowed@test.com', $roleMin);
 
-        $response = $this->buildFrontController('/news/{id}/dupliquer', 'NewsController', 'duplicate', 'chief', 'POST')
+        $response = $this->buildFrontController('/news/{id}/dupliquer', 'NewsController', 'duplicate', $roleMin, 'POST')
             ->handle(new Request('POST', '/news/' . $this->articleId . '/dupliquer', [], [], [], []));
 
         $this->assertNotSame(403, $response->getStatusCode());
     }
 
+    /** One level below the declared floor: an intendant. */
     public function testDuplicationIsRefusedBelowChiefByTheGuard(): void
     {
+        $roleMin = self::declaredRoleMin('/news/{id}/dupliquer', 'POST');
         AuthSession::login($this->chiefAccountId, 'denied@test.com', 'intendant');
 
-        $response = $this->buildFrontController('/news/{id}/dupliquer', 'NewsController', 'duplicate', 'chief', 'POST')
+        $response = $this->buildFrontController('/news/{id}/dupliquer', 'NewsController', 'duplicate', $roleMin, 'POST')
             ->handle(new Request('POST', '/news/' . $this->articleId . '/dupliquer', [], [], [], []));
 
         $this->assertSame(403, $response->getStatusCode());
+    }
+
+    /** The `role_min` the news manifest declares for a route — what production registers. */
+    private static function declaredRoleMin(string $path, string $method): string
+    {
+        $manifest = json_decode(
+            (string) file_get_contents(dirname(__DIR__, 4) . '/modules/news/module.json'),
+            true,
+            512,
+            JSON_THROW_ON_ERROR
+        );
+        foreach ($manifest['routes'] as $route) {
+            if ($route['path'] === $path && $route['method'] === $method) {
+                return $route['role_min'];
+            }
+        }
+        self::fail("{$method} {$path} is not declared in modules/news/module.json");
     }
 
     public function testPublicShowRouteIsReachableWithoutLogin(): void

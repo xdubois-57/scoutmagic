@@ -98,8 +98,16 @@ final class ArticleDuplicator
 
         $coverId = $this->copyCover($source->imageFileId, $source->visibility, $accountId);
 
-        $this->pdo->beginTransaction();
+        // From here on, any failure before the commit takes the copied
+        // cover with it — its variants and the transaction's start included.
         try {
+            foreach (ImageVariantService::VARIANTS as $variant) {
+                if ($coverId !== null) {
+                    $this->imageVariants?->generate($coverId, $variant);
+                }
+            }
+
+            $this->pdo->beginTransaction();
             $copy = $this->articles->create(
                 self::copyTitle($source->title),
                 $source->visibility,
@@ -130,6 +138,9 @@ final class ArticleDuplicator
                 'event_location' => $sourceForm?->eventLocation,
             ], $fields);
 
+            // Read back before the commit: a failed read after it would
+            // leave a draft its caller never hears of.
+            $copy = $this->articles->findById($copy->id) ?? $copy;
             $this->pdo->commit();
         } catch (\Throwable $e) {
             if ($this->pdo->inTransaction()) {
@@ -139,7 +150,7 @@ final class ArticleDuplicator
             throw $e;
         }
 
-        return new ArticleDuplication($this->articles->findById($copy->id) ?? $copy, $financeDropped);
+        return new ArticleDuplication($copy, $financeDropped);
     }
 
     /** « Copie de — <title> », cut to what the column holds. */
@@ -149,7 +160,7 @@ final class ArticleDuplicator
     }
 
     /**
-     * A stop date still to come is kept; one already past would stop the
+     * A stop date still to come, today included, is kept; one already past would stop the
      * new article's indexing before it is even published, so the copy
      * starts without one — as a new article does.
      */
@@ -159,7 +170,8 @@ final class ArticleDuplicator
             return null;
         }
 
-        return $stopDate > $today->format('Y-m-d') ? $stopDate : null;
+        // Inclusive, as Article::isEffectivelyIndexed() reads it.
+        return $stopDate >= $today->format('Y-m-d') ? $stopDate : null;
     }
 
     /**
@@ -302,10 +314,6 @@ final class ArticleDuplicator
             );
         } finally {
             @unlink($temporary);
-        }
-
-        foreach (ImageVariantService::VARIANTS as $variant) {
-            $this->imageVariants?->generate($fileId, $variant);
         }
 
         return $fileId;

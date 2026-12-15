@@ -4,13 +4,12 @@
 // ----------------------------------------------------------------------------
 //   The button lives in the editor's « Affiche & QR code » card but submits
 //   a form of its own, outside the editor's (`form="news-duplicate-form"`),
-//   through the site's confirmation dialog and submit-once.js. Only a
-//   browser walks that path: the click, the dialog, the one-time token, the
+//   through submit-once.js. Only a
+//   browser walks that path: the click, the one-time token, the
 //   redirect to the copy's editor, the flash, and the copy's dates shown
 //   empty rather than as the editor's today / +6 months defaults.
 import { expect, test } from '@playwright/test';
 
-import { answerConfirmation, waitForConfirmReady } from '../support/confirm-dialog.js';
 import { answerCookieBanner } from '../support/cookie-banner.js';
 import { loginAsAdmin } from '../support/admin-login.js';
 import { pngBuffer } from '../support/png.js';
@@ -55,10 +54,9 @@ test('an article is duplicated into a new draft with its form and empty dates', 
     await page.waitForURL(/\/news\/\d+\/gerer$/, { waitUntil: 'domcontentloaded' });
     const sourcePath = new URL(page.url()).pathname;
 
-    // « Dupliquer » asks first, then opens the copy's editor.
-    await waitForConfirmReady(page);
+    // « Dupliquer » asks nothing — the source stays as it is — and opens
+    // the copy's editor.
     await page.getByRole('button', { name: 'Dupliquer' }).click();
-    await answerConfirmation(page);
     await page.waitForURL(
         (url) => /\/news\/\d+\/gerer$/.test(url.pathname) && url.pathname !== sourcePath,
         { waitUntil: 'domcontentloaded' }

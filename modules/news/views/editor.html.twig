@@ -382,11 +382,9 @@
         </form>
 
         {% if article and duplicate_token|default(null) %}
-            <form method="POST" action="/news/{{ article.id }}/dupliquer" id="news-duplicate-form" data-submit-once
-                  data-confirm="{{ 'Une copie de la dernière version enregistrée sera créée en brouillon, '
-                      ~ 'avec son formulaire mais sans les réponses. Les dates restent à compléter.' }}"
-                  data-confirm-title="Dupliquer l'article ?" data-confirm-label="Dupliquer"
-                  data-confirm-variant="primary">
+            {# No confirmation: the copy is a new draft and the source is
+               left as it is — nothing to undo. #}
+            <form method="POST" action="/news/{{ article.id }}/dupliquer" id="news-duplicate-form" data-submit-once>
                 {{ csrf_field()|raw }}
                 <input type="hidden" name="duplicate_token" value="{{ duplicate_token }}">
             </form>
@@ -441,4 +439,5 @@
 <script src="{{ asset('/assets/js/news-event-details.js') }}" defer></script>
 <script src="{{ asset('/assets/js/news-publication.js') }}" defer></script>
 <script src="{{ asset('/assets/js/news-editor-validation.js') }}" defer></script>
+<script src="{{ asset('/assets/js/submit-once.js') }}" defer></script>
 {% endblock %}

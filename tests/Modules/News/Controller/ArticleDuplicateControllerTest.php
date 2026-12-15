@@ -402,11 +402,19 @@ final class ArticleDuplicateControllerTest extends TestCase
 
     private function newestArticleId(): int
     {
-        return (int) $this->pdo->query('SELECT MAX(id) FROM news_articles')->fetchColumn();
+        return (int) $this->scalar('SELECT MAX(id) FROM news_articles');
     }
 
     private function countArticles(): int
     {
-        return (int) $this->pdo->query('SELECT COUNT(*) FROM news_articles')->fetchColumn();
+        return (int) $this->scalar('SELECT COUNT(*) FROM news_articles');
+    }
+
+    private function scalar(string $sql): int
+    {
+        $statement = $this->pdo->prepare($sql);
+        $statement->execute();
+
+        return (int) $statement->fetchColumn();
     }
 }

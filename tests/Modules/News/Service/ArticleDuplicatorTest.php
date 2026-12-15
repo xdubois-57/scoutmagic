@@ -163,7 +163,7 @@ final class ArticleDuplicatorTest extends TestCase
         $source = $this->sourceArticle();
         $sourceForm = $this->forms->findByArticleId($source->id);
         $this->responses->create($sourceForm->id, $this->authorId, null, 'parent@example.test', [], null, null);
-        $this->pdo->exec('UPDATE news_form_fields SET capacity_used = 7, capacity_peak = 9');
+        $this->pdo->prepare('UPDATE news_form_fields SET capacity_used = ?, capacity_peak = ?')->execute([7, 9]);
 
         $copy = $this->duplicator()->duplicate($source, $this->copierId, null, $this->today())->copy;
 
@@ -215,11 +215,17 @@ final class ArticleDuplicatorTest extends TestCase
 
     public function testAnExpiredSearchStopDateIsNotCarriedOver(): void
     {
-        $expired = $this->sourceArticle(seoStopDate: '2026-06-30');
+        $expired = $this->sourceArticle(seoStopDate: '2026-12-14');
+        $today = $this->sourceArticle(seoStopDate: self::TODAY);
         $future = $this->sourceArticle(seoStopDate: '2027-06-30');
 
         $this->assertNull(
             $this->duplicator()->duplicate($expired, $this->copierId, null, $this->today())->copy->seoStopDate
+        );
+        $this->assertSame(
+            self::TODAY,
+            $this->duplicator()->duplicate($today, $this->copierId, null, $this->today())->copy->seoStopDate,
+            'the stop date still holds all of today'
         );
         $this->assertSame(
             '2027-06-30',
@@ -309,7 +315,7 @@ final class ArticleDuplicatorTest extends TestCase
         }
 
         $this->assertSame(1, $this->countArticles(), 'no orphan article');
-        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM news_forms')->fetchColumn());
+        $this->assertSame(1, (int) $this->scalar('SELECT COUNT(*) FROM news_forms'));
         $this->assertSame($filesBefore, $this->countFiles(), 'the copied cover row is gone');
         $this->assertSame($imagesBefore, glob($this->storage . '/news/images/*') ?: [], 'and its bytes');
         $this->assertFalse($this->pdo->inTransaction());
@@ -483,16 +489,24 @@ final class ArticleDuplicatorTest extends TestCase
 
     private function countArticles(): int
     {
-        return (int) $this->pdo->query('SELECT COUNT(*) FROM news_articles')->fetchColumn();
+        return (int) $this->scalar('SELECT COUNT(*) FROM news_articles');
     }
 
     private function countFiles(): int
     {
-        return (int) $this->pdo->query('SELECT COUNT(*) FROM files')->fetchColumn();
+        return (int) $this->scalar('SELECT COUNT(*) FROM files');
     }
 
     private function today(): \DateTimeImmutable
     {
         return new \DateTimeImmutable(self::TODAY);
+    }
+
+    private function scalar(string $sql): int
+    {
+        $statement = $this->pdo->prepare($sql);
+        $statement->execute();
+
+        return (int) $statement->fetchColumn();
     }
 }
