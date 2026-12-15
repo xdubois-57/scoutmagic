@@ -1,73 +1,372 @@
 {% extends 'base.html.twig' %}
 {% block title %}Acheminement — {{ site_name }}{% endblock %}
+{#
+  « Acheminement » (issue #1831, D7–D8; mock-up
+  docs/chantiers/maquettes/acheminement-exceptions.html).
+
+  ONE table, « Ordre des relais »: a row per exception, grouped in the
+  resolver's own fixed order (exact domains, families, the seed boxes'
+  proposals), then « Tous les autres », the default order, last. Every cell
+  shows the complete order — bold where the exception changes it, muted
+  where it does not — because an exception only promotes a relay and the
+  reader has to see what follows it.
+
+  The pencil of a row opens its dialog: the default order's re-orders the
+  three chains (and saves through the existing JSON endpoints), an
+  exception's chooses one relay per lane. Author, date and what a family
+  covers live in the dialog, not the table.
+#}
+{% macro order_cell(cell, plain = false) %}
+    {%- set _class = plain ? '' : (cell.changed ? 'fw-semibold' : 'text-body-secondary') -%}
+    <span class="{{ _class }}">
+        {%- for name in cell.order -%}
+            {{ loop.index }}. {{ name }}{% if not loop.last %} <span aria-hidden="true">→</span><span class="visually-hidden">, puis</span> {% endif %}
+        {%- else -%}
+            Aucun relais actif
+        {%- endfor -%}
+    </span>
+    {%- if cell.warning %}
+        <i class="bi bi-exclamation-triangle-fill text-warning ms-1" role="img"
+           aria-label="Exception inapplicable : {{ cell.warning }}" title="{{ cell.warning }}"></i>
+    {%- endif -%}
+{% endmacro %}
+{% macro edit_button(target, label) %}
+    <button type="button" class="btn btn-sm btn-link p-1" data-bs-toggle="modal" data-bs-target="#{{ target }}"
+            aria-label="Modifier — {{ label }}" title="Modifier">
+        <i class="bi bi-pencil" aria-hidden="true"></i>
+    </button>
+{% endmacro %}
+{# The three lane selects of an exception's dialog. #}
+{% macro lane_selects(exceptions, values, stale, prefix) %}
+    <div class="row g-2">
+        {% for lane in exceptions.lanes %}
+            <div class="col-12 col-md-4">
+                <label class="form-label small mb-1" for="{{ prefix }}-{{ lane.key }}">{{ lane.label }}</label>
+                <select class="form-select form-select-sm" name="lane_{{ lane.key }}" id="{{ prefix }}-{{ lane.key }}">
+                    <option value="">Ordre habituel ({{ exceptions.usual[lane.key] ?: 'aucun relais actif' }})</option>
+                    {% for option in exceptions.lane_options[lane.key] %}
+                        <option value="{{ option.id }}" {{ values[lane.key] is defined and values[lane.key] == option.id ? 'selected' : '' }}>{{ option.name }} d’abord</option>
+                    {% endfor %}
+                    {% if stale[lane.key] is defined %}
+                        <option value="{{ stale[lane.key].id }}" selected>{{ stale[lane.key].name }} — désactivé dans cette voie</option>
+                    {% endif %}
+                </select>
+            </div>
+        {% endfor %}
+    </div>
+{% endmacro %}
 {% block content %}
+{% import _self as r %}
 {% include 'partials/page_header.html.twig' with {
     title: 'Acheminement',
-    subtitle: "Pour chaque type de message, l'ordre de la liste donne la chaîne de repli : on essaie le premier actif, puis le suivant s'il échoue ou atteint son quota.",
+    subtitle: "Par quel relais part chaque message. Un relais qui accepte un message ne garantit pas sa remise en boîte de réception.",
 } only %}
 
 {% include 'config/outbound_mail/_nav.html.twig' %}
 
+{# The default order, one cell per lane: the relays switched on, in order. #}
+{% set default_cells = {} %}
 {% for lane in lanes %}
-    <div class="card mb-3">
-        <div class="card-body">
-            <h2 class="h5 mb-0">{{ lane.label }}</h2>
-            <p class="small text-body-secondary">{{ lane.detail }}</p>
-
-            {% embed 'partials/list_editor.html.twig' with {
-                list_id: 'lane-' ~ lane.key,
-                items: lane.items,
-                reorder_url: '/config/courrier-sortant/acheminement/' ~ lane.key ~ '/ordre',
-                active_url: '/config/courrier-sortant/acheminement/' ~ lane.key ~ '/activation',
-                empty_label: 'Aucun fournisseur dans cette voie.',
-            } %}
-                {% block item_content %}
-                    <div>
-                        {% if item.rank is not null %}
-                            <span class="text-body-secondary small me-1">{{ item.rank }}.</span>
-                        {% endif %}
-                        <span class="{{ item.is_active ? '' : 'text-body-secondary' }}">{{ item.name }}</span>
-                        {% if item.is_local %}
-                            <span class="badge text-bg-secondary">Toujours présent</span>
-                        {% endif %}
-                        {% if item.discouraged %}
-                            <span class="badge text-bg-warning">Déconseillé ici</span>
-                        {% endif %}
-                        {% if not item.configured %}
-                            <span class="badge text-bg-warning">Sans serveur SMTP</span>
-                        {% endif %}
-                    </div>
-                    <div class="small text-body-secondary">{{ item.host }}</div>
-                {% endblock %}
-            {% endembed %}
-
-            {% for reserve in lane.reserves %}
-                <p class="small text-body-secondary mt-2 mb-0">
-                    <i class="bi bi-shield-lock" aria-hidden="true"></i>
-                    <strong>{{ reserve.name }}</strong> — {{ reserve.provenance }}
-                </p>
-            {% endfor %}
-        </div>
-    </div>
+    {% set _names = lane.items|filter(i => i.is_active)|map(i => i.name) %}
+    {% set default_cells = default_cells|merge({(lane.key): {order: _names, changed: false, warning: null}}) %}
 {% endfor %}
+{% set groups = exceptions ? exceptions.groups : [] %}
+
+{% if exceptions is null %}
+    <div class="alert alert-warning">
+        Les exceptions par destinataire ne peuvent pas être lues pour l’instant : le tableau ne montre que
+        l’ordre par défaut.
+    </div>
+{% elseif exceptions.inapplicable > 0 %}
+    <div class="alert alert-warning">
+        <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
+        {% if exceptions.inapplicable > 1 %}{{ exceptions.inapplicable }} lignes du tableau désignent{% else %}Une ligne du tableau désigne{% endif %}
+        un relais désactivé dans sa voie (⚠). Ce choix est ignoré jusqu’à la réactivation du relais.
+    </div>
+{% endif %}
 
 <div class="card mb-3">
-    <div class="card-body small text-body-secondary">
-        <p>
-            Désactiver un fournisseur dans la voie « Masse » est ce qui empêche un publipostage de consommer
-            le quota dont dépendent les liens de connexion. L'envoi local reste en dernier recours partout ;
-            il ne peut pas être retiré, seulement désactivé.
+    <div class="card-body">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <h2 class="h5 mb-0">Ordre des relais</h2>
+            {% if exceptions %}
+                <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#routing-new">
+                    Ajouter une exception
+                </button>
+            {% endif %}
+        </div>
+        <p class="small text-body-secondary">
+            Pour chaque destinataire, la première ligne qui correspond s’applique, de haut en bas. Le premier relais
+            est essayé d’abord, les suivants servent de secours. <strong>Gras</strong> : ordre modifié par l’exception.
         </p>
-        <p class="mb-0">
-            Quand une voie bascule sur le fournisseur suivant — échec ou quota atteint — elle adopte
-            <strong>sa</strong> cadence et <strong>son</strong> quota, jamais ceux du précédent. Et une voie
-            garde toujours au moins un fournisseur actif : sans elle, la voie « Authentification » laisserait
-            tout le monde à la porte du site, y compris vous.
+
+        {# Desktop: the table. #}
+        <div class="table-responsive d-none d-md-block">
+            <table class="table table-sm align-middle mb-0" id="routing-table">
+                <caption class="visually-hidden">Ordre des relais par destinataire</caption>
+                <thead>
+                    <tr>
+                        <th scope="col">Destinataires</th>
+                        {% for lane in lanes %}<th scope="col">{{ lane.label }}</th>{% endfor %}
+                        <th scope="col"><span class="visually-hidden">Modifier</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for group in groups %}
+                        <tr class="table-light"><th scope="rowgroup" colspan="{{ lanes|length + 2 }}" class="small">{{ group.label }}</th></tr>
+                        {% for row in group.rows %}
+                            <tr>
+                                <th scope="row" class="fw-normal">{{ row.label }}</th>
+                                {% for lane in lanes %}<td class="small">{{ r.order_cell(row.cells[lane.key]) }}</td>{% endfor %}
+                                <td class="text-end">{{ r.edit_button('routing-rule-' ~ row.id, row.label) }}</td>
+                            </tr>
+                        {% endfor %}
+                    {% endfor %}
+                    <tr class="table-light"><th scope="rowgroup" colspan="{{ lanes|length + 2 }}" class="small">Ordre par défaut</th></tr>
+                    <tr>
+                        <th scope="row" class="fw-normal">Tous les autres</th>
+                        {% for lane in lanes %}<td class="small">{{ r.order_cell(default_cells[lane.key], true) }}</td>{% endfor %}
+                        <td class="text-end">{{ r.edit_button('routing-default', 'ordre par défaut') }}</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        {# Phone: one card per row, same order, same dialogs. #}
+        <div class="d-md-none">
+            {% for group in groups %}
+                <h3 class="h6 text-body-secondary mt-3">{{ group.label }}</h3>
+                {% for row in group.rows %}
+                    <div class="border rounded p-2 mb-2">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <strong>{{ row.label }}</strong>
+                            {{ r.edit_button('routing-rule-' ~ row.id, row.label) }}
+                        </div>
+                        <dl class="small mb-0">
+                            {% for lane in lanes %}
+                                <dt>{{ lane.label }}</dt>
+                                <dd class="mb-1">{{ r.order_cell(row.cells[lane.key]) }}</dd>
+                            {% endfor %}
+                        </dl>
+                    </div>
+                {% endfor %}
+            {% endfor %}
+            <h3 class="h6 text-body-secondary mt-3">Ordre par défaut</h3>
+            <div class="border rounded p-2 mb-2">
+                <div class="d-flex justify-content-between align-items-center">
+                    <strong>Tous les autres</strong>
+                    {{ r.edit_button('routing-default', 'ordre par défaut') }}
+                </div>
+                <dl class="small mb-0">
+                    {% for lane in lanes %}
+                        <dt>{{ lane.label }}</dt>
+                        <dd class="mb-1">{{ r.order_cell(default_cells[lane.key], true) }}</dd>
+                    {% endfor %}
+                </dl>
+            </div>
+        </div>
+
+        <p class="small text-body-secondary mt-3 mb-0">
+            Les propositions des <a href="{{ seeds_url }}">boîtes témoins</a> ne concernent que la voie Masse.
+            {% for lane in lanes %}
+                {% for reserve in lane.reserves %}
+                    <br><i class="bi bi-shield-lock" aria-hidden="true"></i>
+                    <strong>{{ reserve.name }}</strong> — {{ reserve.provenance }}
+                {% endfor %}
+            {% endfor %}
         </p>
     </div>
 </div>
+
+{# ── The default order ─────────────────────────────────────────────── #}
+{% embed 'partials/modal.html.twig' with {id: 'routing-default', title: 'Ordre par défaut', size: 'lg', lanes: lanes, routing_url: routing_url} only %}
+    {% block body %}
+        <div id="routing-default-editor" data-routing-url="{{ routing_url }}">
+            <p class="small text-body-secondary">
+                Pour chaque voie, l’ordre est la chaîne de repli : on essaie le premier actif, puis le suivant s’il
+                échoue ou atteint son quota — et la voie adopte alors <strong>sa</strong> cadence et
+                <strong>son</strong> quota, jamais ceux du précédent.
+            </p>
+            {% for lane in lanes %}
+                <fieldset class="mb-3" data-lane="{{ lane.key }}">
+                    <legend class="h6 mb-1">{{ lane.label }} <span class="small fw-normal text-body-secondary">— {{ lane.detail }}</span></legend>
+                    <ol class="list-unstyled mb-1" data-lane-list>
+                        {% for item in lane.items %}
+                            <li class="d-flex flex-wrap align-items-center gap-2 border rounded px-2 py-1 mb-1"
+                                data-id="{{ item.id }}" data-name="{{ item.name }}"
+                                data-local="{{ item.is_local ? '1' : '0' }}" data-enabled="{{ item.is_active ? '1' : '0' }}">
+                                <span class="text-body-secondary small" data-rank></span>
+                                <span class="flex-grow-1">
+                                    {{ item.name }} <span class="small text-body-secondary">{{ item.host }}</span>
+                                    {% if item.is_local %}<span class="badge text-bg-secondary">Toujours présent</span>{% endif %}
+                                    {% if item.is_local and lane.key == 'bulk' %}<span class="badge text-bg-warning" data-discouraged>Déconseillé ici</span>{% endif %}
+                                    {% if not item.configured %}<span class="badge text-bg-warning">Sans serveur SMTP</span>{% endif %}
+                                </span>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" data-move="up" aria-label="Monter {{ item.name }}">↑</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" data-move="down" aria-label="Descendre {{ item.name }}">↓</button>
+                                <div class="form-check form-switch mb-0">
+                                    <input class="form-check-input" type="checkbox" role="switch" id="active-{{ lane.key }}-{{ item.id }}"
+                                           data-active {{ item.is_active ? 'checked' : '' }}>
+                                    <label class="form-check-label small" for="active-{{ lane.key }}-{{ item.id }}">Actif</label>
+                                </div>
+                            </li>
+                        {% else %}
+                            <li class="text-body-secondary fst-italic">Aucun fournisseur dans cette voie.</li>
+                        {% endfor %}
+                    </ol>
+                    {% for reserve in lane.reserves %}
+                        <p class="small text-body-secondary mb-1">
+                            <i class="bi bi-shield-lock" aria-hidden="true"></i> <strong>{{ reserve.name }}</strong> — {{ reserve.provenance }}
+                        </p>
+                    {% endfor %}
+                    <p class="alert alert-danger small py-1 mb-0 d-none" data-lane-empty>Cette voie doit garder au moins un fournisseur actif.</p>
+                </fieldset>
+            {% endfor %}
+            <p class="small text-body-secondary mb-0">
+                L’envoi local reste en dernier recours partout ; il ne peut pas être retiré, seulement désactivé.
+                Désactiver un fournisseur dans la voie « Masse » est ce qui empêche un publipostage de consommer le
+                quota dont dépendent les liens de connexion. Les exceptions par destinataire ne changent que l’ordre :
+                elles ne réactivent jamais un relais désactivé ici.
+            </p>
+            <div class="alert alert-danger small mt-2 mb-0 d-none" role="alert" data-error></div>
+        </div>
+    {% endblock %}
+    {% block footer %}
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Annuler</button>
+        <button type="button" class="btn btn-primary" data-save-default>Enregistrer</button>
+    {% endblock %}
+{% endembed %}
+
+{% if exceptions %}
+    {% set lane_hint %}
+        <p class="small text-body-secondary">
+            Prioritaire, pas exclusif : si ce relais est indisponible ou refuse, les autres prennent le relais dans
+            l’ordre par défaut. Une voie laissée sur « Ordre habituel » ignore la règle de la famille et les témoins
+            pour ces destinataires.
+        </p>
+    {% endset %}
+
+    {# ── A new exception ────────────────────────────────────────────── #}
+    {% set _free_families = exceptions.families|filter(f => not f.taken) %}
+    {% embed 'partials/modal.html.twig' with {id: 'routing-new', title: 'Nouvelle exception', size: 'lg',
+        exceptions: exceptions, aliases: aliases, routing_url: routing_url, lane_hint: lane_hint, free: _free_families|length} only %}
+        {% block body %}
+            {% import 'config/outbound_mail/routing.html.twig' as r %}
+            <form method="post" action="{{ routing_url }}/exceptions" id="routing-new-form" data-routing-new>
+                {{ csrf_field()|raw }}
+                {% if exceptions.manual_count >= exceptions.manual_maximum %}
+                    <p class="alert alert-warning small">
+                        Le nombre maximal d’exceptions ({{ exceptions.manual_maximum }}) est atteint : supprimez-en une
+                        avant d’en ajouter une autre.
+                    </p>
+                {% endif %}
+                <fieldset class="mb-3">
+                    <legend class="h6">Destinataires</legend>
+                    <div class="form-check">
+                        <input class="form-check-input" type="radio" name="kind" value="family" id="new-kind-family" {{ free > 0 ? '' : 'disabled' }}>
+                        <label class="form-check-label" for="new-kind-family">
+                            Une famille de messagerie
+                            <span class="d-block small text-body-secondary">Ses domaines publics (ex. hotmail.com, live.be) et les domaines hébergés chez elle, reconnus automatiquement.</span>
+                        </label>
+                    </div>
+                    <div class="ps-4 mb-2">
+                        <label class="visually-hidden" for="new-family">Famille</label>
+                        <select class="form-select form-select-sm" name="family" id="new-family" disabled>
+                            {% for family in exceptions.families %}
+                                <option value="{{ family.key }}" {{ family.taken ? 'disabled' : '' }}>{{ family.label }} — {{ family.brands }}{{ family.taken ? ' (déjà configurée)' : '' }}</option>
+                            {% endfor %}
+                        </select>
+                        {% if free == 0 %}
+                            <p class="small text-warning-emphasis mb-0">Toutes les familles ont déjà une exception : modifiez celle qui existe.</p>
+                        {% endif %}
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="radio" name="kind" value="domain" id="new-kind-domain" checked>
+                        <label class="form-check-label" for="new-kind-domain">
+                            Un domaine exact
+                            <span class="d-block small text-body-secondary">La partie après « @ », par exemple <code>ecole-exemple.be</code>. Ni sous-domaines ni approximations.</span>
+                        </label>
+                    </div>
+                    <div class="ps-4">
+                        <label class="visually-hidden" for="new-domain">Domaine</label>
+                        <input class="form-control form-control-sm" name="domain" id="new-domain" autocomplete="off"
+                               placeholder="ecole-exemple.be" maxlength="253" inputmode="url" spellcheck="false"
+                               aria-describedby="new-domain-hint" data-aliases="{{ aliases|json_encode }}">
+                        <div id="new-domain-hint" class="small text-body-secondary" aria-live="polite"></div>
+                    </div>
+                </fieldset>
+                <fieldset>
+                    <legend class="h6">Relais à essayer en premier</legend>
+                    {{ lane_hint }}
+                    {{ r.lane_selects(exceptions, {}, {}, 'new') }}
+                </fieldset>
+            </form>
+        {% endblock %}
+        {% block footer %}
+            <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Annuler</button>
+            <button type="submit" class="btn btn-primary" form="routing-new-form">Enregistrer</button>
+        {% endblock %}
+    {% endembed %}
+
+    {# ── One dialog per row ─────────────────────────────────────────── #}
+    {% for group in exceptions.groups %}
+        {% for row in group.rows %}
+            {% embed 'partials/modal.html.twig' with {id: 'routing-rule-' ~ row.id, title: 'Exception — ' ~ row.label,
+                size: 'lg', row: row, exceptions: exceptions, routing_url: routing_url, seeds_url: seeds_url, lane_hint: lane_hint} only %}
+                {% block body %}
+                    {% import 'config/outbound_mail/routing.html.twig' as r %}
+                    {% set _form = 'routing-rule-form-' ~ row.id %}
+                    <form method="post" id="{{ _form }}"
+                          action="{{ row.manual ? routing_url ~ '/exceptions/' ~ row.id : routing_url ~ '/exceptions' }}">
+                        {{ csrf_field()|raw }}
+                        <p class="small text-body-secondary">
+                            {% if row.manual %}
+                                Modifiée{% if row.author %} par {{ row.author }}{% endif %} le {{ row.updated_at|datetime_fr }}
+                            {% else %}
+                                Boîtes témoins — proposition appliquée le {{ row.updated_at|datetime_fr }}
+                            {% endif %}
+                            {% if row.brands %} · {{ row.brands }}{% endif %}
+                        </p>
+                        {% if not row.manual %}
+                            {# Saving a proposal turns it into a person's exception on the same target. #}
+                            <input type="hidden" name="kind" value="{{ row.kind }}">
+                            <input type="hidden" name="family" value="{{ row.family }}">
+                            <input type="hidden" name="domain" value="{{ row.domain }}">
+                        {% endif %}
+                        <fieldset>
+                            <legend class="h6">Relais à essayer en premier</legend>
+                            {{ lane_hint }}
+                            {{ r.lane_selects(exceptions, row.values, row.stale, 'rule-' ~ row.id) }}
+                        </fieldset>
+                        {% if row.manual %}
+                            <p class="small text-body-secondary mt-3 mb-0">
+                                Supprimer l’exception : ces destinataires suivent de nouveau leur famille (puis les témoins
+                                sur Masse), ou l’ordre par défaut.
+                            </p>
+                        {% else %}
+                            <p class="small text-body-secondary mt-3 mb-0">
+                                Les boîtes témoins proposent <strong>{{ row.proposal }}</strong> sur Masse.
+                                Enregistrer remplace leur proposition ; l’automatisme n’y touchera plus.
+                            </p>
+                        {% endif %}
+                    </form>
+                {% endblock %}
+                {% block footer %}
+                    {% set _form = 'routing-rule-form-' ~ row.id %}
+                    {% if row.manual %}
+                        <button type="submit" class="btn btn-outline-danger me-auto" form="{{ _form }}"
+                                formaction="{{ routing_url }}/exceptions/{{ row.id }}/suppression">Supprimer l’exception</button>
+                    {% else %}
+                        <a href="{{ seeds_url }}" class="btn btn-link me-auto">Retirer la proposition (page Boîtes témoins)</a>
+                    {% endif %}
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Annuler</button>
+                    <button type="submit" class="btn btn-primary" form="{{ _form }}">Enregistrer</button>
+                {% endblock %}
+            {% endembed %}
+        {% endfor %}
+    {% endfor %}
+{% endif %}
 {% endblock %}
 {% block scripts %}
-<script src="{{ asset('/assets/js/sortable.js') }}" defer></script>
-<script src="{{ asset('/assets/js/list-editor.js') }}" defer></script>
+<script src="{{ asset('/assets/js/outbound-routing.js') }}" defer></script>
 {% endblock %}

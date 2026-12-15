@@ -62,6 +62,14 @@
         {{ identity_warning }}
     </div>
 {% endif %}
+{% if routing_warning %}
+    {# Issue #1831, D6: an exception whose relay is off in its lane is kept and ignored. #}
+    <div class="alert alert-warning">
+        <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
+        {{ routing_warning }}
+        <a href="{{ routing_url }}" class="alert-link">Voir l’acheminement</a>
+    </div>
+{% endif %}
 <div class="alert alert-secondary" role="note">
     Un message classé en indésirables n'apparaît nulle part ici : il a été accepté.
     Cet écran dit si les messages <em>partent</em> et si ce qui revient <em>arrive</em> — pas ce qu'un

@@ -5051,6 +5051,29 @@ $router->addRoute(
     ['label' => 'Acheminement', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)],
         'ancestors' => [['label' => 'Courrier sortant', 'path' => '/config/courrier-sortant']]],
 );
+// The per-recipient exceptions (issue #1831): plain forms posted from the
+// page's dialogs, each answering with a redirect and a flash.
+$router->addRoute(
+    'POST',
+    '/config/courrier-sortant/acheminement/exceptions',
+    \Core\Http\Controller\OutboundMailController::class,
+    'createRoutingException',
+    'superadmin',
+);
+$router->addRoute(
+    'POST',
+    '/config/courrier-sortant/acheminement/exceptions/{id}',
+    \Core\Http\Controller\OutboundMailController::class,
+    'updateRoutingException',
+    'superadmin',
+);
+$router->addRoute(
+    'POST',
+    '/config/courrier-sortant/acheminement/exceptions/{id}/suppression',
+    \Core\Http\Controller\OutboundMailController::class,
+    'deleteRoutingException',
+    'superadmin',
+);
 $router->addRoute(
     'POST',
     '/config/courrier-sortant/acheminement/{lane}/ordre',
@@ -9578,7 +9601,15 @@ $frontController->registerController(
         // positional; see the parameter's own note.
         $inboundMailForOthers === null
             ? null
-            : \Core\Mail\Feedback\Dmarc\SpfCoverage::remembered($settingService)
+            : \Core\Mail\Feedback\Dmarc\SpfCoverage::remembered($settingService),
+        // The per-recipient exceptions of « Acheminement » (issue #1831).
+        new \Core\Mail\Transport\RoutingExceptions(
+            new \Core\Mail\Transport\MailRoutingRuleRepository($pdo, $encryptionService),
+            $laneChainRepository,
+            $mailProviderDirectory,
+            $journalService,
+            $userAccountRepo
+        )
     )
 );
 

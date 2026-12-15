@@ -35,7 +35,10 @@ use Core\Mail\Transport\MailReserve;
 use Core\Mail\Transport\MailLane;
 use Core\Mail\Transport\MailProvider;
 use Core\Mail\Transport\MailProviderDirectory;
+use Core\Mail\Transport\MailFamily;
+use Core\Mail\Transport\MailRoutingRuleException;
 use Core\Mail\Transport\ProviderHealthRepository;
+use Core\Mail\Transport\RoutingExceptions;
 use Core\Mail\Transport\SendCounterRepository;
 use Core\Mail\Transport\TransportException;
 use Core\Mail\Transport\TransportService;
@@ -70,6 +73,9 @@ class OutboundMailController extends AbstractController
 
     public const PAGE_URL = '/config/courrier-sortant';
     public const ROUTING_URL = '/config/courrier-sortant/acheminement';
+
+    private const ROUTING_EXCEPTIONS_UNAVAILABLE =
+        'Les exceptions par destinataire ne peuvent pas être lues pour l’instant : réessayez plus tard.';
     public const RELAUNCH_URL = '/config/courrier-sortant/relance';
     public const AUTHENTICATION_URL = '/config/courrier-sortant/authentification';
     public const PROVIDERS_URL = '/config/courrier-sortant/fournisseurs';
@@ -220,7 +226,15 @@ class OutboundMailController extends AbstractController
          * slipping one into the middle would silently hand each of the
          * five below somebody else's dependency.
          */
-        private ?\Core\Mail\Feedback\Dmarc\SpfCoverage $spfCoverage = null
+        private ?\Core\Mail\Feedback\Dmarc\SpfCoverage $spfCoverage = null,
+        /**
+         * The per-recipient exceptions of « Acheminement » (issue #1831).
+         *
+         * Nullable only for the narrow tests that build this controller
+         * without a table behind it: the page then shows the three chains
+         * and says the exceptions cannot be read, rather than erroring.
+         */
+        private ?RoutingExceptions $routingExceptions = null
     ) {
     }
 
@@ -963,12 +977,32 @@ class OutboundMailController extends AbstractController
         return $this->render('config/outbound_mail/dashboard.html.twig', [
             'essentials' => [$this->domainLine(), $this->providerLine(), $this->returnLine()],
             'identity_warning' => $this->identityWarning(),
+            'routing_warning' => $this->routingWarning(),
             'advanced' => $this->advancedLines(),
             'page_url' => self::PROVIDERS_URL,
             'authentication_url' => self::AUTHENTICATION_URL,
             'providers_url' => self::PROVIDERS_URL,
             'routing_url' => self::ROUTING_URL,
         ]);
+    }
+
+    /**
+     * Exceptions naming a relay their lane has switched off (issue #1831,
+     * D6): kept and ignored at send time, and said here as well as on
+     * « Acheminement », because a choice that silently stopped applying is
+     * the kind of thing nobody goes back to look for.
+     */
+    private function routingWarning(): ?string
+    {
+        $count = $this->routingExceptions?->inapplicableCount() ?? 0;
+        if ($count === 0) {
+            return null;
+        }
+
+        return ($count > 1
+            ? sprintf('%d exceptions d’acheminement désignent', $count)
+            : 'Une exception d’acheminement désigne')
+            . ' un relais désactivé dans sa voie : ce choix est ignoré jusqu’à la réactivation du relais.';
     }
 
     /**
@@ -1645,11 +1679,155 @@ class OutboundMailController extends AbstractController
             ];
         }
 
+        $exceptions = null;
+        if ($this->routingExceptions !== null) {
+            try {
+                $exceptions = $this->routingExceptions->overview();
+            } catch (\Throwable $unreadable) {
+                $this->journalUnreadable('routing_exceptions', $unreadable);
+            }
+        }
+
         return $this->render('config/outbound_mail/routing.html.twig', [
             'lanes' => $lanes,
+            'exceptions' => $exceptions,
+            'aliases' => self::familyAliases(),
             'page_url' => self::PAGE_URL,
             'routing_url' => self::ROUTING_URL,
+            'seeds_url' => self::SEEDS_URL,
         ]);
+    }
+
+    /**
+     * POST /config/courrier-sortant/acheminement/exceptions — a new
+     * per-recipient exception (issue #1831).
+     *
+     * @param array<string, string> $params
+     */
+    public function createRoutingException(Request $request, array $params): Response
+    {
+        if (($guard = $this->guardCsrf($request, self::ROUTING_URL)) !== null) {
+            return $guard;
+        }
+
+        $lanes = $this->laneFields($request);
+
+        return $this->writeRoutingException(
+            static fn(RoutingExceptions $exceptions): bool => $exceptions->create(
+                (string) $request->getBody('kind', ''),
+                (string) $request->getBody('family', ''),
+                (string) $request->getBody('domain', ''),
+                $lanes,
+                AuthSession::getUserAccountId()
+            ) > 0,
+            'Exception enregistrée.'
+        );
+    }
+
+    /**
+     * POST /config/courrier-sortant/acheminement/exceptions/{id}
+     *
+     * @param array<string, string> $params
+     */
+    public function updateRoutingException(Request $request, array $params): Response
+    {
+        if (($guard = $this->guardCsrf($request, self::ROUTING_URL)) !== null) {
+            return $guard;
+        }
+
+        $lanes = $this->laneFields($request);
+
+        return $this->writeRoutingException(
+            static fn(RoutingExceptions $exceptions): bool => $exceptions->update(
+                (int) ($params['id'] ?? 0),
+                $lanes,
+                AuthSession::getUserAccountId()
+            ),
+            'Exception enregistrée.'
+        );
+    }
+
+    /**
+     * POST /config/courrier-sortant/acheminement/exceptions/{id}/suppression
+     *
+     * @param array<string, string> $params
+     */
+    public function deleteRoutingException(Request $request, array $params): Response
+    {
+        if (($guard = $this->guardCsrf($request, self::ROUTING_URL)) !== null) {
+            return $guard;
+        }
+
+        return $this->writeRoutingException(
+            static fn(RoutingExceptions $exceptions): bool => $exceptions->delete(
+                (int) ($params['id'] ?? 0),
+                AuthSession::getUserAccountId()
+            ),
+            'Exception supprimée.'
+        );
+    }
+
+    /**
+     * One write on the exceptions, its refusal shown as the page's flash.
+     *
+     * @param \Closure(RoutingExceptions): bool $write
+     */
+    private function writeRoutingException(\Closure $write, string $done): Response
+    {
+        if ($this->routingExceptions === null) {
+            FlashMessage::set('error', self::ROUTING_EXCEPTIONS_UNAVAILABLE);
+
+            return $this->redirect(self::ROUTING_URL);
+        }
+
+        try {
+            $written = $write($this->routingExceptions);
+        } catch (MailRoutingRuleException | \InvalidArgumentException $refused) {
+            FlashMessage::set('error', $refused->getMessage());
+
+            return $this->redirect(self::ROUTING_URL);
+        }
+
+        FlashMessage::set(
+            $written ? 'success' : 'error',
+            $written ? $done : 'Cette exception n’existe plus — rechargez la page.'
+        );
+
+        return $this->redirect(self::ROUTING_URL);
+    }
+
+    /**
+     * The three lane selects of the exception dialog.
+     *
+     * @return array<string, mixed>
+     */
+    private function laneFields(Request $request): array
+    {
+        $fields = [];
+        foreach (MailLane::ordered() as $lane) {
+            $fields[$lane->value] = $request->getBody('lane_' . $lane->value, '');
+        }
+
+        return $fields;
+    }
+
+    /**
+     * The public aliases of each family, for the dialog's hint « hotmail.be
+     * fait déjà partie de la famille Microsoft ». Public knowledge, written
+     * in the code: never a domain somebody typed or the MX cache holds.
+     *
+     * @return array<string, string> alias => family label
+     */
+    private static function familyAliases(): array
+    {
+        $aliases = [];
+        foreach (MailFamily::cases() as $family) {
+            foreach ($family->aliases() as $alias) {
+                $aliases[$alias] = $family->label();
+            }
+        }
+
+        return $aliases;
     }
 
     /**
