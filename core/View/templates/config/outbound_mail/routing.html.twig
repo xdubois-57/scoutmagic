@@ -83,8 +83,9 @@
 {% elseif exceptions.inapplicable > 0 %}
     <div class="alert alert-warning">
         <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
-        {% if exceptions.inapplicable > 1 %}{{ exceptions.inapplicable }} lignes du tableau désignent{% else %}Une ligne du tableau désigne{% endif %}
-        un relais qu’elle ne peut pas utiliser (⚠) : désactivé, supprimé ou sans serveur SMTP. Ce choix est
+        {% if exceptions.inapplicable > 1 %}{{ exceptions.inapplicable }} lignes du tableau désignent un relais qu’elles ne peuvent
+        {% else %}Une ligne du tableau désigne un relais qu’elle ne peut{% endif %}
+        pas utiliser (⚠) : désactivé, supprimé ou sans serveur SMTP. Ce choix est
         ignoré tant que le relais n’est pas utilisable dans sa voie.
     </div>
 {% endif %}

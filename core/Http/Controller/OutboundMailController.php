@@ -1000,9 +1000,9 @@ class OutboundMailController extends AbstractController
         }
 
         return ($count > 1
-            ? sprintf('%d règles d’acheminement par destinataire désignent', $count)
-            : 'Une règle d’acheminement par destinataire désigne')
-            . ' un relais qu’elle ne peut pas utiliser (désactivé, supprimé ou sans serveur SMTP) :'
+            ? sprintf('%d règles d’acheminement par destinataire désignent un relais qu’elles ne peuvent', $count)
+            : 'Une règle d’acheminement par destinataire désigne un relais qu’elle ne peut')
+            . ' pas utiliser (désactivé, supprimé ou sans serveur SMTP) :'
             . ' ce choix est ignoré tant que le relais n’est pas utilisable dans sa voie.';
     }
 
