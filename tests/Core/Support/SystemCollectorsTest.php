@@ -811,6 +811,11 @@ class SystemCollectorsTest extends TestCase
     {
         yield 'this site, access' => ['unite.example.be-access.log', 'unite.example.be', true];
         yield 'this site, upper case' => ['UNITE.example.be.log', 'unite.example.be', true];
+        yield 'this site, with www' => ['www.unite.example.be-access.log', 'unite.example.be', true];
+        yield 'this site, rotated' => ['unite.example.be.access.log.1', 'unite.example.be', true];
+        yield 'a longer host ending the same' => ['lesunite.example.be-access.log', 'unite.example.be', false];
+        yield 'a subdomain of this host' => ['sub.unite.example.be-access.log', 'unite.example.be', false];
+        yield 'a host that continues' => ['unite.example.be.evil.com-access.log', 'unite.example.be', false];
         yield 'an error log' => ['error.log', 'unite.example.be', true];
         yield 'php errors' => ['php_errors.log', null, true];
         yield 'an unnamed access log' => ['access.log', 'unite.example.be', false];

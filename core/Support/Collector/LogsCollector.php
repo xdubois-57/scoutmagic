@@ -353,8 +353,15 @@ class LogsCollector implements SupportCollectorInterface
     public static function isThisSitesLog(string $fileName, ?string $siteHost): bool
     {
         $name = strtolower($fileName);
-        if ($siteHost !== null && $siteHost !== '' && str_contains($name, $siteHost)) {
-            return true;
+        // The host as a whole name, never a piece of a longer one: `scouts.be`
+        // is inside `lesscouts.be` and `sub.scouts.be`, and neither is this
+        // site's; nor is `scouts.be.autre.com`, which continues into another
+        // host. A leading `www.` is this site's own spelling.
+        if ($siteHost !== null && $siteHost !== '') {
+            $own = '/(?<![a-z0-9.-])(?:www\.)?' . preg_quote($siteHost, '/') . '(?![a-z0-9])/';
+            if (preg_match($own, $name) === 1) {
+                return preg_match(self::FOREIGN_HOST, (string) preg_replace($own, '', $name, 1)) !== 1;
+            }
         }
 
         if (preg_match(self::FOREIGN_HOST, $name) === 1) {
