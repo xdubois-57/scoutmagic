@@ -1,0 +1,29 @@
+<?php
+/**
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Core\Mail\Transport;
+
+/**
+ * A manual routing exception the table refused (issue #1831). The message
+ * is French because it is what the page shows.
+ */
+final class MailRoutingRuleException extends \RuntimeException
+{
+    public static function limitReached(): self
+    {
+        return new self(
+            'Le nombre maximal d’exceptions (' . MailRoutingRuleRepository::MANUAL_MAXIMUM
+            . ') est atteint : supprimez-en une avant d’en ajouter une autre.'
+        );
+    }
+
+    public static function duplicate(): self
+    {
+        return new self('Une exception existe déjà pour ce destinataire : modifiez-la plutôt.');
+    }
+}
