@@ -3016,7 +3016,47 @@ class OutboundMailControllerTest extends TestCase
         $this->assertStringContainsString('Une ligne du tableau désigne', $routing);
         $this->assertStringContainsString('Exception inapplicable', $routing);
         $this->assertStringContainsString('Premier — désactivé dans cette voie', $routing);
-        $this->assertStringContainsString('Une exception d’acheminement désigne un relais désactivé', $dashboard);
+        $this->assertStringContainsString(
+            'Une exception d’acheminement désigne un relais qu’elle ne peut pas utiliser',
+            $dashboard
+        );
+    }
+
+    /**
+     * A lane the exception leaves on the usual order is NULL, and Twig's
+     * loose `==` would read it as the local send (id 0): the dialog must not
+     * preselect « Envoi local d’abord », or re-saving it would write one.
+     */
+    public function testALaneLeftOnTheUsualOrderPreselectsNoRelay(): void
+    {
+        [, $second] = $this->twoRelaysOnEveryLane();
+        $this->routingRules->createManual(
+            \Core\Mail\Transport\MailRoutingTarget::family(\Core\Mail\Transport\MailFamily::Microsoft),
+            ['authentication' => $second],
+            1,
+            new \DateTimeImmutable()
+        );
+
+        $body = (string) $this->controller->routing($this->getRequest(), [])->getBody();
+
+        $this->assertStringContainsString('<option value="' . $second . '" selected>', $body);
+        $this->assertStringNotContainsString('<option value="' . MailProvider::LOCAL_ID . '" selected>', $body);
+    }
+
+    /**
+     * « Tous les autres » is the order a message follows: a relay switched
+     * on but with no SMTP server is skipped by the send path, so not listed.
+     */
+    public function testTheDefaultRowLeavesOutARelayWithNoSmtpServer(): void
+    {
+        $this->twoRelaysOnEveryLane();
+        $bare = $this->providers->create('Sanshote', 300, 50, 10);
+        $this->chains->append(MailLane::Transactional, $bare, true);
+
+        $body = (string) $this->controller->routing($this->getRequest(), [])->getBody();
+
+        $this->assertMatchesRegularExpression('/\d\. Premier/', $body);
+        $this->assertDoesNotMatchRegularExpression('/\d\. Sanshote/', $body);
     }
 
     public function testTheDashboardSaysNothingAboutExceptionsThatApply(): void

@@ -45,7 +45,7 @@
                 <select class="form-select form-select-sm" name="lane_{{ lane.key }}" id="{{ prefix }}-{{ lane.key }}">
                     <option value="">Ordre habituel ({{ exceptions.usual[lane.key] ?: 'aucun relais actif' }})</option>
                     {% for option in exceptions.lane_options[lane.key] %}
-                        <option value="{{ option.id }}" {{ values[lane.key] is defined and values[lane.key] == option.id ? 'selected' : '' }}>{{ option.name }} d’abord</option>
+                        <option value="{{ option.id }}" {{ values[lane.key] is defined and values[lane.key] is not null and values[lane.key] == option.id ? 'selected' : '' }}>{{ option.name }} d’abord</option>
                     {% endfor %}
                     {% if stale[lane.key] is defined %}
                         <option value="{{ stale[lane.key].id }}" selected>{{ stale[lane.key].name }} — {{ stale[lane.key].reason }}</option>
@@ -64,12 +64,15 @@
 
 {% include 'config/outbound_mail/_nav.html.twig' %}
 
-{# The default order, one cell per lane: the relays switched on, in order. #}
+{# The default order, one cell per lane: the relays a message can use, in
+   order — RoutingExceptions' own, so it matches the exception rows; rebuilt
+   from the chains only when the exceptions cannot be read. #}
 {% set default_cells = {} %}
 {% for lane in lanes %}
-    {% set _names = lane.items|filter(i => i.is_active)|map(i => i.name) %}
+    {% set _names = lane.items|filter(i => i.is_active and i.configured)|map(i => i.name) %}
     {% set default_cells = default_cells|merge({(lane.key): {order: _names, changed: false, warning: null}}) %}
 {% endfor %}
+{% if exceptions %}{% set default_cells = exceptions.default %}{% endif %}
 {% set groups = exceptions ? exceptions.groups : [] %}
 
 {% if exceptions is null %}
@@ -81,7 +84,8 @@
     <div class="alert alert-warning">
         <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
         {% if exceptions.inapplicable > 1 %}{{ exceptions.inapplicable }} lignes du tableau désignent{% else %}Une ligne du tableau désigne{% endif %}
-        un relais désactivé dans sa voie (⚠). Ce choix est ignoré jusqu’à la réactivation du relais.
+        un relais qu’elle ne peut pas utiliser (⚠) : désactivé, supprimé ou sans serveur SMTP. Ce choix est
+        ignoré tant que le relais n’est pas utilisable dans sa voie.
     </div>
 {% endif %}
 

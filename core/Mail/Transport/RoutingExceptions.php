@@ -72,7 +72,7 @@ final class RoutingExceptions
         $manualTargets = [];
         foreach ($rules as $rule) {
             if ($rule->isManual()) {
-                $manualTargets[$rule->target->seedKey()] = true;
+                $manualTargets[self::targetIdentity($rule->target)] = true;
             }
         }
 
@@ -86,7 +86,7 @@ final class RoutingExceptions
             // seeds abstain) and a row for it would show a choice nothing
             // follows. Saving an exception removes it anyway; this covers
             // the minute in which the daily task wrote it first.
-            if (!$rule->isManual() && isset($manualTargets[$rule->target->seedKey()])) {
+            if (!$rule->isManual() && isset($manualTargets[self::targetIdentity($rule->target)])) {
                 continue;
             }
 
@@ -318,6 +318,17 @@ final class RoutingExceptions
     }
 
     /**
+     * Which target a rule is on, kind included: a family's key is its
+     * representative domain (`gmail.com`), which an exact-domain rule can
+     * name too, and the two are different targets (the repository's own key
+     * is kind-prefixed for the same reason).
+     */
+    private static function targetIdentity(MailRoutingTarget $target): string
+    {
+        return $target->kind . ':' . $target->seedKey();
+    }
+
+    /**
      * The relays switched on in each lane, in order: the « ordre habituel ».
      *
      * @return array<string, array<int, string>> lane value => id => name
@@ -359,6 +370,7 @@ final class RoutingExceptions
         $stale = [];
         $inapplicable = false;
         $providers = $this->directory->all();
+        $chains = $this->chains->all();
 
         foreach (MailLane::ordered() as $lane) {
             $chosen = $rule->isManual()
@@ -381,7 +393,21 @@ final class RoutingExceptions
                     default => 'désactivé dans cette voie',
                 };
                 $inapplicable = true;
-                $stale[$lane->value] = ['id' => $chosen, 'name' => $name, 'reason' => $reason];
+                // Offered back in the dialog only while the lane still has
+                // the relay — the one case providers() accepts on a re-save,
+                // so the choice survives until it is usable again (D6). A
+                // relay deleted or taken out of the lane cannot come back
+                // there: its select shows « Ordre habituel », and saving the
+                // dialog clears a choice nothing can follow any more.
+                $inChain = false;
+                foreach ($chains[$lane->value] ?? [] as $entry) {
+                    $inChain = $inChain || $entry->providerId === $chosen;
+                }
+                if ($provider !== null && $inChain) {
+                    $stale[$lane->value] = ['id' => $chosen, 'name' => $name, 'reason' => $reason];
+                } else {
+                    $values[$lane->value] = null;
+                }
                 $cells[$lane->value] = [
                     'order' => array_values($order),
                     'changed' => false,

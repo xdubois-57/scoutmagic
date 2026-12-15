@@ -171,7 +171,6 @@ class RoutingExceptionsTest extends TestCase
         $row = $this->onlyRow();
 
         $this->assertTrue($row['inapplicable']);
-        $this->assertSame('relais supprimé', $row['stale']['authentication']['name']);
         $this->assertSame(
             'Le relais choisi a été supprimé : ordre habituel',
             $row['cells']['authentication']['warning']
@@ -204,6 +203,44 @@ class RoutingExceptionsTest extends TestCase
         );
         $this->assertSame('sans serveur SMTP', $row['stale']['transactional']['reason']);
         $this->assertSame(1, $this->service()->inapplicableCount());
+    }
+
+    /**
+     * A relay deleted, or taken out of the lane, cannot come back there: the
+     * cell still warns, but the dialog does not offer it back — its select
+     * is on « Ordre habituel », so a re-save clears the choice instead of
+     * being refused forever.
+     */
+    public function testARelayGoneFromTheLaneIsNotOfferedBackInTheDialog(): void
+    {
+        $this->rules->createManual(
+            MailRoutingTarget::family(MailFamily::Apple),
+            ['authentication' => 999],
+            7,
+            $this->at()
+        );
+
+        $row = $this->onlyRow();
+
+        $this->assertTrue($row['inapplicable']);
+        $this->assertArrayNotHasKey('authentication', $row['stale']);
+        $this->assertNull($row['values']['authentication']);
+        $this->assertTrue($this->service()->update($row['id'], ['authentication' => ''], 7));
+    }
+
+    /**
+     * An exact-domain exception on `gmail.com` is not the Google family:
+     * the family's proposal still applies to googlemail.com and the rest,
+     * so it stays a row of its own.
+     */
+    public function testAnExactDomainExceptionDoesNotHideTheFamilysProposal(): void
+    {
+        $this->rules->createManual(MailRoutingTarget::domain('gmail.com'), [], 7, $this->at());
+        $this->rules->putSeed(MailRoutingTarget::family(MailFamily::Google), $this->mailjet, $this->at());
+
+        $groups = array_column($this->service()->overview()['groups'], 'rows', 'label');
+
+        $this->assertCount(1, $groups['Proposé par les boîtes témoins'] ?? []);
     }
 
     /** A proposal under a person's exception never applies, so it is not a row. */

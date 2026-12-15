@@ -1002,7 +1002,8 @@ class OutboundMailController extends AbstractController
         return ($count > 1
             ? sprintf('%d exceptions d’acheminement désignent', $count)
             : 'Une exception d’acheminement désigne')
-            . ' un relais désactivé dans sa voie : ce choix est ignoré jusqu’à la réactivation du relais.';
+            . ' un relais qu’elle ne peut pas utiliser (désactivé, supprimé ou sans serveur SMTP) :'
+            . ' ce choix est ignoré tant que le relais n’est pas utilisable dans sa voie.';
     }
 
     /**
