@@ -394,6 +394,47 @@ final class RentalPrivacyTest extends ModulePrivacyTestCase
     }
 
     /**
+     * A superadmin's actions name their account, not a member (issue
+     * #1418): erasing the account lets go of every one of those columns,
+     * and another account's stay.
+     */
+    public function testASuperadminsActionsLoseTheirAccountAndAnothersStay(): void
+    {
+        $booking = $this->booking('LOC-1', 'renter@example.org', 'Léa Dupont', 'confirmed');
+        $insert = fn(string $sql, array $values) => $this->pdo->prepare($sql)->execute($values);
+        $insert(
+            "INSERT INTO rental_blocks (asset_id, start_date, end_date, created_by_account_id)
+             VALUES (?, '2026-12-24', '2026-12-26', ?)",
+            [$this->assetId, 7]
+        );
+        $insert(
+            'INSERT INTO rental_booking_comments (booking_id, author_account_id, body_encrypted) VALUES (?, ?, ?)',
+            [$booking, 7, 'x']
+        );
+        $insert(
+            'INSERT INTO rental_booking_comments (booking_id, author_account_id, body_encrypted) VALUES (?, ?, ?)',
+            [$booking, 8, 'x']
+        );
+        $insert(
+            "INSERT INTO rental_booking_milestone_marks (booking_id, milestone_key, marked_by_account_id, marked_at)
+             VALUES (?, 'final_settlement', ?, '2027-01-02 10:00:00')",
+            [$booking, 7]
+        );
+        $subject = new PrivacySubject([], [7]);
+        $provider = new RentalPersonalDataProvider($this->context);
+
+        $preview = $provider->erasurePreview($subject, self::erasureContext());
+        $this->assertSame(3, self::lineCount($preview, 'recorded_actions'));
+        $this->eraseAsPreviewed($provider, $subject);
+
+        $this->assertSame(0, $this->countWhere('rental_blocks', 'created_by_account_id IS NOT NULL'));
+        $this->assertSame(0, $this->countWhere('rental_booking_milestone_marks', 'marked_by_account_id IS NOT NULL'));
+        $this->assertSame(2, $this->countWhere('rental_booking_comments', 'booking_id = ?', [$booking]), 'They stay.');
+        $this->assertSame(1, $this->countWhere('rental_booking_comments', 'author_account_id = ?', [8]));
+        $this->assertSame(0, $this->countWhere('rental_booking_comments', 'author_account_id = ?', [7]));
+    }
+
+    /**
      * Chantier RGPD, IT-06: the versions of the privacy policy the bookings
      * cite are named once each, so the daily purge never deletes the text a
      * renter took note of — and a booking that recorded no version cites

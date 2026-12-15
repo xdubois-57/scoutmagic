@@ -19,6 +19,7 @@ use Core\Http\Request;
 use Core\Http\Response;
 use Core\Member\MemberService;
 use Core\Security\AuthSession;
+use Core\Security\UserAccountRepository;
 use Core\Security\CsrfGuard;
 use Core\View\EditableContentService;
 use Core\Service\DateInput;
@@ -294,7 +295,13 @@ class RentalManagementController extends AbstractController
          * booking's history (issue #1355, D3) — a superadmin has no member
          * to name. Null records such a change with no author.
          */
-        private ?BookingAudit $bookingAudit = null
+        private ?BookingAudit $bookingAudit = null,
+        /**
+         * Names the account of an action no member did — a superadmin's
+         * comment, ticked step or modification (issue #1418). Null leaves
+         * such an author unnamed.
+         */
+        private ?UserAccountRepository $accountNames = null
     ) {
         parent::__construct($twig);
     }
@@ -1084,7 +1091,8 @@ class RentalManagementController extends AbstractController
         $marks = [];
         $marked = $this->decorateWithAuthors(
             $this->milestoneMarkService?->marksFor($booking->id) ?? [],
-            'marked_by_member_id'
+            'marked_by_member_id',
+            'marked_by_account_id'
         );
         foreach ($marked as $key => $mark) {
             if ($mark['marked_at'] instanceof \DateTimeImmutable) {
@@ -4642,13 +4650,15 @@ class RentalManagementController extends AbstractController
         $service = $this->modificationService;
         $modifications = $service?->history($booking->id) ?? [];
         // « Par » — who made each one: the member who created it, the one
-        // who applied or cancelled it when somebody did.
+        // who applied or cancelled it when somebody did. A superadmin is
+        // their account, never a member (issue #1418).
         $authors = [];
         foreach ($this->decorateWithAuthors(array_map(
-            static fn($m): array => [
-                'id' => $m->id,
-                'author_member_id' => $m->closedByMemberId ?? $m->createdByMemberId,
-            ],
+            static fn($m): array => $m->closedByMemberId !== null || $m->closedByAccountId !== null
+                ? ['id' => $m->id, 'author_member_id' => $m->closedByMemberId,
+                    'author_account_id' => $m->closedByAccountId]
+                : ['id' => $m->id, 'author_member_id' => $m->createdByMemberId,
+                    'author_account_id' => $m->createdByAccountId],
             $modifications
         )) as $row) {
             $authors[$row['id']] = $row['author_name'];
@@ -5163,8 +5173,9 @@ class RentalManagementController extends AbstractController
         // A superadmin acts as their account, with no member (issue #1355,
         // D3): the first member linked to their address may be a child they
         // are the parent of, and the history would then name that child.
-        // Every `*_by_member_id` column stays empty, and the booking's
-        // history names the account instead.
+        // Every `*_by_member_id` column stays empty; the `*_by_account_id`
+        // beside it and the booking's history name the account instead
+        // (issue #1418, ActingAccount).
         if ($this->authorizationService->isSuperAdmin($email)) {
             $this->bookingAudit?->attributeUnnamedChangesTo(AuthSession::getUserAccountId());
 
@@ -5190,7 +5201,8 @@ class RentalManagementController extends AbstractController
     }
 
     /**
-     * Attaches a display name to rows carrying a member id.
+     * Attaches a display name to rows carrying a member id — or, when no
+     * member, an account id (issue #1418).
      *
      * Resolved here rather than in a template, and in one batch rather than
      * per row: a booking with forty history entries must not mean forty
@@ -5200,8 +5212,11 @@ class RentalManagementController extends AbstractController
      * @param array<TKey, array<string, mixed>> $rows
      * @return array<TKey, array<string, mixed>>
      */
-    private function decorateWithAuthors(array $rows, string $key = 'author_member_id'): array
-    {
+    private function decorateWithAuthors(
+        array $rows,
+        string $key = 'author_member_id',
+        string $accountKey = 'author_account_id'
+    ): array {
         $memberIds = array_values(array_unique(array_filter(array_map(
             static fn(array $row) => isset($row[$key]) && is_int($row[$key]) ? $row[$key] : null,
             $rows
@@ -5211,12 +5226,40 @@ class RentalManagementController extends AbstractController
             ? []
             : $this->memberService->findDisplayNamesByMemberIds($memberIds, $this->scoutYearId());
 
+        // An action no member did is its account's — a superadmin's, who
+        // acts as no member (issue #1418, D3 of #1355). Named the way the
+        // booking's history names it, by the account's own name; one
+        // whose name is blank is still somebody, never « Auteur inconnu ».
+        $accountIds = array_values(array_unique(array_filter(array_map(
+            static fn(array $row) => (!isset($row[$key]) || !is_int($row[$key]))
+                && isset($row[$accountKey]) && is_int($row[$accountKey]) ? $row[$accountKey] : null,
+            $rows
+        ))));
+        $accountNames = $accountIds === [] || $this->accountNames === null
+            ? []
+            : $this->accountNames->findNamesByIds($accountIds);
+
         foreach ($rows as $index => $row) {
             $memberId = isset($row[$key]) && is_int($row[$key]) ? $row[$key] : null;
-            $rows[$index]['author_name'] = $memberId !== null ? ($names[$memberId] ?? null) : null;
+            $accountId = isset($row[$accountKey]) && is_int($row[$accountKey]) ? $row[$accountKey] : null;
+            $rows[$index]['author_name'] = match (true) {
+                $memberId !== null => $names[$memberId] ?? null,
+                $accountId !== null && isset($accountNames[$accountId]) => self::accountName($accountNames[$accountId]),
+                default => null,
+            };
         }
 
         return $rows;
+    }
+
+    /**
+     * @param array{first_name: ?string, last_name: ?string} $name
+     */
+    private static function accountName(array $name): string
+    {
+        $full = trim(($name['first_name'] ?? '') . ' ' . ($name['last_name'] ?? ''));
+
+        return $full !== '' ? $full : 'Compte sans nom';
     }
 
     /**

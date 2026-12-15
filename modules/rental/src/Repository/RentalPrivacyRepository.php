@@ -65,6 +65,20 @@ class RentalPrivacyRepository
     ];
 
     private const COUNT_ACCOUNT_ACTIONS = [
+        // The account twins of the member columns above (issue #1418): a
+        // superadmin acts as their account, never as a member.
+        'SELECT COUNT(*) FROM rental_blocks WHERE created_by_account_id IN ({in})',
+        'SELECT COUNT(*) FROM rental_booking_comments WHERE author_account_id IN ({in})',
+        'SELECT COUNT(*) FROM rental_booking_milestone_marks WHERE marked_by_account_id IN ({in})',
+        'SELECT COUNT(*) FROM rental_booking_modifications WHERE created_by_account_id IN ({in})
+            OR sent_by_account_id IN ({in}) OR closed_by_account_id IN ({in})',
+        'SELECT COUNT(*) FROM rental_documents WHERE created_by_account_id IN ({in})',
+        'SELECT COUNT(*) FROM rental_meter_readings WHERE recorded_by_account_id IN ({in})',
+        'SELECT COUNT(*) FROM rental_incidents'
+            . ' WHERE decided_by_account_id IN ({in}) OR created_by_account_id IN ({in})',
+        'SELECT COUNT(*) FROM rental_incident_photos WHERE created_by_account_id IN ({in})',
+        'SELECT COUNT(*) FROM rental_settlements'
+            . ' WHERE validated_by_account_id IN ({in}) OR created_by_account_id IN ({in})',
         'SELECT COUNT(*) FROM rental_inventory_validations WHERE validated_by_account_id IN ({in})',
         'SELECT COUNT(*) FROM rental_conditions_versions WHERE created_by_user_account_id IN ({in})',
         // The kept bookings only (the condition of keptBookings()): the others are deleted.
@@ -74,6 +88,20 @@ class RentalPrivacyRepository
     ];
 
     private const CLEAR_ACCOUNT_ACTIONS = [
+        'UPDATE rental_blocks SET created_by_account_id = NULL WHERE created_by_account_id IN ({in})',
+        'UPDATE rental_booking_comments SET author_account_id = NULL WHERE author_account_id IN ({in})',
+        'UPDATE rental_booking_milestone_marks SET marked_by_account_id = NULL WHERE marked_by_account_id IN ({in})',
+        'UPDATE rental_booking_modifications SET created_by_account_id = NULL'
+            . ' WHERE created_by_account_id IN ({in})',
+        'UPDATE rental_booking_modifications SET sent_by_account_id = NULL WHERE sent_by_account_id IN ({in})',
+        'UPDATE rental_booking_modifications SET closed_by_account_id = NULL WHERE closed_by_account_id IN ({in})',
+        'UPDATE rental_documents SET created_by_account_id = NULL WHERE created_by_account_id IN ({in})',
+        'UPDATE rental_meter_readings SET recorded_by_account_id = NULL WHERE recorded_by_account_id IN ({in})',
+        'UPDATE rental_incidents SET decided_by_account_id = NULL WHERE decided_by_account_id IN ({in})',
+        'UPDATE rental_incidents SET created_by_account_id = NULL WHERE created_by_account_id IN ({in})',
+        'UPDATE rental_incident_photos SET created_by_account_id = NULL WHERE created_by_account_id IN ({in})',
+        'UPDATE rental_settlements SET validated_by_account_id = NULL WHERE validated_by_account_id IN ({in})',
+        'UPDATE rental_settlements SET created_by_account_id = NULL WHERE created_by_account_id IN ({in})',
         'UPDATE rental_inventory_validations SET validated_by_account_id = NULL'
             . ' WHERE validated_by_account_id IN ({in})',
         'UPDATE rental_conditions_versions SET created_by_user_account_id = NULL'

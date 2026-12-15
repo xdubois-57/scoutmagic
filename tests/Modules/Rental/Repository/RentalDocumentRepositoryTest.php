@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Tests\Modules\Rental\Repository;
 
+use Modules\Rental\Audit\ActingAccount;
 use Modules\Rental\Document\DocumentType;
 use Modules\Rental\Repository\RentalDocumentRepository;
 use PHPUnit\Framework\TestCase;
@@ -88,6 +89,21 @@ class RentalDocumentRepositoryTest extends TestCase
      * Ghostscript drew it, and handed to the booking the copy moves to —
      * its `files` row is what the ownership checker reads.
      */
+    /** A superadmin files a document as their account, never as a member (issue #1418). */
+    public function testWithNoMemberTheDocumentNamesTheActingAccount(): void
+    {
+        $acting = new ActingAccount();
+        $acting->actAs(9);
+        $repository = new RentalDocumentRepository($this->pdo, $acting);
+
+        $id = $repository->create(1, 1, DocumentType::SIGNED_COPY, 1, false, null, null);
+
+        $this->assertSame(
+            9,
+            (int) $this->pdo->query("SELECT created_by_account_id FROM rental_documents WHERE id = {$id}")->fetchColumn()
+        );
+    }
+
     public function testAReviewCopyIsKeptAndFollowsItsCopyToAnotherBooking(): void
     {
         $files = new \Core\File\FileRepository($this->pdo);

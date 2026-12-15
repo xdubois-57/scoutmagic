@@ -13917,7 +13917,14 @@ if ($isEnabled('rental')) {
     $rentalAssetReminderRepository = new \Modules\Rental\Repository\RentalAssetReminderRepository($pdo);
     // A booking's modifications (#927, chantier §2.3) — and, while one is
     // in progress, the third source of occupancies: its new dates.
-    $rentalModificationRepository = new \Modules\Rental\Repository\RentalModificationRepository($pdo);
+    // The account behind this request's actions that name no member — a
+    // superadmin's (issue #1418): set once by the managed space, read by
+    // the history and by every repository that records an author.
+    $rentalActingAccount = new \Modules\Rental\Audit\ActingAccount();
+    $rentalModificationRepository = new \Modules\Rental\Repository\RentalModificationRepository(
+        $pdo,
+        $rentalActingAccount
+    );
     // The booking's own change history (§6.15) now goes through Core\Audit
     // (§8.66), like Camps' and every other per-entity timeline: one storage
     // rule (every value encrypted), one partial, one JSON pagination route.
@@ -13930,7 +13937,8 @@ if ($isEnabled('rental')) {
             $memberService,
             $userAccountRepo,
             $scoutYearService
-        )
+        ),
+        $rentalActingAccount
     );
     $rentalBookingService = new \Modules\Rental\Service\RentalBookingService(
         $rentalBookingRepository,
@@ -13950,7 +13958,7 @@ if ($isEnabled('rental')) {
             $settingService
         )
     );
-    $rentalBlockRepository = new \Modules\Rental\Repository\RentalBlockRepository($pdo);
+    $rentalBlockRepository = new \Modules\Rental\Repository\RentalBlockRepository($pdo, $rentalActingAccount);
     $rentalOccupancyProviders = [$rentalBookingService, $rentalBlockRepository, $rentalModificationRepository];
     $rentalAvailabilityService = new \Modules\Rental\Service\RentalAvailabilityService(
         new \Modules\Rental\Availability\AvailabilityCalculator(),
@@ -13982,7 +13990,11 @@ if ($isEnabled('rental')) {
             );
         }
     );
-    $rentalCommentRepository = new \Modules\Rental\Repository\RentalBookingCommentRepository($pdo, $encryptionService);
+    $rentalCommentRepository = new \Modules\Rental\Repository\RentalBookingCommentRepository(
+        $pdo,
+        $encryptionService,
+        $rentalActingAccount
+    );
     // Payments (§6.19, §6.20). Every Finance dependency is nullable and
     // stays null when the module is disabled — the service then degrades to
     // "no receivable, no QR, nothing raised" and the rest of `rental` is
@@ -14073,7 +14085,7 @@ if ($isEnabled('rental')) {
     // (§6.24, §6.25, §6.27). The PDF path reuses dompdf through
     // Core\Pdf\DocumentPdfService — no new PDF dependency — and every file
     // lands under storage/ and is served only through FileAccessGuard.
-    $rentalDocumentRepository = new \Modules\Rental\Repository\RentalDocumentRepository($pdo);
+    $rentalDocumentRepository = new \Modules\Rental\Repository\RentalDocumentRepository($pdo, $rentalActingAccount);
     $rentalDocumentService = new \Modules\Rental\Service\RentalDocumentService(
         $rentalDocumentRepository,
         $rentalBookingRepository,
@@ -14092,7 +14104,11 @@ if ($isEnabled('rental')) {
         // ...and the account the renter pays on (issue #977).
         $rentalPaymentService
     );
-    $rentalStayRepository = new \Modules\Rental\Repository\RentalStayRepository($pdo, $encryptionService);
+    $rentalStayRepository = new \Modules\Rental\Repository\RentalStayRepository(
+        $pdo,
+        $encryptionService,
+        $rentalActingAccount
+    );
     // « À retenir sur la caution » kept the same money as « Facturer »,
     // capped at the deposit (#980). MigrationRunner is DDL-only, so the
     // conversion of the incidents already decided that way runs here, once,
@@ -14117,7 +14133,7 @@ if ($isEnabled('rental')) {
     // « Marquer comme fait » on the steps the site cannot derive — the
     // walk-throughs of an asset with no inventory (issue #462).
     $rentalMilestoneMarkService = new \Modules\Rental\Service\RentalMilestoneMarkService(
-        new \Modules\Rental\Repository\RentalMilestoneMarkRepository($pdo),
+        new \Modules\Rental\Repository\RentalMilestoneMarkRepository($pdo, $rentalActingAccount),
         $rentalBookingAudit
     );
     // A booking's checklist, for the dashboard and for the renter's
@@ -14203,7 +14219,7 @@ if ($isEnabled('rental')) {
         $rentalBookingRepository,
         $rentalBookingAudit,
         $rentalPaymentService,
-        new \Modules\Rental\Repository\RentalMilestoneMarkRepository($pdo),
+        new \Modules\Rental\Repository\RentalMilestoneMarkRepository($pdo, $rentalActingAccount),
         new \Modules\Rental\Repository\RentalReminderRepository($pdo)
     );
 
@@ -14450,7 +14466,8 @@ if ($isEnabled('rental')) {
             \Core\Image\PhotoNormalizer::forThisServer(),
             $imageVariantService,
             // A superadmin's actions are named by their account (#1355, D3).
-            $rentalBookingAudit
+            $rentalBookingAudit,
+            $userAccountRepo
         )
     );
     $frontController->registerController(

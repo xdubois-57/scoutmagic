@@ -1601,6 +1601,132 @@ class RentalManagementControllerTest extends TestCase
         $this->assertSame(5, $last->actorUserAccountId);
     }
 
+    /**
+     * A superadmin's comment and ticked step are theirs, under their
+     * account's name (issue #1418) — never « Auteur inconnu », never one of
+     * the animés linked to their address (D3 of #1355), whether they have
+     * such animés or no member record at all.
+     *
+     * @param int[] $linkedMemberIds
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('superAdminLinks')]
+    public function testASuperadminsCommentAndTickedStepNameTheirAccount(array $linkedMemberIds): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $this->confirm($booking);
+        $this->actAsWiredSuperadmin($linkedMemberIds, 'Sophie', 'Admin');
+
+        $this->post('/mes-locations/commentaire', 'addComment', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'body' => 'Clés laissées chez le voisin.',
+        ]);
+        $this->assertSame(302, $this->markStep($booking, 'final_settlement')->getStatusCode());
+
+        $comment = $this->pdo->query('SELECT author_member_id, author_account_id FROM rental_booking_comments')
+            ->fetch(\PDO::FETCH_ASSOC);
+        $this->assertSame([null, 5], [$comment['author_member_id'], (int) $comment['author_account_id']]);
+        $page = (string) $this->bookingPage('local-saint-georges', $booking->id)->getBody();
+        $body = html_entity_decode($page, ENT_QUOTES);
+        $this->assertStringContainsString('Sophie Admin —', $body);
+        $this->assertStringNotContainsString('Auteur inconnu', $body);
+        $this->assertStringNotContainsString('Animé Fictif', $body);
+        $this->assertStringContainsString('Coché à la main par Sophie Admin', self::step($body, 'final_settlement'));
+    }
+
+    /** An account with no name still is somebody: never « Auteur inconnu ». */
+    public function testASuperadminWithNoNameIsNotAnUnknownAuthor(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $this->actAsWiredSuperadmin([], null, null);
+
+        $this->post('/mes-locations/commentaire', 'addComment', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'body' => 'Rien à signaler.',
+        ]);
+
+        $body = (string) $this->bookingPage('local-saint-georges', $booking->id)->getBody();
+        $this->assertStringContainsString('Compte sans nom —', $body);
+        $this->assertStringNotContainsString('Auteur inconnu', $body);
+    }
+
+    /**
+     * A manager who is a member keeps their attribution: the member is
+     * written, no account beside it, even with an account acting set.
+     */
+    public function testAManagerWhoIsAMemberStaysTheAuthor(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $acting = $this->wireActingAccount();
+        $acting->actAs(5);
+
+        $this->post('/mes-locations/commentaire', 'addComment', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'body' => 'Groupe ponctuel.',
+        ]);
+
+        $comment = $this->pdo->query('SELECT author_member_id, author_account_id FROM rental_booking_comments')
+            ->fetch(\PDO::FETCH_ASSOC);
+        $this->assertNotNull($comment['author_member_id']);
+        $this->assertNull($comment['author_account_id']);
+    }
+
+    /**
+     * Logs a superadmin in (account 5) the way public/index.php wires the
+     * page: one ActingAccount shared by the history and the repositories
+     * that record an author, and the account names for the display.
+     *
+     * @param int[] $linkedMemberIds
+     */
+    private function actAsWiredSuperadmin(array $linkedMemberIds, ?string $firstName, ?string $lastName): void
+    {
+        $this->pdo->prepare(
+            'INSERT INTO user_accounts
+                (id, email_encrypted, email_blind_index, first_name_encrypted, last_name_encrypted)
+             VALUES (5, ?, ?, ?, ?)'
+        )->execute([
+            $this->encryption->encrypt('super@test.be', 'user_accounts.email'),
+            $this->encryption->blindIndex('super@test.be', 'email'),
+            $firstName !== null ? $this->encryption->encrypt($firstName, 'user_accounts.first_name') : null,
+            $lastName !== null ? $this->encryption->encrypt($lastName, 'user_accounts.last_name') : null,
+        ]);
+        $this->wireActingAccount();
+        $this->loginAsSuperAdmin($linkedMemberIds);
+    }
+
+    private function wireActingAccount(): \Modules\Rental\Audit\ActingAccount
+    {
+        $acting = new \Modules\Rental\Audit\ActingAccount();
+        $audit = new \Modules\Rental\Audit\BookingAudit(
+            new \Core\Audit\AuditService(new \Core\Audit\AuditRepository($this->pdo, $this->encryption)),
+            null,
+            $acting
+        );
+        $set = fn(string $property, mixed $value) => (new \ReflectionProperty(
+            RentalManagementController::class,
+            $property
+        ))->setValue($this->controller, $value);
+        $set('bookingAudit', $audit);
+        $comments = new RentalBookingCommentRepository($this->pdo, $this->encryption, $acting);
+        $set('commentRepository', $comments);
+        // A comment is written by the operations service, as wired in
+        // public/index.php with the same repository.
+        (new \ReflectionProperty(RentalOperationsService::class, 'commentRepository'))
+            ->setValue($this->operationsService, $comments);
+        $set('milestoneMarkService', new \Modules\Rental\Service\RentalMilestoneMarkService(
+            new \Modules\Rental\Repository\RentalMilestoneMarkRepository($this->pdo, $acting),
+            $audit
+        ));
+        $set('accountNames', new \Core\Security\UserAccountRepository($this->pdo, $this->encryption));
+
+        return $acting;
+    }
+
     public function testTheUnitStaffGetsTheFreeField(): void
     {
         $this->loginAsUnitStaff();

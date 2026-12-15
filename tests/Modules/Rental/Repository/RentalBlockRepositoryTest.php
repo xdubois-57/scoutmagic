@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Tests\Modules\Rental\Repository;
 
+use Modules\Rental\Audit\ActingAccount;
 use Modules\Rental\Repository\RentalBlock;
 use Modules\Rental\Repository\RentalBlockRepository;
 use PHPUnit\Framework\TestCase;
@@ -34,6 +35,29 @@ class RentalBlockRepositoryTest extends TestCase
 
         $this->pdo->exec("INSERT INTO rental_assets (asset_type, name, slug) VALUES ('Local', 'Local', 'local')");
         $this->assetId = (int) $this->pdo->lastInsertId();
+    }
+
+    /** A superadmin blocks dates as their account, never as a member (issue #1418). */
+    public function testWithNoMemberTheBlockNamesTheActingAccount(): void
+    {
+        $acting = new ActingAccount();
+        $acting->actAs(9);
+        $repository = new RentalBlockRepository($this->pdo, $acting);
+
+        $repository->create($this->assetId, '2027-07-01', '2027-07-10', null, null);
+        $repository->create($this->assetId, '2027-08-01', '2027-08-10', null, 7);
+
+        $this->assertSame(
+            [[null, 9], [7, null]],
+            array_map(
+                static fn(array $row) => [
+                    $row['created_by_member_id'] !== null ? (int) $row['created_by_member_id'] : null,
+                    $row['created_by_account_id'] !== null ? (int) $row['created_by_account_id'] : null,
+                ],
+                $this->pdo->query('SELECT created_by_member_id, created_by_account_id FROM rental_blocks ORDER BY id')
+                    ->fetchAll(\PDO::FETCH_ASSOC)
+            )
+        );
     }
 
     public function testAPeriodTheDatabaseRefusesLeavesTheCalendarAsItWas(): void

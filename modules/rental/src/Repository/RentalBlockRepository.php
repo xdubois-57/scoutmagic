@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\Rental\Repository;
 
 use Core\Service\DateInput;
+use Modules\Rental\Audit\ActingAccount;
 use Modules\Rental\Availability\Occupancy;
 use Modules\Rental\Availability\OccupancyProvider;
 
@@ -31,8 +32,14 @@ use Modules\Rental\Availability\OccupancyProvider;
  */
 class RentalBlockRepository implements OccupancyProvider
 {
-    public function __construct(private \PDO $pdo)
-    {
+    /**
+     * `$actingAccount` names the account beside an author member left empty
+     * (issue #1418): a superadmin's, who acts as no member.
+     */
+    public function __construct(
+        private \PDO $pdo,
+        private ActingAccount $actingAccount = new ActingAccount()
+    ) {
     }
 
     public function create(
@@ -43,8 +50,9 @@ class RentalBlockRepository implements OccupancyProvider
         ?int $createdByMemberId
     ): int {
         $stmt = $this->pdo->prepare(
-            'INSERT INTO rental_blocks (asset_id, start_date, end_date, reason, created_by_member_id, created_at)
-             VALUES (?, ?, ?, ?, ?, ?)'
+            'INSERT INTO rental_blocks
+                (asset_id, start_date, end_date, reason, created_by_member_id, created_by_account_id, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $assetId,
@@ -52,6 +60,7 @@ class RentalBlockRepository implements OccupancyProvider
             $endDate,
             $reason,
             $createdByMemberId,
+            $this->actingAccount->besideMember($createdByMemberId),
             (new \DateTimeImmutable())->format('Y-m-d H:i:s'),
         ]);
 

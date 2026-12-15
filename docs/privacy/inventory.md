@@ -556,7 +556,7 @@ gestionnaires (M). Destinataires : les gestionnaires du bien, le staff ; finance
 |---|---|---|---|
 | `rental_bookings` et tout ce qui en dépend : `rental_booking_emails`, `_sent_emails`, `_comments`, `_milestone_marks`, `_modifications`, `_mail_reads`, `rental_documents` (+ fichiers chiffrés), `_booking_document_texts`, `_meter_readings`, `_booking_inventory`, `_inventory_validations`, `rental_incidents`, `_incident_photos`, `rental_settlements`, `entity_changes` (`rental_booking`) | **T** · nom, e-mail, téléphone, organisation, facturation, contact sur place, objet, commentaires, contrats, factures, états des lieux signés, photos, courrier ; M (gestionnaires agissants) | **7 ans** après la clôture de l'année scoute de son dernier fait — le plus récent du départ, de `received_at`, de `final_at`, de la dernière entrée de `entity_changes` et du dernier paiement imputé (#1533) —, `purge_retention_years` (`RentalRetentionService::purge()`, `RentalBookingRepository::findOutOfRetention()`) ; demandes refusées et annulées comprises | **conservées** (contrat, facturation) jusqu'à cette échéance quand la réservation a donné lieu à un contrat ou un paiement — confirmée ou close, conditions acceptées, créance, caution traitée (IT-03) ; sinon supprimées avec leurs fichiers et les adresses apprises — hormis un fichier qu'une réservation gardée nomme encore (il lui est confié) et celui d'un document venu par courriel, qui est le fichier du message et que `inbound_mail` supprime avec lui. Le courrier rattaché suit : les références supprimées passent à `inbound_mail` (D4). Les créances Finance de la réservation purgée sont supprimées elles aussi, que le module « Finances » soit activé ou désactivé (#1806) |
 | `rental_booking_aggregates` | aucune personne (bien, mois, jours, montant) | non appliquée | — (précédent de D3) |
-| `rental_asset_managers`, `rental_blocks`, `rental_reminders_sent` | M · gestionnaire (sans clé vers `members`) | non appliquée ; rappels : non vérifié | gestionnaire retiré ; les colonnes `*_member_id` des actions (sans clé étrangère) passent à NULL par le fournisseur |
+| `rental_asset_managers`, `rental_blocks`, `rental_reminders_sent` | M · gestionnaire (sans clé vers `members`) | non appliquée ; rappels : non vérifié | gestionnaire retiré ; les colonnes `*_member_id` des actions (sans clé étrangère) passent à NULL par le fournisseur, et leurs jumelles `*_by_account_id` — l'auteur d'une action d'un superadmin, qui agit sans membre (#1418) — à l'effacement du compte |
 | `rental_assets` | téléphone d'urgence chiffré ; bailleur (l'unité) en clair | tant que le bien | hors périmètre |
 | `rental_conditions_versions`, `rental_compliance_items`, grilles et tarifs | A (auteur) | — | auteur → NULL |
 
@@ -680,7 +680,8 @@ un compte auteur dans chaque module.
 
 **Colonnes de compte ou de membre sans clé étrangère** (rien ne les détache, seul le fournisseur) :
 `social_publications.user_account_id`, `social_communications.created_by`, les colonnes
-`*_member_id` de `rental` (gestionnaires et actions). Le test d'architecture les repère par leur nom.
+`*_member_id` de `rental` (gestionnaires et actions) et les `*_account_id` de ses actions (#1418). Le test d'architecture
+les repère par leur nom.
 
 **Lignes d'un compte que rien n'emporte** : `push_subscription_request_log` et
 `security_alert_slots` n'ont aucune clé étrangère vers `user_accounts`

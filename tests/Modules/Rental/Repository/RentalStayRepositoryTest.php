@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Modules\Rental\Repository;
 
 use Core\Security\EncryptionService;
+use Modules\Rental\Audit\ActingAccount;
 use Modules\Rental\Repository\RentalStayRepository;
 use Modules\Rental\Stay\IncidentDecision;
 use Modules\Rental\Stay\InventoryKind;
@@ -1022,6 +1023,42 @@ class RentalStayRepositoryTest extends TestCase
         ]);
 
         return (int) $this->pdo->lastInsertId();
+    }
+
+    /**
+     * A superadmin records a reading, an incident with its photos, a
+     * decision and a settlement as their account, never as a member
+     * (issue #1418); a member acting keeps the member alone.
+     */
+    public function testWithNoMemberTheStayRecordsTheActingAccount(): void
+    {
+        $acting = new ActingAccount();
+        $acting->actAs(9);
+        $repository = new RentalStayRepository($this->pdo, $this->encryption, $acting);
+        $now = new \DateTimeImmutable('2027-07-17 18:00:00');
+        $meterId = $this->meter();
+
+        $repository->saveReading($this->bookingId, $meterId, ReadingPhase::ARRIVAL, 1_000_000, $now, null, null, null);
+        $incident = $repository->createIncident($this->bookingId, 'Vitre cassée', 4500, [12], null);
+        $this->assertNotNull($incident);
+        $repository->addIncidentPhotos($incident, $this->bookingId, [13], 7, 5);
+        $repository->decideIncident($incident, IncidentDecision::CHARGE, 4000, null);
+        $settlement = $repository->createSettlement($this->bookingId, 1, null, [], 46200, 0, 46200, 0, 0, null);
+        $repository->validateSettlement($settlement, null);
+
+        $column = fn(string $sql): array => array_map(
+            static fn($value) => $value !== null ? (int) $value : null,
+            $this->pdo->query($sql)->fetchAll(\PDO::FETCH_COLUMN)
+        );
+        $this->assertSame([9], $column('SELECT recorded_by_account_id FROM rental_meter_readings'));
+        $this->assertSame([9], $column('SELECT created_by_account_id FROM rental_incidents'));
+        $this->assertSame([9], $column('SELECT decided_by_account_id FROM rental_incidents'));
+        $this->assertSame(
+            [9, null],
+            $column('SELECT created_by_account_id FROM rental_incident_photos ORDER BY position')
+        );
+        $this->assertSame([9], $column('SELECT created_by_account_id FROM rental_settlements'));
+        $this->assertSame([9], $column('SELECT validated_by_account_id FROM rental_settlements'));
     }
 
     private function meter(): int

@@ -35,7 +35,11 @@ class RentalMilestoneMarkService
     }
 
     /**
-     * @return array<string, array{marked_at: \DateTimeImmutable, marked_by_member_id: ?int}>
+     * @return array<string, array{
+     *     marked_at: \DateTimeImmutable,
+     *     marked_by_member_id: ?int,
+     *     marked_by_account_id: ?int
+     * }>
      */
     public function marksFor(int $bookingId): array
     {
@@ -114,7 +118,13 @@ class RentalMilestoneMarkService
 
         foreach ($signatures as $other) {
             if ($other !== $milestoneKey) {
-                $this->repository->mark($bookingId, $other, $legacy['marked_by_member_id'], $legacy['marked_at']);
+                $this->repository->markAs(
+                    $bookingId,
+                    $other,
+                    $legacy['marked_by_member_id'],
+                    $legacy['marked_by_account_id'],
+                    $legacy['marked_at']
+                );
             }
         }
 

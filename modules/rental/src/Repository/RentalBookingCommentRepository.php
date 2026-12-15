@@ -10,6 +10,7 @@ namespace Modules\Rental\Repository;
 
 use Core\Security\EncryptionService;
 use Core\Service\DateInput;
+use Modules\Rental\Audit\ActingAccount;
 
 /**
  * Internal comments on a booking (§6.4, §6.6).
@@ -26,21 +27,28 @@ class RentalBookingCommentRepository
 {
     private const CTX_BODY = 'rental_booking_comments.body';
 
+    /**
+     * `$actingAccount` names the account beside an author member left empty
+     * (issue #1418): a superadmin's, who acts as no member.
+     */
     public function __construct(
         private \PDO $pdo,
-        private EncryptionService $encryption
+        private EncryptionService $encryption,
+        private ActingAccount $actingAccount = new ActingAccount()
     ) {
     }
 
     public function create(int $bookingId, ?int $authorMemberId, string $body): int
     {
         $stmt = $this->pdo->prepare(
-            'INSERT INTO rental_booking_comments (booking_id, author_member_id, body_encrypted, created_at)
-             VALUES (?, ?, ?, ?)'
+            'INSERT INTO rental_booking_comments
+                (booking_id, author_member_id, author_account_id, body_encrypted, created_at)
+             VALUES (?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $bookingId,
             $authorMemberId,
+            $this->actingAccount->besideMember($authorMemberId),
             $this->encryption->encrypt($body, self::CTX_BODY),
             (new \DateTimeImmutable())->format('Y-m-d H:i:s'),
         ]);
@@ -49,7 +57,13 @@ class RentalBookingCommentRepository
     }
 
     /**
-     * @return array<int, array{id: int, author_member_id: ?int, body: string, created_at: \DateTimeImmutable}>
+     * @return array<int, array{
+     *     id: int,
+     *     author_member_id: ?int,
+     *     author_account_id: ?int,
+     *     body: string,
+     *     created_at: \DateTimeImmutable
+     * }>
      */
     public function findForBooking(int $bookingId): array
     {
@@ -62,6 +76,7 @@ class RentalBookingCommentRepository
             fn(array $row) => [
                 'id' => (int) $row['id'],
                 'author_member_id' => $row['author_member_id'] !== null ? (int) $row['author_member_id'] : null,
+                'author_account_id' => $row['author_account_id'] !== null ? (int) $row['author_account_id'] : null,
                 'body' => $this->encryption->decrypt((string) $row['body_encrypted'], self::CTX_BODY),
                 'created_at' => DateInput::requireFromStorage((string) $row['created_at'], 'created_at'),
             ],

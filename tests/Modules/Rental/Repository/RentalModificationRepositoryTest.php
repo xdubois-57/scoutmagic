@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Tests\Modules\Rental\Repository;
 
 use Core\Security\EncryptionService;
+use Modules\Rental\Audit\ActingAccount;
 use Modules\Rental\Booking\ModificationStatus;
 use Modules\Rental\Booking\ModificationTerms;
 use Modules\Rental\Booking\RentalBooking;
@@ -187,6 +188,47 @@ final class RentalModificationRepositoryTest extends TestCase
         $this->assertFalse($this->repository->markCancelled($id, 5, $this->now));
         $this->assertNull($this->repository->findActiveFor($booking->id));
         $this->assertSame(ModificationStatus::APPLIED, $this->repository->findById($id)?->status);
+    }
+
+    /**
+     * A superadmin creates, sends and applies as their account, never as a
+     * member (issue #1418); a member acting keeps the member alone.
+     */
+    public function testWithNoMemberEachStepNamesTheActingAccount(): void
+    {
+        $acting = new ActingAccount();
+        $acting->actAs(9);
+        $repository = new RentalModificationRepository($this->pdo, $acting);
+        $booking = $this->booking();
+
+        $id = $repository->createDraft($booking, self::terms('2027-07-10', '2027-07-14'), null, $this->now);
+        $repository->markSent($id, 42, null, $this->now);
+        $repository->markApplied($id, 7, $this->now);
+
+        $modification = $repository->findById($id);
+        $this->assertNull($modification?->createdByMemberId);
+        $this->assertSame(9, $modification->createdByAccountId);
+        $this->assertSame(7, $modification->closedByMemberId);
+        $this->assertNull($modification->closedByAccountId);
+        $this->assertSame(
+            9,
+            (int) $this->pdo->query("SELECT sent_by_account_id FROM rental_booking_modifications WHERE id = {$id}")
+                ->fetchColumn()
+        );
+    }
+
+    /** Nobody acting — the expiry sweep — names nobody. */
+    public function testWithNobodyActingTheCancellationHasNoAuthor(): void
+    {
+        $booking = $this->booking();
+        $id = $this->repository->createDraft($booking, self::terms('2027-07-10', '2027-07-14'), null, $this->now);
+
+        $this->repository->cancelActiveFor($booking->id, null, $this->now);
+
+        $modification = $this->repository->findById($id);
+        $this->assertNull($modification?->closedByMemberId);
+        $this->assertNull($modification->closedByAccountId);
+        $this->assertNull($modification->createdByAccountId);
     }
 
     public function testTheBookingsEndCancelsItsProjectAndItsDocuments(): void

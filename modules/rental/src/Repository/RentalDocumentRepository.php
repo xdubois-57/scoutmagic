@@ -10,6 +10,7 @@ namespace Modules\Rental\Repository;
 
 use Core\File\AttachedFileRepository;
 use Core\Service\DateInput;
+use Modules\Rental\Audit\ActingAccount;
 use Modules\Rental\Document\DocumentType;
 use Modules\Rental\Document\RentalDocument;
 
@@ -29,8 +30,14 @@ class RentalDocumentRepository implements AttachedFileRepository
     /** Matches Service\RentalDocumentService::OWNER_TYPE, which a review copy is stored under. */
     private const REVIEW_FILE_OWNER_TYPE = 'rental_document';
 
-    public function __construct(private \PDO $pdo)
-    {
+    /**
+     * `$actingAccount` names the account beside an author member left empty
+     * (issue #1418): a superadmin's, who acts as no member.
+     */
+    public function __construct(
+        private \PDO $pdo,
+        private ActingAccount $actingAccount = new ActingAccount()
+    ) {
     }
 
     // ── Documents ───────────────────────────────────────────────────────
@@ -53,10 +60,10 @@ class RentalDocumentRepository implements AttachedFileRepository
         $stmt = $this->pdo->prepare(
             'INSERT INTO rental_documents
                 (booking_id, file_id, document_type, version, is_for_renter,
-                 generated_snapshot, created_by_member_id, created_at, source,
+                 generated_snapshot, created_by_member_id, created_by_account_id, created_at, source,
                  contract_document_id, modification_id,
                  settlement_id, billed_kept_cents, supplements_document_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $bookingId,
@@ -66,6 +73,7 @@ class RentalDocumentRepository implements AttachedFileRepository
             $isForRenter ? 1 : 0,
             $snapshot,
             $createdByMemberId,
+            $this->actingAccount->besideMember($createdByMemberId),
             (new \DateTimeImmutable())->format('Y-m-d H:i:s'),
             $source === RentalDocument::SOURCE_EMAIL
                 ? RentalDocument::SOURCE_EMAIL

@@ -10,6 +10,7 @@ namespace Modules\Rental\Repository;
 
 use Core\Security\EncryptionService;
 use Core\Service\DateInput;
+use Modules\Rental\Audit\ActingAccount;
 use Modules\Rental\Stay\Incident;
 use Modules\Rental\Stay\IncidentDecision;
 use Modules\Rental\Stay\IncidentPhoto;
@@ -56,9 +57,14 @@ class RentalStayRepository
     private const CTX_UNRECOVERED_REASON = 'rental_settlements.unrecovered_reason';
     private const CTX_INVENTORY_REMARK = 'rental_inventory_validations.remark';
 
+    /**
+     * `$actingAccount` names the account beside an author member left empty
+     * (issue #1418): a superadmin's, who acts as no member.
+     */
     public function __construct(
         private \PDO $pdo,
-        private EncryptionService $encryption
+        private EncryptionService $encryption,
+        private ActingAccount $actingAccount = new ActingAccount()
     ) {
     }
 
@@ -179,7 +185,8 @@ class RentalStayRepository
         if ($existing !== null) {
             $stmt = $this->pdo->prepare(
                 'UPDATE rental_meter_readings
-                 SET value_milli = ?, read_at = ?, file_id = ?, comment = ?, recorded_by_member_id = ?
+                 SET value_milli = ?, read_at = ?, file_id = ?, comment = ?, recorded_by_member_id = ?,
+                     recorded_by_account_id = ?
                  WHERE id = ?
                    AND NOT EXISTS (SELECT 1 FROM rental_inventory_validations v
                                     WHERE v.booking_id = ? AND v.phase IN (' . self::placeholders($phase) . '))'
@@ -193,6 +200,7 @@ class RentalStayRepository
                 $fileId ?? $existing->fileId,
                 $comment,
                 $recordedByMemberId,
+                $this->actingAccount->besideMember($recordedByMemberId),
                 $existing->id,
                 $bookingId,
                 ...self::frozenByValues($phase),
@@ -206,8 +214,8 @@ class RentalStayRepository
         $stmt = $this->pdo->prepare(
             'INSERT INTO rental_meter_readings
                 (booking_id, meter_id, phase, value_milli, read_at, file_id, comment, recorded_by_member_id, '
-                . 'created_at)
-             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? FROM (SELECT 1 AS one) AS single_row
+                . 'recorded_by_account_id, created_at)
+             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM (SELECT 1 AS one) AS single_row
               WHERE NOT EXISTS (SELECT 1 FROM rental_inventory_validations v
                                  WHERE v.booking_id = ? AND v.phase IN (' . self::placeholders($phase) . '))'
         );
@@ -220,6 +228,7 @@ class RentalStayRepository
             $fileId,
             $comment,
             $recordedByMemberId,
+            $this->actingAccount->besideMember($recordedByMemberId),
             (new \DateTimeImmutable())->format('Y-m-d H:i:s'),
             $bookingId,
             ...self::frozenByValues($phase),
@@ -689,11 +698,12 @@ class RentalStayRepository
             $createdByMemberId
         ): ?int {
             $now = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
+            $createdByAccountId = $this->actingAccount->besideMember($createdByMemberId);
             $stmt = $this->pdo->prepare(
                 'INSERT INTO rental_incidents
                     (booking_id, description_encrypted, proposed_amount_cents, decision, created_by_member_id, '
-                    . 'created_at)
-                 SELECT ?, ?, ?, ?, ?, ? FROM (SELECT 1 AS one) AS single_row
+                    . 'created_by_account_id, created_at)
+                 SELECT ?, ?, ?, ?, ?, ?, ? FROM (SELECT 1 AS one) AS single_row
                   WHERE NOT EXISTS (SELECT 1 FROM rental_inventory_validations v
                                      WHERE v.booking_id = ? AND v.phase = ?)'
             );
@@ -703,6 +713,7 @@ class RentalStayRepository
                 $proposedAmountCents,
                 IncidentDecision::PENDING->value,
                 $createdByMemberId,
+                $createdByAccountId,
                 $now,
                 $bookingId,
                 ReadingPhase::DEPARTURE->value,
@@ -716,11 +727,12 @@ class RentalStayRepository
 
             $photo = $this->pdo->prepare(
                 'INSERT INTO rental_incident_photos
-                    (incident_id, booking_id, file_id, position, created_by_member_id, created_at)
-                 VALUES (?, ?, ?, ?, ?, ?)'
+                    (incident_id, booking_id, file_id, position, created_by_member_id, created_by_account_id,
+                     created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)'
             );
             foreach ($fileIds as $index => $fileId) {
-                $photo->execute([$id, $bookingId, $fileId, $index + 1, $createdByMemberId, $now]);
+                $photo->execute([$id, $bookingId, $fileId, $index + 1, $createdByMemberId, $createdByAccountId, $now]);
             }
 
             return $id;
@@ -758,8 +770,9 @@ class RentalStayRepository
             $now = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
             $stmt = $this->pdo->prepare(
                 'INSERT INTO rental_incident_photos
-                    (incident_id, booking_id, file_id, position, created_by_member_id, created_at)
-                 SELECT ?, ?, ?, stats.next_position, ?, ?
+                    (incident_id, booking_id, file_id, position, created_by_member_id, created_by_account_id,
+                     created_at)
+                 SELECT ?, ?, ?, stats.next_position, ?, ?, ?
                    FROM (SELECT COALESCE(MAX(p.position), 0) + 1 AS next_position, COUNT(*) AS photo_count
                            FROM rental_incident_photos p
                           WHERE p.incident_id = ?) AS stats
@@ -774,6 +787,7 @@ class RentalStayRepository
                     $bookingId,
                     $fileId,
                     $createdByMemberId,
+                    $this->actingAccount->besideMember($createdByMemberId),
                     $now,
                     $incidentId,
                     $max,
@@ -895,7 +909,7 @@ class RentalStayRepository
         $stmt = $this->pdo->prepare(
             'UPDATE rental_incidents
              SET decision = ?, decided_amount_cents = ?, decided_at = ?, decided_by_member_id = ?,
-                 awaiting_encrypted = ?, reference_encrypted = ?, waive_reason_encrypted = ?
+                 decided_by_account_id = ?, awaiting_encrypted = ?, reference_encrypted = ?, waive_reason_encrypted = ?
              WHERE id = ?'
         );
         $stmt->execute([
@@ -903,6 +917,7 @@ class RentalStayRepository
             $decidedAmountCents,
             (new \DateTimeImmutable())->format('Y-m-d H:i:s'),
             $decidedByMemberId,
+            $this->actingAccount->besideMember($decidedByMemberId),
             $this->encryptOptional($awaiting, self::CTX_INCIDENT_AWAITING),
             $this->encryptOptional($reference, self::CTX_INCIDENT_REFERENCE),
             $this->encryptOptional($waiveReason, self::CTX_INCIDENT_WAIVE_REASON),
@@ -1166,8 +1181,8 @@ class RentalStayRepository
             'INSERT INTO rental_settlements
                 (booking_id, version, final_persons, lines_snapshot, total_cents, already_paid_cents,
                  balance_cents, security_deposit_withheld_cents, security_deposit_return_cents,
-                 created_by_member_id, created_at, kept_cents, incident_basis_hash)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                 created_by_member_id, created_by_account_id, created_at, kept_cents, incident_basis_hash)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $bookingId,
@@ -1183,6 +1198,7 @@ class RentalStayRepository
             $withheldCents,
             $returnCents,
             $createdByMemberId,
+            $this->actingAccount->besideMember($createdByMemberId),
             (new \DateTimeImmutable())->format('Y-m-d H:i:s'),
             $keptCents,
             $incidentBasisHash,
@@ -1219,6 +1235,7 @@ class RentalStayRepository
         ?int $keptCents = null
     ): bool {
         $now = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
+        $validatedByAccountId = $this->actingAccount->besideMember($validatedByMemberId);
         // kept_cents is written in the same compare-and-set, and only when
         // the version has none: a version recorded before #980 reads its
         // kept amount as « total + withheld », and validation rewrites the
@@ -1229,13 +1246,21 @@ class RentalStayRepository
         if ($securityDeposit === null) {
             $stmt = $this->pdo->prepare(
                 'UPDATE rental_settlements SET is_validated = 1, validated_at = ?, validated_by_member_id = ?,
-                        kept_cents = COALESCE(kept_cents, ?)
+                        validated_by_account_id = ?, kept_cents = COALESCE(kept_cents, ?)
                  WHERE id = ? AND is_validated = 0 AND ' . $noAssessment
             );
-            $stmt->execute([$now, $validatedByMemberId, $keptCents, $settlementId, IncidentDecision::PENDING->value]);
+            $stmt->execute([
+                $now,
+                $validatedByMemberId,
+                $validatedByAccountId,
+                $keptCents,
+                $settlementId,
+                IncidentDecision::PENDING->value,
+            ]);
         } else {
             $stmt = $this->pdo->prepare(
                 'UPDATE rental_settlements SET is_validated = 1, validated_at = ?, validated_by_member_id = ?,
+                        validated_by_account_id = ?,
                         security_deposit_withheld_cents = ?, security_deposit_return_cents = ?,
                         kept_cents = COALESCE(kept_cents, ?)
                  WHERE id = ? AND is_validated = 0 AND ' . $noAssessment
@@ -1243,6 +1268,7 @@ class RentalStayRepository
             $stmt->execute([
                 $now,
                 $validatedByMemberId,
+                $validatedByAccountId,
                 max(0, $securityDeposit['withheld_cents']),
                 max(0, $securityDeposit['return_cents']),
                 $keptCents,

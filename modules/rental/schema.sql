@@ -697,6 +697,8 @@ CREATE TABLE IF NOT EXISTS rental_blocks (
     reason VARCHAR(255) NULL,
 
     created_by_member_id INT UNSIGNED NULL,
+    -- The account when no member did it: a superadmin, who acts as no member (#1418).
+    created_by_account_id INT UNSIGNED NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     KEY idx_rental_blocks_window (asset_id, start_date, end_date),
@@ -812,6 +814,8 @@ CREATE TABLE IF NOT EXISTS rental_booking_comments (
     id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
     booking_id INT UNSIGNED NOT NULL,
     author_member_id INT UNSIGNED NULL,
+    -- The account when no member did it: a superadmin, who acts as no member (#1418).
+    author_account_id INT UNSIGNED NULL,
     body_encrypted BLOB NOT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -833,6 +837,8 @@ CREATE TABLE IF NOT EXISTS rental_booking_milestone_marks (
     booking_id INT UNSIGNED NOT NULL,
     milestone_key VARCHAR(40) NOT NULL,
     marked_by_member_id INT UNSIGNED NULL,
+    -- The account when no member did it: a superadmin, who acts as no member (#1418).
+    marked_by_account_id INT UNSIGNED NULL,
     marked_at DATETIME NOT NULL,
 
     UNIQUE KEY idx_rental_milestone_marks_unique (booking_id, milestone_key),
@@ -913,14 +919,20 @@ CREATE TABLE IF NOT EXISTS rental_booking_modifications (
     contract_document_id INT UNSIGNED NULL,
 
     created_by_member_id INT UNSIGNED NULL,
+    -- The account when no member did it: a superadmin, who acts as no member (#1418).
+    created_by_account_id INT UNSIGNED NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     sent_at DATETIME NULL,
     sent_by_member_id INT UNSIGNED NULL,
+    -- The account when no member did it: a superadmin, who acts as no member (#1418).
+    sent_by_account_id INT UNSIGNED NULL,
     -- Applied (countersigned, or applied directly) or cancelled: when, and
     -- by whom. NULL member on a cancellation the booking's own end caused.
     closed_at DATETIME NULL,
     closed_by_member_id INT UNSIGNED NULL,
+    -- The account when no member did it: a superadmin, who acts as no member (#1418).
+    closed_by_account_id INT UNSIGNED NULL,
 
     UNIQUE KEY uniq_rental_booking_modifications_active (active_booking_id),
     KEY idx_rental_booking_modifications_booking (booking_id, created_at),
@@ -1040,6 +1052,8 @@ CREATE TABLE IF NOT EXISTS rental_documents (
     supplements_document_id INT UNSIGNED NULL,
 
     created_by_member_id INT UNSIGNED NULL,
+    -- The account when no member did it: a superadmin, who acts as no member (#1418).
+    created_by_account_id INT UNSIGNED NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     KEY idx_rental_documents_booking (booking_id, document_type, version),
@@ -1151,6 +1165,8 @@ CREATE TABLE IF NOT EXISTS rental_meter_readings (
     -- interface must keep it that way.
     comment VARCHAR(255) NULL,
     recorded_by_member_id INT UNSIGNED NULL,
+    -- The account when no member did it: a superadmin, who acts as no member (#1418).
+    recorded_by_account_id INT UNSIGNED NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     UNIQUE KEY uniq_rental_meter_reading (booking_id, meter_id, phase),
@@ -1298,6 +1314,8 @@ CREATE TABLE IF NOT EXISTS rental_incidents (
     decided_amount_cents INT UNSIGNED NULL,
     decided_at DATETIME NULL,
     decided_by_member_id INT UNSIGNED NULL,
+    -- The account when no member did it: a superadmin, who acts as no member (#1418).
+    decided_by_account_id INT UNSIGNED NULL,
 
     -- What an assessment waits for (« En attente de… » : a quote, an
     -- expert, the renter's insurer), its reference (an insurer's file
@@ -1310,6 +1328,8 @@ CREATE TABLE IF NOT EXISTS rental_incidents (
 
     -- The photos are rows of rental_incident_photos (#989), up to five.
     created_by_member_id INT UNSIGNED NULL,
+    -- The account when no member did it: a superadmin, who acts as no member (#1418).
+    created_by_account_id INT UNSIGNED NULL,
     -- When the damage was observed: the date the departure PDF prints.
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -1343,6 +1363,8 @@ CREATE TABLE IF NOT EXISTS rental_incident_photos (
     file_id INT UNSIGNED NOT NULL,
     position SMALLINT UNSIGNED NOT NULL,
     created_by_member_id INT UNSIGNED NULL,
+    -- The account when no member did it: a superadmin, who acts as no member (#1418).
+    created_by_account_id INT UNSIGNED NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     UNIQUE KEY uq_rental_incident_photos_position (incident_id, position),
@@ -1415,7 +1437,11 @@ CREATE TABLE IF NOT EXISTS rental_settlements (
     is_validated TINYINT(1) NOT NULL DEFAULT 0,
     validated_at DATETIME NULL,
     validated_by_member_id INT UNSIGNED NULL,
+    -- The account when no member did it: a superadmin, who acts as no member (#1418).
+    validated_by_account_id INT UNSIGNED NULL,
     created_by_member_id INT UNSIGNED NULL,
+    -- The account when no member did it: a superadmin, who acts as no member (#1418).
+    created_by_account_id INT UNSIGNED NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     KEY idx_rental_settlements_booking (booking_id, version),
