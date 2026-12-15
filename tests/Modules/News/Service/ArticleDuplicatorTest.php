@@ -276,6 +276,31 @@ final class ArticleDuplicatorTest extends TestCase
         $this->assertTrue($result->financeLeftOut);
     }
 
+    /**
+     * An unpriced form keeps the section's default account its hidden picker
+     * arrived with, and no category: nothing the person chose, nothing to say.
+     */
+    public function testAnUnpricedFormWithTheDefaultAccountIsCopiedWithoutAWord(): void
+    {
+        $source = $this->sourceArticle(financeAccountId: 4, financeCategoryId: 8);
+        $this->pdo->prepare('UPDATE news_form_fields SET price_per_unit = NULL')->execute();
+        $this->pdo->prepare('UPDATE news_forms SET finance_category_id = NULL WHERE news_article_id = ?')
+            ->execute([$source->id]);
+
+        $result = $this->duplicator($this->finance([4], [8]))
+            ->duplicate($source, $this->copierId, null, $this->today());
+
+        $form = $this->forms->findByArticleId($result->copy->id);
+        $this->assertSame(4, $form->financeAccountId);
+        $this->assertNull($form->financeCategoryId);
+        $this->assertFalse($result->financeLeftOut);
+
+        $gone = $this->duplicator($this->finance([5], [8]))
+            ->duplicate($source, $this->copierId, null, $this->today());
+        $this->assertNull($this->forms->findByArticleId($gone->copy->id)->financeAccountId);
+        $this->assertFalse($gone->financeLeftOut, 'an account nobody saw is not worth a warning');
+    }
+
     public function testAnImportedArticleIsNeverASource(): void
     {
         $source = $this->sourceArticle();

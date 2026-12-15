@@ -94,7 +94,7 @@ final class ArticleDuplicator
 
         $sourceForm = $this->forms->findByArticleId($source->id);
         $fields = $this->copiedFields($source, $sourceForm);
-        [$financeAccountId, $financeCategoryId, $financeDropped] = $this->financeChoice($sourceForm);
+        [$financeAccountId, $financeCategoryId, $financeDropped] = $this->financeChoice($sourceForm, $fields);
 
         $coverId = $this->copyCover($source->imageFileId, $source->visibility, $accountId);
 
@@ -218,16 +218,19 @@ final class ArticleDuplicator
     }
 
     /**
-     * The source's account and category, together and only while the picker
-     * still offers both. A category that went, or was never chosen, drops
-     * the account with it: a priced
-     * form naming an account and no category is refused by FormService,
-     * and the copy must be saved — the person picks both again.
+     * The source's account and category, as far as the picker still offers
+     * them. Only a priced form shows the picker: there, both go together or
+     * neither does — FormService refuses a priced form naming an account and
+     * no category, and the copy must be saved — and what is dropped is said,
+     * so that the person picks both again. An unpriced form carries the
+     * section's default account the hidden picker arrived with: whatever
+     * cannot follow is dropped silently, nothing the person chose is lost.
      *
+     * @param list<array<string, mixed>> $fields the copy's fields
      * @return array{0: ?int, 1: ?int, 2: bool} account, category, whether
-     *         something the source had was left out
+     *         something the person had chosen was left out
      */
-    private function financeChoice(?NewsForm $sourceForm): array
+    private function financeChoice(?NewsForm $sourceForm, array $fields): array
     {
         $account = $sourceForm?->financeAccountId;
         $category = $sourceForm?->financeCategoryId;
@@ -245,6 +248,16 @@ final class ArticleDuplicator
             array_map(static fn (array $c): int => (int) $c['id'], $this->finance?->getCategories() ?? []),
             true
         );
+
+        $priced = array_filter(
+            $fields,
+            static fn (array $field): bool => (float) ($field['price_per_unit'] ?? 0.0) > 0.0
+        ) !== [];
+        if (!$priced) {
+            return $accountOffered
+                ? [$account, $categoryOffered ? $category : null, false]
+                : [null, null, false];
+        }
 
         // Both, or neither: an account without its category — a form saved
         // before the category existed — is what FormService refuses on a
