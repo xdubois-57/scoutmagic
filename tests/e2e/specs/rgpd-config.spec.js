@@ -48,6 +48,8 @@ async function resetToNotice(page) {
     }
     const reset = page.locator('#reset-btn');
     if (await reset.count() > 0) {
+        // « Politique publiée » is folded by default (issue #1838).
+        await page.locator('#rgpd-policy-state > summary').click();
         await reset.click();
         await expect(page.locator('#rgpd-policy-state')).toContainText('Notice remplie par le site');
     }
@@ -78,6 +80,9 @@ test('a text saved from the editor is a draft until « Publier », and « Réini
         const state = page.locator('#rgpd-policy-state');
         await expect(state).toContainText('Notice remplie par le site');
         await expect(page.locator('#reset-btn')).toHaveCount(0);
+        // The two secondary cards are folded by default, independently.
+        await expect(state).not.toHaveAttribute('open', '');
+        await expect(page.locator('#ai-prompt-card')).not.toHaveAttribute('open', '');
 
         // « Modifier »: the shared editor, saved as a DRAFT through this
         // page's route — a table in it, which the rich text now keeps.

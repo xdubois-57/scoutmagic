@@ -29,6 +29,12 @@ d'Unité reste responsable de ce qui est publié.
 « Réinitialiser » supprime le texte de l'unité et republie aussitôt la
 notice : copiez-le d'abord si vous voulez y revenir.
 
+Les cartes « Politique publiée » (où se trouve « Réinitialiser ») et
+« Personnaliser avec l'IA » sont repliées à l'ouverture de la page :
+cliquez sur leur titre, ou appuyez sur Entrée ou Espace quand il est
+sélectionné, pour les déplier. Une rédaction par l'IA en cours reste
+signalée dans le titre de la carte repliée.
+
 ## Un brouillon, puis « Publier »
 
 L'encadré « Politique RGPD » montre le brouillon s'il y en a un, le
@@ -45,11 +51,10 @@ sont conservés et défilent sur un téléphone.
 ## Quand le site change sous votre texte
 
 Un point d'attention « La politique de protection des données est à
-revoir » signale qu'un module ou un prestataire a changé. « Comparer
-avec la notice remplie par le site » l'affiche sans la publier.
-Si le texte n'est plus exact, corrigez-le avec « Modifier », puis
-« Publier » ; « Confirmer la relecture » ne convient que s'il reste
-exact.
+revoir » signale qu'un module ou un prestataire a changé. Relisez le
+texte publié : s'il n'est plus exact, corrigez-le avec « Modifier »,
+puis « Publier » ; « Confirmer la relecture » ne convient que s'il
+reste exact.
 
 ## Personnaliser avec l'IA
 

@@ -41,9 +41,10 @@ function buildDom({ running = false, ai = true, draftToken = '' } = {}) {
             <button id="edit-content-btn">Modifier</button>
             <div class="rich-text-field-preview rich-text" id="rgpd-current-text"><p>Texte actuel.</p></div>
         </section>
-        <div id="ai-prompt-card" data-generation-running="${running ? '1' : '0'}">
+        <details id="ai-prompt-card" data-generation-running="${running ? '1' : '0'}">
+            <summary><span class="badge ${running ? '' : 'd-none'}" id="ai-prompt-busy">Brouillon en cours de rédaction</span></summary>
             ${ai ? '<textarea id="ai-prompt"></textarea><button id="generate-btn">Proposer un brouillon</button><span id="generate-status"></span>' : '<p>Indisponible</p>'}
-        </div>
+        </details>
         <div id="richTextEditorModal">
             <div id="richTextEditorContent"></div>
             <div class="modal-footer"><button id="richTextEditorSave">Enregistrer</button></div>
@@ -392,5 +393,75 @@ describe('rgpd-config.js: « Proposer un brouillon »', () => {
 
         expect(/** @type {HTMLButtonElement} */ (document.getElementById('generate-btn')).disabled).toBe(true);
         expect(document.getElementById('generate-status').textContent).toContain('Brouillon en cours de rédaction');
+    });
+});
+
+// Issue #1838: the card is folded by default, so what a run in flight and a
+// failed run have to say must not depend on it being open.
+describe('rgpd-config.js: the folded AI card', () => {
+    const badge = () => document.getElementById('ai-prompt-busy');
+    const card = () => /** @type {HTMLDetailsElement} */ (document.getElementById('ai-prompt-card'));
+
+    it('keeps a run that was already going visible in the summary, without opening the card', async () => {
+        global.fetch = vi.fn(() => jsonResponse({ success: true, running: true, status: 'running' }));
+        await boot({ running: true });
+        await settle();
+
+        expect(badge().classList.contains('d-none')).toBe(false);
+        expect(card().open).toBe(false);
+    });
+
+    it('shows the summary badge while a queued run goes on, and hides it once the run ends', async () => {
+        let statusCalls = 0;
+        global.fetch = vi.fn((url) => {
+            if (!String(url).includes('/status')) {
+                return jsonResponse({ success: true, queued: true });
+            }
+            statusCalls += 1;
+
+            return statusCalls === 1
+                ? jsonResponse({ success: true, running: true, status: 'running' })
+                : jsonResponse({ success: true, running: false, status: 'failed', error: 'Échec.' });
+        });
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        await boot();
+        expect(badge().classList.contains('d-none')).toBe(true);
+
+        document.getElementById('generate-btn').click();
+        await settle();
+        expect(badge().classList.contains('d-none')).toBe(false);
+
+        await vi.advanceTimersByTimeAsync(3000);
+        await settle();
+        vi.useRealTimers();
+
+        expect(badge().classList.contains('d-none')).toBe(true);
+    });
+
+    it('opens the card when the run fails, so the error is not hidden', async () => {
+        global.fetch = vi.fn(() => jsonResponse({ success: false, error: 'Aucun connecteur IA actif.' }));
+        await boot();
+        expect(card().open).toBe(false);
+
+        document.getElementById('generate-btn').click();
+        await settle();
+
+        expect(card().open).toBe(true);
+        expect(document.getElementById('generate-status').textContent).toContain('Aucun connecteur IA actif.');
+    });
+
+    it('keeps the typed instructions and the running state when the card is folded and opened again', async () => {
+        global.fetch = vi.fn(() => jsonResponse({ success: true, running: true, status: 'running' }));
+        await boot({ running: true });
+        await settle();
+        const textarea = /** @type {HTMLTextAreaElement} */ (document.getElementById('ai-prompt'));
+        textarea.value = 'Groupe Facebook';
+
+        card().open = true;
+        card().open = false;
+        card().open = true;
+
+        expect(textarea.value).toBe('Groupe Facebook');
+        expect(/** @type {HTMLButtonElement} */ (document.getElementById('generate-btn')).disabled).toBe(true);
     });
 });

@@ -43,6 +43,9 @@
     var generateBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById('generate-btn'));
     var aiPromptTextarea = /** @type {HTMLTextAreaElement|null} */ (document.getElementById('ai-prompt'));
     var generateStatus = document.getElementById('generate-status');
+    // In the card's summary, so a run in flight stays visible while the
+    // card is folded (issue #1838).
+    var busyBadge = document.getElementById('ai-prompt-busy');
 
     /** Reloads the page — the server says what is in force and what waits. */
     function reloadPage() {
@@ -133,6 +136,19 @@
 
     var generationTimer = null;
 
+    /** @param {boolean} busy */
+    function showBusy(busy) {
+        busyBadge?.classList.toggle('d-none', !busy);
+    }
+
+    /**
+     * Opens the folded card: an error line written into a closed card
+     * would go unseen.
+     */
+    function openCard() {
+        aiPromptCard.setAttribute('open', '');
+    }
+
     /**
      * The error line for one envelope result — the server's own error when
      * it answered JSON, a generic invalid-response line when it did not.
@@ -147,12 +163,23 @@
         return '<span class="text-danger"><i class="bi bi-exclamation-circle"></i> ' + message + '</span>';
     }
 
+    /**
+     * Writes the error line and opens the card, so it is seen.
+     *
+     * @param {{ok: boolean, status: number, data: any}} res
+     */
+    function showGenerationError(res) {
+        generateStatus.innerHTML = generateErrorHtml(res);
+        openCard();
+    }
+
     /** @param {string} baseMessage */
     function startGenerationTimer(baseMessage) {
         var seconds = 0;
         if (generationTimer !== null) {
             clearInterval(generationTimer);
         }
+        showBusy(true);
         generateStatus.textContent = baseMessage + ' (' + seconds + 's)';
         generationTimer = setInterval(function () {
             seconds += 1;
@@ -161,6 +188,7 @@
     }
 
     function stopGenerationTimer() {
+        showBusy(false);
         if (generationTimer !== null) {
             clearInterval(generationTimer);
             generationTimer = null;
@@ -198,7 +226,7 @@
 
             if (data?.success !== true) {
                 stopGenerationTimer();
-                generateStatus.innerHTML = generateErrorHtml(res);
+                showGenerationError(res);
                 generateBtn.disabled = false;
                 return undefined;
             }
@@ -217,7 +245,7 @@
             }
 
             generateBtn.disabled = false;
-            generateStatus.innerHTML = generateErrorHtml({ ok: false, status: 0, data: data });
+            showGenerationError({ ok: false, status: 0, data: data });
 
             return undefined;
         });
@@ -278,7 +306,7 @@
             .then(function (res) {
                 if (res.data?.success !== true) {
                     stopGenerationTimer();
-                    generateStatus.innerHTML = generateErrorHtml(res);
+                    showGenerationError(res);
                     generateBtn.disabled = false;
 
                     return undefined;
