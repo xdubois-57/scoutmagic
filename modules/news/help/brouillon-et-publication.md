@@ -1,12 +1,13 @@
 ---
 id: brouillon-et-publication
 title: Brouillon et publication d'une actualité
-summary: Un article reste un brouillon invisible tant qu'il n'est pas publié ; « Programmer… » le met en ligne à l'heure choisie, « Repasser en brouillon » le retire sans perdre les réponses.
+summary: Un article reste un brouillon invisible tant qu'il n'est pas publié ; « Programmer… » le met en ligne à l'heure choisie, « Repasser en brouillon » le retire sans perdre les réponses, « Dupliquer » en fait un nouveau brouillon.
 category: Espace animateurs
 role_min: chief
 question: Comment préparer une actualité sans la publier tout de suite ?
 question: Comment programmer la publication d'une actualité à une heure précise ?
 question: Comment retirer une actualité du site sans la supprimer ?
+question: Comment réutiliser une actualité et son formulaire pour l'édition suivante ?
 paths: /news/manage, /news/create, /news/*/gerer
 related: publier-une-actualite, actualites
 ---
@@ -45,3 +46,16 @@ programmé, repassez-le d'abord en brouillon.
 
 Seul un article Public peut être référencé par les moteurs de
 recherche, et seulement une fois en ligne.
+
+## Dupliquer
+
+« Dupliquer », dans le bloc « Affiche & QR code », crée un nouveau
+brouillon à partir de la dernière version enregistrée : titre précédé de
+« Copie de — », résumé, texte, image et tous les champs du formulaire
+avec leurs capacités et leurs prix. Aucune réponse, aucun paiement ni
+billet ne suit, et l'original ne change pas. Les dates d'ouverture, de
+fermeture et de l'évènement restent vides, à compléter ; le résumé
+quotidien part à votre adresse. Revoyez aussi les prix, les capacités
+et les années citées avant de publier ; un compte Finances qui n'est
+plus proposé est à choisir à nouveau. Un article importé ne se duplique
+pas.
