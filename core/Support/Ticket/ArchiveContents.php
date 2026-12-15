@@ -62,9 +62,11 @@ final class ArchiveContents
         'storage_locations' => "Où ce site écrit ses fichiers : le type de chaque emplacement, ce qu'il "
             . "sait faire, l'état de son dernier test, et la place occupée par volume. Aucun identifiant, "
             . 'aucune clé.',
-        'webserver' => 'Le serveur web utilisé et ses réglages visibles.',
-        'logs' => "Les journaux du serveur web, qui contiennent des adresses IP de visiteurs. Les jetons des "
-            . "adresses consultées (liens de connexion, flux d'agenda, partages) y sont masqués.",
+        'webserver' => 'Le serveur web utilisé et ses réglages visibles (fichiers .htaccess et configuration), '
+            . 'dont les secrets connus du site sont retirés.',
+        'logs' => "Les journaux de ce site (pas ceux des autres sites de l'hébergement), qui contiennent des "
+            . "adresses IP de visiteurs. Les jetons des adresses consultées (liens de connexion, flux d'agenda, "
+            . "partages) et les secrets connus du site y sont masqués.",
     ];
 
     /**

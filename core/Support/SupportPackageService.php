@@ -96,7 +96,7 @@ class SupportPackageService
         $this->collectors = $collectors;
         $this->secretsToRedact = array_values(array_filter(
             $secretsToRedact,
-            static fn(string $secret): bool => strlen(trim($secret)) >= 8
+            static fn(string $secret): bool => strlen(trim($secret)) >= SupportCollectorContext::MIN_SECRET_LENGTH
         ));
     }
 

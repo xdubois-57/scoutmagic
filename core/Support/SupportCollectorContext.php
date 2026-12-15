@@ -44,8 +44,58 @@ class SupportCollectorContext
     ) {
         $this->secretsToRedact = array_values(array_filter(
             array_map(static fn(string $secret): string => trim($secret), $secretsToRedact),
-            static fn(string $secret): bool => strlen($secret) >= 8
+            static fn(string $secret): bool => strlen($secret) >= self::MIN_SECRET_LENGTH
         ));
+    }
+
+    /**
+     * The shortest secret used as a needle. Below it a value is a word or
+     * a number, and masking it would blank half the file for nothing.
+     */
+    public const MIN_SECRET_LENGTH = 4;
+
+    /**
+     * From this length a secret is masked wherever it appears. A shorter
+     * one (MIN_SECRET_LENGTH up to here) is masked only as a whole word:
+     * "a1b2" inside "a1b2c3d4" is not the secret, and masking it there
+     * would show where a secret of that length sits in a longer value.
+     */
+    public const SUBSTRING_SECRET_LENGTH = 8;
+
+    /**
+     * Every known secret replaced in $text, the text otherwise untouched —
+     * its line breaks and spacing included, which is what a file copied
+     * into the archive needs and redact() deliberately does not keep.
+     *
+     * A secret of SUBSTRING_SECRET_LENGTH or more goes wherever it is found;
+     * a shorter one only between delimiters (start or end of the text, or
+     * a character that is not a letter, a digit or an underscore). A short
+     * secret masked blindly would blank every word that contains it, and
+     * the blanks would tell a reader which letters it is made of.
+     */
+    public function redactSecrets(string $text): string
+    {
+        foreach ($this->secretsToRedact as $secret) {
+            if (strlen($secret) >= self::SUBSTRING_SECRET_LENGTH) {
+                $text = str_ireplace($secret, '[REDACTED]', $text);
+                continue;
+            }
+
+            $replaced = preg_replace(
+                '/(?<![\p{L}\p{N}_])' . preg_quote($secret, '/') . '(?![\p{L}\p{N}_])/iu',
+                '[REDACTED]',
+                $text
+            );
+            // A subject that is not valid UTF-8 makes the /u pattern return
+            // null; the same words without /u are still found byte-wise.
+            $text = $replaced ?? (string) preg_replace(
+                '/(?<![A-Za-z0-9_])' . preg_quote($secret, '/') . '(?![A-Za-z0-9_])/i',
+                '[REDACTED]',
+                $text
+            );
+        }
+
+        return $text;
     }
 
     /**
@@ -69,9 +119,7 @@ class SupportCollectorContext
      */
     public function redact(string $value, int $maxLength = 300): string
     {
-        foreach ($this->secretsToRedact as $secret) {
-            $value = str_ireplace($secret, '[REDACTED]', $value);
-        }
+        $value = $this->redactSecrets($value);
 
         $value = self::collapseWhitespace($value);
 
@@ -140,6 +188,27 @@ class SupportCollectorContext
         }
 
         $this->addFileFromContent($pathInArchive, $content);
+
+        return true;
+    }
+
+    /**
+     * addFileFromPath() with every known secret masked first (redactSecrets()):
+     * for a file that is the server's own configuration — a `.htaccess` can
+     * hold a password for an `AuthUserFile`'s sibling, a header, an API key.
+     */
+    public function addRedactedFileFromPath(string $pathInArchive, string $sourcePath): bool
+    {
+        if (!is_file($sourcePath) || !is_readable($sourcePath)) {
+            return false;
+        }
+
+        $content = @file_get_contents($sourcePath);
+        if ($content === false) {
+            return false;
+        }
+
+        $this->addFileFromContent($pathInArchive, $this->redactSecrets($content));
 
         return true;
     }

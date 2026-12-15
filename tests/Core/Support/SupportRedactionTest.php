@@ -117,6 +117,49 @@ class SupportRedactionTest extends TestCase
     }
 
     /**
+     * #1580: a secret of 4 to 7 characters was never masked at all. It is
+     * now, but only as a whole word — masked inside a longer word it would
+     * blank half of every message and show which letters the secret holds.
+     */
+    public function testAShortSecretIsMaskedAsAWholeWordOnly(): void
+    {
+        $context = $this->context(['k7Qz']);
+
+        $this->assertSame(
+            "pass=[REDACTED] user\n[REDACTED], but k7Qzard and xk7Qz stay",
+            $context->redactSecrets("pass=k7Qz user\nK7QZ, but k7Qzard and xk7Qz stay")
+        );
+    }
+
+    public function testASecretTooShortToBeAWordIsNeverANeedle(): void
+    {
+        $context = $this->context(['ab', 'abc']);
+
+        $this->assertSame('ab abc stays', $context->redactSecrets('ab abc stays'));
+    }
+
+    /**
+     * A file copied into the archive keeps its lines: redactSecrets() is
+     * the substitution alone, unlike redact() which flattens the text.
+     */
+    public function testRedactSecretsKeepsTheLayoutOfTheText(): void
+    {
+        $context = $this->context(['SuperSecret123']);
+
+        $this->assertSame(
+            "SetEnv KEY [REDACTED]\n\n\tHeader x [REDACTED]\n",
+            $context->redactSecrets("SetEnv KEY supersecret123\n\n\tHeader x SUPERSECRET123\n")
+        );
+    }
+
+    public function testAShortSecretIsStillMaskedInTextThatIsNotValidUtf8(): void
+    {
+        $context = $this->context(['k7Qz']);
+
+        $this->assertSame("\xFF [REDACTED] \xFE", $context->redactSecrets("\xFF k7Qz \xFE"));
+    }
+
+    /**
      * A driver error, a log line or a command banner is routinely not valid
      * UTF-8. `preg_replace()` with the `/u` flag returns null on such a
      * subject, and the old `(string)` cast turned that into an empty

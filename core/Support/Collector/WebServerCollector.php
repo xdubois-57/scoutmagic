@@ -78,7 +78,7 @@ class WebServerCollector implements SupportCollectorInterface
         $copied = 0;
         foreach ($this->findHtaccessFiles($projectRoot) as $path) {
             $relative = substr($path, strlen($projectRoot) + 1);
-            if ($context->addFileFromPath('webserver/htaccess/' . $relative, $path)) {
+            if ($context->addRedactedFileFromPath('webserver/htaccess/' . $relative, $path)) {
                 $summary[] = '- ' . $relative;
                 $copied++;
             } else {
@@ -94,7 +94,7 @@ class WebServerCollector implements SupportCollectorInterface
 
         $configCopied = 0;
         foreach ($this->candidateConfigPaths as $candidate) {
-            if ($context->addFileFromPath('webserver/config/' . basename($candidate), $candidate)) {
+            if ($context->addRedactedFileFromPath('webserver/config/' . basename($candidate), $candidate)) {
                 $summary[] = '- ' . $candidate . ' : copié';
                 $configCopied++;
             } else {

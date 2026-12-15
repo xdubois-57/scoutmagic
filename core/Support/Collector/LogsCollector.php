@@ -135,7 +135,7 @@ class LogsCollector implements SupportCollectorInterface
                 continue;
             }
 
-            $extract = $this->extractRecent($path, $remaining);
+            $extract = $this->extractRecent($context, $path, $remaining);
             if ($extract === null) {
                 $summary[] = '- ' . $path . ' : illisible';
                 continue;
@@ -308,12 +308,19 @@ class LogsCollector implements SupportCollectorInterface
         if (is_string($home) && $home !== '') {
             $logDirectories[] = rtrim($home, '/') . '/logs';
         }
+        $siteHost = self::siteHost($context);
         foreach ($logDirectories as $directory) {
             if (!is_dir($directory)) {
                 continue;
             }
             foreach (glob(rtrim($directory, '/') . '/*') ?: [] as $path) {
-                $candidates[] = $path;
+                // A directory shared with other sites (shared hosting keeps
+                // every site of the account in one `logs/`) holds their
+                // access and error logs too, and none of them is this
+                // site's to hand over (#1580).
+                if (self::isThisSitesLog(basename($path), $siteHost)) {
+                    $candidates[] = $path;
+                }
             }
         }
 
@@ -325,6 +332,58 @@ class LogsCollector implements SupportCollectorInterface
         }
 
         return array_values($unique);
+    }
+
+    /** A host name written in a file name: another site's, unless it is this one's. */
+    private const FOREIGN_HOST = '/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|be|fr|eu|nl|de|lu|ch|uk|info|io|app)(?![a-z0-9])/';
+
+    /**
+     * Whether a file found in a log directory SHARED with other sites may be
+     * collected: its name carries this site's host, or it is an error log
+     * (`error.log`, `php_errors`, `site-error_log`). An access log that names
+     * no host cannot be told from a neighbour's, so it stays behind — as does
+     * one that names another host, error log or not (the common top-level
+     * domains are recognised; an error log with no host in its name is kept,
+     * since the name alone cannot say whose it is).
+     *
+     * Files in this installation's own `storage/logs` and the `error_log`
+     * PHP is configured with are not asked this: they are this site's by
+     * where they are.
+     */
+    public static function isThisSitesLog(string $fileName, ?string $siteHost): bool
+    {
+        $name = strtolower($fileName);
+        if ($siteHost !== null && $siteHost !== '' && str_contains($name, $siteHost)) {
+            return true;
+        }
+
+        if (preg_match(self::FOREIGN_HOST, $name) === 1) {
+            return false;
+        }
+
+        return str_contains($name, 'error');
+    }
+
+    /**
+     * This site's host as configured (`base_url`), lower-case, without `www.`;
+     * null when it is not set or not readable.
+     */
+    private static function siteHost(SupportCollectorContext $context): ?string
+    {
+        try {
+            $configured = trim((string) ($context->settings()->get('base_url') ?? ''));
+        } catch (\Throwable) {
+            return null;
+        }
+
+        $host = parse_url($configured, PHP_URL_HOST);
+        if (!is_string($host) || $host === '') {
+            return null;
+        }
+
+        $host = strtolower($host);
+
+        return str_starts_with($host, 'www.') ? substr($host, 4) : $host;
     }
 
     /**
@@ -339,11 +398,17 @@ class LogsCollector implements SupportCollectorInterface
      * carry no timestamp of their own would mangle exactly the entries
      * worth reading.
      *
+     * @param SupportCollectorContext $context its known secrets are masked in
+     *        every kept line (SupportCollectorContext::redactSecrets())
      * @param int $byteBudget how much of the run's total budget is left —
      *        the effective cap is the smaller of this and MAX_BYTES_PER_FILE
      * @return array{content: string, lines: int, truncated: bool}|null
      */
-    private function extractRecent(string $path, int $byteBudget = self::MAX_BYTES_PER_FILE): ?array
+    private function extractRecent(
+        SupportCollectorContext $context,
+        string $path,
+        int $byteBudget = self::MAX_BYTES_PER_FILE
+    ): ?array
     {
         $size = @filesize($path);
         if ($size === false) {
@@ -374,7 +439,10 @@ class LogsCollector implements SupportCollectorInterface
             }
             $timestamp = self::timestampOf($line);
             if ($timestamp === null || $timestamp >= $cutoff) {
-                $kept[] = LogTokenRedaction::redact($line);
+                // Tokens first (the shape of an address), then every secret this
+                // site holds (a value, wherever it was written): a log line
+                // quotes whatever the server was handed.
+                $kept[] = $context->redactSecrets(LogTokenRedaction::redact($line));
             }
         }
 

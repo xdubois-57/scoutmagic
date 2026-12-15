@@ -72,7 +72,7 @@ class SystemCollectorsTest extends TestCase
     /**
      * @return array{entries: array<string, string>, unavailable: ?string, notes: array<int, string>}
      */
-    private function runCollector(SupportCollectorInterface $collector): array
+    private function runCollector(SupportCollectorInterface $collector, array $secrets = []): array
     {
         $archivePath = $this->storagePath . '/temp/system-' . bin2hex(random_bytes(6)) . '.zip';
         $archive = new \ZipArchive();
@@ -83,7 +83,8 @@ class SystemCollectorsTest extends TestCase
             $this->connection,
             $this->settings,
             $this->projectRoot,
-            $this->storagePath
+            $this->storagePath,
+            $secrets
         );
 
         $collector->collect($context);
@@ -706,7 +707,124 @@ class SystemCollectorsTest extends TestCase
         $this->assertArrayNotHasKey('webserver/htaccess/vendor/some/package/.htaccess', $result['entries']);
     }
 
+    /**
+     * #1580: the archive is emailed; a `.htaccess` is the server's own
+     * configuration and may quote a key, a password or a token the site
+     * knows. Known secrets are masked, the layout stays.
+     */
+    public function testAKnownSecretInAHtaccessIsMaskedAndTheLayoutKept(): void
+    {
+        file_put_contents(
+            $this->projectRoot . '/.htaccess',
+            "RewriteEngine On\nSetEnv MAIL_KEY not-a-real-secret-value\n\n    Header set X-Key k7Qz\n"
+        );
+
+        $result = $this->runCollector(new WebServerCollector(), ['not-a-real-secret-value', 'k7Qz']);
+        $copied = $result['entries']['webserver/htaccess/.htaccess'];
+
+        $this->assertStringNotContainsString('not-a-real-secret-value', $copied);
+        $this->assertStringNotContainsString('k7Qz', $copied);
+        $this->assertSame(
+            "RewriteEngine On\nSetEnv MAIL_KEY [REDACTED]\n\n    Header set X-Key [REDACTED]\n",
+            $copied
+        );
+    }
+
+    public function testAKnownSecretInACopiedServerConfigurationIsMasked(): void
+    {
+        $config = $this->projectRoot . '/apache2.conf';
+        file_put_contents($config, "SetEnv DB_PASS not-a-real-secret-value\nServerName example.org\n");
+
+        $result = $this->runCollector(new WebServerCollector([$config]), ['not-a-real-secret-value']);
+
+        $this->assertSame(
+            "SetEnv DB_PASS [REDACTED]\nServerName example.org\n",
+            $result['entries']['webserver/config/apache2.conf']
+        );
+    }
+
     // --- logs/ ---
+
+    /**
+     * #1580: the copied lines go through the known-secret substitution as
+     * well as the token masking, and a secret that is not a token (a value
+     * quoted in a PHP warning) still goes.
+     */
+    public function testAKnownSecretInACopiedLogLineIsMasked(): void
+    {
+        $recent = (new \DateTimeImmutable('-1 hour'))->format('d/M/Y:H:i:s O');
+        file_put_contents(
+            $this->storagePath . '/logs/error.log',
+            "[{$recent}] PHP Warning: connect failed for password not-a-real-secret-value on host\n"
+            . "[{$recent}] PHP Notice: the word k7Qz alone, but k7Qzard is another word\n"
+        );
+
+        $extract = $this->runCollector(
+            new LogsCollector(),
+            ['not-a-real-secret-value', 'k7Qz']
+        )['entries']['logs/error.log'];
+
+        $this->assertStringNotContainsString('not-a-real-secret-value', $extract);
+        $this->assertStringContainsString('connect failed for password [REDACTED] on host', $extract);
+        $this->assertStringContainsString('the word [REDACTED] alone, but k7Qzard is another word', $extract);
+    }
+
+    /**
+     * #1580: on shared hosting one `logs/` folder holds every site of the
+     * account. Only this site's files (its host in the name, or an error
+     * log) are collected; a neighbour's are not even listed by content.
+     */
+    public function testALogOfAnotherSiteInASharedLogDirectoryIsNotCollected(): void
+    {
+        $this->settings->register('base_url', '', 'text', 'base', 'test', null, null, null, false, 900);
+        $this->settings->setInternal('base_url', 'https://www.unite.example.be');
+        $home = $this->projectRoot . '/home';
+        $recent = (new \DateTimeImmutable('-1 hour'))->format('d/M/Y:H:i:s O');
+        $line = "203.0.113.9 - - [{$recent}] \"GET /x HTTP/1.1\" 200 1\n";
+
+        mkdir($home . '/logs', 0700, true);
+        foreach (['unite.example.be-access.log', 'voisin.example.com-access.log',
+            'access.log', 'voisin.example.com-error.log', 'error_log'] as $name) {
+            file_put_contents($home . '/logs/' . $name, $line);
+        }
+
+        $previousHome = getenv('HOME');
+        putenv('HOME=' . $home);
+        try {
+            $entries = $this->runCollector(new LogsCollector())['entries'];
+        } finally {
+            putenv($previousHome === false ? 'HOME' : 'HOME=' . $previousHome);
+        }
+
+        $copied = implode("\n", array_keys($entries));
+        $this->assertStringContainsString('unite.example.be-access.log', $copied);
+        $this->assertStringContainsString('error_log', $copied);
+        $this->assertStringNotContainsString('voisin.example.com', $copied);
+        $this->assertStringNotContainsString('logs/access.log', $copied, 'an access log naming no site');
+        $this->assertStringNotContainsString('voisin.example.com', $entries['logs/summary.txt']);
+    }
+
+    /**
+     * @return iterable<string, array{string, ?string, bool}>
+     */
+    public static function sharedLogNames(): iterable
+    {
+        yield 'this site, access' => ['unite.example.be-access.log', 'unite.example.be', true];
+        yield 'this site, upper case' => ['UNITE.example.be.log', 'unite.example.be', true];
+        yield 'an error log' => ['error.log', 'unite.example.be', true];
+        yield 'php errors' => ['php_errors.log', null, true];
+        yield 'an unnamed access log' => ['access.log', 'unite.example.be', false];
+        yield 'a neighbour, access' => ['voisin.example.com-access.log', 'unite.example.be', false];
+        yield 'a neighbour, error' => ['voisin.example.com.error.log', 'unite.example.be', false];
+        yield 'a rotated unnamed access log' => ['access.log.1', 'unite.example.be', false];
+        yield 'host unknown, access' => ['unite.example.be-access.log', null, false];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('sharedLogNames')]
+    public function testWhichFilesOfASharedLogDirectoryAreThisSites(string $name, ?string $host, bool $expected): void
+    {
+        $this->assertSame($expected, LogsCollector::isThisSitesLog($name, $host));
+    }
 
     public function testALogFileIsBoundedToTheLast48Hours(): void
     {

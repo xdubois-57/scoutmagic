@@ -30,7 +30,7 @@ final class RequestTimelineJournalWiringTest extends TestCase
     /** @return array<string, array{0: string}> */
     public static function timelineEvents(): array
     {
-        return ['the end-of-request timeline' => ['debug_request_timeline'], 'the early hit' => ['debug_request_hit']];
+        return ['the early hit' => ['debug_request_hit']];
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('timelineEvents')]
@@ -45,11 +45,22 @@ final class RequestTimelineJournalWiringTest extends TestCase
 
     public function testTheEndOfRequestLineNamesTheResolvedRoute(): void
     {
-        $start = (int) strpos($this->indexPhp, "'debug_request_timeline',");
+        $start = (int) strpos($this->indexPhp, 'RequestTimelineJournal::write(');
+        $this->assertGreaterThan(0, $start, 'public/index.php no longer writes the end-of-request timeline');
         $preamble = substr($this->indexPhp, max(0, $start - 900), 900);
+        $call = substr($this->indexPhp, $start, (int) strpos($this->indexPhp, "\n    );", $start) - $start);
 
         $this->assertStringContainsString('JournaledRequestPath::ofRoute(', $preamble);
         $this->assertStringContainsString('$frontController->getLastResolvedRoute()', $preamble);
+        $this->assertStringContainsString('$timelineRoute', $call);
+        $this->assertStringNotContainsString('getPath()', $call);
+
+        // The line itself is written by RequestTimelineJournal (#1580):
+        // it names the route, never the path.
+        $writer = (string) file_get_contents(dirname(__DIR__, 3) . '/core/Debug/RequestTimelineJournal.php');
+        $this->assertStringContainsString("'route' => \$route", $writer);
+        $this->assertStringNotContainsString("'path' =>", $writer);
+        $this->assertStringNotContainsString('getPath()', $writer);
     }
 
     public function testNoCheckpointCarriesThePath(): void
