@@ -649,6 +649,29 @@ class OutboundMailCollectorTest extends TestCase
         $this->assertStringContainsString('domaine exact', $report);
     }
 
+    /**
+     * **A measured box on a personal domain is not named either.** With no
+     * MX reading yet, its copies are counted under its own domain; the
+     * archive prints « domaine exact » there too, and a family's public
+     * domain, a company, as before.
+     */
+    public function testAMeasuredPersonalDomainIsNeverNamed(): void
+    {
+        $sent = new \DateTimeImmutable('-1 day');
+        foreach (['un', 'deux'] as $run) {
+            $this->seedCopies->claim($run, 'temoin@dupont-famille.be', $sent);
+            $this->seedCopies->recordLanding($run, 'temoin@dupont-famille.be', 'INBOX', $sent);
+            $this->seedCopies->claim($run, 'temoin@gmail.com', $sent);
+            $this->seedCopies->recordLanding($run, 'temoin@gmail.com', 'INBOX', $sent);
+        }
+
+        $report = $this->collect();
+
+        $this->assertStringNotContainsString('dupont-famille', $report);
+        $this->assertStringContainsString('domaine exact', $report);
+        $this->assertStringContainsString('gmail.com', $report);
+    }
+
     public function testTheArchiveSaysSoWhenNothingHasBeenMeasured(): void
     {
         $report = $this->collect();

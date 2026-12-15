@@ -492,7 +492,7 @@ class PurgeSeedCopiesHandlerTest extends TestCase
         $this->copies->claim('vieux', 'temoin@outlook.com', new \DateTimeImmutable('-5 days'));
         $this->settings->setInternal(DomainRouting::SETTING_AUTOMATIC, '1');
         // The rules table gone: the decision can be neither read nor written.
-        $this->pdo->exec('DROP TABLE mail_routing_rules');
+        $this->pdo->prepare('DROP TABLE mail_routing_rules')->execute();
 
         (new PurgeSeedCopiesHandler())->handle([], $this->context);
 

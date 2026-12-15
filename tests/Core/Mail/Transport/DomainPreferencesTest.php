@@ -316,7 +316,7 @@ class DomainPreferencesTest extends TestCase
         $this->manual(MailRoutingTarget::family(MailFamily::Microsoft), $this->allLanes(2));
         $this->cache->note('famille.be', new \DateTimeImmutable());
         $this->cache->recordResolved('famille.be', 'outlook.com', new \DateTimeImmutable());
-        $this->pdo->exec('DROP TABLE mail_domain_providers');
+        $this->pdo->prepare('DROP TABLE mail_domain_providers')->execute();
 
         $preferences = new DomainPreferences(
             $this->rules,

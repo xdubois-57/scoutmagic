@@ -118,6 +118,9 @@ final class MailTransportChain implements MailTransportInterface
             // message goes out the way it would have before any of this
             // existed.
             $this->delivery->deliver($mail, $purpose);
+            if ($lane === MailLane::Authentication) {
+                $this->journalAccountAccessDirect();
+            }
 
             return;
         }
@@ -270,12 +273,42 @@ final class MailTransportChain implements MailTransportInterface
                     'relay' => $provider->name,
                     'rule' => $decision?->describe() ?? 'ordre habituel',
                     'rule_id' => $decision?->rule?->id,
+                    // The relay the rule put first at send time: the rule
+                    // may be edited tomorrow, and its id alone would then
+                    // no longer say which relay refused.
+                    'planned' => $plannedFirst->name,
                     'fallback' => $provider->id !== $plannedFirst->id,
                 ]
             );
         } catch (\Throwable) {
             // Same posture as every other journal call on this path: the
             // message is sent, and a journal insert must not say otherwise.
+        }
+    }
+
+    /**
+     * The same line when no lane chain could be read and the message left
+     * through the direct transport: every account-access send leaves its
+     * road in the journal, this one included. No rule was consulted.
+     */
+    private function journalAccountAccessDirect(): void
+    {
+        try {
+            $this->journal?->log(
+                'core',
+                'mail_account_access_routed',
+                'info',
+                'Message d\'accès au compte envoyé par la configuration directe',
+                [
+                    'relay' => 'configuration directe',
+                    'rule' => 'aucune chaîne lisible',
+                    'rule_id' => null,
+                    'planned' => null,
+                    'fallback' => false,
+                ]
+            );
+        } catch (\Throwable) {
+            // The message is sent; see journalAccountAccessRoute().
         }
     }
 
