@@ -294,6 +294,9 @@ final class SupportPackageFactory
         );
     }
 
+    /** Names of the `secrets.enc` entries that are credentials whatever their length. */
+    private const CREDENTIAL_KEY = '/(?:password|passwd|secret|token|key|credential)/i';
+
     /**
      * Every literal secret this installation holds, so a collector's failure
      * message can never smuggle one into `collection-status.json`.
@@ -317,10 +320,26 @@ final class SupportPackageFactory
         }
 
         $values = [];
-        foreach ($secrets as $value) {
-            if (is_string($value)) {
-                $values[] = $value;
+        foreach ($secrets as $key => $value) {
+            if (!is_string($value)) {
+                continue;
             }
+
+            // `secrets.enc` also holds plain configuration — the mail mode
+            // (`local`), the database port (`3306`), its user, the SMTP
+            // host. A short one of those is not a credential, and masked as
+            // a word it would erase `/usr/local/…` and every « SMTP » from
+            // the logs the archive exists to carry. Below the length from
+            // which a value is masked anywhere, only the values whose key
+            // says they are credentials are needles (#1580).
+            if (
+                strlen(trim($value)) < SupportCollectorContext::SUBSTRING_SECRET_LENGTH
+                && preg_match(self::CREDENTIAL_KEY, (string) $key) !== 1
+            ) {
+                continue;
+            }
+
+            $values[] = $value;
         }
 
         return $values;
