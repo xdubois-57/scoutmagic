@@ -44,10 +44,12 @@ jour, on passe au suivant.
   réception.
 - **Masse** — les publipostages, et rien d'autre.
 
-Glissez pour réordonner sur un grand écran, utilisez les flèches sur un
-téléphone. Une voie garde toujours **au moins un fournisseur actif** : en
-vider une, c'est l'arrêter — et vider la voie « Authentification »
-laisserait tout le monde à la porte du site, vous compris.
+Dans « Acheminement », le tableau « Ordre des relais » les montre sur sa
+dernière ligne, « Tous les autres ». Son crayon ouvre l'ordre par
+défaut : les flèches déplacent un fournisseur, « Actif » l'allume ou
+l'éteint. Une voie garde toujours **au moins un fournisseur actif** :
+vider « Authentification » laisserait tout le monde à la porte du site,
+vous compris.
 
 C'est ici que se règle le problème le plus courant : un publipostage de
 quatre cents messages épuise en une fois le quota quotidien d'un relais

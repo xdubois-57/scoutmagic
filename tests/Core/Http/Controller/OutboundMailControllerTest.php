@@ -56,7 +56,10 @@ class OutboundMailControllerTest extends TestCase
     /** @var list<mixed> the arguments $controller was built from */
     private array $controllerArguments = [];
     private \Core\Mail\Transport\DomainPreferences $mailPreferences;
+    private \Core\Mail\Transport\RoutingExceptions $routingExceptions;
+    private \Core\Mail\Transport\MailRoutingRuleRepository $routingRules;
     private string $secretsDirectory = '';
+    private ProviderConnections $connections;
     private SettingService $settings;
     private \Core\Mail\Transport\DeferredMailRepository $deferred;
     private \Core\Mail\Transport\DeferredMailQueue $queue;
@@ -91,6 +94,7 @@ class OutboundMailControllerTest extends TestCase
         $secretManager->generateMasterKey();
         $secretManager->writeSecrets([]);
         $connections = new ProviderConnections([], $secretManager);
+        $this->connections = $connections;
         $counters = new SendCounterRepository($this->pdo);
         $directory = new MailProviderDirectory($this->providers, $connections, $settings);
 
@@ -260,6 +264,14 @@ class OutboundMailControllerTest extends TestCase
             // enregistrements » stores it, and for `rememberedRelays()`'s
             // reason: the page reads what that action left behind.
             self::rememberedSpfCoverage($settings),
+            // The per-recipient exceptions (issue #1831), REAL like the
+            // pairs above: with null the page says they cannot be read.
+            $this->routingExceptions = new \Core\Mail\Transport\RoutingExceptions(
+                $this->routingRules = new \Core\Mail\Transport\MailRoutingRuleRepository($this->pdo, $encryption),
+                $this->chains,
+                $directory,
+                new JournalService(new JournalRepository($this->pdo))
+            ),
         ];
         $this->controller = new OutboundMailController(...$this->controllerArguments);
 
@@ -408,6 +420,13 @@ class OutboundMailControllerTest extends TestCase
             'the chains' => ['GET', '/config/courrier-sortant/acheminement'],
             'reordering a chain' => ['POST', '/config/courrier-sortant/acheminement/{lane}/ordre'],
             'enabling an entry' => ['POST', '/config/courrier-sortant/acheminement/{lane}/activation'],
+            // The per-recipient exceptions (issue #1831).
+            'adding a routing exception' => ['POST', '/config/courrier-sortant/acheminement/exceptions'],
+            'saving a routing exception' => ['POST', '/config/courrier-sortant/acheminement/exceptions/{id}'],
+            'deleting a routing exception' => [
+                'POST',
+                '/config/courrier-sortant/acheminement/exceptions/{id}/suppression',
+            ],
             'the new-provider form' => ['GET', '/config/courrier-sortant/fournisseurs/nouveau'],
             'adding a provider' => ['POST', '/config/courrier-sortant/fournisseurs'],
             'one provider' => ['GET', '/config/courrier-sortant/fournisseurs/{id}'],
@@ -2948,6 +2967,331 @@ class OutboundMailControllerTest extends TestCase
         foreach (MailLane::ordered() as $lane) {
             $this->assertStringContainsString($lane->label(), $body);
         }
+    }
+
+    // ── the per-recipient exceptions (issue #1831) ───────────────────
+
+    /**
+     * D8: one table, grouped in the resolver's order, the default order
+     * last as « Tous les autres », and a dialog per row.
+     */
+    public function testTheRoutingPageShowsTheExceptionsTableAndItsDialogs(): void
+    {
+        [$first, $second] = $this->twoRelaysOnEveryLane();
+        $this->routingRules->createManual(
+            \Core\Mail\Transport\MailRoutingTarget::family(\Core\Mail\Transport\MailFamily::Microsoft),
+            ['authentication' => $second],
+            1,
+            new \DateTimeImmutable('2026-12-14 18:02:00')
+        );
+        $this->routingRules->createManual(
+            \Core\Mail\Transport\MailRoutingTarget::domain('ecole-exemple.be'),
+            [],
+            1,
+            new \DateTimeImmutable('2026-12-14 18:02:00')
+        );
+
+        $body = (string) $this->controller->routing($this->getRequest(), [])->getBody();
+
+        $this->assertStringContainsString('Ordre des relais', $body);
+        $this->assertLessThan(strpos($body, 'Familles'), strpos($body, 'Domaines exacts'));
+        $this->assertLessThan(strpos($body, 'Tous les autres'), strpos($body, 'Familles'));
+        $this->assertStringContainsString('ecole-exemple.be', $body);
+        $this->assertStringContainsString('Ajouter une exception', $body);
+        $this->assertStringContainsString('id="routing-default"', $body);
+        $this->assertStringContainsString('id="routing-new"', $body);
+        $this->assertStringContainsString('Second d’abord', $body);
+        $this->assertStringContainsString('/config/courrier-sortant/acheminement/exceptions', $body);
+        $this->assertStringContainsString('Outlook, Hotmail, Live, MSN', $body);
+        // The family's row puts « Second » first on Authentification, in bold.
+        $this->assertMatchesRegularExpression('/fw-semibold">1\. Second/', $body);
+        $this->assertStringNotContainsString('ne peuvent pas être lues', $body);
+    }
+
+    public function testTheRoutingPageSaysWhenTheExceptionsCannotBeRead(): void
+    {
+        $this->twoRelaysOnEveryLane();
+
+        $body = (string) $this->controllerWithout('routingExceptions')->routing($this->getRequest(), [])->getBody();
+
+        $this->assertStringContainsString('ne peuvent pas être lues', $body);
+        $this->assertStringContainsString('Tous les autres', $body);
+        $this->assertStringNotContainsString('id="routing-new"', $body);
+    }
+
+    /** D6: kept, flagged on the page and on the dashboard. */
+    public function testAnInapplicableExceptionIsFlaggedOnThePageAndTheDashboard(): void
+    {
+        [$first] = $this->twoRelaysOnEveryLane();
+        $this->routingRules->createManual(
+            \Core\Mail\Transport\MailRoutingTarget::domain('ecole-exemple.be'),
+            ['bulk' => $first],
+            1,
+            new \DateTimeImmutable()
+        );
+        $this->chains->setEnabled(MailLane::Bulk, $first, false);
+
+        $routing = (string) $this->controller->routing($this->getRequest(), [])->getBody();
+        $dashboard = (string) $this->controller->dashboard($this->getRequest(), [])->getBody();
+
+        $this->assertStringContainsString('Une ligne du tableau désigne', $routing);
+        $this->assertStringContainsString('Exception inapplicable', $routing);
+        $this->assertStringContainsString('Premier — désactivé dans cette voie', $routing);
+        $this->assertStringContainsString(
+            'Une règle d’acheminement par destinataire désigne un relais qu’elle ne peut pas utiliser',
+            $dashboard
+        );
+    }
+
+    /** Two unusable rules: the sentence agrees with its plural subject on both pages. */
+    public function testTwoInapplicableExceptionsAreCountedInThePlural(): void
+    {
+        [$first] = $this->twoRelaysOnEveryLane();
+        foreach (['ecole-exemple.be', 'mairie-exemple.be'] as $domain) {
+            $this->routingRules->createManual(
+                \Core\Mail\Transport\MailRoutingTarget::domain($domain),
+                ['bulk' => $first],
+                1,
+                new \DateTimeImmutable()
+            );
+        }
+        $this->chains->setEnabled(MailLane::Bulk, $first, false);
+
+        $routing = (string) $this->controller->routing($this->getRequest(), [])->getBody();
+        $dashboard = (string) $this->controller->dashboard($this->getRequest(), [])->getBody();
+
+        $this->assertMatchesRegularExpression(
+            '/2 lignes du tableau désignent un relais qu’elles ne peuvent\s+pas utiliser/u',
+            $routing
+        );
+        $this->assertStringContainsString(
+            '2 règles d’acheminement par destinataire désignent un relais qu’elles ne peuvent pas utiliser',
+            $dashboard
+        );
+    }
+
+    /**
+     * The count behind the dashboard warning covers the boxes' proposals
+     * too, so its sentence names a routing rule, not an « exception » the
+     * superadmin would then look for in vain.
+     */
+    public function testTheDashboardDoesNotCallAnUnusableProposalAnException(): void
+    {
+        [$first] = $this->twoRelaysOnEveryLane();
+        $this->routingRules->putSeed(
+            \Core\Mail\Transport\MailRoutingTarget::domain('ecole-exemple.be'),
+            $first,
+            new \DateTimeImmutable()
+        );
+        $this->chains->setEnabled(MailLane::Bulk, $first, false);
+
+        $dashboard = (string) $this->controller->dashboard($this->getRequest(), [])->getBody();
+
+        $this->assertStringContainsString('Une règle d’acheminement par destinataire désigne', $dashboard);
+        $this->assertStringNotContainsString('exception d’acheminement', $dashboard);
+    }
+
+    /**
+     * A lane the exception leaves on the usual order is NULL, and Twig's
+     * loose `==` would read it as the local send (id 0): the dialog must not
+     * preselect « Envoi local d’abord », or re-saving it would write one.
+     */
+    public function testALaneLeftOnTheUsualOrderPreselectsNoRelay(): void
+    {
+        [, $second] = $this->twoRelaysOnEveryLane();
+        $this->routingRules->createManual(
+            \Core\Mail\Transport\MailRoutingTarget::family(\Core\Mail\Transport\MailFamily::Microsoft),
+            ['authentication' => $second],
+            1,
+            new \DateTimeImmutable()
+        );
+
+        $body = (string) $this->controller->routing($this->getRequest(), [])->getBody();
+
+        $this->assertStringContainsString('<option value="' . $second . '" selected>', $body);
+        $this->assertStringNotContainsString('<option value="' . MailProvider::LOCAL_ID . '" selected>', $body);
+    }
+
+    /**
+     * An exception's dialog submits through « Enregistrer » when a person
+     * presses Enter: it is the form's first submit button, the delete one
+     * only drawn first.
+     */
+    public function testSavingIsTheDefaultButtonOfAnExceptionsDialog(): void
+    {
+        $this->twoRelaysOnEveryLane();
+        $id = $this->routingRules->createManual(
+            \Core\Mail\Transport\MailRoutingTarget::family(\Core\Mail\Transport\MailFamily::Microsoft),
+            [],
+            1,
+            new \DateTimeImmutable()
+        );
+
+        $body = (string) $this->controller->routing($this->getRequest(), [])->getBody();
+
+        $this->assertSame(1, preg_match(
+            '/<button type="submit"[^>]*form="routing-rule-form-' . $id . '"[^>]*>([^<]*)</',
+            $body,
+            $first
+        ));
+        $this->assertSame('Enregistrer', $first[1]);
+    }
+
+    /**
+     * The default-order dialog sends a lane's order only when it differs from
+     * the one stored — each reorder is a security journal line — so every
+     * lane list carries the order as rendered, in the order of its rows.
+     */
+    public function testEachLaneListCarriesTheOrderItWasRenderedIn(): void
+    {
+        $this->twoRelaysOnEveryLane();
+
+        $body = (string) $this->controller->routing($this->getRequest(), [])->getBody();
+
+        $this->assertSame(3, preg_match_all('/<ol[^>]*data-stored-order="([^"]*)"[^>]*>(.*?)<\/ol>/s', $body, $lists));
+        foreach ($lists[1] as $index => $stored) {
+            preg_match_all('/<li[^>]*data-id="(\d+)"/', $lists[2][$index], $rows);
+            $this->assertNotSame([], $rows[1]);
+            $this->assertSame(implode(',', $rows[1]), $stored);
+        }
+    }
+
+    /**
+     * « Tous les autres » is the order a message follows: a relay switched
+     * on but with no SMTP server is skipped by the send path, so not listed.
+     */
+    public function testTheDefaultRowLeavesOutARelayWithNoSmtpServer(): void
+    {
+        $this->twoRelaysOnEveryLane();
+        $bare = $this->providers->create('Sanshote', 300, 50, 10);
+        $this->chains->append(MailLane::Transactional, $bare, true);
+
+        $body = (string) $this->controller->routing($this->getRequest(), [])->getBody();
+
+        $this->assertMatchesRegularExpression('/\d\. Premier/', $body);
+        $this->assertDoesNotMatchRegularExpression('/\d\. Sanshote/', $body);
+    }
+
+    public function testTheDashboardSaysNothingAboutExceptionsThatApply(): void
+    {
+        $body = (string) $this->controller->dashboard($this->getRequest(), [])->getBody();
+
+        $this->assertStringNotContainsString('exception d’acheminement', $body);
+    }
+
+    public function testAnExceptionIsCreatedFromTheDialog(): void
+    {
+        [, $second] = $this->twoRelaysOnEveryLane();
+
+        $response = $this->controller->createRoutingException($this->formRequest([
+            'kind' => 'domain',
+            'domain' => 'Ecole-Exemple.be',
+            'lane_authentication' => '',
+            'lane_transactional' => (string) $second,
+            'lane_bulk' => '',
+        ]), []);
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $rules = $this->routingRules->all();
+        $this->assertCount(1, $rules);
+        $this->assertSame('ecole-exemple.be', $rules[0]->target->domain);
+        $this->assertSame($second, $rules[0]->providerFor(MailLane::Transactional));
+        $this->assertSame(1, $rules[0]->updatedBy, 'The author is the signed-in account.');
+    }
+
+    public function testARefusedExceptionComesBackAsTheFlashSentence(): void
+    {
+        $this->twoRelaysOnEveryLane();
+
+        $this->controller->createRoutingException($this->formRequest([
+            'kind' => 'domain',
+            'domain' => 'parent@ecole-exemple.be',
+        ]), []);
+
+        $flash = \Core\Http\FlashMessage::get();
+        $this->assertSame('error', $flash['type'] ?? null);
+        $this->assertStringContainsString('sans « @ »', (string) ($flash['message'] ?? ''));
+        $this->assertSame([], $this->routingRules->all());
+    }
+
+    public function testAnExceptionIsSavedAndDeletedFromItsDialog(): void
+    {
+        [$first, $second] = $this->twoRelaysOnEveryLane();
+        $id = $this->routingRules->createManual(
+            \Core\Mail\Transport\MailRoutingTarget::family(\Core\Mail\Transport\MailFamily::Google),
+            ['bulk' => $first],
+            1,
+            new \DateTimeImmutable()
+        );
+
+        $this->controller->updateRoutingException(
+            $this->formRequest(['lane_bulk' => (string) $second]),
+            ['id' => (string) $id]
+        );
+        $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertSame($second, $this->routingRules->find($id)?->providerFor(MailLane::Bulk));
+
+        $this->controller->deleteRoutingException($this->formRequest([]), ['id' => (string) $id]);
+        $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertNull($this->routingRules->find($id));
+
+        $this->controller->deleteRoutingException($this->formRequest([]), ['id' => (string) $id]);
+        $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+    }
+
+    /** A stale token writes nothing, on any of the three routes. */
+    public function testAStaleTokenChangesNoException(): void
+    {
+        $this->twoRelaysOnEveryLane();
+        $id = $this->routingRules->createManual(
+            \Core\Mail\Transport\MailRoutingTarget::family(\Core\Mail\Transport\MailFamily::Google),
+            [],
+            1,
+            new \DateTimeImmutable()
+        );
+        $_POST = [];
+        $stale = static fn(array $body): Request => new Request(
+            'POST',
+            '/config/courrier-sortant/acheminement/exceptions',
+            [],
+            $body + ['_csrf_token' => 'périmé'],
+            [],
+            []
+        );
+
+        $this->controller->createRoutingException($stale(['kind' => 'domain', 'domain' => 'ecole-exemple.be']), []);
+        $this->controller->deleteRoutingException($stale([]), ['id' => (string) $id]);
+        $this->controller->updateRoutingException($stale(['lane_bulk' => '1']), ['id' => (string) $id]);
+
+        $rules = $this->routingRules->all();
+        $this->assertCount(1, $rules);
+        $this->assertNull($rules[0]->providerFor(MailLane::Bulk));
+        $count = $this->pdo->prepare('SELECT COUNT(*) FROM event_log WHERE event_type LIKE ?');
+        $count->execute(['mail_routing_rule_%']);
+        $this->assertSame(0, (int) $count->fetchColumn());
+    }
+
+    /**
+     * Two relays on, then the local send, on every lane.
+     *
+     * @return array{int, int}
+     */
+    private function twoRelaysOnEveryLane(): array
+    {
+        $first = $this->providers->create('Premier', 300, 50, 10);
+        $second = $this->providers->create('Second', 300, 50, 10);
+        // A host each: a relay with no SMTP server is not in the order a
+        // message follows, and the page says so.
+        $this->connections->store(ProviderConnections::prefixFor($first), 'smtp.premier.test', 587, '', null);
+        $this->connections->store(ProviderConnections::prefixFor($second), 'smtp.second.test', 587, '', null);
+        foreach (MailLane::ordered() as $lane) {
+            $this->chains->append($lane, $first, true);
+            $this->chains->append($lane, $second, true);
+            $this->chains->append($lane, MailProvider::LOCAL_ID, true);
+        }
+
+        return [$first, $second];
     }
 
     // ── the refusals reach the caller ─────────────────────────────────

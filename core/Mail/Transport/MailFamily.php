@@ -45,6 +45,18 @@ enum MailFamily: string
         };
     }
 
+    /** What the family covers, in the words the screen uses (issue #1831, mock-up). */
+    public function brands(): string
+    {
+        return match ($this) {
+            self::Microsoft => 'Outlook, Hotmail, Live, MSN et domaines hébergés reconnus',
+            self::Google => 'Gmail, Google Workspace',
+            self::Apple => 'iCloud, me.com, mac.com',
+            self::Yahoo => 'Yahoo, AOL',
+            self::Proton => 'Proton Mail',
+        };
+    }
+
     /** The key `MxProviderMap` and the seed results use for this family. */
     public function providerKey(): string
     {

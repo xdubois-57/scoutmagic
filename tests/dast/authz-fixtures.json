@@ -150,6 +150,9 @@
     "/config/courrier-entrant/boites/{id}": {
       "id": "1"
     },
+    "/config/courrier-sortant/acheminement/exceptions/{id}": {
+      "id": "1"
+    },
     "/config/courrier-sortant/acheminement/{lane}": {
       "lane": "bulk"
     },

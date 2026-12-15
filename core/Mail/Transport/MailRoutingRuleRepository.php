@@ -67,6 +67,35 @@ class MailRoutingRuleRepository
     }
 
     /**
+     * Runs $writes in one transaction, joining the caller's when there is
+     * one: a rule change, the proposal it replaces and its journal line
+     * stand or fall together. Whatever $writes throws rolls back and
+     * propagates.
+     *
+     * @template T
+     * @param callable(): T $writes
+     * @return T
+     */
+    public function transactionally(callable $writes): mixed
+    {
+        if ($this->pdo->inTransaction()) {
+            return $writes();
+        }
+
+        $this->pdo->beginTransaction();
+        try {
+            $result = $writes();
+            $this->pdo->commit();
+
+            return $result;
+        } catch (\Throwable $failure) {
+            $this->pdo->rollBack();
+
+            throw $failure;
+        }
+    }
+
+    /**
      * Every rule, manual first, then by id. Bounded by {@see READ_MAXIMUM},
      * so the whole table is a few hundred rows at most.
      *
@@ -132,7 +161,17 @@ class MailRoutingRuleRepository
      * do here: the ceiling is a count over the whole origin, not over a row
      * both writers would touch.
      *
+     * The writes that belong with the new row — the journal line, the
+     * proposal it replaces — go in $alongside: they run with it in one
+     * transaction, and the lock is let go only once that transaction is
+     * committed or rolled back. Released any earlier, a second save could
+     * count before the first row is visible to it, and the ceiling would
+     * fail exactly as it did before #1844. (Called inside a transaction
+     * already open, it joins that one, and the lock then ends before the
+     * caller's commit: open none around it.)
+     *
      * @param array<string, ?int> $providers lane value => relay id or null
+     * @param (callable(int): void)|null $alongside given the new id
      * @throws MailRoutingRuleException when the target already has one, the
      *         ceiling is reached — never by evicting another — or another
      *         exception is being saved at this very moment
@@ -141,26 +180,35 @@ class MailRoutingRuleRepository
         MailRoutingTarget $target,
         array $providers,
         ?int $accountId,
-        \DateTimeImmutable $now
+        \DateTimeImmutable $now,
+        ?callable $alongside = null
     ): int {
         if (!AdvisoryLock::acquire($this->pdo, self::MANUAL_CEILING_LOCK)) {
             throw MailRoutingRuleException::busy();
         }
 
         try {
-            if ($this->countByOrigin(MailRoutingRule::ORIGIN_MANUAL) >= self::MANUAL_MAXIMUM) {
-                throw MailRoutingRuleException::limitReached();
-            }
-
-            try {
-                return $this->insert($target, MailRoutingRule::ORIGIN_MANUAL, $providers, $accountId, $now);
-            } catch (\PDOException $failure) {
-                if (self::isDuplicateKey($failure)) {
-                    throw MailRoutingRuleException::duplicate();
+            return $this->transactionally(function () use ($target, $providers, $accountId, $now, $alongside): int {
+                if ($this->countByOrigin(MailRoutingRule::ORIGIN_MANUAL) >= self::MANUAL_MAXIMUM) {
+                    throw MailRoutingRuleException::limitReached();
                 }
 
-                throw $failure;
-            }
+                try {
+                    $id = $this->insert($target, MailRoutingRule::ORIGIN_MANUAL, $providers, $accountId, $now);
+                } catch (\PDOException $failure) {
+                    if (self::isDuplicateKey($failure)) {
+                        throw MailRoutingRuleException::duplicate();
+                    }
+
+                    throw $failure;
+                }
+
+                if ($alongside !== null) {
+                    $alongside($id);
+                }
+
+                return $id;
+            });
         } finally {
             AdvisoryLock::release($this->pdo, self::MANUAL_CEILING_LOCK);
         }
