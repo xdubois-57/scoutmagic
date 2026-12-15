@@ -47,7 +47,14 @@ set -euo pipefail
 #     commands of a formula (removed, their text shows), <sub>/<sup>/<small>
 #     nested past one level (the outer level stays). A folded <details> is
 #     kept folded behind a visible « ⚠️ [bloc replié : contenu non relu] »,
-#     the warning an agent reads too; an `open` one hides nothing.
+#     the warning an agent reads too; an `open` one hides nothing;
+#   - and, since issue #1583, what GitHub never shows although no rule above
+#     names it, because a list of hidden forms never converged: a link or an
+#     anchor with no text, whatever it carries (the marker); every attribute
+#     of a tag GitHub renders outside a short list of shown ones, or whose
+#     value does not look like what it holds (the marker before the tag, the
+#     rest kept); the MathJax macros that swallow their argument and the
+#     negative spaces that push a text out of the formula (removed).
 #
 # `--bot` applies to a text a bot wrote. It keeps the repository's own
 # markers — the exact forms its workflows write on issues, nothing looser:
@@ -149,7 +156,17 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
     # HTML comments, and the sibling constructs GitHub renders as nothing:
     # declarations, CDATA sections, processing instructions — closed, or
     # unclosed to the end of the text, as an HTML block runs.
-    my $html = qr/<!--.*?(?:-->|\z)|<!\[CDATA\[.*?(?:\]\]>|\z)|<![A-Za-z][^>]*(?:>|\z)|<\?.*?(?:\?>|\z)/s;
+    # An element whose contents the sanitizer of GitHub removes with it
+    # (`<script>`, `<style>`, `<iframe>` and the like): text nobody sees,
+    # closed by its own end tag or unclosed to the end of the text, as the
+    # HTML parser reads it. The first unclosed one takes the rest, so a pile
+    # of them costs one pass.
+    my $removed = qr/<(?<rt>(?i:script|style|iframe|noscript|noembed|noframes))(?=[\s\/>]|\z)(?:[^>]*>.*?(?:<\/(?i:\k<rt>)[ \t\r\n]*>|\z)|[^>]*\z)/s;
+    # A title is plain text, so `<script>` there is what it says, shown: the
+    # elements the sanitizer removes only count in a body or a comment.
+    my $html = $ENV{TITLE}
+        ? qr/<!--.*?(?:-->|\z)|<!\[CDATA\[.*?(?:\]\]>|\z)|<![A-Za-z][^>]*(?:>|\z)|<\?.*?(?:\?>|\z)/s
+        : qr/<!--.*?(?:-->|\z)|<!\[CDATA\[.*?(?:\]\]>|\z)|<![A-Za-z][^>]*(?:>|\z)|<\?.*?(?:\?>|\z)|$removed/s;
     s{($html)}{ my $c = $1; $ENV{BOT} && $c =~ m{\A$own\z} ? $c : $m }gse;
     # Invisible on their own. U+FE0E/U+FE0F choose text or emoji style, and
     # one alone after a character is ordinary (the ⚠️ of the marker ends in
@@ -191,14 +208,32 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         my $ltitle = qr/"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|\((?:[^()\\]|\\.)*\)/;
         # A destination as CommonMark reads it: in angle brackets, or a run
         # of non-space characters whose parentheses balance.
-        my $ldest = qr/<[^<>\r\n]*>|(?<par>(?:[^\s()\\<]|\\.|\((?:[^\s()\\]|\\.|(?&par))*\))+)/;
+        # Each character is matched one way only (a run is possessive, a
+        # parenthesis group is its own alternative), so an unbalanced
+        # destination fails in linear time: the earlier form let a run be
+        # matched by the character class or by the group, 2^n ways.
+        my $ldest = qr/<[^<>\r\n]*>|(?>(?:[^\s()\\<]++|\\.|(?<par>\((?>(?:[^\s()\\]++|\\.|(?&par))*)\)))+)/;
         # What shows as nothing: spaces and line endings, every Unicode space
         # character written as itself (a no-break space, the typographic
         # spaces), and the entities that render as one (`&nbsp;`, `&#32;`).
         my $blank = qr/[ \t\r\n]|\p{Zs}|&(?:nbsp|ensp|emsp|emsp13|emsp14|numsp|puncsp|thinsp|ThinSpace|hairsp|VeryThinSpace|MediumSpace|ThickSpace|NonBreakingSpace);|&#(?:[xX]0*(?:20|[aA]0|200[0-9aA]|202[fF]|205[fF]|3000)|0*(?:32|160|819[2-9]|820[0-2]|8239|8287|12288));/;
+        # `\!` is a MathJax negative thin space and the CommonMark escape of an
+        # exclamation mark: either way it is replaced by the marker, never
+        # silently dropped (`\![](…)` is not an image, and the removal
+        # shows), and before the link rules so a second pass changes nothing.
+        # An escaped backslash pair before it does not escape the exclamation mark.
+        s{(?<!\\)((?:\\\\)*)(?:\\!)+}{$1$m}g;
         # CommonMark lets a line ending stand wherever a link allows a space,
         # before the closing parenthesis too.
         s{(?<!!)\[(?:$blank)*\]\((?:$blank)*(?:$ldest)?[ \t\r\n]+(?:$ltitle)[ \t\r\n]*\)}{$m}g;
+        # Issue #1583: whatever it carries. Its destination shows nothing
+        # either, and a destination can hold a whole sentence — in angle
+        # brackets, in a code span, or just hyphenated — across lines (never
+        # a blank one) and with nested parentheses, `a(b(c))`. Linear time
+        # on an unbalanced one, like $ldest.
+        my $nb = qr/(?!\r?\n[ \t]*\r?\n)/;
+        my $anydest = qr/(?>(?:$nb[^()\\]|\\[^\r\n]?|(?<adest>\((?>(?:$nb[^()\\]|\\[^\r\n]?|(?&adest))*)\)))*)/;
+        s{(?<!!)\[(?:$blank)*\]\($anydest\)}{$m}g;
         # The attributes of a tag, read as the HTML tokenizer reads them:
         # a name runs to a space, `/`, `>` or `=` and needs no space before
         # it after a quoted value; a quoted value may hold a `>`; a quote
@@ -221,10 +256,23 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             my ($text, $wanted) = @_;
             return scalar grep { lc($_->[0]) eq $wanted } $attributes_of->($text);
         };
-        s{<a\b($attrs)>(?:$blank)*</a[ \t]*>}{
-            my $all = $&;
-            $has->($1, "title") ? $m : $all
-        }gie;
+        # An image paints something only with an address: the first `src` is the
+        # one HTML reads, and an empty one is none.
+        my $img_shows = sub {
+            my ($text) = @_;
+            for my $attr ($attributes_of->($text)) {
+                next unless lc($attr->[0]) eq "src";
+                my $v = defined $attr->[1] ? $attr->[1] : "";
+                $v =~ s/\A(["\x27])(.*)\1\z/$2/s;
+                return $v =~ /\A\S+\z/ ? 1 : 0;
+            }
+            return 0;
+        };
+        # The tags GitHub renders, void ones included (`<br data-x>`).
+        # Case-insensitive on its own: a flagless qr// resets the `i` of the
+        # substitution around it, and GitHub renders `<SPAN>` like `<span>`.
+        my $void  = qr/br|hr|wbr|img|input|source/i;
+        my $known = qr/$void|a|abbr|b|bdo|blockquote|caption|cite|code|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|h[1-6]|i|ins|kbd|li|mark|ol|p|picture|pre|q|rp|rt|ruby|s|samp|small|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|ul|var|video/i;
         # The alternative text of an image and title show only when it fails to
         # load, or on hover: a transparent pixel can carry a whole
         # instruction there. Both are emptied, for every image — the image
@@ -235,10 +283,196 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         s{(<img\b)($attrs)>}{
             my ($tag, $text, $all) = ($1, $2, $&);
             my @found = $attributes_of->($text);
-            my @kept = grep { lc($_->[0]) ne "alt" && lc($_->[0]) ne "title" } @found;
+            # A repeated name: only the first one is read by HTML, the rest is
+            # free text nobody sees.
+            # Its removal is announced by the marker; the emptied alt and title
+            # stay silent, as above.
+            my (%seen, $repeated);
+            my @kept = grep {
+                my $name = lc $_->[0];
+                $name ne "alt" && $name ne "title" && (!$seen{$name}++ || !($repeated = 1))
+            } @found;
             @kept == @found
                 ? $all
-                : join(" ", $tag, map { defined $_->[1] ? "$_->[0]=$_->[1]" : $_->[0] } @kept) . ">"
+                : ($repeated ? $m : "") . join(" ", $tag, map { defined $_->[1] ? "$_->[0]=$_->[1]" : $_->[0] } @kept) . ">"
+        }gie;
+        # An element with nothing to show — blanks, or elements that hold only
+        # such, `<span><span></span></span>`, up to 1024 tokens deep (an
+        # `<img>` or text shows, so stops the search) — shows nothing: an anchor then
+        # goes whatever it carries, a `name`, an `href`, a `data-*`; any other
+        # element goes when it carries a title, shown only on hovering its
+        # text. Read as a loop over a bounded number of tokens, never a
+        # recursive pattern: an unclosed pile of tags then costs time in
+        # proportion to its size, not to its square.
+        {
+            my ($out, $copied, $at) = ("", 0, 0);
+            # A budget for the whole text, so a pile of candidates that never
+            # close costs a bounded time; a candidate the budget cannot read to
+            # its end is treated as empty (its title goes), never trusted.
+            my $budget = 100000;
+            pos($_) = 0;
+            while (/<($known)(?=[\s\/>])($attrs)>/gi) {
+                my ($tag, $text, $start, $after) = ($1, $2, $-[0], $+[0]);
+                next if $tag =~ /\A(?:br|hr|wbr|img|input|source)\z/i;
+                # A video paints something only with a source or a poster: one
+                # with neither is an empty box, whose title nobody can hover.
+                next if lc($tag) eq "video" && ($has->($text, "src") || $has->($text, "poster"));
+                next unless lc($tag) eq "a" || $has->($text, "title");
+                my ($q, $end, @stack) = ($after);
+                # Unread unless the walk ends on something it can judge: out of
+                # steps or out of budget, the title is never trusted.
+                my $unread = 1;
+                for my $step (1 .. 1024) {
+                    if ($budget-- <= 0) { last; }
+                    pos($_) = $q;
+                    if (/\G(?:$blank)+/gc) { $q = pos($_); next; }
+                    # The marker an earlier pass left where it removed hidden
+                    # content: nothing the reader sees, so not a reason to
+                    # trust the title (`<span title="x"><!-- c --></span>`).
+                    if (/\G\Q$m\E/gc) { $q = pos($_); next; }
+                    # A comment the bot keeps (its own markers) shows nothing too.
+                    if (/\G$own/gc) { $q = pos($_); next; }
+                    # A line break, a word break or a <source> shows nothing.
+                    if (/\G<(?:br|wbr|source)(?=[\s\/>])$attrs>/gci) { $q = pos($_); next; }
+                    # An image with no address shows nothing; one with an address
+                    # shows, and falls through to the end of the walk.
+                    if (/\G<img(?=[\s\/>])($attrs)>/gci) {
+                        my $image_attrs = $1;
+                        if (!$img_shows->($image_attrs)) { $q = pos($_); next; }
+                        pos($_) = $q;
+                    }
+                    # A video that has a source or a poster shows: not empty.
+                    my $video_shows = /\G<video(?=[\s\/>])($attrs)>/i && ($has->($1, "src") || $has->($1, "poster"));
+                    if (!$video_shows && /\G<(?!(?:br|hr|wbr|img|input|source)[\s\/>])($known)(?=[\s\/>])$attrs>/gci) {
+                        push @stack, lc $1;
+                        $q = pos($_);
+                        next;
+                    }
+                    if (/\G<\/($known)[ \t\r\n]*>/gci) {
+                        my $name = lc $1;
+                        # The innermost open element of that name, and what it
+                        # held, closes (a tag left open inside is closed with it,
+                        # as HTML does); the candidate itself ends the walk; a
+                        # closing tag that matches nothing shows nothing.
+                        my $open;
+                        for my $i (reverse 0 .. $#stack) {
+                            if ($stack[$i] eq $name) { $open = $i; last; }
+                        }
+                        if (defined $open) { splice @stack, $open; $q = pos($_); next; }
+                        if ($name eq lc $tag) { $end = pos($_); last; }
+                        $q = pos($_);
+                        next;
+                    }
+                    # A tag the sanitizer of GitHub removes (an unlisted name,
+                    # `<sometag>`) shows nothing either, closing ones too; an
+                    # image, a rule and a checkbox show, but their closing tags
+                    # (`</img>`, which HTML drops) show nothing. Letters, digits
+                    # and hyphens only: `<https://…>` is an autolink, text.
+                    if (/\G<(?:\/|(?!(?:hr|img|input|video)[\s\/>]))[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>/gci) { $q = pos($_); next; }
+                    # The text ends inside the element: nothing shown so far, and
+                    # HTML closes it there. Never trusted.
+                    last if $q >= length($_);
+                    # Something that shows (text, an image, a rule): not empty.
+                    $unread = 0;
+                    last;
+                }
+                if (defined $end) {
+                    $out .= substr($_, $copied, $start - $copied) . $m;
+                    $copied = $end;
+                    pos($_) = $end;
+                } elsif ($unread) {
+                    # Out of budget: only this opening tag goes, so a title it
+                    # carries is never read as visible.
+                    $out .= substr($_, $copied, $start - $copied) . $m;
+                    $copied = $after;
+                    pos($_) = $after;
+                } else {
+                    pos($_) = $after;
+                }
+            }
+            $_ = $out . substr($_, $copied) if $copied;
+        }
+        # Issue #1583: a link whose text is only blanks, line breaks or tags
+        # holding nothing — `[<wbr>](…)`, `[<span></span>](…)` — shows no text
+        # either, whatever its destination. Every alternative starts with its
+        # own character, so the run is read one way only.
+        my $nothing = qr/(?>(?:$blank|\Q$m\E|$own|<(?:br|wbr|source)(?=[\s\/>])$attrs>|<(?:\/|(?!(?i:hr|input)[\s\/>]))[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>)*)/;
+        # A video with a source or a poster, or an image with an address, in the
+        # text shows: the link is kept.
+        s{(?<!!)\[($nothing)\]\($anydest\)}{
+            my ($all, $text, $keep) = ($&, $1, 0);
+            while ($text =~ /<video(?=[\s\/>])($attrs)>/gi) {
+                my $text_attrs = $1;
+                $keep = 1 if $has->($text_attrs, "src") || $has->($text_attrs, "poster");
+            }
+            while ($text =~ /<img(?=[\s\/>])($attrs)>/gi) {
+                my $image_attrs = $1;
+                $keep = 1 if $img_shows->($image_attrs);
+            }
+            $keep ? $all : $m
+        }ge;
+        # Issue #1583: any attribute GitHub removes or never shows carries free
+        # text nobody sees — `data-*`, `align="…"`, `name`, `id`, `class`,
+        # `headers`, `srcset`. A list of the hidden forms never converged
+        # (every audit found a new one), so this is the other way round: of
+        # the tags GitHub renders, only a short list of attributes survives,
+        # and each value must look like what the attribute holds. The rest
+        # is replaced by the marker, written before the tag, which keeps
+        # what it could show. In code too, like every rule here.
+        my $unquoted = sub {
+            my ($v) = @_;
+            return "" unless defined $v;
+            $v =~ s/\A(["\x27])(.*)\1\z/$2/s;
+            return $v;
+        };
+        my $attribute_ok = sub {
+            my ($tag, $name, $value) = @_;
+            ($name, $tag) = (lc $name, lc $tag);
+            my $v = $unquoted->($value);
+            # An attribute counts only on the tags that use it: `href` on a
+            # `<span>` is shown nowhere, and can hold anything.
+            # Shown on hovering something visible: a line break, a word break, a
+            # rule or a <source> has nothing to hover.
+            return 1 if $name eq "title" && $tag !~ /\A(?:br|wbr|hr|source)\z/;
+            return 1 if $name eq "href" && $tag eq "a" && $v =~ /\A\S+\z/;
+            return 1 if $name eq "src" && $tag eq "img" && $v =~ /\A\S+\z/;
+            # `open` is a boolean attribute: its presence opens the block, whatever
+            # its value (`open="true"`). Only a value that reads as a flag is
+            # kept; a sentence there is free text nobody sees.
+            return 1 if $name eq "open" && $tag eq "details" && $v =~ /\A(?:open|true|false|yes|no|on|off|[01])?\z/i;
+            # A size of zero shows nothing (`<img width="0">`, a 0x0 image under a
+            # title), so it is no size worth keeping: the attribute goes.
+            return 1 if $name =~ /\A(?:width|height)\z/ && $tag =~ /\A(?:img|video|table|td|th)\z/ && $v =~ /\A[0-9]{1,5}(?:%|px)?\z/ && $v !~ /\A0+(?:%|px)?\z/;
+            return 1 if $name =~ /\A(?:colspan|rowspan)\z/ && $tag =~ /\A(?:td|th)\z/ && $v =~ /\A[0-9]{1,4}\z/;
+            return 1 if $name eq "start" && $tag eq "ol" && $v =~ /\A-?[0-9]{1,9}\z/;
+            return 1 if $name eq "align" && $tag =~ /\A(?:p|div|h[1-6]|img|caption|table|tbody|thead|tfoot|tr|td|th)\z/
+                && $v =~ /\A(?:left|right|center|justify|top|middle|bottom)\z/i;
+            return 1 if $name eq "valign" && $tag =~ /\A(?:tbody|thead|tfoot|tr|td|th)\z/
+                && $v =~ /\A(?:top|middle|bottom|baseline)\z/i;
+            # The checkbox of a task list and a video: an address without a
+            # space, a few boolean flags, a type that is `checkbox`.
+            return 1 if $name eq "src" && $tag eq "video" && $v =~ /\A\S+\z/;
+            return 1 if $name eq "poster" && $tag eq "video" && $v =~ /\A\S+\z/;
+            return 1 if $name eq "type" && $tag eq "input" && $v =~ /\Acheckbox\z/i;
+            return 1 if $name =~ /\A(?:checked|disabled)\z/ && $tag eq "input" && $v =~ /\A(?:checked|disabled|true|false|yes|no|on|off|[01])?\z/i;
+            return 1 if $name =~ /\A(?:controls|loop|muted|playsinline)\z/ && $tag eq "video" && $v =~ /\A(?:controls|loop|muted|playsinline|true|false|yes|no|on|off|[01])?\z/i;
+            if ($tag eq "source") {
+                return 1 if $name eq "srcset" && $v =~ /\A\S+(?:[ ]+[0-9.]+[wx])?\z/;
+                return 1 if $name eq "media" && $v =~ /\A\([a-z-]+:[ ]*[a-z0-9-]+\)\z/i;
+                return 1 if $name eq "type" && $v =~ /\A[a-z]+\/[a-z0-9.+-]+\z/i;
+            }
+            return 0;
+        };
+        s{<($known)(?=[\s\/>])($attrs)>}{
+            my ($all, $tag, $text) = ($&, $1, $2);
+            my @found = $attributes_of->($text);
+            # Only the first of a repeated name is read by HTML: the others are
+            # free text nobody sees (`<span title="a" title="b">`).
+            my %seen;
+            my @kept = grep { !$seen{lc $_->[0]}++ && $attribute_ok->($tag, $_->[0], $_->[1]) } @found;
+            @kept == @found
+                ? $all
+                : $m . join(" ", "<$tag", map { defined $_->[1] ? "$_->[0]=$_->[1]" : $_->[0] } @kept) . ">"
         }gie;
         # Mathematics GitHub renders with MathJax: a colour (white on the
         # light theme, the background on the dark one), a phantom, a CSS
@@ -256,6 +490,12 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             s{\\(?:color|textcolor|colorbox|mathcolor|pagecolor)[ \t]*(?:\[[^\]]*\])?[ \t]*$arg}{}g;
             s{\\(?:class|cssId|style|htmlStyle|htmlClass|htmlId|htmlData)[ \t]*$arg}{}g;
             s{\\(?:[hv]?phantom|tiny|Tiny|scriptsize|scriptscriptstyle)(?![A-Za-z])}{}g;
+            # Issue #1583: a macro swallows its argument (`\def\x#1{}\x{…}`),
+            # a negative space pushes the text out of the formula.
+            # Behind the marker, not silently: without its keyword what is left
+            # does not parse, so the argument stays unread and the removal must show.
+            s{\\(?:[gex]?def|let|futurelet|newcommand|renewcommand|providecommand|DeclareMathOperator|newenvironment|renewenvironment)\*?(?![A-Za-z])}{$m}g;
+            s{\\(?:(?:hspace\*?|kern|mkern|hskip|mskip|mspace)[ \t]*\{[ \t]*-[^{}]*\}|(?:kern|mkern|hskip|mskip)[ \t]*-[ \t]*[0-9.]+[ \t]*[A-Za-z]*|(?:negthinspace|negmedspace|negthickspace)(?![A-Za-z]))}{}g;
         } while ($_ ne $was);
         # Text nested in <sub>, <sup> or <small> shrinks at every level until
         # nobody can read it: only the outermost level is kept.
@@ -313,7 +553,27 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         my $more  = qr/(?:\r?\n(?![ \t]*\r?$)$line)*/m;
         s/^($cont)\[\^[^\]\r\n]+\]:$line$more(?:(?:\r?\n[ \t]*)*\r?\n(?:[ ]{4}|\t)$line$more)*/$1$m/gm;
         s/^($cont)$label:[ \t]*(?:\r?\n)?[ \t]*(?:$dest)(?:(?:[ \t]+|[ \t]*\r?\n[ \t]*)(?:$title))?[ \t]*(?=\r?$)/$1$m/gm;
+        # Last, so a link reference definition with an address in angle
+        # brackets (`[x]: <a b c>`) is read as one first. A tag GitHub does
+        # not render is removed by its sanitizer, whatever it
+        # carries: its attributes show nowhere, so none survives. The name is
+        # letters, digits and hyphens followed by a space, a slash or the
+        # end of the tag: `<https://…>` and `<me@example.org>` are autolinks.
+        s{<(?!(?:$known)(?=[\s\/>]))([A-Za-z][A-Za-z0-9-]*)(?=[\s\/>])($attrs)>}{
+            my ($all, $tag, $text) = ($&, $1, $2);
+            $attributes_of->($text) ? $m . "<$tag>" : $all
+        }gie;
+        # A closing tag shows nothing and HTML discards whatever it carries
+        # (`</div title="x">`), so no attribute on one is worth keeping.
+        s{</([A-Za-z][A-Za-z0-9-]*)(?=[\s\/>])($attrs)>}{
+            my ($all, $tag, $text) = ($&, $1, $2);
+            $attributes_of->($text) ? $m . "</$tag>" : $all
+        }gie;
     }
+    # The marker ends in `]`: right before a `(` it would be the text of a
+    # link whose destination is what was visible (`\!(…)`). A space keeps
+    # them apart; the destination then shows as the text it is.
+    s{(\Q$m\E)(?=\()}{$1 }g;
     last if $_ eq $was_pass;
   }
 '

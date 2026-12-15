@@ -145,7 +145,7 @@ Routine, which is why it is not claimed to be installed.
 | same workflows, *Set Effort…* step | `PROJECTS_TOKEN` | `Effort`, only when empty (`scripts/project-effort.sh`) |
 | `project-canceled-sync.yml` (hourly) | `PROJECTS_TOKEN` to list, `github.token` to close | closes issues whose Status is `Canceled` as `not_planned`, with a French note |
 | `backlog-project.yml` (dispatch) | `PROJECTS_TOKEN` | Status / Agent of the one issue given |
-| `backlog-project.yml`, action `read` (dispatch) | `github.token` (`issues: read`) | nothing — it prints the issue and its comments through the hidden-content filter (`scripts/read-issue-thread.sh`, issue #1254), the only way « fixe le backlog » reads a ticket; red when the filter still found something, which means the rewrite above was skipped |
+| `backlog-project.yml`, action `read` (dispatch) | `github.token` (`issues: read`) | nothing — it prints the issue and only the comments of the maintainer and of `github-actions[bot]` (the others are listed, never quoted; a body last edited by someone else carries a warning — issue #1583) through the hidden-content filter (`scripts/read-issue-thread.sh`, issue #1254), the only way « fixe le backlog » reads a ticket; red when the filter still found something, which means the rewrite above was skipped |
 | `project-backfill.yml` (dispatch, once) | both, one per step | catch-up of `Effort` and of #740 ← #724 from `scripts/project-backfill.json` |
 
 **Canceled takes up to an hour** to close the issue: GitHub sends no event for a
