@@ -6091,8 +6091,9 @@ diagnosis problem, not a delivery one — it reorders candidates the lane
 has already vetted and removes no fallback, and the one new risk, a
 preferred relay that accepts and does not deliver, is the risk the
 lane's first relay already carries. The diagnosis is given instead of the
-prohibition: every account-access message journals its relay and its
-rule (`mail_account_access_routed`), and « Tester une adresse » shows a
+prohibition: every account-access message a relay accepts journals its
+relay and its rule (`mail_account_access_routed`, best effort — see the
+paragraph on that line below), and « Tester une adresse » shows a
 recipient's road without sending anything. Four further properties are
 pinned because each of them, broken, would cost a message rather than a
 nicety: a preference never brings back a relay the lane dropped (quota,
