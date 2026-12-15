@@ -681,6 +681,65 @@ class DomainRoutingTest extends TestCase
         $this->assertSame([], $routing->readings(new \DateTimeImmutable('-30 days')));
     }
 
+    // ── Which relays a row measured (#1831, C4) ───────────────────────
+
+    /**
+     * **One row per mailbox provider, which says what it blends**: named
+     * relays most copies first, the local send by its name, a relay deleted
+     * since as « relais supprimé », and the copies from before the column
+     * as « relais inconnu ».
+     */
+    public function testEachRowNamesTheRelaysItsCopiesWentThrough(): void
+    {
+        $mailjet = $this->relay('Mailjet', 1);
+        $brevo = $this->relay('Brevo', 2);
+        $this->record('temoin@gmail.com', 'INBOX', 8);
+        $runs = $this->pdo->query("SELECT run_reference FROM mail_seed_copies ORDER BY id")
+            ?->fetchAll(\PDO::FETCH_COLUMN) ?: [];
+        $relayOf = [$mailjet, $mailjet, $mailjet, $brevo, $brevo, MailProvider::LOCAL_ID, 999, null];
+        foreach ($runs as $i => $run) {
+            if ($relayOf[$i] !== null) {
+                $this->copies->recordRelay((string) $run, 'temoin@gmail.com', $relayOf[$i]);
+            }
+        }
+
+        $readings = $this->routingWithChain()->readings(new \DateTimeImmutable('-30 days'));
+
+        $this->assertSame(
+            [
+                ['name' => 'Mailjet', 'copies' => 3],
+                ['name' => 'Brevo', 'copies' => 2],
+                ['name' => MailProvider::LOCAL_NAME, 'copies' => 1],
+                ['name' => 'relais supprimé', 'copies' => 1],
+                ['name' => 'relais inconnu', 'copies' => 1],
+            ],
+            $readings[0]['relays']
+        );
+        $this->assertSame(8, $readings[0]['inbox'], 'The figures are not split by relay.');
+    }
+
+    /** A mix that cannot be read leaves the figures, with no mix beside them. */
+    public function testAnUnreadableMixLeavesTheRowWithoutIt(): void
+    {
+        $this->record('temoin@gmail.com', 'INBOX', 2);
+        $copies = new class ($this->pdo) extends SeedCopyRepository {
+            public function __construct(\PDO $pdo)
+            {
+                parent::__construct($pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
+            }
+
+            public function relaysByProviderSince(\DateTimeImmutable $since): array
+            {
+                throw new \PDOException('no such column: relay_id');
+            }
+        };
+
+        $readings = (new DomainRouting($copies, $this->settings))->readings(new \DateTimeImmutable('-30 days'));
+
+        $this->assertSame(2, $readings[0]['inbox']);
+        $this->assertSame([], $readings[0]['relays']);
+    }
+
     /**
      * **An unmeasured proposal under a person's exception says so** (issue
      * #1831, D2): the send path follows the exception, so the row must not

@@ -2510,6 +2510,14 @@ CREATE TABLE IF NOT EXISTS mail_seed_copies (
     -- name is what an operator recognises when they go and look.
     landed_folder VARCHAR(255) NULL,
     recorded_at DATETIME NULL,
+    -- The relay that accepted the copy (issue #1831, C4), written once the
+    -- chain has said which: 0 is the local send, NULL a copy sent before
+    -- the column existed, deferred, or sent without a chain. Once routing
+    -- rules split a mailing between relays, a provider's figures can blend
+    -- two, and this is what lets the page say so. **No foreign key** to
+    -- mail_providers: a deleted relay must leave its measurements readable
+    -- (« relais supprimé »), not take them with it or refuse the delete.
+    relay_id INT UNSIGNED NULL,
     -- One copy per box per run, and it is the guarantee rather than an
     -- economy: it is what stops a re-read, a retry or a second batch of the
     -- same mailing from emitting a second copy to the same box.

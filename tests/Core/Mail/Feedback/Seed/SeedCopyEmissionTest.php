@@ -513,4 +513,71 @@ class SeedCopyEmissionTest extends TestCase
         $this->assertSame('parent@exemple.be', $transport->sent[0]->getToAddresses()[0][0]);
         $this->assertSame('t2@outlook.com', $transport->sent[1]->getToAddresses()[0][0]);
     }
+
+    // ── Which relay carried each copy (#1831, C4) ─────────────────────
+
+    /**
+     * **Each copy records the relay that accepted it**, fallback included:
+     * once routing rules split a mailing, a provider's figures must be able
+     * to say which relay they measured.
+     */
+    public function testEachCopyRecordsTheRelayThatAcceptedIt(): void
+    {
+        $providers = new \Core\Mail\Transport\MailProviderRepository($this->pdo);
+        $first = $providers->create('Premier', null, 30, 5);
+        $second = $providers->create('Second', null, 30, 5);
+        $lanes = new \Core\Mail\Transport\LaneChainRepository($this->pdo);
+        $lanes->append(\Core\Mail\Transport\MailLane::Bulk, $first, true);
+        $lanes->append(\Core\Mail\Transport\MailLane::Bulk, $second, true);
+        $connections = new \Core\Mail\Transport\ProviderConnections([
+            \Core\Mail\Transport\ProviderConnections::prefixFor($first) . '_host' => 'smtp.premier.test',
+            \Core\Mail\Transport\ProviderConnections::prefixFor($second) . '_host' => 'smtp.second.test',
+        ]);
+        // The first relay refuses the Outlook box, so its copy falls back.
+        $delivery = new class implements MailTransportInterface {
+            public function deliver(PHPMailer $mail, MailPurpose $purpose): void
+            {
+                if ($mail->Host === 'smtp.premier.test' && $mail->getToAddresses()[0][0] === 't2@outlook.com') {
+                    throw new \RuntimeException('SMTP connect() failed.');
+                }
+            }
+        };
+        $chain = new \Core\Mail\Transport\MailTransportChain(
+            new \Core\Mail\Transport\MailProviderDirectory($providers, $connections, $this->settings),
+            $lanes,
+            new \Core\Mail\Transport\SendCounterRepository($this->pdo),
+            new \Core\Mail\Transport\TransportConfigurator($connections),
+            $delivery
+        );
+
+        $this->sendCampaign($this->serviceWith($chain, ['t1@gmail.com', 't2@outlook.com']));
+
+        $this->assertSame(
+            ['gmail.com' => $first, 'outlook.com' => $second],
+            $this->recordedRelays('mass_mail:42')
+        );
+    }
+
+    /** No chain carried the copy: no relay is claimed, and the page reads « relais inconnu ». */
+    public function testACopySentWithoutAChainRecordsNoRelay(): void
+    {
+        $this->sendCampaign($this->serviceWith($this->recordingTransport(), ['t1@gmail.com']));
+
+        $this->assertSame(['gmail.com' => null], $this->recordedRelays('mass_mail:42'));
+    }
+
+    /** @return array<string, ?int> provider => relay id */
+    private function recordedRelays(string $run): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT provider, relay_id FROM mail_seed_copies WHERE run_reference = ? ORDER BY provider'
+        );
+        $statement->execute([$run]);
+        $relays = [];
+        foreach ($statement->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $relays[(string) $row['provider']] = $row['relay_id'] === null ? null : (int) $row['relay_id'];
+        }
+
+        return $relays;
+    }
 }

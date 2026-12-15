@@ -1208,6 +1208,27 @@ class OutboundMailControllerTest extends TestCase
         $this->assertStringContainsString('Un seul relais', $body);
     }
 
+    /**
+     * **Each row says which relays its figures measured** (#1831, C4):
+     * still one row per mailbox provider, with the mix in one sentence, and
+     * the copies from before the relay was recorded as « relais inconnu ».
+     */
+    public function testEachSeedRowSaysWhichRelaysItMeasured(): void
+    {
+        $this->recordTrouble();
+        $controller = $this->controllerWithTwoRelays();
+        $ids = $this->pdo->query("SELECT name, id FROM mail_providers WHERE name IN ('Premier', 'Second')")
+            ?->fetchAll(\PDO::FETCH_KEY_PAIR) ?: [];
+        foreach ([0 => 'Second', 1 => 'Second', 2 => 'Premier'] as $run => $relay) {
+            $this->seedCopies->recordRelay('envoi-' . $run, 'temoin@gmail.com', (int) $ids[$relay]);
+        }
+
+        $body = (string) $controller->seeds($this->getRequest(), [])->getBody();
+
+        $this->assertStringContainsString('mesuré via Second (2), relais inconnu (2), Premier (1)', $body);
+        $this->assertSame(1, substr_count($body, 'mesuré via'), 'One row for the provider, not one per relay.');
+    }
+
     /** Applying writes the decision where the transport reads it. */
     public function testApplyingRoutesTheDomainAndJournalsItAtSecurity(): void
     {

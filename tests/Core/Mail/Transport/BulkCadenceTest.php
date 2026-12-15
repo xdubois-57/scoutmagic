@@ -7,14 +7,19 @@ namespace Tests\Core\Mail\Transport;
 use Core\Config\SettingRepository;
 use Core\Config\SettingService;
 use Core\Mail\Transport\BulkCadence;
+use Core\Mail\Transport\DomainPreferences;
+use Core\Mail\Transport\MailFamily;
 use Core\Mail\Transport\LaneChainRepository;
 use Core\Mail\Transport\MailLane;
 use Core\Mail\Transport\MailProvider;
 use Core\Mail\Transport\MailProviderDirectory;
 use Core\Mail\Transport\MailProviderRepository;
 use Core\Mail\Transport\MailReserve;
+use Core\Mail\Transport\MailRoutingRuleRepository;
+use Core\Mail\Transport\MailRoutingTarget;
 use Core\Mail\Transport\ProviderConnections;
 use Core\Mail\Transport\SendCounterRepository;
+use Core\Security\EncryptionService;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 
@@ -268,6 +273,200 @@ class BulkCadenceTest extends TestCase
         $this->pdo->exec('DROP TABLE mail_send_counters');
 
         $this->assertTrue($this->cadence()->hasRoomLeft());
+    }
+
+    // ── The prudent cadence of a routed mailing (#1831, D4) ───────────
+
+    /** No rule at all: the first relay with room paces the mailing alone, as before. */
+    public function testWithoutAnyRuleTheFirstRelaySetsThePace(): void
+    {
+        [$first] = $this->twoRelays();
+
+        $this->assertSame(['batch_size' => 30, 'interval_minutes' => 7], $this->routedCadence()->current());
+        $this->assertSame($first, $this->routedCadence()->activeProvider()->id);
+    }
+
+    /**
+     * **A manual exception sending Microsoft through a slower relay slows
+     * the whole mailing**: smallest batch, longest interval, among the
+     * first relay and the designated one.
+     */
+    public function testAManualBulkExceptionToAnotherRelayTakesTheSmallestBatchAndTheLongestInterval(): void
+    {
+        [$first, $slow] = $this->twoRelays();
+        $this->rules()->createManual(
+            MailRoutingTarget::family(MailFamily::Microsoft),
+            ['bulk' => $slow],
+            7,
+            new \DateTimeImmutable()
+        );
+
+        $this->assertSame(['batch_size' => 10, 'interval_minutes' => 7], $this->routedCadence()->current());
+        $this->assertSame($first, $this->routedCadence()->activeProvider()->id, 'The active relay is unchanged.');
+    }
+
+    /** Both bounds come from wherever they are: one relay may be the smaller, the other the slower. */
+    public function testEachBoundIsTakenFromWhicheverRelayIsMorePrudent(): void
+    {
+        $first = $this->addRelay('Premier', batchSize: 30, interval: 7);
+        $other = $this->addRelay('Autre', batchSize: 50, interval: 20);
+        $this->chains->append(MailLane::Bulk, $first, true);
+        $this->chains->append(MailLane::Bulk, $other, true);
+        $this->rules()->createManual(
+            MailRoutingTarget::domain('famille-exemple.be'),
+            ['bulk' => $other],
+            7,
+            new \DateTimeImmutable()
+        );
+
+        $this->assertSame(['batch_size' => 30, 'interval_minutes' => 20], $this->routedCadence()->current());
+    }
+
+    /** A proposal of the seed boxes moves Microsoft's mail just as surely: it counts too. */
+    public function testASeedProposalCountsToo(): void
+    {
+        [, $slow] = $this->twoRelays();
+        $this->rules()->putSeed(MailRoutingTarget::family(MailFamily::Google), $slow, new \DateTimeImmutable());
+
+        $this->assertSame(['batch_size' => 10, 'interval_minutes' => 7], $this->routedCadence()->current());
+    }
+
+    /**
+     * A proposal a manual exception on the same target outranks routes
+     * nothing (D2), so it slows nothing either.
+     */
+    public function testASeedProposalHiddenByAManualExceptionDoesNotCount(): void
+    {
+        [, $slow] = $this->twoRelays();
+        $target = MailRoutingTarget::family(MailFamily::Microsoft);
+        $this->rules()->putSeed($target, $slow, new \DateTimeImmutable());
+        $this->rules()->createManual($target, [], 7, new \DateTimeImmutable());
+
+        $this->assertSame(['batch_size' => 30, 'interval_minutes' => 7], $this->routedCadence()->current());
+    }
+
+    /** A rule naming the relay that already paces the mailing changes nothing. */
+    public function testARuleNamingTheFirstRelayChangesNothing(): void
+    {
+        [$first] = $this->twoRelays();
+        $this->rules()->createManual(
+            MailRoutingTarget::family(MailFamily::Microsoft),
+            ['bulk' => $first],
+            7,
+            new \DateTimeImmutable()
+        );
+
+        $this->assertSame(['batch_size' => 30, 'interval_minutes' => 7], $this->routedCadence()->current());
+    }
+
+    /**
+     * **An exception the chain would ignore is ignored here too** (D6): a
+     * designated relay out of quota, disabled in the lane, absent from it,
+     * or deleted carries nothing, so it paces nothing.
+     */
+    public function testADesignatedRelayTheChainCannotUseIsIgnored(): void
+    {
+        [, $slow] = $this->twoRelays(slowQuota: 1);
+        $outside = $this->addRelay('Hors voie', batchSize: 1, interval: 90);
+        foreach ([$slow, $outside, 9999] as $designated) {
+            $this->rules()->createManual(
+                MailRoutingTarget::domain('famille-' . $designated . '.be'),
+                ['bulk' => $designated],
+                7,
+                new \DateTimeImmutable()
+            );
+        }
+        $this->assertSame(10, $this->routedCadence()->current()['batch_size'], 'The premise: the slow relay counts.');
+
+        $this->counters->increment($slow, MailLane::Bulk);
+
+        $this->assertSame(
+            ['batch_size' => 30, 'interval_minutes' => 7],
+            $this->routedCadence()->current(),
+            'Exhausted, outside the lane or deleted: none of them carries anything today.'
+        );
+    }
+
+    public function testADesignatedRelayDisabledInTheLaneIsIgnored(): void
+    {
+        $first = $this->addRelay('Premier', batchSize: 30, interval: 7);
+        $disabled = $this->addRelay('Désactivé', batchSize: 10, interval: 60);
+        $this->chains->append(MailLane::Bulk, $first, true);
+        $this->chains->append(MailLane::Bulk, $disabled, false);
+        $this->rules()->createManual(
+            MailRoutingTarget::family(MailFamily::Microsoft),
+            ['bulk' => $disabled],
+            7,
+            new \DateTimeImmutable()
+        );
+
+        $this->assertSame(['batch_size' => 30, 'interval_minutes' => 7], $this->routedCadence()->current());
+    }
+
+    /** The pace is a mailing's question: exceptions on the two other lanes do not touch it. */
+    public function testExceptionsOnTheOtherLanesDoNotAffectTheCadence(): void
+    {
+        [, $slow] = $this->twoRelays();
+        $this->chains->append(MailLane::Authentication, $slow, true);
+        $this->chains->append(MailLane::Transactional, $slow, true);
+        $this->rules()->createManual(
+            MailRoutingTarget::family(MailFamily::Microsoft),
+            ['authentication' => $slow, 'transactional' => $slow],
+            7,
+            new \DateTimeImmutable()
+        );
+
+        $this->assertSame(['batch_size' => 30, 'interval_minutes' => 7], $this->routedCadence()->current());
+    }
+
+    /** Rules that cannot be read leave today's cadence, never an exception. */
+    public function testUnreadableRulesLeaveTheUsualCadence(): void
+    {
+        [, $slow] = $this->twoRelays();
+        $this->rules()->createManual(
+            MailRoutingTarget::family(MailFamily::Microsoft),
+            ['bulk' => $slow],
+            7,
+            new \DateTimeImmutable()
+        );
+        $this->pdo->exec('DROP TABLE mail_routing_rules');
+
+        $this->assertSame(['batch_size' => 30, 'interval_minutes' => 7], $this->routedCadence()->current());
+    }
+
+    /**
+     * Two relays on the mailing lane: a quick first one, and a slow second
+     * one a rule may designate.
+     *
+     * @return array{0: int, 1: int}
+     */
+    private function twoRelays(?int $slowQuota = null): array
+    {
+        $first = $this->addRelay('Rapide', batchSize: 30, interval: 7);
+        $slow = $this->addRelay('Prudent', batchSize: 10, interval: 5, dailyQuota: $slowQuota);
+        $this->chains->append(MailLane::Bulk, $first, true);
+        $this->chains->append(MailLane::Bulk, $slow, true);
+
+        return [$first, $slow];
+    }
+
+    private function rules(): MailRoutingRuleRepository
+    {
+        return new MailRoutingRuleRepository(
+            $this->pdo,
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        );
+    }
+
+    private function routedCadence(): BulkCadence
+    {
+        return new BulkCadence(
+            $this->directory(),
+            $this->chains,
+            $this->counters,
+            null,
+            new DomainPreferences($this->rules())
+        );
     }
 
     private function directory(): MailProviderDirectory
