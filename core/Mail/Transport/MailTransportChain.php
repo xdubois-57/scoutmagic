@@ -70,6 +70,15 @@ use PHPMailer\PHPMailer\PHPMailer;
  */
 final class MailTransportChain implements MailTransportInterface
 {
+    /** Why {@see availability()} left an entry out: disabled in this lane. */
+    public const EXCLUDED_DISABLED = 'disabled';
+    /** … its relay has no SMTP server written down. */
+    public const EXCLUDED_UNCONFIGURED = 'unconfigured';
+    /** … its relay has spent what this lane may use of today's quota. */
+    public const EXCLUDED_QUOTA = 'quota';
+    /** … the breaker is holding its relay out (D15). */
+    public const EXCLUDED_CIRCUIT = 'circuit';
+
     public function __construct(
         private MailProviderDirectory $directory,
         private LaneChainRepository $chains,
@@ -319,6 +328,30 @@ final class MailTransportChain implements MailTransportInterface
      */
     private function candidates(MailLane $lane): ?array
     {
+        return $this->screen($lane)['candidates'] ?? null;
+    }
+
+    /**
+     * What this lane could carry a message through right now, and why each
+     * entry it leaves out is left out — the same screening the send path
+     * applies, read without sending anything (« Tester une adresse »,
+     * issue #1831).
+     *
+     * Null in exactly the case `deliver()` reads as « no chain to
+     * consult ». `excluded` is keyed by provider id, with one of the
+     * `EXCLUDED_*` reasons; a relay that is not in the lane at all, or no
+     * longer exists, is in neither list.
+     *
+     * @return array{candidates: list<MailProvider>, excluded: array<int, string>}|null
+     */
+    public function availability(MailLane $lane): ?array
+    {
+        return $this->screen($lane);
+    }
+
+    /** @return array{candidates: list<MailProvider>, excluded: array<int, string>}|null */
+    private function screen(MailLane $lane): ?array
+    {
         try {
             $entries = $this->chains->forLane($lane);
             $providers = $this->directory->all();
@@ -332,24 +365,40 @@ final class MailTransportChain implements MailTransportInterface
         }
 
         $candidates = [];
+        $excluded = [];
         foreach ($entries as $entry) {
-            if (!$entry->enabled) {
+            $provider = $providers[$entry->providerId] ?? null;
+            if ($provider === null) {
                 continue;
             }
 
-            $provider = $providers[$entry->providerId] ?? null;
-            if ($provider === null || !$provider->isUsable()) {
+            if (!$entry->enabled) {
+                $excluded[$provider->id] = self::EXCLUDED_DISABLED;
+                continue;
+            }
+
+            if (!$provider->isUsable()) {
+                $excluded[$provider->id] = self::EXCLUDED_UNCONFIGURED;
                 continue;
             }
 
             if ($this->hasSpentItsQuota($provider, $usedToday, $lane)) {
+                $excluded[$provider->id] = self::EXCLUDED_QUOTA;
                 continue;
             }
 
             $candidates[] = $provider;
         }
 
-        return $this->withoutOpenCircuits($candidates);
+        $closed = $this->withoutOpenCircuits($candidates);
+        $kept = array_map(static fn(MailProvider $provider): int => $provider->id, $closed);
+        foreach ($candidates as $provider) {
+            if (!in_array($provider->id, $kept, true)) {
+                $excluded[$provider->id] = self::EXCLUDED_CIRCUIT;
+            }
+        }
+
+        return ['candidates' => array_values($closed), 'excluded' => $excluded];
     }
 
     /**
