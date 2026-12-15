@@ -23,6 +23,7 @@ use Core\Mail\Transport\MailLane;
 use Core\Mail\Transport\MailProvider;
 use Core\Mail\Transport\MailProviderDirectory;
 use Core\Mail\Transport\MailReserve;
+use Core\Mail\Transport\MailRoutingRule;
 use Core\Mail\Transport\ProviderHealthRepository;
 use Core\Support\SupportCollectorContext;
 use Modules\InboundMail\Api\InboundMailInterface;
@@ -181,6 +182,10 @@ class OutboundMailCollector implements SupportCollectorInterface
             $lines[] = '';
         }
 
+        foreach ($this->routingLines($providers) as $line) {
+            $lines[] = $line;
+        }
+
         foreach ($this->circuitLines($providers, $context) as $line) {
             $lines[] = $line;
         }
@@ -220,6 +225,93 @@ class OutboundMailCollector implements SupportCollectorInterface
         }
 
         $context->addFileFromContent('outbound-mail.txt', implode("\n", $lines) . "\n");
+    }
+
+    /**
+     * The exceptions by recipient that reorder the chains above (issue
+     * #1831), read beside them because a chain alone is not the order a
+     * given recipient's mail follows any more.
+     *
+     * **Counted by origin and by lane, families by name, exact domains
+     * only counted.** A family is a company and says how the unit steers
+     * its Outlook or Gmail traffic; an exact domain can be a parent's
+     * personal one, and this file goes to a third party (SECURITY.md §11)
+     * — so it reads « domaine exact » in the counts and never on a line of
+     * its own. Printed at zero too: « aucune » is an answer.
+     *
+     * @param array<int, MailProvider> $providers
+     * @return list<string>
+     */
+    private function routingLines(array $providers): array
+    {
+        if ($this->domainPreferences === null) {
+            return [];
+        }
+
+        try {
+            $rules = $this->domainPreferences->rules();
+        } catch (\Throwable $e) {
+            return [
+                "── Exceptions d'acheminement ──────────────────────────────",
+                'illisibles : ' . self::unreadable($e),
+                '',
+            ];
+        }
+
+        $lines = ["── Exceptions d'acheminement ──────────────────────────────"];
+        $origins = [
+            MailRoutingRule::ORIGIN_MANUAL => 'manuelles',
+            MailRoutingRule::ORIGIN_SEED => 'propositions des témoins',
+        ];
+        foreach ($origins as $origin => $label) {
+            $ofOrigin = array_filter($rules, static fn(MailRoutingRule $rule): bool => $rule->origin === $origin);
+            $families = count(array_filter(
+                $ofOrigin,
+                static fn(MailRoutingRule $rule): bool => $rule->target->isFamily()
+            ));
+            $lines[] = sprintf(
+                '%-25s : %d (familles : %d, domaines exacts : %d)',
+                $label,
+                count($ofOrigin),
+                $families,
+                count($ofOrigin) - $families
+            );
+        }
+
+        $perLane = [];
+        foreach (MailLane::ordered() as $lane) {
+            $count = count(array_filter(
+                $rules,
+                static fn(MailRoutingRule $rule): bool => $rule->providerFor($lane) !== null
+            ));
+            $perLane[] = $lane->label() . ' ' . $count;
+        }
+        $lines[] = 'relais désigné, par voie   : ' . implode(', ', $perLane);
+
+        foreach ($rules as $rule) {
+            if (!$rule->target->isFamily()) {
+                continue;
+            }
+
+            $cells = [];
+            foreach (MailLane::ordered() as $lane) {
+                $providerId = $rule->providerFor($lane);
+                $cells[] = $lane->label() . ' : ' . match (true) {
+                    $providerId === null => 'ordre habituel',
+                    isset($providers[$providerId]) => $providers[$providerId]->name,
+                    default => 'fournisseur #' . $providerId . ' (introuvable)',
+                };
+            }
+            $lines[] = sprintf(
+                '  %s [%s] — %s',
+                $rule->target->publicLabel(),
+                $rule->isManual() ? 'manuelle' : 'témoins',
+                implode(' ; ', $cells)
+            );
+        }
+        $lines[] = '';
+
+        return $lines;
     }
 
     /**

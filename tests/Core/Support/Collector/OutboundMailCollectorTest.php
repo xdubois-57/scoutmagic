@@ -62,6 +62,7 @@ class OutboundMailCollectorTest extends TestCase
     private \Core\Mail\Feedback\Dmarc\DmarcReportRepository $dmarcReports;
     private \Core\Mail\Feedback\Seed\SeedCopyRepository $seedCopies;
     private \Core\Mail\Transport\DomainPreferences $domainPreferences;
+    private \Core\Mail\Transport\MailRoutingRuleRepository $routingRules;
     private ?InboundMailInterface $inboundMail = null;
 
     /** @var array<string, string> */
@@ -94,9 +95,8 @@ class OutboundMailCollectorTest extends TestCase
             false,
             59
         );
-        $this->domainPreferences = new \Core\Mail\Transport\DomainPreferences(
-            new \Core\Mail\Transport\MailRoutingRuleRepository($this->pdo, $encryption)
-        );
+        $this->routingRules = new \Core\Mail\Transport\MailRoutingRuleRepository($this->pdo, $encryption);
+        $this->domainPreferences = new \Core\Mail\Transport\DomainPreferences($this->routingRules);
 
         $this->projectRoot = sys_get_temp_dir() . '/scoutmagic-outbound-' . bin2hex(random_bytes(6));
         $this->storagePath = $this->projectRoot . '/storage';
@@ -647,6 +647,54 @@ class OutboundMailCollectorTest extends TestCase
 
         $this->assertStringNotContainsString('dupont-famille', $report);
         $this->assertStringContainsString('domaine exact', $report);
+    }
+
+    /**
+     * The exceptions by recipient are counted by origin and by lane, a
+     * family is printed with its relay on each lane, and an exact domain is
+     * only counted (issue #1831, SECURITY.md §11).
+     */
+    public function testRoutingExceptionsAreCountedAndOnlyFamiliesAreNamed(): void
+    {
+        $brevo = $this->addRelay('Brevo', 'smtp-relay.brevo.test');
+        $now = new \DateTimeImmutable();
+        $this->routingRules->createManual(
+            \Core\Mail\Transport\MailRoutingTarget::family(\Core\Mail\Transport\MailFamily::Microsoft),
+            ['authentication' => $brevo, 'transactional' => null, 'bulk' => $brevo],
+            null,
+            $now
+        );
+        $this->routingRules->createManual(
+            \Core\Mail\Transport\MailRoutingTarget::domain('dupont-famille.be'),
+            ['authentication' => null, 'transactional' => $brevo, 'bulk' => null],
+            null,
+            $now
+        );
+        $this->domainPreferences->prefer('gmail.com', $brevo);
+
+        $report = $this->collect();
+
+        $this->assertStringContainsString("── Exceptions d'acheminement", $report);
+        $this->assertMatchesRegularExpression('/manuelles\s+: 2 \(familles : 1, domaines exacts : 1\)/', $report);
+        $this->assertMatchesRegularExpression(
+            '/propositions des témoins\s+: 1 \(familles : 1, domaines exacts : 0\)/',
+            $report
+        );
+        $this->assertStringContainsString(
+            '  famille Microsoft [manuelle] — Authentification : Brevo ; '
+            . 'Transactionnel : ordre habituel ; Masse : Brevo',
+            $report
+        );
+        $this->assertStringContainsString('  famille Google [témoins] — ', $report);
+        $this->assertStringNotContainsString('dupont-famille', $report);
+    }
+
+    /** « Aucune » is an answer: the section is printed with no rule at all. */
+    public function testNoRoutingExceptionIsStillReported(): void
+    {
+        $report = $this->collect();
+
+        $this->assertMatchesRegularExpression('/manuelles\s+: 0 \(familles : 0, domaines exacts : 0\)/', $report);
     }
 
     /**
