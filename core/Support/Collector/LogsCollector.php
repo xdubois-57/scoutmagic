@@ -374,10 +374,17 @@ class LogsCollector implements SupportCollectorInterface
         // A file collected for where it is (PHP's own error_log, storage/logs)
         // is never reported as left behind because it also sits in a shared
         // directory.
-        $this->omittedFromSharedDirectories = array_values(array_filter(
-            $this->omittedFromSharedDirectories,
-            static fn(string $path): bool => !isset($unique[realpath($path) !== false ? realpath($path) : $path])
-        ));
+        // One line per physical file: the sibling and home directories can be
+        // spellings of the same folder.
+        $omitted = [];
+        foreach ($this->omittedFromSharedDirectories as $path) {
+            $real = realpath($path);
+            $key = $real !== false ? $real : $path;
+            if (!isset($unique[$key])) {
+                $omitted[$key] = $path;
+            }
+        }
+        $this->omittedFromSharedDirectories = array_values($omitted);
 
         return array_values($unique);
     }

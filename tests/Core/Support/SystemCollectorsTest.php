@@ -871,6 +871,35 @@ class SystemCollectorsTest extends TestCase
     }
 
     /**
+     * The sibling directory `dirname(root)/logs` and `root/../logs` are one
+     * folder under two spellings: a file left behind in it is listed once.
+     */
+    public function testAFileLeftBehindInASiblingLogDirectoryIsListedOnce(): void
+    {
+        $this->settings->register('base_url', '', 'text', 'base', 'test', null, null, null, false, 900);
+        $this->settings->setInternal('base_url', 'https://www.unite.example.be');
+        $site = $this->projectRoot . '/site';
+        mkdir($site . '/public', 0700, true);
+        mkdir($site . '/logs', 0700, true);
+        $recent = (new \DateTimeImmutable('-1 hour'))->format('d/M/Y:H:i:s O');
+        foreach (['unite.example.be-access.log', 'voisin.example.com-access.log'] as $name) {
+            file_put_contents(
+                $site . '/logs/' . $name,
+                "203.0.113.9 - - [{$recent}] \"GET /x HTTP/1.1\" 200 1\n"
+            );
+        }
+
+        $this->projectRoot = $site . '/public';
+        $entries = $this->runCollector(new LogsCollector())['entries'];
+
+        $this->assertSame(
+            1,
+            substr_count($entries['logs/summary.txt'], 'voisin.example.com-access.log : non copié')
+        );
+        $this->assertArrayHasKey('logs/unite.example.be-access.log', $entries);
+    }
+
+    /**
      * PHP's own error_log is collected for where it is. When it also sits in
      * a shared directory under a name that file filter would refuse, the
      * summary must not claim it was left behind.
