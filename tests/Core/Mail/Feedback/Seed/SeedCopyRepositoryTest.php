@@ -697,4 +697,61 @@ class SeedCopyRepositoryTest extends TestCase
             'Same provider: the order they were claimed in.'
         );
     }
+
+    // ── Which relay carried the copy (#1831, C4) ──────────────────────
+
+    /**
+     * The relay is written after the send, on the row the claim wrote
+     * before it; answered copies are counted per relay under the provider
+     * they are attributed to, a copy without a relay under null, and a
+     * pending copy not at all — it has measured nothing yet.
+     */
+    public function testTheRelayMixCountsAnsweredCopiesPerRelayUnderTheirProvider(): void
+    {
+        $sent = new \DateTimeImmutable('-1 day');
+        foreach (['envoi-1', 'envoi-2', 'envoi-3'] as $run) {
+            $this->copies->claim($run, 'temoin@hotmail.com', $sent);
+            $this->copies->recordLanding($run, 'temoin@hotmail.com', 'INBOX', $sent);
+        }
+        $this->copies->recordRelay('envoi-1', 'temoin@hotmail.com', 4);
+        $this->copies->recordRelay('envoi-2', 'temoin@hotmail.com', 4);
+        // envoi-3 is an older copy: no relay.
+        $this->copies->claim('envoi-1', 'temoin@outlook.com', $sent);
+        $this->copies->recordLanding('envoi-1', 'temoin@outlook.com', 'Junk', $sent);
+        $this->copies->recordRelay('envoi-1', 'temoin@outlook.com', 7);
+        $this->copies->claim('envoi-4', 'temoin@outlook.com', $sent);
+        $this->copies->recordRelay('envoi-4', 'temoin@outlook.com', 9);
+
+        $cache = new \Core\Mail\Transport\MailboxProviderRepository(
+            $this->pdo,
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        );
+        $cache->note('hotmail.com', $sent);
+        $cache->recordResolved('hotmail.com', 'outlook.com', $sent);
+
+        $this->assertSame(
+            ['outlook.com' => [
+                ['relay_id' => 4, 'copies' => 2],
+                ['relay_id' => 7, 'copies' => 1],
+                ['relay_id' => null, 'copies' => 1],
+            ]],
+            $this->copies->relaysByProviderSince(new \DateTimeImmutable('-30 days'))
+        );
+    }
+
+    /** The relay of one box's copy, and of nobody else's. */
+    public function testRecordingTheRelayTouchesOnlyThatBoxsCopyOfThatRun(): void
+    {
+        $sent = new \DateTimeImmutable('-1 day');
+        $this->copies->claim('envoi-1', 'temoin@gmail.com', $sent);
+        $this->copies->claim('envoi-1', 'autre@gmail.com', $sent);
+        $this->copies->claim('envoi-2', 'temoin@gmail.com', $sent);
+
+        $this->copies->recordRelay('envoi-1', 'temoin@gmail.com', 0);
+
+        $relays = $this->pdo->query(
+            'SELECT run_reference, relay_id FROM mail_seed_copies ORDER BY id'
+        )?->fetchAll(\PDO::FETCH_NUM);
+        $this->assertEquals([['envoi-1', 0], ['envoi-1', null], ['envoi-2', null]], $relays);
+    }
 }

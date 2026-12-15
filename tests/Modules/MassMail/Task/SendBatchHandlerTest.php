@@ -381,6 +381,74 @@ class SendBatchHandlerTest extends TestCase
     }
 
     /**
+     * **A mailing whose Microsoft recipients go through another relay is
+     * paced for both** (#1831, D4). The batch stays one list in the
+     * mailing's order — Microsoft, Google and the rest together, nothing
+     * split or reordered — and takes the smaller batch and the longer
+     * interval of the two relays.
+     */
+    public function testAMixedMailingRoutedThroughASlowerRelayIsPacedForBoth(): void
+    {
+        // Microsoft, Google and a personal domain, in that order.
+        $this->pdo->exec('DELETE FROM mass_mail_delivery_targets');
+        $this->pdo->exec('DELETE FROM mass_mail_deliveries');
+        foreach (['parent@hotmail.com', 'parent@gmail.com', 'parent@famille-exemple.be'] as $address) {
+            $deliveryId = $this->deliveryRepository->create($this->emailId, $address);
+            $this->deliveryRepository->linkTargets($deliveryId, [$this->targetId]);
+        }
+        $providers = new MailProviderRepository($this->pdo);
+        $chains = new LaneChainRepository($this->pdo);
+        $first = (int) $this->pdo->query("SELECT id FROM mail_providers WHERE name = 'Relais de test'")?->fetchColumn();
+        $slow = $providers->create('Relais prudent', null, 1, 30);
+        $chains->append(MailLane::Bulk, $slow, true);
+        $encryption = $this->encryption;
+        (new \Core\Mail\Transport\MailRoutingRuleRepository($this->pdo, $encryption))->createManual(
+            \Core\Mail\Transport\MailRoutingTarget::family(\Core\Mail\Transport\MailFamily::Microsoft),
+            ['bulk' => $slow],
+            null,
+            new \DateTimeImmutable()
+        );
+        $this->bulkCadence = new BulkCadence(
+            new MailProviderDirectory(
+                $providers,
+                new ProviderConnections([
+                    ProviderConnections::prefixFor($first) . '_host' => 'smtp.test',
+                    ProviderConnections::prefixFor($slow) . '_host' => 'smtp.prudent.test',
+                ]),
+                new SettingService(new SettingRepository($this->pdo))
+            ),
+            $chains,
+            new SendCounterRepository($this->pdo),
+            null,
+            new \Core\Mail\Transport\DomainPreferences(
+                new \Core\Mail\Transport\MailRoutingRuleRepository($this->pdo, $encryption)
+            )
+        );
+
+        $sentTo = [];
+        $mailService = $this->mailServiceDouble();
+        $mailService->expects($this->once())->method('send')
+            ->willReturnCallback(function (string $to) use (&$sentTo): void {
+                $sentTo[] = $to;
+            });
+
+        $before = new \DateTimeImmutable();
+        (new SendBatchHandler())->handle([], $this->buildContext($mailService));
+
+        $this->assertSame(['parent@hotmail.com'], $sentTo, 'One per batch, the slower relay\'s size, in order.');
+        $runAt = $this->pdo->query(
+            "SELECT run_at FROM scheduled_actions WHERE module_id = 'mass_mail' AND task_key = 'send_batch'
+               AND status = 'pending'"
+        )?->fetchColumn();
+        $this->assertIsString($runAt);
+        $this->assertGreaterThanOrEqual(
+            $before->modify('+29 minutes')->getTimestamp(),
+            (new \DateTimeImmutable($runAt))->getTimestamp(),
+            'The next batch waits for the slower relay\'s interval, not the five minutes of the first.'
+        );
+    }
+
+    /**
      * An email imported from a former site is never sent from here (D11):
      * its import writes no pending message, and « Renvoyer » is refused. A
      * pending one could only be a fault, and it fails explicitly — neither

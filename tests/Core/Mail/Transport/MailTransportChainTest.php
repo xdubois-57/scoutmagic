@@ -94,6 +94,35 @@ class MailTransportChainTest extends TestCase
         $this->assertSame(1, $this->counters->totalForProvider($second));
     }
 
+    /**
+     * **Which relay accepted the message, once** (#1831, C4): what a seed
+     * copy records so a measurement says which relay it measured. The relay
+     * that refused is not the answer, and a second read finds nothing.
+     */
+    public function testItTellsTheSenderWhichRelayAcceptedTheMessageOnce(): void
+    {
+        $first = $this->addRelay('Premier', 'smtp.premier.test');
+        $second = $this->addRelay('Second', 'smtp.second.test');
+        $this->enable(MailLane::Bulk, [$first, $second]);
+        $mail = $this->message();
+
+        $this->chain($this->recordingTransport(refuseHosts: ['smtp.premier.test']))
+            ->deliver($mail, MailPurpose::Bulk);
+
+        $this->assertSame($second, MailTransportChain::takeAcceptingRelay($mail));
+        $this->assertNull(MailTransportChain::takeAcceptingRelay($mail), 'Read once.');
+    }
+
+    /** No chain laid down: the configured transport carried it, and no relay is claimed. */
+    public function testItNamesNoRelayWhenNoChainCarriedTheMessage(): void
+    {
+        $mail = $this->message();
+
+        $this->chain($this->recordingTransport())->deliver($mail, MailPurpose::Bulk);
+
+        $this->assertNull(MailTransportChain::takeAcceptingRelay($mail));
+    }
+
     public function testItStepsOverAProviderThatHasSpentItsDailyQuota(): void
     {
         $first = $this->addRelay('Premier', 'smtp.premier.test', dailyQuota: 2);
