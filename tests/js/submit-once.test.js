@@ -40,6 +40,22 @@ describe('submit-once', () => {
         expect(button.getAttribute('aria-busy')).toBe('true');
     });
 
+    it('disables a submit button tied to the form from outside it', async () => {
+        // « Dupliquer » sits in the news editor's actions, outside its own
+        // form, and names it with `form="…"` (#1775).
+        document.body.innerHTML =
+            '<button type="submit" form="dup" id="go">Dupliquer</button>'
+            + '<form id="dup" data-submit-once></form>';
+        await loadScript();
+
+        document.getElementById('dup').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        vi.runAllTimers();
+
+        const button = /** @type {HTMLButtonElement} */ (document.getElementById('go'));
+        expect(button.disabled).toBe(true);
+        expect(button.getAttribute('aria-busy')).toBe('true');
+    });
+
     it('leaves an ordinary form alone', async () => {
         document.body.innerHTML = '<form><button type="submit" id="go">Envoyer</button></form>';
         await loadScript();

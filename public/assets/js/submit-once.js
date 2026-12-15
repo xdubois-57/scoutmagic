@@ -34,8 +34,15 @@
         // The browser has accepted the submission by the time this runs
         // (a form failing its own validation never gets here), so the
         // controls can go now.
-        form.querySelectorAll('button[type="submit"], input[type="submit"]').forEach(function (control) {
-            const button = /** @type {HTMLButtonElement|HTMLInputElement} */ (control);
+        // `form.elements`, not a query under the form: a button placed
+        // elsewhere on the page and tied to it by `form="…"` (« Dupliquer »
+        // in the news editor) belongs to it as much as one inside.
+        Array.prototype.forEach.call(form.elements, function (control) {
+            if (!(control instanceof HTMLButtonElement || control instanceof HTMLInputElement)
+                || control.type !== 'submit') {
+                return;
+            }
+            const button = control;
             // `disabled` on a submit button is not submitted, and this
             // form's action does not read it — but a `name`d one would
             // be lost, so it is only ever disabled AFTER the browser has

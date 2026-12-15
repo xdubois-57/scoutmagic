@@ -236,6 +236,30 @@ class NewsRbacTest extends TestCase
         $this->assertSame(403, $response->getStatusCode());
     }
 
+    /**
+     * « Dupliquer » (issue #1775) is a POST: the guard lets a chief through
+     * and stops the role below before the controller runs.
+     */
+    public function testDuplicationIsOpenToAChiefThroughTheGuard(): void
+    {
+        AuthSession::login($this->chiefAccountId, 'allowed@test.com', 'chief');
+
+        $response = $this->buildFrontController('/news/{id}/dupliquer', 'NewsController', 'duplicate', 'chief', 'POST')
+            ->handle(new Request('POST', '/news/' . $this->articleId . '/dupliquer', [], [], [], []));
+
+        $this->assertNotSame(403, $response->getStatusCode());
+    }
+
+    public function testDuplicationIsRefusedBelowChiefByTheGuard(): void
+    {
+        AuthSession::login($this->chiefAccountId, 'denied@test.com', 'intendant');
+
+        $response = $this->buildFrontController('/news/{id}/dupliquer', 'NewsController', 'duplicate', 'chief', 'POST')
+            ->handle(new Request('POST', '/news/' . $this->articleId . '/dupliquer', [], [], [], []));
+
+        $this->assertSame(403, $response->getStatusCode());
+    }
+
     public function testPublicShowRouteIsReachableWithoutLogin(): void
     {
         $response = $this->buildFrontController('/news/{id}', 'NewsController', 'show', 'public')
@@ -253,10 +277,15 @@ class NewsRbacTest extends TestCase
         return $resolved;
     }
 
-    private function buildFrontController(string $path, string $controllerName, string $action, string $roleMin): FrontController
-    {
+    private function buildFrontController(
+        string $path,
+        string $controllerName,
+        string $action,
+        string $roleMin,
+        string $method = 'GET'
+    ): FrontController {
         $router = new Router();
-        $router->addRoute('GET', $path, $this->controllerClass($controllerName), $action, $roleMin);
+        $router->addRoute($method, $path, $this->controllerClass($controllerName), $action, $roleMin);
 
         $configFile = sys_get_temp_dir() . '/test_news_config_' . uniqid() . '.php';
         file_put_contents($configFile, "<?php\nreturn ['site_name' => 'Test', 'debug' => false];");
