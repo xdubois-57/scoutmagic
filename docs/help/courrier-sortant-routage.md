@@ -71,8 +71,8 @@ Les boîtes témoins ne proposent que pour les **publipostages** : c'est
 la seule voie qu'elles mesurent. Un lien de connexion, une
 réinitialisation du mot de passe, une notification ne changent de relais
 que par une exception que vous avez écrite vous-même — et pour chaque
-message d'accès au compte, le journal garde le relais et la règle
-suivis.
+message d'accès au compte accepté par un relais, le journal garde, sauf
+panne du journal, le relais et la règle suivis.
 
 Un relais désactivé, à quota épuisé ou mis de côté par le coupe-circuit
 reste écarté malgré votre choix comme malgré celui des témoins : ces

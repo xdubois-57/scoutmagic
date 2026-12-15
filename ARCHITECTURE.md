@@ -6099,10 +6099,12 @@ nicety: a preference never brings back a relay the lane dropped (quota,
 disabled entry, open breaker all outrank it); it never costs a fallback,
 since the rest of the chain keeps its order behind the preferred relay;
 an unreadable rule is « no preference », never an exception on the send
-path; and a message with several recipients is not routed at all,
-because a mailing sends one message per member and routing a batch by
-its first address would send the rest through a relay chosen for
-somebody else's provider.
+path; and a message with several direct (`To:`) recipients is not routed
+at all, because a mailing sends one message per member and routing a
+batch by its first address would send the rest through a relay chosen
+for somebody else's provider. Copies (`Cc:`) do not count: a message
+with one `To:` follows that recipient's rule, and the relay it picks
+carries the copies.
 
 *A recipient is counted under the provider its MX records name, not the
 text after its `@`* (issue #422). « famille.be » served by Google is a
@@ -6207,7 +6209,10 @@ as inapplicable. Two ceilings, by origin: 200 manual rows, refused beyond
 person's choice does not disappear to make room; 50 seed rows, the oldest
 evicted. The manual ceiling is counted and written under an advisory lock
 (`createManual()`, #1844) held until the transaction that writes the rule
-commits, so two saves cannot both read 199; a save that finds the lock
+commits, so two saves cannot both read 199 — provided no transaction is
+already open around the call, which `RoutingExceptions` never does: inside
+one, `createManual()` joins it and lets the lock go before the caller's
+commit; a save that finds the lock
 taken is refused (`MailRoutingRuleException::busy()`) rather than kept
 waiting.
 
@@ -6269,8 +6274,13 @@ they used to leave as `Ordinary`, on Transactionnel). It is a case of its
 own for the one place the two must differ: the mail capture exempts
 `MagicLink` alone (`SuspendedMailTransport`, `CaptureTransport`), because
 a confirmation triggered on a test installation must not reach a real
-member. **Every message on that lane leaves one `mail_account_access_routed`
-line** (`info`): the relay that took it, the rule by its kind and id
+member. **Every message on that lane that a relay accepts leaves one
+`mail_account_access_routed` line** (`info`) — best effort: a send every
+relay refused leaves none (each refusal has its own line), a journal that
+cannot be written loses the line rather than failing a message already
+sent, and on a test installation an armed capture may keep a confirmation
+the line still attributes to the relay it was handed to. The line holds
+the relay that took it, the rule by its kind and id
 (`RoutingDecision::describe()`, « exception sur la famille Microsoft »),
 the relay the rule put first at send time and whether a fallback was
 needed — never the address, never the domain. A message sent with no

@@ -46,18 +46,19 @@ coupe-circuit — ces raisons-là priment toujours.
 
 Un relais désactivé, supprimé ou sans serveur SMTP laisse l'exception en place, marquée ⚠
 dans le tableau et signalée sur le « Tableau de bord ». Elle est ignorée
-jusqu'au retour du relais, et ne disparaît que si vous la supprimez.
+jusqu'au retour du relais ; un relais supprimé ou retiré de la voie est
+toutefois oublié au prochain enregistrement de l'exception.
 
 ## Les trois voies, liens de connexion compris
 
 Une exception vaut aussi pour les liens de connexion, la réinitialisation
 du mot de passe et les confirmations d'adresse. Pour chacun de ces
-messages, le journal garde le relais et la règle suivis : le jour où
-quelqu'un ne reçoit pas son lien, sa route se retrouve.
+messages accepté par un relais, le journal note, sans l'adresse, le
+relais et la règle suivis, sauf panne du journal.
 
-Sur la voie « Masse », un publipostage dont une partie passe par un autre
-relais prend la cadence la plus prudente des relais concernés : le plus
-petit lot, le plus long intervalle.
+Sur la voie « Masse », dès qu'une règle désigne un autre relais que le
+premier, les publipostages prennent la cadence la plus prudente de tous
+ces relais — même ceux qu'aucun de leurs destinataires ne concerne.
 
 Un message adressé à plusieurs destinataires directs suit l'ordre
 habituel, et la « Sonde » part toujours par le relais choisi sur sa

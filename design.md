@@ -406,7 +406,9 @@ address never lands in a URL.
 
 **The seed-box page links here rather than configuring anything.** Its
 « Relais » column says « Choix manuel en place » with a link when a
-person's exception outranks the boxes, and each provider line says which
+person's exception on the same target outranks the boxes (an exact
+domain's exception under a family's proposal is not flagged there: the
+table of Acheminement shows it above), and each provider line says which
 relays carried the copies it measured (« mesuré via … »), because an
 exception can split one provider's figures across two relays.
 

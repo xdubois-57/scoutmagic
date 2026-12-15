@@ -2521,8 +2521,9 @@ change, c'est lequel des relais de la voie masse est essayé en premier.
 > peut désormais désigner un relais sur les trois voies, Authentification
 > comprise, sans restriction ni avertissement particulier. L'objection
 > de diagnostic reçoit une réponse au lieu d'une interdiction : chaque
-> message d'accès au compte laisse au journal son relais et sa règle
-> (`mail_account_access_routed`), et « Tester une adresse » montre la
+> message d'accès au compte qu'un relais accepte laisse au journal son
+> relais et sa règle (`mail_account_access_routed`, au mieux : une
+> écriture du journal qui échoue ne fait pas échouer l'envoi), et « Tester une adresse » montre la
 > route d'un destinataire sans rien envoyer. La règle de `MailLane`
 > ci-dessus, elle, ne change pas.
 
