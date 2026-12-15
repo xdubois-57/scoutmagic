@@ -13,6 +13,7 @@ use Core\Database\TransactionScope;
 use Core\Http\AfterResponse;
 use Core\Journal\JournalService;
 use Core\Mail\MailService;
+use Core\Mail\MailPurpose;
 use Core\Mail\Template\EmailTemplateRenderer;
 use Core\Member\AccountSecondaryEmailService;
 
@@ -455,7 +456,10 @@ class PasswordResetService
             to: $to,
             subject: $email->subject,
             bodyHtml: $email->bodyHtml,
-            bodyText: $email->bodyText
+            bodyText: $email->bodyText,
+            // The authentication lane, with the sign-in link (#1831, D5):
+            // a reset link that expires is a sign-in by another road.
+            purpose: MailPurpose::AccountAccess
         );
     }
 }

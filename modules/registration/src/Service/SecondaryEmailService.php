@@ -11,6 +11,7 @@ namespace Modules\Registration\Service;
 use Core\Journal\JournalService;
 use Core\Mail\MailException;
 use Core\Mail\MailService;
+use Core\Mail\MailPurpose;
 use Core\Mail\Template\EmailTemplateRenderer;
 use Core\Security\CapabilityToken;
 use Modules\Registration\Repository\RegistrationSecondaryEmail;
@@ -297,7 +298,10 @@ class SecondaryEmailService
                 to: $row->email,
                 subject: $email->subject,
                 bodyHtml: $email->bodyHtml,
-                bodyText: $email->bodyText
+                bodyText: $email->bodyText,
+                // The authentication lane, like core's own confirmation
+                // (#1831, D5).
+                purpose: MailPurpose::AccountAccess
             );
         } catch (MailException) {
             // Best-effort, same rationale as the module's other emails —

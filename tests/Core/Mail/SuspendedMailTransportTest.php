@@ -57,6 +57,21 @@ final class SuspendedMailTransportTest extends TestCase
     }
 
     /**
+     * **The exemption is the sign-in link's alone** (issue #1831, D5): a
+     * password reset or an address confirmation travels the same lane, but
+     * one triggered on a test installation must not reach a real member.
+     */
+    public function testAnAccountAccessMessageIsNotExempted(): void
+    {
+        $delivery = $this->recordingTransport();
+        $transport = new SuspendedMailTransport($delivery);
+
+        $this->assertTrue($transport->refuses(MailPurpose::AccountAccess));
+        $this->expectException(MailSendingSuspendedException::class);
+        $transport->deliver(new PHPMailer(true), MailPurpose::AccountAccess);
+    }
+
+    /**
      * Through MailService, the failure is the ordinary one every caller
      * already handles — and it says why, in French.
      */

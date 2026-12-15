@@ -491,6 +491,27 @@ class CaptureTransportTest extends TestCase
         $this->assertSame('[25SV] Infos camp', $email->subject);
     }
 
+    /**
+     * **A password reset or an address confirmation stays captured** even
+     * with the sign-in link exempted (issue #1831, D5): it shares the
+     * link's lane, never its exemption.
+     */
+    public function testTheExemptionDoesNotLetAnAccountAccessMessageOut(): void
+    {
+        $passThrough = $this->recordingPassThrough();
+
+        $this->service(transport: $this->exemptingTransport($passThrough))->send(
+            to: 'destinataire@example.be',
+            subject: 'Réinitialisation du mot de passe',
+            bodyHtml: '<p>Réinitialiser</p>',
+            bodyText: 'Réinitialiser',
+            purpose: MailPurpose::AccountAccess
+        );
+
+        $this->assertSame(0, $passThrough->calls, 'Nothing left the server.');
+        $this->assertFalse($this->repository->findPage(10, 0)[0]->delivered);
+    }
+
     public function testTheExemptionLetsASignInLinkOutAndStillFilesIt(): void
     {
         $passThrough = $this->recordingPassThrough();

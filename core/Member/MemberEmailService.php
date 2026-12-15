@@ -14,6 +14,7 @@ use Core\Mail\Feedback\Bounce\BounceService;
 use Core\Mail\Feedback\Bounce\BounceState;
 use Core\Mail\MailException;
 use Core\Mail\MailService;
+use Core\Mail\MailPurpose;
 use Core\Mail\Template\EmailTemplateRenderer;
 use Core\ScoutYear\ScoutYearResolver;
 use Core\Security\AccountSecurityAlertService;
@@ -877,7 +878,10 @@ class MemberEmailService
                 to: $to,
                 subject: $email->subject,
                 bodyHtml: $email->bodyHtml,
-                bodyText: $email->bodyText
+                bodyText: $email->bodyText,
+                // The authentication lane (#1831, D5): a confirmed address
+                // becomes one that can sign in.
+                purpose: MailPurpose::AccountAccess
             );
         } catch (MailException $e) {
             $reason = str_replace($to, '[adresse]', $e->getMessage());
