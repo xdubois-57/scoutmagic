@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Gallery\Task;
 
+use Core\Exception\UserFacingMessage;
 use Core\File\TemporaryDirectory;
 use Core\File\FileRepository;
 use Core\Scheduler\TaskContext;
@@ -27,6 +28,19 @@ use Modules\Gallery\Service\VideoProcessingService;
  */
 class ProcessVideoHandler implements TaskHandlerInterface
 {
+    /** What the tile says when the failure has no sentence fit for the animateur. */
+    public const GENERIC_FAILURE_MESSAGE = 'Le traitement de cette vidéo a échoué.';
+
+    /**
+     * @param \Closure|null $run how a command is run, with its limit in seconds:
+     *                           ShellExecutor::run() unless a test passes its
+     *                           own. A scheduler resolves a handler with
+     *                           `new $class()`, so it is never given one.
+     */
+    public function __construct(private ?\Closure $run = null)
+    {
+    }
+
     /**
      * @param array<string, mixed> $payload
      */
@@ -102,10 +116,12 @@ class ProcessVideoHandler implements TaskHandlerInterface
             }
             copy($sourcePath, $sourceTempPath);
 
-            $video = new VideoProcessingService();
+            $maxDuration = (int) $context->settings->get('gallery_max_video_duration_sec', 'gallery', 1800);
+            // Every ffprobe/ffmpeg step is bounded, and the input's format is
+            // imposed from the type the upload detected (issue #1584).
+            $video = new VideoProcessingService($file->mimeType, $maxDuration, $this->run);
             $probe = $video->probe($sourceTempPath);
 
-            $maxDuration = (int) $context->settings->get('gallery_max_video_duration_sec', 'gallery', 1800);
             if ($probe['durationSeconds'] > $maxDuration) {
                 throw new GalleryException('Cette vidéo dépasse la durée maximale autorisée.');
             }
@@ -171,7 +187,10 @@ class ProcessVideoHandler implements TaskHandlerInterface
             // (Service\StoredFileCleaner).
             @unlink($sourcePath);
         } catch (\Throwable $e) {
-            $mediaRepository->markFailed($mediaId);
+            // The tile shows this text, so it is gated here, at the write
+            // site: only a UserFacingException's sentence survives. A video
+            // that outran its time limit says so (issue #1584).
+            $mediaRepository->markFailed($mediaId, UserFacingMessage::from($e, self::GENERIC_FAILURE_MESSAGE));
             $context->journal->log(
                 'gallery',
                 'video_processing_failed',

@@ -41,6 +41,13 @@ Les tailles maximales, la dimension à laquelle une photo est réduite,
 la durée maximale d'une vidéo. Baisser ces limites est le second levier
 quand l'espace se fait rare, le premier étant de changer d'emplacement.
 
+La durée maximale sert aussi de repère au temps accordé à la conversion :
+la vidéo est coupée à cette durée, et une conversion qui dure plus du
+double de celle-ci (dix minutes au minimum) est abandonnée, sans retenir
+les autres tâches du site. Cette limite suppose que l'hébergeur fournit
+l'utilitaire `timeout` ; sans lui, la conversion n'est pas bornée dans le
+temps, comme toutes les autres commandes du site.
+
 Une vidéo n'est lisible que sur un emplacement qui sait lire par
 morceaux — sinon le lecteur démarre le film mais ne peut jamais y
 avancer. La page Stockage le dit emplacement par emplacement, sur la
