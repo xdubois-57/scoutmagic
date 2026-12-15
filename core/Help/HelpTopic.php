@@ -65,6 +65,13 @@ final class HelpTopic
      *        reads as DiscoveryPriority::default() — the value object
      *        cannot be a parameter default, since only a constant
      *        expression may be one.
+     * @param ?string $audience Who, within the role, this topic is offered
+     *        to as a tip — `<module>.<name>` from the optional `audience:`
+     *        front-matter line (ARCHITECTURE.md §8.95, #1813), answered per
+     *        account by Core\Help\Discovery\HelpAudienceRegistry. Null, the
+     *        ordinary case, means everyone `role_min` already lets in. It
+     *        narrows the tips and nothing else: the panel, the index, the
+     *        search and the topic's own page still follow `role_min` alone.
      */
     public function __construct(
         public readonly string $id,
@@ -78,8 +85,33 @@ final class HelpTopic
         public readonly string $filePath,
         public readonly ?string $moduleId = null,
         ?DiscoveryPriority $discovery = null,
+        public readonly ?string $audience = null,
     ) {
         $this->discovery = $discovery ?? DiscoveryPriority::default();
+    }
+
+    /**
+     * This same topic, never offered as a tip — what Core\Help\HelpRegistry
+     * keeps of one whose `audience:` no enabled module declares. The topic
+     * itself stays readable: only who it may be pushed to is in doubt, and
+     * pushing it to nobody is the one answer that cannot be wrong.
+     */
+    public function withDiscoveryOff(): self
+    {
+        return new self(
+            id: $this->id,
+            title: $this->title,
+            summary: $this->summary,
+            category: $this->category,
+            roleMin: $this->roleMin,
+            paths: $this->paths,
+            related: $this->related,
+            questions: $this->questions,
+            filePath: $this->filePath,
+            moduleId: $this->moduleId,
+            discovery: DiscoveryPriority::off(),
+            audience: $this->audience,
+        );
     }
 
     /**

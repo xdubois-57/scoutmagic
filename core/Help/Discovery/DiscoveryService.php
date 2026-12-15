@@ -33,6 +33,12 @@ use Core\Security\Role;
  * since an animateur is usually also a parent — and a disabled module's
  * topics were never registered in the first place, so they cannot appear
  * here whatever this class does.
+ *
+ * **A topic may narrow its tips further, never widen them**: an
+ * `audience:` line (#1813) keeps it to the accounts a module says belong
+ * to it — the managers of a rented asset among every `identified` account.
+ * That is asked of HelpAudienceRegistry after the role filter, and only
+ * for the tips: the topic stays readable by its whole role.
  */
 class DiscoveryService
 {
@@ -75,6 +81,11 @@ class DiscoveryService
         private readonly HelpService $helpService,
         private readonly SeenTopicRepository $seenTopics,
         private readonly SettingService $settings,
+        // Who, within a role, a topic with an `audience:` line is offered
+        // to (#1813). Optional and trailing so the callers that predate it
+        // keep working; without it, such a topic is offered to nobody —
+        // the reading that cannot push a feature at somebody who lacks it.
+        private readonly ?HelpAudienceRegistry $audiences = null,
     ) {
     }
 
@@ -139,6 +150,12 @@ class DiscoveryService
                 if ($topic->discovery->isOff() || isset($seen[$topic->id])) {
                     continue;
                 }
+                // Last, and only for a topic still on offer: the role
+                // filter and the seen list are free, this may be a query
+                // (HelpAudienceRegistry asks each audience once).
+                if ($topic->audience !== null && !$this->inAudience($topic->audience, $accountId)) {
+                    continue;
+                }
                 $eligible[] = $topic;
             }
         }
@@ -152,6 +169,11 @@ class DiscoveryService
         });
 
         return $eligible;
+    }
+
+    private function inAudience(string $audience, int $accountId): bool
+    {
+        return $this->audiences !== null && $this->audiences->includes($audience, $accountId);
     }
 
     /**

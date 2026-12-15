@@ -957,6 +957,12 @@ class ModuleManager implements \Core\Privacy\ModulePrivacySource
             if (is_dir($helpDir)) {
                 $this->helpRegistry->registerModuleTopics($manifest->id, $helpDir);
             }
+            // The tip audiences it answers for (§8.95, #1813) — names only;
+            // the answer is the module's own HelpAudienceProvider, which its
+            // block of the composition root registers.
+            if ($manifest->helpAudiences !== []) {
+                $this->helpRegistry->registerModuleAudiences($manifest->id, $manifest->helpAudiences);
+            }
         }
 
         // Register scheduled task handlers

@@ -39,7 +39,15 @@ use Core\Security\Role;
 class HelpFrontMatterParser
 {
     private const REQUIRED_KEYS = ['id', 'title', 'summary', 'category', 'role_min'];
-    private const OPTIONAL_KEYS = ['paths', 'related', 'question', 'discovery'];
+    private const OPTIONAL_KEYS = ['paths', 'related', 'question', 'discovery', 'audience'];
+
+    /**
+     * `audience: <module>.<name>` — the module that answers, then the name
+     * it declares in its module.json `help.audiences` (§8.95). Qualified
+     * so two modules can never claim the same word, and so the reader of
+     * a topic file knows which module to open to see what it means.
+     */
+    private const AUDIENCE_PATTERN = '/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/';
 
     /**
      * Keys that may appear SEVERAL times, one value per line, instead of
@@ -194,6 +202,25 @@ class HelpFrontMatterParser
             }
         }
 
+        // Only the spelling is checked here. Whether some enabled module
+        // declares this audience is a question about the installation, not
+        // about the file, and is asked by HelpRegistry once every module
+        // has registered (an unknown one costs the topic its tips, never
+        // the topic). An audience on a topic that is never offered is
+        // refused outright: it would be a condition nobody ever evaluates,
+        // written by somebody who believed it did something.
+        $audience = $values['audience'] ?? null;
+        if ($audience !== null) {
+            if (preg_match(self::AUDIENCE_PATTERN, $audience) !== 1) {
+                throw new HelpException("Help topic {$filePath} declares an unreadable audience '{$audience}' "
+                    . '(expected <module>.<name>)');
+            }
+            if ($discovery !== null && $discovery->isOff()) {
+                throw new HelpException("Help topic {$filePath} declares an audience but discovery: off — the "
+                    . 'audience only ever narrows who is offered the topic as a tip');
+            }
+        }
+
         return new HelpTopic(
             id: $id,
             title: $values['title'],
@@ -206,6 +233,7 @@ class HelpFrontMatterParser
             filePath: $filePath,
             moduleId: $moduleId,
             discovery: $discovery,
+            audience: $audience,
         );
     }
 

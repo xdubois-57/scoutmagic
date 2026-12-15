@@ -82,4 +82,48 @@ class ModuleManifestHelpTest extends TestCase
 
         ModuleManifest::fromArray($this->manifestData(['help' => ['dir' => '../outside']]));
     }
+
+    // --- help.audiences: who, within a role, a tip is for (#1813)
+
+    public function testHelpAudiencesDefaultToNone(): void
+    {
+        $this->assertSame([], ModuleManifest::fromArray($this->manifestData())->helpAudiences);
+        $this->assertSame([], ModuleManifest::fromArray($this->manifestData(['help' => []]))->helpAudiences);
+    }
+
+    public function testHelpAudiencesAreReadAsShortNames(): void
+    {
+        $manifest = ModuleManifest::fromArray($this->manifestData([
+            'help' => ['audiences' => ['asset_manager', 'camp_staff2']],
+        ]));
+
+        $this->assertSame(['asset_manager', 'camp_staff2'], $manifest->helpAudiences);
+        // Declaring audiences alone keeps the default topics directory.
+        $this->assertSame('help', $manifest->helpDirectory);
+    }
+
+    /**
+     * @return array<string, array{mixed, string}>
+     */
+    public static function invalidAudiences(): array
+    {
+        return [
+            'not a list' => [['manager' => 'asset_manager'], 'must be a list of names'],
+            'a string' => ['asset_manager', 'must be a list of names'],
+            'qualified' => [['rental.asset_manager'], 'invalid name'],
+            'capitals' => [['Asset_manager'], 'invalid name'],
+            'a dash' => [['asset-manager'], 'invalid name'],
+            'not a string' => [[3], 'invalid name'],
+            'twice' => [['asset_manager', 'asset_manager'], "declares 'asset_manager' twice"],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidAudiences')]
+    public function testInvalidHelpAudiencesAreRefused(mixed $audiences, string $message): void
+    {
+        $this->expectException(ModuleException::class);
+        $this->expectExceptionMessage($message);
+
+        ModuleManifest::fromArray($this->manifestData(['help' => ['audiences' => $audiences]]));
+    }
 }

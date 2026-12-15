@@ -63,11 +63,16 @@ class HelpRegistry
      * is the second reason: `discovery` stopped being an enum and became
      * a Core\Help\DiscoveryPriority value object, so an index serialized
      * under 2 holds enum instances a reader would call isOff() on.
+     *
+     * 4: HelpTopic gained `audience` (#1813).
      */
-    private const CACHE_FORMAT = 3;
+    private const CACHE_FORMAT = 4;
 
     /** @var array<string, string> moduleId => absolute topics directory */
     private array $moduleDirectories = [];
+
+    /** @var array<string, string[]> moduleId => the tip audiences it declares */
+    private array $moduleAudiences = [];
 
     /** @var ?array<string, HelpTopic> id => topic, lazily built */
     private ?array $topics = null;
@@ -99,6 +104,20 @@ class HelpRegistry
     public function registerModuleTopics(string $moduleId, string $directory): void
     {
         $this->moduleDirectories[$moduleId] = $directory;
+        $this->topics = null;
+    }
+
+    /**
+     * Called by Core\Module\ModuleManager::loadModule() for every enabled
+     * module whose manifest declares `help.audiences` — whether or not it
+     * ships topics of its own, since a core topic may name its audience.
+     * The names are short; a topic writes them as `<module>.<name>`.
+     *
+     * @param string[] $names
+     */
+    public function registerModuleAudiences(string $moduleId, array $names): void
+    {
+        $this->moduleAudiences[$moduleId] = $names;
         $this->topics = null;
     }
 
@@ -221,7 +240,12 @@ class HelpRegistry
 
     private function cacheKey(): string
     {
-        $moduleIds = array_keys($this->moduleDirectories);
+        // A module that declares audiences but ships no topic still
+        // changes which audiences are known, so it is part of the key.
+        $moduleIds = array_values(array_unique(array_merge(
+            array_keys($this->moduleDirectories),
+            array_keys($this->moduleAudiences)
+        )));
         sort($moduleIds);
 
         return self::CACHE_FORMAT . '|' . $this->installedVersion . '|' . implode(',', $moduleIds);
@@ -269,6 +293,44 @@ class HelpRegistry
             foreach ($this->listTopicFiles($directory) as $file) {
                 $this->addParsed($topics, $file, $moduleId);
             }
+        }
+
+        return $this->withKnownAudiences($topics);
+    }
+
+    /**
+     * A topic whose `audience:` no enabled module declares — the module is
+     * switched off, or the name is misspelt — keeps its page, its place in
+     * the index and the search, and loses its tips, with the reason in
+     * loadErrors() as for a role_min nobody can read.
+     *
+     * Not dropped like a malformed file: the audience narrows the tips
+     * only (§8.95), so the one thing in doubt is who the topic may be
+     * pushed to, and the topic itself is as good as it was. Not offered to
+     * everyone either, which is the reading a silent fallback would give
+     * and the one this line was written to prevent.
+     *
+     * @param array<string, HelpTopic> $topics
+     * @return array<string, HelpTopic>
+     */
+    private function withKnownAudiences(array $topics): array
+    {
+        $known = [];
+        foreach ($this->moduleAudiences as $moduleId => $names) {
+            foreach ($names as $name) {
+                $known[$moduleId . '.' . $name] = true;
+            }
+        }
+
+        foreach ($topics as $id => $topic) {
+            if ($topic->audience === null || isset($known[$topic->audience])) {
+                continue;
+            }
+            $message = "Help topic {$topic->filePath} declares the audience '{$topic->audience}', which no enabled "
+                . 'module declares — the topic is not offered as a tip';
+            $this->loadErrors[] = $message;
+            error_log('ScoutMagic help topic not offered: ' . $message);
+            $topics[$id] = $topic->withDiscoveryOff();
         }
 
         return $topics;

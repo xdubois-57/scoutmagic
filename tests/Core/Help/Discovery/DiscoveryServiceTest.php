@@ -12,6 +12,8 @@ namespace Tests\Core\Help\Discovery;
 use Core\Config\AppClock;
 use Core\Config\SettingService;
 use Core\Help\Discovery\DiscoveryService;
+use Core\Help\Discovery\HelpAudienceProvider;
+use Core\Help\Discovery\HelpAudienceRegistry;
 use Core\Help\Discovery\SeenTopicRepository;
 use Core\Help\HelpRegistry;
 use Core\Help\HelpService;
@@ -339,9 +341,110 @@ class DiscoveryServiceTest extends TestCase
         return $this->serviceOverRegistry(new HelpRegistry($dir));
     }
 
-    private function serviceOverRegistry(HelpRegistry $registry): DiscoveryService
+    private function serviceOverRegistry(
+        HelpRegistry $registry,
+        ?HelpAudienceRegistry $audiences = null
+    ): DiscoveryService {
+        return new DiscoveryService(new HelpService($registry), $this->seenTopics, $this->settings, $audiences);
+    }
+
+    // --- Who, within a role: the `audience:` line (#1813)
+
+    /**
+     * @param array<int, bool> $members accountId => belongs to `rental.asset_manager`
+     */
+    private function serviceWithAudience(array $members, ?HelpAudienceRegistry $audiences = null): DiscoveryService
     {
-        return new DiscoveryService(new HelpService($registry), $this->seenTopics, $this->settings);
+        $dir = $this->makeTopicDir();
+        $this->writeTopic($dir, 'pour-tous', ['role_min' => 'identified']);
+        $this->writeTopic($dir, 'pour-gestionnaires', [
+            'role_min' => 'identified',
+            'audience' => 'rental.asset_manager',
+        ]);
+        $registry = new HelpRegistry($dir);
+        $registry->registerModuleAudiences('rental', ['asset_manager']);
+
+        if ($audiences === null) {
+            $audiences = new HelpAudienceRegistry();
+            $audiences->register('rental', new class ($members) implements HelpAudienceProvider {
+                /** @param array<int, bool> $members */
+                public function __construct(private array $members)
+                {
+                }
+
+                public function includes(string $audience, int $accountId): bool
+                {
+                    return $audience === 'asset_manager' && ($this->members[$accountId] ?? false);
+                }
+            });
+        }
+
+        return $this->serviceOverRegistry($registry, $audiences);
+    }
+
+    public function testATopicWithAnAudienceIsOfferedToItsMembers(): void
+    {
+        $service = $this->serviceWithAudience([$this->accountId => true]);
+
+        $this->assertEqualsCanonicalizing(
+            ['pour-tous', 'pour-gestionnaires'],
+            $this->ids($service->eligibleTopics(Role::IDENTIFIED, $this->accountId))
+        );
+    }
+
+    public function testATopicWithAnAudienceIsNotOfferedToTheRestOfTheRole(): void
+    {
+        $service = $this->serviceWithAudience([$this->accountId => false]);
+
+        $this->assertSame(['pour-tous'], $this->ids($service->eligibleTopics(Role::IDENTIFIED, $this->accountId)));
+        $this->assertSame(['pour-tous'], $this->ids($service->nextTopics(Role::IDENTIFIED, $this->accountId)));
+    }
+
+    public function testATopicWithAnAudienceNobodyAnswersForIsOfferedToNobody(): void
+    {
+        // Declared in the manifest, but the module's block forgot its
+        // provider — or the service was built without the registry at all.
+        $this->assertSame(
+            ['pour-tous'],
+            $this->ids($this->serviceWithAudience([], new HelpAudienceRegistry())
+                ->eligibleTopics(Role::IDENTIFIED, $this->accountId))
+        );
+
+        $dir = $this->makeTopicDir();
+        $this->writeTopic($dir, 'pour-gestionnaires', [
+            'role_min' => 'identified',
+            'audience' => 'rental.asset_manager',
+        ]);
+        $registry = new HelpRegistry($dir);
+        $registry->registerModuleAudiences('rental', ['asset_manager']);
+        $withoutRegistry = $this->serviceOverRegistry($registry);
+        $this->assertSame([], $withoutRegistry->eligibleTopics(Role::IDENTIFIED, $this->accountId));
+    }
+
+    public function testTheAudienceIsNotAskedForATopicAlreadySeen(): void
+    {
+        // The provider may be a query: once the account has been shown
+        // every topic of an audience, no page load asks it again.
+        $asked = new \ArrayObject();
+        $audiences = new HelpAudienceRegistry();
+        $audiences->register('rental', new class ($asked) implements HelpAudienceProvider {
+            /** @param \ArrayObject<int, string> $asked */
+            public function __construct(private \ArrayObject $asked)
+            {
+            }
+
+            public function includes(string $audience, int $accountId): bool
+            {
+                $this->asked->append($audience);
+
+                return true;
+            }
+        });
+        $service = $this->serviceWithAudience([], $audiences);
+        $this->seenTopics->markSeen($this->accountId, ['pour-gestionnaires']);
+
+        $this->assertSame(['pour-tous'], $this->ids($service->eligibleTopics(Role::IDENTIFIED, $this->accountId)));
+        $this->assertCount(0, $asked);
     }
 
     /**
