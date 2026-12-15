@@ -3065,6 +3065,31 @@ class OutboundMailControllerTest extends TestCase
     }
 
     /**
+     * An exception's dialog submits through « Enregistrer » when a person
+     * presses Enter: it is the form's first submit button, the delete one
+     * only drawn first.
+     */
+    public function testSavingIsTheDefaultButtonOfAnExceptionsDialog(): void
+    {
+        $this->twoRelaysOnEveryLane();
+        $id = $this->routingRules->createManual(
+            \Core\Mail\Transport\MailRoutingTarget::family(\Core\Mail\Transport\MailFamily::Microsoft),
+            [],
+            1,
+            new \DateTimeImmutable()
+        );
+
+        $body = (string) $this->controller->routing($this->getRequest(), [])->getBody();
+
+        $this->assertSame(1, preg_match(
+            '/<button type="submit"[^>]*form="routing-rule-form-' . $id . '"[^>]*>([^<]*)</',
+            $body,
+            $first
+        ));
+        $this->assertSame('Enregistrer', $first[1]);
+    }
+
+    /**
      * « Tous les autres » is the order a message follows: a relay switched
      * on but with no SMTP server is skipped by the send path, so not listed.
      */

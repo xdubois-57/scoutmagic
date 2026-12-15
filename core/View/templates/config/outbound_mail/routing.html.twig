@@ -357,15 +357,18 @@
                 {% endblock %}
                 {% block footer %}
                     {% set _form = 'routing-rule-form-' ~ row.id %}
+                    {# « Enregistrer » comes first in the markup: it is the form's
+                       default button, the one an implicit submission (Enter)
+                       uses. The delete button is drawn on the left by `order`. #}
+                    <button type="submit" class="btn btn-primary order-last" form="{{ _form }}">Enregistrer</button>
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Annuler</button>
                     {% if row.manual %}
-                        <button type="submit" class="btn btn-outline-danger me-auto" form="{{ _form }}"
+                        <button type="submit" class="btn btn-outline-danger me-auto order-first" form="{{ _form }}"
                                 formaction="{{ routing_url }}/exceptions/{{ row.id }}/suppression"
                                 data-confirm="Supprimer cette exception ? L’acheminement suivra les règles restantes, sinon l’ordre habituel des relais.">Supprimer l’exception</button>
                     {% else %}
-                        <a href="{{ seeds_url }}" class="btn btn-link me-auto">Retirer la proposition (page Boîtes témoins)</a>
+                        <a href="{{ seeds_url }}" class="btn btn-link me-auto order-first">Retirer la proposition (page Boîtes témoins)</a>
                     {% endif %}
-                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Annuler</button>
-                    <button type="submit" class="btn btn-primary" form="{{ _form }}">Enregistrer</button>
                 {% endblock %}
             {% endembed %}
         {% endfor %}
