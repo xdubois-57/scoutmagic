@@ -183,7 +183,7 @@ final class RoutingExceptions
      * A new manual exception, from the form's raw fields.
      *
      * @param array<string, mixed> $lanes lane value => '' or a relay id
-     * @throws MailRoutingRuleException|\InvalidArgumentException with the sentence the page shows
+     * @throws MailRoutingRuleException with the sentence the page shows
      */
     public function create(string $kind, string $family, string $domain, array $lanes, ?int $actorId): int
     {
@@ -251,19 +251,19 @@ final class RoutingExceptions
         if ($kind === MailRoutingTarget::KIND_FAMILY) {
             $found = MailFamily::tryFrom($family);
             if ($found === null) {
-                throw new \InvalidArgumentException('Choisissez une famille de messagerie.');
+                throw MailRoutingRuleException::refused('Choisissez une famille de messagerie.');
             }
 
             return MailRoutingTarget::family($found);
         }
 
         if ($kind !== MailRoutingTarget::KIND_DOMAIN) {
-            throw new \InvalidArgumentException('Choisissez une famille ou un domaine exact.');
+            throw MailRoutingRuleException::refused('Choisissez une famille ou un domaine exact.');
         }
 
         $normalized = MailDomainName::normalize($domain);
         if (str_contains($domain, '@') || !MailDomainName::isPlausible($normalized)) {
-            throw new \InvalidArgumentException(
+            throw MailRoutingRuleException::refused(
                 'Saisissez un domaine, par exemple ecole-exemple.be (sans « @ »). '
                 . 'Un domaine accentué s’écrit sous sa forme xn--….'
             );
@@ -305,7 +305,7 @@ final class RoutingExceptions
             }
 
             if (!$inLane || $this->directory->find($id) === null) {
-                throw new \InvalidArgumentException(sprintf(
+                throw MailRoutingRuleException::refused(sprintf(
                     'Ce relais ne fait pas partie de la voie « %s » : rechargez la page.',
                     $lane->label()
                 ));

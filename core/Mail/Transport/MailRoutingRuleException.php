@@ -24,6 +24,15 @@ final class MailRoutingRuleException extends \RuntimeException implements \Core\
         );
     }
 
+    /**
+     * A target or a relay the form should not have sent: the sentence is
+     * the caller's, written in French for the page.
+     */
+    public static function refused(string $sentence): self
+    {
+        return new self($sentence);
+    }
+
     public static function duplicate(): self
     {
         return new self('Une exception existe déjà pour ce destinataire : modifiez-la plutôt.');

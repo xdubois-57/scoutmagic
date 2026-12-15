@@ -1782,7 +1782,7 @@ class OutboundMailController extends AbstractController
 
         try {
             $written = $write($this->routingExceptions);
-        } catch (MailRoutingRuleException | \InvalidArgumentException $refused) {
+        } catch (MailRoutingRuleException $refused) {
             FlashMessage::set('error', $refused->getMessage());
 
             return $this->redirect(self::ROUTING_URL);

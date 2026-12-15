@@ -252,7 +252,7 @@ class RoutingExceptionsTest extends TestCase
             try {
                 $this->service()->create('domain', '', $typed, [], 7);
                 $this->fail('« ' . $typed . ' » must be refused.');
-            } catch (\InvalidArgumentException $refused) {
+            } catch (MailRoutingRuleException $refused) {
                 $this->assertStringContainsString('ecole-exemple.be', $refused->getMessage());
             }
         }
@@ -262,7 +262,7 @@ class RoutingExceptionsTest extends TestCase
 
     public function testAnUnknownFamilyOrKindIsRefused(): void
     {
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(MailRoutingRuleException::class);
         $this->service()->create('family', 'hotmail', '', [], 7);
     }
 
@@ -275,11 +275,11 @@ class RoutingExceptionsTest extends TestCase
         try {
             $this->service()->create('family', 'google', '', ['authentication' => (string) $other], 7);
             $this->fail('A relay that is not in the authentication lane must be refused.');
-        } catch (\InvalidArgumentException $refused) {
+        } catch (MailRoutingRuleException $refused) {
             $this->assertStringContainsString('Authentification', $refused->getMessage());
         }
 
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(MailRoutingRuleException::class);
         $this->service()->create('family', 'google', '', ['bulk' => '12abc'], 7);
     }
 
