@@ -6314,7 +6314,9 @@ chain at write time; `mail_routing_rule_created`, `_updated` and
 `_deleted` at `security`, like every chain change, since an exception
 can move where sign-in links leave from). Saving a person's exception on
 a target deletes the seed proposal under it, so it does not come back
-the day the exception is removed. `RoutingDiagnostic` is « Tester une
+the day the exception is removed. The rule, that deletion and the journal
+line are one transaction (`MailRoutingRuleRepository::transactionally()`):
+a change the journal cannot record is not made. `RoutingDiagnostic` is « Tester une
 adresse »: the rule from `decideForDomain()`, the order right now from
 `MailTransportChain::availability()` — the screening `deliver()` applies,
 with the reason each relay is left out — and the promotion from

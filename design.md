@@ -376,8 +376,16 @@ par destinataire ne changent que l'ordre : elles ne réactivent jamais un
 relais désactivé ici. » An exception's dialog has one select per lane,
 « Ordre habituel (Brevo, Mailjet, …) » or « Mailjet d'abord », with the
 hint « Prioritaire, pas exclusif » saying what a relay that refuses does;
-a choice that has become inapplicable stays selected with its reason
-(« — désactivé dans cette voie », « — sans serveur SMTP », « — supprimé »), so re-saving does not silently drop it. « Ajouter une
+a relay that is still in the lane but switched off there, or left without
+an SMTP server, stays selected with its reason (« — désactivé dans cette
+voie », « — sans serveur SMTP »), so re-saving does not silently drop it;
+a relay that is deleted or gone from the lane is not offered back — the
+select falls back to the usual order, the cell keeps its ⚠, and saving
+clears the dead choice instead of being refused. « Supprimer
+l'exception » asks first (« L'acheminement suivra les règles restantes,
+sinon l'ordre habituel des relais »): removing an exact domain can hand
+it back to its family's exception or to the boxes' proposal, not
+necessarily to the usual order. « Ajouter une
 exception » opens the same dialog with a choice between a family (the
 five, each with its brands, those already configured disabled) and an
 exact domain, whose field warns as you type when the domain is already
