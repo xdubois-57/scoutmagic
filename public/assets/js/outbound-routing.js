@@ -115,6 +115,13 @@
 
         if (modal) {
             modal.addEventListener('hidden.bs.modal', function () {
+                // Part of a save already went through: the page as
+                // rendered no longer matches the server, so it is read again
+                // rather than put back.
+                if (editor.dataset.stored === '1') {
+                    window.location.reload();
+                    return;
+                }
                 editor.innerHTML = pristine;
                 bind();
             });
@@ -195,6 +202,7 @@
             // Each switch is stored on its own: once one has gone through,
             // the row's state is the server's, so a retry after a later
             // failure compares against it rather than against page load.
+            editor.dataset.stored = '1';
             var done = calls[i];
             if (done.row && done.enabled) {
                 done.row.dataset.enabled = done.enabled;

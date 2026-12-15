@@ -191,6 +191,40 @@ describe('the default order dialog', () => {
         expect(window.location.reload).toHaveBeenCalled();
     });
 
+    it('reads the page again when the dialog is closed after part of a save went through', async () => {
+        global.fetch = vi.fn((url, init) => {
+            const body = JSON.parse(init.body);
+            const refused = body.id === 1 && body.active === false;
+            return jsonResponse(refused ? { success: false, error: 'Refusé.' } : { success: true }, !refused);
+        });
+        await boot();
+        const mailjet = lane('bulk').querySelector('li[data-id="2"] [data-active]');
+        const brevo = lane('bulk').querySelector('li[data-id="1"] [data-active]');
+        mailjet.checked = true;
+        mailjet.dispatchEvent(new Event('change', { bubbles: true }));
+        brevo.checked = false;
+        brevo.dispatchEvent(new Event('change', { bubbles: true }));
+        document.querySelector('[data-save-default]').click();
+        await flush();
+        expect(window.location.reload).not.toHaveBeenCalled();
+
+        document.getElementById('routing-default').dispatchEvent(new Event('hidden.bs.modal'));
+
+        expect(window.location.reload).toHaveBeenCalled();
+    });
+
+    it('puts the dialog back as rendered when nothing was saved', async () => {
+        const refusal = { success: false, error: 'La voie doit garder un fournisseur.' };
+        global.fetch = vi.fn(() => jsonResponse(refusal, false));
+        await boot();
+        document.querySelector('[data-save-default]').click();
+        await flush();
+
+        document.getElementById('routing-default').dispatchEvent(new Event('hidden.bs.modal'));
+
+        expect(window.location.reload).not.toHaveBeenCalled();
+    });
+
     it('puts the dialog back as rendered when it is closed', async () => {
         await boot();
         lane('authentication').querySelector('li[data-id="2"] [data-move="up"]').click();
