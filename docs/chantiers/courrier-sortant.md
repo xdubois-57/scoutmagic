@@ -468,6 +468,16 @@ et c'est lui qui allonge le verrou suivant : le remettre à zéro donnerait
 à un relais qui tombe toutes les dix minutes le même verrou de cinq
 minutes pour toujours.
 
+**Complément #1831 (décembre 2026) : D15 passe avant les exceptions
+d'acheminement.** Une exception par destinataire ne fait que réordonner
+les candidats que la voie a déjà retenus — activation, configuration,
+quota, réserve, puis coupe-circuit, **règle du dernier candidat
+comprise**. Elle ne ramène donc jamais un relais mis à l'écart, et une
+voie réduite à un seul candidat ne se réordonne pas : le dernier
+candidat de D15 reste le dernier candidat, quelle que soit l'exception.
+Voir « Suite : les exceptions d'acheminement par destinataire (#1831) »
+en fin de document.
+
 **Une erreur inconnue est celle du fournisseur.** Le sens de ce défaut a
 été choisi par le coût de l'erreur : une panne réelle prise pour un refus
 de destinataire laisse un relais mort réessayé quatre cents fois par un
@@ -2502,6 +2512,21 @@ une voie. `MailLane` dit qu'une voie se déduit de `MailPurpose` et de
 rien d'autre, jamais du destinataire ; cette règle est intacte. Ce qui
 change, c'est lequel des relais de la voie masse est essayé en premier.
 
+> **Révision de D13 par #1831 (décision D1 du mainteneur, 14/12/2026).**
+> D13 limitait le routage à la voie masse : un lien de connexion ne vit
+> qu'un quart d'heure, et une route qui varierait selon le fournisseur
+> du destinataire serait impossible à diagnostiquer. C'est vrai pour
+> l'**automatisme**, qui reste limité à la voie masse, la seule où les
+> boîtes témoins mesurent quelque chose. Mais une exception **manuelle**
+> peut désormais désigner un relais sur les trois voies, Authentification
+> comprise, sans restriction ni avertissement particulier. L'objection
+> de diagnostic reçoit une réponse au lieu d'une interdiction : chaque
+> message d'accès au compte qu'un relais accepte laisse au journal son
+> relais et sa règle (`mail_account_access_routed`, au mieux : une
+> écriture du journal qui échoue ne fait pas échouer l'envoi), et « Tester une adresse » montre la
+> route d'un destinataire sans rien envoyer. La règle de `MailLane`
+> ci-dessus, elle, ne change pas.
+
 **L'automatisme vit dans le balayage quotidien**, là où les copies
 deviennent déjà des faits établis, plutôt que dans une tâche de plus :
 étaler les deux sur deux horaires laisserait un écran lire un verdict que
@@ -2755,3 +2780,43 @@ toujours comptés une seule fois par fournisseur, et la case partagée par
 deux boîtes gardant le pire verdict. La page RGPD énonce la lecture
 DNS (seul le domaine est interrogé, aucun nouveau sous-traitant) et sa
 durée de conservation.
+
+### Suite : les exceptions d'acheminement par destinataire (#1831)
+
+Le superadmin peut maintenant faire passer une **famille de messagerie**
+(Microsoft, Google, Apple, Yahoo, Proton) ou un **domaine exact** par un
+autre relais, voie par voie, depuis un tableau unique « Ordre des
+relais » sur la page « Acheminement ». Feuille de route :
+`CHANTIER-1831-acheminement-par-destinataire.md` ; décisions D1 à D8 et
+constats C1 à C10 : `ANALYSE-1831-acheminement-par-destinataire.md`.
+
+**Une table et un seul résolveur.** `mail_routing_rules` remplace le
+réglage JSON des boîtes témoins, supprimé à la migration sans reprise
+(D3) : une ligne par cible et par origine (manuelle ou témoins), une
+colonne par voie où NULL veut dire « ordre habituel » (D2), le domaine
+exact chiffré avec un index aveugle. `DomainPreferences` décide dans un
+ordre fixe : domaine exact, famille, proposition des témoins (masse
+seulement), ordre habituel (D7). La première ligne trouvée décide pour
+la voie, même vide.
+
+**Deux décisions de ce document sont révisées.** D13 : voir la révision
+dans IT-07 ci-dessus. D15 : inchangée, et c'est elle qui passe en
+premier — voir le complément dans IT-02.
+
+**La voie Authentification dit enfin vrai.** La réinitialisation du mot
+de passe et les confirmations d'adresse partaient en transactionnel
+(constat C2) ; une finalité `MailPurpose::AccountAccess` les fait passer
+par la voie Authentification, avec ses relais, son quota et ses
+exceptions. La capture continue de n'exempter que le lien de connexion
+(D5).
+
+**Un publipostage partagé entre deux relais prend la cadence la plus
+prudente** des relais concernés (D4, `BulkCadence`), et chaque copie
+témoin retient le relais qui l'a acceptée (`relay_id`, constat C4) : la
+page des boîtes témoins dit par quels relais un fournisseur a été mesuré.
+
+**Ce qui reste tel quel, et documenté** (ARCHITECTURE §8.106) : les
+sondes à relais imposé hors de la chaîne (C7), le coupe-circuit qui ne
+voit que les refus synchrones (C8), un message à plusieurs `To` sans
+préférence (C9), une relance qui applique l'exception du moment où elle
+repart (C10).

@@ -203,19 +203,21 @@ Everything a volunteer does not need in order to answer « ça marche ? »
 relay's own form, never on the card. The local send has a card like any
 other and says what it is: no relay, no quota, deliberately slow.
 
-**Acheminement** is three ordered lists, one per lane, each with its own
-sentence saying what travels on it. The order IS the meaning, so it is
-edited the way this site already edits an order —
-`partials/list_editor.html.twig`, drag-and-drop on a large screen, arrows on a
-phone (§7.10). The rank of an enabled entry is printed in front of its
-name, because « premier » and « désactivé » are the two facts a reader
-came for. The two refusals the page can make — emptying a lane, deleting
-the local send — are explained in a sentence naming the lane, never a
-disabled control with no reason attached.
+**Acheminement** shows three ordered lists, one per lane, each with its
+own sentence saying what travels on it. The order IS the meaning, and
+the rank of an enabled entry is printed in front of its name, because
+« premier » and « désactivé » are the two facts a reader came for. The
+two refusals the page can make — emptying a lane, deleting the local
+send — are explained in a sentence naming the lane, never a disabled
+control with no reason attached. Since #1831 the three lists are the
+last row of one table and are edited in a dialog (see « What #1831
+adds » below); until then they were three `partials/list_editor.html.twig`
+editors on the page itself.
 
 **What IT-02 adds to those two pages, and where.** The reserve appears
-twice, deliberately and differently. On **Acheminement**, under the
-Authentification lane — the lane whose failure is the one nobody
+twice, deliberately and differently. On **Acheminement**, with the
+Authentification lane (since #1831: under the table, and under that lane
+in the default-order dialog) — the lane whose failure is the one nobody
 recovers from, though the capacity it holds back serves every non-mailing
 lane — it appears with its provenance — « 74 messages,
 votre pointe hors publipostage des 30 derniers jours (54), plus une marge
@@ -339,6 +341,76 @@ is no automatic repeat, because a test message that lands in the spam
 folder week after week teaches the receiver that this sender belongs
 there. An unexplained missing feature reads as an oversight somebody will
 helpfully add.
+
+**What #1831 adds: one table, « Ordre des relais »** (mock-up
+`docs/chantiers/maquettes/acheminement-exceptions.html`, decisions D6–D8
+of `docs/chantiers/ANALYSE-1831-acheminement-par-destinataire.md`).
+Acheminement stopped being three lists and became **one table**: a column
+« Destinataires », one column per lane, and a row per per-recipient
+exception, then « Tous les autres » — the default order — last. The rows
+are grouped under sub-headings in the resolver's own fixed order (Domaines
+exacts, Familles, Proposé par les boîtes témoins, Ordre par défaut), which
+is what lets the sentence above the table say « la première ligne qui
+correspond s'applique, de haut en bas » and be true. The order is not
+editable, because it is not a preference: it is how the send path reads.
+
+**Every cell shows the complete order** (« 1. Mailjet → 2. Brevo →
+3. Envoi local »), never the one relay an exception names: an exception
+only promotes a relay, and the reader has to see what still stands
+behind it. A cell the exception changes is bold; one it leaves alone is
+muted, so a row reads at a glance as « changes Masse only ». A row whose
+relay is switched off in its lane, or deleted, keeps the usual order in
+its cell with a ⚠ carrying the reason in its accessible name (D6), and
+a warning above the table counts such rows; the same warning, with a link,
+sits on Tableau de bord, the page somebody opens when mail misbehaves.
+Author, date and what a family covers (« Outlook, Hotmail, Live, MSN et
+domaines hébergés reconnus ») are in the dialog, never in the table — the
+table answers « par où part ce message », nothing else.
+
+**One pencil per row, one dialog per pencil.** The default row's dialog
+holds the three chains with arrows ↑ ↓ and an « Actif » switch per relay —
+no drag-and-drop any more: the dialog is narrow on a phone and arrows
+work everywhere. It saves through the same endpoints as before, and its
+last sentence is the one rule an exception cannot break: « Les exceptions
+par destinataire ne changent que l'ordre : elles ne réactivent jamais un
+relais désactivé ici. » An exception's dialog has one select per lane,
+« Ordre habituel (Brevo, Mailjet, …) » or « Mailjet d'abord », with the
+hint « Prioritaire, pas exclusif » saying what a relay that refuses does;
+a relay that is still in the lane but switched off there, or left without
+an SMTP server, stays selected with its reason (« — désactivé dans cette
+voie », « — sans serveur SMTP »), so re-saving does not silently drop it;
+a relay that is deleted or gone from the lane is not offered back — the
+select falls back to the usual order, the cell keeps its ⚠, and saving
+clears the dead choice instead of being refused. « Supprimer
+l'exception » asks first (« L'acheminement suivra les règles restantes,
+sinon l'ordre habituel des relais »): removing an exact domain can hand
+it back to its family's exception or to the boxes' proposal, not
+necessarily to the usual order. « Ajouter une
+exception » opens the same dialog with a choice between a family (the
+five, each with its brands, those already configured disabled) and an
+exact domain, whose field warns as you type when the domain is already
+a public alias of a family. A seed-box row's dialog shows what the boxes
+propose; saving it turns it into a person's exception, and removing the
+proposal is left to the seed-box page, which stays the one place the
+boxes are configured. Below `md` the table becomes one card per row, in
+the same order, with the same pencils.
+
+**« Tester une adresse » sits under the table**, with « Rien n'est
+envoyé ni enregistré » beside its title. It answers per lane: the rule
+that applies, how the family was recognised (domaine public connu,
+reconnu par ses serveurs de messagerie, pas encore identifié), the order
+the relays would be tried in right now — quota, reserve and breaker
+included — and, when the designated relay is not first, why. Its last
+line is fixed: accepted is not delivered. The form posts, so a typed
+address never lands in a URL.
+
+**The seed-box page links here rather than configuring anything.** Its
+« Relais » column says « Choix manuel en place » with a link when a
+person's exception on the same target outranks the boxes (an exact
+domain's exception under a family's proposal is not flagged there: the
+table of Acheminement shows it above), and each provider line says which
+relays carried the copies it measured (« mesuré via … »), because an
+exception can split one provider's figures across two relays.
 
 ### 4.5 Stockage: the screen
 

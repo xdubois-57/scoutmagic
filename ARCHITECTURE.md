@@ -5170,15 +5170,18 @@ module), sending is not**. The names being symmetrical will make somebody
 assume the architecture is; it is not, and the help says so.
 
 **Three lanes, carried by `MailPurpose` and nothing else.** `MailLane::
-fromPurpose()` is the whole routing decision: `MagicLink` →
-Authentification, `Bulk` → Masse, `Ordinary` → Transactionnel. The enum's
+fromPurpose()` is the whole lane decision: `MagicLink` and `AccountAccess`
+→ Authentification, `Bulk` → Masse, `Ordinary` → Transactionnel. The enum's
 own docblock already said its case exists for « a transport that must
 treat one category differently », which is exactly what a lane selector
 is; `Bulk` is the case added for it, and adding one was a design decision
 rather than a routine addition — it means a third chain to configure and
 a third failure mode to explain. A lane is **never** derived from the
 recipient, the calling class or a per-feature flag: a second way of
-answering the question would be a second answer.
+answering the question would be a second answer. Which relay of the lane
+goes first for one recipient is a different question, answered after the
+lane is chosen and its candidates screened — « Per-recipient routing
+exceptions » below.
 
 **Each lane is an ordered list of providers, and the order is the
 fallback chain** (D4). `mail_lane_entries` holds one row per (lane,
@@ -6054,7 +6057,7 @@ member's. `Task\PurgeSeedCopiesHandler` is the daily reading: two days
 before a copy nobody found becomes « jamais arrivé », ninety days before
 the result is dropped, and — only if the unit asked — the routing below.
 
-*Routing by recipient domain is a recommendation, not an automatism*
+*A seed box's routing proposal is a recommendation, not an automatism*
 (D13). With three to five boxes and a few mailings a year, routing on two
 observations is routing on noise, so `DomainRouting::MINIMUM_RUNS` counts
 **mailings** and not copies: five boxes at one provider on one mailing
@@ -6065,24 +6068,44 @@ screen therefore shows the finding, offers a button per provider, and
 keeps the automatism behind an explicit switch as well as the minimum
 sample.
 
-*What a decision actually is: `Core\Mail\Transport\DomainPreferences`,
-a domain-to-relay map read by `MailTransportChain`.* It **reorders** the
-candidates of one lane and nothing more. A lane is still derived from
-`MailPurpose` and from nothing else (§8.106's own rule): a message bound
-for `gmail.com` travels the mailing lane exactly as every other mailing
-does, and only the order of the relays inside it changes. The rule that
-may not be relaxed is that **routing applies to the mailing lane alone**
-— a magic link lives fifteen minutes, and a login path that varies with
-the recipient's provider is a login path nobody can reason about. Four
-further properties are pinned because each of them, broken, would cost a
-message rather than a nicety: a preference never brings back a relay the
-lane dropped (quota, disabled entry, open breaker all outrank it); it
-never costs a fallback, since the rest of the chain keeps its order
-behind the preferred relay; an unreadable setting is « no preference »,
-never an exception on the send path; and a message with several
-recipients is not routed at all, because a mailing sends one message per
-member and routing a batch by its first address would send the rest
-through a relay chosen for somebody else's provider.
+*What a decision actually is: a row of `mail_routing_rules` read by
+`Core\Mail\Transport\DomainPreferences`* — the boxes' proposals are its
+`seed` rows, next to the superadmin's `manual` exceptions (« Per-recipient
+routing exceptions » below). It **reorders** the candidates of one lane
+and nothing more. A lane is still derived from `MailPurpose` and from
+nothing else (§8.106's own rule): a message bound for `gmail.com` travels
+the mailing lane exactly as every other mailing does, and only the order
+of the relays inside it changes. **The seed boxes propose on the mailing
+lane alone**, because it is the only lane they have measurements for.
+
+**D13 used to forbid more, and #1831 revised it** (decision D1 of
+`docs/chantiers/ANALYSE-1831-acheminement-par-destinataire.md`, 14/12/2026).
+Its rule was that *routing* applies to the mailing lane alone: a magic
+link lives fifteen minutes, and a login path that varies with the
+recipient's provider is a login path nobody can reason about. The first
+half still holds for the automatism. The second was answered rather than
+obeyed: a **manual** exception may now name a relay on every lane, the
+authentication lane included, with the same choices as elsewhere (the
+local send among them) and no special warning, because what it adds is a
+diagnosis problem, not a delivery one — it reorders candidates the lane
+has already vetted and removes no fallback, and the one new risk, a
+preferred relay that accepts and does not deliver, is the risk the
+lane's first relay already carries. The diagnosis is given instead of the
+prohibition: every account-access message a relay accepts journals its
+relay and its rule (`mail_account_access_routed`, best effort — see the
+paragraph on that line below), and « Tester une adresse » shows a
+recipient's road without sending anything. Four further properties are
+pinned because each of them, broken, would cost a message rather than a
+nicety: a preference never brings back a relay the lane dropped (quota,
+disabled entry, open breaker all outrank it); it never costs a fallback,
+since the rest of the chain keeps its order behind the preferred relay;
+an unreadable rule is « no preference », never an exception on the send
+path; and a message with several direct (`To:`) recipients is not routed
+at all, because a mailing sends one message per member and routing a
+batch by its first address would send the rest through a relay chosen
+for somebody else's provider. Copies (`Cc:`) do not count: a message
+with one `To:` follows that recipient's rule, and the relay it picks
+carries the copies.
 
 *A recipient is counted under the provider its MX records name, not the
 text after its `@`* (issue #422). « famille.be » served by Google is a
@@ -6093,9 +6116,9 @@ the domains the results were already read by (« gmail.com »,
 split every existing result and every stored decision in two. Three
 readers, one rule: **nobody on the send path resolves anything.**
 `Transport\MailboxProviderRepository` is a cache read whole once per
-process; `DomainPreferences::reorder()` notes a domain it has not seen
-(a row with no provider) and looks up the provider already known, the
-domain's own decision taking precedence over its provider's;
+process; `DomainPreferences::route()` notes a domain it has not seen
+(a row with no provider) on every lane, and looks up the provider already
+known, the domain's own rule taking precedence over its family's;
 `SeedCopyRepository` folds `provider` through the cache **when it reads**
 — in PHP, through `MailboxProviderRepository::providerOf()`, because the
 cache's domain is encrypted with a blind index (SECURITY.md §5: a
@@ -6124,13 +6147,22 @@ counted in which column, not what is measured**: the seed boxes still
 measure. An MX pointing at nobody known (a filtering gateway, a Belgian
 ISP) keeps the domain's own name, which is what the site did before.
 
-*The automatism applies once per domain and never undoes.* `apply()`
+*The automatism applies once per domain and never undoes, and it writes
+`seed` rows only.* `apply()`
 moves a domain to the NEXT relay of the chain, so a sweep that applied
 again each day would walk that domain around the chain for ever. And a
 domain that has stopped being troubled has stopped being troubled ON ITS
 NEW RELAY, so undoing would make it troubled again and the two readings
 would alternate for as long as the switch stayed on. Coming back is a
-person's decision, from the button.
+person's decision, from the button. Neither the button nor the
+automatism writes over a person: on a target that already has a manual
+exception they abstain (`DomainPreferences::hasManualRule()`), and the
+page says « Choix manuel en place » with a link to Acheminement. The old
+JSON map, `mail_seed_routing_overrides`, could not tell a person's choice
+from the automatism's; it was deleted at upgrade rather than migrated,
+`SeedRoutingOverridesRetirement` journaling how many choices went and
+never which (D3 of #1831) — the boxes propose again if their
+measurements still hold.
 
 *Three to five boxes, and more is worse* — the screen says so. These
 boxes never read their mail, never reply and never click, and the large
@@ -6142,13 +6174,213 @@ A seed box is a mailbox of the unit's; an aggregated provider
 (« gmail.com ») is a company. A domain that was routed and has since gone
 unmeasured still appears, because it still steers every mailing it names
 and figures read without it are the figures of a configuration that is
-not in force.
+not in force — a family by name, an exact domain as « domaine exact »
+(#1831).
 
 *And the RGPD section names these providers as processors.* A copy is the
 real message, so it carries the same personal data as the mailing itself,
 into mailboxes hosted by third parties the unit chooses. The routing
 itself introduces no processor: it only says which already-declared relay
 is tried first.
+
+#### Per-recipient routing exceptions (`Core\Mail\Transport\DomainPreferences`, issue #1831)
+
+**A lane says which relays may carry a message; an exception says which
+of them goes first, for one recipient.** Some providers take a unit's
+mail better from one relay than from another, and before #1831 the only
+way to say so was the seed boxes' proposal, on the mailing lane, keyed by
+provider. The roadmap is `docs/chantiers/CHANTIER-1831-acheminement-par-destinataire.md`;
+its decisions D1–D8 and findings C1–C10 are in the analysis beside it.
+
+**One table, one row per target and per origin** (`mail_routing_rules`,
+`MailRoutingRuleRepository`). `target_key` — `family:microsoft`, or
+`domain:` followed by the domain's blind index — and `origin` — `manual`
+for the superadmin, `seed` for the seed boxes — are both NOT NULL so the
+unique key on the pair really holds on MySQL and MariaDB; the three lanes
+are columns (`authentication_provider_id`, `transactional_provider_id`,
+`bulk_provider_id`), a `seed` row filling the last one only. **A NULL
+column is « the lane's usual order », never « inherit »** (D2): a manual
+exception exists as such even when all three of its lanes are NULL, and
+its mere presence stops the family rule and the seed proposals for that
+recipient — which is how « this domain is hosted at Microsoft, but must
+not follow the Microsoft rule » is written. There is no foreign key to
+`mail_providers`: a rule on a deleted relay stays readable and is shown
+as inapplicable. Two ceilings, by origin: 200 manual rows, refused beyond
+(`MailRoutingRuleException::limitReached()`) and never evicted, because a
+person's choice does not disappear to make room; 50 seed rows, the oldest
+evicted. The manual ceiling is counted and written under an advisory lock
+(`createManual()`, #1844) held until the transaction that writes the rule
+commits, so two saves cannot both read 199 — provided no transaction is
+already open around the call, which `RoutingExceptions` never does: inside
+one, `createManual()` joins it and lets the lock go before the caller's
+commit; a save that finds the lock
+taken is refused (`MailRoutingRuleException::busy()`) rather than kept
+waiting.
+
+**Three origins of a decision, in one fixed order** (D7,
+`DomainPreferences::decide()`): a manual exception on the recipient's
+exact domain; otherwise a manual exception on its family; otherwise, on
+the mailing lane only, a seed proposal (exact domain, then family);
+otherwise the lane's usual order. **The first rule found decides for the
+lane, including when its column for that lane is NULL.** A
+`RoutingDecision` carries the source, the rule and how the family was
+recognised, and it is what the chain, the journal and « Tester une
+adresse » all read, so the three cannot tell different stories. The
+screen draws its table in the same order, which is the only reason it can
+say « la première ligne qui correspond s'applique, de haut en bas ».
+
+**Five families, and membership is exact** (`MailFamily`): Microsoft,
+Google, Apple, Yahoo (AOL included — its mailboxes are served by Yahoo's
+MX) and Proton, the providers `Seed\MxProviderMap` recognises and no
+other. A domain belongs to one by its **public aliases**, written in the
+code (`hotmail.com`, `live.be`, `googlemail.com`, `me.com`, `pm.me`…), so
+that a family rule applies from the first message rather than after the
+daily MX task has read the domain (finding C1); or by the MX cache above,
+which is how a personal domain hosted at Microsoft 365 or Google
+Workspace joins. **Never by suffix or substring**: « hotmail.com.example »
+is nobody's Hotmail. A filtering gateway in front of Microsoft (Proofpoint,
+Mimecast) is not recognised, so such a domain has no family and only an
+exact-domain exception routes it — honest rather than clever.
+**One normalisation** (`MailDomainName`) for what is typed and what is
+sent to: lower case, trimmed, trailing dot removed, and an IDN turned
+into its ASCII form (`xn--…`) when `intl` is loaded; without it a
+non-ASCII name is left as typed, `isPlausible()` refuses it, and the form
+asks for the `xn--` form (finding C6).
+
+**One resolver, on all three lanes, applied after the filtering** (D1).
+`MailTransportChain::preferred()` calls `DomainPreferences::route()` on
+every lane, once `candidates()` has screened it — enabled, configured,
+quota and reserve, then the breaker with its last-candidate rule (D15).
+An exception therefore reorders a vetted list and nothing else: it never
+brings back a relay any of those dropped, a relay it names that is not a
+candidate changes nothing, and a list of one candidate is never
+reordered, so the last candidate stays the last candidate. The three
+states of `candidates()` (`null`, `[]`, a list), the suspension and the
+capture all come first and are untouched. The rules are read at most once
+a minute per process (`DomainPreferences::CACHE_SECONDS`), so a mailing
+of four hundred makes one read; anything that goes wrong reading them is
+« usual order », never an exception on the send path; and no DNS is
+asked (`SendPathResolvesNothingTest`, which covers the three lanes).
+`route()` also notes the recipient's domain on every lane, so a personal
+domain that only ever receives sign-in links gets its family too.
+
+**Account access rides the authentication lane** (D5).
+`MailPurpose::AccountAccess` — the password reset
+(`PasswordResetService`), the confirmation of an address
+(`MemberEmailService`, the registration module's `SecondaryEmailService`)
+— maps to `MailLane::Authentication` beside `MagicLink`, so those
+messages share the relays, the quota, the reserve and the exceptions of
+the sign-in link, as the lane's label had always claimed (finding C2:
+they used to leave as `Ordinary`, on Transactionnel). It is a case of its
+own for the one place the two must differ: the mail capture exempts
+`MagicLink` alone (`SuspendedMailTransport`, `CaptureTransport`), because
+a confirmation triggered on a test installation must not reach a real
+member. **Every message on that lane that a relay accepts leaves one
+`mail_account_access_routed` line** (`info`) — best effort: a send every
+relay refused leaves none (each refusal has its own line), a journal that
+cannot be written loses the line rather than failing a message already
+sent, and on a test installation an armed capture may keep a confirmation
+the line still attributes to the relay it was handed to. The line holds
+the relay that took it, the rule by its kind and id
+(`RoutingDecision::describe()`, « exception sur la famille Microsoft »),
+the relay the rule put first at send time and whether a fallback was
+needed — never the address, never the domain. A message sent with no
+chain to read says « configuration directe ». That line is the diagnosis
+D13 asked for, given instead of its prohibition (above).
+
+**A mailing is paced for every relay it may reach** (D4,
+`BulkCadence::current()`). As long as a manual exception or a seed
+proposal puts on the mailing lane a relay other than the first one with
+room, the batch is the smallest and the interval the longest among that
+first relay and the designated relays the chain could actually use — in
+the lane, enabled, usable, quota left (`DomainPreferences::designatedRelays()`).
+Prudent rather than exact: planning per predicted relay would have
+reordered `SendBatchHandler`'s messages and its tracking for a
+prediction any fallback can contradict (finding C3). A rule that cannot
+be read leaves the first relay's pace alone.
+
+**A measurement says which relay it measured** (finding C4).
+`mail_seed_copies.relay_id` is written once the chain has said which relay
+accepted the copy (`MailTransportChain::takeAcceptingRelay()`, carried by
+`SendTracking`): 0 for the local send, NULL for a copy sent before the
+column existed, deferred, or sent with no chain, and no foreign key, so a
+deleted relay leaves its measurements readable as « relais supprimé ».
+The seed page keeps one row per mailbox provider — no new split of the
+verdicts or the thresholds — and adds the mix in one phrase
+(`DomainRouting::readings()`: « mesuré via Mailjet (12), Brevo (3) »,
+« relais inconnu » for the NULLs).
+
+**An inapplicable exception is kept and said** (D6). A rule whose relay
+is switched off in its lane, deleted, or left without an SMTP server is
+ignored by the send path —
+the relay is not among the candidates — and kept: `RoutingExceptions`
+counts it, its cell carries ⚠ over the usual order, and Acheminement and
+the dashboard warn. It applies again the day the relay comes back, and
+only a superadmin removes it. A relay that is merely out of quota or
+behind an open breaker is not « inapplicable »: that is the ordinary
+fallback, and « Tester une adresse » is where it shows.
+
+**The screen, the diagnostic and the archive read the same rows.**
+`RoutingExceptions` is what Acheminement shows and writes (the table of
+design.md §4.4; three POST routes under
+`/config/courrier-sortant/acheminement/exceptions`, superadmin and CSRF
+like the chain's own routes; each relay checked to be in that lane's
+chain at write time; `mail_routing_rule_created`, `_updated` and
+`_deleted` at `security`, like every chain change, since an exception
+can move where sign-in links leave from). Saving a person's exception on
+a target deletes the seed proposal under it, so it does not come back
+the day the exception is removed. The rule, that deletion and the journal
+line are one transaction (`MailRoutingRuleRepository::transactionally()`;
+for a new rule, the writes `createManual()` runs alongside its insert):
+a change the journal cannot record is not made. The table lists the exact
+domains, then the families, each tier sorted by name — the boxes'
+proposals follow the same tiers, the order the send path reads them in.
+The default-order dialog posts a lane's order only when it differs from
+the one the page was rendered with (`data-stored-order`), so a dialog
+saved untouched writes no `security` line. `RoutingDiagnostic` is « Tester une
+adresse »: the rule from `decideForDomain()`, the order right now from
+`MailTransportChain::availability()` — the screening `deliver()` applies,
+with the reason each relay is left out — and the promotion from
+`DomainPreferences::promote()`, the send path's own code rather than a
+copy that would drift from it. Nothing is sent, the domain typed is not
+noted in the MX cache, no DNS is asked, and the address is neither stored
+nor journaled. `OutboundMailCollector::routingLines()` puts the rules in
+the support archive: counts per origin and per lane, and each family rule
+by name with its relay per lane.
+
+**An exact domain is personal data, and is treated as such** (SECURITY.md
+§5 and §11, finding C5). It is encrypted at rest under its **own**
+context, `mail_routing_rules.domain`, so a ciphertext lifted from
+`mail_domain_providers` cannot be replayed here, with a blind index of
+purpose `mail_domain` — shared with the MX cache so the two can be
+matched in PHP. It never reaches the journal (a change is logged with the
+rule's id and « domaine exact », `MailRoutingTarget::publicLabel()`, and
+the seed boxes' own lines follow the same rule) nor the support archive,
+which counts exact-domain rules without naming one. A family is a
+company, and is named everywhere.
+
+**What stays as it was, deliberately** (findings C7–C10):
+
+- *Probes are outside the chain* (C7). `Probe\PinnedProviderTransport`
+  sends a Sonde message through the relay the operator picked; no lane
+  order and no exception applies to it, which is the point of a probe.
+- *The breaker still sees synchronous failures only* (C8). A provider's
+  policy refusal (Microsoft's `S3150`, a `5.7.x`) almost always arrives
+  as an asynchronous bounce after the relay accepted, so an exception
+  cannot make « Microsoft refuses » look like « the relay is down ». A
+  synchronous `5.7.x` returned by the relay itself is still classified
+  `Provider` by `MailFailure::classify()` and counts against that relay —
+  documented, not changed; reworking the classification is out of scope.
+- *One `To:`, or no preference* (C9). A message with several `To:` keeps
+  the usual order — routing it by its first address would send the rest
+  by somebody else's provider — and the `Cc:` travel in the same message,
+  with `PhpMailerTransport`'s partial-refusal handling (§8.7) untouched.
+  An exception never splits a message.
+- *A deferred message takes the rule in force when it is retried* (C10).
+  `DrainDeferredMailHandler` replays `MailService::send()` with its
+  purpose, so the chain and the exceptions of that moment decide; the
+  queue stores no route. Intended: a retry follows today's configuration,
+  as it already followed today's chain.
 
 #### A trend is one class for both screens (`Core\Mail\Feedback\Trend`, issue #420)
 
