@@ -34,7 +34,7 @@ enum MailLane: string
     public static function fromPurpose(MailPurpose $purpose): self
     {
         return match ($purpose) {
-            MailPurpose::MagicLink => self::Authentication,
+            MailPurpose::MagicLink, MailPurpose::AccountAccess => self::Authentication,
             MailPurpose::Bulk => self::Bulk,
             MailPurpose::Ordinary => self::Transactional,
         };
@@ -58,7 +58,7 @@ enum MailLane: string
     public function detail(): string
     {
         return match ($this) {
-            self::Authentication => 'Liens de connexion, confirmations d’adresse',
+            self::Authentication => 'Liens de connexion, réinitialisation du mot de passe, confirmations d’adresse',
             self::Transactional => 'Notifications, alertes, accusés de réception',
             self::Bulk => 'Publipostage uniquement',
         };

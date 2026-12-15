@@ -333,12 +333,10 @@ class MailTransportChainTest extends TestCase
     }
 
     /**
-     * **The rule of D13 nothing may relax.** A magic link lives fifteen
-     * minutes; a login path that varies with the recipient's provider is
-     * a login path nobody can reason about, and this is the seam where
-     * relaxing it would be invisible.
+     * **The seed boxes only route mailings.** They measure nothing else, so
+     * a proposal of theirs never reaches a sign-in link.
      */
-    public function testAMagicLinkTakesTheSameRoadWhoeverIsReceivingIt(): void
+    public function testASeedProposalNeverReachesAMagicLink(): void
     {
         $first = $this->addRelay('Premier', 'smtp.premier.test');
         $second = $this->addRelay('Second', 'smtp.second.test');
@@ -349,6 +347,121 @@ class MailTransportChainTest extends TestCase
             ->deliver($this->message('famille@gmail.com'), MailPurpose::MagicLink);
 
         $this->assertSame(['smtp.premier.test'], $delivery->attemptedHosts);
+    }
+
+    /**
+     * **A manual exception reaches the authentication lane** (issue #1831,
+     * decision D1, which rewrites D13), and the journal says which relay
+     * and which rule the message took — never the address nor the domain.
+     */
+    public function testAManualExceptionRoutesAnAccountAccessMessageAndJournalsTheRoad(): void
+    {
+        $first = $this->addRelay('Premier', 'smtp.premier.test');
+        $second = $this->addRelay('Second', 'smtp.second.test');
+        $this->enable(MailLane::Authentication, [$first, $second]);
+        $rules = $this->rules();
+        $id = $rules->createManual(
+            \Core\Mail\Transport\MailRoutingTarget::family(\Core\Mail\Transport\MailFamily::Microsoft),
+            ['authentication' => $second],
+            7,
+            new \DateTimeImmutable()
+        );
+
+        foreach ([MailPurpose::MagicLink, MailPurpose::AccountAccess] as $purpose) {
+            $delivery = $this->recordingTransport();
+            $this->chain($delivery, preferences: new DomainPreferences($rules))
+                ->deliver($this->message('famille@hotmail.com'), $purpose);
+            $this->assertSame(['smtp.second.test'], $delivery->attemptedHosts, $purpose->value);
+        }
+
+        $statement = $this->pdo->prepare(
+            "SELECT level, context FROM event_log WHERE event_type = 'mail_account_access_routed'"
+        );
+        $statement->execute();
+        $rows = $statement->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(2, $rows, 'One line per account-access message.');
+        $context = json_decode((string) $rows[0]['context'], true);
+        $this->assertSame('info', $rows[0]['level']);
+        $this->assertSame('Second', $context['relay']);
+        $this->assertSame($id, $context['rule_id']);
+        $this->assertFalse($context['fallback']);
+        $this->assertStringContainsString('famille Microsoft', $context['rule']);
+        $this->assertStringNotContainsString('hotmail', (string) $rows[0]['context']);
+    }
+
+    /** A fallback is said as such: the rule wanted one relay, another carried the link. */
+    public function testTheJournalOfAnAccountAccessMessageSaysWhenAFallbackCarriedIt(): void
+    {
+        $first = $this->addRelay('Premier', 'smtp.premier.test');
+        $second = $this->addRelay('Second', 'smtp.second.test');
+        $this->enable(MailLane::Authentication, [$first, $second]);
+        $rules = $this->rules();
+        $rules->createManual(
+            \Core\Mail\Transport\MailRoutingTarget::domain('famille.be'),
+            ['authentication' => $second],
+            7,
+            new \DateTimeImmutable()
+        );
+
+        $delivery = $this->recordingTransport(['smtp.second.test']);
+        $this->chain($delivery, preferences: new DomainPreferences($rules))
+            ->deliver($this->message('prenom@famille.be'), MailPurpose::MagicLink);
+
+        $this->assertSame(['smtp.second.test', 'smtp.premier.test'], $delivery->attemptedHosts);
+        $statement = $this->pdo->prepare(
+            "SELECT context FROM event_log WHERE event_type = 'mail_account_access_routed'"
+        );
+        $statement->execute();
+        $raw = (string) $statement->fetchColumn();
+        $context = json_decode($raw, true);
+        $this->assertSame('Premier', $context['relay']);
+        $this->assertSame('Second', $context['planned'], 'The relay the rule put first, as it was at send time.');
+        $this->assertTrue($context['fallback']);
+        $this->assertStringContainsString('domaine exact', $context['rule']);
+        $this->assertStringNotContainsString('famille.be', $raw);
+    }
+
+    /**
+     * No chain configured: the message leaves through the direct
+     * transport, and the account-access line is still written — every
+     * such send leaves its road in the journal.
+     */
+    public function testAnAccountAccessMessageSentDirectlyStillJournalsItsRoad(): void
+    {
+        $delivery = $this->recordingTransport();
+        $this->chain($delivery, preferences: new DomainPreferences($this->rules()))
+            ->deliver($this->message('prenom@famille.be'), MailPurpose::AccountAccess);
+
+        $statement = $this->pdo->prepare(
+            "SELECT context FROM event_log WHERE event_type = 'mail_account_access_routed'"
+        );
+        $statement->execute();
+        $raw = (string) $statement->fetchColumn();
+        $context = json_decode($raw, true);
+        $this->assertIsArray($context, 'One line, for a send no chain decided.');
+        $this->assertSame('configuration directe', $context['relay']);
+        $this->assertNull($context['rule_id']);
+        $this->assertFalse($context['fallback']);
+        $this->assertStringNotContainsString('famille.be', $raw);
+    }
+
+    /** No account-access line for any other lane: a mailing is not journalled per recipient. */
+    public function testOnlyTheAuthenticationLaneJournalsItsRoad(): void
+    {
+        $first = $this->addRelay('Premier', 'smtp.premier.test');
+        $this->enable(MailLane::Bulk, [$first]);
+        $this->enable(MailLane::Transactional, [$first]);
+
+        $this->chain($this->recordingTransport(), preferences: new DomainPreferences($this->rules()))
+            ->deliver($this->message('famille@hotmail.com'), MailPurpose::Bulk);
+        $this->chain($this->recordingTransport(), preferences: new DomainPreferences($this->rules()))
+            ->deliver($this->message('famille@hotmail.com'), MailPurpose::Ordinary);
+
+        $statement = $this->pdo->prepare(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'mail_account_access_routed'"
+        );
+        $statement->execute();
+        $this->assertSame(0, (int) $statement->fetchColumn());
     }
 
     /**
@@ -483,8 +596,12 @@ class MailTransportChainTest extends TestCase
         );
     }
 
-    /** A magic link notes nothing: the authentication lane has no business here. */
-    public function testAMagicLinkNotesNoDomain(): void
+    /**
+     * **Every lane notes its domain** (issue #1831): a personal domain that
+     * only ever receives sign-in links needs its family read too, or a
+     * Microsoft rule could never reach it.
+     */
+    public function testAMagicLinkNotesItsDomainToo(): void
     {
         $first = $this->addRelay('Premier', 'smtp.premier.test');
         $this->enable(MailLane::Authentication, [$first]);
@@ -498,7 +615,7 @@ class MailTransportChainTest extends TestCase
 
         $statement = $this->pdo->prepare('SELECT COUNT(*) FROM mail_domain_providers');
         $statement->execute();
-        $this->assertSame(0, (int) $statement->fetchColumn());
+        $this->assertSame(1, (int) $statement->fetchColumn());
     }
 
     /**
@@ -525,33 +642,15 @@ class MailTransportChainTest extends TestCase
 
     /**
      * **A preference is never allowed to cost a message**, and this is the
-     * branch that holds that rule when the `settings` read starts failing
-     * in the middle of a mailing.
+     * branch that holds that rule when `mail_routing_rules` stops answering
+     * in the middle of a mailing (#449, #1831).
      *
-     * A failing `settings` read, precisely, and not « the database went
-     * away »: by the time `preferred()` runs, `candidates()` has already
-     * read `mail_lane_entries` and `mail_send_counters` uncached, so
-     * anything taking the whole connection down is absorbed there instead
-     * — a different branch, and a larger degradation, the one
-     * `testAChainThatCannotBeRead…` above covers. Hence the staging below
-     * drops `settings` alone and leaves the other tables answering.
-     *
-     * Reachable only once the directory has resolved, which is why it took
-     * this chantier two attempts to state correctly: `candidates()` reads
-     * `settings` too, through `MailProviderDirectory::local()`, so on the
-     * first send of a process even that failure lands one layer earlier.
-     * After the directory has memoised it reads no setting at all, and a
-     * settings cache invalidated since (every setting write does it)
-     * leaves `DomainPreferences::all()` to make the first SETTINGS query
-     * of the send, inside `preferred()` — two table reads having already
-     * succeeded.
-     *
-     * That window is widest exactly where it matters: a publipostage of
-     * four hundred is hundreds of messages through one chain, and the one
-     * in flight when that read starts failing must not be the one that
-     * stops the mailing. Both halves below say so — reordered by the
-     * preference while the setting could be read, and carried by the
-     * lane's own order rather than stopped once it could not.
+     * The rules are kept for a minute per process, so the failure is met
+     * the first time they are read again; `refresh()` stands for that
+     * minute passing. By then `candidates()` has read `mail_lane_entries`
+     * and `mail_send_counters`, so the rules table alone is gone — which is
+     * the case `preferred()` absorbs. Both halves: reordered while the rules
+     * could be read, carried by the lane's own order once they could not.
      */
     public function testAPreferenceThatCannotBeReadMidMailingLeavesTheOrderUntouched(): void
     {
@@ -560,15 +659,13 @@ class MailTransportChainTest extends TestCase
         $this->enable(MailLane::Bulk, [$first, $second]);
 
         $delivery = $this->recordingTransport();
-        $chain = $this->chain($delivery, preferences: $this->preferring('gmail.com', $second));
+        $preferences = $this->preferring('gmail.com', $second);
+        $chain = $this->chain($delivery, preferences: $preferences);
         $chain->deliver($this->message('famille@gmail.com'), MailPurpose::Bulk);
 
-        // The directory has resolved, so the next send reads no setting of
-        // its own; the cache is invalidated the way a setting write does
-        // it; and then `settings` alone stops answering — the other tables
-        // must keep working, or `candidates()` would trap this first.
-        $this->settings->clearCache();
-        $this->pdo->prepare('DROP TABLE settings')->execute();
+        // The rules table alone stops answering, and the minute is over.
+        $this->pdo->prepare('DROP TABLE mail_routing_rules')->execute();
+        $preferences->refresh();
         $chain->deliver($this->message('famille@gmail.com'), MailPurpose::Bulk);
 
         $this->assertSame(
@@ -578,27 +675,24 @@ class MailTransportChainTest extends TestCase
         );
     }
 
+    /** The seed boxes' proposal for $key, as the resolver the chain is given. */
     private function preferring(
-        string $domain,
+        string $key,
         int $providerId,
         ?\Core\Mail\Transport\MailboxProviderRepository $cache = null
     ): DomainPreferences {
-        $this->settings->register(
-            DomainPreferences::SETTING_KEY,
-            '',
-            'text',
-            'Routage par domaine',
-            '',
-            null,
-            null,
-            null,
-            false,
-            60
-        );
-        $preferences = new DomainPreferences($this->settings, $cache);
-        $preferences->prefer($domain, $providerId);
+        $preferences = new DomainPreferences($this->rules(), $cache);
+        $preferences->prefer($key, $providerId);
 
         return $preferences;
+    }
+
+    private function rules(): \Core\Mail\Transport\MailRoutingRuleRepository
+    {
+        return new \Core\Mail\Transport\MailRoutingRuleRepository(
+            $this->pdo,
+            new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        );
     }
 
     private function addRelay(

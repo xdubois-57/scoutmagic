@@ -124,19 +124,9 @@ class OutboundMailControllerTest extends TestCase
             false,
             59
         );
-        $settings->register(
-            \Core\Mail\Transport\DomainPreferences::SETTING_KEY,
-            '',
-            'text',
-            'Routage par domaine',
-            '',
-            null,
-            null,
-            null,
-            false,
-            60
+        $this->mailPreferences = new \Core\Mail\Transport\DomainPreferences(
+            new \Core\Mail\Transport\MailRoutingRuleRepository($this->pdo, $encryption)
         );
-        $this->mailPreferences = new \Core\Mail\Transport\DomainPreferences($settings);
         // Kept as a list rather than spent on the spot, because the two
         // probe arguments are optional and the sub-page has a whole
         // branch for an installation that did not build them. Dropping
@@ -1212,7 +1202,35 @@ class OutboundMailControllerTest extends TestCase
         $row = $this->journalRow('mail_seed_routing_changed');
         $this->assertNotNull($row);
         $this->assertSame('security', $row['level']);
-        $this->assertStringContainsString('gmail.com', (string) $row['context']);
+        // A family by name, never a domain (issue #1831, SECURITY.md §11).
+        $this->assertStringContainsString('famille Google', (string) $row['context']);
+        $this->assertStringNotContainsString('gmail.com', (string) $row['context']);
+    }
+
+    /**
+     * **A manual exception outranks the seed boxes** (issue #1831, D2): the
+     * button refuses, says where the choice lives, and writes nothing.
+     */
+    public function testApplyingOverAManualExceptionIsRefusedAndPointsAtAcheminement(): void
+    {
+        $controller = $this->controllerWithTwoRelays();
+        (new \Core\Mail\Transport\MailRoutingRuleRepository(
+            $this->pdo,
+            new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        ))->createManual(
+            \Core\Mail\Transport\MailRoutingTarget::family(\Core\Mail\Transport\MailFamily::Google),
+            [],
+            7,
+            new \DateTimeImmutable()
+        );
+
+        $controller->routeSeeds($this->formRequest(['domain' => 'gmail.com']), []);
+
+        $flash = \Core\Http\FlashMessage::get();
+        $this->assertSame('error', $flash['type'] ?? null);
+        $this->assertStringContainsString('Acheminement', (string) ($flash['message'] ?? ''));
+        $this->mailPreferences->refresh();
+        $this->assertSame([], $this->mailPreferences->all());
     }
 
     /** And undoing it puts the domain back under the lane's own order. */

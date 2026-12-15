@@ -589,6 +589,15 @@ class OutboundMailController extends AbstractController
             return $this->redirect(self::SEEDS_URL);
         }
 
+        if ($this->routing->hasManualRule($domain)) {
+            FlashMessage::set(
+                'error',
+                'Une exception manuelle est en place pour ce fournisseur : elle se modifie dans « Acheminement ».'
+            );
+
+            return $this->redirect(self::SEEDS_URL);
+        }
+
         $moved = $this->routing->apply($domain);
         if ($moved === null) {
             FlashMessage::set(
@@ -688,7 +697,13 @@ class OutboundMailController extends AbstractController
         return $this->redirect(self::SEEDS_URL);
     }
 
-    /** One shape for both directions, so neither can drift from the other. */
+    /**
+     * One shape for both directions, so neither can drift from the other.
+     *
+     * **A family by name, an exact domain never** (issue #1831, SECURITY.md
+     * §11): « famille Microsoft » says which provider moved; a personal
+     * domain would say which family.
+     */
     private function journalRouting(string $domain, ?string $relay): void
     {
         $this->journal->log(
@@ -696,7 +711,7 @@ class OutboundMailController extends AbstractController
             'mail_seed_routing_changed',
             'security',
             $relay === null ? 'Routage par domaine retiré' : 'Routage par domaine appliqué',
-            ['domain' => $domain, 'relay' => $relay]
+            ['target' => \Core\Mail\Feedback\Seed\DomainRouting::publicLabelOf($domain), 'relay' => $relay]
         );
     }
 

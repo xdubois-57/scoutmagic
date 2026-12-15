@@ -37,10 +37,15 @@ namespace Core\Mail;
  * `Bulk` was added for that chain, and adding it was a design decision
  * rather than a routine one: it is the category a unit's publipostage
  * sends under, so it is also the only category a cadence applies to and
- * the only one a daily reserve protects the others FROM. Anything but a
- * mailing to a whole audience is `Ordinary`. A fourth case would mean a
- * fourth lane and a third chain to configure, which is a screen and a
- * decision, not an addition.
+ * the only one a daily reserve protects the others FROM.
+ *
+ * `AccountAccess` (issue #1831, decision D5) is not a fourth lane: it
+ * travels the authentication lane with `MagicLink`, so a password reset
+ * and an address confirmation share the relays, the quota and the routing
+ * exceptions of the sign-in link. It is a case of its own for the one
+ * place the two must differ — the mail capture, which exempts the sign-in
+ * link alone: a confirmation triggered on a test installation must not
+ * reach a real member.
  */
 enum MailPurpose: string
 {
@@ -58,6 +63,15 @@ enum MailPurpose: string
      * expires with it.
      */
     case MagicLink = 'magic_link';
+
+    /**
+     * Every other message that gives somebody access to an account: the
+     * password reset (`Core\Security\PasswordResetService`) and the
+     * confirmation of an address (`Core\Member\MemberEmailService`, the
+     * registration module's follow-up address). Authentication lane, like
+     * `MagicLink`, but **never exempted from the capture**.
+     */
+    case AccountAccess = 'account_access';
 
     /**
      * One copy of a mailing sent to an audience — `modules/mass_mail`'s

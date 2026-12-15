@@ -13,6 +13,7 @@ use Core\Config\SettingService;
 use Core\Mail\Feedback\Seed\DomainRouting;
 use Core\Mail\Feedback\Seed\SeedCopyRepository;
 use Core\Mail\Transport\DomainPreferences;
+use Core\Mail\Transport\MailRoutingRuleRepository;
 use Core\Mail\Transport\LaneChainRepository;
 use Core\Mail\Transport\MailLane;
 use Core\Mail\Transport\MailProvider;
@@ -65,19 +66,10 @@ class DomainRoutingTest extends TestCase
             false,
             59
         );
-        $this->settings->register(
-            DomainPreferences::SETTING_KEY,
-            '',
-            'text',
-            'Routage par domaine',
-            '',
-            null,
-            null,
-            null,
-            false,
-            60
-        );
-        $this->preferences = new DomainPreferences($this->settings);
+        $this->preferences = new DomainPreferences(new MailRoutingRuleRepository(
+            $pdo,
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        ));
         $this->chains = new LaneChainRepository($pdo);
         $this->routing = $this->routingWithChain();
     }
@@ -205,16 +197,17 @@ class DomainRoutingTest extends TestCase
         $this->record('t@orange.fr', 'Junk', DomainRouting::MINIMUM_RUNS);
         $this->relay('un', 1);
         $this->relay('deux', 2);
-        $down = new class ($this->pdo) extends SettingRepository {
-            public function findAll(): array
+        $down = new class ($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32)))
+            extends MailRoutingRuleRepository {
+            public function all(): array
             {
-                throw new \PDOException('settings unavailable');
+                throw new \PDOException('rules unavailable');
             }
         };
         $routing = new DomainRouting(
             $this->copies,
             $this->settings,
-            new DomainPreferences(new SettingService($down)),
+            new DomainPreferences($down),
             $this->chains,
             new MailProviderDirectory(
                 new MailProviderRepository($this->pdo),
@@ -675,10 +668,47 @@ class DomainRoutingTest extends TestCase
             'The premise: an unmeasured decision is a row of its own.'
         );
 
-        $this->pdo->exec('DROP TABLE settings');
-        $unreadable = new SettingService(new SettingRepository($this->pdo));
-        $routing = new DomainRouting($this->copies, $unreadable, new DomainPreferences($unreadable));
+        $this->pdo->prepare('DROP TABLE mail_routing_rules')->execute();
+        $routing = new DomainRouting(
+            $this->copies,
+            $this->settings,
+            new DomainPreferences(new MailRoutingRuleRepository(
+                $this->pdo,
+                new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+            ))
+        );
 
         $this->assertSame([], $routing->readings(new \DateTimeImmutable('-30 days')));
+    }
+
+    /**
+     * **An unmeasured proposal under a person's exception says so** (issue
+     * #1831, D2): the send path follows the exception, so the row must not
+     * offer to « undo » a proposal nothing obeys.
+     */
+    public function testAnUnmeasuredProposalUnderAManualExceptionPointsAtTheException(): void
+    {
+        $brevo = $this->relay('Brevo', 1);
+        $ovh = $this->relay('OVH', 2);
+        $this->preferences->prefer('dupont-famille.be', $brevo);
+        $rows = $this->routingWithChain()->readings(new \DateTimeImmutable('-30 days'));
+        $this->assertFalse($rows[0]['manual_rule'], 'The premise: a proposal alone.');
+
+        $repository = new MailRoutingRuleRepository(
+            $this->pdo,
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        );
+        $repository->createManual(
+            \Core\Mail\Transport\MailRoutingTarget::domain('dupont-famille.be'),
+            ['bulk' => $ovh],
+            7,
+            new \DateTimeImmutable()
+        );
+        $routing = new DomainRouting($this->copies, $this->settings, new DomainPreferences($repository));
+
+        $rows = $routing->readings(new \DateTimeImmutable('-30 days'));
+        $this->assertCount(1, $rows);
+        $this->assertFalse($rows[0]['measured']);
+        $this->assertTrue($rows[0]['manual_rule']);
     }
 }

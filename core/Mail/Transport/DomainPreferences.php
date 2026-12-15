@@ -8,202 +8,162 @@ declare(strict_types=1);
 
 namespace Core\Mail\Transport;
 
-use Core\Config\SettingService;
-
 /**
- * Which relay to try first for a given recipient domain, on the mailing
- * lane and nowhere else (roadmap IT-07, D13).
+ * Which relay a recipient tries first, on each of the three lanes — the one
+ * resolver of the send path (roadmap IT-07, issue #1831).
  *
- * **This is a preference, never a lane.** `MailLane` states that a lane
- * is derived from `MailPurpose` and from nothing else — never from the
- * recipient — and that rule is untouched here: a message bound for
- * `gmail.com` travels the mailing lane exactly as every other mailing
- * does. What a preference changes is the ORDER of the relays inside that
- * one lane, and only when the preferred relay is already among the
- * candidates the lane produced. A relay that is disabled, out of quota or
- * behind an open breaker stays out; a preference cannot conjure it back.
+ * **This is a preference, never a lane.** `MailLane` is derived from
+ * `MailPurpose` and from nothing else, and that rule is untouched here: a
+ * sign-in link to « hotmail.com » travels the authentication lane exactly
+ * as every other sign-in link does. What a preference changes is the ORDER
+ * of the relays inside that one lane, and only when the preferred relay is
+ * already among the candidates the lane produced. A relay that is disabled,
+ * out of quota or behind an open breaker stays out; a preference cannot
+ * conjure it back, and a lane of one candidate is never reordered — so the
+ * last-candidate rule of the breaker (D15) is untouched too.
  *
- * **Why the mailing lane only** (D13): a magic link must never take a
- * different road because of who is receiving it. Its fifteen minutes of
- * validity make « delivered tomorrow, through the relay that domain
- * prefers » indistinguishable from not delivered, and a login path that
- * varies per recipient is a login path nobody can reason about.
+ * **One order of resolution, fixed** (decisions D2 and D7 of #1831):
  *
- * **Why this lives in `Transport` and not next to the evidence.** The
- * thing that decides what the preference OUGHT to be is the seed boxes'
- * tally, which needs a repository, an encryption service and a thirty-day
- * window. Putting that on the send path would have every mailing pay for
- * a statistical reading. So the transport owns the answer — one setting
- * read — and `Core\Mail\Feedback\Seed\DomainRouting` owns the question.
+ *  1. a manual exception on the recipient's exact domain;
+ *  2. otherwise a manual exception on its family — by its public aliases
+ *     ({@see MailFamily::aliases()}), or by the MX cache;
+ *  3. otherwise, on the mailing lane only, a proposal of the seed boxes
+ *     (exact domain, then family);
+ *  4. otherwise the lane's usual order.
  *
- * **A recipient is matched by its provider, not only by its domain**
- * (issue #422): « famille.be » served by Google follows the decision
- * taken for gmail.com. Which provider serves a domain is read from
- * `MailboxProviderRepository`, a cache a scheduled task fills from the MX
- * records — never resolved here, where a hanging resolver would hold
- * every message of a mailing.
+ * **The first rule found decides for the lane, including when its column
+ * for that lane is empty**: an exception whose authentication column says
+ * « ordre habituel » means exactly that, and neither the family rule nor the
+ * seed boxes are consulted for that recipient (D2).
+ *
+ * **On all three lanes** (D1, which rewrites D13): a magic link may take a
+ * preferred relay like any other message. What D13 feared — a login path
+ * nobody can reason about — is answered by `MailTransportChain` journalling
+ * the relay and the rule of every account-access message, and by « Tester
+ * une adresse ». The seed boxes stay on the mailing lane: it is the only
+ * one they have measurements for.
+ *
+ * **Never a DNS query, never an exception on the send path.** The family of
+ * a personal domain is read from `MailboxProviderRepository`, a cache a
+ * scheduled task fills; the rules are read from `mail_routing_rules` at most
+ * once a minute per process, so a mailing of four hundred messages makes one
+ * read, not four hundred. A failing read is the caller's to absorb —
+ * `MailTransportChain::preferred()` keeps the usual order.
  */
 final class DomainPreferences
 {
-    /**
-     * Registered `editable: false`: a JSON map is not something to type
-     * into a text field, and every writer here goes through this class.
-     */
-    public const SETTING_KEY = 'mail_seed_routing_overrides';
+    /** How long a process may keep the rules it read, in seconds. */
+    public const CACHE_SECONDS = 60;
 
-    /**
-     * How many domains may carry a preference.
-     *
-     * A ceiling rather than a promise of one: the setting is read on
-     * every mailing, and a map that grew without bound — one entry per
-     * recipient domain a unit has ever written to — would turn a cheap
-     * lookup into a payload. Past it, the oldest written entry makes way.
-     */
-    public const MAXIMUM = 50;
+    /** @var list<MailRoutingRule>|null */
+    private ?array $rules = null;
+    private int $readAt = 0;
 
     public function __construct(
-        private SettingService $settings,
+        private ?MailRoutingRuleRepository $repository = null,
         /**
-         * Which provider really hosts a domain, as the MX records said
-         * when the scheduled task last asked (issue #422). Read from the
-         * cache and nothing else — this class sits on the send path, and
-         * a DNS query here would make every mailing wait on a resolver.
-         * Null is « the address's own domain is its provider », which is
-         * what the site did before and what a test that leaves it out
-         * still gets.
+         * Which provider really hosts a domain, as the MX records said when
+         * the scheduled task last asked (issue #422). Read from the cache
+         * and nothing else. Null is « no personal domain belongs to a
+         * family », which leaves the public aliases.
          */
-        private ?MailboxProviderRepository $mailboxProviders = null
+        private ?MailboxProviderRepository $mailboxProviders = null,
+        /** @var (\Closure(): int)|null seconds since the epoch, for tests */
+        private ?\Closure $clock = null
     ) {
     }
 
     /**
-     * The whole map, domain => provider id, in insertion order.
+     * What applies to this recipient on this lane, and why.
      *
-     * A stored value that cannot be read is « no preference », never a
-     * crash: the send path is the last place that may throw over a
-     * setting somebody edited by hand.
-     *
-     * @return array<string, int>
+     * @throws \Throwable when the rules cannot be read — absorbed by the send
+     *         path, shown by the diagnostic
      */
-    public function all(): array
+    public function decide(MailLane $lane, string $recipient): RoutingDecision
     {
-        $raw = (string) ($this->settings->get(self::SETTING_KEY) ?? '');
-        if ($raw === '') {
-            return [];
+        $domain = MailDomainName::ofAddress($recipient);
+        if ($domain === '') {
+            return RoutingDecision::none();
         }
 
-        try {
-            $decoded = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
-        } catch (\JsonException) {
-            return [];
-        }
+        [$family, $via] = $this->familyOf($domain);
+        $rules = $this->rules();
 
-        if (!is_array($decoded)) {
-            return [];
-        }
-
-        $map = [];
-        foreach ($decoded as $domain => $providerId) {
-            // `json_decode` turns an all-digit key into an int, which is
-            // not a hazard for a domain — but the cast costs nothing and
-            // the same omission silently dropped a relay from IT-06's
-            // DMARC reading, so it is spelled out rather than reasoned
-            // about a second time.
-            if (!is_int($providerId) || $providerId < 0) {
-                continue;
+        $manualDomain = null;
+        $manualFamily = null;
+        $seedDomain = null;
+        $seedFamily = null;
+        foreach ($rules as $rule) {
+            $target = $rule->target;
+            $matchesDomain = $target->domain !== null && $target->domain === $domain;
+            $matchesFamily = $target->family !== null && $target->family === $family;
+            if ($rule->isManual()) {
+                $manualDomain ??= $matchesDomain ? $rule : null;
+                $manualFamily ??= $matchesFamily ? $rule : null;
+            } else {
+                $seedDomain ??= $matchesDomain ? $rule : null;
+                $seedFamily ??= $matchesFamily ? $rule : null;
             }
-
-            $map[(string) $domain] = $providerId;
         }
 
-        return $map;
-    }
-
-    /** Null when this domain has no preference, which is the normal case. */
-    public function forDomain(string $domain): ?int
-    {
-        return $this->all()[$this->normalise($domain)] ?? null;
-    }
-
-    /**
-     * Remember that this domain's mail should try that relay first.
-     *
-     * @return bool whether anything actually changed, so a caller can
-     *              journal a change and stay quiet about a no-op
-     */
-    public function prefer(string $domain, int $providerId): bool
-    {
-        $domain = $this->normalise($domain);
-        if (!self::isPlausibleDomain($domain)) {
-            return false;
+        if ($manualDomain !== null) {
+            return $this->decision(RoutingDecision::SOURCE_MANUAL_DOMAIN, $manualDomain, $lane, $family, $via);
         }
 
-        $map = $this->all();
-        if (($map[$domain] ?? null) === $providerId) {
-            return false;
+        if ($manualFamily !== null) {
+            return $this->decision(RoutingDecision::SOURCE_MANUAL_FAMILY, $manualFamily, $lane, $family, $via);
         }
 
-        // Re-inserted at the end, so a domain that was just decided is
-        // the last to be dropped by the ceiling below.
-        unset($map[$domain]);
-        $map[$domain] = $providerId;
-
-        while (count($map) > self::MAXIMUM) {
-            array_shift($map);
+        $seed = $lane === MailLane::Bulk ? ($seedDomain ?? $seedFamily) : null;
+        if ($seed !== null) {
+            return $this->decision(RoutingDecision::SOURCE_SEED, $seed, $lane, $family, $via);
         }
 
-        $this->store($map);
-
-        return true;
-    }
-
-    /** @return bool whether there was anything to forget */
-    public function forget(string $domain): bool
-    {
-        $domain = $this->normalise($domain);
-        $map = $this->all();
-        if (!array_key_exists($domain, $map)) {
-            return false;
-        }
-
-        unset($map[$domain]);
-        $this->store($map);
-
-        return true;
+        return RoutingDecision::none($family, $via);
     }
 
     /**
      * The candidates of one lane, reordered so this recipient's preferred
      * relay is tried first.
      *
-     * **Reorders, never filters.** The rest of the chain keeps its order
-     * and its place: a preferred relay that then refuses the message
-     * falls through to exactly the same fallbacks it would have had. A
-     * preference that names a relay the lane did not offer — disabled,
-     * out of quota, breaker open — changes nothing at all, which is the
-     * only safe reading of « prefer »: the reason that relay is missing
-     * is a reason no preference outranks.
+     * **Reorders, never filters.** The rest of the chain keeps its order: a
+     * preferred relay that then refuses the message falls through to exactly
+     * the fallbacks it would have had. A preference naming a relay the lane
+     * did not offer changes nothing at all.
      *
      * @param array<int, MailProvider> $candidates
      * @return array<int, MailProvider>
      */
     public function reorder(array $candidates, MailLane $lane, string $recipient): array
     {
-        if ($lane !== MailLane::Bulk) {
-            return $candidates;
-        }
+        return $this->route($candidates, $lane, $recipient)[0];
+    }
 
-        $domain = self::domainOf($recipient);
-        $this->note($domain);
+    /**
+     * {@see reorder()}, with the decision that produced the order — what
+     * the chain journals for an account-access message.
+     *
+     * @param array<int, MailProvider> $candidates
+     * @return array{0: array<int, MailProvider>, 1: RoutingDecision}
+     */
+    public function route(array $candidates, MailLane $lane, string $recipient): array
+    {
+        $this->note(MailDomainName::ofAddress($recipient));
 
-        if (count($candidates) < 2 || $this->all() === []) {
-            return $candidates;
-        }
+        $decision = $this->decide($lane, $recipient);
 
-        // The domain's own decision first — somebody may have routed
-        // « famille.be » by hand — then its provider's.
-        $wanted = $this->forDomain($domain) ?? $this->forDomain($this->providerOf($domain));
-        if ($wanted === null || $candidates[0]->id === $wanted) {
+        return [self::promote($candidates, $decision->providerId), $decision];
+    }
+
+    /**
+     * The same list with this relay moved to the front, when it is in it.
+     *
+     * @param array<int, MailProvider> $candidates
+     * @return array<int, MailProvider>
+     */
+    public static function promote(array $candidates, ?int $wanted): array
+    {
+        if ($wanted === null || $candidates === [] || $candidates[0]->id === $wanted) {
             return $candidates;
         }
 
@@ -221,18 +181,128 @@ final class DomainPreferences
     }
 
     /**
-     * The provider a recipient domain is counted under: the one its MX
-     * records named when the scheduled task last read them, or the domain
-     * itself (issue #422).
+     * Every rule, as last read — what the page, the diagnostic and the
+     * support archive show.
      *
-     * **From the cache only, never a lookup**, and a cache that cannot be
-     * read is « the domain itself » rather than an exception — this is
-     * asked on the send path, where nothing about a preference may cost a
-     * message.
+     * @return list<MailRoutingRule>
+     */
+    public function rules(): array
+    {
+        $now = $this->now();
+        if ($this->rules === null || $now - $this->readAt >= self::CACHE_SECONDS) {
+            $this->rules = $this->repository?->all() ?? [];
+            $this->readAt = $now;
+        }
+
+        return $this->rules;
+    }
+
+    /** Forget the rules read, so the next question reads the table again. */
+    public function refresh(): void
+    {
+        $this->rules = null;
+    }
+
+    // ── The seed boxes' side: proposals on the mailing lane ───────────────
+    //
+    // `Core\Mail\Feedback\Seed\DomainRouting` speaks in seed keys — a
+    // family's provider key (`outlook.com`) or a domain — and writes `seed`
+    // rows only. A manual exception on the same target outranks any
+    // proposal, so the boxes abstain in front of one rather than write a row
+    // nothing would ever read (decision D2, roadmap lot A).
+
+    /**
+     * The proposals of the seed boxes, seed key => relay id.
+     *
+     * @return array<string, int>
+     */
+    public function all(): array
+    {
+        $map = [];
+        foreach ($this->rules() as $rule) {
+            $providerId = $rule->providerFor(MailLane::Bulk);
+            if (!$rule->isManual() && $providerId !== null) {
+                $map[$rule->target->seedKey()] = $providerId;
+            }
+        }
+
+        return $map;
+    }
+
+    /** The seed boxes' proposal for this key, or null — the normal case. */
+    public function forDomain(string $key): ?int
+    {
+        $target = self::seedTarget($key);
+        if ($target === null) {
+            return null;
+        }
+
+        foreach ($this->rules() as $rule) {
+            if (!$rule->isManual() && $rule->target->equals($target)) {
+                return $rule->providerFor(MailLane::Bulk);
+            }
+        }
+
+        return null;
+    }
+
+    /** Whether a person has written an exception for exactly this target. */
+    public function hasManualRule(string $key): bool
+    {
+        $target = self::seedTarget($key);
+        if ($target === null) {
+            return false;
+        }
+
+        foreach ($this->rules() as $rule) {
+            if ($rule->isManual() && $rule->target->equals($target)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Write the seed boxes' proposal for this key.
+     *
+     * @return bool whether anything changed — false as well when a manual
+     *              exception is in place, which the boxes never overwrite
+     */
+    public function prefer(string $key, int $providerId): bool
+    {
+        $target = self::seedTarget($key);
+        if ($target === null || $this->repository === null || $this->hasManualRule($key)) {
+            return false;
+        }
+
+        $changed = $this->repository->putSeed($target, $providerId, new \DateTimeImmutable());
+        $this->refresh();
+
+        return $changed;
+    }
+
+    /** @return bool whether there was a proposal to forget */
+    public function forget(string $key): bool
+    {
+        $target = self::seedTarget($key);
+        if ($target === null || $this->repository === null) {
+            return false;
+        }
+
+        $forgotten = $this->repository->deleteSeed($target);
+        $this->refresh();
+
+        return $forgotten;
+    }
+
+    /**
+     * The provider a recipient domain is counted under: the one its MX
+     * records named, or the domain itself (issue #422). From the cache only.
      */
     public function providerOf(string $domain): string
     {
-        $domain = $this->normalise($domain);
+        $domain = MailDomainName::normalize($domain);
 
         try {
             return $this->mailboxProviders?->providerOf($domain) ?? $domain;
@@ -242,12 +312,66 @@ final class DomainPreferences
     }
 
     /**
-     * Tell the cache this domain is being written to, so the scheduled
-     * task knows to read its MX records. A write the database refuses is
-     * swallowed: noting a domain is worth far less than the message.
+     * The domain half of an address, normalised — and the empty string for
+     * anything that is not one, which matches no rule.
+     */
+    public static function domainOf(string $address): string
+    {
+        return MailDomainName::ofAddress($address);
+    }
+
+    /** Whether this is something that could be the right-hand side of an address. */
+    public static function isPlausibleDomain(string $domain): bool
+    {
+        return MailDomainName::isPlausible($domain);
+    }
+
+    /**
+     * The family of a domain and how it was recognised: its public aliases
+     * first, which need nothing, then the MX cache. A cache that cannot be
+     * read is « no family », never an exception.
+     *
+     * @return array{0: ?MailFamily, 1: ?string}
+     */
+    public function familyOf(string $domain): array
+    {
+        $family = MailFamily::ofAlias($domain);
+        if ($family !== null) {
+            return [$family, RoutingDecision::FAMILY_VIA_ALIAS];
+        }
+
+        try {
+            $family = MailFamily::fromProviderKey($this->mailboxProviders?->providerOf($domain));
+        } catch (\Throwable) {
+            $family = null;
+        }
+
+        return $family === null ? [null, null] : [$family, RoutingDecision::FAMILY_VIA_MX];
+    }
+
+    private function decision(
+        string $source,
+        MailRoutingRule $rule,
+        MailLane $lane,
+        ?MailFamily $family,
+        ?string $via
+    ): RoutingDecision {
+        return new RoutingDecision($source, $rule, $rule->providerFor($lane), $family, $via);
+    }
+
+    /**
+     * Tell the cache this domain is being written to, so the scheduled task
+     * knows to read its MX records — on every lane, so a personal domain
+     * that only ever receives sign-in links gets its family too. A write the
+     * database refuses is swallowed: noting a domain is worth far less than
+     * the message.
      */
     private function note(string $domain): void
     {
+        if ($domain === '') {
+            return;
+        }
+
         try {
             $this->mailboxProviders?->note($domain, new \DateTimeImmutable());
         } catch (\Throwable) {
@@ -255,58 +379,17 @@ final class DomainPreferences
         }
     }
 
-    /**
-     * The domain half of an address, lowercased — and the empty string
-     * for anything that is not one.
-     *
-     * The empty string rather than a guess: a malformed address must
-     * match no preference, and `''` is a key `prefer()` refuses to write,
-     * so the two ends agree without either trusting the other.
-     */
-    public static function domainOf(string $address): string
+    private static function seedTarget(string $key): ?MailRoutingTarget
     {
-        $at = strrpos($address, '@');
-        if ($at === false) {
-            return '';
+        try {
+            return MailRoutingTarget::fromSeedKey($key);
+        } catch (\InvalidArgumentException) {
+            return null;
         }
-
-        return strtolower(trim(substr($address, $at + 1)));
     }
 
-    /**
-     * Whether this is something that could be the right-hand side of an
-     * address at all.
-     *
-     * **Checked at the single writer, not at the form.** The decision
-     * arrives from a page, is journalled, is printed into the support
-     * archive a third party reads, and is matched against every mailing's
-     * recipient — four places that would each have to distrust it
-     * separately. One guard here is the one that cannot be forgotten by a
-     * fifth caller.
-     *
-     * Deliberately a shape check and not a resolution: a unit routing
-     * mail for a domain that does not resolve today is not making a
-     * mistake this class is entitled to correct, and a DNS lookup on a
-     * setting write is a lookup that fails on the day the network does.
-     */
-    public static function isPlausibleDomain(string $domain): bool
+    private function now(): int
     {
-        return $domain !== ''
-            && strlen($domain) <= 253
-            && preg_match('/^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/', $domain) === 1;
-    }
-
-    private function normalise(string $domain): string
-    {
-        return strtolower(trim($domain));
-    }
-
-    /** @param array<string, int> $map */
-    private function store(array $map): void
-    {
-        $this->settings->setInternal(
-            self::SETTING_KEY,
-            $map === [] ? '' : (string) json_encode($map, JSON_THROW_ON_ERROR)
-        );
+        return $this->clock !== null ? ($this->clock)() : time();
     }
 }

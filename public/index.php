@@ -848,31 +848,6 @@ $settingService->register(
     false,
     59
 );
-// Where a routing decision is written down (roadmap IT-07, D13): a JSON
-// map of recipient domain to relay id, read by `MailTransportChain` on
-// every mailing and written by the « Boîtes témoins » page and the daily
-// sweep.
-//
-// **Registered here because `setInternal()` throws on a key that has no
-// row**, and every writer of this setting goes through it. Unregistered,
-// the « appliquer » button raised `SettingException` on a real site — and
-// worse, the same throw inside the daily sweep escaped before
-// `rearmAfter()`, so the retention purge chain would have stopped for
-// good. Nothing caught it because the tests register the key themselves
-// in `setUp()`, which is the same shape as the `cron.php` wiring that
-// review caught earlier.
-$settingService->register(
-    \Core\Mail\Transport\DomainPreferences::SETTING_KEY,
-    '',
-    'text',
-    'Routage par domaine destinataire',
-    'Quel relais est essayé en premier pour les publipostages vers un fournisseur donné.',
-    null,
-    null,
-    null,
-    false,
-    60
-);
 $settingService->register(
     'dkim_selector',
     's2026',
@@ -2348,6 +2323,37 @@ if ($settingService->get('mail_transport_relay_flag_pruned') !== '1') {
 // `last_insecure_browser_access_at`), so the old stamp has no reader, and
 // its value — a false alarm on exactly those hosts — must not be carried
 // over. Same shape and same reason as the blocks around it.
+// ————— The seed boxes' routing map, retired (issue #1831, decision D3) —————
+//
+// `mail_seed_routing_overrides` was a JSON map of recipient domain to relay
+// id, written by the seed boxes and read by every mailing. The routing
+// exceptions now live in `mail_routing_rules`, one row per target and per
+// origin, with the domain encrypted. The old choices are NOT carried over:
+// the map could not say whether a person or the automatism made each one,
+// and the seed boxes propose again if their measurements still say so. The
+// journal gets the number deleted, never a domain (SECURITY.md §11).
+if ($settingService->get('mail_seed_routing_overrides_retired') !== '1') {
+    $settingService->register(
+        'mail_seed_routing_overrides_retired',
+        '0',
+        'boolean',
+        'Suppression de l\'ancien routage par domaine effectuée',
+        'Indique si l\'ancien réglage « Routage par domaine destinataire » a été supprimé.',
+        null,
+        null,
+        null,
+        false,
+        999
+    );
+    $retiredSeedRouting = $settingRepo->findByModuleAndKey(null, 'mail_seed_routing_overrides');
+    $settingRepo->deleteCoreSettings(['mail_seed_routing_overrides']);
+    \Core\Mail\Transport\SeedRoutingOverridesRetirement::journal(
+        $journalService,
+        $retiredSeedRouting === null ? null : (string) ($retiredSeedRouting['setting_value'] ?? '')
+    );
+    $settingRepo->updateValue(null, 'mail_seed_routing_overrides_retired', '1');
+}
+
 if ($settingService->get('insecure_request_stamp_pruned') !== '1') {
     $settingService->register(
         'insecure_request_stamp_pruned',

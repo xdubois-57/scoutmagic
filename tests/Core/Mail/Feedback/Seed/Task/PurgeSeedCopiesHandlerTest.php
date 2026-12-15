@@ -19,6 +19,9 @@ use Core\Mail\Feedback\Seed\SeedVerdict;
 use Core\Mail\Feedback\Seed\Task\PurgeSeedCopiesHandler;
 use Core\Mail\MailService;
 use Core\Mail\Transport\DomainPreferences;
+use Core\Mail\Transport\MailFamily;
+use Core\Mail\Transport\MailRoutingRuleRepository;
+use Core\Mail\Transport\MailRoutingTarget;
 use Core\Mail\Transport\MailLane;
 use Core\Scheduler\TaskContext;
 use Core\Security\EncryptionService;
@@ -39,6 +42,14 @@ class PurgeSeedCopiesHandlerTest extends TestCase
     private TaskContext $context;
     private SeedCopyRepository $copies;
 
+    private function preferences(): DomainPreferences
+    {
+        return new DomainPreferences(new MailRoutingRuleRepository(
+            $this->pdo,
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        ));
+    }
+
     protected function setUp(): void
     {
         $this->pdo = DatabaseTestHelper::createTestDatabase();
@@ -49,7 +60,6 @@ class PurgeSeedCopiesHandlerTest extends TestCase
         foreach (
             [
                 [DomainRouting::SETTING_AUTOMATIC, '0', 'boolean', 59],
-                [DomainPreferences::SETTING_KEY, '', 'text', 60],
             ] as [$key, $default, $type, $order]
         ) {
             $this->settings->register($key, $default, $type, $key, '', null, null, null, false, $order);
@@ -263,7 +273,7 @@ class PurgeSeedCopiesHandlerTest extends TestCase
 
         (new PurgeSeedCopiesHandler())->handle([], $this->context);
 
-        $this->assertNull((new DomainPreferences($this->settings))->forDomain('gmail.com'));
+        $this->assertNull($this->preferences()->forDomain('gmail.com'));
     }
 
     public function testWithTheSwitchOnATroubledProviderIsRouted(): void
@@ -274,7 +284,29 @@ class PurgeSeedCopiesHandlerTest extends TestCase
 
         (new PurgeSeedCopiesHandler())->handle([], $this->context);
 
-        $this->assertSame($second, (new DomainPreferences($this->settings))->forDomain('gmail.com'));
+        $this->assertSame($second, $this->preferences()->forDomain('gmail.com'));
+    }
+
+    /**
+     * **The boxes never write over a person's choice** (issue #1831, D2):
+     * with a manual exception on the Google family, the troubled Gmail
+     * column proposes nothing, and the journal says nothing was routed.
+     */
+    public function testTheAutomatismAbstainsInFrontOfAManualException(): void
+    {
+        $this->twoRelays();
+        $this->troubledProvider();
+        $this->settings->setInternal(DomainRouting::SETTING_AUTOMATIC, '1');
+        (new MailRoutingRuleRepository($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))))
+            ->createManual(MailRoutingTarget::family(MailFamily::Google), [], 7, new \DateTimeImmutable());
+
+        (new PurgeSeedCopiesHandler())->handle([], $this->context);
+
+        $this->assertSame([], $this->preferences()->all());
+        $this->assertSame(
+            0,
+            $this->scalar("SELECT COUNT(*) FROM event_log WHERE event_type = 'mail_seed_routing_applied'")
+        );
     }
 
     /**
@@ -296,7 +328,7 @@ class PurgeSeedCopiesHandlerTest extends TestCase
 
         (new PurgeSeedCopiesHandler())->handle([], $this->contextWatching([['INBOX']]));
 
-        $this->assertNull((new DomainPreferences($this->settings))->forDomain('gmail.com'));
+        $this->assertNull($this->preferences()->forDomain('gmail.com'));
         $this->assertSame(
             1,
             $this->scalar("SELECT COUNT(*) FROM event_log WHERE event_type = 'mail_seed_routing_stood_down'"),
@@ -318,7 +350,7 @@ class PurgeSeedCopiesHandlerTest extends TestCase
 
         (new PurgeSeedCopiesHandler())->handle([], $this->contextWatching([]));
 
-        $this->assertNull((new DomainPreferences($this->settings))->forDomain('gmail.com'));
+        $this->assertNull($this->preferences()->forDomain('gmail.com'));
     }
 
     /** Standing the routing down never costs the purge its next run. */
@@ -355,7 +387,7 @@ class PurgeSeedCopiesHandlerTest extends TestCase
 
         $this->assertSame(
             $second,
-            (new DomainPreferences($this->settings))->forDomain('gmail.com'),
+            $this->preferences()->forDomain('gmail.com'),
             'Two sweeps, one decision.'
         );
     }
@@ -373,7 +405,7 @@ class PurgeSeedCopiesHandlerTest extends TestCase
 
         (new PurgeSeedCopiesHandler())->handle([], $this->context);
 
-        $this->assertNull((new DomainPreferences($this->settings))->forDomain('gmail.com'));
+        $this->assertNull($this->preferences()->forDomain('gmail.com'));
     }
 
     /**
@@ -397,7 +429,9 @@ class PurgeSeedCopiesHandlerTest extends TestCase
 
         $this->assertNotFalse($row);
         $this->assertSame('security', $row['level']);
-        $this->assertStringContainsString('gmail.com', (string) $row['context']);
+        // A family by name, never a domain (issue #1831, SECURITY.md §11).
+        $this->assertStringContainsString('famille Google', (string) $row['context']);
+        $this->assertStringNotContainsString('gmail.com', (string) $row['context']);
         $this->assertStringNotContainsString('temoin@', (string) $row['context']);
     }
 
@@ -440,12 +474,12 @@ class PurgeSeedCopiesHandlerTest extends TestCase
 
         (new PurgeSeedCopiesHandler())->handle([], $this->context);
 
-        $this->assertSame([], (new DomainPreferences($this->settings))->all());
+        $this->assertSame([], $this->preferences()->all());
     }
 
     /**
      * **A routing that fails costs the routing, never the purge.** The
-     * decision cannot be written — the settings row refuses the update —
+     * decision cannot be written — the rules table is gone —
      * and the sweep has still given up on its old copy, journalled the
      * failure by its class alone, and re-armed itself for tomorrow. An
      * exception escaping here would end the daily chain, and with it the
@@ -457,11 +491,8 @@ class PurgeSeedCopiesHandlerTest extends TestCase
         $this->troubledProvider();
         $this->copies->claim('vieux', 'temoin@outlook.com', new \DateTimeImmutable('-5 days'));
         $this->settings->setInternal(DomainRouting::SETTING_AUTOMATIC, '1');
-        $this->pdo->exec(
-            "CREATE TRIGGER refuse_routing BEFORE UPDATE ON settings
-             WHEN NEW.setting_key = '" . DomainPreferences::SETTING_KEY . "'
-             BEGIN SELECT RAISE(FAIL, 'réglages indisponibles'); END"
-        );
+        // The rules table gone: the decision can be neither read nor written.
+        $this->pdo->prepare('DROP TABLE mail_routing_rules')->execute();
 
         (new PurgeSeedCopiesHandler())->handle([], $this->context);
 

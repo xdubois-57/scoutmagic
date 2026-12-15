@@ -2,7 +2,7 @@
   "id": "registration",
   "name": "Inscriptions",
   "description": "Inscriptions, réinscriptions, passages de branche et départs.",
-  "version": "6.26.0",
+  "version": "6.26.1",
   "privacy": {
     "declarations": "Modules\\Registration\\Privacy\\RegistrationProcessingDeclarations",
     "data_provider": "Modules\\Registration\\Privacy\\RegistrationPersonalDataProvider"

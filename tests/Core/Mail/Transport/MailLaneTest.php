@@ -23,6 +23,9 @@ class MailLaneTest extends TestCase
     public function testEveryPurposeMapsToOneLane(): void
     {
         $this->assertSame(MailLane::Authentication, MailLane::fromPurpose(MailPurpose::MagicLink));
+        // A password reset and an address confirmation share the sign-in
+        // link's lane (issue #1831, decision D5).
+        $this->assertSame(MailLane::Authentication, MailLane::fromPurpose(MailPurpose::AccountAccess));
         $this->assertSame(MailLane::Transactional, MailLane::fromPurpose(MailPurpose::Ordinary));
         $this->assertSame(MailLane::Bulk, MailLane::fromPurpose(MailPurpose::Bulk));
     }
@@ -62,5 +65,15 @@ class MailLaneTest extends TestCase
         }
 
         $this->assertCount(count(MailLane::cases()), MailLane::ordered());
+    }
+
+    /** The screen says what each lane carries — and now says it truly (#1831, D5). */
+    public function testTheAuthenticationLaneSaysItCarriesResetsAndConfirmations(): void
+    {
+        $this->assertSame(
+            'Liens de connexion, réinitialisation du mot de passe, confirmations d’adresse',
+            MailLane::Authentication->detail()
+        );
+        $this->assertSame('Notifications, alertes, accusés de réception', MailLane::Transactional->detail());
     }
 }

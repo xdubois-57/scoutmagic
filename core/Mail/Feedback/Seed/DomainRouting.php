@@ -15,6 +15,7 @@ use Core\Mail\Transport\MailboxProviderRepository;
 use Core\Mail\Transport\MailLane;
 use Core\Mail\Transport\MailProvider;
 use Core\Mail\Transport\MailProviderDirectory;
+use Core\Mail\Transport\MailRoutingTarget;
 
 /**
  * What the seed results suggest about which relay should carry which
@@ -144,7 +145,7 @@ final class DomainRouting
      *
      * @return list<array{provider: string, measured: bool, runs: int, inbox: int, spam: int,
      *     missing: int, elsewhere: int, enough: bool, troubled: bool, routed_to: ?string,
-     *     routing_readable: bool, alternative: ?string, verdict: string}>
+     *     routing_readable: bool, alternative: ?string, manual_rule: bool, verdict: string}>
      */
     public function readings(\DateTimeImmutable $since): array
     {
@@ -181,10 +182,12 @@ final class DomainRouting
             try {
                 $current = $this->preferences?->forDomain($row['provider']);
                 $alternative = $this->alternativeFor($row['provider']);
+                $manual = $this->hasManualRule($row['provider']);
                 $readable = true;
             } catch (\Throwable) {
                 $current = null;
                 $alternative = null;
+                $manual = false;
                 $readable = false;
             }
 
@@ -205,6 +208,10 @@ final class DomainRouting
                 'routed_to' => $current === null ? null : $this->nameOf($current),
                 'routing_readable' => $readable,
                 'alternative' => $alternative?->name,
+                // A person's exception on this provider outranks whatever
+                // the boxes propose (#1831, D2): the page says so and
+                // points at « Acheminement » instead of offering a button.
+                'manual_rule' => $manual,
                 'verdict' => match (true) {
                     !$enough => 'Pas assez d’envois mesurés pour conclure',
                     $troubled => 'Ce fournisseur écarte une part notable de vos envois',
@@ -235,7 +242,7 @@ final class DomainRouting
      * @param list<array{provider: string}> $measured
      * @return list<array{provider: string, measured: bool, runs: int, inbox: int, spam: int,
      *     missing: int, elsewhere: int, enough: bool, troubled: bool, routed_to: ?string,
-     *     routing_readable: bool, alternative: ?string, verdict: string}>
+     *     routing_readable: bool, alternative: ?string, manual_rule: bool, verdict: string}>
      */
     private function unmeasuredDecisions(array $measured): array
     {
@@ -253,6 +260,14 @@ final class DomainRouting
             }
 
             $counted = $this->providerOf($domain);
+            // A person's exception on the same target outranks this
+            // proposal (#1831, D2): the row must not offer to « undo » a
+            // choice the send path is not following.
+            try {
+                $manual = $this->hasManualRule($domain);
+            } catch (\Throwable) {
+                $manual = false;
+            }
             $rows[] = [
                 'provider' => $domain,
                 'measured' => false,
@@ -266,6 +281,7 @@ final class DomainRouting
                 'routed_to' => $this->nameOf($providerId),
                 'routing_readable' => true,
                 'alternative' => null,
+                'manual_rule' => $manual,
                 'verdict' => $counted !== $domain
                     ? 'Choix toujours appliqué ; ses envois sont désormais comptés sous ' . $counted
                     : 'Choix toujours appliqué, sans envoi mesuré sous ce nom',
@@ -326,11 +342,36 @@ final class DomainRouting
     public function apply(string $domain): ?MailProvider
     {
         $alternative = $this->alternativeFor($domain);
-        if ($alternative === null || $this->preferences === null) {
+        if ($alternative === null || $this->preferences === null || $this->hasManualRule($domain)) {
             return null;
         }
 
         return $this->preferences->prefer($domain, $alternative->id) ? $alternative : null;
+    }
+
+    /**
+     * Whether a person wrote an exception for this provider on the page
+     * « Acheminement » (issue #1831). The boxes never write over one: a
+     * manual choice outranks every proposal, so a proposal there would be
+     * a row nothing reads.
+     */
+    public function hasManualRule(string $domain): bool
+    {
+        return $this->preferences?->hasManualRule($domain) ?? false;
+    }
+
+    /**
+     * What a journal line may say about a seed key: a family by name, an
+     * exact domain never (SECURITY.md §11) — « famille Microsoft » for
+     * `outlook.com`, « domaine exact » for a personal domain.
+     */
+    public static function publicLabelOf(string $key): string
+    {
+        try {
+            return MailRoutingTarget::fromSeedKey($key)->publicLabel();
+        } catch (\InvalidArgumentException) {
+            return 'domaine exact';
+        }
     }
 
     /** Back to the mailing lane's own order for this domain. */

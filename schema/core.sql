@@ -2566,6 +2566,55 @@ CREATE TABLE IF NOT EXISTS mail_domain_providers (
     INDEX idx_mdp_resolved (resolved_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- mail_routing_rules: which relay a recipient should try first, per lane
+-- (issue #1831). Read by Core\Mail\Transport\DomainPreferences, the one
+-- resolver of the send path, and written by two hands that never touch each
+-- other's rows: the superadmin (origin 'manual', page « Acheminement ») and
+-- the seed boxes (origin 'seed', mailing lane only — Core\Mail\Feedback\
+-- Seed\DomainRouting).
+--
+-- **One row per target and per origin, the three lanes as columns.** A
+-- manual exception exists as such even when every lane follows its usual
+-- order: its mere presence stops the family rule and the seed proposals for
+-- that recipient (decision D2). A NULL lane column is « the lane's usual
+-- order », never « inherit ».
+--
+-- **A preference only reorders.** It is applied after the lane has filtered
+-- its candidates (enabled, configured, quota, reserve, breaker), so a rule
+-- naming a relay that is missing from them changes nothing — which is also
+-- why there is no foreign key to mail_providers: a rule on a deleted relay
+-- stays readable and is shown as inapplicable (D6), never dropped silently.
+CREATE TABLE IF NOT EXISTS mail_routing_rules (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    -- 'family:microsoft', or 'domain:' followed by the domain's blind index.
+    -- NOT NULL so the unique key below really holds (an index over a
+    -- nullable column lets duplicates through on MySQL and MariaDB).
+    target_key VARCHAR(80) NOT NULL,
+    -- 'family' or 'domain' — redundant with target_key, for reading.
+    target_kind VARCHAR(10) NOT NULL,
+    -- 'microsoft', 'google', 'apple', 'yahoo', 'proton' (Core\Mail\
+    -- Transport\MailFamily); NULL for an exact domain.
+    family VARCHAR(20) NULL,
+    -- The exact domain, lower-cased and in ASCII form, ENCRYPTED with its
+    -- own context 'mail_routing_rules.domain' (SECURITY.md §5): a personal
+    -- domain can name a family. NULL for a family.
+    domain_encrypted BLOB NULL,
+    -- HMAC-SHA256 of the domain, purpose 'mail_domain' — the same purpose as
+    -- mail_domain_providers, so the two can be matched in PHP.
+    domain_blind_index CHAR(64) NULL,
+    -- The relay tried first on each lane; NULL is the lane's usual order.
+    authentication_provider_id INT UNSIGNED NULL,
+    transactional_provider_id INT UNSIGNED NULL,
+    bulk_provider_id INT UNSIGNED NULL,
+    -- 'manual' (the superadmin) or 'seed' (the seed boxes, bulk lane only).
+    origin VARCHAR(10) NOT NULL,
+    updated_at DATETIME NOT NULL,
+    -- The account that wrote the row; NULL for the daily task.
+    updated_by INT UNSIGNED NULL,
+    UNIQUE INDEX idx_mrr_target_origin (target_key, origin),
+    INDEX idx_mrr_origin (origin)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- storage_locations: one row per declared destination for bytes — a
 -- directory on this server, an S3-compatible bucket, and the kinds the
 -- following iterations add. In the core and not in a module, for the same

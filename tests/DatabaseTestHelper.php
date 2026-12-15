@@ -1105,6 +1105,23 @@ class DatabaseTestHelper
             retry_after TEXT NULL
         )');
 
+        // The routing exceptions and the seed boxes' proposals (issue #1831).
+        $pdo->exec('CREATE TABLE mail_routing_rules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            target_key TEXT NOT NULL,
+            target_kind TEXT NOT NULL,
+            family TEXT NULL,
+            domain_encrypted BLOB NULL,
+            domain_blind_index TEXT NULL,
+            authentication_provider_id INTEGER NULL,
+            transactional_provider_id INTEGER NULL,
+            bulk_provider_id INTEGER NULL,
+            origin TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            updated_by INTEGER NULL,
+            UNIQUE (target_key, origin)
+        )');
+
         $pdo->exec('CREATE TABLE human_check_rate_limits (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             ip_hash TEXT NOT NULL,

@@ -206,6 +206,16 @@ final class EncryptedCoreColumnsAreAccountedForTest extends TestCase
             'section 4.1, paragraph « Rattachement d\'un domaine à son fournisseur de messagerie »',
         ],
 
+        // A routing exception on an exact recipient domain (issue #1831),
+        // written by the superadmin or proposed by the seed boxes. Encrypted
+        // for the reason `mail_domain_providers` is: an exception on a
+        // household's own domain names that household. A family rule
+        // (« Microsoft ») stores no domain at all.
+        'mail_routing_rules' => [
+            12,
+            'section 4.1, paragraph « Exceptions d\'acheminement par destinataire »',
+        ],
+
         // A shortened link's target. Encrypted because a target can name a
         // person (a member page, a document), never because the link itself
         // is one.

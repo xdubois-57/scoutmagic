@@ -246,6 +246,13 @@
                                             <span class="text-body-secondary small">
                                                 Routage illisible pour le moment
                                             </span>
+                                        {% elseif reading.manual_rule %}
+                                            {# A person's exception outranks every proposal of the
+                                               boxes (#1831): it is changed where it was written. #}
+                                            <span class="d-block small">Choix manuel en place</span>
+                                            <a href="/config/courrier-sortant/acheminement" class="small">
+                                                Voir Acheminement
+                                            </a>
                                         {% elseif reading.routed_to %}
                                             <span class="d-block small">{{ reading.routed_to }}</span>
                                             <form method="post" action="{{ current_path }}/routage" class="d-inline">
