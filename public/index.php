@@ -15528,19 +15528,13 @@ if (\Core\Debug\RequestTimeline::isActive() && (
         $frontController->getLastResolvedRoute(),
         $request->getPath()
     );
-    $journalService->log(
-        'core',
-        'debug_request_timeline',
-        'info',
-        'Chronologie détaillée de requête ('
-            . (\Core\Debug\RequestTimeline::wasRequested() ? '?debug=1' : 'fenêtre de mesure') . ') : '
-            . $request->getMethod() . ' ' . $timelineRoute,
-        [
-            'method' => $request->getMethod(),
-            'route' => $timelineRoute,
-            'role' => \Core\Security\AuthSession::getRole(),
-            'timeline' => \Core\Debug\RequestTimeline::getEntries(),
-        ],
+    \Core\Debug\RequestTimelineJournal::write(
+        $journalService,
+        \Core\Debug\RequestTimeline::wasRequested(),
+        $request->getMethod(),
+        $timelineRoute,
+        \Core\Security\AuthSession::getRole(),
+        \Core\Debug\RequestTimeline::getEntries(),
         \Core\Security\AuthSession::getUserAccountId()
     );
 }
