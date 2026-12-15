@@ -213,6 +213,38 @@ describe('the default order dialog', () => {
         expect(window.location.reload).toHaveBeenCalled();
     });
 
+    it('waits for a save still on its way when the dialog is closed, then reads the page again', async () => {
+        /** @type {Array<() => void>} */
+        const pending = [];
+        global.fetch = vi.fn((url, init) => new Promise((resolve) => {
+            const body = JSON.parse(init.body);
+            const refused = body.id === 1 && body.active === false;
+            pending.push(() => resolve(jsonResponse(
+                refused ? { success: false, error: 'Refusé.' } : { success: true },
+                !refused
+            )));
+        }));
+        await boot();
+        const mailjet = lane('bulk').querySelector('li[data-id="2"] [data-active]');
+        const brevo = lane('bulk').querySelector('li[data-id="1"] [data-active]');
+        mailjet.checked = true;
+        mailjet.dispatchEvent(new Event('change', { bubbles: true }));
+        brevo.checked = false;
+        brevo.dispatchEvent(new Event('change', { bubbles: true }));
+        document.querySelector('[data-save-default]').click();
+        await flush();
+
+        document.getElementById('routing-default').dispatchEvent(new Event('hidden.bs.modal'));
+        expect(window.location.reload).not.toHaveBeenCalled();
+
+        while (pending.length > 0) {
+            pending.shift()();
+            await flush();
+        }
+
+        expect(window.location.reload).toHaveBeenCalled();
+    });
+
     it('puts the dialog back as rendered when nothing was saved', async () => {
         const refusal = { success: false, error: 'La voie doit garder un fournisseur.' };
         global.fetch = vi.fn(() => jsonResponse(refusal, false));

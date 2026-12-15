@@ -122,6 +122,12 @@
                     window.location.reload();
                     return;
                 }
+                // Closed while a save is still on its way: whatever it
+                // stores, the page is read again once it has finished.
+                if (editor.dataset.saving === '1') {
+                    editor.dataset.closed = '1';
+                    return;
+                }
                 editor.innerHTML = pristine;
                 bind();
             });
@@ -190,9 +196,15 @@
         });
 
         var calls = orders.concat(enables, disables);
+        editor.dataset.saving = '1';
         for (var i = 0; i < calls.length; i++) {
             var res = await window.ScoutMagicApi.postJson(calls[i].url, calls[i].body);
             if (!res.ok || !res.data || res.data.success !== true) {
+                delete editor.dataset.saving;
+                if (editor.dataset.closed === '1') {
+                    window.location.reload();
+                    return;
+                }
                 error.textContent = (res.data && res.data.error)
                     || 'L’enregistrement n’a pas abouti. Rechargez la page pour voir ce qui a été pris en compte.';
                 error.classList.remove('d-none');
