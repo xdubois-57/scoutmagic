@@ -4,6 +4,7 @@ title: Gérer mes locations
 summary: Pour les gestionnaires d'un bien loué par l'unité : « À traiter » y montre, tous biens confondus, ce qui attend une action. La réponse à une demande de location, c'est le contrat.
 category: Espace membres
 role_min: identified
+audience: rental.asset_manager
 question: Comment traiter une demande de location reçue ?
 question: Comment savoir si un locataire a payé son acompte ?
 question: Pourquoi une réservation confirmée apparaît-elle dans « À traiter » ?

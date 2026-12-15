@@ -203,10 +203,14 @@ class ModuleManifestTest extends TestCase
      * 1.59.0 purges a booking on its last fact rather than its departure,
      * bounds a manager's change of dates to the previous scout year and
      * journals a stay moved into the past (#1533).
+     *
+     * 1.60.0 declares the `asset_manager` tip audience: the management
+     * topics are offered as « Le saviez-vous ? » tips to the managers of an
+     * asset only, and five of them are offered again (#1813).
      */
     public function testTheVersionIncludesPortableUnicodePdfs(): void
     {
-        $this->assertSame('1.59.0', $this->manifest->version);
+        $this->assertSame('1.60.0', $this->manifest->version);
     }
 
     /**

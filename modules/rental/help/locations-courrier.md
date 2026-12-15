@@ -4,6 +4,7 @@ title: Le courrier des locations
 summary: Les e-mails du locataire, et ceux qu'on lui écrit depuis une boîte de l'unité ouverte aux Locations, se rangent d'eux-mêmes sur la page « Courrier » de sa réservation.
 category: Espace membres
 role_min: identified
+audience: rental.asset_manager
 discovery: 3
 question: Où voir les e-mails d'un locataire sur sa réservation ?
 question: Pourquoi un e-mail du locataire n'apparaît-il pas sur sa réservation ?

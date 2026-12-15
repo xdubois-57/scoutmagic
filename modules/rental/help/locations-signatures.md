@@ -4,7 +4,7 @@ title: Les deux signatures du contrat
 summary: Le locataire signe et dépose sa copie, l'unité la vérifie et la contresigne, avec la signature de votre compte ou une signature tracée sur le moment.
 category: Espace membres
 role_min: identified
-discovery: off
+audience: rental.asset_manager
 question: Comment le locataire me renvoie-t-il le contrat signé ?
 question: Comment contresigner un contrat de location ?
 question: Faut-il enregistrer sa signature avant de contresigner un contrat ?

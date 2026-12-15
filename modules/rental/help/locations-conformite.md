@@ -4,6 +4,7 @@ title: Le registre de conformité d'un bien
 summary: Notez chaque contrôle ou attestation d'un bien loué — extincteurs, chaudière, assurance — avec son échéance : ses gestionnaires reçoivent un rappel quelques semaines avant. Le site ne vérifie aucune règle.
 category: Espace membres
 role_min: identified
+audience: rental.asset_manager
 discovery: 3
 question: Où noter les contrôles obligatoires d'un bâtiment ?
 question: Quand le contrôle des extincteurs est-il à refaire ?

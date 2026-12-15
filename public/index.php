@@ -14446,6 +14446,15 @@ if ($isEnabled('rental')) {
     // as null rather than the block being skipped. Same rebuild-and-
     // re-derive dance as the registration block above; see
     // Core\View\DynamicMenuRegistrar for why it cannot happen earlier.
+    // The « gestionnaires d'un bien » tip audience (§8.95, #1813) — the
+    // same question as the menu entry below, for the management topics
+    // whose `audience: rental.asset_manager` keeps them from every other
+    // identified account.
+    $helpAudienceRegistry->register('rental', new \Modules\Rental\Service\RentalHelpAudienceProvider(
+        $rentalAuthorizationService,
+        $userAccountRepo,
+        $rentalCurrentYearId
+    ));
     $rentalMenuHookService = new \Modules\Rental\Service\RentalMenuHookService(
         $rentalAssetRepository,
         $rentalAuthorizationService,
