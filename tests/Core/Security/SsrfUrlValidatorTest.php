@@ -74,6 +74,151 @@ class SsrfUrlValidatorTest extends TestCase
         $this->assertFalse(SsrfUrlValidator::isPublicIp('::ffff:10.0.0.1'));
     }
 
+    /**
+     * Every spelling of an internal address, which the guard has to read as
+     * what it designates and not as the text it was typed in (#1524): the
+     * hexadecimal and expanded forms of an IPv4-mapped address, the
+     * IPv4-compatible form, NAT64, 6to4, Teredo, and the IPv4 ranges PHP's
+     * filter flags leave out.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function internalAddressSpellings(): array
+    {
+        return [
+            'mapped loopback, hexadecimal' => ['::ffff:7f00:1'],
+            'mapped loopback, expanded' => ['0:0:0:0:0:ffff:127.0.0.1'],
+            'mapped loopback, expanded hexadecimal' => ['0000:0000:0000:0000:0000:ffff:7f00:0001'],
+            'mapped loopback, upper case' => ['::FFFF:7F00:1'],
+            'mapped cloud metadata' => ['::ffff:a9fe:a9fe'],
+            'mapped private 192.168' => ['::ffff:c0a8:0101'],
+            'mapped private 10/8' => ['::ffff:a00:5'],
+            'mapped CGNAT' => ['::ffff:6464:64c8'],
+            'IPv4-compatible, dotted' => ['::127.0.0.1'],
+            'IPv4-compatible, hexadecimal' => ['::7f00:1'],
+            'NAT64 to loopback' => ['64:ff9b::7f00:1'],
+            'NAT64 local-use prefix' => ['64:ff9b:1::a9fe:a9fe'],
+            '6to4 to loopback' => ['2002:7f00:1::'],
+            'Teredo' => ['2001:0:4136:e378:8000:63bf:3fff:fdd2'],
+            'site-local' => ['fec0::1'],
+            'discard prefix' => ['100::1'],
+            'documentation v6' => ['2001:db8::1'],
+            'CGNAT, cloud metadata at a large host' => ['100.100.100.200'],
+            'CGNAT lower bound' => ['100.64.0.1'],
+            'CGNAT upper bound' => ['100.127.255.254'],
+            'IETF protocol assignments' => ['192.0.0.1'],
+            'benchmarking' => ['198.18.0.1'],
+            'benchmarking upper bound' => ['198.19.255.254'],
+            'documentation TEST-NET-1' => ['192.0.2.1'],
+            'documentation TEST-NET-2' => ['198.51.100.7'],
+            'documentation TEST-NET-3' => ['203.0.113.9'],
+            'this network' => ['0.1.2.3'],
+            'reserved class E' => ['240.0.0.1'],
+            'broadcast' => ['255.255.255.255'],
+            'link-local v6' => ['fe80::1'],
+            'unique-local v6' => ['fd00::1'],
+            'loopback v6' => ['::1'],
+            'unspecified v6' => ['::'],
+            'multicast v6' => ['ff02::1'],
+            'not an address at all' => ['not-an-ip'],
+            'zone identifier' => ['fe80::1%eth0'],
+        ];
+    }
+
+    /**
+     * The spellings that can stand as the host of a URL: not text that is no
+     * address at all, nor a zone identifier, which a URL cannot carry.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function internalAddressUrlHosts(): array
+    {
+        return array_diff_key(
+            self::internalAddressSpellings(),
+            ['not an address at all' => 0, 'zone identifier' => 0]
+        );
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('internalAddressSpellings')]
+    public function testIsPublicIpRefusesEverySpellingOfAnInternalAddress(string $ip): void
+    {
+        $this->assertFalse(SsrfUrlValidator::isPublicIp($ip), $ip . ' must not be judged public');
+    }
+
+    /**
+     * The other half of the contract: refusing too much costs a legitimate
+     * share or link preview, so the public neighbours of every refused
+     * range stay public.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function publicAddressSpellings(): array
+    {
+        return [
+            'public v4' => ['8.8.8.8'],
+            'example.com' => ['93.184.216.34'],
+            'just below CGNAT' => ['100.63.255.255'],
+            'just above CGNAT' => ['100.128.0.1'],
+            'just below benchmarking' => ['198.17.255.255'],
+            'just above benchmarking' => ['198.20.0.1'],
+            'public v6' => ['2001:4860:4860::8888'],
+            'public v6, Cloudflare' => ['2606:4700:10::6814:1a88'],
+            'public v6, expanded' => ['2606:4700:0010:0000:0000:0000:6814:1a88'],
+            'public v6, 2a00 block' => ['2a00:1450:4007:80d::200e'],
+            'mapped public v4' => ['::ffff:8.8.8.8'],
+            'mapped public v4, hexadecimal' => ['::ffff:808:808'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('publicAddressSpellings')]
+    public function testIsPublicIpKeepsAcceptingPublicAddresses(string $ip): void
+    {
+        $this->assertTrue(SsrfUrlValidator::isPublicIp($ip), $ip . ' must stay public');
+    }
+
+    /**
+     * The address the client dials is the canonical one, never the text the
+     * caller typed: `::ffff:808:808` and `8.8.8.8` are one destination, and
+     * the verdict, the pinned address and the connection must agree on it.
+     */
+    public function testALiteralIsPinnedInItsCanonicalForm(): void
+    {
+        $this->assertSame('8.8.8.8', SsrfUrlValidator::resolveHostToPublicIp('::ffff:808:808'));
+        $this->assertSame('8.8.8.8', SsrfUrlValidator::resolveHostToPublicIp('[::ffff:8.8.8.8]'));
+        $this->assertSame(
+            '2606:4700:10::6814:1a88',
+            SsrfUrlValidator::resolveHostToPublicIp('[2606:4700:0010:0000:0000:0000:6814:1A88]')
+        );
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('internalAddressSpellings')]
+    public function testNoInternalSpellingIsPinnedAsAConnectionTarget(string $ip): void
+    {
+        $this->assertNull(SsrfUrlValidator::resolveHostToPublicIp('[' . $ip . ']'));
+    }
+
+    /**
+     * Through the URL entry points, which is how the spellings reach the
+     * guard: at save time and at the stored re-check (#1269), which rests
+     * on the same predicate.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('internalAddressUrlHosts')]
+    public function testAnInternalSpellingInAUrlIsRefusedAtSaveTimeAndOnTheStoredCheck(string $ip): void
+    {
+        $host = str_contains($ip, ':') ? '[' . $ip . ']' : $ip;
+        $url = 'https://' . $host . '/dav';
+
+        $this->assertFalse(SsrfUrlValidator::isPublicHttpsUrl($url), $url);
+        $this->assertFalse(SsrfUrlValidator::isStoredHttpsTargetStillSafe($url), $url);
+        // `::` is what a filtering resolver answers for a blocked name: refused
+        // all the same, but read as « could not verify », never as proof.
+        $this->assertSame(
+            $ip === '::' ? StoredTargetVerdict::Unverifiable : StoredTargetVerdict::Unsafe,
+            SsrfUrlValidator::storedHttpsTargetVerdict($url),
+            $url
+        );
+    }
+
     public function testAssertThrowsWithAReason(): void
     {
         $this->expectException(SsrfValidationException::class);
