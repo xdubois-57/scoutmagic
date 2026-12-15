@@ -8571,6 +8571,25 @@ if ($isEnabled('presences')) {
     ));
 }
 
+// The same pair the other way round: the calendar tells this module that
+// an evening is gone, so its states, its comments, what the families said
+// and its short code go with it. Wired whether or not the module is
+// enabled (issue #1731): a disabled module keeps its tables, and deleting
+// the evening while it is off used to leave all of that behind, with no
+// screen left to reach it. Only a site that never installed the module has
+// nothing to forget — the registry row says so, asked when an evening is
+// deleted rather than on every request.
+if ($calendarPresenceEventCleanup !== null) {
+    $calendarPresenceEventCleanup->provide(new \Modules\Presences\Service\InstalledPresenceEventCleanup(
+        new \Modules\Presences\Service\PresenceEventCleanupService(
+            new \Modules\Presences\Repository\PresenceRepository($pdo, $encryptionService),
+            new \Modules\Presences\Repository\PresenceEventLinkRepository($pdo),
+            new \Modules\Presences\Repository\FamilyNoteRepository($pdo, $encryptionService)
+        ),
+        static fn (): bool => $moduleRegistryRepo->findByModuleId('presences') !== null
+    ));
+}
+
 if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
     \Core\Debug\RequestTimeline::mark('module_presences');
     $presenceRepository = new \Modules\Presences\Repository\PresenceRepository($pdo, $encryptionService);
@@ -8650,15 +8669,6 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
         new \Modules\Presences\Service\EventLinkCodes($presenceEventLinkRepository, $shortUrlService),
         (string) ($settingService->get('base_url') ?: '')
     ));
-    // The same pair the other way round: the calendar tells this module
-    // that an evening is gone, so its states, its comments and its short
-    // code go with it.
-    $calendarPresenceEventCleanup->provide(new \Modules\Presences\Service\PresenceEventCleanupService(
-        $presenceRepository,
-        $presenceEventLinkRepository,
-        $presenceFamilyNoteRepository
-    ));
-
     $presenceExportService = new \Modules\Presences\Service\PresenceExportService(
         $presenceRegisterService,
         $sectionService,
