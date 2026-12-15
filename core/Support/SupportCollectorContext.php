@@ -42,10 +42,16 @@ class SupportCollectorContext
         private string $storagePath,
         array $secretsToRedact = []
     ) {
-        $this->secretsToRedact = array_values(array_filter(
+        $secrets = array_values(array_filter(
             array_map(static fn(string $secret): string => trim($secret), $secretsToRedact),
             static fn(string $secret): bool => strlen($secret) >= self::MIN_SECRET_LENGTH
         ));
+        // Longest first: a short secret that is a word inside a longer one
+        // ("scout" in "scout-2026-xyz", "smtp" in "smtp.example.org") would
+        // otherwise split the longer one before its own pass and leave a
+        // fragment of it readable.
+        usort($secrets, static fn(string $a, string $b): int => strlen($b) <=> strlen($a));
+        $this->secretsToRedact = $secrets;
     }
 
     /**

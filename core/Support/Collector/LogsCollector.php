@@ -71,6 +71,14 @@ class LogsCollector implements SupportCollectorInterface
      */
     private const SUMMARY_NAME = 'summary.txt';
 
+    /**
+     * Files of a directory shared with other sites that were left behind
+     * (not this site's, or not identifiable as such); named in the summary.
+     *
+     * @var array<int, string>
+     */
+    private array $omittedFromSharedDirectories = [];
+
     /** Reserved for the same reason as SUMMARY_NAME above. */
     private const DIGEST_NAME = 'errors-resume.txt';
 
@@ -153,6 +161,15 @@ class LogsCollector implements SupportCollectorInterface
 
             if ($extract['truncated']) {
                 $context->addNote($path . ' tronqué à ' . self::MAX_BYTES_PER_FILE . ' octets');
+            }
+        }
+
+        if ($this->omittedFromSharedDirectories !== []) {
+            $summary[] = '';
+            $summary[] = '# Dossier de journaux partagé avec d\'autres sites : les fichiers suivants ne sont pas copiés '
+                . '(journal d\'un autre site, ou site non identifiable par le nom du fichier).';
+            foreach ($this->omittedFromSharedDirectories as $omitted) {
+                $summary[] = '- ' . $omitted . ' : non copié (journal partagé)';
             }
         }
 
@@ -315,17 +332,32 @@ class LogsCollector implements SupportCollectorInterface
             $logDirectories[] = rtrim($home, '/') . '/logs';
         }
         $siteHost = self::siteHost($context);
+        $this->omittedFromSharedDirectories = [];
         foreach ($logDirectories as $directory) {
             if (!is_dir($directory)) {
                 continue;
             }
-            foreach (glob(rtrim($directory, '/') . '/*') ?: [] as $path) {
-                // A directory shared with other sites (shared hosting keeps
-                // every site of the account in one `logs/`) holds their
-                // access and error logs too, and none of them is this
-                // site's to hand over (#1580).
-                if (self::isThisSitesLog(basename($path), $siteHost)) {
+            $found = glob(rtrim($directory, '/') . '/*') ?: [];
+
+            // Only a directory that visibly holds other sites' logs is
+            // shared (shared hosting keeps every site of the account in one
+            // `logs/`, and none of the others is this site's to hand over,
+            // #1580). A directory whose files name no other host is this
+            // site's own — a per-vhost `logs/` — and keeps every file, the
+            // generically named access log included.
+            $shared = false;
+            foreach ($found as $path) {
+                if (self::namesAnotherHost(basename($path), $siteHost)) {
+                    $shared = true;
+                    break;
+                }
+            }
+
+            foreach ($found as $path) {
+                if (!$shared || self::isThisSitesLog(basename($path), $siteHost)) {
                     $candidates[] = $path;
+                } else {
+                    $this->omittedFromSharedDirectories[] = $path;
                 }
             }
         }
@@ -363,11 +395,9 @@ class LogsCollector implements SupportCollectorInterface
         // is inside `lesscouts.be` and `sub.scouts.be`, and neither is this
         // site's; nor is `scouts.be.autre.com`, which continues into another
         // host. A leading `www.` is this site's own spelling.
-        if ($siteHost !== null && $siteHost !== '') {
-            $own = '/(?<![a-z0-9.-])(?:www\.)?' . preg_quote($siteHost, '/') . '(?![a-z0-9])/';
-            if (preg_match($own, $name) === 1) {
-                return preg_match(self::FOREIGN_HOST, (string) preg_replace($own, '', $name, 1)) !== 1;
-            }
+        $own = self::ownHostPattern($siteHost);
+        if ($own !== null && preg_match($own, $name) === 1) {
+            return preg_match(self::FOREIGN_HOST, (string) preg_replace($own, '', $name, 1)) !== 1;
         }
 
         if (preg_match(self::FOREIGN_HOST, $name) === 1) {
@@ -375,6 +405,31 @@ class LogsCollector implements SupportCollectorInterface
         }
 
         return str_contains($name, 'error');
+    }
+
+    /** Pattern matching this site's host as a whole name, or null without a host. */
+    private static function ownHostPattern(?string $siteHost): ?string
+    {
+        if ($siteHost === null || $siteHost === '') {
+            return null;
+        }
+
+        return '/(?<![a-z0-9.-])(?:www\.)?' . preg_quote($siteHost, '/') . '(?![a-z0-9])/';
+    }
+
+    /**
+     * Whether a log file name carries a host that is not this site's — the
+     * sign of a directory shared with other sites.
+     */
+    public static function namesAnotherHost(string $fileName, ?string $siteHost): bool
+    {
+        $name = strtolower($fileName);
+        $own = self::ownHostPattern($siteHost);
+        if ($own !== null) {
+            $name = (string) preg_replace($own, '', $name, 1);
+        }
+
+        return preg_match(self::FOREIGN_HOST, $name) === 1;
     }
 
     /**

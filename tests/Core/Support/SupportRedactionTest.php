@@ -117,6 +117,22 @@ class SupportRedactionTest extends TestCase
     }
 
     /**
+     * A short whole-word secret that sits inside a longer one ("scout" in
+     * "scout-2026-xyz") must not be masked first: the longer value would be
+     * split and its tail left readable.
+     */
+    public function testALongerSecretIsMaskedBeforeAShorterOneItContains(): void
+    {
+        foreach ([['scout', 'scout-2026-xyz'], ['scout-2026-xyz', 'scout']] as $needles) {
+            $this->assertSame(
+                'password=[REDACTED]',
+                $this->context($needles)->redactSecrets('password=scout-2026-xyz'),
+                'needles in the order ' . implode(', ', $needles)
+            );
+        }
+    }
+
+    /**
      * #1580: a secret of 4 to 7 characters was never masked at all. It is
      * now, but only as a whole word — masked inside a longer word it would
      * blank half of every message and show which letters the secret holds.

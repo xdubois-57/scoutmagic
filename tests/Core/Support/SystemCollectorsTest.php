@@ -839,7 +839,45 @@ class SystemCollectorsTest extends TestCase
         $this->assertStringContainsString('error_log', $copied);
         $this->assertStringNotContainsString('voisin.example.com', $copied);
         $this->assertStringNotContainsString('logs/access.log', $copied, 'an access log naming no site');
-        $this->assertStringNotContainsString('voisin.example.com', $entries['logs/summary.txt']);
+        $this->assertStringNotContainsString('voisin.example.com', $copied);
+        // What was left behind is named, never silently dropped.
+        $this->assertStringContainsString(
+            'access.log : non copié (journal partagé)',
+            $entries['logs/summary.txt']
+        );
+    }
+
+    /**
+     * A per-vhost `logs/` folder (Plesk-style) holds this site's files only:
+     * the generically named access log is collected, as it was before the
+     * shared-directory filter.
+     */
+    public function testAPrivateLogDirectoryKeepsItsGenericallyNamedLogs(): void
+    {
+        $this->settings->register('base_url', '', 'text', 'base', 'test', null, null, null, false, 900);
+        $this->settings->setInternal('base_url', 'https://www.unite.example.be');
+        $home = $this->projectRoot . '/home';
+        $recent = (new \DateTimeImmutable('-1 hour'))->format('d/M/Y:H:i:s O');
+        $line = "203.0.113.9 - - [{$recent}] \"GET /x HTTP/1.1\" 200 1\n";
+
+        mkdir($home . '/logs', 0700, true);
+        foreach (['access_log', 'access.log', 'proxy_access_log', 'error_log'] as $name) {
+            file_put_contents($home . '/logs/' . $name, $line);
+        }
+
+        $previousHome = getenv('HOME');
+        putenv('HOME=' . $home);
+        try {
+            $entries = $this->runCollector(new LogsCollector())['entries'];
+        } finally {
+            putenv($previousHome === false ? 'HOME' : 'HOME=' . $previousHome);
+        }
+
+        $copied = implode("\n", array_keys($entries));
+        foreach (['access_log', 'access.log', 'proxy_access_log', 'error_log'] as $name) {
+            $this->assertStringContainsString('logs/' . $name, $copied);
+        }
+        $this->assertStringNotContainsString('journal partagé', $entries['logs/summary.txt']);
     }
 
     /**
