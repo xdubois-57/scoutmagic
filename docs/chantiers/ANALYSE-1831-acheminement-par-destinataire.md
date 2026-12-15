@@ -70,7 +70,7 @@ On compare deux options :
 | Colonne | Rôle |
 |---|---|
 | `id` | |
-| `target_key` | **clé de cible non nulle**, seule colonne de l'unicité : `family:microsoft`, `family:google`… ou `domain:` suivi de l'index aveugle du domaine |
+| `target_key` | **clé de cible non nulle**, première colonne de l'unicité (avec `origin`, voir ci-dessous) : `family:microsoft`, `family:google`… ou `domain:` suivi de l'index aveugle du domaine |
 | `target_kind` | `family` ou `domain` (redondant avec `target_key`, pour la lecture) |
 | `family` | clé de famille en clair (`microsoft`, `google`, `apple`, `yahoo`, `proton`), NULL pour un domaine |
 | `domain_encrypted`, `domain_blind_index` | domaine exact chiffré, avec index aveugle ; NULL pour une famille. **Contexte de chiffrement propre** à cette colonne (`mail_routing_rules.domain_encrypted`), pour garder la protection contre le déplacement d'un chiffré d'une table à l'autre (SECURITY.md §30) ; **finalité d'index aveugle partagée** avec le cache MX (`mail_domain`), pour la jointure en PHP |
