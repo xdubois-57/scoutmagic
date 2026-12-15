@@ -236,6 +236,51 @@ class NewsRbacTest extends TestCase
         $this->assertSame(403, $response->getStatusCode());
     }
 
+    /**
+     * « Dupliquer » (issue #1775) is a POST: the guard lets a chief through
+     * and stops the role below before the controller runs.
+     */
+    public function testDuplicationIsOpenToAChiefThroughTheGuard(): void
+    {
+        $roleMin = self::declaredRoleMin('/news/{id}/dupliquer', 'POST');
+        $this->assertSame('chief', $roleMin, 'module.json declares the route\'s floor');
+        AuthSession::login($this->chiefAccountId, 'allowed@test.com', $roleMin);
+
+        $response = $this->buildFrontController('/news/{id}/dupliquer', 'NewsController', 'duplicate', $roleMin, 'POST')
+            ->handle(new Request('POST', '/news/' . $this->articleId . '/dupliquer', [], [], [], []));
+
+        $this->assertNotSame(403, $response->getStatusCode());
+    }
+
+    /** One level below the declared floor: an intendant. */
+    public function testDuplicationIsRefusedBelowChiefByTheGuard(): void
+    {
+        $roleMin = self::declaredRoleMin('/news/{id}/dupliquer', 'POST');
+        AuthSession::login($this->chiefAccountId, 'denied@test.com', 'intendant');
+
+        $response = $this->buildFrontController('/news/{id}/dupliquer', 'NewsController', 'duplicate', $roleMin, 'POST')
+            ->handle(new Request('POST', '/news/' . $this->articleId . '/dupliquer', [], [], [], []));
+
+        $this->assertSame(403, $response->getStatusCode());
+    }
+
+    /** The `role_min` the news manifest declares for a route — what production registers. */
+    private static function declaredRoleMin(string $path, string $method): string
+    {
+        $manifest = json_decode(
+            (string) file_get_contents(dirname(__DIR__, 4) . '/modules/news/module.json'),
+            true,
+            512,
+            JSON_THROW_ON_ERROR
+        );
+        foreach ($manifest['routes'] as $route) {
+            if ($route['path'] === $path && $route['method'] === $method) {
+                return $route['role_min'];
+            }
+        }
+        self::fail("{$method} {$path} is not declared in modules/news/module.json");
+    }
+
     public function testPublicShowRouteIsReachableWithoutLogin(): void
     {
         $response = $this->buildFrontController('/news/{id}', 'NewsController', 'show', 'public')
@@ -253,10 +298,15 @@ class NewsRbacTest extends TestCase
         return $resolved;
     }
 
-    private function buildFrontController(string $path, string $controllerName, string $action, string $roleMin): FrontController
-    {
+    private function buildFrontController(
+        string $path,
+        string $controllerName,
+        string $action,
+        string $roleMin,
+        string $method = 'GET'
+    ): FrontController {
         $router = new Router();
-        $router->addRoute('GET', $path, $this->controllerClass($controllerName), $action, $roleMin);
+        $router->addRoute($method, $path, $this->controllerClass($controllerName), $action, $roleMin);
 
         $configFile = sys_get_temp_dir() . '/test_news_config_' . uniqid() . '.php';
         file_put_contents($configFile, "<?php\nreturn ['site_name' => 'Test', 'debug' => false];");

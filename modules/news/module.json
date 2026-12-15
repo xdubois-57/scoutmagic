@@ -2,7 +2,7 @@
   "id": "news",
   "name": "Actualités",
   "description": "Articles publics, avec formulaire d'inscription et paiement.",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "privacy": {
     "declarations": "Modules\\News\\Privacy\\NewsProcessingDeclarations",
     "data_provider": "Modules\\News\\Privacy\\NewsPersonalDataProvider"
@@ -252,6 +252,15 @@
           }
         ]
       }
+    },
+    {
+      "path": "/news/{id}/dupliquer",
+      "method": "POST",
+      "controller": "Modules\\News\\Controller\\NewsController",
+      "action": "duplicate",
+      "menu": "espace_chefs",
+      "role_min": "chief",
+      "label": ""
     },
     {
       "path": "/news/{id}",

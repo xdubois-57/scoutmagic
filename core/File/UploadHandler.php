@@ -138,6 +138,8 @@ class UploadHandler
         } else {
             // Move file
             if (!$this->moveFile($tmpName, $targetPath)) {
+                // A copy cut short leaves part of the file behind.
+                @unlink($targetPath);
                 throw new UploadException('Impossible de déplacer le fichier.');
             }
         }
