@@ -89,8 +89,43 @@ final class MailTransportChain implements MailTransportInterface
     ) {
     }
 
+    /**
+     * Which relay accepted each message, until its sender asks — see
+     * {@see takeAcceptingRelay()}.
+     *
+     * @var \WeakMap<PHPMailer, int>|null
+     */
+    private static ?\WeakMap $acceptedBy = null;
+
+    /**
+     * The relay that accepted this message, once, or null when the chain
+     * did not carry it (no chain laid down, or a failure).
+     *
+     * **Beside the message rather than returned**, for the reason
+     * `PhpMailerTransport::takeRefusedCopies()` gives: `deliver()` is the
+     * boundary every transport implements, and only `MailService` asks. It
+     * is how a seed copy learns which relay carried it (issue #1831, C4),
+     * through `SendTracking`.
+     */
+    public static function takeAcceptingRelay(PHPMailer $mail): ?int
+    {
+        if (self::$acceptedBy === null || !isset(self::$acceptedBy[$mail])) {
+            return null;
+        }
+
+        $providerId = self::$acceptedBy[$mail];
+        unset(self::$acceptedBy[$mail]);
+
+        return $providerId;
+    }
+
     public function deliver(PHPMailer $mail, MailPurpose $purpose): void
     {
+        // A message handed in twice must not report the first call's relay.
+        if (self::$acceptedBy !== null) {
+            unset(self::$acceptedBy[$mail]);
+        }
+
         // Suspension first, before the lane is even read (issue #1469). A
         // lane with nothing usable ends in a LaneExhaustedException, which
         // `MailService` answers by queueing the message for a retry — and
@@ -147,6 +182,9 @@ final class MailTransportChain implements MailTransportInterface
             }
 
             $this->recordSuccess($provider);
+
+            self::$acceptedBy ??= new \WeakMap();
+            self::$acceptedBy[$mail] = $provider->id;
 
             if ($lane === MailLane::Authentication) {
                 $this->journalAccountAccessRoute($provider, $plannedFirst, $decision);

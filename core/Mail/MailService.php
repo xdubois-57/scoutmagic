@@ -451,6 +451,13 @@ class MailService
             // message that would have gone out.
             $this->transport->deliver($mail, $purpose);
 
+            // Which relay of the chain took it, for a caller that asks — a
+            // seed copy recording what it measures (issue #1831, C4).
+            $acceptedBy = Transport\MailTransportChain::takeAcceptingRelay($mail);
+            if ($acceptedBy !== null) {
+                $tracking?->markAcceptedBy($acceptedBy);
+            }
+
             // A copy the relay refused on a message that left anyway
             // (PhpMailerTransport): the recipient has it, so this is not a
             // failure of the send — but whoever expected the copy did not
@@ -669,6 +676,9 @@ class MailService
         $stamp = $this->seedMailboxes->stampFor($runReference);
 
         foreach ($seeds as $address) {
+            // One per copy: it records one outcome (SendTracking).
+            $tracking = new SendTracking();
+
             try {
                 $this->send(
                     $address,
@@ -708,7 +718,8 @@ class MailService
                     null,
                     // And no content to copy, which is the second half of
                     // the same guard.
-                    null
+                    null,
+                    tracking: $tracking
                 );
             } catch (\Throwable) {
                 // A copy that will not go leaves its row `pending`, which
@@ -716,6 +727,15 @@ class MailService
                 // answer, since nothing arrived. One box's failure never
                 // costs the others theirs, and never costs the campaign.
                 continue;
+            }
+
+            // **Which relay carried it** (issue #1831, C4): once routing
+            // rules split a mailing between relays, a measurement that does
+            // not say which one it measured can mix two. Unknown — deferred,
+            // or no chain — leaves the column empty, « relais inconnu ».
+            $acceptedBy = $tracking->acceptedBy();
+            if ($acceptedBy !== null) {
+                $this->seedMailboxes->recordRelay($runReference, $address, $acceptedBy);
             }
         }
     }

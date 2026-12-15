@@ -93,6 +93,25 @@ class SeedCopyRepositoryOnMysqlTest extends TestCase
     }
 
     /**
+     * **The relay mix groups on a nullable column of the migrated table**
+     * (issue #1831, C4): `relay_id` must exist there, unsigned, and take
+     * the local send's 0 as well as a relay's id.
+     */
+    public function testTheRelayMixParsesAndRunsOnTheRealEngine(): void
+    {
+        $this->recordRun('mysql-probe-g', 'temoin@gmail.com', 'INBOX');
+        $this->recordRun('mysql-probe-h', 'temoin@gmail.com', 'INBOX');
+        $this->recordRun('mysql-probe-i', 'temoin@gmail.com', 'Junk');
+        $this->copies->recordRelay('mysql-probe-g', 'temoin@gmail.com', 0);
+        $this->copies->recordRelay('mysql-probe-h', 'temoin@gmail.com', 0);
+
+        $this->assertSame(
+            [['relay_id' => 0, 'copies' => 2], ['relay_id' => null, 'copies' => 1]],
+            $this->copies->relaysByProviderSince(new \DateTimeImmutable('-30 days'))['gmail.com'] ?? null
+        );
+    }
+
+    /**
      * **`claim()` answers false on the duplicate rather than throwing**,
      * and the driver code it reads for that (1062) is MySQL's — SQLite
      * reports 19, so the branch this relies on is one SQLite can never
