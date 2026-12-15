@@ -49,6 +49,8 @@ class SendRentalRemindersSelfBuildTest extends TestCase
         $moduleManager = $this->createStub(ModuleManager::class);
         $moduleManager->method('getEnabledModuleIds')
             ->willReturn($financeAndInboundMail ? ['rental', 'finance', 'inbound_mail'] : ['rental']);
+        // Installed means «has been enabled once»: disabling keeps the tables.
+        $moduleManager->method('isInstalled')->willReturn(true);
         $capabilities = new TaskCapabilities($moduleManager);
         $capabilities->register(ExpectedReceivableInterface::class, 'finance', fn (): object => $this->createStub(ExpectedReceivableInterface::class));
         $capabilities->register(StructuredCommunicationInterface::class, 'finance', fn (): object => $this->createStub(StructuredCommunicationInterface::class));
@@ -146,5 +148,11 @@ class SendRentalRemindersSelfBuildTest extends TestCase
         /** @var RentalPaymentService $payments */
         $payments = self::read($without, 'payments');
         $this->assertNull(self::read($payments, 'receivables'));
+        // But what a purged booking raised in Finance is still erased, with
+        // Finance disabled (#1806): only the erasure capability resolves.
+        $this->assertNotNull(
+            self::read($payments, 'receivablesForErasure'),
+            'A purged booking loses its receivables whether or not Finance is enabled.'
+        );
     }
 }
