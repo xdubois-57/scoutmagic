@@ -203,7 +203,7 @@ function tableHtml(){
   sorted.forEach(function(r){
     var g=rank(r);
     if(g!==last){rows.push('<tr class="group"><th scope="rowgroup" colspan="5">'+groups[g]+'</th></tr>');cards.push('<h3 class="cardgroup">'+groups[g]+'</h3>');last=g}
-    var t=r.kind==='family'?'<span class="tname" title="'+esc(families[r.target].aka)+'">'+esc(families[r.target].label)+'</span>':'<span class="tname" data-name="'+r.id+'"></span>';
+    var t=r.kind==='family'?'<span class="tname">'+esc(families[r.target].label)+'</span>':'<span class="tname" data-name="'+r.id+'"></span>';
     var name=r.kind==='family'?families[r.target].label:'domaine';
     var cells=LK.map(function(k){return cellText(r,k)});
     var act=editBtn('data-edit="'+r.id+'"',r.kind==='family'?name:'');
@@ -231,7 +231,7 @@ function defaultDialogHtml(){
     h+='<fieldset class="dlane"><legend>'+l.label+' <span class="hint" style="font-weight:400">— '+l.detail+'</span></legend><div class="editor">';
     l.chain.forEach(function(e,i){
       var r=relays[e.id];
-      h+='<div class="row"><span class="muted small">'+(i+1)+'.</span><span class="name">'+esc(r.name)+' <span class="small muted">'+esc(r.host)+'</span>'+(r.local?' <span class="badge">Toujours présent</span>':'')+(r.local&&l.key==='bulk'&&e.on?' <span class="badge warn">Déconseillé ici</span>':'')+'</span><button type="button" aria-label="Monter '+esc(r.name)+'" data-up="'+li+':'+i+'" '+(i===0?'disabled':'')+'>↑</button><button type="button" aria-label="Descendre '+esc(r.name)+'" data-down="'+li+':'+i+'" '+(i===l.chain.length-1?'disabled':'')+'>↓</button><label class="switch"><input type="checkbox" '+(e.on?'checked':'')+' data-on="'+li+':'+i+'"><span class="small">Actif</span></label></div>';
+      h+='<div class="row"><span class="muted small">'+(i+1)+'.</span><span class="name">'+esc(r.name)+' <span class="small muted">'+esc(r.host)+'</span>'+(r.local?' <span class="badge">Toujours présent</span>':'')+(r.local&&l.key==='bulk'&&e.on?' <span class="badge warn">Déconseillé ici</span>':'')+'</span><button type="button" aria-label="Monter '+esc(r.name)+'" data-up="'+li+':'+i+'" '+(i===0||r.local?'disabled':'')+'>↑</button><button type="button" aria-label="Descendre '+esc(r.name)+'" data-down="'+li+':'+i+'" '+(i===l.chain.length-1||r.local||(l.chain[i+1]&&relays[l.chain[i+1].id].local)?'disabled':'')+'>↓</button><label class="switch"><input type="checkbox" '+(e.on?'checked':'')+' data-on="'+li+':'+i+'"><span class="small">Actif</span></label></div>';
     });
     h+='</div>';
     if(l.key==='authentication') h+='<p class="hint">🔒 <strong>Brevo</strong> — 20 % de son quota réservés aux voies Authentification et Transactionnel.</p>';
@@ -284,7 +284,7 @@ function bindDialog(){
   if(dialog.type==='rule'){var dn=document.getElementById('dlg-name');if(dn)dn.textContent=targetLabel(dialog.rule);var di=document.getElementById('dom');if(di&&dialog.rule.kind==='domain')di.value=dialog.rule.target||''}
   f.querySelectorAll('[data-close]').forEach(function(b){b.onclick=closeDialog});
   if(dialog.type==='default'){
-    f.querySelectorAll('[data-up],[data-down]').forEach(function(b){b.onclick=function(){var s=(b.dataset.up||b.dataset.down).split(':');var l=dialog.draft[+s[0]];var i=+s[1];var j=b.dataset.up?i-1:i+1;if(j<0||j>=l.chain.length)return;var t=l.chain[i];l.chain[i]=l.chain[j];l.chain[j]=t;refreshDialog();var dir=b.dataset.up?'up':'down',other=dir==='up'?'down':'up';var nb=f.querySelector('[data-'+dir+'="'+s[0]+':'+j+'"]:not([disabled])')||f.querySelector('[data-'+other+'="'+s[0]+':'+j+'"]:not([disabled])');if(nb)nb.focus()}});
+    f.querySelectorAll('[data-up],[data-down]').forEach(function(b){b.onclick=function(){var s=(b.dataset.up||b.dataset.down).split(':');var l=dialog.draft[+s[0]];var i=+s[1];var j=b.dataset.up?i-1:i+1;if(j<0||j>=l.chain.length)return;if(relays[l.chain[i].id].local||relays[l.chain[j].id].local)return;var t=l.chain[i];l.chain[i]=l.chain[j];l.chain[j]=t;refreshDialog();var dir=b.dataset.up?'up':'down',other=dir==='up'?'down':'up';var nb=f.querySelector('[data-'+dir+'="'+s[0]+':'+j+'"]:not([disabled])')||f.querySelector('[data-'+other+'="'+s[0]+':'+j+'"]:not([disabled])');if(nb)nb.focus()}});
     f.querySelectorAll('[data-on]').forEach(function(c){c.onchange=function(){var s=c.dataset.on.split(':');dialog.draft[+s[0]].chain[+s[1]].on=c.checked;refreshDialog()}});
     f.onsubmit=function(e){e.preventDefault();if(dialog.draft.some(function(l){return !l.chain.some(function(x){return x.on})})){toast('Chaque voie doit garder au moins un fournisseur actif.');return}
       dialog.draft.forEach(function(dl){laneOf(dl.key).chain=dl.chain});closeDialog();toast('Ordre par défaut enregistré.');render()};
@@ -292,12 +292,12 @@ function bindDialog(){
   }
   f.querySelectorAll('input[name=kind]').forEach(function(rb){rb.onchange=function(){var isFamily=rb.value==='family';dialog.rule.kind=isFamily?'family':'domain';dialog.rule.target=isFamily?firstFreeFamily():'';dialog.rule.lanes={};refreshDialog()}});
   var fam=document.getElementById('fam');if(fam){fam.onchange=function(){dialog.rule.target=familyKeyFor(fam.value);var ex=familyRule(dialog.rule.target);dialog.rule.seed=ex&&ex.seed;refreshDialog()}}
-  var dom=document.getElementById('dom');if(dom){dom.oninput=function(){dialog.rule.target=safeDomain(dom.value);var hint=document.getElementById('domhint');var v=dialog.rule.target;var fa=aliases[v];var mx=mxCache[v];
+  var dom=document.getElementById('dom');if(dom){dom.oninput=function(){dialog.domainOk=DOMAIN_RE.test(String(dom.value).trim().toLowerCase());dialog.rule.target=safeDomain(dom.value);var hint=document.getElementById('domhint');var v=dialog.rule.target;var fa=aliases[v];var mx=mxCache[v];
     hint.textContent=fa?'⚠ '+v+' fait déjà partie de la famille '+families[fa].label+'. Une exception exacte remplacera la règle '+families[fa].label+' pour ce seul domaine, sur les trois voies.':(mx?'Ce domaine est hébergé chez '+families[mx].label+'. Sans exception, il suit la règle '+families[mx].label+' ; avec une exception, ses voies sans relais choisi suivent l’ordre habituel.':(v&&rules.some(function(r){return r.kind==='domain'&&r.target===v})?'⚠ Une exception existe déjà pour ce domaine : modifiez-la plutôt.':''))}}
   lanes.forEach(function(l){var s=document.getElementById('sel-'+l.key);if(s)s.onchange=function(){var id=relayIdFor(s.value);if(id===null)delete dialog.rule.lanes[l.key];else dialog.rule.lanes[l.key]=id}});
   var del=document.getElementById('del');if(del)del.onclick=function(){rules=rules.filter(function(x){return x.id!==dialog.rule.id});closeDialog();toast('Exception supprimée.');render()};
   f.onsubmit=function(e){e.preventDefault();var r=dialog.rule;
-    if(r.kind==='domain'&&!DOMAIN_RE.test(r.target||'')){var h=document.getElementById('domhint');if(h){h.innerHTML='<span class="cell-warn">Saisissez un domaine, par exemple <code>ecole-exemple.be</code> (sans « @ »). Un domaine accentué s’écrit sous sa forme <code>xn--…</code>.</span>';document.getElementById('dom').focus()}return}
+    if(r.kind==='domain'&&(!dialog.domainOk||!DOMAIN_RE.test(r.target||''))){var h=document.getElementById('domhint');if(h){h.innerHTML='<span class="cell-warn">Saisissez un domaine, par exemple <code>ecole-exemple.be</code> (sans « @ »). Un domaine accentué s’écrit sous sa forme <code>xn--…</code>.</span>';document.getElementById('dom').focus()}return}
     if(dialog.isNew&&r.kind==='domain'&&rules.some(function(x){return x.kind==='domain'&&x.target===r.target})){toast('Une exception existe déjà pour ce domaine.');return}
     if(dialog.isNew&&r.kind==='family'){var ex0=r.target?familyRule(r.target):null;if(!r.target||(ex0&&ex0.by)){toast('Toutes les familles ont déjà une exception : modifiez celle qui existe.');return}}
     r.by='Xavier Dubois';r.at='15/12/2026 19:40';delete r.seed;
@@ -339,10 +339,10 @@ function runDiag(q){
 
 function render(){
   var p=document.getElementById('page');
-  var inap=rules.filter(function(r){return r.by&&Object.keys(r.lanes).some(function(k){var v=r.lanes[k];return typeof v==='number'&&!inLane(k,v)})}).length;
+  var inap=rules.filter(function(r){if(!r.by)return !!(r.seed&&!inLane('bulk',r.seed.relay));return Object.keys(r.lanes).some(function(k){var v=r.lanes[k];return typeof v==='number'&&!inLane(k,v)})}).length;
   var h='<div><h1>Acheminement</h1><p class="muted">Par quel relais part chaque message. Un relais qui accepte un message ne garantit pas sa remise en boîte de réception.</p></div>';
   h+='<nav class="tabs" aria-label="Courrier sortant"><a href="#">Fournisseurs</a><a href="#" aria-current="page">Acheminement</a><a href="#">Santé</a><a href="#">Boîtes témoins</a><a href="#">DMARC</a></nav>';
-  if(inap) h+='<div class="alert warn">'+inap+' exception'+(inap>1?'s désignent':' désigne')+' un relais désactivé dans sa voie. Elle'+(inap>1?'s sont ignorées':' est ignorée')+' jusqu’à sa réactivation.</div>';
+  if(inap) h+='<div class="alert warn">'+(inap>1?inap+' lignes du tableau désignent':'Une ligne du tableau désigne')+' un relais désactivé dans sa voie (⚠). Ce choix est ignoré jusqu’à la réactivation du relais.</div>';
   h+='<div class="card"><div class="card-body"><div class="section-head"><h2>Ordre des relais</h2><button type="button" class="btn btn-primary" id="add">Ajouter une exception</button></div>';
   h+='<p class="small muted">Pour chaque destinataire, la première ligne qui correspond s\u2019applique, de haut en bas. Le premier relais est essayé d\u2019abord, les suivants servent de secours. <span class="legend"><strong>Gras</strong> : ordre modifié par l\u2019exception.</span></p>';
   h+=tableHtml();
