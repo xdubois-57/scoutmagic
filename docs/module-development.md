@@ -1522,6 +1522,20 @@ Corps en Markdown…
   decides which value a topic carries is design.md §7.11;
   `tests/Core/Help/HelpDiscoveryInvariantsTest` holds the floor (three
   promoted topics per role floor), the ceiling, and the single leader.
+- `audience` (optional, #1813): `<module>.<name>` keeps the topic's
+  **tips** to part of its role — `audience: rental.asset_manager` offers
+  the Locations management topics only to the accounts that manage an
+  asset, although any `identified` account may read them. It narrows the
+  tips and nothing else (ARCHITECTURE.md §8.95). The answer is a module's:
+  declare the short names in `module.json` —
+  `"help": { "audiences": ["asset_manager"] }` — implement
+  `Core\Help\Discovery\HelpAudienceProvider` (a bounded query: it runs on
+  the tips' hot path), and register it in your block of
+  `public/index.php` with
+  `$helpAudienceRegistry->register('<module>', new …)`. An audience no
+  enabled module declares — module off, typo — is a load error that keeps
+  the topic readable and offers it to nobody, never to everyone; with
+  `discovery: off` it is refused, since nothing would ever evaluate it.
 - **Every topic that is not `discovery: off` is also a card**, and the
   card is read away from its page (#1802): it is the FIRST `question:`,
   then `title:`, then `summary:`, shown to someone visiting an unrelated
