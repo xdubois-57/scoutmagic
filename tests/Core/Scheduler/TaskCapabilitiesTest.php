@@ -20,11 +20,16 @@ class TaskCapabilitiesTest extends TestCase
 {
     /**
      * @param string[] $enabledModuleIds
+     * @param string[]|null $installedModuleIds every module ever installed;
+     *        null: the enabled ones, which are necessarily installed
      */
-    private function capabilities(array $enabledModuleIds): TaskCapabilities
+    private function capabilities(array $enabledModuleIds, ?array $installedModuleIds = null): TaskCapabilities
     {
+        $installed = $installedModuleIds ?? $enabledModuleIds;
         $moduleManager = $this->createStub(ModuleManager::class);
         $moduleManager->method('getEnabledModuleIds')->willReturn($enabledModuleIds);
+        $moduleManager->method('isInstalled')
+            ->willReturnCallback(static fn (string $moduleId): bool => in_array($moduleId, $installed, true));
 
         return new TaskCapabilities($moduleManager);
     }
@@ -53,7 +58,7 @@ class TaskCapabilitiesTest extends TestCase
 
     public function testResolvesForErasureWhateverTheProvidersEnablement(): void
     {
-        $capabilities = $this->capabilities([]);
+        $capabilities = $this->capabilities([], ['some_module']);
         $capabilities->register(
             FakeCapabilityInterface::class,
             'some_module',
@@ -66,6 +71,24 @@ class TaskCapabilitiesTest extends TestCase
             $capabilities->resolveForErasure(FakeCapabilityInterface::class),
             'but what it still holds can be erased'
         );
+    }
+
+    /**
+     * #1806: a module never installed has no table, so there is nothing to
+     * erase from — and a delete aimed at it would fail the whole purge.
+     */
+    public function testResolvesForErasureToNullWhenTheProvidingModuleWasNeverInstalled(): void
+    {
+        $capabilities = $this->capabilities([], []);
+        $built = false;
+        $capabilities->register(FakeCapabilityInterface::class, 'some_module', static function () use (&$built): object {
+            $built = true;
+
+            return new FakeCapability();
+        });
+
+        $this->assertNull($capabilities->resolveForErasure(FakeCapabilityInterface::class));
+        $this->assertFalse($built, 'The factory must never run for a module that was never installed.');
     }
 
     public function testResolvesForErasureToNullForAnInterfaceNobodyRegistered(): void
