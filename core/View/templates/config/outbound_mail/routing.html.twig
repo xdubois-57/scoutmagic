@@ -360,7 +360,7 @@
                     {% if row.manual %}
                         <button type="submit" class="btn btn-outline-danger me-auto" form="{{ _form }}"
                                 formaction="{{ routing_url }}/exceptions/{{ row.id }}/suppression"
-                                data-confirm="Supprimer cette exception ? Ces destinataires reprendront l’ordre habituel des relais.">Supprimer l’exception</button>
+                                data-confirm="Supprimer cette exception ? L’acheminement suivra les règles restantes, sinon l’ordre habituel des relais.">Supprimer l’exception</button>
                     {% else %}
                         <a href="{{ seeds_url }}" class="btn btn-link me-auto">Retirer la proposition (page Boîtes témoins)</a>
                     {% endif %}
