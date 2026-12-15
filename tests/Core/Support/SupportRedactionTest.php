@@ -268,6 +268,44 @@ class SupportRedactionTest extends TestCase
     }
 
     /**
+     * #1580: `secrets.enc` also holds plain configuration. A short one
+     * (`local`, `3306`) is no credential and must not become a needle that
+     * erases `/usr/local` from a log; a short value under a credential key
+     * does, and a long one always does.
+     */
+    public function testAShortConfigurationValueIsNotANeedleButAShortCredentialIs(): void
+    {
+        $secretManager = new SecretManager(
+            $this->storagePath . '/keys/master.key',
+            $this->storagePath . '/config/secrets.enc'
+        );
+        $secretManager->generateMasterKey();
+        $secretManager->writeSecrets([
+            'mail_mode' => 'local',
+            'db_port' => '3306',
+            'db_user' => 'root',
+            'smtp_password' => 'k7Qz',
+            'encryption_key' => 'k3y-0f-a-long-fictional-length',
+            'db_host' => 'database.example.test',
+        ]);
+
+        $needles = SupportPackageFactory::secretsToRedact($secretManager);
+
+        $this->assertNotContains('local', $needles);
+        $this->assertNotContains('3306', $needles);
+        $this->assertNotContains('root', $needles);
+        $this->assertContains('k7Qz', $needles);
+        $this->assertContains('k3y-0f-a-long-fictional-length', $needles);
+        $this->assertContains('database.example.test', $needles);
+
+        $context = $this->context($needles);
+        $this->assertSame(
+            'cd /usr/local, SMTP on 3306, password [REDACTED]',
+            $context->redactSecrets('cd /usr/local, SMTP on 3306, password k7Qz')
+        );
+    }
+
+    /**
      * The file is there and cannot be decrypted: there is nothing to use
      * as a needle, and a package must still be producible, so the answer
      * is no needle rather than a failure.
