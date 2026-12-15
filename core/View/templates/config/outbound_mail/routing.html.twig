@@ -181,6 +181,7 @@
         </p>
     </div>
 </div>
+{% include 'config/outbound_mail/_routing_test.html.twig' %}
 
 {# ── The default order ─────────────────────────────────────────────── #}
 {% embed 'partials/modal.html.twig' with {id: 'routing-default', title: 'Ordre par défaut', size: 'lg', lanes: lanes, routing_url: routing_url} only %}
@@ -377,4 +378,5 @@
 {% endblock %}
 {% block scripts %}
 <script src="{{ asset('/assets/js/outbound-routing.js') }}" defer></script>
+<script src="{{ asset('/assets/js/outbound-mail-routing-test.js') }}" defer></script>
 {% endblock %}

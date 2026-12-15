@@ -5088,6 +5088,16 @@ $router->addRoute(
     'toggle',
     'superadmin',
 );
+// « Tester une adresse » (issue #1831): a diagnosis, nothing sent and
+// nothing stored. POST with a JSON body so the address typed never sits in
+// a URL, and therefore in no access log.
+$router->addRoute(
+    'POST',
+    '/config/courrier-sortant/acheminement/tester',
+    \Core\Http\Controller\OutboundMailRoutingTestController::class,
+    'diagnose',
+    'superadmin',
+);
 $router->addRoute(
     'GET',
     '/config/courrier-sortant/authentification',
@@ -9619,6 +9629,22 @@ $frontController->registerController(
             $mailProviderDirectory,
             $journalService,
             $userAccountRepo
+        )
+    )
+);
+
+// « Tester une adresse » on Acheminement (issue #1831). The very preferences
+// and chain the send path holds, so the diagnosis is the send path's own
+// answer and not a second reading of it.
+$frontController->registerController(
+    \Core\Http\Controller\OutboundMailRoutingTestController::class,
+    new \Core\Http\Controller\OutboundMailRoutingTestController(
+        $twig,
+        new \Core\Mail\Transport\RoutingDiagnostic(
+            $mailDomainPreferences,
+            $mailTransportChain,
+            $mailProviderDirectory,
+            $journalService
         )
     )
 );

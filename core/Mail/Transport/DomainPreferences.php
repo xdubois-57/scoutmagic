@@ -81,7 +81,19 @@ final class DomainPreferences
      */
     public function decide(MailLane $lane, string $recipient): RoutingDecision
     {
-        $domain = MailDomainName::ofAddress($recipient);
+        return $this->decideForDomain($lane, MailDomainName::ofAddress($recipient));
+    }
+
+    /**
+     * {@see decide()} for a bare domain, already normalised — what « Tester
+     * une adresse » asks when somebody typed « domaine-exemple.be » rather
+     * than an address. The same resolution, and nothing written: unlike
+     * {@see route()}, the domain is not noted.
+     *
+     * @throws \Throwable when the rules cannot be read
+     */
+    public function decideForDomain(MailLane $lane, string $domain): RoutingDecision
+    {
         if ($domain === '') {
             return RoutingDecision::none();
         }
@@ -396,6 +408,23 @@ final class DomainPreferences
         }
 
         return $family === null ? [null, null] : [$family, RoutingDecision::FAMILY_VIA_MX];
+    }
+
+    /**
+     * What the MX cache says about a domain, for the diagnostic: null when
+     * it was never noted (or the cache cannot be read — which the send path
+     * reads as « no family » too), otherwise the provider key found, null
+     * for nobody recognised, and when the records were last read.
+     *
+     * @return array{provider: ?string, resolved_at: ?string}|null
+     */
+    public function mxReading(string $domain): ?array
+    {
+        try {
+            return $this->mailboxProviders?->reading(MailDomainName::normalize($domain));
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     private function decision(
