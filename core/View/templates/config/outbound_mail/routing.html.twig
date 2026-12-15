@@ -48,7 +48,7 @@
                         <option value="{{ option.id }}" {{ values[lane.key] is defined and values[lane.key] == option.id ? 'selected' : '' }}>{{ option.name }} d’abord</option>
                     {% endfor %}
                     {% if stale[lane.key] is defined %}
-                        <option value="{{ stale[lane.key].id }}" selected>{{ stale[lane.key].name }} — désactivé dans cette voie</option>
+                        <option value="{{ stale[lane.key].id }}" selected>{{ stale[lane.key].name }} — {{ stale[lane.key].reason }}</option>
                     {% endif %}
                 </select>
             </div>

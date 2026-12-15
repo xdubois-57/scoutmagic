@@ -43,6 +43,8 @@ class RoutingExceptionsTest extends TestCase
     private EncryptionService $encryption;
     private int $brevo;
     private int $mailjet;
+    /** @var array<string, string> the relays' connection settings, a host each */
+    private array $secrets = [];
 
     protected function setUp(): void
     {
@@ -54,6 +56,9 @@ class RoutingExceptionsTest extends TestCase
 
         $this->brevo = $this->providers->create('Brevo', 300, 50, 10);
         $this->mailjet = $this->providers->create('Mailjet', 200, 50, 10);
+        foreach ([$this->brevo => 'smtp-relay.brevo.test', $this->mailjet => 'in-v3.mailjet.test'] as $id => $host) {
+            $this->secrets[ProviderConnections::prefixFor($id) . '_host'] = $host;
+        }
         foreach (MailLane::ordered() as $lane) {
             $this->chains->append($lane, $this->brevo, true);
             $this->chains->append($lane, $this->mailjet, true);
@@ -142,7 +147,10 @@ class RoutingExceptionsTest extends TestCase
             'Envoi local est désactivé dans cette voie',
             (string) $row['cells']['bulk']['warning']
         );
-        $this->assertSame(['id' => MailProvider::LOCAL_ID, 'name' => 'Envoi local'], $row['stale']['bulk']);
+        $this->assertSame(
+            ['id' => MailProvider::LOCAL_ID, 'name' => 'Envoi local', 'reason' => 'désactivé dans cette voie'],
+            $row['stale']['bulk']
+        );
         $this->assertSame(1, $this->service()->inapplicableCount());
 
         // The relay comes back: the exception works again, untouched.
@@ -168,6 +176,34 @@ class RoutingExceptionsTest extends TestCase
             'Le relais choisi a été supprimé : ordre habituel',
             $row['cells']['authentication']['warning']
         );
+    }
+
+    /**
+     * A relay with no SMTP server is skipped by the send path, so an
+     * exception naming it is inapplicable too (analysis §3.7), and the
+     * usual order does not show it.
+     */
+    public function testAnExceptionNamingARelayWithNoSmtpServerIsFlagged(): void
+    {
+        $bare = $this->providers->create('Sendgrid', 100, 50, 10);
+        $this->chains->append(MailLane::Transactional, $bare, true);
+        $this->rules->createManual(
+            MailRoutingTarget::family(MailFamily::Google),
+            ['transactional' => $bare],
+            7,
+            $this->at()
+        );
+
+        $row = $this->onlyRow();
+
+        $this->assertTrue($row['inapplicable']);
+        $this->assertSame(['Brevo', 'Mailjet', 'Envoi local'], $row['cells']['transactional']['order']);
+        $this->assertSame(
+            "Sendgrid n'a pas de serveur SMTP : ordre habituel",
+            $row['cells']['transactional']['warning']
+        );
+        $this->assertSame('sans serveur SMTP', $row['stale']['transactional']['reason']);
+        $this->assertSame(1, $this->service()->inapplicableCount());
     }
 
     /** A proposal under a person's exception never applies, so it is not a row. */
@@ -343,7 +379,7 @@ class RoutingExceptionsTest extends TestCase
         return new RoutingExceptions(
             $this->rules,
             $this->chains,
-            new MailProviderDirectory($this->providers, new ProviderConnections([]), $settings),
+            new MailProviderDirectory($this->providers, new ProviderConnections($this->secrets), $settings),
             new JournalService(new JournalRepository($this->pdo)),
             $accounts,
             fn(): \DateTimeImmutable => $this->at()

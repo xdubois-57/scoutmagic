@@ -331,7 +331,14 @@ final class RoutingExceptions
         foreach (MailLane::ordered() as $lane) {
             $usual[$lane->value] = [];
             foreach ($chains[$lane->value] ?? [] as $entry) {
-                if ($entry->enabled && isset($providers[$entry->providerId])) {
+                // Usable as the send path reads it (MailTransportChain's
+                // candidates()): a relay with no SMTP server is skipped
+                // there, so it is not part of the order a message follows.
+                if (
+                    $entry->enabled
+                    && isset($providers[$entry->providerId])
+                    && $providers[$entry->providerId]->isUsable()
+                ) {
                     $usual[$lane->value][$entry->providerId] = $providers[$entry->providerId]->name;
                 }
             }
@@ -366,15 +373,23 @@ final class RoutingExceptions
             }
 
             if (!isset($order[$chosen])) {
-                $name = isset($providers[$chosen]) ? $providers[$chosen]->name : self::DELETED_RELAY;
+                $provider = $providers[$chosen] ?? null;
+                $name = $provider !== null ? $provider->name : self::DELETED_RELAY;
+                $reason = match (true) {
+                    $provider === null => 'supprimé',
+                    !$provider->isUsable() => 'sans serveur SMTP',
+                    default => 'désactivé dans cette voie',
+                };
                 $inapplicable = true;
-                $stale[$lane->value] = ['id' => $chosen, 'name' => $name];
+                $stale[$lane->value] = ['id' => $chosen, 'name' => $name, 'reason' => $reason];
                 $cells[$lane->value] = [
                     'order' => array_values($order),
                     'changed' => false,
-                    'warning' => isset($providers[$chosen])
-                        ? sprintf('%s est désactivé dans cette voie : ordre habituel', $name)
-                        : 'Le relais choisi a été supprimé : ordre habituel',
+                    'warning' => match (true) {
+                        $provider === null => 'Le relais choisi a été supprimé : ordre habituel',
+                        !$provider->isUsable() => sprintf("%s n'a pas de serveur SMTP : ordre habituel", $name),
+                        default => sprintf('%s est désactivé dans cette voie : ordre habituel', $name),
+                    },
                 ];
                 continue;
             }

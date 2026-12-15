@@ -59,6 +59,7 @@ class OutboundMailControllerTest extends TestCase
     private \Core\Mail\Transport\RoutingExceptions $routingExceptions;
     private \Core\Mail\Transport\MailRoutingRuleRepository $routingRules;
     private string $secretsDirectory = '';
+    private ProviderConnections $connections;
     private SettingService $settings;
     private \Core\Mail\Transport\DeferredMailRepository $deferred;
     private \Core\Mail\Transport\DeferredMailQueue $queue;
@@ -93,6 +94,7 @@ class OutboundMailControllerTest extends TestCase
         $secretManager->generateMasterKey();
         $secretManager->writeSecrets([]);
         $connections = new ProviderConnections([], $secretManager);
+        $this->connections = $connections;
         $counters = new SendCounterRepository($this->pdo);
         $directory = new MailProviderDirectory($this->providers, $connections, $settings);
 
@@ -3128,6 +3130,10 @@ class OutboundMailControllerTest extends TestCase
     {
         $first = $this->providers->create('Premier', 300, 50, 10);
         $second = $this->providers->create('Second', 300, 50, 10);
+        // A host each: a relay with no SMTP server is not in the order a
+        // message follows, and the page says so.
+        $this->connections->store(ProviderConnections::prefixFor($first), 'smtp.premier.test', 587, '', null);
+        $this->connections->store(ProviderConnections::prefixFor($second), 'smtp.second.test', 587, '', null);
         foreach (MailLane::ordered() as $lane) {
             $this->chains->append($lane, $first, true);
             $this->chains->append($lane, $second, true);
