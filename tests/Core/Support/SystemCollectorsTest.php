@@ -770,6 +770,23 @@ class SystemCollectorsTest extends TestCase
     }
 
     /**
+     * #1580: a secret that is also a word of the message (a database called
+     * `error`) is masked in the copy, but must not stop the digest from
+     * recognising a fatal error.
+     */
+    public function testASecretThatIsAWordOfTheMessageDoesNotHideAFatalFromTheDigest(): void
+    {
+        $recent = (new \DateTimeImmutable('-1 hour'))->format('d/M/Y:H:i:s O');
+        file_put_contents($this->storagePath . '/logs/error.log', "[{$recent}] PHP Fatal error: sample failure\n");
+
+        $entries = $this->runCollector(new LogsCollector(), ['error'])['entries'];
+
+        $this->assertStringContainsString('PHP Fatal [REDACTED]: sample failure', $entries['logs/error.log']);
+        $this->assertStringContainsString('1 ×', $entries['logs/errors-resume.txt']);
+        $this->assertStringNotContainsString('Aucune erreur fatale', $entries['logs/errors-resume.txt']);
+    }
+
+    /**
      * #1580: on shared hosting one `logs/` folder holds every site of the
      * account. Only this site's files (its host in the name, or an error
      * log) are collected; a neighbour's are not even listed by content.

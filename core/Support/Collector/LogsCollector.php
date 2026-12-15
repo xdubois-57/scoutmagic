@@ -143,7 +143,7 @@ class LogsCollector implements SupportCollectorInterface
 
             $name = $this->uniqueName($path, $usedNames);
             $context->addFileFromContent('logs/' . $name, $extract['content']);
-            $this->accumulateDigest($extract['content']);
+            $this->accumulateDigest($extract['classifiable']);
             $collected++;
             $totalBytes += strlen($extract['content']);
 
@@ -409,7 +409,7 @@ class LogsCollector implements SupportCollectorInterface
      *        every kept line (SupportCollectorContext::redactSecrets())
      * @param int $byteBudget how much of the run's total budget is left —
      *        the effective cap is the smaller of this and MAX_BYTES_PER_FILE
-     * @return array{content: string, lines: int, truncated: bool}|null
+     * @return array{content: string, classifiable: string, lines: int, truncated: bool}|null
      */
     private function extractRecent(
         SupportCollectorContext $context,
@@ -440,6 +440,7 @@ class LogsCollector implements SupportCollectorInterface
 
         $cutoff = time() - self::WINDOW_HOURS * 3600;
         $kept = [];
+        $classifiable = [];
         foreach (explode("\n", $raw) as $line) {
             if ($line === '') {
                 continue;
@@ -449,7 +450,14 @@ class LogsCollector implements SupportCollectorInterface
                 // Tokens first (the shape of an address), then every secret this
                 // site holds (a value, wherever it was written): a log line
                 // quotes whatever the server was handed.
-                $kept[] = $context->redactSecrets(LogTokenRedaction::redact($line));
+                $tokensMasked = LogTokenRedaction::redact($line);
+                $kept[] = $context->redactSecrets($tokensMasked);
+                // What the digest classifies: a secret that happens to be a
+                // word of the message (a database called `error`) would
+                // otherwise turn « Fatal error » into « Fatal [REDACTED] »
+                // and the fault would no longer be counted. Its examples are
+                // masked when the digest is written (redact()).
+                $classifiable[] = $tokensMasked;
             }
         }
 
@@ -472,11 +480,13 @@ class LogsCollector implements SupportCollectorInterface
         $cutAfterMasking = $first > 0;
         if ($cutAfterMasking) {
             $kept = array_slice($kept, $first);
+            $classifiable = array_slice($classifiable, $first);
         }
 
         return [
             'content' => self::extractHeader($path, $truncated || $cutAfterMasking, $cutAfterMasking)
                 . ($kept === [] ? '' : implode("\n", $kept) . "\n"),
+            'classifiable' => implode("\n", $classifiable),
             'lines' => count($kept),
             'truncated' => $truncated || $cutAfterMasking,
         ];
