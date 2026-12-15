@@ -95,10 +95,6 @@ class RgpdConfigController extends AbstractController
         return $this->render('config/rgpd.html.twig', [
             'current_content' => $policy['html'],
             'unit_text' => $policy['unitText'],
-            // The living notice, read-only, beside a unit text: what the
-            // review compares that text with. Never the text in force,
-            // which stays `current_content`.
-            'notice_content' => $policy['unitText'] ? $this->rgpdContentService->getDefaultContent() : null,
             'review_reason' => $policy['unitText'] ? $this->privacyPolicy->reviewReason() : null,
             'prompt' => (string) $this->settingService->get(RgpdGenerationRunner::PROMPT_SETTING_KEY, null, ''),
             'llm_available' => $llmAvailable,
