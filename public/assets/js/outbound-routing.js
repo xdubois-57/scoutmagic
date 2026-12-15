@@ -118,14 +118,15 @@
                 // Part of a save already went through: the page as
                 // rendered no longer matches the server, so it is read again
                 // rather than put back.
-                if (editor.dataset.stored === '1') {
-                    window.location.reload();
-                    return;
-                }
                 // Closed while a save is still on its way: whatever it
-                // stores, the page is read again once it has finished.
+                // stores, the page is read again once it has finished, never
+                // before (a reload now would miss what is still on its way).
                 if (editor.dataset.saving === '1') {
                     editor.dataset.closed = '1';
+                    return;
+                }
+                if (editor.dataset.stored === '1') {
+                    window.location.reload();
                     return;
                 }
                 editor.innerHTML = pristine;

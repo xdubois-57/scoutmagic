@@ -245,6 +245,33 @@ describe('the default order dialog', () => {
         expect(window.location.reload).toHaveBeenCalled();
     });
 
+    it('does not reload while a later call of a save is on its way, even after an earlier one went through', async () => {
+        /** @type {Array<() => void>} */
+        const pending = [];
+        global.fetch = vi.fn(() => new Promise((resolve) => {
+            pending.push(() => resolve(jsonResponse({ success: true })));
+        }));
+        await boot();
+        const mailjet = lane('bulk').querySelector('li[data-id="2"] [data-active]');
+        mailjet.checked = true;
+        mailjet.dispatchEvent(new Event('change', { bubbles: true }));
+        document.querySelector('[data-save-default]').click();
+        await flush();
+        pending.shift()();
+        await flush();
+        expect(pending.length).toBeGreaterThan(0);
+
+        document.getElementById('routing-default').dispatchEvent(new Event('hidden.bs.modal'));
+        expect(window.location.reload).not.toHaveBeenCalled();
+
+        while (pending.length > 0) {
+            pending.shift()();
+            await flush();
+        }
+
+        expect(window.location.reload).toHaveBeenCalled();
+    });
+
     it('puts the dialog back as rendered when nothing was saved', async () => {
         const refusal = { success: false, error: 'La voie doit garder un fournisseur.' };
         global.fetch = vi.fn(() => jsonResponse(refusal, false));
