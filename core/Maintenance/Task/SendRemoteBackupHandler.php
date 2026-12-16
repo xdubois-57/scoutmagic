@@ -335,10 +335,13 @@ class SendRemoteBackupHandler implements TaskHandlerInterface
             // RuntimeException that is not one of ours has no sentence
             // written for the journal at all. The class stays beside it —
             // that, not the prose, is what tells the support which
-            // destination failed.
+            // destination failed. The sentence stays neutral on what
+            // happens next: this same line is journaled under the
+            // abandonment event once the ceiling is reached, where a
+            // promise to resume would contradict it.
             $sentence = UserFacingMessage::from(
                 $e,
-                'L\'envoi vers la destination hors site a échoué. Il sera repris au prochain passage.'
+                'L\'envoi vers la destination hors site a échoué.'
             );
             $reason = JournalTextRedaction::redact($sentence, self::FAILURE_REASON_MAX);
             $this->recordFailure($carried, $context, $reason, $backend, $e::class);
