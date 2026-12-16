@@ -8,26 +8,24 @@ declare(strict_types=1);
 
 namespace Core\ExternalSource;
 
-use Core\Http\StreamResponseHeaders;
+use Core\Http\BoundedHttpClient;
 
 /**
- * The real fetch: `file_get_contents()` + `stream_context_create()`, the
- * same approach as Core\Statistics\StreamStatisticsTransport and
- * Core\Maintenance\GitHubReleaseClient — no new Composer dependency for a
- * developer tool that GETs thirty pages.
+ * The real fetch, over Core\Http\BoundedHttpClient: its 20 seconds bound
+ * the whole chain of a page, redirects and body included, not each read
+ * (#1576).
  *
  * Unlike FederalScaleLookupService::fetchPage(), redirects ARE followed:
  * a console that sends an anonymous visitor to its sign-in page is alive,
  * and that is only visible at the end of the chain. The checker decides
  * afterwards whether a redirect is acceptable for a given source.
  *
- * `ignore_errors` is on so a 404 comes back as a status rather than as
- * `false`: "the page is gone" and "the host is gone" are different
+ * A 404 comes back as a status rather than as a failure: "the page is gone" and "the host is gone" are different
  * findings, and the report has to say which.
  */
 final class StreamPageFetcher implements PageFetcherInterface
 {
-    private const TIMEOUT_SECONDS = 20;
+    public const TIMEOUT_SECONDS = 20;
     private const CONNECT_TIMEOUT_SECONDS = 10;
     private const MAX_REDIRECTS = 8;
     private const MAX_BYTES = 4 * 1024 * 1024;
@@ -40,48 +38,40 @@ final class StreamPageFetcher implements PageFetcherInterface
     private const USER_AGENT = 'Mozilla/5.0 (compatible; ScoutMagicSourceCheck/1.0; '
         . '+https://github.com/xdubois-57/scoutmagic)';
 
+    public function __construct(private readonly BoundedHttpClient $http = new BoundedHttpClient())
+    {
+    }
+
     public function fetch(string $url): FetchedPage
     {
-        $context = stream_context_create([
-            'http' => [
-                'method' => 'GET',
-                'timeout' => self::TIMEOUT_SECONDS,
-                'follow_location' => 1,
-                'max_redirects' => self::MAX_REDIRECTS,
-                'ignore_errors' => true,
-                'protocol_version' => 1.1,
-                'header' => 'User-Agent: ' . self::USER_AGENT . "\r\n"
-                    . "Accept: text/html,application/xhtml+xml,*/*;q=0.8\r\n"
-                    . "Accept-Language: fr-BE,fr;q=0.9\r\n"
-                    . "Connection: close\r\n",
-            ],
-            'socket' => [
-                'connect_timeout' => self::CONNECT_TIMEOUT_SECONDS,
-            ],
-        ]);
-
         $requestUrl = self::withoutFragment($url);
 
-        StreamResponseHeaders::clear();
-        $body = @file_get_contents($requestUrl, false, $context, 0, self::MAX_BYTES);
-        $headers = StreamResponseHeaders::last();
+        $response = $this->http->request(
+            'GET',
+            $requestUrl,
+            [
+                'User-Agent: ' . self::USER_AGENT,
+                'Accept: text/html,application/xhtml+xml,*/*;q=0.8',
+                'Accept-Language: fr-BE,fr;q=0.9',
+                'Connection: close',
+            ],
+            timeoutSeconds: self::TIMEOUT_SECONDS,
+            connectTimeoutSeconds: self::CONNECT_TIMEOUT_SECONDS,
+            maxBytes: self::MAX_BYTES,
+            maxRedirects: self::MAX_REDIRECTS
+        );
 
-        if ($headers === []) {
-            $error = error_get_last();
-
-            return FetchedPage::unreachable(
-                $error !== null ? self::shorten($error['message']) : 'no response'
-            );
+        if ($response->headers === []) {
+            return FetchedPage::unreachable($response->error !== '' ? self::shorten($response->error) : 'no response');
         }
 
-        return self::fromHeaders($requestUrl, $headers, $body === false ? '' : $body);
+        return self::fromHeaders($requestUrl, $response->headers, $response->body ?? '');
     }
 
     /**
      * Reads the status of the LAST response in the chain and the address
-     * the chain ended on. With `follow_location` the stream wrapper
-     * concatenates every hop's headers into one list, each hop starting
-     * with its own status line.
+     * the chain ended on. Every followed hop's headers come in one list,
+     * each hop starting with its own status line.
      *
      * public so the parsing can be tested on a recorded header list.
      *
@@ -151,8 +141,6 @@ final class StreamPageFetcher implements PageFetcherInterface
 
     private static function shorten(string $message): string
     {
-        $message = preg_replace('/^file_get_contents\([^)]*\):\s*/', '', $message) ?? $message;
-
         return mb_substr(trim($message), 0, 200);
     }
 }

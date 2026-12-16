@@ -8,19 +8,18 @@ declare(strict_types=1);
 
 namespace Core\Maintenance\Health\Security;
 
-use Core\Http\StreamResponseHeaders;
+use Core\Http\BoundedHttpClient;
 
 /**
- * The reference sources over HTTPS — the same `file_get_contents()` and
- * stream context as {@see \Core\Maintenance\GitHubReleaseClient}, no
- * dependency.
+ * The reference sources over HTTPS, through Core\Http\BoundedHttpClient.
  *
  * Fixed, public hosts and no user input: nothing here is a URL somebody
  * typed, so SECURITY.md §17's SSRF guard does not apply. What leaves the
  * server is the server's own address and the versions it asks about (they
  * are in the NVD query) — no personal data, as the privacy documentation says (`docs/privacy/core.md` §1.7).
  *
- * Every request is bounded: {@see TIMEOUT_SECONDS} each, and a body cap
+ * Every request is bounded: {@see TIMEOUT_SECONDS} each, for the whole
+ * transfer and not each read (#1576), and a body cap
  * so an unexpected answer cannot fill the memory of a cron pass that holds
  * the scheduler's lock. A run makes at most seven requests (php.net, two
  * endoflife.date products, four NVD lookups), so a pass where every source
@@ -32,9 +31,16 @@ final class HttpReferenceSource implements ReferenceSource
     private const MAX_BYTES = 8 * 1024 * 1024;
     private const USER_AGENT = 'ScoutMagic-HostSecurityCheck';
 
+    /** What PHP's HTTP stream, which this used before, followed by default. */
+    private const MAX_REDIRECTS = 20;
+
     public const PHP_BRANCHES_URL = 'https://www.php.net/releases/branches.php';
     public const ENDOFLIFE_URL = 'https://endoflife.date/api/v1/products/';
     public const NVD_URL = 'https://services.nvd.nist.gov/rest/json/cves/2.0';
+
+    public function __construct(private readonly BoundedHttpClient $http = new BoundedHttpClient())
+    {
+    }
 
     public function phpBranches(): array
     {
@@ -64,30 +70,23 @@ final class HttpReferenceSource implements ReferenceSource
 
     private function get(string $url): string
     {
-        $context = stream_context_create([
-            'http' => [
-                'method' => 'GET',
-                'header' => 'User-Agent: ' . self::USER_AGENT . "\r\nAccept: application/json\r\n",
-                'timeout' => self::TIMEOUT_SECONDS,
-                'ignore_errors' => true,
-            ],
-        ]);
-
-        StreamResponseHeaders::clear();
-        $body = @file_get_contents($url, false, $context, 0, self::MAX_BYTES);
-        if ($body === false) {
+        $response = $this->http->request(
+            'GET',
+            $url,
+            ['User-Agent: ' . self::USER_AGENT, 'Accept: application/json'],
+            timeoutSeconds: self::TIMEOUT_SECONDS,
+            maxBytes: self::MAX_BYTES,
+            maxRedirects: self::MAX_REDIRECTS
+        );
+        $body = $response->body;
+        if ($body === null) {
             throw new ReferenceSourceUnavailable('unreachable reference source');
         }
         if (strlen($body) >= self::MAX_BYTES) {
             throw new ReferenceSourceUnavailable('reference document too large');
         }
 
-        $status = 0;
-        foreach (StreamResponseHeaders::last() as $header) {
-            if (preg_match('#^HTTP/\S+\s+(\d+)#', $header, $matches) === 1) {
-                $status = (int) $matches[1];
-            }
-        }
+        $status = $response->status() ?? 0;
         if ($status < 200 || $status >= 300) {
             throw new ReferenceSourceUnavailable('reference source answered HTTP ' . $status);
         }

@@ -14,6 +14,8 @@ namespace Tests\Core\Http;
  * PHP's own stream wrapper reads every header line inside fopen(). This
  * one writes every byte itself, one connection at a time:
  *
+ * - `/echo`: the request's method, a newline, then the body it carried;
+ * - `/status`: answers `?code=` (500 by default) with a small JSON body;
  * - `/page`: a small HTML page whose og:title is the Host header received,
  *   so a test sees which name the client sent;
  * - `/large`: an HTML page of 3 MiB, og:title first, sent at full speed;
@@ -137,8 +139,19 @@ final class SlowHttpServer
                 }
                 $request .= $chunk;
             }
-            preg_match('#^GET (\S+)#', $request, $m);
-            $target = $m[1] ?? '/';
+            preg_match('#^([A-Z]+) (\S+)#', $request, $m);
+            $method = $m[1] ?? 'GET';
+            $target = $m[2] ?? '/';
+            $headerEnd = strpos($request, "\r\n\r\n");
+            $received = $headerEnd === false ? '' : substr($request, $headerEnd + 4);
+            $declared = preg_match('/^Content-Length:\s*(\d+)/mi', $request, $cl) === 1 ? (int) $cl[1] : 0;
+            while (strlen($received) < $declared && !feof($client)) {
+                $chunk = fread($client, 8192);
+                if ($chunk === false || $chunk === '') {
+                    break;
+                }
+                $received .= $chunk;
+            }
             $path = (string) parse_url($target, PHP_URL_PATH);
             parse_str((string) parse_url($target, PHP_URL_QUERY), $query);
             preg_match('/^Host:\s*(\S+)/mi', $request, $h);
@@ -158,6 +171,15 @@ final class SlowHttpServer
                 $body = '<html><head><meta property="og:title" content="' . htmlspecialchars($host) . '">'
                     . '<title>Page</title></head><body>ok</body></html>';
                 $send("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: "
+                    . strlen($body) . "\r\nConnection: close\r\n\r\n" . $body);
+            } elseif ($path === '/echo') {
+                $body = $method . "\n" . $received;
+                $send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " . strlen($body)
+                    . "\r\nConnection: close\r\n\r\n" . $body);
+            } elseif ($path === '/status') {
+                $code = (int) ($query['code'] ?? 500);
+                $body = '{"error":"status ' . $code . '"}';
+                $send("HTTP/1.1 {$code} Status\r\nContent-Type: application/json\r\nContent-Length: "
                     . strlen($body) . "\r\nConnection: close\r\n\r\n" . $body);
             } elseif ($path === '/large') {
                 $body = '<html><head><meta property="og:title" content="Grande page"></head><body>'

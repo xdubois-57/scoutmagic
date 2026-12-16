@@ -15,7 +15,7 @@ use Core\Database\SchemaIntrospector;
 use Core\Database\SqlParser;
 use Core\Exception\UserFacingMessage;
 use Core\File\FileRepository;
-use Core\Http\StreamResponseHeaders;
+use Core\Http\BoundedHttpClient;
 use Core\Maintenance\BackupPasswords;
 use Core\Maintenance\BackupRepository;
 use Core\Maintenance\BackupService;
@@ -79,6 +79,11 @@ use Core\Storage\Location\DeclaredStorageDirectories;
  */
 class InstallUpdateHandler implements TaskHandlerInterface
 {
+    /** Seconds a HEAD probe of a release artifact may take, whole. */
+    public const HEAD_TIMEOUT_SECONDS = 30;
+
+    /** Seconds the download of a release artifact may take, whole. */
+    public const DOWNLOAD_TIMEOUT_SECONDS = 300;
 
     /**
      * Room insisted on for the update's own workspace — the downloaded
@@ -1225,9 +1230,8 @@ class InstallUpdateHandler implements TaskHandlerInterface
      * api.github.com) is fetched unauthenticated, so it's subject to
      * GitHub's 60-requests/hour-per-IP anonymous rate limit — a burst of
      * webhook-triggered installs (several pushes close together) can hit
-     * this. `ignore_errors: true` means a 403/5xx response still "succeeds"
-     * as far as copy() is concerned, just with a JSON error body instead of
-     * zip bytes — extract() would otherwise report that as a generic
+     * this. A 403/5xx response still "succeeds" as far as the transfer is
+     * concerned, just with a JSON error body instead of zip bytes — extract() would otherwise report that as a generic
      * "archive invalide" with no indication it was really a rate limit or
      * a transient GitHub outage. The HTTP status is checked explicitly so
      * only genuinely transient statuses (429/403/5xx, or no response at
@@ -1494,28 +1498,28 @@ class InstallUpdateHandler implements TaskHandlerInterface
      */
     protected function performHttpRequest(string $url, string $method): array
     {
-        $context = stream_context_create([
-            'http' => [
-                'method' => $method,
-                'header' => "User-Agent: ScoutMagic-Updater\r\n",
-                // A HEAD transfers no body, so it has no business holding
-                // a scheduler pass for the five minutes a real artifact
-                // download is allowed.
-                'timeout' => $method === 'HEAD' ? 30 : 300,
-                'follow_location' => 0,
-                'ignore_errors' => true,
-            ],
-        ]);
+        // The budget bounds the whole exchange, body included, not each
+        // read (#1576). A HEAD transfers no body, so it has no business
+        // holding a scheduler pass for the five minutes a real artifact
+        // download is allowed. No redirect is followed here: the walk
+        // above follows each one itself, re-checking its host.
+        $response = $this->httpClient()->request(
+            $method,
+            $url,
+            ['User-Agent: ScoutMagic-Updater'],
+            timeoutSeconds: $method === 'HEAD' ? self::HEAD_TIMEOUT_SECONDS : self::DOWNLOAD_TIMEOUT_SECONDS
+        );
 
-        // file_get_contents() rather than copy(): both reach the same
-        // stream wrapper, but only the former reliably records the
-        // response headers — same convention as Core\Maintenance\
-        // GitHubReleaseClient::httpGet(). Cleared first so that one hop
-        // of a redirect chain can never be read as the next one's.
-        StreamResponseHeaders::clear();
-        $body = @file_get_contents($url, false, $context);
+        return [$response->body ?? false, $response->headers];
+    }
 
-        return [$body, StreamResponseHeaders::last()];
+    /**
+     * The client of {@see performHttpRequest()}. A seam for the tests, which
+     * send the real request to a local slow server.
+     */
+    protected function httpClient(): BoundedHttpClient
+    {
+        return new BoundedHttpClient();
     }
 
     /**

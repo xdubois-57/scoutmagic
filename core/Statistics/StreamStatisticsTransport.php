@@ -8,23 +8,25 @@ declare(strict_types=1);
 
 namespace Core\Statistics;
 
-use Core\Http\StreamResponseHeaders;
+use Core\Http\BoundedHttpClient;
 
 /**
- * The real transport: `file_get_contents()` + `stream_context_create()`,
- * the same approach as Core\Maintenance\GitHubReleaseClient and
- * Modules\LlmConnector\Provider\AnthropicProvider — no new Composer
- * dependency for a 2 KB POST once a day.
+ * The real transport, over Core\Http\BoundedHttpClient: its 20 seconds
+ * bound the whole POST, answer included, not each read (#1576).
  *
- * `ignore_errors` is on so a 4xx/5xx comes back as a readable body and a
- * status rather than as `false`: the sender needs the status to decide
- * whether to record a failure, and a bare `false` would flatten every
- * remote answer into "could not contact".
+ * A 4xx/5xx comes back as a readable body and a status rather than as a
+ * failure: the sender needs the status to decide whether to record one,
+ * and a bare failure would flatten every remote answer into "could not
+ * contact". No redirect is followed — the request carries a bearer token.
  */
 final class StreamStatisticsTransport implements StatisticsTransportInterface
 {
-    private const CONNECT_TIMEOUT_SECONDS = 10;
-    private const TOTAL_TIMEOUT_SECONDS = 20;
+    public const CONNECT_TIMEOUT_SECONDS = 10;
+    public const TOTAL_TIMEOUT_SECONDS = 20;
+
+    public function __construct(private readonly BoundedHttpClient $http = new BoundedHttpClient())
+    {
+    }
 
     public function post(
         string $url,
@@ -33,33 +35,20 @@ final class StreamStatisticsTransport implements StatisticsTransportInterface
         string $userAgent
     ): StatisticsTransportResponse
     {
-        $context = stream_context_create([
-            'http' => [
-                'method' => 'POST',
-                'header' => "Content-Type: application/json\r\n"
-                    . 'Authorization: Bearer ' . $bearerToken . "\r\n"
-                    . 'User-Agent: ' . $userAgent . "\r\n",
-                'content' => $jsonBody,
-                'timeout' => self::TOTAL_TIMEOUT_SECONDS,
-                'ignore_errors' => true,
-                'follow_location' => 0,
+        $response = $this->http->request(
+            'POST',
+            $url,
+            [
+                'Content-Type: application/json',
+                'Authorization: Bearer ' . $bearerToken,
+                'User-Agent: ' . $userAgent,
             ],
-            'socket' => [
-                'connect_timeout' => self::CONNECT_TIMEOUT_SECONDS,
-            ],
-        ]);
-
-        StreamResponseHeaders::clear();
-        $body = @file_get_contents($url, false, $context);
-        if ($body === false) {
+            $jsonBody,
+            timeoutSeconds: self::TOTAL_TIMEOUT_SECONDS,
+            connectTimeoutSeconds: self::CONNECT_TIMEOUT_SECONDS
+        );
+        if ($response->body === null) {
             return StatisticsTransportResponse::transportError('unreachable');
-        }
-
-        $status = 0;
-        foreach (StreamResponseHeaders::last() as $header) {
-            if (preg_match('#^HTTP/\S+\s+(\d+)#', $header, $matches) === 1) {
-                $status = (int) $matches[1];
-            }
         }
 
         // No parseable status line is a transport failure, not a status of
@@ -67,10 +56,11 @@ final class StreamStatisticsTransport implements StatisticsTransportInterface
         // reason "http_0", which reads like a real HTTP answer and is not
         // one. StatisticsTransportResponse already has the state for "we
         // never got an answer we could read".
-        if ($status === 0) {
+        $status = $response->status();
+        if ($status === null) {
             return StatisticsTransportResponse::transportError('no_status_line');
         }
 
-        return StatisticsTransportResponse::response($status, $body);
+        return StatisticsTransportResponse::response($status, $response->body);
     }
 }

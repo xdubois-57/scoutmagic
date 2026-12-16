@@ -8,62 +8,58 @@ declare(strict_types=1);
 
 namespace Modules\Social\Meta;
 
-use Core\Http\StreamResponseHeaders;
+use Core\Http\BoundedHttpClient;
 
 /**
- * PHP's own HTTP stream, as the AI connector's transport and the release
- * check use it — no new dependency for three hosts and a handful of calls.
+ * Over Core\Http\BoundedHttpClient, whose 20 seconds bound the whole call
+ * rather than each read (#1576).
  *
- * `ignore_errors` keeps the body of a 4xx: Meta explains its refusals
+ * The body of a 4xx is kept: Meta explains its refusals
  * there, and {@see MetaClient} reads the explanation. The URL, which can
  * carry a token in its query, is never part of anything this class
  * returns or raises — a failure is reported as « no answer », full stop.
  */
 final class StreamMetaTransport implements MetaTransport
 {
-    private const TIMEOUT_SECONDS = 20;
+    public const TIMEOUT_SECONDS = 20;
+
+    /** What PHP's HTTP stream, which this used before, followed by default. */
+    private const MAX_REDIRECTS = 20;
+
+    public function __construct(private readonly BoundedHttpClient $http = new BoundedHttpClient())
+    {
+    }
 
     public function get(string $url): ?array
     {
-        return $this->request($url, ['method' => 'GET']);
+        return $this->request('GET', $url);
     }
 
     public function postForm(string $url, array $fields): ?array
     {
         $body = http_build_query($fields);
 
-        return $this->request($url, [
-            'method' => 'POST',
-            'header' => "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: " . strlen($body),
-            'content' => $body,
-        ]);
+        return $this->request('POST', $url, ['Content-Type: application/x-www-form-urlencoded'], $body);
     }
 
     /**
-     * @param array<string, mixed> $options
+     * @param list<string> $headers
      * @return array{status: int, body: string}|null
      */
-    private function request(string $url, array $options): ?array
+    private function request(string $method, string $url, array $headers = [], ?string $body = null): ?array
     {
-        $context = stream_context_create(['http' => $options + [
-            'timeout' => self::TIMEOUT_SECONDS,
-            'ignore_errors' => true,
-            'user_agent' => 'ScoutMagic',
-        ]]);
-
-        StreamResponseHeaders::clear();
-        $body = @file_get_contents($url, false, $context);
-        if ($body === false) {
+        $response = $this->http->request(
+            $method,
+            $url,
+            [...$headers, 'User-Agent: ScoutMagic'],
+            $body,
+            timeoutSeconds: self::TIMEOUT_SECONDS,
+            maxRedirects: self::MAX_REDIRECTS
+        );
+        if ($response->body === null) {
             return null;
         }
 
-        $status = 0;
-        foreach (StreamResponseHeaders::last() as $header) {
-            if (preg_match('#^HTTP/\S+\s+(\d{3})#', $header, $matches) === 1) {
-                $status = (int) $matches[1];
-            }
-        }
-
-        return ['status' => $status, 'body' => $body];
+        return ['status' => $response->status() ?? 0, 'body' => $response->body];
     }
 }

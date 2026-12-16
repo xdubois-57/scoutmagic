@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Core\Geo;
 
+use Core\Http\BoundedHttpClient;
+
 /**
  * How long a drive takes between two points, from OSRM's demonstration
  * server (#703) — the carpool form's suggested departure time.
@@ -31,7 +33,10 @@ namespace Core\Geo;
 class RoutingService
 {
     public const ENDPOINT = 'https://router.project-osrm.org/route/v1/driving/';
-    private const TIMEOUT = 5;
+    public const TIMEOUT = 5;
+
+    /** What PHP's HTTP stream, which this used before, followed by default. */
+    private const MAX_REDIRECTS = 20;
     private const USER_AGENT_PREFIX = 'ScoutMagic/1.0';
 
     /** @var \Closure(string, string): ?string */
@@ -41,21 +46,25 @@ class RoutingService
      * @param (\Closure(string, string): ?string)|null $fetch url and
      *        User-Agent in, body out — the network in production, a
      *        recording in the tests
+     * @param BoundedHttpClient|null $http the network's client, whose
+     *        {@see TIMEOUT} bounds the whole call and not each read (#1576)
      */
-    public function __construct(private string $contactUrl = '', ?\Closure $fetch = null)
-    {
-        $this->fetch = $fetch ?? static function (string $url, string $userAgent): ?string {
-            $context = stream_context_create([
-                'http' => [
-                    'method' => 'GET',
-                    'header' => "User-Agent: {$userAgent}\r\nAccept: application/json\r\n",
-                    'timeout' => self::TIMEOUT,
-                    'ignore_errors' => true,
-                ],
-            ]);
-            $body = @file_get_contents($url, false, $context);
+    public function __construct(
+        private string $contactUrl = '',
+        ?\Closure $fetch = null,
+        ?BoundedHttpClient $http = null
+    ) {
+        $client = $http ?? new BoundedHttpClient();
+        $this->fetch = $fetch ?? static function (string $url, string $userAgent) use ($client): ?string {
+            $body = $client->request(
+                'GET',
+                $url,
+                ["User-Agent: {$userAgent}", 'Accept: application/json'],
+                timeoutSeconds: self::TIMEOUT,
+                maxRedirects: self::MAX_REDIRECTS
+            )->body;
 
-            return is_string($body) && $body !== '' ? $body : null;
+            return $body !== null && $body !== '' ? $body : null;
         };
     }
 

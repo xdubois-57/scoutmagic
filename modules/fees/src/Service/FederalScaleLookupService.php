@@ -10,7 +10,7 @@ namespace Modules\Fees\Service;
 
 use Core\Config\SettingService;
 use Core\ExternalSource\ExternalSources;
-use Core\Http\StreamResponseHeaders;
+use Core\Http\BoundedHttpClient;
 use Core\Journal\JournalService;
 use Core\ExternalSource\FederalScaleExtractor;
 use Modules\Fees\FeeTariff;
@@ -57,7 +57,7 @@ class FederalScaleLookupService
     public const MIN_AMOUNT_CENTS = 100;
     public const MAX_AMOUNT_CENTS = 50000;
 
-    private const FETCH_TIMEOUT_SECONDS = 10;
+    public const FETCH_TIMEOUT_SECONDS = 10;
     private const MAX_FETCH_BYTES = 2 * 1024 * 1024;
 
     /**
@@ -487,26 +487,31 @@ class FederalScaleLookupService
      */
     protected function requestPage(string $url): ?string
     {
-        $context = stream_context_create(['http' => [
-            'method' => 'GET',
-            'timeout' => self::FETCH_TIMEOUT_SECONDS,
-            'follow_location' => 0,
-            'ignore_errors' => true,
-            'protocol_version' => 1.1,
-            'header' => 'User-Agent: ' . self::USER_AGENT . "\r\nAccept: text/html\r\n",
-        ]]);
+        // No redirect is followed: the address was validated above, and a
+        // Location header would lead somewhere that never was.
+        $response = $this->httpClient()->request(
+            'GET',
+            $url,
+            ['User-Agent: ' . self::USER_AGENT, 'Accept: text/html'],
+            timeoutSeconds: self::FETCH_TIMEOUT_SECONDS,
+            maxBytes: self::MAX_FETCH_BYTES
+        );
 
-        StreamResponseHeaders::clear();
-        $body = @file_get_contents($url, false, $context, 0, self::MAX_FETCH_BYTES);
-        $headers = StreamResponseHeaders::last();
-
-        if ($body === false || $body === '' || $headers === []) {
+        if ($response->body === null || $response->body === '') {
             return null;
         }
 
-        $status = preg_match('#^HTTP/\S+\s+(\d{3})#', $headers[0], $m) === 1 ? (int) $m[1] : 0;
+        return $response->status() === 200 ? $response->body : null;
+    }
 
-        return $status === 200 ? $body : null;
+    /**
+     * The client whose {@see FETCH_TIMEOUT_SECONDS} bounds the whole fetch,
+     * not each read (#1576). A seam for the tests, which send the real
+     * request to a local slow server.
+     */
+    protected function httpClient(): BoundedHttpClient
+    {
+        return new BoundedHttpClient();
     }
 
     /**
