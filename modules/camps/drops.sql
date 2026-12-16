@@ -14,6 +14,6 @@
 -- next migration rather than lose the addresses not yet carried over.
 ALTER TABLE camp_places DROP EMPTY COLUMN address;
 
--- NOT here: `camp_places.name`, still declared (nullable) in schema.sql
--- because it was NOT NULL; its drop goes with the removal of that
--- declaration and of the index that names it.
+-- Not in this file: the clear place name. It used to be mandatory, so
+-- schema.sql still declares it, now optional, and an index still names it.
+-- It leaves together with that declaration and that index.
