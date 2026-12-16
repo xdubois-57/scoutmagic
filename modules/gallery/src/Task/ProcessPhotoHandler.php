@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\Gallery\Task;
 
 use Core\Exception\UserFacingMessage;
+use Core\Journal\JournalTextRedaction;
 use Core\File\FileRepository;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
@@ -145,7 +146,14 @@ class ProcessPhotoHandler implements TaskHandlerInterface
             // original is kept, as on every other failure. No file name in
             // the context — only the figures an administrator needs to size
             // memory_limit.
-            $mediaRepository->markFailed($mediaId, $e->getMessage());
+            // The tile shows this text: the sentence the exception was built
+            // with, gated and masked like the generic branch below (issue
+            // #1752) so that a message that ever carried more than the
+            // figures would still not be kept as it was thrown.
+            $mediaRepository->markFailed($mediaId, JournalTextRedaction::redact(
+                UserFacingMessage::from($e, self::GENERIC_FAILURE_MESSAGE),
+                MediaRepository::PROCESSING_ERROR_MAX_LENGTH
+            ));
             $context->journal->log(
                 'gallery',
                 'photo_processing_refused_memory',

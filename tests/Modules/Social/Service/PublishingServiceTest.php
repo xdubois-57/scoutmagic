@@ -195,6 +195,39 @@ final class PublishingServiceTest extends TestCase
         $this->assertTrue($this->publish($this->album(), [SocialPlatform::Instagram], [SocialPlatform::Instagram])[0]->published);
     }
 
+    /**
+     * Issue #1752: the sentence a refused publication keeps in its row, shows
+     * the chief and writes in the journal is the exception's own — but an
+     * address or the secret of a URL it ever quoted is taken out first.
+     */
+    public function testARefusalQuotingAnAddressAndATokenIsNotKeptAsItWasThrown(): void
+    {
+        $client = new class ($this->meta) extends MetaClient {
+            public function __construct(\Modules\Social\Meta\MetaTransport $transport)
+            {
+                parent::__construct($transport, static function (int $seconds): void {
+                });
+            }
+
+            public function publishFacebookPhoto(string $pageId, string $pageToken, string $imageUrl, string $caption): string
+            {
+                throw new \Modules\Social\Meta\MetaException(
+                    'Refusé pour marie.fictive@example.test sur https://exemple.test/p?access_token=tok-FICTIF-123456'
+                );
+            }
+        };
+
+        $outcome = $this->service($client)
+            ->publish($this->album(), [SocialPlatform::Facebook], 'Les photos sont en ligne', [], 7, $this->now)[0];
+
+        $stored = (string) $this->publications->forSource('album', 3)['facebook']->errorMessage;
+        foreach ([$stored, $outcome->message, $this->journal->textOf('publish_failed')] as $text) {
+            $this->assertStringContainsString('Refusé pour', $text, 'the sentence stays readable');
+            $this->assertStringNotContainsString('marie.fictive@example.test', $text);
+            $this->assertStringNotContainsString('tok-FICTIF-123456', $text);
+        }
+    }
+
     public function testAnUnexpectedFailureIsRecordedAsFailedWithoutItsText(): void
     {
         // The fake transport throws a LogicException, naming the URL (and
@@ -318,7 +351,7 @@ final class PublishingServiceTest extends TestCase
         );
     }
 
-    private function service(): PublishingService
+    private function service(?MetaClient $client = null): PublishingService
     {
         $journal = new JournalService($this->journal);
 
@@ -329,7 +362,7 @@ final class PublishingServiceTest extends TestCase
             $this->settings,
             $journal,
             new PublicPageService(new CommunicationRepository($this->pdo), $this->settings, $journal),
-            new MetaClient($this->meta, static function (int $seconds): void {
+            $client ?? new MetaClient($this->meta, static function (int $seconds): void {
             })
         );
     }

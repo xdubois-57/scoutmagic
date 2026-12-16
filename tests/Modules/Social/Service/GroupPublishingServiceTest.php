@@ -161,6 +161,22 @@ final class GroupPublishingServiceTest extends TestCase
         $this->assertTrue($this->publish($this->album(), [3], [3])[0]->published);
     }
 
+    /** Issue #1752: a group's refusal is stored and shown without an address or a URL's secret. */
+    public function testARefusalQuotingAnAddressAndATokenIsNotKeptAsItWasThrown(): void
+    {
+        $this->groups->refusals[3] = 'Refusé pour marie.fictive@example.test sur '
+            . 'https://exemple.test/p?access_token=tok-FICTIF-123456';
+
+        $outcomes = $this->publish($this->album(), [3]);
+
+        $stored = (string) $this->publications->forSource('album', 3)['group:3']->errorMessage;
+        foreach ([$stored, $outcomes[0]->message] as $text) {
+            $this->assertStringContainsString('Refusé pour', $text, 'the sentence stays readable');
+            $this->assertStringNotContainsString('marie.fictive@example.test', $text);
+            $this->assertStringNotContainsString('tok-FICTIF-123456', $text);
+        }
+    }
+
     /**
      * The groups module breaking (its own table gone, here) is not the
      * group's refusal: the chief reads that the site itself failed, the

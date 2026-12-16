@@ -11,6 +11,7 @@ namespace Core\Maintenance\Task;
 
 use Core\Config\SettingService;
 use Core\Exception\UserFacingMessage;
+use Core\Journal\JournalTextRedaction;
 use Core\Maintenance\Remote\RemoteBackupDestination;
 use Core\Maintenance\Remote\RemoteBackupException;
 use Core\Maintenance\Remote\RemotePassphrase;
@@ -85,6 +86,9 @@ class SendRemoteBackupHandler implements TaskHandlerInterface
     public const LAST_SUCCESS_SETTING = 'backup_remote_last_success';
 
     public const DEFAULT_MAX_FAILURES = 5;
+
+    /** The longest failure sentence the journal line keeps, in characters. */
+    private const FAILURE_REASON_MAX = 500;
 
     /**
      * How much is read from the local archive and appended at a time.
@@ -324,7 +328,24 @@ class SendRemoteBackupHandler implements TaskHandlerInterface
             // RuntimeExceptions, and all of them mean the same thing to
             // the run that catches them: nothing more left this server,
             // and the next run picks the same archive back up.
-            $this->recordFailure($carried, $context, $e->getMessage(), $backend);
+            //
+            // What is kept goes through the same two gates as the paths
+            // above and for the same reason (issue #1752): a storage
+            // error can quote the address or the URL it was handed, and a
+            // RuntimeException that is not one of ours has no sentence
+            // written for the journal at all. The class stays beside it —
+            // that, not the prose, is what tells the support which
+            // destination failed.
+            $this->recordFailure(
+                $carried,
+                $context,
+                JournalTextRedaction::redact(UserFacingMessage::from(
+                    $e,
+                    'L\'envoi vers la destination hors site a échoué. Il sera repris au prochain passage.'
+                ), self::FAILURE_REASON_MAX),
+                $backend,
+                $e::class
+            );
         }
     }
 

@@ -381,6 +381,53 @@ final class SendRemoteBackupHandlerTest extends TestCase
     }
 
     /**
+     * Issue #1752: the reason a failed send keeps is the sentence the
+     * destination's exception was written with, with an address or a token
+     * taken out of it, and the class of what failed beside it.
+     */
+    public function testAFailureQuotingAnAddressAndATokenIsNotKeptAsItWasThrown(): void
+    {
+        $archive = $this->archiveOf(1000);
+        $backend = new RecordingBackend($this);
+        $backend->failSendWith = 'Refusé pour marie.fictive@example.test sur '
+            . 'https://stockage.example.test/up?access_token=tok-FICTIF-123456';
+
+        $this->runOnce($this->payloadFor($archive), $backend);
+
+        $context = $this->journalContextOf('remote_backup_failed');
+        $error = (string) ($context['error'] ?? '');
+        $this->assertStringContainsString('Refusé pour', $error, 'the sentence stays readable');
+        $this->assertStringNotContainsString('marie.fictive@example.test', $error);
+        $this->assertStringNotContainsString('tok-FICTIF-123456', $error);
+        $this->assertSame(StorageLocationException::class, $context['error_class'] ?? null);
+    }
+
+    /**
+     * And a RuntimeException that is not one of ours has no sentence
+     * written for the journal: it is replaced by the operator's, and its
+     * class is what is left to diagnose it by.
+     */
+    public function testARuntimeFailureThatIsNotOursKeepsOnlyItsClass(): void
+    {
+        $archive = $this->archiveOf(1000);
+        $backend = new RecordingBackend($this);
+        $backend->failSendWithThrowable = new \UnexpectedValueException(
+            'réponse illisible de marie.fictive@example.test (jeton tok-FICTIF-123456)'
+        );
+
+        $this->runOnce($this->payloadFor($archive), $backend);
+
+        $context = $this->journalContextOf('remote_backup_failed');
+        $error = (string) ($context['error'] ?? '');
+        $this->assertNotSame('', $error);
+        $this->assertStringNotContainsString('marie.fictive@example.test', $error);
+        $this->assertStringNotContainsString('tok-FICTIF-123456', $error);
+        $this->assertStringNotContainsString('illisible', $error);
+        $this->assertSame(\UnexpectedValueException::class, $context['error_class'] ?? null);
+        $this->assertSame(1, $this->pending()['payload']['failures'] ?? null);
+    }
+
+    /**
      * **A failure must not throw away what the destination already
      * holds.**
      *
@@ -1347,6 +1394,9 @@ final class RecordingBackend extends RefusingBackend implements ResumableUploadB
 
     public string $failSendWith = '';
 
+    /** Fails the send with this exception instead of a StorageLocationException (issue #1752). */
+    public ?\Throwable $failSendWithThrowable = null;
+
     /** Chunks to accept before {@see $failSendWith} bites. */
     public int $failAfterChunks = 0;
 
@@ -1399,6 +1449,9 @@ final class RecordingBackend extends RefusingBackend implements ResumableUploadB
             }
         }
 
+        if ($this->failSendWithThrowable !== null && $this->acceptedThisRun >= $this->failAfterChunks) {
+            throw $this->failSendWithThrowable;
+        }
         if ($this->failSendWith !== '' && $this->acceptedThisRun >= $this->failAfterChunks) {
             throw new StorageLocationException($this->failSendWith);
         }

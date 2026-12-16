@@ -9,7 +9,9 @@ declare(strict_types=1);
 namespace Modules\Social\Service;
 
 use Core\Config\SettingService;
+use Core\Exception\UserFacingMessage;
 use Core\Journal\JournalService;
+use Core\Journal\JournalTextRedaction;
 use Modules\Social\Api\SocialPlatform;
 use Modules\Social\Card\CardException;
 use Modules\Social\Card\CardService;
@@ -46,6 +48,12 @@ class PublishingService
 
     /** A destination left `pending` longer than this was interrupted, and may be retried. */
     public const STALE_MINUTES = 15;
+
+    /** Stored and shown when the failure has no sentence of its own. */
+    public const FAILURE_MESSAGE = 'La publication a échoué sur le site lui-même. Réessayez plus tard.';
+
+    /** The column holds 500 characters. */
+    private const FAILURE_MESSAGE_MAX = 500;
 
     public function __construct(
         private readonly ConnectionRepository $connections,
@@ -123,23 +131,32 @@ class PublishingService
                 }
                 $remoteId = $this->send($source, $platform, $caption, $base, $card, $now);
             } catch (MetaException | CardException $e) {
-                $this->markFailed($source, $platform, $e->getMessage(), $now);
+                // Kept in the row and shown to the chief: the sentence the
+                // exception was written with — Meta's own prose lives in
+                // `detail`, for the journal — gated and masked all the same
+                // (issue #1752), so that a message that one day quotes an
+                // address or a token is not stored as it was thrown.
+                $message = JournalTextRedaction::redact(
+                    UserFacingMessage::from($e, self::FAILURE_MESSAGE),
+                    self::FAILURE_MESSAGE_MAX
+                );
+                $this->markFailed($source, $platform, $message, $now);
                 $this->log(
                     $source,
                     $platform,
                     'publish_failed',
                     'warning',
-                    'publication refusée : ' . $e->getMessage(),
+                    'publication refusée : ' . $message,
                     $userId,
                     $e instanceof MetaException ? $e->detail : null
                 );
-                $outcomes[] = new PublishOutcome($platform, false, $e->getMessage());
+                $outcomes[] = new PublishOutcome($platform, false, $message);
                 continue;
             } catch (\Throwable $e) {
                 // Anything else (a secret that no longer decrypts, the
                 // database): the row must not stay pending, and neither the
                 // page nor the journal gets the exception's text.
-                $message = 'La publication a échoué sur le site lui-même. Réessayez plus tard.';
+                $message = self::FAILURE_MESSAGE;
                 $this->markFailed($source, $platform, $message, $now);
                 $this->log(
                     $source,

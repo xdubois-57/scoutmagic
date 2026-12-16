@@ -25,6 +25,17 @@ use PHPUnit\Framework\TestCase;
  * inside `JournalTextRedaction::redact(` or `UserFacingMessage::from(`.
  * A message carried in a variable is beyond a token walk: that is what the
  * writer's own test is for (StatisticsSenderTest).
+ *
+ * **The same rule holds for the failure columns** (issue #1752):
+ * `social_publications.error_message`, `gallery_media.processing_error`,
+ * `update_history.error_message`. Their writers are all named
+ * `markFailed()` and are reached on whatever receiver, so the walk follows
+ * that name too. It does not follow `recordFailure()`, which is a private
+ * helper of several classes with different sinks (the remote backup's goes
+ * to the journal only, whose own redaction applies; the statistics' one
+ * masks inside its `redact()`): each of those is held by its own test
+ * (PersistedFailureMessageTest, StatisticsSenderTest). Nor does it see a
+ * message first put in a variable.
  */
 final class SettingFreeTextInvariantTest extends TestCase
 {
@@ -50,7 +61,7 @@ final class SettingFreeTextInvariantTest extends TestCase
                     continue;
                 }
                 $source = (string) file_get_contents($file->getPathname());
-                if (!str_contains($source, 'set')) {
+                if (!str_contains($source, 'set') && !str_contains($source, 'markFailed')) {
                     continue;
                 }
                 $relative = substr($file->getPathname(), strlen($root) + 1);
@@ -83,10 +94,13 @@ final class SettingFreeTextInvariantTest extends TestCase
             $this->coreSettingService->set('e', trim($e->getMessage()));
             $this->cache->set('f', $e->getMessage());
             $this->journal->log('core', 'g', 'error', $e->getMessage());
+            $this->publications->markFailed($kind, $id, $key, $e->getMessage(), $now);
+            $this->markFailed($source, $platform, JournalTextRedaction::redact(UserFacingMessage::from($e, 'x')), $now);
+            public function markFailed(int $id, string $message): void {}
             PHP;
 
-        $this->assertSame([2, 4, 6], self::violationsIn($source, $calls));
-        $this->assertSame(5, $calls);
+        $this->assertSame([2, 4, 6, 9], self::violationsIn($source, $calls));
+        $this->assertSame(7, $calls);
     }
 
     /**
@@ -141,7 +155,8 @@ final class SettingFreeTextInvariantTest extends TestCase
     /**
      * `->setInternal(`, `->setManyInternal(`, or `->set(` on a receiver
      * whose name says it is the settings (`$this->settingService`,
-     * `$settings`, `$this->coreSettingService`).
+     * `$settings`, `$this->coreSettingService`) — and, on any receiver,
+     * `->markFailed(`, the writer of a failure column (issue #1752).
      *
      * @param array<int, mixed> $tokens
      */
@@ -149,7 +164,7 @@ final class SettingFreeTextInvariantTest extends TestCase
     {
         $token = $tokens[$i];
         if (!is_array($token) || $token[0] !== T_STRING
-            || !in_array($token[1], ['setInternal', 'setManyInternal', 'set'], true)
+            || !in_array($token[1], ['setInternal', 'setManyInternal', 'set', 'markFailed'], true)
         ) {
             return false;
         }
@@ -162,6 +177,8 @@ final class SettingFreeTextInvariantTest extends TestCase
             return false;
         }
         if ($token[1] !== 'set') {
+            // `setInternal`, `setManyInternal` and `markFailed` are specific
+            // enough names to follow on any receiver.
             return true;
         }
         $receiver = $tokens[$i - 2];

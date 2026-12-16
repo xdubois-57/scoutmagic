@@ -8,7 +8,9 @@ declare(strict_types=1);
 
 namespace Modules\Social\Service;
 
+use Core\Exception\UserFacingMessage;
 use Core\Journal\JournalService;
+use Core\Journal\JournalTextRedaction;
 use Modules\Groups\Api\GroupPublishException;
 use Modules\Groups\Api\GroupPublisherInterface;
 use Modules\Groups\Api\PostableGroup;
@@ -38,6 +40,9 @@ use Modules\Social\Repository\PublicationRepository;
 final class GroupPublishingService
 {
     public const KEY_PREFIX = 'group:';
+
+    /** The column holds 500 characters. */
+    private const FAILURE_MESSAGE_MAX = 500;
 
     public function __construct(
         private readonly GroupPublisherInterface $groups,
@@ -153,17 +158,20 @@ final class GroupPublishingService
                 // Its own sentence, not « the site itself failed »: the
                 // chief is told that the image could not be prepared and
                 // that a gallery photo does not leave without its blur.
-                $this->publications->markFailed($source->kind, $source->id, $key, $e->getMessage(), $now);
+                // Gated and masked before it is stored (issue #1752).
+                $message = self::storableMessage($e);
+                $this->publications->markFailed($source->kind, $source->id, $key, $message, $now);
                 $this->log($source, $groupId, 'publish_failed', 'warning', 'carte indisponible', $userId);
-                $outcomes[] = new PublishOutcome(null, false, $e->getMessage(), $label);
+                $outcomes[] = new PublishOutcome(null, false, $message, $label);
                 continue;
             } catch (GroupPublishException $e) {
-                $this->publications->markFailed($source->kind, $source->id, $key, $e->getMessage(), $now);
+                $message = self::storableMessage($e);
+                $this->publications->markFailed($source->kind, $source->id, $key, $message, $now);
                 $this->log($source, $groupId, 'publish_failed', 'warning', 'refusée par le groupe', $userId);
-                $outcomes[] = new PublishOutcome(null, false, $e->getMessage(), $label);
+                $outcomes[] = new PublishOutcome(null, false, $message, $label);
                 continue;
             } catch (\Throwable $e) {
-                $message = 'La publication a échoué sur le site lui-même. Réessayez plus tard.';
+                $message = PublishingService::FAILURE_MESSAGE;
                 $this->publications->markFailed($source->kind, $source->id, $key, $message, $now);
                 $this->log($source, $groupId, 'publish_failed', 'error', 'interrompue : ' . $e::class, $userId);
                 $outcomes[] = new PublishOutcome(null, false, $message, $label);
@@ -197,6 +205,20 @@ final class GroupPublishingService
         $id = substr($key, strlen(self::KEY_PREFIX));
 
         return ctype_digit($id) && (int) $id > 0 ? (int) $id : null;
+    }
+
+    /**
+     * What a refused publication keeps in its row and shows the chief
+     * (issue #1752): the sentence the exception was written with, only
+     * when it is one of ours, and with an address, a URL's secret or a
+     * token taken out of it either way.
+     */
+    private static function storableMessage(\Throwable $e): string
+    {
+        return JournalTextRedaction::redact(
+            UserFacingMessage::from($e, PublishingService::FAILURE_MESSAGE),
+            self::FAILURE_MESSAGE_MAX
+        );
     }
 
     /**

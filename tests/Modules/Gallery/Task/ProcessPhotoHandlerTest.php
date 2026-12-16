@@ -310,6 +310,15 @@ class ProcessPhotoHandlerTest extends TestCase
         $this->assertSame(Media::STATUS_FAILED, $media->processingStatus);
         $this->assertNotNull($media->processingError);
         $this->assertStringContainsString('trop lourde', $media->processingError);
+        // Kept through the same two gates as the generic branch (issue
+        // #1752): the constructor-built sentence, nothing that could be an
+        // address or a URL.
+        $this->assertSame(
+            'Cette photo (2,0 mégapixels) est trop lourde pour être traitée par le serveur : '
+            . 'réduisez sa définition, puis envoyez-la à nouveau.',
+            $media->processingError
+        );
+        $this->assertStringNotContainsString('@', $media->processingError);
         $this->assertNull($media->thumbPath);
         // Kept, as on every other failure: nothing was produced from it.
         $this->assertFileExists($this->storagePath . '/gallery/' . $this->albumId . '/orig/test.jpg');
