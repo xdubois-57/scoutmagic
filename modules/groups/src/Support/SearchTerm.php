@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Modules\Groups\Support;
 
+use Core\Database\LikePattern;
+
 /**
  * Turning what a member typed into the search box into a LIKE pattern.
  *
@@ -17,12 +19,11 @@ namespace Modules\Groups\Support;
  * repository tests run on SQLite. If a group ever grows past what a scan
  * can serve, that is the moment to add an index, not before.
  *
- * The escaping below is the part that actually matters. A member typing
+ * The escaping is the part that actually matters. A member typing
  * "100%" or "prix_final" means those characters literally; unescaped they
  * are LIKE wildcards, and "%" alone would silently match every message in
- * the group. `!` is the escape character rather than the customary
- * backslash so nothing here depends on how a given driver treats a
- * backslash inside a string literal.
+ * the group. Core\Database\LikePattern does it, with `!` as the escape
+ * character, for every LIKE search of the site.
  */
 final class SearchTerm
 {
@@ -39,7 +40,7 @@ final class SearchTerm
      */
     public const MAX_LENGTH = 100;
 
-    public const ESCAPE_CHARACTER = '!';
+    public const ESCAPE_CHARACTER = LikePattern::ESCAPE_CHARACTER;
 
     /**
      * The member's raw input, trimmed and capped — what is echoed back
@@ -61,16 +62,6 @@ final class SearchTerm
      */
     public static function pattern(string $normalised): string
     {
-        $escaped = str_replace(
-            [self::ESCAPE_CHARACTER, '%', '_'],
-            [
-                self::ESCAPE_CHARACTER . self::ESCAPE_CHARACTER,
-                self::ESCAPE_CHARACTER . '%',
-                self::ESCAPE_CHARACTER . '_',
-            ],
-            $normalised
-        );
-
-        return '%' . $escaped . '%';
+        return LikePattern::contains($normalised);
     }
 }

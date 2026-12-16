@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Core\Journal;
 
+use Core\Database\LikePattern;
+
 class JournalRepository
 {
     public function __construct(private \PDO $pdo)
@@ -341,8 +343,8 @@ class JournalRepository
             $params[] = $level;
         }
         if ($search !== null && $search !== '') {
-            $where[] = 'description LIKE ?';
-            $params[] = '%' . $search . '%';
+            $where[] = 'description LIKE ?' . LikePattern::ESCAPE;
+            $params[] = LikePattern::contains($search);
         }
         if ($dateFrom !== null && $dateFrom !== '') {
             $where[] = 'logged_at >= ?';
@@ -353,8 +355,8 @@ class JournalRepository
             $params[] = $dateTo . ' 23:59:59';
         }
         if ($ip !== null && $ip !== '') {
-            $where[] = 'ip_address LIKE ?';
-            $params[] = '%' . $ip . '%';
+            $where[] = 'ip_address LIKE ?' . LikePattern::ESCAPE;
+            $params[] = LikePattern::contains($ip);
         }
         if ($userAccountId !== null) {
             $where[] = 'user_account_id = ?';
