@@ -839,15 +839,17 @@ class FinanceMessageConsumer implements
         // reading that failed with nothing READ filed still asks for the
         // deferred pass to come back — what was filed unread is through
         // finance by then, and is not filed twice.
+        // The daily AI budget refused a reading (#1835): ask to be called
+        // again when it is back rather than spend one of the message's
+        // attempts, which would leave it filed nowhere. This holds even when
+        // another attachment was filed meanwhile — a receipt already filed
+        // is skipped on the next pass, so it is not filed twice.
+        $deferredUntil = $readingFailed ? $this->attachmentText->deferredUntil() : null;
+        if ($deferredUntil !== null) {
+            return new AnalysisResult([], [], false, $filed + $filedUnread, $deferredUntil);
+        }
         if ($filed === 0 && $readingFailed) {
-            // The daily AI budget refused the reading (#1835): ask to be
-            // called again when it is back rather than spend one of the
-            // message's attempts, which would leave it filed nowhere.
-            $deferredUntil = $this->attachmentText->deferredUntil();
-
-            return $deferredUntil !== null
-                ? new AnalysisResult([], [], false, $filedUnread, $deferredUntil)
-                : new AnalysisResult([], [], true, $filedUnread);
+            return new AnalysisResult([], [], true, $filedUnread);
         }
         $filed += $filedUnread;
 

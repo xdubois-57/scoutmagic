@@ -222,6 +222,49 @@ class ExtractReceiptDataHandlerTest extends TestCase
         $this->assertNull($this->extractionAttemptedAt($attachmentId));
     }
 
+    /**
+     * #1835: a request the daily AI budget refused locally never reached the
+     * model. The receipt was not read, so it keeps no mark (the catch-up
+     * offers it again when the budget is back) and leaves no failure line.
+     */
+    public function testASpentDailyBudgetLeavesNoMarkAndNoFailureLine(): void
+    {
+        $attachmentId = $this->createAttachment();
+        $connector = $this->createStub(LlmConnectorInterface::class);
+        $connector->method('isAvailable')->willReturn(true);
+        $connector->method('isTierAvailable')->willReturn(true);
+        $connector->method('complete')->willThrowException(LlmException::dailyBudgetReached(new \DateTimeImmutable('tomorrow')));
+
+        (new ExtractReceiptDataHandler())->handle(
+            ['attachment_id' => $attachmentId],
+            $this->createTaskContext(connector: $connector)
+        );
+
+        $this->assertNull($this->extractionAttemptedAt($attachmentId));
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'receipt_extraction_failed'"
+        )->fetchColumn());
+    }
+
+    public function testAnOrdinaryProviderFailureStillLeavesItsMarkAndItsFailureLine(): void
+    {
+        $attachmentId = $this->createAttachment();
+        $connector = $this->createStub(LlmConnectorInterface::class);
+        $connector->method('isAvailable')->willReturn(true);
+        $connector->method('isTierAvailable')->willReturn(true);
+        $connector->method('complete')->willThrowException(new LlmException('provider down'));
+
+        (new ExtractReceiptDataHandler())->handle(
+            ['attachment_id' => $attachmentId],
+            $this->createTaskContext(connector: $connector)
+        );
+
+        $this->assertNotNull($this->extractionAttemptedAt($attachmentId));
+        $this->assertSame(1, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'receipt_extraction_failed'"
+        )->fetchColumn());
+    }
+
     private function extractionAttemptedAt(int $attachmentId): ?string
     {
         $stmt = $this->pdo->prepare('SELECT extraction_attempted_at FROM finance_attachments WHERE id = ?');

@@ -143,14 +143,22 @@ class ConfigController extends AbstractController
             return $this->json(['success' => false, 'error' => $error]);
         }
 
-        $this->journalService->log(
-            'llm_connector',
-            'llm_daily_cap_changed',
-            'info',
-            'Plafond journalier d\'appels IA modifié',
-            ['old_cap' => $previous, 'new_cap' => $this->budget->cap()],
-            AuthSession::getUserAccountId()
-        );
+        // The cap is stored: that is the answer, whatever the audit line
+        // does. A journal that cannot be written must not make the page
+        // claim the cap was refused — the card would then show a value the
+        // database no longer holds.
+        try {
+            $this->journalService->log(
+                'llm_connector',
+                'llm_daily_cap_changed',
+                'info',
+                'Plafond journalier d\'appels IA modifié',
+                ['old_cap' => $previous, 'new_cap' => $this->budget->cap()],
+                AuthSession::getUserAccountId()
+            );
+        } catch (\Throwable) {
+            error_log('ScoutMagic: the daily AI call cap was saved but its journal entry could not be written.');
+        }
 
         return $this->json(['success' => true, 'budget' => $this->budgetView()]);
     }

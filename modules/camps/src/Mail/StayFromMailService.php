@@ -685,7 +685,12 @@ class StayFromMailService
             ));
         } catch (LlmException $e) {
             if ($e->availableAgainAt !== null) {
+                // The daily AI budget refused the question (#1835): nothing
+                // reached the provider, so no « provider failed » row per
+                // message — the consumer asks for the message again later.
                 $this->deferredUntilCache[$message->id] = $e->availableAgainAt;
+
+                return self::NO_VENUE;
             }
             $this->journalRead($message->id, self::READ_PROVIDER_FAILED, null, null, mb_strlen($prompt), $e);
 

@@ -1005,6 +1005,10 @@ class StayFromMailServiceTest extends TestCase
         $this->assertNull($service->createFrom($this->message()));
         $this->assertEquals($tomorrow, $service->deferredUntilFor($this->message()));
         $this->assertSame([], $this->places->findAllVisible());
+        // Nothing reached the provider: no « provider failed » row per message.
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'camps_place_name_read'"
+        )->fetchColumn());
     }
 
     public function testAnOrdinaryOutageIsNotDeferredToTomorrow(): void

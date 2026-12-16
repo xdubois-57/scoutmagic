@@ -220,7 +220,15 @@ d’attention (`LlmAttentionProvider`) dérivé du compteur, plus une seule entr
 de journal par jour (`llm_daily_budget_reached`, réservée par un `UPDATE` de
 `cap_notified_at`).
 
-Limites connues : l’assistant d’aide débite son quota avant l’appel et une
+Le plafond n’est modifiable que par la route auditée (`editable: false` dans
+le manifeste) : la page générique des réglages ne l’expose pas. L’écriture
+passe par `SettingService::setInternal()`, et une ligne de journal qui ne peut
+pas être écrite ne fait pas passer l’enregistrement pour un échec.
+
+Limites connues : un courrier dont la lecture est refusée plusieurs jours de
+suite est reporté au plus `MAX_DEFERRALS` (7) fois par le module de courrier
+entrant, puis abandonné avec une ligne de journal : le message est conservé et
+peut être relu à la main ; l’assistant d’aide débite son quota avant l’appel et une
 question peut coûter deux appels (sélection puis réponse) ; le classement du
 catalogue retombe sur ses niveaux heuristiques quand il est refusé ; le cache
 de réglages d’un processus planifié est celui du processus.

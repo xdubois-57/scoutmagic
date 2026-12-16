@@ -174,7 +174,10 @@ final class DailyCallBudget
         }
 
         try {
-            $this->settings->set(self::SETTING_CAP, (string) (int) $value, self::MODULE);
+            // Internal write: the setting is not editable through the generic
+            // settings route, so that this class (and the audited route over
+            // it) is the only way to change the cap.
+            $this->settings->setInternal(self::SETTING_CAP, (string) (int) $value, self::MODULE);
         } catch (\Throwable) {
             return 'Le plafond n\'a pas pu être enregistré.';
         }

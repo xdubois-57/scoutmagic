@@ -51,7 +51,7 @@ final class DailyCallBudgetTest extends TestCase
     {
         $settings = $this->createStub(SettingService::class);
         $settings->method('get')->willReturnCallback(fn () => $this->storedCap);
-        $settings->method('set')->willReturnCallback(function (string $key, string $value): void {
+        $settings->method('setInternal')->willReturnCallback(function (string $key, string $value): void {
             $this->storedCap = $value;
         });
 

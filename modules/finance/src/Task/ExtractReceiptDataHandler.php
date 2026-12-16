@@ -186,7 +186,16 @@ class ExtractReceiptDataHandler implements TaskHandlerInterface
                     $this->logFailure($context, $attachmentId, 'Réponse IA non structurée.');
                 }
             } catch (LlmException $e) {
-                $this->logFailure($context, $attachmentId, $e->getMessage());
+                if ($e->isLocalBudgetRefusal()) {
+                    // The daily AI budget refused the request before it left
+                    // (#1835): the receipt was not read, so the marker written
+                    // above must not keep the catch-up from offering it again
+                    // once the budget is back — and a pile of receipts must
+                    // not leave one failure line each.
+                    $attachmentRepository->clearExtractionAttempt($attachmentId);
+                } else {
+                    $this->logFailure($context, $attachmentId, $e->getMessage());
+                }
             }
         }
 

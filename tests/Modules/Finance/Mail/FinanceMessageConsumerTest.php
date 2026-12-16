@@ -1234,6 +1234,31 @@ class FinanceMessageConsumerTest extends TestCase
         $this->assertEquals($tomorrow, $result->retryAfter);
     }
 
+    /**
+     * #1835: a readable PDF is filed and the scanned JPEG next to it was
+     * refused by the daily AI budget. The message still asks to come back
+     * when the budget is back — the filed PDF is skipped on the next pass —
+     * instead of dropping the JPEG for good.
+     */
+    public function testASpentDailyBudgetStillAsksForAnotherPassAfterAReceiptWasFiled(): void
+    {
+        $tomorrow = new \DateTimeImmutable('tomorrow');
+        $filed = [];
+
+        $result = $this->consumer($filed, attachmentText: $this->readerAnswering(
+            [88 => "FACTURE\nTotal: 42.50 EUR"],
+            failed: true,
+            deferredUntil: $tomorrow
+        ))->analyzeStored($this->generalMessage([
+            $this->storedAttachment(88),
+            $this->storedAttachment(89, 'ticket.jpg', 'image/jpeg'),
+        ]));
+
+        $this->assertCount(1, $filed);
+        $this->assertFalse($result->readingFailed);
+        $this->assertEquals($tomorrow, $result->retryAfter);
+    }
+
     /** A receipt already filed is not worth a second provider call to re-learn. */
     public function testAReadingThatFailedAfterSomethingWasFiledAsksForNothingMore(): void
     {

@@ -68,12 +68,7 @@ final class ConfigControllerBudgetTest extends TestCase
             $twig->addGlobal($key, $value);
         }
 
-        $this->settings = new class ([DailyCallBudget::SETTING_CAP => '3']) extends InMemorySettingService {
-            public function set(string $key, string $value, ?string $moduleId = null): void
-            {
-                $this->values[$key] = $value;
-            }
-        };
+        $this->settings = new InMemorySettingService([DailyCallBudget::SETTING_CAP => '3']);
         $journal = new JournalService(new JournalRepository($this->pdo));
         $this->budget = new DailyCallBudget(new CallBudgetRepository($this->pdo), $this->settings, $journal);
         $this->controller = new ConfigController(
@@ -195,6 +190,31 @@ final class ConfigControllerBudgetTest extends TestCase
         $this->assertNotFalse($row);
         $context = json_decode((string) $row->fetchColumn(), true);
         $this->assertSame(['old_cap' => 3, 'new_cap' => 7], $context);
+    }
+
+    /**
+     * The cap is stored first: a journal that cannot be written must not make
+     * the page say it was refused — the card would then show a value the
+     * database no longer holds.
+     */
+    public function testAJournalThatCannotBeWrittenDoesNotUndoOrDisownTheSavedCap(): void
+    {
+        $this->pdo->exec('DROP TABLE event_log');
+
+        $answer = $this->post(['cap' => '7']);
+
+        $this->assertTrue($answer['success']);
+        $this->assertSame(7, $answer['budget']['cap']);
+        $this->assertSame('7', $this->settings->values[DailyCallBudget::SETTING_CAP]);
+    }
+
+    /** The audited route is the only writer: the generic settings page must not list the cap. */
+    public function testTheCapIsNotEditableThroughTheGenericSettingsRoute(): void
+    {
+        $manifest = json_decode((string) file_get_contents(dirname(__DIR__, 4) . '/modules/llm_connector/module.json'), true);
+        $settings = array_column($manifest['settings'], null, 'key');
+
+        $this->assertFalse($settings[DailyCallBudget::SETTING_CAP]['editable']);
     }
 
     public function testAMissingCsrfTokenIsRefused(): void
