@@ -44,6 +44,9 @@ final class ShortUrlFailureThrottle
     /** The key of this limit among the human-check counters. */
     public const FORM_KEY = 'short_url_miss';
 
+    /** The answer to a refused request. It names no limit and no remedy beyond waiting. */
+    public const REFUSAL_MESSAGE = 'Trop de demandes. Veuillez réessayer dans une heure.';
+
     public function __construct(
         private HumanCheckRateLimitRepository $attempts,
         private EncryptionService $encryption,

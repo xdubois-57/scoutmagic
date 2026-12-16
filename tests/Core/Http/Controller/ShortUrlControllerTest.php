@@ -77,6 +77,7 @@ class ShortUrlControllerTest extends TestCase
         $this->assertSame(429, $refused->getStatusCode());
         $this->assertArrayNotHasKey('Location', $refused->getHeaders());
         $this->assertSame('3600', $refused->getHeaders()['Retry-After']);
+        $this->assertSame('Trop de demandes. Veuillez réessayer dans une heure.', $refused->getBody());
     }
 
     /** Good links do not spend the allowance: a scout hall shares one address. */

@@ -36,7 +36,7 @@ class ShortUrlController extends AbstractController
     {
         $clientIp = (string) $request->getServer('REMOTE_ADDR', '');
         if ($this->failureThrottle !== null && $this->failureThrottle->isRefused($clientIp)) {
-            return (new Response('Too Many Requests', 429))->setHeader('Retry-After', '3600');
+            return (new Response(ShortUrlFailureThrottle::REFUSAL_MESSAGE, 429))->setHeader('Retry-After', '3600');
         }
 
         $code = (string) ($params['code'] ?? '');
