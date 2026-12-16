@@ -355,6 +355,23 @@ class SqlParserTest extends TestCase
         $this->assertSame([['table' => 'badges', 'column' => 'icon']], $drops);
     }
 
+    /**
+     * `WHEN EMPTY` (#1736) marks the drop and nothing else: the statement
+     * after it is read as usual, and a plain drop carries no mark.
+     */
+    public function testParseDropsReadsWhenEmptyOnAColumnDrop(): void
+    {
+        $sql = "ALTER TABLE camp_places DROP COLUMN `address` WHEN EMPTY;\n"
+            . "ALTER TABLE camp_places DROP COLUMN legacy;\n"
+            . "ALTER TABLE camp_places DROP INDEX idx_old;";
+
+        $this->assertSame([
+            ['table' => 'camp_places', 'column' => 'address', 'when_empty' => true],
+            ['table' => 'camp_places', 'column' => 'legacy'],
+            ['table' => 'camp_places', 'index' => 'idx_old'],
+        ], $this->parser->parseDrops($sql));
+    }
+
     public function testParseDropsHandlesMultipleStatementsAndBackticks(): void
     {
         $sql = "ALTER TABLE `badges` DROP COLUMN `icon`;\nALTER TABLE members DROP COLUMN legacy_flag;";

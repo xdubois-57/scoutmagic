@@ -426,9 +426,17 @@ class SqlParser
      * allows. The table form exists because the comparator likewise never
      * removes a table a module stopped declaring.
      *
+     * A column drop may end in `WHEN EMPTY` (issue #1736): the column is
+     * then dropped only once no row holds a value in it. It is for a column
+     * whose values the application carries over lazily — encrypted into a
+     * new column, the old one emptied as it goes — so that the drop can
+     * ship without racing the carry-over. It is not SQL; MigrationRunner
+     * builds the statement it runs itself.
+     *
      * @return array<array{
      *     table: string,
-     *     column: string
+     *     column: string,
+     *     when_empty?: true
      * }|array{table: string, constraint: string}|array{table: string, index: string}
      *  |array{table: string, drop_table: true}>
      */
@@ -449,7 +457,8 @@ class SqlParser
     /**
      * @return array<array{
      *     table: string,
-     *     column: string
+     *     column: string,
+     *     when_empty?: true
      * }|array{table: string, constraint: string}|array{table: string, index: string}
      *  |array{table: string, drop_table: true}>
      */
@@ -459,15 +468,19 @@ class SqlParser
 
         $drops = [];
         $pattern = '/ALTER\s+TABLE\s+[`]?(\w+)[`]?\s+DROP\s+'
-            . '(?:COLUMN\s+[`]?(\w+)[`]?|FOREIGN\s+KEY\s+[`]?(\w+)[`]?|INDEX\s+[`]?(\w+)[`]?)/si';
+            . '(?:COLUMN\s+[`]?(\w+)[`]?(\s+WHEN\s+EMPTY\b)?|FOREIGN\s+KEY\s+[`]?(\w+)[`]?|INDEX\s+[`]?(\w+)[`]?)/si';
         if (preg_match_all($pattern, $sql, $matches, PREG_SET_ORDER)) {
             foreach ($matches as $m) {
                 if (($m[2] ?? '') !== '') {
-                    $drops[] = ['table' => $m[1], 'column' => $m[2]];
-                } elseif (($m[3] ?? '') !== '') {
-                    $drops[] = ['table' => $m[1], 'constraint' => $m[3]];
+                    $drop = ['table' => $m[1], 'column' => $m[2]];
+                    if (($m[3] ?? '') !== '') {
+                        $drop['when_empty'] = true;
+                    }
+                    $drops[] = $drop;
+                } elseif (($m[4] ?? '') !== '') {
+                    $drops[] = ['table' => $m[1], 'constraint' => $m[4]];
                 } else {
-                    $drops[] = ['table' => $m[1], 'index' => $m[4]];
+                    $drops[] = ['table' => $m[1], 'index' => $m[5]];
                 }
             }
         }

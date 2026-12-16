@@ -56,9 +56,9 @@ CREATE TABLE IF NOT EXISTS camp_places (
     -- No blind index: nothing looks a place up by its exact address. It
     -- used to be a clear `address VARCHAR(255)`; that column no longer
     -- appears here, so MigrationRunner leaves it on an upgraded database,
-    -- and PlaceRepository encrypts and empties it on the first read. No
-    -- drops.sql line removes it yet: dropping it in the same release would
-    -- race that carry-over and lose the addresses not carried over.
+    -- and PlaceRepository encrypts and empties it on the first read.
+    -- drops.sql drops it once it is empty (issue #1736): dropping it
+    -- earlier would lose the addresses not carried over.
     address_encrypted BLOB NULL,
     postal_code VARCHAR(20) NULL,
     city VARCHAR(120) NULL,

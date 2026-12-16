@@ -18,10 +18,9 @@ use Core\Security\EncryptionService;
  * `retro_boards.close_notify_email` was a clear `VARCHAR(255)` holding an
  * e-mail address — personal data, which SECURITY.md §5 wants encrypted at
  * rest. It is now `close_notify_email_encrypted` with a blind index. The
- * old column no longer appears in schema.sql, so MigrationRunner leaves it
- * on an upgraded database (its data-loss safety net), and drops.sql does
- * not drop it either, because doing both in one release would race this
- * carry-over.
+ * old column no longer appears in schema.sql, and drops.sql drops it only
+ * once it is empty (`WHEN EMPTY`, issue #1736): an earlier drop would race
+ * this carry-over.
  *
  * The same carry-over as
  * `Modules\Rental\Repository\RentalBookingRepository::adoptLegacyCountryColumn()`,

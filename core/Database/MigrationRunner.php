@@ -870,6 +870,14 @@ class MigrationRunner
      * to run on every request — a no-op once applied, and a no-op on fresh
      * installs that never had it.
      *
+     * A column drop marked `WHEN EMPTY` (issue #1736) also waits until no
+     * row holds a value in that column — see columnStillHoldsValues(). A
+     * drop that waits is journaled and tried again by the next migration,
+     * which runs when the schema set next changes; meanwhile the column
+     * stays, emptied by its carry-over. It is not a warning: values not yet
+     * carried over are the normal state of an installation nobody has used
+     * since its update.
+     *
      * Kept atomic (not chunked/checkpointed) deliberately: drops.sql files
      * are small, hand-curated, and rare, unlike the potentially large
      * per-table introspection this class chunks elsewhere.
@@ -887,6 +895,10 @@ class MigrationRunner
             foreach ($this->parser->parseDropsFile($dropsFile) as $drop) {
                 $statement = $this->explicitDropStatement($drop);
                 if ($statement === null) {
+                    continue;
+                }
+                if (isset($drop['when_empty']) && $this->columnStillHoldsValues($pdo, $drop)) {
+                    $this->journalDeferredDrop($drop);
                     continue;
                 }
 
@@ -976,6 +988,57 @@ class MigrationRunner
         }
 
         return $this->introspectionCache;
+    }
+
+    /**
+     * Whether a `WHEN EMPTY` column drop must wait: some row still holds a
+     * value in the column (anything but NULL or the empty string), or the
+     * question could not be answered. An unanswered question is not an
+     * empty column — this mechanism destroys data, so doubt keeps it.
+     *
+     * The names come from SqlParser, which only accepts `\w+`.
+     *
+     * @param array<string, string|true> $drop
+     */
+    private function columnStillHoldsValues(\PDO $pdo, array $drop): bool
+    {
+        $table = (string) $drop['table'];
+        $column = (string) $drop['column'];
+
+        try {
+            $statement = $pdo->query(
+                "SELECT 1 FROM `{$table}` WHERE `{$column}` IS NOT NULL AND `{$column}` <> '' LIMIT 1"
+            );
+
+            return $statement === false || $statement->fetchColumn() !== false;
+        } catch (\PDOException) {
+            return true;
+        }
+    }
+
+    /**
+     * Record a `WHEN EMPTY` drop that waited because its column still holds
+     * values. Names only, never a value or a count, as journalDrop().
+     *
+     * @param array<string, string|true> $drop
+     */
+    private function journalDeferredDrop(array $drop): void
+    {
+        if ($this->journal === null) {
+            return;
+        }
+
+        try {
+            $this->journal->log(
+                'core',
+                'schema_drop_deferred',
+                'info',
+                'Suppression de colonne reportée : la colonne contient encore des valeurs',
+                ['table' => (string) $drop['table'], 'column' => (string) $drop['column']]
+            );
+        } catch (\Throwable) {
+            // Best-effort, as journalDrop().
+        }
     }
 
     /**
