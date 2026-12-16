@@ -12583,7 +12583,12 @@ if ($isEnabled('covoiturage')) {
                         new \Core\Geo\GeocodingService((string) ($settingService->get('base_url') ?? ''))
                     ),
                     new \Core\Geo\RoutingService((string) ($settingService->get('base_url') ?? '')),
-                    new \Core\Geo\GeocodingThrottle($pdo, null, null, \Core\Geo\GeocodingThrottle::ROUTING_LOCK_NAME)
+                    new \Core\Geo\GeocodingThrottle($pdo, null, null, \Core\Geo\GeocodingThrottle::ROUTING_LOCK_NAME),
+                    new \Modules\Covoiturage\Service\TravelLookupBudget(
+                        $pdo,
+                        new \Core\Security\HumanCheck\HumanCheckRateLimitRepository($pdo),
+                        $encryptionService
+                    )
                 )
                 : new \Modules\Covoiturage\Service\DeparturePlanner($calendarServiceForOthers),
             (string) ($settingService->get(\Core\Config\UnitAddresses::PREMISES_ADDRESS) ?? '')

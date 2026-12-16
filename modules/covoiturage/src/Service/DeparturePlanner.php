@@ -54,7 +54,10 @@ final class DeparturePlanner
         private readonly ?CalendarEventLookupInterface $calendar,
         private readonly ?AddressLocator $locator = null,
         private readonly ?RoutingService $router = null,
-        private readonly ?GeocodingThrottle $routingThrottle = null
+        private readonly ?GeocodingThrottle $routingThrottle = null,
+        // Null leaves the lookups uncounted (tests); production always
+        // wires it (issue #1536).
+        private readonly ?TravelLookupBudget $budget = null
     ) {
     }
 
@@ -74,11 +77,17 @@ final class DeparturePlanner
 
     /**
      * Minutes by car from what the driver typed to the carpool's place, or
-     * null — whatever the reason.
+     * null — whatever the reason, an account past its TravelLookupBudget
+     * included.
      */
     public function travelMinutes(Carpool $carpool, string $from, int $accountId): ?int
     {
         if ($this->locator === null || $this->router === null || $this->routingThrottle === null) {
+            return null;
+        }
+        // Before either site-wide slot is asked for: an account past its
+        // budget must not delay anybody else's lookup (issue #1536).
+        if ($this->budget !== null && !$this->budget->admit($accountId)) {
             return null;
         }
 
