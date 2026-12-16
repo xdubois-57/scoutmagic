@@ -282,6 +282,11 @@ class InboundMailboxRepository
      * disabled from the list in the meantime must stay disabled — so the
      * configuration form never writes the enabled state it read earlier.
      *
+     * A new password, when given, is written by the same statement as the
+     * server it is for (#1542 review): a connection test reading the row
+     * between two writes would otherwise pair the new server with the old
+     * password.
+     *
      * @param string[] $folders
      */
     public function updateConnection(
@@ -290,22 +295,30 @@ class InboundMailboxRepository
         int $port,
         string $encryption,
         string $username,
-        array $folders
+        array $folders,
+        #[\SensitiveParameter] ?string $password = null
     ): void {
-        $stmt = $this->pdo->prepare(
-            'UPDATE inbound_mailboxes
-                SET host = ?, port = ?, encryption = ?, username_encrypted = ?, folders = ?, updated_at = ?
-              WHERE id = ?'
-        );
-        $stmt->execute([
+        $values = [
             $host,
             $port,
             $encryption,
             $this->encryption->encrypt($username, 'inbound_mailboxes.username'),
             implode("\n", $folders),
             self::now(),
-            $id,
-        ]);
+        ];
+        $setPassword = '';
+        if ($password !== null && $password !== '') {
+            $setPassword = ', password_encrypted = ?';
+            $values[] = $this->encryption->encrypt($password, 'inbound_mailboxes.password');
+        }
+        $values[] = $id;
+        $stmt = $this->pdo->prepare(
+            'UPDATE inbound_mailboxes
+                SET host = ?, port = ?, encryption = ?, username_encrypted = ?, folders = ?, updated_at = ?'
+                . $setPassword . '
+              WHERE id = ?'
+        );
+        $stmt->execute($values);
     }
 
     /**

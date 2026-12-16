@@ -271,13 +271,10 @@ class MailboxAdminService
             $port,
             self::normaliseEncryption($encryption),
             $username,
-            $folders
+            $folders,
+            $password
         );
         $this->repository->setSentFolder($id, $sentFolder);
-
-        if ($password !== '') {
-            $this->repository->setPassword($id, $password);
-        }
     }
 
     /**

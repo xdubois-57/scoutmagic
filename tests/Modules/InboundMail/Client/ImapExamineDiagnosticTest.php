@@ -94,6 +94,26 @@ final class ImapExamineDiagnosticTest extends TestCase
             $client->disconnect();
         }
     }
+
+    /** #1542 review: a short password between guillemets, through the installed library. */
+    public function testAShortPasswordBetweenGuillemetsNeverReachesTheJournal(): void
+    {
+        $credentials = new MailboxCredentials('box@example.test', 's3cr3t');
+        $server = new ExamineReplyProtocol("A1 NO [ALERT] Mot de passe «s3cr3t» refusé\r\n");
+        $client = new ImapMailboxClient(new ScriptedImapManager($server));
+        $client->connect(new Mailbox(1, ProviderType::IMAP, 'imap.example.test', 993, 'ssl',
+            $credentials->username, ['INBOX'], true, SyncState::NEVER), $credentials);
+
+        try {
+            $client->folderState('INBOX');
+            self::fail('The server refused EXAMINE.');
+        } catch (MailboxConnectionException $error) {
+            $diagnostic = MailboxFailureDiagnostic::from($error, $credentials);
+            self::assertStringNotContainsString('s3cr3t', (string) $diagnostic->details['server_response']);
+        } finally {
+            $client->disconnect();
+        }
+    }
 }
 
 /** Only the socket is scripted: EXAMINE parsing and validation are the installed library's. */
