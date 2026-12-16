@@ -117,6 +117,16 @@ class AttachmentTextReader
      */
     private bool $readingFailed = false;
 
+    /**
+     * Set when the LAST call to {@see read()} was refused by the
+     * installation's daily AI budget (#1835): the document was never put to
+     * the model, and the budget comes back at this time. It also sets
+     * {@see self::$readingFailed}, so a caller that knows nothing about the
+     * budget keeps behaving as it did; one that does can ask to be called
+     * again then instead of spending a retry on a day that cannot succeed.
+     */
+    private ?\DateTimeImmutable $deferredUntil = null;
+
     public function __construct(
         private StoredFileReader $files,
         private ?PdfTextExtractor $pdf = null,
@@ -182,6 +192,7 @@ class AttachmentTextReader
     private function readAll(array $attachments, bool $ocrOnlyWhenNothingElseAnswered): array
     {
         $this->readingFailed = false;
+        $this->deferredUntil = null;
         $pdf = $this->pdf ?? new PdfTextExtractor();
         $texts = [];
         $read = 0;
@@ -242,6 +253,12 @@ class AttachmentTextReader
         return $this->readingFailed;
     }
 
+    /** {@see self::$deferredUntil}. */
+    public function deferredUntil(): ?\DateTimeImmutable
+    {
+        return $this->deferredUntil;
+    }
+
     /**
      * What the model reads off a picture of a document.
      *
@@ -298,7 +315,14 @@ class AttachmentTextReader
                             : 'image/jpeg',
                     ]]
                 ));
-            } catch (LlmException) {
+            } catch (LlmException $e) {
+                if ($e->availableAgainAt !== null) {
+                    // The daily budget is spent: the next attachments would
+                    // be refused too, so stop here (#1835).
+                    $this->deferredUntil = $e->availableAgainAt;
+                    $this->readingFailed = true;
+                    break;
+                }
                 // The provider is down, rate-limiting, or timing out.
                 // Swallowing it is right — a stay must never cost a
                 // synchronisation pass — but calling it « ce document ne

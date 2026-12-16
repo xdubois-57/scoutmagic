@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\LlmConnector\Provider;
 
 use Modules\LlmConnector\Api\LlmException;
+use Modules\LlmConnector\Service\DailyCallBudget;
 
 /**
  * Mistral AI provider implementation.
@@ -22,9 +23,15 @@ class MistralProvider implements LlmProviderInterface
 
     public function __construct(
         private string $apiEndpoint,
-        private string $apiKey
+        private string $apiKey,
+        /**
+         * The daily call budget (#1835). Null only for a test with no
+         * database: every production construction passes it, and
+         * Tests\Architecture\LlmCallsAreBudgetedTest holds that.
+         */
+        ?DailyCallBudget $budget = null
     ) {
-        $this->http = new HttpTransport();
+        $this->http = new HttpTransport(budget: $budget);
     }
 
     /** Scope for the authoritative capabilities returned by this configuration. */
@@ -94,7 +101,13 @@ class MistralProvider implements LlmProviderInterface
 
         $body = $this->buildRequestBody($modelId, $messages, $options);
 
-        $response = $this->http->postJson($url, $this->headers(), $body, $timeout);
+        $response = $this->http->postJson(
+            $url,
+            $this->headers(),
+            $body,
+            $timeout,
+            self::budgetCategory($options)
+        );
 
         // A non-2xx never reaches this point (HttpTransport rejects it);
         // this still catches an error object returned with a 200.
@@ -205,5 +218,12 @@ class MistralProvider implements LlmProviderInterface
         }
 
         return $parts !== [] ? implode("\n\n", $parts) : null;
+    }
+
+    /** @param array<string, mixed> $options */
+    private static function budgetCategory(array $options): string
+    {
+        return is_string($options['budget_category'] ?? null)
+            ? $options['budget_category'] : DailyCallBudget::CATEGORY_OTHER;
     }
 }

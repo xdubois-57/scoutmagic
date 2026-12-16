@@ -86,6 +86,11 @@ class ObjectStorageErrorExplainer
         try {
             $response = $this->llmConnector->complete($request);
         } catch (LlmException $e) {
+            if ($e->isLocalBudgetRefusal()) {
+                // The daily AI budget (#1835): the connector's own sentence
+                // is written for the reader and says it will not work today.
+                throw new StorageLocationException($e->getMessage(), 0, $e);
+            }
             // Appending the connector's message used to quote the AI
             // provider's own HTTP body onto the configuration page — one
             // third party's error text explaining another's.

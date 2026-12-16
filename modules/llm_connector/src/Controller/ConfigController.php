@@ -22,6 +22,7 @@ use Modules\LlmConnector\Provider\ModelProbeCache;
 use Modules\LlmConnector\Provider\ScalewayProvider;
 use Modules\LlmConnector\Repository\ProviderModelRepository;
 use Modules\LlmConnector\Repository\ProviderRepository;
+use Modules\LlmConnector\Service\DailyCallBudget;
 use Modules\LlmConnector\Service\LastFailureStore;
 use Modules\LlmConnector\Service\OcrModelSelector;
 use Modules\LlmConnector\Service\ProviderCatalogRefresher;
@@ -40,7 +41,9 @@ class ConfigController extends AbstractController
         private SchedulerService $schedulerService,
         private JournalService $journalService,
         /** Cleared by a passing test of the provider the site uses. */
-        private ?LastFailureStore $lastFailure = null
+        private ?LastFailureStore $lastFailure = null,
+        /** The daily call budget (#1835): shown on the page, spent by the connection test. */
+        private ?DailyCallBudget $budget = null
     ) {
     }
 
@@ -97,7 +100,93 @@ class ConfigController extends AbstractController
             'capable_model' => $capableModel,
             'ocr_model' => $ocrModel,
             'available_drivers' => $this->getAvailableDrivers(),
+            'budget' => $this->budgetView(),
         ]);
+    }
+
+    /**
+     * GET /config/llm/budget — today's figures, for the card to refresh
+     * itself. Read-only; never calls the provider.
+     *
+     * @param array<string, string> $params
+     */
+    public function budget(Request $request, array $params): Response
+    {
+        return $this->json(['success' => true, 'budget' => $this->budgetView()]);
+    }
+
+    /**
+     * POST /config/llm/budget — saves the daily cap. The card saves on
+     * change, so this answers with the refreshed figures: what was consumed
+     * today is untouched, only the ceiling moves, and a raised cap takes
+     * effect on the very next call.
+     *
+     * @param array<string, string> $params
+     */
+    public function saveBudget(Request $request, array $params): Response
+    {
+        $json = json_decode($request->getRawBody(), true);
+        if (!is_array($json)) {
+            return $this->json(['success' => false, 'error' => 'Requête invalide.']);
+        }
+        if (($guard = $this->guardCsrfJson($request, (string) ($json['_csrf_token'] ?? ''))) !== null) {
+            return $guard;
+        }
+        if ($this->budget === null) {
+            return $this->json(['success' => false, 'error' => 'Le plafond n\'a pas pu être enregistré.']);
+        }
+
+        $rawCap = $json['cap'] ?? '';
+        $previous = $this->budget->cap();
+        $error = is_string($rawCap) || is_int($rawCap) ? $this->budget->saveCap((string) $rawCap) : 'Valeur invalide.';
+        if ($error !== null) {
+            return $this->json(['success' => false, 'error' => $error]);
+        }
+
+        // The cap is stored: that is the answer, whatever the audit line
+        // does. A journal that cannot be written must not make the page
+        // claim the cap was refused — the card would then show a value the
+        // database no longer holds.
+        try {
+            $this->journalService->log(
+                'llm_connector',
+                'llm_daily_cap_changed',
+                'info',
+                'Plafond journalier d\'appels IA modifié',
+                ['old_cap' => $previous, 'new_cap' => $this->budget->cap()],
+                AuthSession::getUserAccountId()
+            );
+        } catch (\Throwable) {
+            error_log('ScoutMagic: the daily AI call cap was saved but its journal entry could not be written.');
+        }
+
+        return $this->json(['success' => true, 'budget' => $this->budgetView()]);
+    }
+
+    /**
+     * What the « Budget IA » card draws — plain figures and sentences, the
+     * same shape on first render and on every refresh.
+     *
+     * @return array<string, mixed>|null null when this controller has no budget (a narrow test)
+     */
+    private function budgetView(): ?array
+    {
+        if ($this->budget === null) {
+            return null;
+        }
+
+        $snapshot = $this->budget->snapshot();
+
+        return [
+            'available' => $snapshot['available'],
+            'used' => $snapshot['used'],
+            'cap' => $snapshot['cap'],
+            'remaining' => $snapshot['remaining'],
+            'exhausted' => $snapshot['exhausted'],
+            'percent' => $snapshot['cap'] > 0 ? min(100, (int) floor($snapshot['used'] * 100 / $snapshot['cap'])) : 0,
+            'resets_at' => 'minuit',
+            'categories' => $snapshot['categories'],
+        ];
     }
 
     /**
@@ -353,9 +442,9 @@ class ConfigController extends AbstractController
     ): \Modules\LlmConnector\Provider\LlmProviderInterface
     {
         return match ($driver) {
-            'anthropic' => new AnthropicProvider($apiEndpoint, $apiKey),
-            'mistral' => new MistralProvider($apiEndpoint, $apiKey),
-            'scaleway' => new ScalewayProvider($apiEndpoint, $apiKey),
+            'anthropic' => new AnthropicProvider($apiEndpoint, $apiKey, $this->budget),
+            'mistral' => new MistralProvider($apiEndpoint, $apiKey, $this->budget),
+            'scaleway' => new ScalewayProvider($apiEndpoint, $apiKey, [], $this->budget),
             default => throw new \RuntimeException("Unknown driver: {$driver}"),
         };
     }

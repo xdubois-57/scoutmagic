@@ -145,6 +145,11 @@ class ModerationService
         try {
             $response = $this->llmConnector->complete($request);
         } catch (LlmException $e) {
+            if ($e->isLocalBudgetRefusal()) {
+                // The daily AI budget (#1835): the connector's sentence is
+                // written for the reader and says it will not work today.
+                throw new RetroException($e->getMessage(), RetroException::TYPE_GENERIC, null, $e);
+            }
             // Same leak as SummaryService::generate(): the provider's own
             // words must not be appended to a sentence the author reads.
             throw new RetroException(

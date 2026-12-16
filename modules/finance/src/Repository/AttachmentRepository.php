@@ -601,6 +601,17 @@ class AttachmentRepository
     }
 
     /**
+     * Forgets an extraction attempt that never reached the model (#1835): the
+     * daily AI budget refused the request locally, so nothing was read and the
+     * receipt must stay one the catch-up offers again.
+     */
+    public function clearExtractionAttempt(int $id): void
+    {
+        $this->pdo->prepare('UPDATE finance_attachments SET extraction_attempted_at = NULL WHERE id = ?')
+            ->execute([$id]);
+    }
+
+    /**
      * Active receipts the AI reading has never run on, oldest first: no
      * suggestion of any kind, and no attempt recorded. A receipt a person
      * filled in by hand carries `suggested_source = 'manual'` and is not
@@ -624,6 +635,17 @@ class AttachmentRepository
     {
         $stmt = $this->pdo->prepare('UPDATE finance_attachments SET matching_ai_attempted_at = ? WHERE id = ?');
         $stmt->execute([(new \DateTimeImmutable())->format('Y-m-d H:i:s'), $id]);
+    }
+
+    /**
+     * Takes back the « the AI pass was run » marker: the question was never
+     * put (the daily AI budget refused it, #1835), and the screen must not
+     * say « IA : aucun mouvement trouvé » about it.
+     */
+    public function clearAiMatchAttempt(int $id): void
+    {
+        $this->pdo->prepare('UPDATE finance_attachments SET matching_ai_attempted_at = NULL WHERE id = ?')
+            ->execute([$id]);
     }
 
     /**

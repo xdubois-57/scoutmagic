@@ -779,6 +779,29 @@ class CampsMessageConsumerTest extends TestCase
         $this->assertFalse($result->readingFailed);
     }
 
+    /**
+     * #1835: the installation's daily AI budget refused the reading. The
+     * message is asked about again when it is back — not read as « nothing »,
+     * and not a failed reading that would use up one of its attempts.
+     */
+    public function testAMessageStoppedByTheDailyAiBudgetIsAskedAboutAgainWhenItIsBack(): void
+    {
+        $back = new \DateTimeImmutable('tomorrow');
+        $stayFromMail = $this->createStub(\Modules\Camps\Mail\StayFromMailService::class);
+        $stayFromMail->method('isAutomatic')->willReturn(true);
+        $stayFromMail->method('createFrom')->willReturn(null);
+        $stayFromMail->method('deferredUntilFor')->willReturn($back);
+
+        $result = (new CampsMessageConsumer(
+            $this->camps, $this->pdo, $this->encryption,
+            $this->dedicatedTo(self::DEDICATED_MAILBOX), null, null, $stayFromMail
+        ))->analyzeStored($this->unattachedMessage(self::DEDICATED_MAILBOX));
+
+        $this->assertTrue($result->isEmpty());
+        $this->assertSame($back, $result->retryAfter);
+        $this->assertFalse($result->readingFailed);
+    }
+
     public function testTheChiefsAreToldOfAStayCreatedFromAMessage(): void
     {
         $stayFromMail = $this->createStub(\Modules\Camps\Mail\StayFromMailService::class);

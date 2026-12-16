@@ -54,10 +54,16 @@ l’unité.
 
 ## Les coûts
 
-Le fournisseur facture directement l’unité ; le site n’affiche ni compteur
-ni budget. La catégorisation IA des finances et la modération automatique
-des groupes peuvent multiplier les appels : surveillez le tableau de bord
-du fournisseur.
+Le fournisseur facture directement l’unité. Pour qu’un emballement ne vide
+pas le compte, le site compte chaque appel et s’arrête au **plafond
+journalier** (1 000 appels par défaut, remis à zéro à minuit). La carte
+« Budget IA » de la page de configuration montre la consommation du jour ;
+le plafond s’y modifie et s’enregistre tout seul.
+
+Une fois atteint, les fonctions IA sont indisponibles jusqu’au lendemain et
+un point d’attention vous prévient ; le reste du site fonctionne. Un courrier
+dont la lecture est refusée est relu le lendemain. Le plafond compte les
+appels, pas les euros : surveillez aussi le tableau de bord du fournisseur.
 
 Chez Scaleway, la vérification peut ajouter trois petits appels de test au
 maximum par découverte, arrêtés au premier succès. Une réussite est

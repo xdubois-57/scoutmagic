@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\LlmConnector\Provider;
 
 use Modules\LlmConnector\Api\LlmException;
+use Modules\LlmConnector\Service\DailyCallBudget;
 
 /**
  * Anthropic Messages API provider implementation.
@@ -29,9 +30,15 @@ class AnthropicProvider implements LlmProviderInterface
 
     public function __construct(
         private string $apiEndpoint,
-        private string $apiKey
+        private string $apiKey,
+        /**
+         * The daily call budget (#1835). Null only for a test with no
+         * database: every production construction passes it, and
+         * Tests\Architecture\LlmCallsAreBudgetedTest holds that.
+         */
+        ?DailyCallBudget $budget = null
     ) {
-        $this->http = new HttpTransport();
+        $this->http = new HttpTransport(budget: $budget);
     }
 
     /**
@@ -117,7 +124,13 @@ class AnthropicProvider implements LlmProviderInterface
 
         $body = $this->buildRequestBody($modelId, $content, $effectiveSystem, $options);
 
-        $response = $this->http->postJson($url, $this->headers(), $body, $timeout);
+        $response = $this->http->postJson(
+            $url,
+            $this->headers(),
+            $body,
+            $timeout,
+            self::budgetCategory($options)
+        );
 
         // A non-2xx never reaches this point (HttpTransport rejects it); this
         // still catches an error object returned with a 200.
@@ -249,5 +262,12 @@ class AnthropicProvider implements LlmProviderInterface
         }
 
         return implode("\n", $texts);
+    }
+
+    /** @param array<string, mixed> $options */
+    private static function budgetCategory(array $options): string
+    {
+        return is_string($options['budget_category'] ?? null)
+            ? $options['budget_category'] : DailyCallBudget::CATEGORY_OTHER;
     }
 }

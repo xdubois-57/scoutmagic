@@ -612,6 +612,31 @@ class ReceiptMatchingServiceTest extends TestCase
         $this->assertSame([], $this->transactionAttachmentRepository->findTransactionIdsForAttachment($receipt->id));
     }
 
+    /**
+     * #1835: a question the connector refused to send (daily budget) was
+     * never put to the model. It must not mark the receipt « already asked »
+     * (the next pass would skip it for good), nor journal one line per
+     * receipt of the pile.
+     */
+    public function testASpentDailyBudgetDoesNotMarkTheReceiptAsAskedNorJournal(): void
+    {
+        $receipt = $this->createReceipt(12.50, '2026-10-01', '2026-10-01 10:00:00');
+        $this->createTransaction('2026-10-05', -99.0, 'Montant différent');
+
+        $llmConnector = $this->createStub(LlmConnectorInterface::class);
+        $llmConnector->method('isAvailable')->willReturn(true);
+        $llmConnector->method('isTierAvailable')->willReturn(true);
+        $llmConnector->method('complete')->willThrowException(LlmException::dailyBudgetReached(new \DateTimeImmutable('tomorrow')));
+
+        $this->service($llmConnector)->matchReceipt($receipt);
+
+        $updated = $this->attachmentRepository->findById($receipt->id);
+        $this->assertNotNull($updated);
+        $this->assertNull($updated->matchingAiAttemptedAt);
+        $this->assertSame([], $this->journalTypes());
+        $this->assertSame([], $this->transactionAttachmentRepository->findTransactionIdsForAttachment($receipt->id));
+    }
+
     public function testAiMatchOnlySharesCandidatesWithinThreeWeeksOfTheReferenceDate(): void
     {
         $receipt = $this->createReceipt(12.50, '2026-10-01', '2026-10-01 10:00:00');

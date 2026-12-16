@@ -59,7 +59,14 @@ class LlmConnectorService implements LlmConnectorInterface
          *
          * @var (\Closure(string): bool)|null
          */
-        private ?\Closure $endpointIsStillSafe = null
+        private ?\Closure $endpointIsStillSafe = null,
+        /**
+         * The daily call budget (#1835), handed to every driver this
+         * service builds: it is spent inside Provider\HttpTransport, once
+         * per request actually sent, so this façade never counts itself.
+         * Null only for a narrow test with no database.
+         */
+        private ?DailyCallBudget $budget = null
     ) {
     }
 
@@ -134,6 +141,9 @@ class LlmConnectorService implements LlmConnectorInterface
             'attachments' => $request->attachments,
             'response_schema' => $request->responseSchema,
             'max_tokens' => $request->maxTokens ?? self::DEFAULT_MAX_TOKENS,
+            // Statistics only; the tier is the one technical category a
+            // request reliably carries.
+            'budget_category' => $request->tier->value,
         ];
 
         if ($request->timeoutSeconds !== null) {
@@ -143,6 +153,17 @@ class LlmConnectorService implements LlmConnectorInterface
         try {
             $providerResponse = $driverInstance->complete($model['model_id'], $request->prompt, $options);
         } catch (LlmException $e) {
+            if ($e->isLocalBudgetRefusal()) {
+                // Refused on this side before any request: not a provider
+                // failure, so no « dernier appel en échec », no
+                // `llm_request_failed` per refusal (DailyCallBudget journals
+                // the day's cap once). A counter that could not be used is
+                // the one case worth a line each time — it is a fault.
+                if ($e->getCode() === LlmException::BUDGET_UNAVAILABLE) {
+                    $this->journalRefusal($e, $request->tier, (string) $provider['name'], $model['model_id']);
+                }
+                throw $e;
+            }
             if ($driverInstance instanceof ScalewayProvider && ScalewayProvider::isUnsupportedRoute($e)) {
                 $this->recordUnsupportedModel($provider['id'], $driverInstance->probeScope(), $model['model_id']);
             }
@@ -362,9 +383,9 @@ class LlmConnectorService implements LlmConnectorInterface
         array $verifiedImageModels = []
     ): LlmProviderInterface {
         return match ($driver) {
-            'anthropic' => new AnthropicProvider($apiEndpoint, $apiKey),
-            'mistral' => new MistralProvider($apiEndpoint, $apiKey),
-            'scaleway' => new ScalewayProvider($apiEndpoint, $apiKey, $verifiedImageModels),
+            'anthropic' => new AnthropicProvider($apiEndpoint, $apiKey, $this->budget),
+            'mistral' => new MistralProvider($apiEndpoint, $apiKey, $this->budget),
+            'scaleway' => new ScalewayProvider($apiEndpoint, $apiKey, $verifiedImageModels, $this->budget),
             default => throw LlmException::unknownDriver($driver),
         };
     }

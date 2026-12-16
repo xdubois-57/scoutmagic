@@ -51,7 +51,11 @@ class OcrModelSelector
 
         $queryModelId = $fallback['cheap'];
         try {
-            $response = $provider->complete($queryModelId, $this->buildPrompt($catalog));
+            $response = $provider->complete(
+                $queryModelId,
+                $this->buildPrompt($catalog),
+                ['budget_category' => DailyCallBudget::CATEGORY_SELECTION]
+            );
             $json = $this->extractJson($response->content);
             $selection = $json === null ? null : json_decode($json, true);
         } catch (\Throwable $error) {

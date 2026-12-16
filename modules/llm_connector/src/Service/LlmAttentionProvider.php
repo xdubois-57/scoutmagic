@@ -30,7 +30,9 @@ class LlmAttentionProvider implements AttentionPointProvider
 {
     public function __construct(
         private LlmConnectorService $connector,
-        private LastFailureStore $lastFailure
+        private LastFailureStore $lastFailure,
+        /** Today's budget (#1835): « plafond atteint » is a state of its own, never a provider failure. */
+        private ?DailyCallBudget $budget = null
     ) {
     }
 
@@ -52,12 +54,26 @@ class LlmAttentionProvider implements AttentionPointProvider
             )];
         }
 
-        $failure = $this->lastFailure->lastFailure();
-        if ($failure === null) {
-            return [];
+        $points = [];
+        if ($this->budget !== null && $this->budget->isExhausted()) {
+            // Read from the counter, not from a failure: the provider is
+            // configured and healthy, this installation chose to stop here.
+            $points[] = new AttentionPoint(
+                title: 'Le plafond journalier d\'appels IA est atteint',
+                why: 'Les fonctions qui s\'appuient sur l\'IA sont indisponibles jusqu\'à demain minuit, ou jusqu\'à '
+                    . 'ce que le plafond soit relevé. Les autres fonctions du site restent utilisables.',
+                actionLabel: 'Voir le budget IA',
+                actionUrl: '/config/llm',
+                severity: AttentionPoint::SEVERITY_ATTENTION
+            );
         }
 
-        return [new AttentionPoint(
+        $failure = $this->lastFailure->lastFailure();
+        if ($failure === null) {
+            return $points;
+        }
+
+        return [...$points, new AttentionPoint(
             title: "Le dernier appel à l'intelligence artificielle a échoué",
             why: 'Le ' . $failure['at']->format('d/m/Y à H:i') . ', ' . self::cause($failure['code'])
                 . ", et aucun appel n'a réussi depuis. Les fonctions qui s'appuient sur l'IA échouent tant que "

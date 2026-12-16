@@ -182,3 +182,53 @@ Les tests des drivers parlent à un serveur local en http sur `127.0.0.1`. Ils
 construisent le service avec `endpointIsStillSafe`, qui remplace la
 vérification. Les tests de la vérification elle-même construisent le service
 sans ce paramètre.
+
+## Plafond journalier d’appels
+
+Issue #1835. `Service\DailyCallBudget` compte chaque requête envoyée à un
+fournisseur et refuse la suivante une fois le plafond du jour atteint
+(réglage `llm_daily_call_cap`, 1 000 par défaut, entier strictement positif ;
+une valeur illisible retombe sur le défaut, jamais sur « illimité »).
+
+Le décompte se fait à un seul endroit, `Provider\HttpTransport::postJson()`,
+après l’encodage et avant le réseau : les trois drivers et la sonde vision
+Scaleway passent par là, les lectures de catalogue (GET) sont gratuites. Le
+budget est un paramètre optionnel des drivers et du transport pour les tests ;
+`tests/Architecture/LlmCallsAreBudgetedTest` interdit qu’un code de
+production en construise un sans budget. La catégorie du compteur (`cheap`,
+`capable`, `ocr`, `selection`, `probe`, `other`) vient de `options['budget_category']`.
+
+`CallBudgetRepository::reserve()` est une seule instruction
+`UPDATE … WHERE calls_used < cap` (puis un `INSERT` pour la première requête
+du jour, avec reprise si deux requêtes se croisent) : pas de dépassement sous
+requêtes simultanées. Le jour est celui de Bruxelles ; les lignes de plus de
+62 jours sont purgées.
+
+Un refus lève `LlmException::DAILY_BUDGET_REACHED` (avec `availableAgainAt`,
+minuit) ; un compteur illisible lève `BUDGET_UNAVAILABLE` (fermé par défaut).
+`LlmException::isLocalBudgetRefusal()` les distingue d’une panne du
+fournisseur : `LlmConnectorService` ne les journalise pas comme
+`llm_request_failed` et ne les compte pas dans `LastFailureStore`. Les
+consommateurs qui lisent du courrier (location, finances, camps) demandent à
+être rappelés à `availableAgainAt` (`AnalysisResult::retryAfter`) au lieu de
+consommer une tentative.
+
+La page de configuration affiche la consommation (`GET /config/llm/budget`) et
+enregistre le plafond à chaque changement (`POST /config/llm/budget`, jeton
+CSRF, entrée au journal `llm_daily_cap_changed`). L’alerte est un point
+d’attention (`LlmAttentionProvider`) dérivé du compteur, plus une seule entrée
+de journal par jour (`llm_daily_budget_reached`, réservée par un `UPDATE` de
+`cap_notified_at`).
+
+Le plafond n’est modifiable que par la route auditée (`editable: false` dans
+le manifeste) : la page générique des réglages ne l’expose pas. L’écriture
+passe par `SettingService::setInternal()`, et une ligne de journal qui ne peut
+pas être écrite ne fait pas passer l’enregistrement pour un échec.
+
+Limites connues : un courrier dont la lecture est refusée plusieurs jours de
+suite est reporté au plus `MAX_DEFERRALS` (7) fois par le module de courrier
+entrant, puis abandonné avec une ligne de journal : le message est conservé et
+peut être relu à la main ; l’assistant d’aide débite son quota avant l’appel et une
+question peut coûter deux appels (sélection puis réponse) ; le classement du
+catalogue retombe sur ses niveaux heuristiques quand il est refusé ; le cache
+de réglages d’un processus planifié est celui du processus.

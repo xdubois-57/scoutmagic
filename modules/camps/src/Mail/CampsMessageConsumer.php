@@ -666,6 +666,14 @@ class CampsMessageConsumer implements
             return AnalysisResult::retryAfter($ceilingLifts);
         }
         if ($campId === null) {
+            // The installation's daily AI budget refused a reading (#1835):
+            // not « aucun séjour », and not a failed reading that would use
+            // up one of the message's attempts — « redemande-moi quand le
+            // budget est revenu ».
+            $budgetBack = $this->stayFromMail->deferredUntilFor($message);
+            if ($budgetBack !== null) {
+                return AnalysisResult::retryAfter($budgetBack);
+            }
             // « Rien » and « je n'ai pas pu lire » are different answers,
             // and until #172 they were the same one. A booking contract
             // that arrives as a scan is read by an OCR service, that

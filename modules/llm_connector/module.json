@@ -26,6 +26,24 @@
       }
     },
     {
+      "path": "/config/llm/budget",
+      "method": "GET",
+      "controller": "Modules\\LlmConnector\\Controller\\ConfigController",
+      "action": "budget",
+      "menu": "configuration",
+      "role_min": "superadmin",
+      "label": ""
+    },
+    {
+      "path": "/config/llm/budget",
+      "method": "POST",
+      "controller": "Modules\\LlmConnector\\Controller\\ConfigController",
+      "action": "saveBudget",
+      "menu": "configuration",
+      "role_min": "superadmin",
+      "label": ""
+    },
+    {
       "path": "/config/llm/providers",
       "method": "POST",
       "controller": "Modules\\LlmConnector\\Controller\\ConfigController",
@@ -45,6 +63,15 @@
     }
   ],
   "settings": [
+    {
+      "key": "llm_daily_call_cap",
+      "default_value": "1000",
+      "type": "number",
+      "validation_regex": "^[1-9][0-9]{0,8}$",
+      "editable": false,
+      "label": "Plafond journalier d'appels IA",
+      "description": "Nombre maximal d'appels envoyés au fournisseur d'intelligence artificielle par jour (minuit à minuit, heure de l'unité), toutes fonctions confondues. Un entier strictement positif ; il n'existe pas de mode illimité. Au plafond, les fonctions IA sont indisponibles jusqu'au lendemain, les autres restent utilisables."
+    },
     {
       "key": "llm_last_failure_at",
       "default_value": "",

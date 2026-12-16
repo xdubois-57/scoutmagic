@@ -987,6 +987,39 @@ class StayFromMailServiceTest extends TestCase
         // chef d'unité and this module's own users find it.
     }
 
+    /**
+     * #1835: a refusal by the daily AI budget is remembered with the day the
+     * budget comes back, so the consumer asks for the message again then; an
+     * ordinary outage carries none.
+     */
+    public function testASpentDailyBudgetIsRememberedForTheConsumer(): void
+    {
+        $this->setAutomatic('1');
+        $tomorrow = new \DateTimeImmutable('tomorrow');
+        $llm = $this->createStub(LlmConnectorInterface::class);
+        $llm->method('isAvailable')->willReturn(true);
+        $llm->method('isTierAvailable')->willReturn(true);
+        $llm->method('complete')->willThrowException(LlmException::dailyBudgetReached($tomorrow));
+        $service = $this->service($llm);
+
+        $this->assertNull($service->createFrom($this->message()));
+        $this->assertEquals($tomorrow, $service->deferredUntilFor($this->message()));
+        $this->assertSame([], $this->places->findAllVisible());
+        // Nothing reached the provider: no « provider failed » row per message.
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'camps_place_name_read'"
+        )->fetchColumn());
+    }
+
+    public function testAnOrdinaryOutageIsNotDeferredToTomorrow(): void
+    {
+        $this->setAutomatic('1');
+        $service = $this->service($this->llmFailing());
+
+        $this->assertNull($service->createFrom($this->message()));
+        $this->assertNull($service->deferredUntilFor($this->message()));
+    }
+
     public function testAFailingModelStillJoinsAPlaceTheModuleAlreadyKnows(): void
     {
         $this->setAutomatic('1');

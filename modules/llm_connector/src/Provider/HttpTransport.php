@@ -10,6 +10,7 @@ namespace Modules\LlmConnector\Provider;
 
 use Core\Http\BoundedHttpClient;
 use Modules\LlmConnector\Api\LlmException;
+use Modules\LlmConnector\Service\DailyCallBudget;
 
 /**
  * The JSON-over-HTTP transport shared by every provider driver — the three
@@ -49,8 +50,16 @@ use Modules\LlmConnector\Api\LlmException;
  */
 final class HttpTransport
 {
-    public function __construct(private readonly BoundedHttpClient $http = new BoundedHttpClient())
-    {
+    public function __construct(
+        private readonly BoundedHttpClient $http = new BoundedHttpClient(),
+        /**
+         * Spent once per POST, before it leaves (#1835). A POST is the only
+         * thing this transport sends that asks a model to infer — the GETs
+         * read a catalogue and are free. Null only for a test with no
+         * database; see Tests\Architecture\LlmCallsAreBudgetedTest.
+         */
+        private readonly ?DailyCallBudget $budget = null
+    ) {
     }
 
     /**
@@ -81,16 +90,30 @@ final class HttpTransport
     /**
      * @param array<int, string> $headers
      * @param array<string, mixed> $body
+     * @param string $budgetCategory one of DailyCallBudget::CATEGORIES, for the statistics only
      * @return array<string, mixed>
+     *
+     * @throws LlmException DAILY_BUDGET_REACHED / BUDGET_UNAVAILABLE before
+     *         any byte is sent
      */
-    public function postJson(string $url, array $headers, array $body, int $timeout): array
-    {
+    public function postJson(
+        string $url,
+        array $headers,
+        array $body,
+        int $timeout,
+        string $budgetCategory = DailyCallBudget::CATEGORY_OTHER
+    ): array {
         $jsonBody = json_encode($body, JSON_UNESCAPED_UNICODE);
         if ($jsonBody === false) {
             throw LlmException::invalidRequest(
                 'json_encode() failed: ' . json_last_error_msg()
             );
         }
+
+        // After the body is built — a request that cannot be encoded never
+        // leaves and costs nothing — and before the network, so a refusal is
+        // always « no traffic ». No transaction or lock is held across the call.
+        $this->budget?->reserve($budgetCategory);
 
         return $this->request('POST', $url, $headers, $jsonBody, $timeout);
     }

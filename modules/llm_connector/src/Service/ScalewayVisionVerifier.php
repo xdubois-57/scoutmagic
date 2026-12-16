@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace Modules\LlmConnector\Service;
 
+use Modules\LlmConnector\Api\LlmException;
 use Modules\LlmConnector\Provider\ModelProbeCache;
 use Modules\LlmConnector\Provider\ModelProbeStatus;
 use Modules\LlmConnector\Provider\ProviderModelCatalog;
@@ -63,6 +64,19 @@ final class ScalewayVisionVerifier
                 $challenge = VisionProbeChallenge::create();
                 $attempts++;
                 $status = $driver->probeVision($id, $challenge);
+            } catch (LlmException $error) {
+                if (!$error->isLocalBudgetRefusal()) {
+                    // A transport failure never establishes capability.
+                    $status = ModelProbeStatus::UNVERIFIED;
+                } else {
+                    // The daily budget refused the probe (#1835): the model
+                    // was not asked, so nothing is recorded about it — the
+                    // next verification starts from the evidence it already
+                    // had — and the remaining candidates would be refused too.
+                    $attempts--;
+                    $indeterminate = true;
+                    break;
+                }
             } catch (\Throwable) {
                 // A local generation/transport failure never establishes capability.
                 $status = ModelProbeStatus::UNVERIFIED;

@@ -57,6 +57,11 @@ class SeoKeywordService
         try {
             $response = $this->llmConnector->complete($request);
         } catch (LlmException $e) {
+            if ($e->isLocalBudgetRefusal()) {
+                // The daily AI budget (#1835): the connector's own sentence
+                // is written for the reader and says it will not work today.
+                throw new NewsException($e->getMessage(), 0, $e);
+            }
             // Never append the connector's message: Api\LlmException carries
             // the provider's HTTP failure, and this string is rendered in
             // the article editor.
@@ -103,6 +108,9 @@ class SeoKeywordService
         try {
             $response = $this->llmConnector->complete($request);
         } catch (LlmException $e) {
+            if ($e->isLocalBudgetRefusal()) {
+                throw new NewsException($e->getMessage(), 0, $e);
+            }
             throw new NewsException(
                 'Le résumé n\'a pas pu être généré par l\'IA — réessayez, ou rédigez-le vous-même.',
                 0,
