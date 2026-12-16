@@ -1435,7 +1435,7 @@ class InstallUpdateHandler implements TaskHandlerInterface
     /**
      * One HTTP request, following GitHub's own redirects by hand.
      *
-     * Redirects are followed manually (follow_location => 0) so every hop
+     * Redirects are followed manually (maxRedirects 0) so every hop
      * is re-checked against the GitHub allowlist. A GitHub download
      * legitimately redirects (api.github.com → codeload, github.com →
      * objects.githubusercontent.com), but a redirect to any other host
@@ -1557,7 +1557,7 @@ class InstallUpdateHandler implements TaskHandlerInterface
         $status = null;
         foreach ($headers as $header) {
             if (preg_match('#^HTTP/\S+\s+(\d+)#', $header, $m)) {
-                // The last status line wins (follow_location can leave
+                // The last status line wins (a followed redirect would leave
                 // several in the raw header list after a redirect).
                 $status = (int) $m[1];
             }
