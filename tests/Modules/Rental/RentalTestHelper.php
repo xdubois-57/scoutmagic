@@ -203,6 +203,7 @@ class RentalTestHelper
             end_date TEXT NOT NULL,
             reason TEXT,
             created_by_member_id INTEGER,
+            created_by_account_id INTEGER,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (asset_id) REFERENCES rental_assets(id) ON DELETE CASCADE
         )');
@@ -211,6 +212,7 @@ class RentalTestHelper
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             booking_id INTEGER NOT NULL,
             author_member_id INTEGER,
+            author_account_id INTEGER,
             body_encrypted BLOB NOT NULL,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (booking_id) REFERENCES rental_bookings(id) ON DELETE CASCADE
@@ -221,6 +223,7 @@ class RentalTestHelper
             booking_id INTEGER NOT NULL,
             milestone_key TEXT NOT NULL,
             marked_by_member_id INTEGER,
+            marked_by_account_id INTEGER,
             marked_at TEXT NOT NULL,
             UNIQUE (booking_id, milestone_key),
             FOREIGN KEY (booking_id) REFERENCES rental_bookings(id) ON DELETE CASCADE
@@ -266,6 +269,7 @@ class RentalTestHelper
             generated_snapshot TEXT,
             sent_at TEXT,
             created_by_member_id INTEGER,
+            created_by_account_id INTEGER,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             source TEXT NOT NULL DEFAULT \'manual\',
             refused_at TEXT,
@@ -317,6 +321,7 @@ class RentalTestHelper
             file_id INTEGER,
             comment TEXT,
             recorded_by_member_id INTEGER,
+            recorded_by_account_id INTEGER,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE (booking_id, meter_id, phase),
             FOREIGN KEY (booking_id) REFERENCES rental_bookings(id) ON DELETE CASCADE
@@ -375,10 +380,12 @@ class RentalTestHelper
             decided_amount_cents INTEGER,
             decided_at TEXT,
             decided_by_member_id INTEGER,
+            decided_by_account_id INTEGER,
             awaiting_encrypted BLOB,
             reference_encrypted BLOB,
             waive_reason_encrypted BLOB,
             created_by_member_id INTEGER,
+            created_by_account_id INTEGER,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (booking_id) REFERENCES rental_bookings(id) ON DELETE CASCADE
         )');
@@ -390,6 +397,7 @@ class RentalTestHelper
             file_id INTEGER NOT NULL,
             position INTEGER NOT NULL,
             created_by_member_id INTEGER,
+            created_by_account_id INTEGER,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE (incident_id, position),
             FOREIGN KEY (incident_id) REFERENCES rental_incidents(id) ON DELETE CASCADE,
@@ -415,7 +423,9 @@ class RentalTestHelper
             is_validated INTEGER NOT NULL DEFAULT 0,
             validated_at TEXT,
             validated_by_member_id INTEGER,
+            validated_by_account_id INTEGER,
             created_by_member_id INTEGER,
+            created_by_account_id INTEGER,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (booking_id) REFERENCES rental_bookings(id) ON DELETE CASCADE
         )');
@@ -440,12 +450,15 @@ class RentalTestHelper
             previous_total_cents INTEGER,
             contract_document_id INTEGER,
             created_by_member_id INTEGER,
+            created_by_account_id INTEGER,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             sent_at TEXT,
             sent_by_member_id INTEGER,
+            sent_by_account_id INTEGER,
             closed_at TEXT,
             closed_by_member_id INTEGER,
+            closed_by_account_id INTEGER,
             FOREIGN KEY (booking_id) REFERENCES rental_bookings(id) ON DELETE CASCADE
         )');
 

@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\Rental\Repository;
 
 use Core\Service\DateInput;
+use Modules\Rental\Audit\ActingAccount;
 use Modules\Rental\Availability\Occupancy;
 use Modules\Rental\Availability\OccupancyProvider;
 use Modules\Rental\Booking\BookingModification;
@@ -39,8 +40,14 @@ use Modules\Rental\Pricing\PriceQuote;
  */
 class RentalModificationRepository implements OccupancyProvider
 {
-    public function __construct(private \PDO $pdo)
-    {
+    /**
+     * `$actingAccount` names the account beside an author member left empty
+     * (issue #1418): a superadmin's, who acts as no member.
+     */
+    public function __construct(
+        private \PDO $pdo,
+        private ActingAccount $actingAccount = new ActingAccount()
+    ) {
     }
 
     /**
@@ -106,11 +113,19 @@ class RentalModificationRepository implements OccupancyProvider
     {
         $stmt = $this->pdo->prepare(
             "UPDATE rental_booking_modifications
-             SET status = 'sent', contract_document_id = ?, sent_at = ?, sent_by_member_id = ?, updated_at = ?
+             SET status = 'sent', contract_document_id = ?, sent_at = ?, sent_by_member_id = ?,
+                 sent_by_account_id = ?, updated_at = ?
              WHERE id = ? AND status = 'draft'"
         );
         $at = $now->format('Y-m-d H:i:s');
-        $stmt->execute([$contractDocumentId, $at, $actorMemberId, $at, $id]);
+        $stmt->execute([
+            $contractDocumentId,
+            $at,
+            $actorMemberId,
+            $this->actingAccount->besideMember($actorMemberId),
+            $at,
+            $id,
+        ]);
 
         return $stmt->rowCount() === 1;
     }
@@ -267,15 +282,16 @@ class RentalModificationRepository implements OccupancyProvider
         \DateTimeImmutable $now
     ): int {
         $at = $now->format('Y-m-d H:i:s');
+        $actorAccountId = $this->actingAccount->besideMember($actorMemberId);
         $stmt = $this->pdo->prepare(
             'INSERT INTO rental_booking_modifications
                 (booking_id, status, active_booking_id,
                  arrival_date, departure_date, units, persons, price_snapshot, total_cents,
                  discount_label, discount_cents,
                  previous_arrival_date, previous_departure_date, previous_units, previous_persons,
-                 previous_total_cents, created_by_member_id, created_at, updated_at, closed_at,
-                 closed_by_member_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                 previous_total_cents, created_by_member_id, created_by_account_id, created_at, updated_at,
+                 closed_at, closed_by_member_id, closed_by_account_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $booking->id,
@@ -288,10 +304,12 @@ class RentalModificationRepository implements OccupancyProvider
             $booking->estimatedPersons,
             $booking->effectiveTotalCents(),
             $actorMemberId,
+            $actorAccountId,
             $at,
             $at,
             $status->isActive() ? null : $at,
             $status->isActive() ? null : $actorMemberId,
+            $status->isActive() ? null : $actorAccountId,
         ]);
 
         return (int) $this->pdo->lastInsertId();
@@ -310,10 +328,18 @@ class RentalModificationRepository implements OccupancyProvider
         $at = $now->format('Y-m-d H:i:s');
         $stmt = $this->pdo->prepare(
             'UPDATE rental_booking_modifications
-             SET status = ?, active_booking_id = NULL, closed_at = ?, closed_by_member_id = ?, updated_at = ?
+             SET status = ?, active_booking_id = NULL, closed_at = ?, closed_by_member_id = ?,
+                 closed_by_account_id = ?, updated_at = ?
              WHERE id = ? AND status IN (' . implode(', ', $fromStatuses) . ')'
         );
-        $stmt->execute([$to->value, $at, $actorMemberId, $at, $id]);
+        $stmt->execute([
+            $to->value,
+            $at,
+            $actorMemberId,
+            $this->actingAccount->besideMember($actorMemberId),
+            $at,
+            $id,
+        ]);
 
         return $stmt->rowCount() === 1;
     }
@@ -369,7 +395,9 @@ class RentalModificationRepository implements OccupancyProvider
             createdAt: DateInput::requireFromStorage((string) $row['created_at'], 'created_at'),
             sentAt: DateInput::fromStorage($row['sent_at'] !== null ? (string) $row['sent_at'] : null),
             closedAt: DateInput::fromStorage($row['closed_at'] !== null ? (string) $row['closed_at'] : null),
-            closedByMemberId: $row['closed_by_member_id'] !== null ? (int) $row['closed_by_member_id'] : null
+            closedByMemberId: $row['closed_by_member_id'] !== null ? (int) $row['closed_by_member_id'] : null,
+            createdByAccountId: $row['created_by_account_id'] !== null ? (int) $row['created_by_account_id'] : null,
+            closedByAccountId: $row['closed_by_account_id'] !== null ? (int) $row['closed_by_account_id'] : null
         );
     }
 }

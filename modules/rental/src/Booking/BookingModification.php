@@ -49,7 +49,11 @@ final class BookingModification
         public readonly \DateTimeImmutable $createdAt,
         public readonly ?\DateTimeImmutable $sentAt = null,
         public readonly ?\DateTimeImmutable $closedAt = null,
-        public readonly ?int $closedByMemberId = null
+        public readonly ?int $closedByMemberId = null,
+        /** The account when no member created it: a superadmin's (#1418). */
+        public readonly ?int $createdByAccountId = null,
+        /** The account when no member closed it: a superadmin's (#1418). */
+        public readonly ?int $closedByAccountId = null
     ) {
     }
 

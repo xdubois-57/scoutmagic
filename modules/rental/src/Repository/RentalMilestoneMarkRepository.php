@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\Rental\Repository;
 
 use Core\Service\DateInput;
+use Modules\Rental\Audit\ActingAccount;
 
 /**
  * The steps of a booking ticked by hand (issue #462, D5) — only those the
@@ -20,17 +21,27 @@ use Core\Service\DateInput;
  */
 class RentalMilestoneMarkRepository
 {
-    public function __construct(private \PDO $pdo)
-    {
+    /**
+     * `$actingAccount` names the account beside an author member left empty
+     * (issue #1418): a superadmin's, who acts as no member.
+     */
+    public function __construct(
+        private \PDO $pdo,
+        private ActingAccount $actingAccount = new ActingAccount()
+    ) {
     }
 
     /**
-     * @return array<string, array{marked_at: \DateTimeImmutable, marked_by_member_id: ?int}> keyed by milestone
+     * @return array<string, array{
+     *     marked_at: \DateTimeImmutable,
+     *     marked_by_member_id: ?int,
+     *     marked_by_account_id: ?int
+     * }> keyed by milestone
      */
     public function findForBooking(int $bookingId): array
     {
         $stmt = $this->pdo->prepare(
-            'SELECT milestone_key, marked_at, marked_by_member_id
+            'SELECT milestone_key, marked_at, marked_by_member_id, marked_by_account_id
              FROM rental_booking_milestone_marks WHERE booking_id = ?'
         );
         $stmt->execute([$bookingId]);
@@ -46,6 +57,9 @@ class RentalMilestoneMarkRepository
                 'marked_by_member_id' => $row['marked_by_member_id'] !== null
                     ? (int) $row['marked_by_member_id']
                     : null,
+                'marked_by_account_id' => $row['marked_by_account_id'] !== null
+                    ? (int) $row['marked_by_account_id']
+                    : null,
             ];
         }
 
@@ -58,6 +72,27 @@ class RentalMilestoneMarkRepository
      */
     public function mark(int $bookingId, string $milestoneKey, ?int $memberId, \DateTimeImmutable $at): bool
     {
+        return $this->markAs(
+            $bookingId,
+            $milestoneKey,
+            $memberId,
+            $this->actingAccount->besideMember($memberId),
+            $at
+        );
+    }
+
+    /**
+     * {@see mark()} with the author given in full — a member, or an account
+     * when no member: the copy of an existing mark, which keeps its own
+     * author rather than taking the one acting now.
+     */
+    public function markAs(
+        int $bookingId,
+        string $milestoneKey,
+        ?int $memberId,
+        ?int $accountId,
+        \DateTimeImmutable $at
+    ): bool {
         // Read, then write — `INSERT IGNORE` is not portable to the SQLite
         // test database (the precedent TransactionRepository::insertOrSkip()
         // set). The unique index is the backstop for two presses racing
@@ -73,9 +108,15 @@ class RentalMilestoneMarkRepository
         try {
             $this->pdo->prepare(
                 'INSERT INTO rental_booking_milestone_marks
-                    (booking_id, milestone_key, marked_by_member_id, marked_at)
-                 VALUES (?, ?, ?, ?)'
-            )->execute([$bookingId, $milestoneKey, $memberId, $at->format('Y-m-d H:i:s')]);
+                    (booking_id, milestone_key, marked_by_member_id, marked_by_account_id, marked_at)
+                 VALUES (?, ?, ?, ?, ?)'
+            )->execute([
+                $bookingId,
+                $milestoneKey,
+                $memberId,
+                $memberId === null ? $accountId : null,
+                $at->format('Y-m-d H:i:s'),
+            ]);
         } catch (\PDOException $e) {
             // Only the unique index losing a race means « already ticked »;
             // anything else is a real failure and must surface as one.

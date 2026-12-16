@@ -207,10 +207,14 @@ class ModuleManifestTest extends TestCase
      * 1.60.0 declares the `asset_manager` tip audience: the management
      * topics are offered as « Le saviez-vous ? » tips to the managers of an
      * asset only, and five of them are offered again (#1813).
+     *
+     * 1.61.0 names a superadmin's comments, ticked steps, modifications and
+     * the module's other authored actions by their account, never a member
+     * (#1418).
      */
     public function testTheVersionIncludesPortableUnicodePdfs(): void
     {
-        $this->assertSame('1.60.0', $this->manifest->version);
+        $this->assertSame('1.61.0', $this->manifest->version);
     }
 
     /**
