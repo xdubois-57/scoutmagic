@@ -10,6 +10,7 @@ namespace Modules\SupportDashboard\Service;
 
 use Core\Database\AdvisoryLock;
 use Core\Security\EncryptionService;
+use Core\Security\RateLimitAddress;
 use Modules\SupportDashboard\Repository\SupportInstallationRepository;
 use Modules\SupportDashboard\Repository\SupportReportRateLimitRepository;
 use Modules\SupportDashboard\Repository\SupportTicketRepository;
@@ -107,7 +108,7 @@ class SupportIntakeGuard
     public function admitRequest(string $clientIp): bool
     {
         return $this->rateLimits->reserve(
-            $this->encryption->blindIndex('support_intake_ip:' . $clientIp),
+            $this->encryption->blindIndex('support_intake_ip:' . RateLimitAddress::key($clientIp)),
             self::since(self::REQUEST_WINDOW_MINUTES),
             self::REQUESTS_PER_ADDRESS
         );
@@ -122,7 +123,7 @@ class SupportIntakeGuard
     public function mayJournalRefusal(string $clientIp): bool
     {
         return $this->rateLimits->reserve(
-            $this->encryption->blindIndex('support_intake_journal_ip:' . $clientIp),
+            $this->encryption->blindIndex('support_intake_journal_ip:' . RateLimitAddress::key($clientIp)),
             self::since(self::REQUEST_WINDOW_MINUTES),
             self::REFUSAL_JOURNAL_LIMIT
         );

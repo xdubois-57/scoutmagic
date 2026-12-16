@@ -196,6 +196,32 @@ class LoginThrottlerTest extends TestCase
     }
 
     /**
+     * An IPv6 subscriber holds a whole /64: spraying from a fresh address
+     * each time is still one source, and it locks out like one (#1536).
+     */
+    public function testASprayFromOneIpv6SlashSixtyFourLocksTheSourceOut(): void
+    {
+        for ($i = 1; $i <= 45; $i++) {
+            $this->ipThrottler->recordFailure('victim_' . $i, '2001:db8:1:2::' . dechex($i));
+        }
+
+        $this->assertGreaterThan(0, $this->ipThrottler->getLockoutRemaining('victim_99', '2001:db8:1:2::ffff'));
+        $this->assertSame(0, $this->ipThrottler->getLockoutRemaining('victim_99', '2001:db8:1:3::1'));
+    }
+
+    /**
+     * An IPv4 address stays whole: its neighbour is another household.
+     */
+    public function testIpv4NeighboursStaySeparateSources(): void
+    {
+        for ($i = 1; $i <= 45; $i++) {
+            $this->ipThrottler->recordFailure('victim_' . $i, '203.0.113.' . $i);
+        }
+
+        $this->assertSame(0, $this->ipThrottler->getLockoutRemaining('victim_99', '203.0.113.200'));
+    }
+
+    /**
      * One attacker succeeding on an account they legitimately control must
      * not wipe the record of the spray they are running from the same
      * address against everybody else.

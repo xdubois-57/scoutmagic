@@ -11,6 +11,7 @@ namespace Modules\SupportDashboard\Service;
 use Core\File\StoredFileReader;
 use Core\Journal\JournalService;
 use Core\Security\EncryptionService;
+use Core\Security\RateLimitAddress;
 use Modules\SupportDashboard\Repository\SupportReportRateLimitRepository;
 use Modules\SupportDashboard\Repository\SupportTicketRepository;
 
@@ -244,7 +245,7 @@ class TriageExtractService
         // reservation, not a check followed by a write: a burst of
         // parallel wrong tokens must not all count nineteen and all
         // write (SupportReportRateLimitRepository::reserve()).
-        $ipHash = $this->encryption->blindIndex('support_triage_ip:' . $clientIp);
+        $ipHash = $this->encryption->blindIndex('support_triage_ip:' . RateLimitAddress::key($clientIp));
         $since = (new \DateTimeImmutable('-' . self::UNAUTHENTICATED_WINDOW_MINUTES . ' minutes'))
             ->format('Y-m-d H:i:s');
         if (!$this->rateLimits->reserve($ipHash, $since, self::UNAUTHENTICATED_JOURNAL_LIMIT)) {

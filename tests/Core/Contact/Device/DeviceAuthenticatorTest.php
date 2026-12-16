@@ -359,6 +359,20 @@ class DeviceAuthenticatorTest extends TestCase
     }
 
     /**
+     * The bound holds for an IPv6 client that changes address inside its
+     * /64 on every try: that is still one source (#1536).
+     */
+    public function testFailureJournallingIsBoundedPerIpv6SlashSixtyFour(): void
+    {
+        for ($i = 1; $i <= 20; $i++) {
+            $this->authenticator->authenticate($this->header(secret: 'nope'), '2001:db8:7:7::' . dechex($i));
+        }
+
+        $this->assertLessThanOrEqual(5, count($this->failures()));
+        $this->assertNotSame([], $this->failures());
+    }
+
+    /**
      * Whatever the reason, the caller gets exactly the same nothing: no
      * client — and nobody holding the URL — can learn from the answer
      * whether an address has an account, whether a credential exists, or

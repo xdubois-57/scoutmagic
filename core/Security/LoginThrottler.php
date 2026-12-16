@@ -200,12 +200,18 @@ class LoginThrottler
         return (int) $stmt->fetchColumn();
     }
 
+    /**
+     * The source, as RateLimitAddress::key() sees it: an IPv6 subscriber
+     * counts by its /64, or one with 2⁶⁴ addresses would spray every
+     * account without the source tiers ever filling (#1536). A key written
+     * before that change no longer matches and simply ages out of the hour.
+     */
     private function ipBlindIndex(?string $ip): ?string
     {
         if ($this->encryption === null || $ip === null || trim($ip) === '') {
             return null;
         }
 
-        return $this->encryption->blindIndex(strtolower(trim($ip)), 'login_ip');
+        return $this->encryption->blindIndex(strtolower(RateLimitAddress::key($ip)), 'login_ip');
     }
 }

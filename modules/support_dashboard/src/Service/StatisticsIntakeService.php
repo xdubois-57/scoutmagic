@@ -11,6 +11,7 @@ namespace Modules\SupportDashboard\Service;
 use Core\Journal\JournalService;
 use Core\Service\DateInput;
 use Core\Security\EncryptionService;
+use Core\Security\RateLimitAddress;
 use Modules\SupportDashboard\Repository\SupportInstallationRepository;
 use Modules\SupportDashboard\Repository\SupportMonthlyAggregateRepository;
 use Modules\SupportDashboard\Repository\SupportReportRateLimitRepository;
@@ -396,7 +397,7 @@ class StatisticsIntakeService
 
     private function hashIp(string $clientIp): string
     {
-        return $this->encryption->blindIndex('support_report_ip:' . $clientIp);
+        return $this->encryption->blindIndex('support_report_ip:' . RateLimitAddress::key($clientIp));
     }
 
     /**
