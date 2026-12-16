@@ -26,8 +26,8 @@ use Modules\InboundMail\Mailbox\SyncState;
  * database too.
  *
  * **`findAll()` never carries a password.** The credentials come back only
- * from `findCredentials()`, which is called from exactly one place — the
- * moment a client is about to connect. That is not politeness: a `Mailbox`
+ * from `findCredentials()` and `findWithCredentials()`, called only at
+ * the moment a client is about to connect. That is not politeness: a `Mailbox`
  * that carried its password would put it into every listing, every
  * template variable and every stack trace rendered while a connection was
  * failing (§7.4).
@@ -148,6 +148,32 @@ class InboundMailboxRepository
      * The account name and password, decrypted — the only method that ever
      * returns them.
      */
+    /**
+     * The box and its credentials from ONE read of its row (#1542 review):
+     * a stored password checked against the server it was typed for must
+     * belong to that same version of the row, not to a save committed
+     * between two queries.
+     *
+     * @return array{0: Mailbox, 1: MailboxCredentials}|null
+     */
+    public function findWithCredentials(int $id): ?array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM inbound_mailboxes WHERE id = ?');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            return null;
+        }
+
+        return [
+            $this->hydrate($row),
+            new MailboxCredentials(
+                $this->encryption->decrypt((string) $row['username_encrypted'], 'inbound_mailboxes.username'),
+                $this->encryption->decrypt((string) $row['password_encrypted'], 'inbound_mailboxes.password')
+            ),
+        ];
+    }
+
     public function findCredentials(int $mailboxId): ?MailboxCredentials
     {
         $stmt = $this->pdo->prepare('SELECT username_encrypted, password_encrypted FROM inbound_mailboxes WHERE id = '

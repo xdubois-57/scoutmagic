@@ -391,12 +391,11 @@ class MailboxAdminService
      */
     public function testConnection(int $id, \DateTimeImmutable $now): array
     {
-        $mailbox = $this->repository->findById($id);
-        $credentials = $this->repository->findCredentials($id);
-
-        if ($mailbox === null || $credentials === null) {
+        $found = $this->repository->findWithCredentials($id);
+        if ($found === null) {
             return ['ok' => false, 'message' => 'Boîte introuvable.', 'folders' => []];
         }
+        [$mailbox, $credentials] = $found;
 
         $client = $this->clientFactory->forMailbox($mailbox);
 
@@ -447,11 +446,11 @@ class MailboxAdminService
         bool $offerJunk = false
     ): array {
         if ($password === '' && $existingId !== null && $existingId > 0) {
-            $stored = $this->repository->findById($existingId);
-            $storedCredentials = $this->repository->findCredentials($existingId);
-            if ($stored === null || $storedCredentials === null) {
+            $found = $this->repository->findWithCredentials($existingId);
+            if ($found === null) {
                 return ['ok' => false, 'message' => 'Boîte introuvable.', 'folders' => []];
             }
+            [$stored, $storedCredentials] = $found;
             // Refused before any connection (issue #1542): the stored
             // password only ever goes to the server it was typed for.
             if (!self::sameConnection($stored, $host, $port, $encryption, $username)) {

@@ -1728,4 +1728,23 @@ class StorageLocationServiceTest extends TestCase
             }
         };
     }
+
+    /**
+     * #1542 review: the S3 destination is compared as the client dials it,
+     * a « {bucket}.host » endpoint stripped to « host ».
+     */
+    public function testAnObjectStorageDestinationIsComparedAsDialled(): void
+    {
+        $stored = new ObjectStorageLocationConfig('https://photos.storage.example', 'r', 'photos', 'ak');
+
+        self::assertTrue(StorageLocationService::sameCredentialDestination(
+            $stored,
+            new ObjectStorageLocationConfig('https://storage.example', 'r', 'photos', 'ak')
+        ));
+        self::assertFalse(StorageLocationService::sameCredentialDestination(
+            $stored,
+            new ObjectStorageLocationConfig('https://photos.storage.example', 'r', 'other', 'ak')
+        ));
+    }
+
 }

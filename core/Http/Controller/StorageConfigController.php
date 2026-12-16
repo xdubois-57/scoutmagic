@@ -892,7 +892,7 @@ class StorageConfigController extends AbstractController
                 $submitted = new ObjectStorageLocationConfig(
                     endpoint: (string) ($data['endpoint'] ?? ''),
                     region: '',
-                    bucket: '',
+                    bucket: (string) ($data['bucket'] ?? ''),
                     accessKey: (string) ($data['access_key'] ?? '')
                 );
                 if (!StorageLocationService::sameCredentialDestination($location->config, $submitted)) {

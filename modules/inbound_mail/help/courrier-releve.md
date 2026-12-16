@@ -18,15 +18,8 @@ dossiers. Si elle échoue, **rien n'est enregistré** : l'adresse n'est pas
 ajoutée, ou garde ses réglages précédents. Les champs restent remplis,
 sauf le mot de passe, à retaper.
 
-En modification, un mot de passe laissé vide garde l'ancien — sauf si le
-serveur, le port, le chiffrement ou l'adresse change : il faut alors le
-saisir de nouveau, car le mot de passe enregistré n'est jamais envoyé à un
-autre serveur que celui pour lequel il a été saisi.
-
-La vérification ne lit aucun message et ne touche pas à la date de
-dernière relève. Quand elle réussit, la modification est enregistrée et
-l'erreur affichée sur l'adresse disparaît : elle portait sur les anciens
-réglages. Si la relève suivante échoue encore, la liste le dira.
+Un mot de passe laissé vide garde l'ancien, sauf si le serveur, le port,
+le chiffrement ou l'adresse change : il faut alors le retaper.
 
 ## La liste des adresses
 
@@ -56,14 +49,11 @@ L'erreur dit à quelle étape la relève s'est arrêtée :
   bons, c'est le serveur qui a refusé ou coupé. Le nom technique entre
   parenthèses est celui que le support vous demandera.
 
-## Un message trop lourd, ou qui bloque la relève
+## Un message trop lourd ou bloquant
 
 Un message plus lourd que la « Taille maximale d'un message relevé (Mo) »
-(*Configuration > Réglages*, 25 Mo par défaut) n'est pas téléchargé : il
-reste dans la boîte, et le journal donne la boîte, le dossier, le numéro du
-message et sa taille. Un message dont la lecture a interrompu la relève
-trois fois de suite est lui aussi laissé de côté et signalé au journal ;
-les messages suivants arrivent normalement.
+(*Configuration > Réglages*), ou qui a interrompu trois relèves, reste dans
+la boîte ; le journal le signale, et les suivants arrivent normalement.
 
 ## Retrouver le diagnostic
 

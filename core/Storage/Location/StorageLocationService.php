@@ -13,6 +13,7 @@ use Core\Exception\UserFacingException;
 use Core\Exception\UserFacingMessage;
 use Core\Service\DateInput;
 use Core\Storage\Location\Backend\ManagedRootFolderBackend;
+use Core\Storage\Location\Backend\ObjectStorageBackend;
 use Core\Storage\Location\Backend\StorageBackendFactory;
 use Core\Storage\Location\Config\LocalLocationConfig;
 use Core\Storage\Location\Config\LocationConfig;
@@ -1142,8 +1143,12 @@ class StorageLocationService
     public static function sameCredentialDestination(LocationConfig $stored, LocationConfig $submitted): bool
     {
         if ($stored instanceof ObjectStorageLocationConfig && $submitted instanceof ObjectStorageLocationConfig) {
-            return StoredCredentialDestination::sameOrigin($stored->endpoint, $submitted->endpoint)
-                && trim($stored->accessKey) === trim($submitted->accessKey);
+            // Compared as dialled: a « {bucket}.host » endpoint is
+            // stripped to « host » before the client connects.
+            return StoredCredentialDestination::sameOrigin(
+                ObjectStorageBackend::stripBucketFromEndpointHost($stored->endpoint, $stored->bucket),
+                ObjectStorageBackend::stripBucketFromEndpointHost($submitted->endpoint, $submitted->bucket)
+            ) && trim($stored->accessKey) === trim($submitted->accessKey);
         }
         if ($stored instanceof WebDavLocationConfig && $submitted instanceof WebDavLocationConfig) {
             return StoredCredentialDestination::sameOrigin($stored->baseUrl, $submitted->baseUrl)

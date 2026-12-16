@@ -161,6 +161,28 @@ final class MailboxResponseRedactorTest extends TestCase
         );
     }
 
+    /**
+     * A short password run against a long identifier: the two matches touch,
+     * and the group holding the long one is masked whole.
+     */
+    public function testAShortSecretTouchingALongOneIsMaskedWithIt(): void
+    {
+        $credentials = new MailboxCredentials('mailbox01', '1s3cr3t');
+
+        self::assertSame('NO [masqué]', MailboxResponseRedactor::redact('NO mailbox01s3cr3t', $credentials));
+    }
+
+    /** Non-ASCII punctuation is a boundary; a non-ASCII letter is not. */
+    public function testAShortSecretBetweenGuillemetsIsAWord(): void
+    {
+        $credentials = new MailboxCredentials('compte-long-nom', 's3cr3t');
+
+        self::assertSame(
+            'NO Mot de passe «[masqué]» refusé, « [masqué] », s3cr3té',
+            MailboxResponseRedactor::redact('NO Mot de passe «s3cr3t» refusé, « s3cr3t », s3cr3té', $credentials)
+        );
+    }
+
     public function testRawMaskingPreservesLineBoundariesInsideCredentials(): void
     {
         $responses = [];
