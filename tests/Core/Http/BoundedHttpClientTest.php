@@ -133,6 +133,23 @@ class BoundedHttpClientTest extends TestCase
         );
     }
 
+    /**
+     * A followed 302 turns a POST into a GET, body dropped, as PHP's stream
+     * wrapper did: a custom verb would have resent POST to the new address.
+     */
+    public function testAFollowedRedirectTurnsAPostIntoAGet(): void
+    {
+        $response = (new BoundedHttpClient())->request(
+            'POST',
+            $this->url('/redirect?to=/echo'),
+            body: 'payload',
+            maxRedirects: 1
+        );
+
+        $this->assertSame(200, $response->status());
+        $this->assertSame("GET\n", $response->body);
+    }
+
     public function testARefusedConnectionIsNoResponseAndNoTimeout(): void
     {
         $response = (new BoundedHttpClient())->request('GET', 'http://127.0.0.1:19/x', timeoutSeconds: 5);

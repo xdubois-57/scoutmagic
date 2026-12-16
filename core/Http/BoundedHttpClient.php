@@ -125,6 +125,12 @@ class BoundedHttpClient
             $options[CURLOPT_NOBODY] = true;
         } elseif ($upper === 'GET') {
             $options[CURLOPT_HTTPGET] = true;
+        } elseif ($upper === 'POST') {
+            // A real POST, not a custom verb: a 301/302/303 then turns it
+            // into a GET for the next hop, as the stream wrapper did, and
+            // only a 307/308 resends the body.
+            $options[CURLOPT_POST] = true;
+            $options[CURLOPT_POSTFIELDS] = $body ?? '';
         } else {
             $options[CURLOPT_CUSTOMREQUEST] = $upper;
         }
