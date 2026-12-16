@@ -258,22 +258,29 @@ class MailboxAdminService
         array $folders,
         string $sentFolder = ''
     ): void {
+        $seenPasswordCiphertext = null;
         if ($password === '') {
-            $stored = $this->repository->findById($id);
-            if ($stored === null || !self::sameConnection($stored, $host, $port, $encryption, $username)) {
+            $found = $this->repository->findWithPasswordCiphertext($id);
+            if ($found === null || !self::sameConnection($found[0], $host, $port, $encryption, $username)) {
                 throw new \InvalidArgumentException(self::PASSWORD_REQUIRED_FOR_NEW_SERVER);
             }
+            $seenPasswordCiphertext = $found[1];
         }
 
-        $this->repository->updateConnection(
+        $written = $this->repository->updateConnection(
             $id,
             $host,
             $port,
             self::normaliseEncryption($encryption),
             $username,
             $folders,
-            $password
+            $password,
+            $seenPasswordCiphertext
         );
+        if (!$written) {
+            // Another save moved the box and typed its password meanwhile.
+            throw new \InvalidArgumentException(self::PASSWORD_REQUIRED_FOR_NEW_SERVER);
+        }
         $this->repository->setSentFolder($id, $sentFolder);
     }
 

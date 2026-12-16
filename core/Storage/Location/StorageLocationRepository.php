@@ -58,6 +58,35 @@ class StorageLocationRepository
         return $row !== false ? $this->hydrate($row) : null;
     }
 
+    /**
+     * The location and its stored secret as ciphertext, from ONE read of
+     * the row (#1542 review). The ciphertext is the version a blank-secret
+     * save checked its destination against: {@see update()} writes only
+     * while the row still holds it, and {@see decryptSecret()} turns it
+     * into the secret a probe may use, never a newer one.
+     *
+     * @return array{0: StorageLocation, 1: ?string}|null
+     */
+    public function findWithSecretCiphertext(int $id): ?array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM storage_locations WHERE id = ?');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if ($row === false) {
+            return null;
+        }
+
+        return [$this->hydrate($row), self::ciphertextOf($row['secret_encrypted'] ?? null)];
+    }
+
+    /**
+     * @throws \Core\Security\DecryptionException when this build cannot read it
+     */
+    public function decryptSecret(#[\SensitiveParameter] string $ciphertext): string
+    {
+        return $this->encryption->decrypt($ciphertext, 'storage_locations.secret');
+    }
+
     public function findByLabel(string $label): ?StorageLocation
     {
         $stmt = $this->pdo->prepare('SELECT * FROM storage_locations WHERE label = ?');
@@ -91,18 +120,19 @@ class StorageLocationRepository
         // first case from static analysis — which is how the resource
         // branch below reads as dead code while being the one that runs.
         $row = $stmt->fetch(\PDO::FETCH_NUM);
-        $encrypted = is_array($row) ? ($row[0] ?? null) : null;
-        if ($encrypted === null || $encrypted === false) {
-            return null;
-        }
-        if (is_resource($encrypted)) {
-            $encrypted = stream_get_contents($encrypted);
-        }
-        if (!is_string($encrypted) || $encrypted === '') {
-            return null;
+        $encrypted = self::ciphertextOf(is_array($row) ? ($row[0] ?? null) : null);
+
+        return $encrypted === null ? null : $this->encryption->decrypt($encrypted, 'storage_locations.secret');
+    }
+
+    /** A BLOB column as a string, or null for none. */
+    private static function ciphertextOf(mixed $value): ?string
+    {
+        if (is_resource($value)) {
+            $value = stream_get_contents($value);
         }
 
-        return $this->encryption->decrypt($encrypted, 'storage_locations.secret');
+        return is_string($value) && $value !== '' ? $value : null;
     }
 
     /**
@@ -212,9 +242,21 @@ class StorageLocationRepository
      * blank to keep » convention every credential field in this codebase
      * uses, and the reason an administrator can correct a bucket name
      * without re-typing a key they do not have in front of them.
+     *
+     * With $guarded, a kept secret is kept only while the row still holds
+     * $seenCiphertext (#1542 review): another save that moved the location
+     * to a new server wrote a new secret, and this one, checked against
+     * the old row, must not pair its destination with that secret. Returns
+     * false, writing nothing, when the row changed in between.
      */
-    public function update(int $id, string $label, LocationConfig $config, ?string $secret): void
-    {
+    public function update(
+        int $id,
+        string $label,
+        LocationConfig $config,
+        ?string $secret,
+        bool $guarded = false,
+        ?string $seenCiphertext = null
+    ): bool {
         if ($secret !== null && $secret !== '') {
             // Saving is the administrator having looked at the location,
             // which is all a restore's note asks for (#832).
@@ -229,13 +271,34 @@ class StorageLocationRepository
                 $id,
             ]);
 
-            return;
+            return true;
         }
 
+        if (!$guarded) {
+            $stmt = $this->pdo->prepare(
+                'UPDATE storage_locations SET label = ?, config = ?, reconciliation_note = NULL WHERE id = ?'
+            );
+            $stmt->execute([$label, self::encodeConfig($config), $id]);
+
+            return true;
+        }
+
+        $unchanged = $seenCiphertext === null ? 'secret_encrypted IS NULL' : 'secret_encrypted = ?';
+        $guard = $seenCiphertext === null ? [] : [$seenCiphertext];
         $stmt = $this->pdo->prepare(
-            'UPDATE storage_locations SET label = ?, config = ?, reconciliation_note = NULL WHERE id = ?'
+            'UPDATE storage_locations SET label = ?, config = ?, reconciliation_note = NULL
+              WHERE id = ? AND ' . $unchanged
         );
-        $stmt->execute([$label, self::encodeConfig($config), $id]);
+        $stmt->execute([$label, self::encodeConfig($config), $id, ...$guard]);
+        if ($stmt->rowCount() > 0) {
+            return true;
+        }
+        // MySQL counts changed rows, not matched ones: a save that changes
+        // nothing reports 0 too. Still holding the secret seen means that.
+        $check = $this->pdo->prepare('SELECT COUNT(*) FROM storage_locations WHERE id = ? AND ' . $unchanged);
+        $check->execute([$id, ...$guard]);
+
+        return (int) $check->fetchColumn() > 0;
     }
 
     /**

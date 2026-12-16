@@ -709,6 +709,49 @@ class MailboxAdminServiceTest extends TestCase
         $this->assertSame('nouveau-secret', $this->repository->findCredentials($id)?->password);
     }
 
+    /**
+     * #1542 review: another save moves the box to a new server and types
+     * its password between the check of a blank-password save and its
+     * write. The stale save must not put its server beside that password.
+     */
+    public function testABlankPasswordSaveRacingAnotherSaveIsRefused(): void
+    {
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $repository = new class ($this->pdo, $encryption) extends InboundMailboxRepository {
+            /** @var (\Closure(): void)|null */
+            public ?\Closure $afterRead = null;
+
+            public function findWithPasswordCiphertext(int $id): ?array
+            {
+                $found = parent::findWithPasswordCiphertext($id);
+                if ($this->afterRead !== null) {
+                    ($this->afterRead)();
+                }
+
+                return $found;
+            }
+        };
+        $factory = new MailboxClientFactory();
+        $factory->register(ProviderType::IMAP, $this->client);
+        $service = new MailboxAdminService($repository, $factory, new MailboxErrorFormatter());
+        $id = $this->createMailbox();
+        $repository->afterRead = function () use ($repository, $id): void {
+            $repository->afterRead = null;
+            $repository->updateConnection($id, 'imap.autre.test', 993, 'ssl', 'locations@unite.be', ['INBOX'], 'autre');
+        };
+
+        try {
+            $service->updateConnection($id, 'imap.test', 993, 'ssl', 'locations@unite.be', '', ['INBOX', 'Devis']);
+            $this->fail('The stale save went through.');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertSame(MailboxAdminService::PASSWORD_REQUIRED_FOR_NEW_SERVER, $e->getMessage());
+        }
+
+        $this->assertSame('imap.autre.test', $this->repository->findById($id)?->host);
+        $this->assertSame(['INBOX'], $this->repository->findById($id)?->folders);
+        $this->assertSame('autre', $this->repository->findCredentials($id)?->password);
+    }
+
     /** A blank password keeps the stored one while the form still points at the same server (#1542). */
     public function testABlankPasswordKeepsTheStoredOneForTheSameServer(): void
     {

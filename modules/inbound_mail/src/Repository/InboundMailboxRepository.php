@@ -174,6 +174,22 @@ class InboundMailboxRepository
         ];
     }
 
+    /**
+     * The box and its stored password as ciphertext, from one read: the
+     * version a blank-password save checks its server against, and the
+     * one {@see updateConnection()} must still find to keep the password.
+     *
+     * @return array{0: Mailbox, 1: string}|null
+     */
+    public function findWithPasswordCiphertext(int $id): ?array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM inbound_mailboxes WHERE id = ?');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        return is_array($row) ? [$this->hydrate($row), (string) $row['password_encrypted']] : null;
+    }
+
     public function findCredentials(int $mailboxId): ?MailboxCredentials
     {
         $stmt = $this->pdo->prepare('SELECT username_encrypted, password_encrypted FROM inbound_mailboxes WHERE id = '
@@ -285,7 +301,11 @@ class InboundMailboxRepository
      * A new password, when given, is written by the same statement as the
      * server it is for (#1542 review): a connection test reading the row
      * between two writes would otherwise pair the new server with the old
-     * password.
+     * password. Without one, $seenPasswordCiphertext keeps the stored
+     * password only while the row still holds the one the server was
+     * checked against: a save meanwhile that moved the box typed another,
+     * which this one must not pair with its own server. Returns false,
+     * writing nothing, when the row changed in between.
      *
      * @param string[] $folders
      */
@@ -296,8 +316,9 @@ class InboundMailboxRepository
         string $encryption,
         string $username,
         array $folders,
-        #[\SensitiveParameter] ?string $password = null
-    ): void {
+        #[\SensitiveParameter] ?string $password = null,
+        ?string $seenPasswordCiphertext = null
+    ): bool {
         $values = [
             $host,
             $port,
@@ -312,13 +333,27 @@ class InboundMailboxRepository
             $values[] = $this->encryption->encrypt($password, 'inbound_mailboxes.password');
         }
         $values[] = $id;
+        $guard = '';
+        if ($setPassword === '' && $seenPasswordCiphertext !== null) {
+            $guard = ' AND password_encrypted = ?';
+            $values[] = $seenPasswordCiphertext;
+        }
         $stmt = $this->pdo->prepare(
             'UPDATE inbound_mailboxes
                 SET host = ?, port = ?, encryption = ?, username_encrypted = ?, folders = ?, updated_at = ?'
                 . $setPassword . '
-              WHERE id = ?'
+              WHERE id = ?' . $guard
         );
         $stmt->execute($values);
+        if ($guard === '' || $stmt->rowCount() > 0) {
+            return true;
+        }
+        // MySQL counts changed rows: a save within the same second that
+        // changes nothing reports 0 too, and still holds the password seen.
+        $check = $this->pdo->prepare('SELECT COUNT(*) FROM inbound_mailboxes WHERE id = ? AND password_encrypted = ?');
+        $check->execute([$id, $seenPasswordCiphertext]);
+
+        return (int) $check->fetchColumn() > 0;
     }
 
     /**

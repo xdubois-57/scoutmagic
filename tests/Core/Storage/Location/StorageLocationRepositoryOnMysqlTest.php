@@ -156,4 +156,26 @@ class StorageLocationRepositoryOnMysqlTest extends TestCase
 
         $this->repository->setDefault(2_000_000_000);
     }
+
+    /**
+     * #1542 review: the guarded write of a kept secret. The engine reports
+     * changed rows, not matched ones, so a save that changes nothing must
+     * still be told apart from a row whose secret was replaced meanwhile.
+     */
+    public function testAGuardedSaveTellsAnUnchangedRowFromAReplacedSecretOnTheRealEngine(): void
+    {
+        $label = 'Garde ' . bin2hex(random_bytes(4));
+        $config = new LocalLocationConfig('gallery');
+        $id = $this->repository->create(StorageLocationType::Local, $label, $config, 'first-key');
+        $seen = $this->repository->findWithSecretCiphertext($id)[1] ?? null;
+        self::assertNotNull($seen);
+
+        self::assertTrue($this->repository->update($id, $label, $config, null, true, $seen), 'Nothing changed.');
+
+        $this->repository->update($id, $label, $config, 'second-key');
+        self::assertFalse($this->repository->update($id, $label . ' bis', $config, null, true, $seen));
+        self::assertSame($label, $this->repository->findById($id)?->label);
+        self::assertSame('second-key', $this->repository->getSecret($id));
+    }
+
 }

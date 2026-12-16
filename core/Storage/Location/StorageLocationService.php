@@ -173,7 +173,24 @@ class StorageLocationService
         bool $existingContentConfirmed = false
     ): RootFolderOutcome {
         $this->assertLabelFree($label, $id);
-        $before = $this->repository->findById($id);
+        // One read: the destination checked below and the secret kept are
+        // the same version of the row (#1542 review).
+        [$before, $seenCiphertext] = $this->repository->findWithSecretCiphertext($id) ?? [null, null];
+        $keepsSecret = $secret === null || $secret === '';
+        // What a probe or a rename may send: the secret typed now, or the
+        // one read with $before — never a newer one read again later.
+        // '' for none: given null, the backend factory would read the
+        // table again, and could find a secret saved since for another
+        // server. One this build cannot decrypt is reported as before.
+        $secretToUse = $keepsSecret ? '' : $secret;
+        $unreadableSecret = null;
+        if ($keepsSecret && $seenCiphertext !== null) {
+            try {
+                $secretToUse = $this->repository->decryptSecret($seenCiphertext);
+            } catch (\Throwable $e) {
+                $unreadableSecret = $e;
+            }
+        }
 
         // A blank secret keeps the stored one only for the server and the
         // account it was typed for (#1542) — and the emptiness check just
@@ -201,7 +218,7 @@ class StorageLocationService
                     null,
                     $before->createdAt
                 ),
-                $secret
+                $secretToUse
             );
         }
 
@@ -225,7 +242,8 @@ class StorageLocationService
                     $before->lastCheckError,
                     $before->createdAt
                 ),
-                $secret
+                $secretToUse,
+                $unreadableSecret
             );
             if ($backend instanceof ManagedRootFolderBackend) {
                 try {
@@ -248,7 +266,12 @@ class StorageLocationService
         }
 
         try {
-            $this->repository->update($id, $label, $config, $secret);
+            // A kept secret is kept only while the row still holds the one
+            // read above: a save meanwhile that moved the location wrote
+            // another, which must not end up beside this destination.
+            if (!$this->repository->update($id, $label, $config, $secret, $before !== null, $seenCiphertext)) {
+                throw new StorageLocationException(StoredCredentialDestination::PASSWORD_REQUIRED);
+            }
         } catch (\Throwable $e) {
             // The folder already carries the new name: put the old one
             // back, so that a save which did not happen leaves nothing
@@ -861,7 +884,8 @@ class StorageLocationService
      */
     private function managedBackendOf(
         StorageLocation $location,
-        ?string $secret = null
+        ?string $secret = null,
+        ?\Throwable $unreadableSecret = null
     ): ManagedRootFolderBackend|RootFolderOutcome {
         if ($location->type !== StorageLocationType::GoogleDrive) {
             // Asked of the type first: building a local backend creates
@@ -888,6 +912,9 @@ class StorageLocationService
             return RootFolderOutcome::sharedWith($sharer->label);
         }
 
+        if ($unreadableSecret !== null) {
+            return self::failure($unreadableSecret);
+        }
         try {
             // Built afresh, never from the factory's per-location cache: on
             // an update, $location carries what is being saved.
