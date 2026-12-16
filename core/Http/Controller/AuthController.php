@@ -54,6 +54,13 @@ class AuthController extends AbstractController
     private const HUMAN_CHECK_FORM_KEY = 'magic_link_request';
 
     /**
+     * The answer to a signed-in session asking for a link — sign-in or
+     * password reset — for any address but its own (issue #1536).
+     */
+    public const OTHER_ADDRESS_WHILE_SIGNED_IN = 'Vous êtes connecté : un lien ne peut être demandé que pour '
+        . 'l\'adresse de votre compte. Déconnectez-vous pour en utiliser une autre.';
+
+    /**
      * The field of the box « J'ai pris connaissance de la politique de
      * protection des données » (chantier RGPD, IT-06), on every method. Its
      * value is the version of the policy the page showed.
@@ -225,10 +232,20 @@ class AuthController extends AbstractController
             return $this->json(['success' => false, 'error' => 'Veuillez entrer une adresse email valide.']);
         }
 
+        // A signed-in session skips every HumanCheck barrier, so it could ask
+        // for links for every family's address without limit, locking each
+        // out of its own e-mail sign-in (issue #1536). It reaches this form
+        // only through `/login?reauth=1`, pre-filled with its own address:
+        // that address, and no other.
+        if (AuthSession::isAuthenticated() && !AuthSession::isOwnAddress($email)) {
+            return $this->json(['success' => false, 'error' => self::OTHER_ADDRESS_WHILE_SIGNED_IN]);
+        }
+
         // The version travels in the link's row until the session opens.
         $result = $this->authService->requestMagicLink(
             $email,
-            $this->privacyPolicy?->acknowledgedVersion($policyShown)
+            $this->privacyPolicy?->acknowledgedVersion($policyShown),
+            AuthSession::getUserAccountId()
         );
 
         if (!$result->success) {

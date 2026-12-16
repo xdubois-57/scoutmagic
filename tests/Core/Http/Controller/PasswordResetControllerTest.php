@@ -7,6 +7,7 @@ namespace Tests\Core\Http\Controller;
 use Core\Database\Connection;
 use Core\Http\Controller\PasswordResetController;
 use Core\Http\Request;
+use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Core\Security\EncryptionService;
 use Core\Security\PasswordResetService;
@@ -78,7 +79,9 @@ class PasswordResetControllerTest extends TestCase
      */
     public function testPastTheLimitTheAnswerIsUnchangedAndTheRefusalIsJournaledOncePerAddress(): void
     {
-        $this->service->setJournalService(new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo)));
+        $this->service->setJournalService(
+            new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo))
+        );
         $this->userRepo->create('known@test.com');
 
         $answers = [];
@@ -598,5 +601,47 @@ class PasswordResetControllerTest extends TestCase
         $stmt->execute([$blindIndex, $tokenHash, $expiresAt]);
 
         return [(int) $this->pdo->lastInsertId(), $rawToken];
+    }
+
+    /**
+     * As on the magic-link form (issue #1536): a signed-in session asks for
+     * a reset of its own address only, and is told why otherwise.
+     */
+    public function testASignedInSessionMayAskForAResetOnlyForItsOwnAddress(): void
+    {
+        AuthSession::login(5, 'me@test.com', 'identified');
+        $send = function (string $email): array {
+            $request = new Request('POST', '/password-reset/request', [], [
+                'email' => $email,
+                '_csrf_token' => CsrfGuard::generateToken(),
+            ], [], ['REMOTE_ADDR' => '203.0.113.9']);
+
+            return json_decode($this->controller->request($request, [])->getBody(), true);
+        };
+
+        $refused = $send('a-family@test.com');
+        $this->assertFalse($refused['success']);
+        $this->assertSame(\Core\Http\Controller\AuthController::OTHER_ADDRESS_WHILE_SIGNED_IN, $refused['error']);
+        $this->assertSame(0, $this->resetTokenCount());
+
+        $this->assertTrue($send('ME@test.com')['success']);
+        $this->assertSame(1, $this->resetTokenCount());
+    }
+
+    /** The journal line names the signed-in account that asked (issue #1536). */
+    public function testTheResetRequestJournalsTheAccountThatAsked(): void
+    {
+        $this->service->setJournalService(
+            new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo))
+        );
+
+        $account = $this->userRepo->create('me@test.com');
+
+        $this->service->requestReset('me@test.com', $account->id);
+
+        $userId = $this->pdo
+            ->query("SELECT user_account_id FROM event_log WHERE event_type = 'password_reset_requested'")
+            ->fetchColumn();
+        $this->assertSame($account->id, (int) $userId);
     }
 }

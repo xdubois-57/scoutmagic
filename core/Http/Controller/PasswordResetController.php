@@ -80,7 +80,13 @@ class PasswordResetController extends AbstractController
             return $this->json(['success' => true]);
         }
 
-        $this->passwordResetService->requestReset($email);
+        // As on the magic-link form (issue #1536): a signed-in session skips
+        // the barriers above, so it may ask only for its own address.
+        if (AuthSession::isAuthenticated() && !AuthSession::isOwnAddress($email)) {
+            return $this->json(['success' => false, 'error' => AuthController::OTHER_ADDRESS_WHILE_SIGNED_IN]);
+        }
+
+        $this->passwordResetService->requestReset($email, AuthSession::getUserAccountId());
 
         return $this->json(['success' => true]);
     }

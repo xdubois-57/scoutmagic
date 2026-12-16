@@ -254,4 +254,42 @@ class NewsFormHumanCheckTest extends TestCase
         $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM news_form_responses')->fetchColumn());
         $this->assertStringContainsString('Une erreur est survenue', $response->getBody());
     }
+
+    /**
+     * A signed-in account skips the barriers, but not its own ceiling
+     * (issue #1536): past it the response is refused with a French message
+     * and nothing is recorded, so no acknowledgement leaves.
+     */
+    public function testASignedInAccountPastItsCeilingIsRefusedWithoutCreatingAResponse(): void
+    {
+        [$articleId, $fieldId] = $this->createOpenPublicForm();
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            ini_set('session.use_cookies', '0');
+            ini_set('session.cache_limiter', '');
+            session_start();
+        }
+        \Core\Security\AuthSession::login($this->chiefAccountId, 'chief@test.com', 'identified');
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $accountHash = $encryption->blindIndex((string) $this->chiefAccountId, 'human_check_account');
+        $insert = $this->pdo->prepare(
+            'INSERT INTO human_check_rate_limits (ip_hash, form_key, created_at) VALUES (?, ?, ?)'
+        );
+        for ($i = 0; $i < \Modules\News\Controller\FormController::MAX_RESPONSES_PER_ACCOUNT_PER_HOUR; $i++) {
+            $insert->execute([$accountHash, 'news_form_response', date('Y-m-d H:i:s')]);
+        }
+
+        $request = new Request('POST', '/news/' . $articleId . '/form/submit', [], [
+            '_csrf_token' => CsrfGuard::generateToken(),
+            'contact_email' => 'someone-else@test.com',
+            'field_' . $fieldId => 'Alice',
+        ], [], []);
+
+        $response = $this->formController->submit($request, ['id' => (string) $articleId]);
+
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM news_form_responses')->fetchColumn());
+        $this->assertStringContainsString(
+            'Trop de réponses envoyées depuis votre compte cette dernière heure.',
+            html_entity_decode($response->getBody(), ENT_QUOTES)
+        );
+    }
 }

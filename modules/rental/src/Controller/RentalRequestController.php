@@ -60,6 +60,13 @@ class RentalRequestController extends AbstractController
 {
     private const HUMAN_CHECK_FORM_KEY = 'rental_request';
 
+    /**
+     * Requests one signed-in account may send in an hour (issue #1536) —
+     * wide, by the maintainer's decision, so that a manager typing in
+     * several requests never meets it.
+     */
+    public const MAX_REQUESTS_PER_ACCOUNT_PER_HOUR = 30;
+
     /** The notification a new request raises (#708, IT-05). */
     public const NEW_REQUEST_NOTIFICATION = 'rental.new_request';
 
@@ -349,16 +356,24 @@ class RentalRequestController extends AbstractController
             return $guard;
         }
 
-        // HumanCheck before anything else, and never for an identified
-        // session (Core\Security\HumanCheck — an identified visitor skips all
-        // three barriers unconditionally).
+        // HumanCheck before anything else. An identified visitor skips its
+        // three barriers, but not a ceiling per account (issue #1536): each
+        // request sends an acknowledgement to an address it typed and
+        // notifies the managers.
         $humanCheck = $this->humanCheckService->verify(
             self::HUMAN_CHECK_FORM_KEY,
             AuthSession::isAuthenticated(),
             $request->getBodyAll(),
-            $request->getServer('REMOTE_ADDR')
+            $request->getServer('REMOTE_ADDR'),
+            sessionAccountId: AuthSession::getUserAccountId(),
+            accountMaxPerHour: self::MAX_REQUESTS_PER_ACCOUNT_PER_HOUR
         );
 
+        if ($humanCheck->reason === HumanCheckService::ACCOUNT_RATE_LIMITED) {
+            return $this->renderForm($asset, $request, [
+                'Trop de demandes envoyées depuis votre compte cette dernière heure. Merci de réessayer plus tard.',
+            ]);
+        }
         if (!$humanCheck->accepted) {
             // One generic message whatever tripped — never which barrier —
             // and the visitor's input is re-rendered rather than lost.

@@ -85,6 +85,17 @@ class AuthSession
     }
 
     /**
+     * Whether $email is this session's own address, compared lower-cased and
+     * trimmed (issue #1536). False for a session that is not signed in.
+     */
+    public static function isOwnAddress(string $email): bool
+    {
+        $own = self::getEmail();
+
+        return $own !== null && strtolower(trim($own)) === strtolower(trim($email));
+    }
+
+    /**
      * Get the current user's effective role, or 'public'.
      */
     public static function getRole(): string

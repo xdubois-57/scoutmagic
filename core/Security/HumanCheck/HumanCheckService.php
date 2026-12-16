@@ -45,6 +45,13 @@ class HumanCheckService
      */
     public const LONGEST_WINDOW_MINUTES = 60;
 
+    /**
+     * The reason of a refusal by the per-account ceiling (issue #1536), the
+     * one rejection a caller tells apart: the signed-in person is told why,
+     * since nothing about a bot is learnt from it.
+     */
+    public const ACCOUNT_RATE_LIMITED = 'account_rate_limited';
+
     private const TOKEN_VERSION = 'v1';
     private const TOKEN_FIELD = 'human_check_token';
 
@@ -83,6 +90,12 @@ class HumanCheckService
      *   not ten minutes (issue #1267).
      * @param int|null $rateLimitMaxAttempts This form's own ceiling inside that
      *   window, in place of `human_check_rate_limit_max_attempts`.
+     * @param int|null $sessionAccountId The signed-in account, for a form that
+     *   holds an identified session to a ceiling of its own (issue #1536).
+     * @param int|null $accountMaxPerHour That ceiling, per account and per
+     *   hour. With both set, an identified session still skips the three
+     *   barriers — it has shown it is a person — but not the count; with
+     *   either null it is accepted unconditionally, as before.
      */
     public function verify(
         string $formKey,
@@ -91,13 +104,18 @@ class HumanCheckService
         ?string $ipAddress,
         bool $enforceRateLimit = true,
         ?int $rateLimitWindowMinutes = null,
-        ?int $rateLimitMaxAttempts = null
+        ?int $rateLimitMaxAttempts = null,
+        ?int $sessionAccountId = null,
+        ?int $accountMaxPerHour = null
     ): HumanCheckResult {
         // Explicit short-circuit, not an optimization — module spec:
         // "aucune des trois barrières ne s'applique" for an identified
-        // session, unconditionally.
+        // session. Only a per-account ceiling, where the form asks for
+        // one, still counts it (issue #1536).
         if ($sessionIdentified) {
-            return HumanCheckResult::accepted();
+            return $sessionAccountId !== null && $accountMaxPerHour !== null
+                ? $this->admitAccount($formKey, $sessionAccountId, $accountMaxPerHour)
+                : HumanCheckResult::accepted();
         }
 
         $decoded = $this->decodeToken((string) ($formData[self::TOKEN_FIELD] ?? ''));
@@ -156,6 +174,25 @@ class HumanCheckService
 
             $this->rateLimitRepository->record($ipHash, $formKey);
         }
+
+        return HumanCheckResult::accepted();
+    }
+
+    /**
+     * A signed-in account sent a form that sends mail to an address it typed
+     * and notifies the managers (issue #1536): without a ceiling it could
+     * do so without end. Counted over the longest window the purge keeps
+     * (an hour), in the same table, under a blind index of the account in
+     * a purpose of its own — never an IP and never the id in clear.
+     */
+    private function admitAccount(string $formKey, int $accountId, int $maxPerHour): HumanCheckResult
+    {
+        $accountHash = $this->encryption->blindIndex((string) $accountId, 'human_check_account');
+        $since = (new \DateTimeImmutable('-' . self::LONGEST_WINDOW_MINUTES . ' minutes'))->format('Y-m-d H:i:s');
+        if ($this->rateLimitRepository->countSince($accountHash, $formKey, $since) >= $maxPerHour) {
+            return $this->reject($formKey, self::ACCOUNT_RATE_LIMITED);
+        }
+        $this->rateLimitRepository->record($accountHash, $formKey);
 
         return HumanCheckResult::accepted();
     }

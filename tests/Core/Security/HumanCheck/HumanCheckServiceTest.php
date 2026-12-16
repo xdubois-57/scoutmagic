@@ -310,4 +310,51 @@ class HumanCheckServiceTest extends TestCase
 
         return ['human_check_token' => $token, $trapField => $trapValue];
     }
+
+    /**
+     * A form that asks for it holds a signed-in account to a ceiling of its
+     * own (issue #1536): the three barriers stay skipped, the count does not.
+     */
+    public function testAnIdentifiedSessionIsHeldToAPerAccountCeilingWhenTheFormAsks(): void
+    {
+        for ($i = 1; $i <= 3; $i++) {
+            $this->assertTrue($this->asAccount(7)->accepted, "submission {$i}");
+        }
+
+        $refused = $this->asAccount(7);
+        $this->assertFalse($refused->accepted);
+        $this->assertSame(HumanCheckService::ACCOUNT_RATE_LIMITED, $refused->reason);
+
+        $this->assertTrue($this->asAccount(8)->accepted, 'another account keeps its own count');
+    }
+
+    public function testThePerAccountCountNeverStoresTheAccountOrTheAddress(): void
+    {
+        $this->asAccount(4242);
+
+        $stored = (string) $this->pdo->query('SELECT ip_hash FROM human_check_rate_limits')->fetchColumn();
+        $this->assertSame($this->encryption->blindIndex('4242', 'human_check_account'), $stored);
+        $this->assertStringNotContainsString('4242', $stored);
+    }
+
+    public function testWithoutACeilingAnIdentifiedSessionIsNeverCounted(): void
+    {
+        for ($i = 0; $i < 10; $i++) {
+            $result = $this->service->verify(self::FORM_KEY, true, [], '198.51.100.9', sessionAccountId: 7);
+            $this->assertTrue($result->accepted);
+        }
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM human_check_rate_limits')->fetchColumn());
+    }
+
+    private function asAccount(int $accountId): \Core\Security\HumanCheck\HumanCheckResult
+    {
+        return $this->service->verify(
+            self::FORM_KEY,
+            true,
+            [],
+            '198.51.100.9',
+            sessionAccountId: $accountId,
+            accountMaxPerHour: 3
+        );
+    }
 }

@@ -72,6 +72,13 @@ class FormController extends AbstractController
     private const HUMAN_CHECK_FORM_KEY = 'news_form_response';
 
     /**
+     * Responses one signed-in account may send in an hour (issue #1536) —
+     * wide, by the maintainer's decision, so that a parent answering for
+     * several children never meets it.
+     */
+    public const MAX_RESPONSES_PER_ACCOUNT_PER_HOUR = 100;
+
+    /**
      * The one definition of this form's response columns, consumed by
      * the export and by the mail-merge variables alike (Service\
      * ResponseColumns). Derived from three dependencies this controller
@@ -214,11 +221,18 @@ class FormController extends AbstractController
         // a fresh challenge rather than a dead-end error page, same
         // pattern as the NewsException catch below — a legitimate slow
         // human never has to retype anything.
+        //
+        // An identified session still answers to a ceiling per account
+        // (issue #1536): each response sends an acknowledgement to an address
+        // it typed. Wide, so a parent answering for several children never
+        // meets it.
         $humanCheckResult = $this->humanCheck?->verify(
             self::HUMAN_CHECK_FORM_KEY,
             AuthSession::isAuthenticated(),
             $request->getBodyAll(),
-            (string) $request->getServer('REMOTE_ADDR', '')
+            (string) $request->getServer('REMOTE_ADDR', ''),
+            sessionAccountId: $accountId,
+            accountMaxPerHour: self::MAX_RESPONSES_PER_ACCOUNT_PER_HOUR
         );
         if ($humanCheckResult !== null && !$humanCheckResult->accepted) {
             return $this->rerenderFormWithError(
@@ -228,7 +242,10 @@ class FormController extends AbstractController
                 $fields,
                 $email,
                 $scoutYearId,
-                'Une erreur est survenue. Veuillez réessayer.'
+                $humanCheckResult->reason === HumanCheckService::ACCOUNT_RATE_LIMITED
+                    ? 'Trop de réponses envoyées depuis votre compte cette dernière heure. '
+                        . 'Merci de réessayer plus tard.'
+                    : 'Une erreur est survenue. Veuillez réessayer.'
             );
         }
 
