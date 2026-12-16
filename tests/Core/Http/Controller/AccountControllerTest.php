@@ -343,13 +343,14 @@ class AccountControllerTest extends TestCase
         $request = new Request('POST', '/account/password', [], [
             '_csrf_token' => $csrfToken,
             'current_password' => 'WrongPassword',
-            'new_password' => 'NewPassword',
-            'confirm_password' => 'NewPassword',
+            'new_password' => 'NewSecureP@ss1',
+            'confirm_password' => 'NewSecureP@ss1',
         ], [], []);
 
         $response = $this->controller->updatePassword($request, []);
 
         $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('Le mot de passe actuel est incorrect.', $this->flashedMessage());
 
         // Verify password unchanged
         $account = $this->userRepo->findById($this->userId);
