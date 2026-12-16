@@ -343,17 +343,93 @@ class AccountControllerTest extends TestCase
         $request = new Request('POST', '/account/password', [], [
             '_csrf_token' => $csrfToken,
             'current_password' => 'WrongPassword',
-            'new_password' => 'NewPassword',
-            'confirm_password' => 'NewPassword',
+            'new_password' => 'NewSecureP@ss1',
+            'confirm_password' => 'NewSecureP@ss1',
         ], [], []);
 
         $response = $this->controller->updatePassword($request, []);
 
         $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('Le mot de passe actuel est incorrect.', $this->flashedMessage());
 
         // Verify password unchanged
         $account = $this->userRepo->findById($this->userId);
         $this->assertTrue(password_verify('CorrectPassword', $account->passwordHash));
+    }
+
+    /**
+     * The current password counts in the login's throttler (#1536): five
+     * wrong guesses lock it, and then even the right one is refused with
+     * the login form's own words, the password unchanged.
+     */
+    public function testRepeatedWrongCurrentPasswordsAreLockedOut(): void
+    {
+        $this->userRepo->updatePasswordHash($this->userId, password_hash('CorrectPassword', PASSWORD_DEFAULT));
+        AuthSession::refreshIssuedAt();
+        $controller = $this->controllerWithThrottler();
+
+        for ($i = 0; $i < 5; $i++) {
+            $controller->updatePassword($this->passwordChange('Wrong' . $i), []);
+            $this->assertSame('Le mot de passe actuel est incorrect.', $this->flashedMessage());
+        }
+
+        $controller->updatePassword($this->passwordChange('CorrectPassword'), []);
+
+        $this->assertStringStartsWith('Trop de tentatives. Réessayez dans ', $this->flashedMessage());
+        $account = $this->userRepo->findById($this->userId);
+        $this->assertNotNull($account);
+        $this->assertTrue(password_verify('CorrectPassword', (string) $account->passwordHash));
+    }
+
+    /**
+     * A new password the policy refuses is refused before the current one
+     * is looked at (#1536): the answer no longer tells a guesser whether
+     * the current password they tried was right, and costs no attempt.
+     */
+    public function testAnInvalidNewPasswordIsRefusedBeforeTheCurrentOneIsChecked(): void
+    {
+        $this->userRepo->updatePasswordHash($this->userId, password_hash('CorrectPassword', PASSWORD_DEFAULT));
+        AuthSession::refreshIssuedAt();
+        $controller = $this->controllerWithThrottler();
+
+        foreach (['CorrectPassword', 'WrongPassword'] as $current) {
+            $controller->updatePassword($this->passwordChange($current, 'short'), []);
+            $this->assertSame(
+                'Le mot de passe ne respecte pas les critères de sécurité requis.',
+                $this->flashedMessage()
+            );
+        }
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM login_attempts')->fetchColumn());
+    }
+
+    private function controllerWithThrottler(): AccountController
+    {
+        $connection = $this->createStub(\Core\Database\Connection::class);
+        $connection->method('getPdo')->willReturn($this->pdo);
+        $twig = $this->createStub(Environment::class);
+        $twig->method('render')->willReturn('<html></html>');
+
+        return new AccountController(
+            $twig,
+            $this->userRepo,
+            $this->webAuthnRepo,
+            new WebAuthnService($this->webAuthnRepo, $this->userRepo, 'localhost', 'Test Scout', 'https://localhost'),
+            passwordAuth: new \Core\Security\PasswordAuthMethod(
+                $this->userRepo,
+                $this->encryption,
+                new \Core\Security\LoginThrottler($connection, $this->encryption)
+            )
+        );
+    }
+
+    private function passwordChange(string $current, string $new = 'NewSecureP@ss1'): Request
+    {
+        return new Request('POST', '/account/password', [], [
+            '_csrf_token' => CsrfGuard::generateToken(),
+            'current_password' => $current,
+            'new_password' => $new,
+            'confirm_password' => $new,
+        ], [], []);
     }
 
     public function testUpdatePasswordFailsWhenNewAndConfirmDontMatch(): void

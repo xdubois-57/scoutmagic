@@ -216,4 +216,58 @@ class PasswordAuthMethodTest extends TestCase
         $stmt->execute([$blindIndex]);
         $this->assertSame(0, (int) $stmt->fetchColumn());
     }
+
+    /**
+     * The current password typed on « Mon compte » and the login form
+     * count the same failures (#1536): a lockout from one refuses the
+     * other, and a right answer on « Mon compte » clears the count.
+     */
+    public function testTheCurrentPasswordCheckSharesTheLoginsCounter(): void
+    {
+        $account = $this->accountWithPassword('holder@example.com', 'RightPassword1');
+
+        for ($i = 0; $i < 4; $i++) {
+            $this->assertFalse($this->authMethod->verifyCurrentPassword($account, 'wrong' . $i)['verified']);
+        }
+        $this->authMethod->attempt(['email' => 'holder@example.com', 'password' => 'wrong-on-login']);
+
+        $check = $this->authMethod->verifyCurrentPassword($account, 'RightPassword1');
+        $login = $this->authMethod->attempt(['email' => 'holder@example.com', 'password' => 'RightPassword1']);
+
+        $this->assertGreaterThan(0, $check['locked_seconds']);
+        $this->assertGreaterThan(0, $login['locked_seconds']);
+    }
+
+    public function testARightCurrentPasswordClearsTheCount(): void
+    {
+        $account = $this->accountWithPassword('holder2@example.com', 'RightPassword1');
+
+        for ($i = 0; $i < 4; $i++) {
+            $this->authMethod->verifyCurrentPassword($account, 'wrong' . $i);
+        }
+        $this->assertSame(
+            ['verified' => true, 'locked_seconds' => 0],
+            $this->authMethod->verifyCurrentPassword($account, 'RightPassword1')
+        );
+
+        $this->authMethod->verifyCurrentPassword($account, 'wrong-again');
+        $this->assertSame(0, $this->authMethod->verifyCurrentPassword($account, 'RightPassword1')['locked_seconds']);
+    }
+
+    public function testAnAccountWithoutAPasswordIsNeverVerified(): void
+    {
+        $account = $this->userRepo->create('nopass@example.com');
+
+        $this->assertFalse($this->authMethod->verifyCurrentPassword($account, '')['verified']);
+    }
+
+    private function accountWithPassword(string $email, string $password): UserAccount
+    {
+        $account = $this->userRepo->create($email);
+        $this->userRepo->updatePasswordHash($account->id, password_hash($password, PASSWORD_DEFAULT));
+        $found = $this->userRepo->findById($account->id);
+        $this->assertNotNull($found);
+
+        return $found;
+    }
 }

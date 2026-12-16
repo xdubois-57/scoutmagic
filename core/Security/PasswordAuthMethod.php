@@ -106,4 +106,49 @@ class PasswordAuthMethod
         // actually granted (AuthController::admit()).
         return ['account' => $account, 'locked_seconds' => 0];
     }
+
+    /**
+     * Check the current password a signed-in holder types on « Mon compte »
+     * (issue #1536). Whoever holds the session could otherwise try it
+     * without limit, and a right guess changes the password. So it counts
+     * in the login's own throttler, on the account's address and the source:
+     * a failure here and a failure on the login form are the same failure,
+     * a lockout from either refuses both, and a right password clears the
+     * address's count as a login does. The cost accepted by the maintainer:
+     * someone holding the session can lock the holder's password login for
+     * at most 30 minutes; the e-mail link still works.
+     *
+     * @return array{verified: bool, locked_seconds: int}
+     */
+    public function verifyCurrentPassword(UserAccount $account, string $password): array
+    {
+        $blindIndex = $this->encryption->blindIndex(strtolower(trim($account->email)), 'email');
+        $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+
+        $lockout = $this->throttler->getLockoutRemaining($blindIndex, $ip);
+        if ($lockout > 0) {
+            $this->journalService?->log(
+                'core',
+                'login_lockout',
+                'security',
+                'Compte temporairement verrouillé (trop de tentatives)',
+                ['locked_seconds' => $lockout, 'form' => 'current_password']
+            );
+
+            return ['verified' => false, 'locked_seconds' => $lockout];
+        }
+
+        // No hash to check costs the same as a wrong password, as on login.
+        $hash = $account->passwordHash;
+        $verified = password_verify($password, $hash ?? self::dummyHash()) && $hash !== null;
+        if (!$verified) {
+            $this->throttler->recordFailure($blindIndex, $ip);
+
+            return ['verified' => false, 'locked_seconds' => 0];
+        }
+
+        $this->throttler->clearFailures($blindIndex);
+
+        return ['verified' => true, 'locked_seconds' => 0];
+    }
 }

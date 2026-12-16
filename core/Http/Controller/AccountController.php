@@ -21,6 +21,7 @@ use Core\Security\AccountSecurityAlertService;
 use Core\Security\AccountSecurityChange;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
+use Core\Security\PasswordAuthMethod;
 use Core\Security\PasswordPolicy;
 use Core\Security\ProfileCompletionGate;
 use Core\Security\RecentAuthentication;
@@ -68,7 +69,11 @@ class AccountController extends AbstractController
         // Same rule: with none, « Revoir les astuces » counts the tips
         // alone (#1829) — the « Bien démarrer » card has nothing to give
         // back as far as this page knows.
-        private ?GettingStartedRepository $gettingStarted = null
+        private ?GettingStartedRepository $gettingStarted = null,
+        // Same rule: with none, the current password is checked without a
+        // limit, as before issue #1536. Production always wires it — it is
+        // what holds the check to the login's throttler.
+        private ?PasswordAuthMethod $passwordAuth = null
     ) {
     }
 
@@ -360,19 +365,9 @@ class AccountController extends AbstractController
         $newPassword = (string) $request->getBody('new_password', '');
         $confirmPassword = (string) $request->getBody('confirm_password', '');
 
-        // Validate current password if user already has one
-        if ($hasPassword) {
-            $account = $this->userAccountRepo->findById($userId);
-            if ($account === null || $account->passwordHash === null || !password_verify(
-                $currentPassword,
-                $account->passwordHash
-            )) {
-                FlashMessage::set('error', 'Le mot de passe actuel est incorrect.');
-                return $this->redirect('/account');
-            }
-        }
-
-        // Validate new password
+        // The new password is checked first (issue #1536): checked after the
+        // current one, its own refusal told a guesser that the current
+        // password they tried was right, without changing anything.
         if (!PasswordPolicy::isValid($newPassword)) {
             FlashMessage::set('error', 'Le mot de passe ne respecte pas les critères de sécurité requis.');
             return $this->redirect('/account');
@@ -380,6 +375,11 @@ class AccountController extends AbstractController
 
         if ($newPassword !== $confirmPassword) {
             FlashMessage::set('error', 'Les mots de passe ne correspondent pas.');
+            return $this->redirect('/account');
+        }
+
+        if ($hasPassword && ($refusal = $this->refuseCurrentPassword($userId, $currentPassword)) !== null) {
+            FlashMessage::set('error', $refusal);
             return $this->redirect('/account');
         }
 
@@ -417,6 +417,33 @@ class AccountController extends AbstractController
 
         FlashMessage::set('success', $hasPassword ? 'Mot de passe mis à jour.' : 'Mot de passe défini.');
         return $this->redirect('/account');
+    }
+
+    /**
+     * Why the current password typed on « Mon compte » is refused, or null
+     * when it is right. Through the login's throttler when it is wired
+     * (issue #1536), with the login form's own words on a lockout.
+     */
+    private function refuseCurrentPassword(int $userId, string $currentPassword): ?string
+    {
+        $wrong = 'Le mot de passe actuel est incorrect.';
+        $account = $this->userAccountRepo->findById($userId);
+        if ($account === null) {
+            return $wrong;
+        }
+
+        if ($this->passwordAuth === null) {
+            return $account->passwordHash !== null && password_verify($currentPassword, $account->passwordHash)
+                ? null
+                : $wrong;
+        }
+
+        $result = $this->passwordAuth->verifyCurrentPassword($account, $currentPassword);
+        if ($result['locked_seconds'] > 0) {
+            return 'Trop de tentatives. Réessayez dans ' . (int) ceil($result['locked_seconds'] / 60) . ' minute(s).';
+        }
+
+        return $result['verified'] ? null : $wrong;
     }
 
     /**
