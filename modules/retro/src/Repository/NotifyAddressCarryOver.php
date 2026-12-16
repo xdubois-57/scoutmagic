@@ -19,7 +19,7 @@ use Core\Security\EncryptionService;
  * e-mail address — personal data, which SECURITY.md §5 wants encrypted at
  * rest. It is now `close_notify_email_encrypted` with a blind index. The
  * old column no longer appears in schema.sql, and drops.sql drops it only
- * once it is empty (`WHEN EMPTY`, issue #1736): an earlier drop would race
+ * once it is empty (`DROP EMPTY COLUMN`, issue #1736): an earlier drop would race
  * this carry-over.
  *
  * The same carry-over as

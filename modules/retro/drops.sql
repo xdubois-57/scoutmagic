@@ -20,11 +20,11 @@ ALTER TABLE retro_boards DROP COLUMN link_visibility;
 -- The clear closing address of a board, replaced by
 -- `close_notify_email_encrypted` and its blind index (issue #1736, after
 -- #1722). Repository\NotifyAddressCarryOver encrypts and empties it the
--- first time boards are read or written. `WHEN EMPTY`: the column goes only
+-- first time boards are read or written. `DROP EMPTY`: the column goes only
 -- once no board holds an address in it any more — on an installation
 -- nobody has opened since its update, the drop waits for the next
 -- migration rather than lose the addresses not yet carried over.
-ALTER TABLE retro_boards DROP COLUMN close_notify_email WHEN EMPTY;
+ALTER TABLE retro_boards DROP EMPTY COLUMN close_notify_email;
 
 -- NOT here either, for the same reason: `retro_boards.ai_summary` and
 -- `retro_comments.body`, the AI summary and a comment's text in clear.

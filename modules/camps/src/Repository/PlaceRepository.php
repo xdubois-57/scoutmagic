@@ -454,7 +454,7 @@ class PlaceRepository
      * process, emptying each value as it carries it.
      *
      * It no longer appears in schema.sql, and drops.sql drops it only once
-     * it is empty (`WHEN EMPTY`, issue #1736): an earlier drop would race
+     * it is empty (`DROP EMPTY COLUMN`, issue #1736): an earlier drop would race
      * this carry-over. Row by row, because the ciphertext
      * is PHP's to produce; each UPDATE names the clear value it carries and
      * requires `address_encrypted` to be empty, so a concurrent pass or a

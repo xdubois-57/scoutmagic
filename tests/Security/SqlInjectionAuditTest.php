@@ -178,7 +178,7 @@ class SqlInjectionAuditTest extends TestCase
             '{$drop[\'column\']}' => 'Same drops.sql entry, same check.',
             '{$drop[\'constraint\']}' => 'Same drops.sql entry, same check.',
             '{$drop[\'index\']}' => 'Same drops.sql entry, same check.',
-            '{$column}' => 'The column of a `WHEN EMPTY` drop: the same drops.sql entry (SqlParser accepts only '
+            '{$column}' => 'The column of a `DROP EMPTY COLUMN`: the same drops.sql entry (SqlParser accepts only '
                 . '\\w+), found in INFORMATION_SCHEMA before its emptiness is checked.',
         ],
 

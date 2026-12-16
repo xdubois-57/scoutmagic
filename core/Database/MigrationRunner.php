@@ -870,7 +870,7 @@ class MigrationRunner
      * to run on every request — a no-op once applied, and a no-op on fresh
      * installs that never had it.
      *
-     * A column drop marked `WHEN EMPTY` (issue #1736) also waits until no
+     * A `DROP EMPTY COLUMN` (issue #1736) also waits until no
      * row holds a value in that column — see columnStillHoldsValues(). A
      * drop that waits is journaled and tried again by the next migration,
      * which runs when the schema set next changes; meanwhile the column
@@ -991,7 +991,7 @@ class MigrationRunner
     }
 
     /**
-     * Whether a `WHEN EMPTY` column drop must wait: some row still holds a
+     * Whether a `DROP EMPTY COLUMN` must wait: some row still holds a
      * value in the column (anything but NULL or the empty string), or the
      * question could not be answered. An unanswered question is not an
      * empty column — this mechanism destroys data, so doubt keeps it.
@@ -1020,7 +1020,7 @@ class MigrationRunner
     }
 
     /**
-     * Record a `WHEN EMPTY` drop that waited because its column still holds
+     * Record a `DROP EMPTY COLUMN` that waited because its column still holds
      * values. Names only, never a value or a count, as journalDrop().
      *
      * @param array<string, string|true> $drop

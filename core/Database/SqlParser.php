@@ -426,12 +426,19 @@ class SqlParser
      * allows. The table form exists because the comparator likewise never
      * removes a table a module stopped declaring.
      *
-     * A column drop may end in `WHEN EMPTY` (issue #1736): the column is
-     * then dropped only once no row holds a value in it. It is for a column
+     * `ALTER TABLE <table> DROP EMPTY COLUMN <column>;` (issue #1736) drops
+     * the column only once no row holds a value in it. It is for a column
      * whose values the application carries over lazily — encrypted into a
      * new column, the old one emptied as it goes — so that the drop can
      * ship without racing the carry-over. It is not SQL; MigrationRunner
      * builds the statement it runs itself.
+     *
+     * The marker sits between DROP and COLUMN, not after the column name,
+     * so that a runner older than #1736 finds no drop in the line at all.
+     * A rollback or a restore puts older code back by extracting it over
+     * the tree, which leaves a newer drops.sql in place; read by an older
+     * parser, `DROP COLUMN x WHEN EMPTY` would be an unconditional drop of
+     * values not yet carried over.
      *
      * @return array<array{
      *     table: string,
@@ -468,12 +475,12 @@ class SqlParser
 
         $drops = [];
         $pattern = '/ALTER\s+TABLE\s+[`]?(\w+)[`]?\s+DROP\s+'
-            . '(?:COLUMN\s+[`]?(\w+)[`]?(\s+WHEN\s+EMPTY\b)?|FOREIGN\s+KEY\s+[`]?(\w+)[`]?|INDEX\s+[`]?(\w+)[`]?)/si';
+            . '(?:(EMPTY\s+)?COLUMN\s+[`]?(\w+)[`]?|FOREIGN\s+KEY\s+[`]?(\w+)[`]?|INDEX\s+[`]?(\w+)[`]?)/si';
         if (preg_match_all($pattern, $sql, $matches, PREG_SET_ORDER)) {
             foreach ($matches as $m) {
-                if (($m[2] ?? '') !== '') {
-                    $drop = ['table' => $m[1], 'column' => $m[2]];
-                    if (($m[3] ?? '') !== '') {
+                if (($m[3] ?? '') !== '') {
+                    $drop = ['table' => $m[1], 'column' => $m[3]];
+                    if (($m[2] ?? '') !== '') {
                         $drop['when_empty'] = true;
                     }
                     $drops[] = $drop;

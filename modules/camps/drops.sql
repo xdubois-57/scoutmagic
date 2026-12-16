@@ -8,11 +8,11 @@
 
 -- The clear street address of a place, replaced by `address_encrypted`
 -- (issue #1736, after #1722). Repository\PlaceRepository encrypts and
--- empties it on the first read of `camp_places`. `WHEN EMPTY`: the column
+-- empties it on the first read of `camp_places`. `DROP EMPTY`: the column
 -- goes only once no row holds an address in it any more — on an
 -- installation nobody has opened since its update, the drop waits for the
 -- next migration rather than lose the addresses not yet carried over.
-ALTER TABLE camp_places DROP COLUMN address WHEN EMPTY;
+ALTER TABLE camp_places DROP EMPTY COLUMN address;
 
 -- NOT here: `camp_places.name`, still declared (nullable) in schema.sql
 -- because it was NOT NULL; its drop goes with the removal of that

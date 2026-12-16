@@ -1041,7 +1041,7 @@ class MigrationRunnerTest extends TestCase
     }
 
     /**
-     * `WHEN EMPTY` (#1736): a column that still holds a value is kept, and
+     * `DROP EMPTY COLUMN` (#1736): a column that still holds a value is kept, and
      * the wait is journaled at info level, and nothing is dropped.
      */
     public function testAWhenEmptyDropWaitsWhileTheColumnHoldsAValue(): void
@@ -1146,7 +1146,7 @@ class MigrationRunnerTest extends TestCase
         $tmpDir = sys_get_temp_dir() . '/migration_guarded_drop_test_' . uniqid();
         mkdir($tmpDir);
         file_put_contents($tmpDir . '/schema.sql', "CREATE TABLE guarded_drop_test (\n    id INT PRIMARY KEY\n);");
-        file_put_contents($tmpDir . '/drops.sql', 'ALTER TABLE guarded_drop_test DROP COLUMN legacy WHEN EMPTY;');
+        file_put_contents($tmpDir . '/drops.sql', 'ALTER TABLE guarded_drop_test DROP EMPTY COLUMN legacy;');
 
         return $tmpDir;
     }
