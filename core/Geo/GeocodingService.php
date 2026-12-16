@@ -8,7 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Geo;
 
-use Core\Http\StreamResponseHeaders;
+use Core\Http\BoundedHttpClient;
 
 /**
  * Turns an address into a point, using Nominatim (OpenStreetMap) — free,
@@ -20,9 +20,9 @@ use Core\Http\StreamResponseHeaders;
  * with two consumers the house rule is extraction. Every consumer shares
  * this one client and therefore the one User-Agent Nominatim sees.
  *
- * Same outbound-HTTP approach as Core\Maintenance\GitHubReleaseClient:
- * file_get_contents() over a stream context, no new Composer dependency
- * for one GET.
+ * Over Core\Http\BoundedHttpClient, whose {@see TIMEOUT} bounds the whole
+ * call and not each read (#1576): a form waiting on an address lookup is
+ * never held longer by a slow answer.
  *
  * Nominatim's usage policy requires an identifying User-Agent and at most
  * ONE request per second. Core\Scheduler has no rate limiting, so the
@@ -52,7 +52,10 @@ use Core\Http\StreamResponseHeaders;
 class GeocodingService
 {
     private const ENDPOINT = 'https://nominatim.openstreetmap.org/search';
-    private const TIMEOUT = 10;
+    public const TIMEOUT = 10;
+
+    /** What PHP's HTTP stream, which this used before, followed by default. */
+    private const MAX_REDIRECTS = 20;
 
     /**
      * Nominatim asks callers to identify themselves so an abusive client
@@ -62,8 +65,10 @@ class GeocodingService
      */
     private const USER_AGENT_PREFIX = 'ScoutMagic/1.0';
 
-    public function __construct(private string $contactUrl = '')
-    {
+    public function __construct(
+        private string $contactUrl = '',
+        private readonly BoundedHttpClient $http = new BoundedHttpClient()
+    ) {
     }
 
     /**
@@ -206,30 +211,26 @@ class GeocodingService
         $userAgent = self::USER_AGENT_PREFIX
             . ($this->contactUrl !== '' ? ' (+' . $this->contactUrl . ')' : '');
 
-        $context = stream_context_create([
-            'http' => [
-                'method' => 'GET',
-                'header' => "User-Agent: {$userAgent}\r\nAccept: application/json\r\n",
-                'timeout' => self::TIMEOUT,
-                // A 4xx/5xx body is read rather than turned into `false`,
-                // so the status below is known and not guessed.
-                'ignore_errors' => true,
-            ],
-        ]);
-
-        StreamResponseHeaders::clear();
-        $body = @file_get_contents($url, false, $context);
-        $status = self::statusOf(StreamResponseHeaders::last());
+        // A 4xx/5xx body is read like any other, so the status below is
+        // known and not guessed.
+        $response = $this->http->request(
+            'GET',
+            $url,
+            ["User-Agent: {$userAgent}", 'Accept: application/json'],
+            timeoutSeconds: self::TIMEOUT,
+            maxRedirects: self::MAX_REDIRECTS
+        );
+        $status = self::statusOf($response->headers);
         if ($status === null) {
             return null;
         }
 
-        return ['status' => $status, 'body' => is_string($body) ? $body : ''];
+        return ['status' => $status, 'body' => $response->body ?? ''];
     }
 
     /**
-     * The status of the last response among the header lines the stream
-     * wrapper recorded — one status line per response, a followed redirect
+     * The status of the last response among the header lines received —
+     * one status line per response, a followed redirect
      * included, so the last one is the answer. Null when there is none.
      *
      * @param list<string>|array<int, string> $headers

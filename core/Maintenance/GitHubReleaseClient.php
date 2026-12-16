@@ -8,27 +8,30 @@ declare(strict_types=1);
 
 namespace Core\Maintenance;
 
-use Core\Http\StreamResponseHeaders;
+use Core\Http\BoundedHttpClient;
 
 /**
  * Thin, unauthenticated GitHub REST client used by
  * Core\Maintenance\GitHubWebhookService (composerLockChanged(), when a
  * "release published" webhook event arrives) — only the read-only
- * endpoints it needs. No composer dependency: same file_get_contents() +
- * stream_context_create() approach as Modules\LlmConnector\Provider\
- * AnthropicProvider, the only other outbound-HTTP precedent in this
- * codebase. The owner/repo are configurable (Core\Config\SettingService
+ * endpoints it needs, over Core\Http\BoundedHttpClient, whose
+ * {@see TIMEOUT} bounds each call as a whole and not each read (#1576).
+ * The owner/repo are configurable (Core\Config\SettingService
  * keys update_github_owner/update_github_repo) so a fork can point at its
  * own repository — never hardcoded here.
  */
 final class GitHubReleaseClient implements GitHubReleaseClientInterface
 {
-    private const TIMEOUT = 15;
+    public const TIMEOUT = 15;
+
+    /** What PHP's HTTP stream, which this used before, followed by default. */
+    private const MAX_REDIRECTS = 20;
     private const USER_AGENT = 'ScoutMagic-UpdateChecker';
 
     public function __construct(
         private string $owner,
-        private string $repo
+        private string $repo,
+        private readonly BoundedHttpClient $http = new BoundedHttpClient()
     ) {
     }
 
@@ -216,28 +219,17 @@ final class GitHubReleaseClient implements GitHubReleaseClientInterface
      */
     private function httpGet(string $url): array
     {
-        $context = stream_context_create([
-            'http' => [
-                'method' => 'GET',
-                'header' => "User-Agent: " . self::USER_AGENT . "\r\nAccept: application/vnd.github+json\r\n",
-                'timeout' => self::TIMEOUT,
-                'ignore_errors' => true,
-            ],
-        ]);
-
-        StreamResponseHeaders::clear();
-        $body = @file_get_contents($url, false, $context);
-        if ($body === false) {
+        $response = $this->http->request(
+            'GET',
+            $url,
+            ['User-Agent: ' . self::USER_AGENT, 'Accept: application/vnd.github+json'],
+            timeoutSeconds: self::TIMEOUT,
+            maxRedirects: self::MAX_REDIRECTS
+        );
+        if ($response->body === null) {
             throw new UpdateException("Impossible de contacter l'API GitHub.");
         }
 
-        $status = 0;
-        foreach (StreamResponseHeaders::last() as $header) {
-            if (preg_match('#^HTTP/\S+\s+(\d+)#', $header, $matches)) {
-                $status = (int) $matches[1];
-            }
-        }
-
-        return [$status, $body];
+        return [$response->status() ?? 0, $response->body];
     }
 }
