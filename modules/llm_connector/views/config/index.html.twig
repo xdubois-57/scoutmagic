@@ -22,10 +22,10 @@
         <progress class="w-100 mb-3{{ budget.available ? '' : ' d-none' }}" data-budget-progress
                   max="100" value="{{ budget.percent }}"
                   aria-label="Part du plafond journalier consommée">{{ budget.percent }} %</progress>
-        <div class="alert alert-warning{{ budget.exhausted ? '' : ' d-none' }}" role="status" data-budget-exhausted>
+        <output class="alert alert-warning {{ budget.exhausted ? 'd-block' : 'd-none' }}" data-budget-exhausted>
             Plafond journalier atteint. Les fonctions IA sont temporairement indisponibles. Les autres
             fonctions du site restent utilisables. Réactivation automatique demain.
-        </div>
+        </output>
         <div class="row g-2 align-items-end">
             <div class="col-12 col-sm-6 col-md-4">
                 <label for="llm-budget-cap" class="form-label">Plafond journalier d'appels</label>

@@ -16,7 +16,7 @@
     if (!card || !input) return;
 
     var api = window.ScoutMagicApi;
-    var url = card.getAttribute('data-budget-url') || '/config/llm/budget';
+    var url = card.dataset.budgetUrl || '/config/llm/budget';
     var saved = input.value;
 
     /**
@@ -49,6 +49,7 @@
         var exhausted = part('[data-budget-exhausted]');
         if (exhausted) {
             exhausted.classList.toggle('d-none', !budget.exhausted);
+            exhausted.classList.toggle('d-block', budget.exhausted);
         }
         var resets = part('[data-budget-resets]');
         if (resets) {
@@ -68,19 +69,19 @@
         var value = input.value.trim();
         if (value === saved) return;
         // The same rule the server applies; the server stays the judge.
-        if (!/^[1-9][0-9]{0,8}$/.test(value)) {
+        if (!/^[1-9]\d{0,8}$/.test(value)) {
             fail('Le plafond doit être un nombre entier strictement positif (par exemple 1000).');
             return;
         }
         api.withDisabled(input, function () {
             return api.postJson(url, { cap: value });
         }).then(function (res) {
-            if (res.ok && res.data && res.data.success === true && res.data.budget) {
+            if (res.ok && res.data?.success === true && res.data.budget) {
                 render(res.data.budget);
                 window.ScoutMagicToast.show('Enregistré.', { variant: 'success' });
                 return;
             }
-            fail((res.data && res.data.error) || 'Erreur : réponse serveur invalide.');
+            fail(res.data?.error || 'Erreur : réponse serveur invalide.');
         }).catch(function () {
             fail('Erreur : réponse serveur invalide.');
         });

@@ -68,6 +68,7 @@ describe('llm-budget.js', () => {
         expect(document.querySelector('[data-budget-summary]').textContent).toBe("10 / 5 appels aujourd'hui");
         expect(document.querySelector('[data-budget-progress]').value).toBe(100);
         expect(document.querySelector('[data-budget-exhausted]').classList.contains('d-none')).toBe(false);
+        expect(document.querySelector('[data-budget-exhausted]').classList.contains('d-block')).toBe(true);
         expect(input.value).toBe('5');
     });
 

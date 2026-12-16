@@ -52,7 +52,14 @@ final class DailyCallBudget
     public const CATEGORY_PROBE = 'probe';
     public const CATEGORY_OTHER = 'other';
     /** The fixed vocabulary the statistics are split by — never free text. */
-    public const CATEGORIES = ['cheap', 'capable', 'ocr', self::CATEGORY_SELECTION, self::CATEGORY_PROBE, self::CATEGORY_OTHER];
+    public const CATEGORIES = [
+        'cheap',
+        'capable',
+        'ocr',
+        self::CATEGORY_SELECTION,
+        self::CATEGORY_PROBE,
+        self::CATEGORY_OTHER,
+    ];
 
     /**
      * @param (\Closure(): \DateTimeImmutable)|null $clock null is {@see AppClock::now()};

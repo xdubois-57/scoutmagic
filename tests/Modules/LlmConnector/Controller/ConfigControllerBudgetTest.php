@@ -130,6 +130,7 @@ final class ConfigControllerBudgetTest extends TestCase
         }
         $html = (string) preg_replace('/\s+/', ' ', $page());
         $this->assertDoesNotMatchRegularExpression('/alert alert-warning d-none"[^>]*data-budget-exhausted/', $html);
+        $this->assertMatchesRegularExpression('/<output class="alert alert-warning d-block"[^>]*data-budget-exhausted/', $html);
         $this->assertStringContainsString('Plafond journalier atteint. Les fonctions IA sont temporairement indisponibles.', $html);
         $this->assertStringContainsString('Les autres fonctions du site restent utilisables. Réactivation automatique demain.', $html);
     }
