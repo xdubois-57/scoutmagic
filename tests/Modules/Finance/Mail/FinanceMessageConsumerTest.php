@@ -1257,6 +1257,18 @@ class FinanceMessageConsumerTest extends TestCase
         $this->assertCount(1, $filed);
         $this->assertFalse($result->readingFailed);
         $this->assertEquals($tomorrow, $result->retryAfter);
+
+        // The pass asked for runs the same message again: the receipt filed
+        // the first time is already through finance and is not filed twice.
+        $consumer = $this->consumer($filed, attachmentText: $this->readerAnswering(
+            [88 => "FACTURE\nTotal: 42.50 EUR"],
+        ));
+        $consumer->analyzeStored($this->generalMessage([
+            $this->storedAttachment(88),
+            $this->storedAttachment(89, 'ticket.jpg', 'image/jpeg'),
+        ]));
+
+        $this->assertCount(1, $filed, 'the filed PDF is not filed a second time');
     }
 
     /** A receipt already filed is not worth a second provider call to re-learn. */
