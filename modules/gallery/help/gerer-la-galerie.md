@@ -41,6 +41,13 @@ raison s'affiche sous la vignette dans « Éditer l'album ». Une photo
 trop lourde pour la mémoire du serveur est ainsi refusée sans bloquer
 les autres : réduisez sa définition, puis envoyez-la à nouveau.
 
+Le traitement d'une vidéo a lui aussi un temps limite : une vidéo dont la
+conversion dure trop longtemps est abandonnée, et la vignette affiche
+« Le traitement de cette vidéo a pris trop de temps et a été abandonné ».
+Les autres tâches du site ne l'attendent pas. Envoyez-la à nouveau après
+l'avoir raccourcie ou allégée (une définition plus basse, un format plus
+simple à convertir).
+
 ## Organiser
 
 La première photo envoyée devient la couverture de l'album ; l'étoile

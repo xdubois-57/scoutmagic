@@ -19,6 +19,8 @@ use Modules\Gallery\Repository\Media;
 use Modules\Gallery\Repository\MediaRepository;
 use Core\Storage\Location\StorageLocation;
 use Core\Storage\Location\StorageLocationRepository;
+use Core\System\ShellExecutor;
+use Modules\Gallery\Service\VideoProcessingService;
 use Modules\Gallery\Task\ProcessVideoHandler;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
@@ -227,14 +229,99 @@ class ProcessVideoHandlerTest extends TestCase
         $this->assertDirectoryDoesNotExist($stale);
     }
 
-    private function createPendingVideo(): int
+    /**
+     * Issue #1584: a video whose processing outruns its limit fails cleanly —
+     * the tile says why, the journal has the line, and the handler returns, so
+     * the next task of the scheduler pass runs.
+     */
+    public function testAVideoThatOutrunsItsTimeLimitFailsCleanlyAndTheHandlerReturns(): void
     {
-        $relativePath = 'gallery/' . $this->albumId . '/orig/test.mp4';
-        $fullPath = $this->storagePath . '/' . $relativePath;
-        mkdir(dirname($fullPath), 0755, true);
-        file_put_contents($fullPath, 'not a real video');
-        $fileId = (new FileRepository($this->pdo))->create($relativePath, 'test.mp4', 'video/mp4', 17, 'identified', 'gallery', null);
+        $mediaId = $this->createPendingVideo();
+        $other = $this->createPendingVideo('other.mp4');
+        $commands = [];
+        $handler = new ProcessVideoHandler(function (string $command, int $timeout) use (&$commands): array {
+            $commands[] = [$command, $timeout];
 
-        return $this->mediaRepository->create($this->albumId, Media::TYPE_VIDEO, $fileId, 0, 'test.mp4');
+            return ['returnCode' => ShellExecutor::TIMED_OUT_RETURN_CODE, 'output' => ''];
+        });
+
+        $handler->handle(['media_id' => $mediaId], $this->buildContext());
+
+        $media = $this->mediaRepository->findById($mediaId);
+        $this->assertSame(Media::STATUS_FAILED, $media->processingStatus);
+        $this->assertSame(VideoProcessingService::TIMED_OUT_MESSAGE, $media->processingError);
+        // It stopped at the first step that timed out: nothing else was started.
+        $this->assertCount(1, $commands);
+        $this->assertSame(VideoProcessingService::PROBE_TIMEOUT_SECONDS, $commands[0][1]);
+        $this->assertSame(1, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'video_processing_failed'"
+        )->fetchColumn());
+        $context = json_decode(
+            (string) $this->pdo->query("SELECT context FROM event_log WHERE event_type = 'video_processing_failed'")->fetchColumn(),
+            true
+        );
+        $this->assertSame(VideoProcessingService::TIMED_OUT_MESSAGE, $context['error']);
+        // The pass goes on: another video of the queue is untouched by this one's failure.
+        $this->assertSame(Media::STATUS_PENDING, $this->mediaRepository->findById($other)->processingStatus);
+    }
+
+    public function testTheTranscodingLimitFollowsTheUnitsMaximumDuration(): void
+    {
+        $mediaId = $this->createPendingVideo();
+        $settings = new SettingService(new SettingRepository($this->pdo));
+        $settings->register('gallery_max_video_duration_sec', '1800', 'number', 'Durée', 'Durée', 'gallery');
+        $settings->set('gallery_max_video_duration_sec', '900', 'gallery');
+        $probe = (string) json_encode(['streams' => [['width' => 640, 'height' => 360]], 'format' => ['duration' => '5']]);
+        $seen = [];
+        $handler = new ProcessVideoHandler(function (string $command, int $timeout) use (&$seen, $probe): array {
+            $seen[] = [$command, $timeout];
+            if (str_starts_with($command, 'ffprobe')) {
+                return ['returnCode' => 0, 'output' => $probe];
+            }
+            if (str_contains($command, '-frames:v 1')) {
+                // The poster: written where the service asked for it.
+                preg_match("~'([^']+poster\\.jpg)' 2>&1$~", $command, $path);
+                file_put_contents($path[1], 'poster');
+
+                return ['returnCode' => 0, 'output' => ''];
+            }
+
+            return ['returnCode' => ShellExecutor::TIMED_OUT_RETURN_CODE, 'output' => ''];
+        });
+
+        $handler->handle(['media_id' => $mediaId], $this->buildContext());
+
+        // probe 30 s, poster 60 s, then the transcoding: twice the 900 s the unit allows.
+        $this->assertSame([30, 60, 1800], array_column($seen, 1));
+        $this->assertStringContainsString(' -t 900 ', $seen[2][0]);
+        $this->assertStringContainsString("-f 'mov'", $seen[0][0]);
+        $this->assertSame(Media::STATUS_FAILED, $this->mediaRepository->findById($mediaId)->processingStatus);
+    }
+
+    public function testAFailureWithNoSentenceForTheAnimateurShowsTheGenericOne(): void
+    {
+        $mediaId = $this->createPendingVideo();
+        $handler = new ProcessVideoHandler(static function (): array {
+            throw new \RuntimeException('SQLSTATE secret detail at /var/www/storage/x');
+        });
+
+        $handler->handle(['media_id' => $mediaId], $this->buildContext());
+
+        $media = $this->mediaRepository->findById($mediaId);
+        $this->assertSame(Media::STATUS_FAILED, $media->processingStatus);
+        $this->assertSame(ProcessVideoHandler::GENERIC_FAILURE_MESSAGE, $media->processingError);
+    }
+
+    private function createPendingVideo(string $name = 'test.mp4'): int
+    {
+        $relativePath = 'gallery/' . $this->albumId . '/orig/' . $name;
+        $fullPath = $this->storagePath . '/' . $relativePath;
+        if (!is_dir(dirname($fullPath))) {
+            mkdir(dirname($fullPath), 0755, true);
+        }
+        file_put_contents($fullPath, 'not a real video');
+        $fileId = (new FileRepository($this->pdo))->create($relativePath, $name, 'video/mp4', 17, 'identified', 'gallery', null);
+
+        return $this->mediaRepository->create($this->albumId, Media::TYPE_VIDEO, $fileId, 0, $name);
     }
 }
