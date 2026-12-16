@@ -262,7 +262,7 @@ class MailboxAdminService
         if ($password === '') {
             $found = $this->repository->findWithPasswordCiphertext($id);
             if ($found === null || !self::sameConnection($found[0], $host, $port, $encryption, $username)) {
-                throw new \InvalidArgumentException(self::PASSWORD_REQUIRED_FOR_NEW_SERVER);
+                throw new MailboxPasswordRequiredException();
             }
             $seenPasswordCiphertext = $found[1];
         }
@@ -279,7 +279,7 @@ class MailboxAdminService
         );
         if (!$written) {
             // Another save moved the box and typed its password meanwhile.
-            throw new \InvalidArgumentException(self::PASSWORD_REQUIRED_FOR_NEW_SERVER);
+            throw new MailboxPasswordRequiredException();
         }
         $this->repository->setSentFolder($id, $sentFolder);
     }

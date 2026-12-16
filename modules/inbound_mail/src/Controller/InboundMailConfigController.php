@@ -17,6 +17,7 @@ use Core\Security\CsrfGuard;
 use Modules\InboundMail\Api\MailboxPurpose;
 use Modules\InboundMail\Mailbox\Mailbox;
 use Modules\InboundMail\Service\MailboxAdminService;
+use Modules\InboundMail\Service\MailboxPasswordRequiredException;
 use Modules\InboundMail\Service\MailboxReservationRefusedException;
 use Modules\InboundMail\Service\MailProviderRecognizer;
 use Modules\InboundMail\Service\MessageConsumerRegistry;
@@ -241,7 +242,7 @@ class InboundMailConfigController extends AbstractController
                     $folders,
                     $sentFolder
                 );
-            } catch (\InvalidArgumentException $refused) {
+            } catch (MailboxPasswordRequiredException $refused) {
                 // Another save moved the box to a new server while this one
                 // was being verified (#1542): the form comes back as typed,
                 // asking for the password, rather than an error page.
