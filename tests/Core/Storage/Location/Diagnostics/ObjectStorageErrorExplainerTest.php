@@ -91,4 +91,57 @@ class ObjectStorageErrorExplainerTest extends TestCase
             self::assertSame($technical, $e->getPrevious());
         }
     }
+
+    /**
+     * Issue #1586: the access key ID is half a credential and names the
+     * account at the storage provider. Its first four characters and its
+     * length go to the model; the ID itself never does, not even inside
+     * the provider's own message.
+     */
+    public function testThePromptCarriesAPrefixOfTheAccessKeyIdAndNeverTheWholeId(): void
+    {
+        $accessKey = 'SCWQ7ZK2M4XN8B5R1TPA';
+        $prompt = $this->promptFor(
+            $accessKey,
+            'Identifiants refusés pour ' . $accessKey . '.',
+            'InvalidAccessKeyId: Credential=' . strtolower($accessKey) . '/20261216/fr-par/s3/aws4_request'
+        );
+
+        $this->assertStringContainsString('Access key : SCWQ… (20 caractères)', $prompt);
+        $this->assertStringNotContainsStringIgnoringCase($accessKey, $prompt);
+        $this->assertStringContainsString('Credential=[identifiant de clé masqué]/20261216', $prompt);
+        $this->assertStringContainsString('Identifiants refusés pour [identifiant de clé masqué].', $prompt);
+    }
+
+    public function testAShortAccessKeyIdSendsItsLengthAlone(): void
+    {
+        $prompt = $this->promptFor('AK12345', '403 Forbidden', null);
+
+        $this->assertStringContainsString('Access key : (non transmis — longueur : 7 caractères)', $prompt);
+        $this->assertStringNotContainsString('AK12', $prompt);
+    }
+
+    public function testAnEmptyAccessKeyIdIsSaidToBeEmpty(): void
+    {
+        $this->assertSame('(vide)', ObjectStorageErrorExplainer::describeAccessKey('  '));
+    }
+
+    private function promptFor(string $accessKey, string $summary, ?string $technical): string
+    {
+        $prompt = '';
+        $llmConnector = $this->createMock(LlmConnectorInterface::class);
+        $llmConnector->method('isAvailable')->willReturn(true);
+        $llmConnector->expects($this->once())->method('complete')->with($this->callback(
+            static function ($request) use (&$prompt): bool {
+                $prompt = $request->prompt;
+                return true;
+            }
+        ))->willReturn(new LlmResponse('Diagnostic.', null, 5, 5));
+
+        (new ObjectStorageErrorExplainer($llmConnector))->explain(
+            'scaleway', 'https://s3.fr-par.scw.cloud', 'fr-par', 'bucket', $accessKey, 40, $summary, $technical
+        );
+
+        return $prompt;
+    }
 }

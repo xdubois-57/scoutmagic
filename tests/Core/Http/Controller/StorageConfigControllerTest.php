@@ -2033,6 +2033,28 @@ class StorageConfigControllerTest extends TestCase
     }
 
     /**
+     * Issue #1586: what leaves for the AI provider is said next to the
+     * button, before the administrator clicks it.
+     */
+    public function testTheFormSaysWhatTheExplanationSendsBeforeItIsSent(): void
+    {
+        $connector = $this->createStub(LlmConnectorInterface::class);
+        $connector->method('isAvailable')->willReturn(true);
+
+        $body = $this->controllerExplainingWith($connector)->create(
+            new Request('GET', '/config/stockage/emplacements/nouveau', [], [], [], []),
+            []
+        )->getBody();
+
+        $this->assertStringContainsString('id="s3-explain-disclosure"', $body);
+        $this->assertStringContainsString(
+            "les 4 premiers caractères de l'identifiant de clé et sa",
+            $body
+        );
+        $this->assertStringContainsString("La clé secrète n'est jamais transmise.", $body);
+    }
+
+    /**
      * The failure comes from the session, never from the request body. The
      * browser only ever had the French summary — useless to diagnose — and
      * a string the browser supplies is a string that reaches a model's
