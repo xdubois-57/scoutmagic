@@ -20,6 +20,7 @@ final class SupportIntakeGuardTest extends TestCase
 
     protected function setUp(): void
     {
+        SupportDashboardTestHelper::ensureAutoloadable();
         $pdo = DatabaseTestHelper::createTestDatabase();
         SupportDashboardTestHelper::createTables($pdo);
         $this->guard = SupportDashboardTestHelper::intakeGuard($pdo);
