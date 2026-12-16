@@ -996,6 +996,9 @@ class MigrationRunner
      * question could not be answered. An unanswered question is not an
      * empty column — this mechanism destroys data, so doubt keeps it.
      *
+     * Measured in bytes, not compared with '': under a PAD SPACE collation
+     * (utf8mb4_unicode_ci) a value made of spaces equals '' and would go.
+     *
      * The names come from SqlParser, which only accepts `\w+`.
      *
      * @param array<string, string|true> $drop
@@ -1007,7 +1010,7 @@ class MigrationRunner
 
         try {
             $statement = $pdo->query(
-                "SELECT 1 FROM `{$table}` WHERE `{$column}` IS NOT NULL AND `{$column}` <> '' LIMIT 1"
+                "SELECT 1 FROM `{$table}` WHERE OCTET_LENGTH(`{$column}`) > 0 LIMIT 1"
             );
 
             return $statement === false || $statement->fetchColumn() !== false;

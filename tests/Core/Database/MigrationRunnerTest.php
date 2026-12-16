@@ -1085,6 +1085,35 @@ class MigrationRunnerTest extends TestCase
         }
     }
 
+    /** A value made of spaces is a value, though a PAD SPACE collation finds it equal to ''. */
+    public function testAWhenEmptyDropKeepsAColumnHoldingOnlySpaces(): void
+    {
+        $pdo = $this->connection->getPdo();
+        $pdo->exec(
+            'CREATE TABLE guarded_drop_test (id INT PRIMARY KEY, legacy VARCHAR(50) NULL)'
+            . ' DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+        );
+        $pdo->exec("INSERT INTO guarded_drop_test (id, legacy) VALUES (1, NULL), (2, '   ')");
+
+        $tmpDir = $this->guardedDropFixture();
+
+        try {
+            $runner = new MigrationRunner(
+                $this->connection,
+                $this->introspector,
+                new SchemaComparator(),
+                new SqlParser()
+            );
+
+            $runner->migrate([$tmpDir . '/schema.sql']);
+
+            $columns = array_map(fn($c) => $c->name, $this->introspector->getColumns('guarded_drop_test'));
+            $this->assertContains('legacy', $columns);
+        } finally {
+            $this->removeGuardedDropFixture($tmpDir);
+        }
+    }
+
     /** NULL and the empty string are both « no value »: the column goes. */
     public function testAWhenEmptyDropRunsOnceNoRowHoldsAValue(): void
     {
