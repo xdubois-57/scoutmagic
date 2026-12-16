@@ -12,6 +12,7 @@ use Core\Journal\JournalService;
 use Core\ScoutYear\AuthorizationYearService;
 use Core\Security\EncryptionService;
 use Core\Security\HumanCheck\HumanCheckRateLimitRepository;
+use Core\Security\RateLimitAddress;
 use Core\Security\Role;
 use Core\Security\RoleResolver;
 use Core\Security\UserAccountRepository;
@@ -211,7 +212,7 @@ class DeviceAuthenticator
             return true;
         }
 
-        $ipHash = $this->encryption->blindIndex($sourceIp, 'ip');
+        $ipHash = $this->encryption->blindIndex(RateLimitAddress::key($sourceIp), 'ip');
         $since = (new \DateTimeImmutable('-' . self::FAILURE_WINDOW_MINUTES . ' minutes'))->format('Y-m-d H:i:s');
 
         if ($this->failureLimiter->countSince($ipHash, self::FAILURE_LIMIT_PURPOSE, $since)

@@ -328,6 +328,29 @@ class TriageExtractServiceTest extends TestCase
         $this->assertSame(181, $this->tickets->find($this->ticketId)['github_issue_number']);
     }
 
+    /**
+     * The journal bound holds for an IPv6 client that changes address
+     * inside its /64 on every try (#1536).
+     */
+    public function testUnauthenticatedAttemptsAreJournaledUpToALimitPerIpv6SlashSixtyFour(): void
+    {
+        for ($i = 1; $i <= TriageExtractService::UNAUTHENTICATED_JOURNAL_LIMIT + 5; $i++) {
+            $this->service->serve(
+                $this->reference,
+                '{"github_issue_number":181}',
+                'Bearer wrong',
+                '2001:db8:9:9::' . dechex($i),
+                true,
+                new \DateTimeImmutable()
+            );
+        }
+
+        $this->assertCount(
+            TriageExtractService::UNAUTHENTICATED_JOURNAL_LIMIT,
+            $this->journal('support_triage_extract_unauthenticated')
+        );
+    }
+
     public function testTheJournalNamesTheReferenceAndTheIssueAndNothingOfTheContent(): void
     {
         $this->attachArchive();

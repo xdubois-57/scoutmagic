@@ -467,6 +467,24 @@ class StatisticsIntakeServiceTest extends TestCase
         $this->assertTrue($this->receive($this->payload(), self::SECRET, '198.51.100.7')->accepted);
     }
 
+    /**
+     * An IPv6 client changing address inside its /64 is still one source;
+     * the next /64 is another (#1536).
+     */
+    public function testTheRateLimitCountsAnIpv6ClientByItsSlashSixtyFour(): void
+    {
+        for ($i = 0; $i < StatisticsIntakeService::RATE_LIMIT_MAX_REQUESTS; $i++) {
+            $this->receive(
+                $this->payload(['installation_id' => str_pad((string) $i, 32, 'a', STR_PAD_LEFT)]),
+                str_repeat((string) $i, 64),
+                '2001:db8:5:5::' . dechex($i + 1)
+            );
+        }
+
+        $this->assertFalse($this->receive($this->payload(), self::SECRET, '2001:db8:5:5::ffff')->accepted);
+        $this->assertTrue($this->receive($this->payload(), self::SECRET, '2001:db8:5:6::1')->accepted);
+    }
+
     public function testTheRawSourceAddressIsNeverStoredInTheRateLimitTable(): void
     {
         $this->receive($this->payload());
