@@ -91,8 +91,15 @@ class AuthService
      * before it — both address lookups, the two hashes, the link row, the journal line — is the same
      * for every address. A host that cannot finish the answer first sends it inside the request
      * and then waits a random half-second to two, for every address alike.
+     *
+     * $requestedBy is the signed-in account that asked, journaled as the
+     * line's user (issue #1536); null for an anonymous request.
      */
-    public function requestMagicLink(string $email, ?string $policyVersion = null): MagicLinkResult
+    public function requestMagicLink(
+        string $email,
+        ?string $policyVersion = null,
+        ?int $requestedBy = null
+    ): MagicLinkResult
     {
         $normalizedEmail = strtolower(trim($email));
         $blindIndex = $this->encryption->blindIndex($normalizedEmail, 'email');
@@ -170,7 +177,9 @@ class AuthService
             // JSON is the same personal datum stored twice in one row
             // (ARCHITECTURE.md §8.49sexies).
             [],
-            null
+            // The signed-in account that asked, if any (issue #1536): a
+            // session may only ask for its own address, and the line says so.
+            $requestedBy
         ));
 
         // Everything that differs between an address with an account and one

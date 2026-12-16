@@ -11,6 +11,7 @@ use Core\Http\Request;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Security\AuthService;
+use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Core\Security\EncryptionService;
 use Core\Security\HumanCheck\HumanCheckRateLimitRepository;
@@ -190,5 +191,35 @@ class AuthControllerHumanCheckTest extends TestCase
         $this->assertSame('Une erreur est survenue. Veuillez réessayer.', $refused['error']);
 
         $this->assertTrue($send('someone-else@test.com', '203.0.113.51')['success'], 'another source is not affected');
+    }
+
+    /**
+     * A signed-in session skips the barriers, so it may ask for a link only
+     * for its own address, compared lower-cased and trimmed (issue #1536);
+     * the request names the account that asked.
+     */
+    public function testASignedInSessionMayAskForALinkOnlyForItsOwnAddress(): void
+    {
+        $this->startTestSession();
+        AuthSession::login(5, 'Me@Test.com', 'identified');
+        $token = CsrfGuard::generateToken();
+
+        $this->authService->expects($this->once())
+            ->method('requestMagicLink')
+            ->with('me@test.COM', $this->anything(), 5)
+            ->willReturn(new MagicLinkResult(true, 42, null));
+
+        $send = function (string $email) use ($token): array {
+            $body = ['email' => $email, '_csrf_token' => $token, 'policy_acknowledged' => '1'];
+            $request = new Request('POST', '/login/magic-link', [], $body, [], ['REMOTE_ADDR' => '203.0.113.60']);
+
+            return json_decode($this->controller->requestMagicLink($request, [])->getBody(), true);
+        };
+
+        $refused = $send('a-family@test.com');
+        $this->assertFalse($refused['success']);
+        $this->assertSame(AuthController::OTHER_ADDRESS_WHILE_SIGNED_IN, $refused['error']);
+
+        $this->assertTrue($send(' me@test.COM ')['success']);
     }
 }

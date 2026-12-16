@@ -2612,4 +2612,31 @@ class RentalRequestControllerTest extends TestCase
         $this->assertStringStartsWith('%PDF-', (string) $response->getBody());
         $this->assertStringContainsString('Télécharger le contrat signé', (string) $this->track($bookingId, $token)->getBody());
     }
+
+    /**
+     * A signed-in account skips the barriers, but not its own ceiling
+     * (issue #1536): past it the request is refused with a French message
+     * and nothing is recorded, so no acknowledgement leaves.
+     */
+    public function testASignedInAccountPastItsCeilingIsRefusedAndNothingIsSent(): void
+    {
+        $this->createAsset();
+        AuthSession::login(1, 'chief@test.be', 'chief');
+        $this->twig->addGlobal('is_authenticated', true);
+        $accountHash = $this->encryption->blindIndex('1', 'human_check_account');
+        $insert = $this->pdo->prepare(
+            'INSERT INTO human_check_rate_limits (ip_hash, form_key, created_at) VALUES (?, ?, ?)'
+        );
+        for ($i = 0; $i < RentalRequestController::MAX_REQUESTS_PER_ACCOUNT_PER_HOUR; $i++) {
+            $insert->execute([$accountHash, 'rental_request', date('Y-m-d H:i:s')]);
+        }
+
+        $response = $this->submit($this->validBody(withHumanCheck: false));
+
+        $this->assertSame(0, $this->bookingCount());
+        $this->assertStringContainsString(
+            'Trop de demandes envoyées depuis votre compte cette dernière heure.',
+            html_entity_decode((string) $response->getBody(), ENT_QUOTES)
+        );
+    }
 }

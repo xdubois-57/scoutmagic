@@ -115,7 +115,11 @@ class PasswordResetService
      * past the hourly limit writes `login_request_throttled`, once per address
      * and per hour.
      */
-    public function requestReset(string $email): void
+    /**
+     * @param int|null $requestedBy The signed-in account that asked, journaled
+     *   as the line's user (issue #1536); null for an anonymous request.
+     */
+    public function requestReset(string $email, ?int $requestedBy = null): void
     {
         $normalizedEmail = strtolower(trim($email));
         $blindIndex = $this->encryption->blindIndex($normalizedEmail, 'email');
@@ -144,7 +148,7 @@ class PasswordResetService
             'Demande de réinitialisation de mot de passe',
             // See AuthService: the address is already event_log.ip_address.
             [],
-            null
+            $requestedBy
         ));
 
         // The e-mail is the only thing that differs between an address with an

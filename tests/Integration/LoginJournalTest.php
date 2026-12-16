@@ -279,6 +279,25 @@ class LoginJournalTest extends TestCase
      * another device: the poll renews the signed-in session's proof, and
      * that is the one line — the confirmation wrote none.
      */
+    /**
+     * A link asked from a signed-in session names the account that asked
+     * (issue #1536); one asked anonymously names nobody.
+     */
+    public function testTheLinkRequestJournalsTheSignedInAccountThatAskedAndNobodyOtherwise(): void
+    {
+        $this->requestLink(self::MEMBER);
+        AuthSession::login($this->memberAccountId, self::MEMBER, 'identified');
+        $this->requestLink(self::MEMBER);
+
+        $accounts = $this->pdo->query(
+            "SELECT user_account_id FROM event_log WHERE event_type = 'magic_link_requested' ORDER BY id"
+        )->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertSame([null, $this->memberAccountId], array_map(
+            static fn(mixed $id): ?int => $id === null ? null : (int) $id,
+            $accounts
+        ));
+    }
+
     public function testASignedInSessionReconfirmingByALinkOpenedElsewhereIsOneLogin(): void
     {
         AuthSession::login($this->memberAccountId, self::MEMBER, 'identified');
