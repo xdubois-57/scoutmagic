@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Camps\Repository;
 
+use Core\Database\LikePattern;
 use Core\Geo\GeoPoint;
 use Core\Geo\GeoPointStore;
 use Core\Security\EncryptionService;
@@ -188,11 +189,12 @@ class PlaceRepository
         }
 
         $this->carryOverClearColumns();
-        $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $term) . '%';
+        $like = LikePattern::contains($term);
         $stmt = $this->pdo->prepare(
             'SELECT p.*, (SELECT MAX(COALESCE(c.end_date, CONCAT(c.year_only, \'-12-31\')))
                             FROM camp_camps c WHERE c.place_id = p.id) AS last_stay,
-                    (p.postal_code LIKE ? OR p.city LIKE ?) AS matched_in_clear
+                    (p.postal_code LIKE ?' . LikePattern::ESCAPE . ' OR p.city LIKE ?' . LikePattern::ESCAPE . ')
+                        AS matched_in_clear
                FROM camp_places p
               WHERE p.is_archived = ?'
         );

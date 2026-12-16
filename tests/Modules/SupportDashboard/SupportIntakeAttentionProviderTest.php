@@ -68,7 +68,7 @@ class SupportIntakeAttentionProviderTest extends TestCase
     public function testARefusalOlderThanADayIsNoLongerShown(): void
     {
         $this->pdo->prepare('INSERT INTO support_report_rate_limits (ip_hash, created_at) VALUES (?, ?)')->execute([
-            $this->encryption->blindIndex('support_quota:' . SupportIntakeGuard::QUOTA_NEW_INSTALLATIONS),
+            $this->encryption->blindIndex(SupportIntakeGuard::QUOTA_NEW_INSTALLATIONS, 'support_quota'),
             (new \DateTimeImmutable('-25 hours'))->format('Y-m-d H:i:s'),
         ]);
 

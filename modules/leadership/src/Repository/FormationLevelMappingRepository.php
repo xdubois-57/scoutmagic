@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\Leadership\Repository;
 
 use Core\Database\Connection;
+use Core\Database\LikePattern;
 use Modules\Leadership\FormationStep;
 use Modules\Leadership\Service\FormationLevelResolver;
 
@@ -135,15 +136,15 @@ class FormationLevelMappingRepository
         $changed = 0;
 
         foreach ([
-            ['%bacv%', FormationStep::BACV],
-            ['%wood%', FormationStep::WOODBADGE],
-        ] as [$pattern, $step]) {
+            ['bacv', FormationStep::BACV],
+            ['wood', FormationStep::WOODBADGE],
+        ] as [$fragment, $step]) {
             $stmt = $pdo->prepare(
                 'UPDATE leadership_formation_levels
                  SET step = ?, updated_at = ?
-                 WHERE step = ? AND raw_value_key LIKE ?'
+                 WHERE step = ? AND raw_value_key LIKE ?' . LikePattern::ESCAPE
             );
-            $stmt->execute([$step->value, $now, FormationStep::BREVET->value, $pattern]);
+            $stmt->execute([$step->value, $now, FormationStep::BREVET->value, LikePattern::contains($fragment)]);
             $changed += $stmt->rowCount();
         }
 

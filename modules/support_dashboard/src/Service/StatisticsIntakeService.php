@@ -397,7 +397,7 @@ class StatisticsIntakeService
 
     private function hashIp(string $clientIp): string
     {
-        return $this->encryption->blindIndex('support_report_ip:' . RateLimitAddress::key($clientIp));
+        return $this->encryption->blindIndex(RateLimitAddress::key($clientIp), 'support_report_ip');
     }
 
     /**

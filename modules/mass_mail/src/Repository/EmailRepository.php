@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Modules\MassMail\Repository;
 
+use Core\Database\LikePattern;
+
 /**
  * mass_mail_emails — subject/body hold no personal data (module spec:
  * admin-authored content, not imported data) so this repository never
@@ -325,12 +327,15 @@ class EmailRepository
         }
 
         if ($search !== '') {
-            $like = '%' . $search . '%';
+            $like = LikePattern::contains($search);
             // original_audience_name: an imported email's list is only a
             // name, and that name is what a chief remembers it by.
             $searchConditions = [
-                'e.subject LIKE ?', 'sender.name LIKE ?', 'list_sec.name LIKE ?', 'ml.name LIKE ?',
-                'e.original_audience_name LIKE ?',
+                'e.subject LIKE ?' . LikePattern::ESCAPE,
+                'sender.name LIKE ?' . LikePattern::ESCAPE,
+                'list_sec.name LIKE ?' . LikePattern::ESCAPE,
+                'ml.name LIKE ?' . LikePattern::ESCAPE,
+                'e.original_audience_name LIKE ?' . LikePattern::ESCAPE,
             ];
             array_push($params, $like, $like, $like, $like, $like);
             foreach ($matchedDefaultListTypes as $listType) {

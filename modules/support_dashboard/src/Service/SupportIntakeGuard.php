@@ -108,7 +108,7 @@ class SupportIntakeGuard
     public function admitRequest(string $clientIp): bool
     {
         return $this->rateLimits->reserve(
-            $this->encryption->blindIndex('support_intake_ip:' . RateLimitAddress::key($clientIp)),
+            $this->encryption->blindIndex(RateLimitAddress::key($clientIp), 'support_intake_ip'),
             self::since(self::REQUEST_WINDOW_MINUTES),
             self::REQUESTS_PER_ADDRESS
         );
@@ -123,7 +123,7 @@ class SupportIntakeGuard
     public function mayJournalRefusal(string $clientIp): bool
     {
         return $this->rateLimits->reserve(
-            $this->encryption->blindIndex('support_intake_journal_ip:' . RateLimitAddress::key($clientIp)),
+            $this->encryption->blindIndex(RateLimitAddress::key($clientIp), 'support_intake_journal_ip'),
             self::since(self::REQUEST_WINDOW_MINUTES),
             self::REFUSAL_JOURNAL_LIMIT
         );
@@ -236,7 +236,7 @@ class SupportIntakeGuard
      */
     private function quotaMarker(string $quota): string
     {
-        return $this->encryption->blindIndex('support_quota:' . $quota);
+        return $this->encryption->blindIndex($quota, 'support_quota');
     }
 
     private static function since(int $minutes): string

@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\TestTools\Repository;
 
+use Core\Database\LikePattern;
 use Core\Security\EncryptionService;
 use Core\Service\DateInput;
 use Modules\TestTools\Service\CapturedEmail;
@@ -311,8 +312,8 @@ class CapturedEmailRepository
         }
 
         if ($subjectFragment !== null && trim($subjectFragment) !== '') {
-            $conditions[] = 'subject LIKE ?';
-            $bindings[] = '%' . trim($subjectFragment) . '%';
+            $conditions[] = 'subject LIKE ?' . LikePattern::ESCAPE;
+            $bindings[] = LikePattern::contains(trim($subjectFragment));
         }
 
         if ($recipient !== null && trim($recipient) !== '') {

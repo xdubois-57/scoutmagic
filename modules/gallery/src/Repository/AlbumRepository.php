@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Gallery\Repository;
 
+use Core\Database\LikePattern;
 use Core\Security\EncryptionService;
 
 class AlbumRepository
@@ -192,13 +193,12 @@ class AlbumRepository
      */
     public function findExternalByUrlPrefix(string $prefix): array
     {
-        $escaped = strtr($prefix, ['!' => '!!', '%' => '!%', '_' => '!_']);
         $stmt = $this->pdo->prepare(
             "SELECT id, external_url FROM gallery_albums
-             WHERE type = 'external' AND external_url LIKE ? ESCAPE '!'
+             WHERE type = 'external' AND external_url LIKE ?" . LikePattern::ESCAPE . "
              ORDER BY id"
         );
-        $stmt->execute([$escaped . '%']);
+        $stmt->execute([LikePattern::startsWith($prefix)]);
 
         $rows = [];
         foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {

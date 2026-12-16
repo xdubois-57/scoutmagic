@@ -213,6 +213,14 @@
                         <div id="s3-test-result" class="mt-2"></div>
                         {% if s3_ai_available %}
                             <div id="s3-explain-wrap" class="mt-2 d-none">
+                                {# Said before the click, not after: what leaves for the AI
+                                   provider is the administrator's call (issue #1586). #}
+                                <p class="form-text mt-0 mb-2" id="s3-explain-disclosure">
+                                    Seront transmis au fournisseur d'IA : le fournisseur de stockage, l'endpoint,
+                                    la région, le bucket, les 4 premiers caractères de l'identifiant de clé et sa
+                                    longueur, la longueur de la clé secrète et le message d'erreur du fournisseur,
+                                    identifiant masqué. La clé secrète n'est jamais transmise.
+                                </p>
                                 {% include 'partials/ai_button.html.twig' with {
                                     id: 's3-explain-ai', label: "Expliquer l'erreur avec l'IA", size: 'sm',
                                 } only %}

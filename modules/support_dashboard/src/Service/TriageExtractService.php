@@ -245,7 +245,7 @@ class TriageExtractService
         // reservation, not a check followed by a write: a burst of
         // parallel wrong tokens must not all count nineteen and all
         // write (SupportReportRateLimitRepository::reserve()).
-        $ipHash = $this->encryption->blindIndex('support_triage_ip:' . RateLimitAddress::key($clientIp));
+        $ipHash = $this->encryption->blindIndex(RateLimitAddress::key($clientIp), 'support_triage_ip');
         $since = (new \DateTimeImmutable('-' . self::UNAUTHENTICATED_WINDOW_MINUTES . ' minutes'))
             ->format('Y-m-d H:i:s');
         if (!$this->rateLimits->reserve($ipHash, $since, self::UNAUTHENTICATED_JOURNAL_LIMIT)) {

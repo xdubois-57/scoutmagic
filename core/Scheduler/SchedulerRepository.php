@@ -9,15 +9,10 @@ declare(strict_types=1);
 namespace Core\Scheduler;
 
 use Core\Database\AdvisoryLock;
+use Core\Database\LikePattern;
 
 class SchedulerRepository
 {
-    /**
-     * The LIKE escape character, same choice as
-     * Modules\Groups\Support\SearchTerm — see hasLiveStartingWith().
-     */
-    private const LIKE_ESCAPE = '!';
-
     /**
      * How long a row may sit in 'processing' before reclaimAbandoned()
      * treats it as stranded rather than working.
@@ -271,24 +266,18 @@ class SchedulerRepository
      * SQL text, and MySQL reads the backslash inside that literal as
      * escaping the closing quote — a syntax error, on every real
      * installation. SQLite does not, so a test suite backed by SQLite
-     * calls this happily and says nothing. `Modules\Groups\Support\
-     * SearchTerm` reached the same conclusion before this and uses the
-     * same character; see the MySQL-backed test beside this method.
+     * calls this happily and says nothing. `Core\Database\LikePattern`
+     * carries that choice for every repository; see the MySQL-backed test
+     * beside this method.
      */
     public function hasLiveStartingWith(string $moduleId, string $taskKey, string $prefix): bool
     {
-        $escaped = str_replace(
-            [self::LIKE_ESCAPE, '%', '_'],
-            [self::LIKE_ESCAPE . self::LIKE_ESCAPE, self::LIKE_ESCAPE . '%', self::LIKE_ESCAPE . '_'],
-            $prefix
-        );
-
         $stmt = $this->pdo->prepare(
             "SELECT 1 FROM scheduled_actions
-             WHERE module_id = ? AND task_key = ? AND reference LIKE ? ESCAPE '" . self::LIKE_ESCAPE . "'
+             WHERE module_id = ? AND task_key = ? AND reference LIKE ?" . LikePattern::ESCAPE . "
                AND status IN ('pending', 'processing') LIMIT 1"
         );
-        $stmt->execute([$moduleId, $taskKey, $escaped . '%']);
+        $stmt->execute([$moduleId, $taskKey, LikePattern::startsWith($prefix)]);
 
         return $stmt->fetchColumn() !== false;
     }
