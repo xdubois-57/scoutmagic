@@ -182,6 +182,22 @@ class AiCategorizationServiceTest extends TestCase
         $this->assertNull($this->service($llmConnector)->categorize($transaction));
     }
 
+    /**
+     * #1835: a statement import categorises hundreds of movements. Once the
+     * daily budget is spent every one of them is refused locally, and one
+     * journal line each would bury the single entry that explains why.
+     */
+    public function testASpentDailyBudgetLeavesNoJournalLinePerMovement(): void
+    {
+        $transaction = $this->createTransaction('Achat');
+
+        $llmConnector = $this->createStub(LlmConnectorInterface::class);
+        $llmConnector->method('complete')->willThrowException(LlmException::dailyBudgetReached(new \DateTimeImmutable('tomorrow')));
+
+        $this->assertNull($this->service($llmConnector)->categorize($transaction));
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM event_log')->fetchColumn());
+    }
+
     public function testCategorizeReturnsNullWhenResponseIsUnstructured(): void
     {
         $transaction = $this->createTransaction('Achat');

@@ -45,6 +45,20 @@ class LlmException extends \RuntimeException implements UserFacingException
      * sentence about a delay that never elapsed (#1512).
      */
     public const UNREACHABLE = 7;
+    /**
+     * The installation's daily call budget is spent (#1835): refused HERE,
+     * before any request left the server. Distinct from RATE_LIMITED, which
+     * is the provider saying « too many requests » — this one is ours, it
+     * lifts at midnight or when the superadmin raises the cap, and it must
+     * never be recorded as a provider failure.
+     */
+    public const DAILY_BUDGET_REACHED = 8;
+    /**
+     * The call counter could not be read or reserved safely (#1835): no
+     * request is sent rather than one that could not be counted. Like
+     * DAILY_BUDGET_REACHED, a local refusal and never a provider failure.
+     */
+    public const BUDGET_UNAVAILABLE = 9;
 
     /**
      * The provider's own words — an HTTP response body, a driver name, a
@@ -62,16 +76,26 @@ class LlmException extends \RuntimeException implements UserFacingException
      */
     public readonly ?int $httpStatus;
 
+    /**
+     * When a DAILY_BUDGET_REACHED refusal lifts on its own — the next
+     * midnight of the unit's clock (#1835). A consumer that must not lose
+     * what it was working on (a stored mail waiting to be read) asks to be
+     * called again then instead of giving up; null for every other failure.
+     */
+    public readonly ?\DateTimeImmutable $availableAgainAt;
+
     public function __construct(
         string $message,
         int $code = 0,
         ?\Throwable $previous = null,
         ?string $detail = null,
-        ?int $httpStatus = null
+        ?int $httpStatus = null,
+        ?\DateTimeImmutable $availableAgainAt = null
     ) {
         parent::__construct($message, $code, $previous);
         $this->detail = $detail;
         $this->httpStatus = $httpStatus;
+        $this->availableAgainAt = $availableAgainAt;
     }
 
     /**
@@ -82,6 +106,38 @@ class LlmException extends \RuntimeException implements UserFacingException
     public function isCredentialRefusal(): bool
     {
         return $this->httpStatus === 401 || $this->httpStatus === 403;
+    }
+
+    /**
+     * A refusal made on this side, before any request: the provider was
+     * never contacted, so nothing about it can be inferred (#718 § C
+     * point 9, #1835).
+     */
+    public function isLocalBudgetRefusal(): bool
+    {
+        return $this->getCode() === self::DAILY_BUDGET_REACHED || $this->getCode() === self::BUDGET_UNAVAILABLE;
+    }
+
+    public static function dailyBudgetReached(?\DateTimeImmutable $availableAgainAt = null): self
+    {
+        return new self(
+            'Le plafond journalier d\'appels à l\'intelligence artificielle est atteint — cette fonction '
+                . 'est indisponible jusqu\'à demain, ou jusqu\'à ce qu\'un administrateur relève le plafond.',
+            self::DAILY_BUDGET_REACHED,
+            null,
+            null,
+            null,
+            $availableAgainAt
+        );
+    }
+
+    public static function budgetUnavailable(): self
+    {
+        return new self(
+            'Le compteur d\'appels à l\'intelligence artificielle est indisponible — aucune requête n\'a été '
+                . 'envoyée, réessayez plus tard.',
+            self::BUDGET_UNAVAILABLE
+        );
     }
 
     public static function noProvider(): self

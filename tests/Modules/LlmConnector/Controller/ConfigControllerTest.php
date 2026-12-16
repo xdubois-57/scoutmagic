@@ -144,7 +144,7 @@ class ConfigControllerTest extends TestCase
     {
         $routes = $this->manifestRoutes();
 
-        $this->assertCount(3, $routes);
+        $this->assertCount(5, $routes);
         foreach ($routes as $route) {
             $this->assertSame('superadmin', $route['role_min'], "Route {$route['path']} must be superadmin.");
         }

@@ -78,6 +78,12 @@ class SummaryService
         try {
             $response = $this->llmConnector->complete($request);
         } catch (LlmException $e) {
+            if ($e->isLocalBudgetRefusal()) {
+                // The daily AI budget (#1835): « réessayez dans quelques
+                // instants » would be wrong until midnight — the connector's
+                // own sentence says so, and it is written for the reader.
+                throw new RetroException($e->getMessage(), RetroException::TYPE_GENERIC, null, $e);
+            }
             // Appending $e->getMessage() used to quote the provider's own
             // HTTP body into the board page (Api\LlmException::apiError()).
             // The cause travels as $previous instead.

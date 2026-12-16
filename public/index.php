@@ -7335,15 +7335,27 @@ if ($isEnabled('llm_connector')) {
     // The last call's outcome, kept for the attention page (#718 § C
     // point 9): written by the connector, cleared by a passing test.
     $llmLastFailure = new \Modules\LlmConnector\Service\LastFailureStore($settingService);
+    // The installation's daily call budget (#1835): ONE instance, handed to
+    // the connector every module calls, to the configuration page and to its
+    // attention point — the scheduled refresh builds its own from its task
+    // context, over the same table, so every process spends the same counter.
+    $llmDailyBudget = new \Modules\LlmConnector\Service\DailyCallBudget(
+        new \Modules\LlmConnector\Repository\CallBudgetRepository($pdo),
+        $settingService,
+        $journalService
+    );
     $llmConnectorForOthers = new \Modules\LlmConnector\Service\LlmConnectorService(
         $llmProviderRepo,
         $llmModelRepo,
         $journalService,
-        $llmLastFailure
+        $llmLastFailure,
+        null,
+        $llmDailyBudget
     );
     $attentionProviders[] = new \Modules\LlmConnector\Service\LlmAttentionProvider(
         $llmConnectorForOthers,
-        $llmLastFailure
+        $llmLastFailure,
+        $llmDailyBudget
     );
     $llmSubProcessorProvider = new \Modules\LlmConnector\Service\LlmSubProcessorService(
         $llmProviderRepo,
@@ -7359,7 +7371,8 @@ if ($isEnabled('llm_connector')) {
             new \Modules\LlmConnector\Service\OcrModelSelector(),
             $schedulerService,
             $journalService,
-            $llmLastFailure
+            $llmLastFailure,
+            $llmDailyBudget
         )
     );
 }

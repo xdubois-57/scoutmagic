@@ -2315,10 +2315,22 @@ Après une mise à jour, la première vérification des fournisseurs configurés
 
 **Never logs a prompt or a response.** Only metadata — which tier, which model, success or failure — reaches the journal. It is also where the site's outbound AI calls are bounded: every request carries a maximum answer length rather than relying on a provider's own default, which can silently truncate a long answer with no way to detect it.
 
-The site displays **no usage counter and no budget**: the provider bills the unit directly, on its own tariff. Two settings elsewhere can generate noticeably more calls than the rest — the finance module's AI categorization rule and automatic moderation in groups — and the help page says so.
+The provider still bills the unit directly, on its own tariff; the site only keeps the unit from being surprised by it — see §39.4. Two settings elsewhere can generate noticeably more calls than the rest — the finance module's AI categorization rule and automatic moderation in groups — and the help page says so.
 
 **A provider is a sous-traitant in the RGPD sense.** Enabling this module is a data-processing decision, and the site's RGPD page has to reflect it — its AI-generated mode knows how to take the chosen provider into account (§4.5), and the same holds for a module that only *optionally* reaches a provider through this one.
 
+
+### 39.4 A daily ceiling on calls (issue #1835)
+
+The connector counts every request it sends to a provider and refuses the next one once a **daily cap** is reached (setting `llm_daily_call_cap`, default 1 000, strictly positive, edited by the superadmin on the AI configuration page, which saves itself on change). There is no « unlimited » value and an unreadable setting falls back to the default: a ceiling that can be switched off by a typo is not one.
+
+- **One counter for the whole installation**, not per module, per provider or per key, because the bill is the unit's. It resets at midnight, Brussels time. The counter and the day's cap check are one atomic statement, so two simultaneous requests cannot both take the last place.
+- **What counts**: every POST to a provider (a conversation, a transcription, a ranking of the catalogue, a Scaleway vision probe), failed ones included — the provider may bill them. Reading a model catalogue (a GET) is free. A request that could not even be encoded is not counted: nothing left.
+- **Past the cap** the request is refused *before anything leaves the server*, with a readable French sentence and the moment the budget comes back. Consumers degrade as they already do when the provider is down; the rest of the site is untouched.
+- **A message is never lost to the cap**: an inbound e-mail whose reading is refused is asked for again when the budget is back (`AnalysisResult::retryAfter`), without using up one of its three reading attempts; a receipt is not marked « already asked »; no journal line is written per refused movement or per refused receipt.
+- **If the counter itself cannot be read** (database error) the request is **refused**, with a different message: a budget that fails open is not a budget.
+- **The page** shows the day's consumption, a progress bar, a split by tier (economical / capable / document-reading / catalogue ranking / probe / other) and, once reached, a notice that AI features are unavailable until tomorrow while the rest of the site stays usable. The alert is an **attention point** on the attention page (derived from the counter, so it needs no state of its own and cannot be forgotten) plus **one** journal entry a day (`llm_daily_budget_reached`). Changing the cap is journalled (`llm_daily_cap_changed`, old and new value). Counters hold numbers only — no person, no text, no file name — and are purged after 62 days.
+- **Known limits, accepted**: the help assistant's visitor quota is charged before the call and one question can take two calls (a selection, then an answer), so the second may be refused after the first was spent — the visitor gets a readable error and nothing is stored; a cap raised while the scheduler is running is seen by the next process; the catalogue ranking falls back to its heuristic tiers when refused, like when the provider is down; « configured » and « budgeted » stay two different questions (`isAvailable()` does not change when the cap is reached).
 
 ## 40. Outils de test — le bac à sable e-mail (module test_tools)
 

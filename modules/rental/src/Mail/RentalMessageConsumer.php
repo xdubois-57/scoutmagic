@@ -531,8 +531,14 @@ class RentalMessageConsumer implements
 
         try {
             $choice = $this->modelChoice->choose(self::textForModel($message), $this->optionsFor($candidates));
-        } catch (LlmException) {
-            return AnalysisResult::readingFailed();
+        } catch (LlmException $e) {
+            // The installation's daily AI budget is spent (#1835): not a
+            // reading that failed — which would use up one of the message's
+            // three attempts and, at the third, leave it filed nowhere —
+            // but a pass that cannot start before the budget comes back.
+            return $e->availableAgainAt !== null
+                ? AnalysisResult::retryAfter($e->availableAgainAt)
+                : AnalysisResult::readingFailed();
         }
 
         return $choice === null

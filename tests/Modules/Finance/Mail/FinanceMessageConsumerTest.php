@@ -1217,6 +1217,23 @@ class FinanceMessageConsumerTest extends TestCase
         $this->assertTrue($result->readingFailed);
     }
 
+    /**
+     * #1835: the installation's daily AI budget is spent. The message is not
+     * « read and empty » and must not burn one of its three attempts (the
+     * third leaves it filed nowhere): it asks to be called again when the
+     * budget is back.
+     */
+    public function testASpentDailyBudgetAsksToBeCalledAgainWhenItIsBack(): void
+    {
+        $tomorrow = new \DateTimeImmutable('tomorrow');
+
+        $result = $this->consumer(attachmentText: $this->readerAnswering([], failed: true, deferredUntil: $tomorrow))
+            ->analyzeStored($this->generalMessage([$this->storedAttachment(88, 'ticket.jpg', 'image/jpeg')]));
+
+        $this->assertFalse($result->readingFailed);
+        $this->assertEquals($tomorrow, $result->retryAfter);
+    }
+
     /** A receipt already filed is not worth a second provider call to re-learn. */
     public function testAReadingThatFailedAfterSomethingWasFiledAsksForNothingMore(): void
     {
@@ -1676,15 +1693,20 @@ class FinanceMessageConsumerTest extends TestCase
      *
      * @param array<int, string> $texts keyed by attachment id
      */
-    private function readerAnswering(array $texts, bool $failed = false): \Core\Mail\AttachmentTextReader
+    private function readerAnswering(array $texts, bool $failed = false, ?\DateTimeImmutable $deferredUntil = null): \Core\Mail\AttachmentTextReader
     {
-        return new class ($texts, $failed) extends \Core\Mail\AttachmentTextReader {
+        return new class ($texts, $failed, $deferredUntil) extends \Core\Mail\AttachmentTextReader {
             /** @var list<list<int>> */
             public array $readFor = [];
 
             /** @param array<int, string> $texts */
-            public function __construct(private array $texts, private bool $failed)
+            public function __construct(private array $texts, private bool $failed, private ?\DateTimeImmutable $until)
             {
+            }
+
+            public function deferredUntil(): ?\DateTimeImmutable
+            {
+                return $this->until;
             }
 
             public function readEach(array $attachments): array

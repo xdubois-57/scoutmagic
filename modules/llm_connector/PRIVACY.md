@@ -28,6 +28,7 @@ Les faits structurés — finalité, données, base légale, durée — sont dé
 - Clé API du fournisseur (chiffrée au repos avec AES-256-GCM)
 - Extraits de texte ou images envoyés pour traitement (factures, documents administratifs, selon l'utilisation)
 - Réponses des modèles IA (texte généré, données extraites)
+- Compteurs d'appels par jour et par catégorie de modèle (des nombres uniquement : aucune personne, aucun texte, aucun nom de fichier), conservés 62 jours pour plafonner la dépense (plafond journalier)
 
 **Transfert vers les fournisseurs IA** : Les données envoyées dépendent de l'utilisation (OCR de factures : montants, noms de commerçants ; génération RGPD : aucune donnée personnelle). Les fournisseurs ne conservent pas les données au-delà du traitement (selon leurs politiques respectives). Pour Anthropic (USA), le transfert est encadré par les Standard Contractual Clauses (SCC) de la Commission européenne.
 

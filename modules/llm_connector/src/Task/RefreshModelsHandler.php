@@ -18,8 +18,10 @@ use Modules\LlmConnector\Provider\LlmProviderInterface;
 use Modules\LlmConnector\Provider\MistralProvider;
 use Modules\LlmConnector\Provider\ModelProbeCache;
 use Modules\LlmConnector\Provider\ScalewayProvider;
+use Modules\LlmConnector\Repository\CallBudgetRepository;
 use Modules\LlmConnector\Repository\ProviderModelRepository;
 use Modules\LlmConnector\Repository\ProviderRepository;
+use Modules\LlmConnector\Service\DailyCallBudget;
 use Modules\LlmConnector\Service\OcrModelSelector;
 use Modules\LlmConnector\Service\ProviderCatalogRefresher;
 
@@ -39,6 +41,13 @@ class RefreshModelsHandler implements TaskHandlerInterface
      * @var (\Closure(string): bool)|null
      */
     private ?\Closure $endpointIsStillSafe = null;
+
+    /**
+     * The daily call budget (#1835), built from the run's own context so the
+     * capability probes and the ranking query of a scheduled refresh spend
+     * the same budget as a page does.
+     */
+    private ?DailyCallBudget $budget = null;
 
     /**
      * @param (\Closure(string): bool)|null $endpointIsStillSafe null is
@@ -77,6 +86,11 @@ class RefreshModelsHandler implements TaskHandlerInterface
 
         $providerRepo = new ProviderRepository($pdo, $encryption);
         $modelRepo = new ProviderModelRepository($pdo);
+        $this->budget = new DailyCallBudget(
+            new CallBudgetRepository($pdo),
+            $context->settings,
+            $context->journal
+        );
 
         $providers = $providerRepo->findAll();
         $retryProviderId = (int) ($payload['provider_id'] ?? 0);
@@ -219,9 +233,9 @@ class RefreshModelsHandler implements TaskHandlerInterface
     protected function createDriver(string $driver, string $apiEndpoint, string $apiKey): LlmProviderInterface
     {
         return match ($driver) {
-            'anthropic' => new AnthropicProvider($apiEndpoint, $apiKey),
-            'mistral' => new MistralProvider($apiEndpoint, $apiKey),
-            'scaleway' => new ScalewayProvider($apiEndpoint, $apiKey),
+            'anthropic' => new AnthropicProvider($apiEndpoint, $apiKey, $this->budget),
+            'mistral' => new MistralProvider($apiEndpoint, $apiKey, $this->budget),
+            'scaleway' => new ScalewayProvider($apiEndpoint, $apiKey, [], $this->budget),
             default => throw new \RuntimeException("Unknown driver: {$driver}"),
         };
     }

@@ -627,6 +627,17 @@ class AttachmentRepository
     }
 
     /**
+     * Takes back the « the AI pass was run » marker: the question was never
+     * put (the daily AI budget refused it, #1835), and the screen must not
+     * say « IA : aucun mouvement trouvé » about it.
+     */
+    public function clearAiMatchAttempt(int $id): void
+    {
+        $this->pdo->prepare('UPDATE finance_attachments SET matching_ai_attempted_at = NULL WHERE id = ?')
+            ->execute([$id]);
+    }
+
+    /**
      * @param array<string, mixed> $row
      */
     private function hydrate(array $row): Attachment

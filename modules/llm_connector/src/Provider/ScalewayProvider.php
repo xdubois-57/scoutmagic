@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\LlmConnector\Provider;
 
 use Modules\LlmConnector\Api\LlmException;
+use Modules\LlmConnector\Service\DailyCallBudget;
 use Modules\LlmConnector\Api\LlmTier;
 
 /**
@@ -28,9 +29,11 @@ class ScalewayProvider implements LlmProviderInterface
         private string $apiEndpoint,
         private string $apiKey,
         /** @var list<string> Models carrying fresh image-probe evidence from the resolver. */
-        private array $verifiedImageModels = []
+        private array $verifiedImageModels = [],
+        /** The daily call budget (#1835); see AnthropicProvider::__construct(). */
+        ?DailyCallBudget $budget = null
     ) {
-        $this->http = new HttpTransport();
+        $this->http = new HttpTransport(budget: $budget);
     }
 
     public static function capabilityScope(string $endpoint, string $key): string
@@ -64,7 +67,8 @@ class ScalewayProvider implements LlmProviderInterface
                 rtrim($this->apiEndpoint, '/') . '/v1/chat/completions',
                 $this->headers(),
                 $body,
-                5
+                5,
+                DailyCallBudget::CATEGORY_PROBE
             );
             if (isset($response['error'])) {
                 return ($response['error']['type'] ?? null) === 'route_not_supported'
@@ -74,6 +78,12 @@ class ScalewayProvider implements LlmProviderInterface
             return !$truncated && trim($answer) === $challenge->answer
                 ? ModelProbeStatus::VISION_VERIFIED : ModelProbeStatus::UNVERIFIED;
         } catch (LlmException $error) {
+            // Refused by the budget, not answered by the model: nothing was
+            // learned about it, so it must not be recorded as a verdict.
+            if ($error->isLocalBudgetRefusal()) {
+                throw $error;
+            }
+
             return self::isUnsupportedRoute($error)
                 ? ModelProbeStatus::CHAT_UNSUPPORTED : ModelProbeStatus::UNVERIFIED;
         }
@@ -160,7 +170,14 @@ class ScalewayProvider implements LlmProviderInterface
         $body = $this->buildRequestBody($modelId, $messages, $options);
 
         try {
-            $response = $this->http->postJson($url, $this->headers(), $body, $timeout);
+            $response = $this->http->postJson(
+                $url,
+                $this->headers(),
+                $body,
+                $timeout,
+                is_string($options['budget_category'] ?? null)
+                    ? $options['budget_category'] : DailyCallBudget::CATEGORY_OTHER
+            );
             // Some endpoints return an error object with HTTP 200.
             if (isset($response['error'])) {
                 throw LlmException::apiError(json_encode(['error' => $response['error']], JSON_THROW_ON_ERROR));

@@ -147,7 +147,15 @@ function scoutmagicBootstrapScheduler(
             $journalService,
             // Background calls (receipt reading, categorisation) are most of
             // them: their outcome must reach the attention page too.
-            new \Modules\LlmConnector\Service\LastFailureStore($settingService)
+            new \Modules\LlmConnector\Service\LastFailureStore($settingService),
+            null,
+            // The same daily call budget as the pages (#1835): background
+            // calls spend it too, from the same table.
+            new \Modules\LlmConnector\Service\DailyCallBudget(
+                new \Modules\LlmConnector\Repository\CallBudgetRepository($pdo),
+                $settingService,
+                $journalService
+            )
         )
     );
 
@@ -418,7 +426,16 @@ function scoutmagicBootstrapScheduler(
                                     $journalService,
                                     // Minutes-long calls: their outcome
                                     // reaches the attention page too.
-                                    new \Modules\LlmConnector\Service\LastFailureStore($settingService)
+                                    new \Modules\LlmConnector\Service\LastFailureStore($settingService),
+                                    null,
+                                    // The daily call budget (#1835): a
+                                    // minutes-long RGPD generation is a call
+                                    // like any other.
+                                    new \Modules\LlmConnector\Service\DailyCallBudget(
+                                        new \Modules\LlmConnector\Repository\CallBudgetRepository($pdo),
+                                        $settingService,
+                                        $journalService
+                                    )
                                 )
                                 : null,
                             \Core\Maintenance\VersionFile::read(dirname(__DIR__)),

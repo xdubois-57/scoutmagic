@@ -606,6 +606,9 @@ final class UxConventionsTest extends TestCase
      * @var list<string> route paths (module.json) that render no page
      */
     private const NON_PAGE_MODULE_ROUTES = [
+        // JSON: the figures of the « Budget IA » card, which the page's
+        // script redraws after saving the daily call cap (#1835).
+        '/config/llm/budget',
         // JSON: the carpool organiser's event search (the core search
         // picker's endpoint) and the places of the events it retained.
         '/covoiturage/organiser/evenements',

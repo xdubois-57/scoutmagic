@@ -684,6 +684,9 @@ class StayFromMailService
                 maxTokens: self::MAX_TOKENS,
             ));
         } catch (LlmException $e) {
+            if ($e->availableAgainAt !== null) {
+                $this->deferredUntilCache[$message->id] = $e->availableAgainAt;
+            }
             $this->journalRead($message->id, self::READ_PROVIDER_FAILED, null, null, mb_strlen($prompt), $e);
 
             return self::NO_VENUE;
@@ -930,6 +933,16 @@ class StayFromMailService
     private array $readingFailedCache = [];
 
     /**
+     * Per message, when the daily AI budget (#1835) refused a reading made
+     * for it — the attachment transcription or the place name — and comes
+     * back. The stored-analysis pass asks to be called again then, instead
+     * of filing the message « sans séjour lisible » for good.
+     *
+     * @var array<int, \DateTimeImmutable>
+     */
+    private array $deferredUntilCache = [];
+
+    /**
      * The model is asked once per message, whatever asks.
      *
      * `createFrom()` reads the values and then resolves the place, and the
@@ -973,6 +986,10 @@ class StayFromMailService
             // another message went through, would report somebody else's
             // failure.
             $this->readingFailedCache[$message->id] = $this->attachmentText?->readingFailed() ?? false;
+            $deferred = $this->attachmentText?->deferredUntil();
+            if ($deferred !== null) {
+                $this->deferredUntilCache[$message->id] = $deferred;
+            }
             $this->textCache[$message->id] = trim(
                 $message->subject . "\n" . $message->bodyText . ($attachments === '' ? '' : "\n" . $attachments)
             );
@@ -1003,5 +1020,16 @@ class StayFromMailService
         $this->textOf($message);
 
         return $this->readingFailedCache[$message->id] ?? false;
+    }
+
+    /**
+     * When the daily AI budget (#1835) comes back, if it is what stopped a
+     * reading of this message — null when nothing was refused by it.
+     */
+    public function deferredUntilFor(InboundMessage $message): ?\DateTimeImmutable
+    {
+        $this->textOf($message);
+
+        return $this->deferredUntilCache[$message->id] ?? null;
     }
 }

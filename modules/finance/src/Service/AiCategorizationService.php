@@ -111,6 +111,12 @@ class AiCategorizationService
                 responseSchema: self::RESPONSE_SCHEMA
             ));
         } catch (LlmException $e) {
+            if ($e->isLocalBudgetRefusal()) {
+                // The daily AI budget (#1835): nothing was asked, and a
+                // statement import categorises hundreds of movements — one
+                // journal line each would drown the one entry that says why.
+                return null;
+            }
             $this->journalService->log(
                 'finance',
                 'ai_categorization_failed',

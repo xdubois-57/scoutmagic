@@ -1982,6 +1982,36 @@ class RentalMessageConsumerTest extends TestCase
         $this->assertTrue($result->readingFailed);
     }
 
+    /**
+     * #1835: a spent daily AI budget is not a failed call. A failed call
+     * counts against the message's three attempts and, at the third, leaves
+     * it filed nowhere; the budget comes back at midnight, so the message
+     * asks to be called again then and loses nothing.
+     */
+    public function testASpentDailyBudgetAsksToBeCalledAgainWhenItIsBack(): void
+    {
+        $this->twoBookingsOfOneRenter();
+        $tomorrow = new \DateTimeImmutable('tomorrow');
+        [$consumer] = $this->modelConsumer(null, throw: LlmException::dailyBudgetReached($tomorrow));
+
+        $result = $consumer->analyzeStored($this->storedMessage());
+
+        $this->assertSame([], $result->links);
+        $this->assertFalse($result->readingFailed);
+        $this->assertEquals($tomorrow, $result->retryAfter);
+    }
+
+    public function testAnUnavailableBudgetCounterIsAnOrdinaryFailedCall(): void
+    {
+        $this->twoBookingsOfOneRenter();
+        [$consumer] = $this->modelConsumer(null, throw: LlmException::budgetUnavailable());
+
+        $result = $consumer->analyzeStored($this->storedMessage());
+
+        $this->assertTrue($result->readingFailed);
+        $this->assertNull($result->retryAfter);
+    }
+
     public function testWithoutAModelNothingIsAskedAndNothingFiled(): void
     {
         $this->twoBookingsOfOneRenter();

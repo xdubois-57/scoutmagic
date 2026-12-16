@@ -253,6 +253,47 @@ class AttachmentTextReaderTest extends TestCase
         $this->assertFalse($reader->readingFailed(), 'the next message must not inherit the last one\'s outage');
     }
 
+    /**
+     * #1835: a spent daily budget is neither an outage nor a document that
+     * says nothing. The reader remembers WHEN the budget comes back so the
+     * message can be asked for again then, stops at the first refusal (the
+     * following attachments would be refused too), and forgets it on the
+     * next read.
+     */
+    public function testASpentDailyBudgetIsDeferredToTomorrowAndStopsTheReading(): void
+    {
+        $first = $this->store('a.jpg', 'image/jpeg', str_repeat('x', 60000));
+        $second = $this->store('b.jpg', 'image/jpeg', str_repeat('y', 60000));
+        $tomorrow = new \DateTimeImmutable('tomorrow');
+
+        $llm = $this->createMock(LlmConnectorInterface::class);
+        $llm->method('isTierAvailable')->willReturn(true);
+        $llm->expects($this->once())->method('complete')
+            ->willThrowException(LlmException::dailyBudgetReached($tomorrow));
+
+        $reader = $this->readerWith($llm);
+        $reader->read([$first, $second]);
+
+        $this->assertTrue($reader->readingFailed());
+        $this->assertEquals($tomorrow, $reader->deferredUntil());
+
+        $reader->read([$this->store('note.txt', 'text/plain', 'Du 12 au 19 juillet 2028.')]);
+        $this->assertNull($reader->deferredUntil(), 'the next message must not inherit the last one\'s deferral');
+    }
+
+    public function testAnOrdinaryOutageCarriesNoDeferral(): void
+    {
+        $llm = $this->createStub(LlmConnectorInterface::class);
+        $llm->method('isTierAvailable')->willReturn(true);
+        $llm->method('complete')->willThrowException(new LlmException('provider down'));
+
+        $reader = $this->readerWith($llm);
+        $reader->read([$this->store('scan.jpg', 'image/jpeg', str_repeat('x', 60000))]);
+
+        $this->assertTrue($reader->readingFailed());
+        $this->assertNull($reader->deferredUntil());
+    }
+
     public function testAConnectorWithNoModelForTheJobIsNotAsked(): void
     {
         $attachment = $this->store('scan.jpg', 'image/jpeg', str_repeat('x', 60000));

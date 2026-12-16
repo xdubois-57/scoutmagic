@@ -840,7 +840,14 @@ class FinanceMessageConsumer implements
         // deferred pass to come back — what was filed unread is through
         // finance by then, and is not filed twice.
         if ($filed === 0 && $readingFailed) {
-            return new AnalysisResult([], [], true, $filedUnread);
+            // The daily AI budget refused the reading (#1835): ask to be
+            // called again when it is back rather than spend one of the
+            // message's attempts, which would leave it filed nowhere.
+            $deferredUntil = $this->attachmentText->deferredUntil();
+
+            return $deferredUntil !== null
+                ? new AnalysisResult([], [], false, $filedUnread, $deferredUntil)
+                : new AnalysisResult([], [], true, $filedUnread);
         }
         $filed += $filedUnread;
 

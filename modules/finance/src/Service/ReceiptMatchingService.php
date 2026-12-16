@@ -379,6 +379,14 @@ class ReceiptMatchingService
                 ]
             ));
         } catch (LlmException $e) {
+            if ($e->isLocalBudgetRefusal()) {
+                // The question was never put (#1835): not « aucun mouvement
+                // trouvé », and not a failure worth a journal line per
+                // receipt — the receipt stays for the next pass or a person.
+                $this->attachmentRepository->clearAiMatchAttempt($receipt->id);
+
+                return;
+            }
             $this->journalService->log(
                 'finance',
                 'receipt_ai_match_failed',

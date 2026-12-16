@@ -5,6 +5,45 @@
 {% block content %}
 {% include 'partials/page_header.html.twig' with { title: 'Intelligence artificielle' } only %}
 
+{# Daily call budget (#1835) — the cap saves itself on change, like the other
+   independent controls (design.md §7.13); llm-budget.js refreshes the figures
+   from the server's own answer. Text only: no inline style or handler. #}
+{% if budget %}
+<div class="card mb-4" id="llm-budget" data-budget-url="/config/llm/budget">
+    <div class="card-body">
+        <h2 class="h6 mb-3">Budget IA</h2>
+        <p class="mb-2" data-budget-summary aria-live="polite">
+            {% if budget.available %}
+                <strong data-budget-used>{{ budget.used }}</strong> / <span data-budget-cap>{{ budget.cap }}</span> appels aujourd'hui
+            {% else %}
+                Compteur indisponible : aucune requête n'est envoyée au fournisseur tant qu'il ne répond pas.
+            {% endif %}
+        </p>
+        <progress class="w-100 mb-3{{ budget.available ? '' : ' d-none' }}" data-budget-progress
+                  max="100" value="{{ budget.percent }}"
+                  aria-label="Part du plafond journalier consommée">{{ budget.percent }} %</progress>
+        <div class="alert alert-warning{{ budget.exhausted ? '' : ' d-none' }}" role="status" data-budget-exhausted>
+            Plafond journalier atteint. Les fonctions IA sont temporairement indisponibles. Les autres
+            fonctions du site restent utilisables. Réactivation automatique demain.
+        </div>
+        <div class="row g-2 align-items-end">
+            <div class="col-12 col-sm-6 col-md-4">
+                <label for="llm-budget-cap" class="form-label">Plafond journalier d'appels</label>
+                <input type="number" class="form-control" id="llm-budget-cap" name="cap" min="1" step="1"
+                       inputmode="numeric" value="{{ budget.cap }}" required>
+            </div>
+        </div>
+        <p class="form-text mb-0 mt-2">
+            Le compteur repart de zéro chaque jour à minuit, heure de l'unité (prochaine remise à zéro à
+            <span data-budget-resets>{{ budget.resets_at }}</span>). Une même fonction peut demander plusieurs
+            appels (choix d'un modèle, génération, nouvelle tentative) : tout appel envoyé est compté, réussi ou
+            non. Relever le plafond agit tout de suite ; l'abaisser n'interrompt pas les appels déjà autorisés.
+            L'enregistrement est automatique — il n'y a pas de bouton « Enregistrer ».
+        </p>
+    </div>
+</div>
+{% endif %}
+
 {# Module description #}
 <div class="card mb-4">
     <div class="card-body">
@@ -200,4 +239,5 @@
 }|json_encode(json_flags)|raw }}
 </script>
 <script src="{{ asset('/assets/js/llm-config.js') }}" defer></script>
+<script src="{{ asset('/assets/js/llm-budget.js') }}" defer></script>
 {% endblock %}
