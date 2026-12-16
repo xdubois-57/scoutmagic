@@ -7950,7 +7950,18 @@ $frontController->registerController(
 $passwordResetController = new PasswordResetController($twig, $passwordResetService);
 $passwordResetController->setHumanCheck($humanCheckService);
 $frontController->registerController(PasswordResetController::class, $passwordResetController);
-$frontController->registerController(ShortUrlController::class, new ShortUrlController($twig, $shortUrlService));
+// Unknown codes are limited per source and the refusal journaled once an
+// hour (issue #1586), in the counters the passkey ceiling already uses.
+$frontController->registerController(ShortUrlController::class, new ShortUrlController(
+    $twig,
+    $shortUrlService,
+    new \Core\Url\ShortUrlFailureThrottle(
+        new \Core\Security\HumanCheck\HumanCheckRateLimitRepository($pdo),
+        $encryptionService,
+        new \Core\Security\LoginRequestThrottleJournal(new \Core\Security\LoginRequestThrottleRepository($pdo)),
+        $journalService
+    )
+));
 $frontController->registerController(
     ImportController::class,
     new ImportController(
