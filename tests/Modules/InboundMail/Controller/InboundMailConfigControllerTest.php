@@ -642,6 +642,37 @@ class InboundMailConfigControllerTest extends TestCase
         $this->assertStringContainsString('saisissez de nouveau le mot de passe', $body);
     }
 
+    /**
+     * Another save moves the box to a new server, with its password, while
+     * this edit is being verified: the edit is refused with the form as
+     * typed, and the other save stands (#1542).
+     */
+    public function testAnEditRacingAMoveToANewServerShowsTheFormAgain(): void
+    {
+        $this->client->onConnect(function (): void {
+            $this->mailboxes->updateConnection(
+                $this->mailboxId,
+                'imap.autre.test',
+                993,
+                'ssl',
+                'contact@unite.be',
+                [],
+                'autre'
+            );
+        });
+
+        $response = $this->save([
+            'id' => (string) $this->mailboxId,
+            'username' => 'contact@unite.be',
+            'password' => '',
+        ]);
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringContainsString('saisissez de nouveau le mot de passe', $response->getBody());
+        $this->assertSame('imap.autre.test', $this->mailbox()->host);
+        $this->assertSame('autre', $this->mailboxes->findCredentials($this->mailboxId)?->password);
+    }
+
     /** « Désactiver » is the list's job: an edit keeps the box as it was. */
     public function testAnEditKeepsADisabledBoxDisabled(): void
     {
