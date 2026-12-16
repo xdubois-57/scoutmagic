@@ -88,8 +88,25 @@ final class MailboxSyncServiceFactory
             // The signed reply addresses this site minted, read off the
             // recipients before any consumer is asked (§8.58).
             new ReplyAddressService($mailboxes, $encryption, $settings),
-            journal: $journal
+            journal: $journal,
+            maxMessageMb: self::maxMessageMb($settings)
         );
+    }
+
+    /**
+     * `inbound_mail_max_message_mb`, or null for the default when it is
+     * not a whole number between 1 and 1 000 (#1542). Never « no ceiling »:
+     * the ceiling is what keeps one message from exhausting the host.
+     */
+    public static function maxMessageMb(SettingService $settings): ?int
+    {
+        $value = trim((string) ($settings->get('inbound_mail_max_message_mb', 'inbound_mail', '') ?? ''));
+        if (preg_match('/^\d{1,4}$/', $value) !== 1) {
+            return null;
+        }
+        $megabytes = (int) $value;
+
+        return $megabytes >= 1 && $megabytes <= 1000 ? $megabytes : null;
     }
 
     /**

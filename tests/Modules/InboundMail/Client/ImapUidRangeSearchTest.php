@@ -52,28 +52,32 @@ class ImapUidRangeSearchTest extends TestCase
 
     public function testTheRangeAboveTheCursorIsSentAsTheGrammarWantsIt(): void
     {
-        $fetched = $this->connected()->fetchSince('INBOX', 5, 10);
+        $uids = $this->connected()->uidsSince('INBOX', 5, 10);
 
         $this->assertContains('SEARCH UID 6:*', $this->server->commands, 'an unquoted sequence set');
-        $this->assertSame([6, 7, 9], $this->uids($fetched));
+        $this->assertSame([6, 7, 9], $uids);
+        $this->assertSame([], array_values(array_filter(
+            $this->server->commands,
+            static fn(string $command): bool => str_starts_with($command, 'FETCH')
+        )), 'a search, nothing fetched');
     }
 
     public function testTheLimitKeepsTheOldestAboveTheCursor(): void
     {
-        $this->assertSame([6, 7], $this->uids($this->connected()->fetchSince('INBOX', 5, 2)));
+        $this->assertSame([6, 7], $this->connected()->uidsSince('INBOX', 5, 2));
     }
 
     /** `*` is the last message even below the range: never handed back as new. */
     public function testNothingAboveTheCursorFetchesNothing(): void
     {
-        $this->assertSame([], $this->connected()->fetchSince('INBOX', 9, 10));
+        $this->assertSame([], $this->connected()->uidsSince('INBOX', 9, 10));
     }
 
     public function testAnEmptyFolderFetchesNothing(): void
     {
         $this->server->folders['INBOX'] = [];
 
-        $this->assertSame([], $this->connected()->fetchSince('INBOX', 0, 10));
+        $this->assertSame([], $this->connected()->uidsSince('INBOX', 0, 10));
     }
 
     /**
@@ -85,7 +89,9 @@ class ImapUidRangeSearchTest extends TestCase
     {
         $this->server->folders = ['Inbox' => [3 => $this->message('trois')]];
 
-        $this->assertSame([3], $this->uids($this->connected()->fetchSince('INBOX', 0, 10)));
+        $client = $this->connected();
+
+        $this->assertSame([3], $this->uids($client->fetchUids('INBOX', $client->uidsSince('INBOX', 0, 10))));
     }
 
     /** Only the inbox: every other name is matched exactly, as the server listed it. */
@@ -94,7 +100,23 @@ class ImapUidRangeSearchTest extends TestCase
         $this->server->folders = ['INBOX' => [], 'Archives' => [3 => $this->message('trois')]];
 
         $this->expectException(MailboxConnectionException::class);
-        $this->connected()->fetchSince('archives', 0, 10);
+        $this->connected()->uidsSince('archives', 0, 10);
+    }
+
+    /**
+     * #1542: the sizes come from `RFC822.SIZE` alone — no header, no body,
+     * nothing that could set a flag.
+     */
+    public function testSizesAreReadWithoutFetchingAMessage(): void
+    {
+        $sizes = $this->connected()->messageSizes('INBOX', [6, 9, 404]);
+
+        $this->assertSame([6 => strlen($this->message('six')), 9 => strlen($this->message('neuf'))], $sizes);
+        $this->assertSame(['FETCH RFC822.SIZE'], array_values(array_filter(
+            $this->server->commands,
+            static fn(string $command): bool => str_starts_with($command, 'FETCH')
+        )));
+        $this->assertNotContains('SELECT INBOX', $this->server->commands);
     }
 
     private function message(string $id): string

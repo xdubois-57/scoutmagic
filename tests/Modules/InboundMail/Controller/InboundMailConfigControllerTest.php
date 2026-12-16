@@ -329,6 +329,7 @@ class InboundMailConfigControllerTest extends TestCase
             'id' => (string) $this->mailboxId,
             'username' => 'contact@unite.be',
             'host' => 'imap.autre.test',
+            'password' => 'nouveau-secret',
             'purpose' => MailboxPurpose::DEDICATED->value,
             'dedicated_to' => 'sos_staff',
         ]);
@@ -550,6 +551,7 @@ class InboundMailConfigControllerTest extends TestCase
             'id' => (string) $this->mailboxId,
             'username' => 'contact@unite.be',
             'host' => 'imap.nouveau.test',
+            'password' => 'nouveau-secret',
         ]);
 
         $this->assertSame('imap.nouveau.test', $this->mailbox()->host, 'the edit was saved');
@@ -609,19 +611,66 @@ class InboundMailConfigControllerTest extends TestCase
         $this->assertNotNull($this->mailbox()->lastError);
     }
 
-    /** On an edit, an empty password verifies with the stored one and keeps it. */
+    /** On an edit of the same server, an empty password verifies with the stored one and keeps it. */
     public function testAnEditWithAnEmptyPasswordKeepsTheStoredOne(): void
     {
         $this->save([
             'id' => (string) $this->mailboxId,
             'username' => 'contact@unite.be',
-            'host' => 'imap.nouveau.test',
             'password' => '',
         ]);
 
-        $this->assertSame('imap.nouveau.test', $this->mailbox()->host);
         $this->assertSame('secret', $this->mailboxes->findCredentials($this->mailboxId)?->password);
         $this->assertContains('connect', $this->client->calls);
+    }
+
+    /**
+     * An empty password on an edit that changes the server: the stored
+     * password is never sent to the new host, and nothing is saved.
+     */
+    public function testAnEmptyPasswordIsNotSentToANewServer(): void
+    {
+        $body = $this->save([
+            'id' => (string) $this->mailboxId,
+            'username' => 'contact@unite.be',
+            'host' => 'imap.nouveau.test',
+            'password' => '',
+        ])->getBody();
+
+        $this->assertSame('imap.test', $this->mailbox()->host);
+        $this->assertNotContains('connect', $this->client->calls);
+        $this->assertStringContainsString('saisissez de nouveau le mot de passe', $body);
+    }
+
+    /**
+     * Another save moves the box to a new server, with its password, while
+     * this edit is being verified: the edit is refused with the form as
+     * typed, and the other save stands (#1542).
+     */
+    public function testAnEditRacingAMoveToANewServerShowsTheFormAgain(): void
+    {
+        $this->client->onConnect(function (): void {
+            $this->mailboxes->updateConnection(
+                $this->mailboxId,
+                'imap.autre.test',
+                993,
+                'ssl',
+                'contact@unite.be',
+                [],
+                'autre'
+            );
+        });
+
+        $response = $this->save([
+            'id' => (string) $this->mailboxId,
+            'username' => 'contact@unite.be',
+            'password' => '',
+        ]);
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringContainsString('saisissez de nouveau le mot de passe', $response->getBody());
+        $this->assertSame('imap.autre.test', $this->mailbox()->host);
+        $this->assertSame('autre', $this->mailboxes->findCredentials($this->mailboxId)?->password);
     }
 
     /** « Désactiver » is the list's job: an edit keeps the box as it was. */

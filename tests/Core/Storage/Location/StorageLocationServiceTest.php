@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Core\Storage\Location;
 
 use Core\Security\EncryptionService;
+use Core\Security\StoredCredentialDestination;
 use Core\Storage\Location\Backend\StorageBackendFactory;
 use Core\Storage\Location\Backend\StorageBackendInterface;
 use Core\Storage\Location\Backend\WebDav\WebDavClient;
@@ -470,12 +471,19 @@ class StorageLocationServiceTest extends TestCase
                 parent::__construct($pdo, $encryption);
             }
 
-            public function update(int $id, string $label, LocationConfig $config, ?string $secret): void
-            {
+            public function update(
+                int $id,
+                string $label,
+                LocationConfig $config,
+                ?string $secret,
+                bool $guarded = false,
+                ?string $seenCiphertext = null
+            ): bool {
                 if ($this->failUpdates) {
                     throw $this->failure;
                 }
-                parent::update($id, $label, $config, $secret);
+
+                return parent::update($id, $label, $config, $secret, $guarded, $seenCiphertext);
             }
         };
         $service = new StorageLocationService(
@@ -648,7 +656,7 @@ class StorageLocationServiceTest extends TestCase
         $service->update(
             $id,
             'Bucket',
-            new ObjectStorageLocationConfig('https://s3.example.org', 'eu', 'vide', 'ak2', null, 'https://cdn.example.org'),
+            new ObjectStorageLocationConfig('https://s3.example.org', 'eu', 'vide', 'ak', null, 'https://cdn.example.org'),
             null
         );
         $this->assertSame(['https://s3.example.org/vide'], $probes->targets);
@@ -1728,4 +1736,86 @@ class StorageLocationServiceTest extends TestCase
             }
         };
     }
+
+    /**
+     * #1542 review: the S3 destination is compared as the client dials it,
+     * a « {bucket}.host » endpoint stripped to « host ».
+     */
+    public function testAnObjectStorageDestinationIsComparedAsDialled(): void
+    {
+        $stored = new ObjectStorageLocationConfig('https://photos.storage.example', 'r', 'photos', 'ak');
+
+        self::assertTrue(StorageLocationService::sameCredentialDestination(
+            $stored,
+            new ObjectStorageLocationConfig('https://storage.example', 'r', 'photos', 'ak')
+        ));
+        self::assertFalse(StorageLocationService::sameCredentialDestination(
+            $stored,
+            new ObjectStorageLocationConfig('https://photos.storage.example', 'r', 'other', 'ak')
+        ));
+    }
+
+
+    /**
+     * #1542 review: another administrator's save lands between the check
+     * of a blank-secret save and its write. It moved the location and
+     * typed the new server's key; the stale save must not put its own
+     * server beside that key.
+     */
+    public function testABlankSecretSaveRacingAnotherSaveIsRefused(): void
+    {
+        $repository = new class ($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32)))
+            extends StorageLocationRepository {
+            /** @var (\Closure(): void)|null */
+            public ?\Closure $afterRead = null;
+
+            public function findWithSecretCiphertext(int $id): ?array
+            {
+                $found = parent::findWithSecretCiphertext($id);
+                if ($this->afterRead !== null) {
+                    ($this->afterRead)();
+                }
+
+                return $found;
+            }
+        };
+        $service = new StorageLocationService(
+            $repository,
+            new StorageBackendFactory($repository, $this->storagePath),
+            $this->consumers
+        );
+        $first = new ObjectStorageLocationConfig('https://first.example', 'r', 'photos', 'ak');
+        $second = new ObjectStorageLocationConfig('https://second.example', 'r', 'photos', 'ak');
+        $id = $repository->create(StorageLocationType::ObjectStorage, 'Photos', $first, 'first-key');
+        $repository->afterRead = function () use ($repository, $id, $second): void {
+            $repository->afterRead = null;
+            $repository->update($id, 'Photos', $second, 'second-key');
+        };
+
+        try {
+            $service->update($id, 'Photos renommé', $first, null);
+            self::fail('The stale save went through.');
+        } catch (StorageLocationException $e) {
+            self::assertSame(StoredCredentialDestination::PASSWORD_REQUIRED, $e->getMessage());
+        }
+
+        $stored = $repository->findById($id);
+        self::assertInstanceOf(ObjectStorageLocationConfig::class, $stored?->config);
+        self::assertSame('https://second.example', $stored->config->endpoint);
+        self::assertSame('Photos', $stored->label);
+        self::assertSame('second-key', $repository->getSecret($id));
+    }
+
+    /** A blank-secret save that changes nothing is not mistaken for a race. */
+    public function testABlankSecretSaveThatChangesNothingSucceeds(): void
+    {
+        $config = new ObjectStorageLocationConfig('https://first.example', 'r', 'photos', 'ak');
+        $id = $this->repository->create(StorageLocationType::ObjectStorage, 'Photos', $config, 'first-key');
+
+        $this->service->update($id, 'Photos', $config, null);
+        $this->service->update($id, 'Photos', $config, null);
+
+        self::assertSame('first-key', $this->repository->getSecret($id));
+    }
+
 }

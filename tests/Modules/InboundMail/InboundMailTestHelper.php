@@ -46,6 +46,8 @@ class InboundMailTestHelper
             uid_validity INTEGER NOT NULL DEFAULT 0,
             last_uid INTEGER NOT NULL DEFAULT 0,
             first_read_pending_uids TEXT NULL,
+            read_attempt_uid INTEGER NOT NULL DEFAULT 0,
+            read_attempts INTEGER NOT NULL DEFAULT 0,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE (mailbox_id, folder)
         )');

@@ -27,7 +27,7 @@ final class ImapExamineDiagnosticTest extends TestCase
     public static function operations(): array
     {
         $cases = [];
-        foreach (['folderState', 'firstReadSelection', 'fetchSince', 'fetchUids'] as $operation) {
+        foreach (['folderState', 'firstReadSelection', 'uidsSince', 'messageSizes', 'fetchUids'] as $operation) {
             foreach (['NO', 'BAD', 'BYE'] as $status) {
                 $cases[$operation . ' ' . $status] = [$operation, $status];
             }
@@ -52,7 +52,8 @@ final class ImapExamineDiagnosticTest extends TestCase
                 match ($operation) {
                     'folderState' => $client->folderState('INBOX'),
                     'firstReadSelection' => $client->firstReadSelection('INBOX', new \DateTimeImmutable('2026-01-01'), 10),
-                    'fetchSince' => $client->fetchSince('INBOX', 0, 10),
+                    'uidsSince' => $client->uidsSince('INBOX', 0, 10),
+                    'messageSizes' => $client->messageSizes('INBOX', [1]),
                     default => $client->fetchUids('INBOX', [1]),
                 };
                 self::fail('The server refused EXAMINE.');
@@ -89,6 +90,26 @@ final class ImapExamineDiagnosticTest extends TestCase
         } catch (MailboxConnectionException $error) {
             $diagnostic = MailboxFailureDiagnostic::from($error, $credentials);
             self::assertSame('NO [AUTHENTICATIONFAILED] [masqué]', $diagnostic->details['server_response']);
+        } finally {
+            $client->disconnect();
+        }
+    }
+
+    /** #1542 review: a short password between guillemets, through the installed library. */
+    public function testAShortPasswordBetweenGuillemetsNeverReachesTheJournal(): void
+    {
+        $credentials = new MailboxCredentials('box@example.test', 's3cr3t');
+        $server = new ExamineReplyProtocol("A1 NO [ALERT] Mot de passe «s3cr3t» refusé\r\n");
+        $client = new ImapMailboxClient(new ScriptedImapManager($server));
+        $client->connect(new Mailbox(1, ProviderType::IMAP, 'imap.example.test', 993, 'ssl',
+            $credentials->username, ['INBOX'], true, SyncState::NEVER), $credentials);
+
+        try {
+            $client->folderState('INBOX');
+            self::fail('The server refused EXAMINE.');
+        } catch (MailboxConnectionException $error) {
+            $diagnostic = MailboxFailureDiagnostic::from($error, $credentials);
+            self::assertStringNotContainsString('s3cr3t', (string) $diagnostic->details['server_response']);
         } finally {
             $client->disconnect();
         }

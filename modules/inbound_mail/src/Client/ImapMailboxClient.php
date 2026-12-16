@@ -60,9 +60,6 @@ class ImapMailboxClient implements IncomingMailboxClientInterface, PruningMailbo
      */
     private const INTERNALDATE_SLICE = 500;
 
-    /** See `IncomingMailboxClientInterface::lastSkippedUid()`. */
-    private int $lastSkippedUid = 0;
-
     public function __construct(private ?ClientManager $clientManager = null)
     {
     }
@@ -158,68 +155,87 @@ class ImapMailboxClient implements IncomingMailboxClientInterface, PruningMailbo
     }
 
     /**
-     * @return FetchedMessage[]
+     * The UIDs above $sinceUid, oldest first, at most $limit — a search,
+     * nothing fetched (#1542): the synchronisation then weighs them and
+     * reads them one at a time.
+     *
+     * @return list<int>
      */
-    public function fetchSince(string $folder, int $sinceUid, int $limit): array
+    public function uidsSince(string $folder, int $sinceUid, int $limit): array
     {
-        $this->lastSkippedUid = 0;
-
         $imapFolder = $this->requireFolder($folder);
 
         try {
+            ImapFolderReader::examine($imapFolder, $this->credentials);
+            $imapFolder->getClient()->setActiveFolder($imapFolder->path);
             // "everything above the cursor" as a server-side UID range,
             // rather than listing the folder and filtering here — the
             // difference on a mailbox with 40 000 messages is the whole
-            // sync.
-            //
-            // Through TolerantMessageQuery rather than `query()`: the
-            // library parses every message inside `get()`, and one it
-            // cannot parse (an unreadable or doubled `Date:`) used to fail
-            // the whole batch here, as a connection problem — the cursor
-            // never moved and the box was stuck behind that message for
-            // good. What still fails here is the server or the network.
-            $query = TolerantMessageQuery::on($imapFolder, $this->credentials);
-            // The range goes to the server as two raw tokens, never through
-            // the query builder's `whereUid()`: that one quotes it
-            // (`UID "6:*"`), which the IMAP grammar does not allow — Gmail
-            // answers « BAD Could not parse command » to every sync after
-            // the first read, where Dovecot lets it through.
+            // sync. Two raw tokens, never the query builder's `whereUid()`:
+            // that one quotes the range (`UID "6:*"`), which the IMAP
+            // grammar does not allow — Gmail answers « BAD Could not parse
+            // command », where Dovecot lets it through.
             $found = $imapFolder->getClient()->getConnection()
                 ->search(['UID', ($sinceUid + 1) . ':*'], IMAP::ST_UID)
                 ->validatedData();
-            $uids = array_values(array_unique(array_filter(
-                array_map('intval', is_array($found) ? $found : []),
-                static fn(int $uid): bool => $uid > $sinceUid
-            )));
-            sort($uids);
-            $uids = array_slice($uids, 0, max(0, $limit));
-            if ($uids === []) {
-                return [];
-            }
-            $messages = $query
-                ->leaveUnread()
-                ->setFetchOrderAsc()
-                ->limit(count($uids))
-                ->curate_messages(new Collection($uids));
         } catch (\Throwable $e) {
             throw MailboxConnectionException::at(MailboxConnectionException::STEP_FETCH, $e);
         }
 
-        // Above the cursor only: the cursor message a `*` can hand back
-        // was already read, and traced, by an earlier pass. A UID range
-        // starting at `n+1` is inclusive of `n+1`, but a server that
-        // ignores the range (or a `*` that resolves to the last message
-        // when the folder has none above the cursor) can still hand back
-        // the cursor message itself.
-        [$fetched, $skipped] = $this->convert(
-            $folder,
-            $query,
-            $messages,
+        // Above the cursor only: a `*` that resolves to the last message
+        // when the folder has none above the cursor hands back the cursor
+        // message itself, already read by an earlier pass.
+        $uids = array_values(array_unique(array_filter(
+            array_map('intval', is_array($found) ? $found : []),
             static fn(int $uid): bool => $uid > $sinceUid
-        );
-        $this->lastSkippedUid = $skipped === [] ? 0 : max($skipped);
+        )));
+        sort($uids);
 
-        return $fetched;
+        return array_slice($uids, 0, max(0, $limit));
+    }
+
+    /**
+     * `RFC822.SIZE` of each UID, as the server reports it — a read of
+     * metadata, no body, no flag (#1542). A UID the server does not
+     * answer for is not in the result.
+     *
+     * @param int[] $uids
+     * @return array<int, int>
+     */
+    public function messageSizes(string $folder, array $uids): array
+    {
+        $uids = array_values(array_unique(array_filter(array_map('intval', $uids), static fn(int $uid) => $uid > 0)));
+        if ($uids === []) {
+            return [];
+        }
+
+        $imapFolder = $this->requireFolder($folder);
+
+        try {
+            ImapFolderReader::examine($imapFolder, $this->credentials);
+            $imapFolder->getClient()->setActiveFolder($imapFolder->path);
+            $connection = $imapFolder->getClient()->getConnection();
+            if (!$connection instanceof ImapProtocol) {
+                // The PHP-extension protocol, which connect() never asks for.
+                throw new \RuntimeException('Message sizes need the IMAP protocol.');
+            }
+            $sizes = [];
+            foreach (array_chunk($uids, self::INTERNALDATE_SLICE) as $slice) {
+                // One item, for the reason mostRecentlyReceived() gives: an
+                // unsolicited FETCH without it is skipped, never mistaken
+                // for this answer.
+                $answer = $connection->fetch(['RFC822.SIZE'], $slice, null, IMAP::ST_UID)->validatedData();
+                foreach (is_array($answer) ? $answer : [] as $uid => $size) {
+                    if (is_numeric($size)) {
+                        $sizes[(int) $uid] = (int) $size;
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            throw MailboxConnectionException::at(MailboxConnectionException::STEP_FETCH, $e);
+        }
+
+        return $sizes;
     }
 
     /**
@@ -289,10 +305,10 @@ class ImapMailboxClient implements IncomingMailboxClientInterface, PruningMailbo
     }
 
     /**
-     * The retained messages of a first read, by UID — the same passive
-     * fetch as `fetchSince()` (EXAMINE, `RFC822.HEADER`, `BODY.PEEK[TEXT]`),
-     * over a named set rather than a range. Called with at most
-     * `MailboxSyncService::BATCH_SIZE` UIDs, so the command line stays short.
+     * The messages carrying these UIDs, by name — the passive fetch
+     * (EXAMINE, `RFC822.HEADER`, `BODY.PEEK[TEXT]`, one body per command).
+     * The synchronisation asks for one UID at a time (#1542); a few at
+     * most, so the command line stays short.
      *
      * @param int[] $uids
      * @return FetchedMessage[]
@@ -324,9 +340,7 @@ class ImapMailboxClient implements IncomingMailboxClientInterface, PruningMailbo
         // Only what was asked for: a server that ignores the set must not
         // slip a message set aside back in.
         $wanted = array_flip($uids);
-        [$fetched] = $this->convert($folder, $query, $messages, static fn(int $uid): bool => isset($wanted[$uid]));
-
-        return $fetched;
+        return $this->convert($folder, $query, $messages, static fn(int $uid): bool => isset($wanted[$uid]));
     }
 
     /**
@@ -395,11 +409,10 @@ class ImapMailboxClient implements IncomingMailboxClientInterface, PruningMailbo
      *
      * @param iterable<mixed> $messages
      * @param \Closure(int): bool $keep
-     * @return array{0: FetchedMessage[], 1: int[]} the messages, and the UIDs skipped as unreadable
+     * @return FetchedMessage[]
      */
     private function convert(string $folder, TolerantMessageQuery $query, iterable $messages, \Closure $keep): array
     {
-        $skipped = [];
         foreach ($query->undatedUids() as $uid) {
             if ($keep($uid)) {
                 self::trace($folder, $uid, 'has an unreadable Date header; kept, dated at this sync');
@@ -408,7 +421,6 @@ class ImapMailboxClient implements IncomingMailboxClientInterface, PruningMailbo
         foreach ($query->unreadableUids() as $uid) {
             if ($keep($uid)) {
                 self::trace($folder, $uid, 'could not be parsed; skipped');
-                $skipped[] = $uid;
             }
         }
 
@@ -439,17 +451,11 @@ class ImapMailboxClient implements IncomingMailboxClientInterface, PruningMailbo
                 // doubled headers, an unknown charset and broken base64 all come back as messages. Kept
                 // for a library release that reads lazily: one message must still cost only itself.
                 self::trace($folder, $uid, 'could not be read (' . self::safeReason($e) . '); skipped');
-                $skipped[] = $uid;
                 continue;
             }
         }
 
-        return [$fetched, $skipped];
-    }
-
-    public function lastSkippedUid(): int
-    {
-        return $this->lastSkippedUid;
+        return $fetched;
     }
 
     /**

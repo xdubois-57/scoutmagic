@@ -205,8 +205,8 @@ final class ScriptedImapServer extends ImapProtocol
 
     /**
      * A FETCH of named items. Only `BODY.PEEK[TEXT]` — answered under the
-     * name a real server gives it back, `BODY[TEXT]` — and `INTERNALDATE`
-     * are, since they are the ones the client asks for this way.
+     * name a real server gives it back, `BODY[TEXT]` —, `INTERNALDATE` and
+     * `RFC822.SIZE` are, since they are the ones the client asks for this way.
      *
      * @param array<int, string>|string $items
      * @param array<int, int>|int $from
@@ -232,6 +232,9 @@ final class ScriptedImapServer extends ImapProtocol
             }
             if (in_array('INTERNALDATE', $items, true)) {
                 $answer['INTERNALDATE'] = $this->receivedAt($id)->format('d-M-Y H:i:s O');
+            }
+            if (in_array('RFC822.SIZE', $items, true)) {
+                $answer['RFC822.SIZE'] = (string) strlen($this->folders[(string) $this->selected][(int) $id] ?? '');
             }
             $answers[] = $answer;
             if (in_array($id, $this->unsolicitedFlags, true)) {

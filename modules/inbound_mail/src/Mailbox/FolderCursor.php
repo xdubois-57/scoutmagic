@@ -30,9 +30,19 @@ namespace Modules\InboundMail\Mailbox;
  * moment. Each pass reads a batch of the list and removes it; what arrives
  * meanwhile is above `$lastUid` and read the ordinary way. The list is all
  * at or below `$lastUid`, so moving the cursor never touches it.
+ *
+ * **And it remembers the message a pass was reading** (#1542). The mark is
+ * written before a message is fetched and goes as soon as the cursor moves
+ * past anything, so it survives only a pass that died on that message — out
+ * of memory or out of time, where no `catch` runs. Three such deaths in a
+ * row on the same UID and the next pass steps over it instead of dying a
+ * fourth time with the whole folder held behind it.
  */
 class FolderCursor
 {
+    /** Consecutive passes that may die on one message before it is skipped. */
+    public const MAX_READ_ATTEMPTS = 3;
+
     /** @var list<int> ascending, every one at or below $lastUid */
     public readonly array $pendingUids;
 
@@ -44,7 +54,11 @@ class FolderCursor
         public readonly string $folder,
         public readonly int $uidValidity,
         public readonly int $lastUid,
-        array $pendingUids = []
+        array $pendingUids = [],
+        /** The UID a pass started to read and has not finished, 0 for none. */
+        public readonly int $readAttemptUid = 0,
+        /** How many passes started on $readAttemptUid. */
+        public readonly int $readAttempts = 0
     ) {
         $pending = array_values(array_unique(array_filter(
             array_map('intval', $pendingUids),
@@ -89,6 +103,40 @@ class FolderCursor
         return $uid > $this->lastUid
             ? new self($this->mailboxId, $this->folder, $this->uidValidity, $uid, $this->pendingUids)
             : $this;
+    }
+
+    /**
+     * This cursor about to read $uid: one more attempt on it, or the first.
+     * Saved before the message is fetched.
+     */
+    public function attempting(int $uid): self
+    {
+        return new self(
+            $this->mailboxId,
+            $this->folder,
+            $this->uidValidity,
+            $this->lastUid,
+            $this->pendingUids,
+            $uid,
+            $uid === $this->readAttemptUid ? $this->readAttempts + 1 : 1
+        );
+    }
+
+    /** Whether earlier passes died on $uid often enough to step over it. */
+    public function keepsDyingOn(int $uid): bool
+    {
+        return $uid > 0 && $uid === $this->readAttemptUid && $this->readAttempts >= self::MAX_READ_ATTEMPTS;
+    }
+
+    /**
+     * This cursor without the mark: the message was read, or its reading
+     * failed in a way the pass caught and reported — not a death.
+     */
+    public function withoutAttempt(): self
+    {
+        return $this->readAttemptUid === 0
+            ? $this
+            : new self($this->mailboxId, $this->folder, $this->uidValidity, $this->lastUid, $this->pendingUids);
     }
 
     public function hasPending(): bool

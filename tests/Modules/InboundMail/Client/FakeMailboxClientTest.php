@@ -43,7 +43,7 @@ class FakeMailboxClientTest extends TestCase
             ], 'Bonjour'));
         }
 
-        $fetched = $client->fetchSince('INBOX', 0, 10);
+        $fetched = $client->fetchUids('INBOX', $client->uidsSince('INBOX', 0, 10));
 
         $this->assertSame(['Message 5', 'Message 7'], array_map(
             static fn(FetchedMessage $message): string => $message->subject,

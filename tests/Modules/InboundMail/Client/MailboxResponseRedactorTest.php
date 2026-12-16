@@ -110,7 +110,77 @@ final class MailboxResponseRedactorTest extends TestCase
                 new MailboxCredentials($username, 'credential-value'))->details['server_response'];
         }
 
-        self::assertSame(['BAD [masqué]IN [masqué]', 'BAD [masqué]GIN [masqué]'], $responses);
+        // A short identifier is masked as a word only (#1542), so « LOG »
+        // no longer cuts « LOGIN » in two; the payload stays hidden either way.
+        self::assertSame(['BAD LOGIN [masqué]', 'BAD [masqué]GIN [masqué]'], $responses);
+    }
+
+    /** #1542: a server that changes the case of an echoed credential. */
+    public function testACredentialIsMaskedWhateverItsCase(): void
+    {
+        $credentials = new MailboxCredentials('jean.dupont', 'Mot-De-Passe-2026');
+
+        self::assertSame(
+            'NO Authentication refused for [masqué] using [masqué]',
+            MailboxResponseRedactor::redact(
+                'NO Authentication refused for JEAN.DUPONT using mot-de-passe-2026',
+                $credentials
+            )
+        );
+    }
+
+    /** #1542: a credential echoed inside a URL. */
+    public function testAUrlEncodedCredentialIsMasked(): void
+    {
+        $credentials = new MailboxCredentials('compte', 'p@ss wörd/2026');
+
+        self::assertSame(
+            'NO see https://exemple.test/?u=[masqué]&p=[masqué]',
+            MailboxResponseRedactor::redact(
+                'NO see https://exemple.test/?u=compte&p=' . rawurlencode('p@ss wörd/2026'),
+                $credentials
+            )
+        );
+        self::assertStringNotContainsString(
+            urlencode('p@ss wörd/2026'),
+            MailboxResponseRedactor::redact('NO p=' . urlencode('p@ss wörd/2026'), $credentials)
+        );
+    }
+
+    /**
+     * #1542: below eight characters a secret is masked as a whole word, not
+     * inside every word that happens to contain it.
+     */
+    public function testAShortSecretIsMaskedOnlyAsAWord(): void
+    {
+        $credentials = new MailboxCredentials('scout', 'credential-value');
+
+        self::assertSame(
+            'NO [masqué] is not allowed on scoutmagic servers, [masqué]!',
+            MailboxResponseRedactor::redact('NO scout is not allowed on scoutmagic servers, SCOUT!', $credentials)
+        );
+    }
+
+    /**
+     * A short password run against a long identifier: the two matches touch,
+     * and the group holding the long one is masked whole.
+     */
+    public function testAShortSecretTouchingALongOneIsMaskedWithIt(): void
+    {
+        $credentials = new MailboxCredentials('mailbox01', '1s3cr3t');
+
+        self::assertSame('NO [masqué]', MailboxResponseRedactor::redact('NO mailbox01s3cr3t', $credentials));
+    }
+
+    /** Non-ASCII punctuation is a boundary; a non-ASCII letter is not. */
+    public function testAShortSecretBetweenGuillemetsIsAWord(): void
+    {
+        $credentials = new MailboxCredentials('compte-long-nom', 's3cr3t');
+
+        self::assertSame(
+            'NO Mot de passe «[masqué]» refusé, « [masqué] », s3cr3té',
+            MailboxResponseRedactor::redact('NO Mot de passe «s3cr3t» refusé, « s3cr3t », s3cr3té', $credentials)
+        );
     }
 
     public function testRawMaskingPreservesLineBoundariesInsideCredentials(): void

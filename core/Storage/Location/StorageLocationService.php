@@ -13,9 +13,14 @@ use Core\Exception\UserFacingException;
 use Core\Exception\UserFacingMessage;
 use Core\Service\DateInput;
 use Core\Storage\Location\Backend\ManagedRootFolderBackend;
+use Core\Storage\Location\Backend\ObjectStorageBackend;
 use Core\Storage\Location\Backend\StorageBackendFactory;
 use Core\Storage\Location\Config\LocalLocationConfig;
 use Core\Storage\Location\Config\LocationConfig;
+use Core\Security\StoredCredentialDestination;
+use Core\Storage\Location\Config\GoogleDriveLocationConfig;
+use Core\Storage\Location\Config\WebDavLocationConfig;
+use Core\Storage\Location\Config\ObjectStorageLocationConfig;
 
 /**
  * What a screen and a consumer do WITH storage locations: create them,
@@ -168,7 +173,36 @@ class StorageLocationService
         bool $existingContentConfirmed = false
     ): RootFolderOutcome {
         $this->assertLabelFree($label, $id);
-        $before = $this->repository->findById($id);
+        // One read: the destination checked below and the secret kept are
+        // the same version of the row (#1542 review).
+        [$before, $seenCiphertext] = $this->repository->findWithSecretCiphertext($id) ?? [null, null];
+        $keepsSecret = $secret === null || $secret === '';
+        // What a probe or a rename may send: the secret typed now, or the
+        // one read with $before — never a newer one read again later.
+        // '' for none: given null, the backend factory would read the
+        // table again, and could find a secret saved since for another
+        // server. One this build cannot decrypt is reported as before.
+        $secretToUse = $keepsSecret ? '' : $secret;
+        $unreadableSecret = null;
+        if ($keepsSecret && $seenCiphertext !== null) {
+            try {
+                $secretToUse = $this->repository->decryptSecret($seenCiphertext);
+            } catch (\Throwable $e) {
+                $unreadableSecret = $e;
+            }
+        }
+
+        // A blank secret keeps the stored one only for the server and the
+        // account it was typed for (#1542) — and the emptiness check just
+        // below would otherwise be the first thing to send it elsewhere.
+        if (
+            $secret === null
+            && $before !== null
+            && $before->secretConfigured
+            && !self::sameCredentialDestination($before->config, $config)
+        ) {
+            throw new StorageLocationException(StoredCredentialDestination::PASSWORD_REQUIRED);
+        }
 
         if ($before !== null && !$existingContentConfirmed && $before->config->target() !== $config->target()) {
             $this->assertTargetEmpty(
@@ -184,7 +218,7 @@ class StorageLocationService
                     null,
                     $before->createdAt
                 ),
-                $secret
+                $secretToUse
             );
         }
 
@@ -208,7 +242,8 @@ class StorageLocationService
                     $before->lastCheckError,
                     $before->createdAt
                 ),
-                $secret
+                $secretToUse,
+                $unreadableSecret
             );
             if ($backend instanceof ManagedRootFolderBackend) {
                 try {
@@ -231,7 +266,12 @@ class StorageLocationService
         }
 
         try {
-            $this->repository->update($id, $label, $config, $secret);
+            // A kept secret is kept only while the row still holds the one
+            // read above: a save meanwhile that moved the location wrote
+            // another, which must not end up beside this destination.
+            if (!$this->repository->update($id, $label, $config, $secret, $before !== null, $seenCiphertext)) {
+                throw new StorageLocationException(StoredCredentialDestination::PASSWORD_REQUIRED);
+            }
         } catch (\Throwable $e) {
             // The folder already carries the new name: put the old one
             // back, so that a save which did not happen leaves nothing
@@ -844,7 +884,8 @@ class StorageLocationService
      */
     private function managedBackendOf(
         StorageLocation $location,
-        ?string $secret = null
+        ?string $secret = null,
+        ?\Throwable $unreadableSecret = null
     ): ManagedRootFolderBackend|RootFolderOutcome {
         if ($location->type !== StorageLocationType::GoogleDrive) {
             // Asked of the type first: building a local backend creates
@@ -871,6 +912,9 @@ class StorageLocationService
             return RootFolderOutcome::sharedWith($sharer->label);
         }
 
+        if ($unreadableSecret !== null) {
+            return self::failure($unreadableSecret);
+        }
         try {
             // Built afresh, never from the factory's per-location cache: on
             // an update, $location carries what is being saved.
@@ -1115,5 +1159,35 @@ class StorageLocationService
         return $refusal->needsReauthorisation
             ? Backend\Drive\DriveAccessException::revoked($message, $refusal->getPrevious())
             : Backend\Drive\DriveAccessException::of($message, $refusal->getPrevious());
+    }
+
+    /**
+     * Whether a stored secret may follow an edit of this location: same
+     * server (scheme, host, port — another folder of it is the same
+     * destination) and same account. A Drive secret belongs to its OAuth
+     * client, a local folder has none.
+     */
+    public static function sameCredentialDestination(LocationConfig $stored, LocationConfig $submitted): bool
+    {
+        if ($stored instanceof ObjectStorageLocationConfig && $submitted instanceof ObjectStorageLocationConfig) {
+            // Compared as dialled: a « {bucket}.host » endpoint is
+            // stripped to « host » before the client connects.
+            return StoredCredentialDestination::sameOrigin(
+                ObjectStorageBackend::stripBucketFromEndpointHost($stored->endpoint, $stored->bucket),
+                ObjectStorageBackend::stripBucketFromEndpointHost($submitted->endpoint, $submitted->bucket)
+            ) && trim($stored->accessKey) === trim($submitted->accessKey);
+        }
+        if ($stored instanceof WebDavLocationConfig && $submitted instanceof WebDavLocationConfig) {
+            return StoredCredentialDestination::sameOrigin($stored->baseUrl, $submitted->baseUrl)
+                && trim($stored->username) === trim($submitted->username);
+        }
+        if ($stored instanceof GoogleDriveLocationConfig && $submitted instanceof GoogleDriveLocationConfig) {
+            // An empty client id is a disconnection: nothing can be sent
+            // to Google without one, so the stored secret goes nowhere.
+            return trim($submitted->clientId) === ''
+                || trim($stored->clientId) === trim($submitted->clientId);
+        }
+
+        return $stored::class === $submitted::class;
     }
 }

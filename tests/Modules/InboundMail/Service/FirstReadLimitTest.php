@@ -171,7 +171,7 @@ class FirstReadLimitTest extends TestCase
         // The cursor has moved: the next pass is an ordinary one.
         $this->client->calls = [];
         $this->assertSame(0, $this->sync()->messagesSeen);
-        $this->assertContains('fetchSince:INBOX:50', $this->client->calls);
+        $this->assertContains('uidsSince:INBOX:50', $this->client->calls);
     }
 
     /**
@@ -203,7 +203,7 @@ class FirstReadLimitTest extends TestCase
         $outcome = $this->sync();
 
         $this->assertSame(0, $outcome->messagesSeen);
-        $this->assertContains('fetchSince:INBOX:100', $this->client->calls);
+        $this->assertContains('uidsSince:INBOX:100', $this->client->calls);
         $this->assertSame(range(1, 60), $this->client->fetchedUids['INBOX']);
     }
 
@@ -222,7 +222,10 @@ class FirstReadLimitTest extends TestCase
         $this->assertSame(2, $outcome->messagesSeen);
         $this->assertSame(array_merge(range(1, 20), [21, 22]), $this->client->fetchedUids['INBOX']);
         $this->assertNotContains('firstReadSelection:INBOX:2026-07-12:5000', $this->client->calls);
-        $this->assertSame([], array_values(array_filter(
+        // Only what arrived above the cursor, each message fetched alone
+        // (#1542): nothing of the first read's list is left to ask for.
+        $this->assertContains('uidsSince:INBOX:20', $this->client->calls);
+        $this->assertSame(['fetchUids:INBOX:1', 'fetchUids:INBOX:1'], array_values(array_filter(
             $this->client->calls,
             static fn(string $call): bool => str_starts_with($call, 'fetchUids:')
         )));

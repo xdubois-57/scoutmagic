@@ -138,7 +138,9 @@ class ImapClientBehaviourTest extends TestCase
         return [
             'listing the folders' => ['listFolders'],
             'asking for a folder state' => ['folderState'],
-            'fetching messages' => ['fetchSince'],
+            'searching for messages' => ['uidsSince'],
+            'weighing messages' => ['messageSizes'],
+            'fetching messages' => ['fetchUids'],
         ];
     }
 
@@ -152,7 +154,9 @@ class ImapClientBehaviourTest extends TestCase
         match ($operation) {
             'listFolders' => $client->listFolders(),
             'folderState' => $client->folderState('INBOX'),
-            default => $client->fetchSince('INBOX', 0, 10),
+            'uidsSince' => $client->uidsSince('INBOX', 0, 10),
+            'messageSizes' => $client->messageSizes('INBOX', [1]),
+            default => $client->fetchUids('INBOX', [1]),
         };
     }
 

@@ -17,6 +17,7 @@ use Core\Security\CsrfGuard;
 use Modules\InboundMail\Api\MailboxPurpose;
 use Modules\InboundMail\Mailbox\Mailbox;
 use Modules\InboundMail\Service\MailboxAdminService;
+use Modules\InboundMail\Service\MailboxPasswordRequiredException;
 use Modules\InboundMail\Service\MailboxReservationRefusedException;
 use Modules\InboundMail\Service\MailProviderRecognizer;
 use Modules\InboundMail\Service\MessageConsumerRegistry;
@@ -230,16 +231,26 @@ class InboundMailConfigController extends AbstractController
             // suspended with « Désactiver » in the list, and an edit never
             // writes the enabled state — not even the one read before the
             // verification, which a click in another tab may have changed.
-            $this->adminService->updateConnection(
-                $existing->id,
-                $input['host'],
-                (int) $input['port'],
-                $input['encryption'],
-                $input['username'],
-                $password,
-                $folders,
-                $sentFolder
-            );
+            try {
+                $this->adminService->updateConnection(
+                    $existing->id,
+                    $input['host'],
+                    (int) $input['port'],
+                    $input['encryption'],
+                    $input['username'],
+                    $password,
+                    $folders,
+                    $sentFolder
+                );
+            } catch (MailboxPasswordRequiredException $refused) {
+                // Another save moved the box to a new server while this one
+                // was being verified (#1542): the form comes back as typed,
+                // asking for the password, rather than an error page.
+                return $this->renderForm($existing, $input, [
+                    'title' => "Rien n'est enregistré.",
+                    'message' => $refused->getMessage(),
+                ]);
+            }
             // Verified just above: the list's red « Échec » was about the
             // settings this edit replaced.
             $this->adminService->clearFailureAfterVerifiedEdit($existing->id);

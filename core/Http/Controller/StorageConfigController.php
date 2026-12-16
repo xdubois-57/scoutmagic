@@ -20,6 +20,7 @@ use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Core\Security\DecryptionException;
 use Core\Security\SsrfUrlValidator;
+use Core\Security\StoredCredentialDestination;
 use Core\Storage\Location\Backend\ObjectStorageBackend;
 use Core\Storage\Location\Config\GoogleDriveGrantSummary;
 use Core\Storage\Location\Config\GoogleDriveLocationConfig;
@@ -884,6 +885,22 @@ class StorageConfigController extends AbstractController
             $locationId = (int) ($data['location_id'] ?? 0);
             $location = $locationId > 0 ? $this->storageLocationRepository->findById($locationId) : null;
             if ($location !== null && $location->type === StorageLocationType::ObjectStorage) {
+                // The stored secret only goes to the service and the key it
+                // was typed for (#1542): another endpoint or access key with
+                // the field left blank is asked to retype it, before any
+                // connection is attempted.
+                $submitted = new ObjectStorageLocationConfig(
+                    endpoint: (string) ($data['endpoint'] ?? ''),
+                    region: '',
+                    bucket: (string) ($data['bucket'] ?? ''),
+                    accessKey: (string) ($data['access_key'] ?? '')
+                );
+                if (!StorageLocationService::sameCredentialDestination($location->config, $submitted)) {
+                    return $this->json(
+                        ['success' => false, 'error' => StoredCredentialDestination::PASSWORD_REQUIRED],
+                        422
+                    );
+                }
                 // **The strict reader, and this is the line that decides
                 // it.** Everything else on this screen merely DISPLAYS the
                 // record and wants `getSecretForDisplay()`; this one hands

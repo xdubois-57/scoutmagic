@@ -26,8 +26,8 @@ use Modules\InboundMail\Mailbox\SyncState;
  * database too.
  *
  * **`findAll()` never carries a password.** The credentials come back only
- * from `findCredentials()`, which is called from exactly one place — the
- * moment a client is about to connect. That is not politeness: a `Mailbox`
+ * from `findCredentials()` and `findWithCredentials()`, called only at
+ * the moment a client is about to connect. That is not politeness: a `Mailbox`
  * that carried its password would put it into every listing, every
  * template variable and every stack trace rendered while a connection was
  * failing (§7.4).
@@ -148,6 +148,48 @@ class InboundMailboxRepository
      * The account name and password, decrypted — the only method that ever
      * returns them.
      */
+    /**
+     * The box and its credentials from ONE read of its row (#1542 review):
+     * a stored password checked against the server it was typed for must
+     * belong to that same version of the row, not to a save committed
+     * between two queries.
+     *
+     * @return array{0: Mailbox, 1: MailboxCredentials}|null
+     */
+    public function findWithCredentials(int $id): ?array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM inbound_mailboxes WHERE id = ?');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            return null;
+        }
+
+        return [
+            $this->hydrate($row),
+            new MailboxCredentials(
+                $this->encryption->decrypt((string) $row['username_encrypted'], 'inbound_mailboxes.username'),
+                $this->encryption->decrypt((string) $row['password_encrypted'], 'inbound_mailboxes.password')
+            ),
+        ];
+    }
+
+    /**
+     * The box and its stored password as ciphertext, from one read: the
+     * version a blank-password save checks its server against, and the
+     * one {@see updateConnection()} must still find to keep the password.
+     *
+     * @return array{0: Mailbox, 1: string}|null
+     */
+    public function findWithPasswordCiphertext(int $id): ?array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM inbound_mailboxes WHERE id = ?');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        return is_array($row) ? [$this->hydrate($row), (string) $row['password_encrypted']] : null;
+    }
+
     public function findCredentials(int $mailboxId): ?MailboxCredentials
     {
         $stmt = $this->pdo->prepare('SELECT username_encrypted, password_encrypted FROM inbound_mailboxes WHERE id = '
@@ -256,6 +298,15 @@ class InboundMailboxRepository
      * disabled from the list in the meantime must stay disabled — so the
      * configuration form never writes the enabled state it read earlier.
      *
+     * A new password, when given, is written by the same statement as the
+     * server it is for (#1542 review): a connection test reading the row
+     * between two writes would otherwise pair the new server with the old
+     * password. Without one, $seenPasswordCiphertext keeps the stored
+     * password only while the row still holds the one the server was
+     * checked against: a save meanwhile that moved the box typed another,
+     * which this one must not pair with its own server. Returns false,
+     * writing nothing, when the row changed in between.
+     *
      * @param string[] $folders
      */
     public function updateConnection(
@@ -264,22 +315,45 @@ class InboundMailboxRepository
         int $port,
         string $encryption,
         string $username,
-        array $folders
-    ): void {
-        $stmt = $this->pdo->prepare(
-            'UPDATE inbound_mailboxes
-                SET host = ?, port = ?, encryption = ?, username_encrypted = ?, folders = ?, updated_at = ?
-              WHERE id = ?'
-        );
-        $stmt->execute([
+        array $folders,
+        #[\SensitiveParameter] ?string $password = null,
+        ?string $seenPasswordCiphertext = null
+    ): bool {
+        $values = [
             $host,
             $port,
             $encryption,
             $this->encryption->encrypt($username, 'inbound_mailboxes.username'),
             implode("\n", $folders),
             self::now(),
-            $id,
-        ]);
+        ];
+        $setPassword = '';
+        if ($password !== null && $password !== '') {
+            $setPassword = ', password_encrypted = ?';
+            $values[] = $this->encryption->encrypt($password, 'inbound_mailboxes.password');
+        }
+        $values[] = $id;
+        $guard = '';
+        if ($setPassword === '' && $seenPasswordCiphertext !== null) {
+            $guard = ' AND password_encrypted = ?';
+            $values[] = $seenPasswordCiphertext;
+        }
+        $stmt = $this->pdo->prepare(
+            'UPDATE inbound_mailboxes
+                SET host = ?, port = ?, encryption = ?, username_encrypted = ?, folders = ?, updated_at = ?'
+                . $setPassword . '
+              WHERE id = ?' . $guard
+        );
+        $stmt->execute($values);
+        if ($guard === '' || $stmt->rowCount() > 0) {
+            return true;
+        }
+        // MySQL counts changed rows: a save within the same second that
+        // changes nothing reports 0 too, and still holds the password seen.
+        $check = $this->pdo->prepare('SELECT COUNT(*) FROM inbound_mailboxes WHERE id = ? AND password_encrypted = ?');
+        $check->execute([$id, $seenPasswordCiphertext]);
+
+        return (int) $check->fetchColumn() > 0;
     }
 
     /**
@@ -400,7 +474,9 @@ class InboundMailboxRepository
             $folder,
             (int) $row['uid_validity'],
             (int) $row['last_uid'],
-            self::decodeUids($row['first_read_pending_uids'] ?? null)
+            self::decodeUids($row['first_read_pending_uids'] ?? null),
+            (int) ($row['read_attempt_uid'] ?? 0),
+            (int) ($row['read_attempts'] ?? 0)
         );
     }
 
@@ -439,13 +515,16 @@ class InboundMailboxRepository
         if ($existingId !== false) {
             $stmt = $this->pdo->prepare(
                 'UPDATE inbound_mailbox_cursors
-                 SET uid_validity = ?, last_uid = ?, first_read_pending_uids = ?, updated_at = ?
+                 SET uid_validity = ?, last_uid = ?, first_read_pending_uids = ?,
+                     read_attempt_uid = ?, read_attempts = ?, updated_at = ?
                  WHERE id = ?'
             );
             $stmt->execute([
                 $cursor->uidValidity,
                 $cursor->lastUid,
                 self::encodeUids($cursor),
+                $cursor->readAttemptUid,
+                min(255, $cursor->readAttempts),
                 self::now(),
                 (int) $existingId,
             ]);
@@ -455,8 +534,9 @@ class InboundMailboxRepository
 
         $stmt = $this->pdo->prepare(
             'INSERT INTO inbound_mailbox_cursors
-                (mailbox_id, folder, uid_validity, last_uid, first_read_pending_uids, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?)'
+                (mailbox_id, folder, uid_validity, last_uid, first_read_pending_uids,
+                 read_attempt_uid, read_attempts, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $cursor->mailboxId,
@@ -464,6 +544,8 @@ class InboundMailboxRepository
             $cursor->uidValidity,
             $cursor->lastUid,
             self::encodeUids($cursor),
+            $cursor->readAttemptUid,
+            min(255, $cursor->readAttempts),
             self::now(),
         ]);
     }

@@ -49,17 +49,29 @@ interface IncomingMailboxClientInterface
     public function folderState(string $folder): FolderState;
 
     /**
-     * The messages in $folder with a UID strictly greater than $sinceUid,
-     * oldest first, at most $limit of them.
+     * The UIDs in $folder strictly greater than $sinceUid, oldest first, at
+     * most $limit of them — a search, no message fetched.
      *
      * Bounded on purpose: a first sync of a five-year-old mailbox must not
      * try to pull five years in one request that the host's
-     * max_execution_time will kill halfway. The caller advances the cursor
-     * and comes back.
+     * max_execution_time will kill halfway. The caller reads them one at a
+     * time with `fetchUids()`, moving its cursor after each, and comes back
+     * for the rest (#1542).
      *
-     * @return FetchedMessage[]
+     * @return list<int>
      */
-    public function fetchSince(string $folder, int $sinceUid, int $limit): array;
+    public function uidsSince(string $folder, int $sinceUid, int $limit): array;
+
+    /**
+     * Each UID's size on the server (`RFC822.SIZE`), in bytes — metadata
+     * only, no body, no flag. Read before a message is, so a message above
+     * the site's ceiling is never fetched at all (#1542). A UID the server
+     * does not answer for is left out, and the sync then does not fetch it.
+     *
+     * @param int[] $uids
+     * @return array<int, int>
+     */
+    public function messageSizes(string $folder, array $uids): array;
 
     /**
      * Which messages the first read of $folder takes (D11): those the server
@@ -72,27 +84,13 @@ interface IncomingMailboxClientInterface
     public function firstReadSelection(string $folder, \DateTimeImmutable $since, int $limit): FirstReadSelection;
 
     /**
-     * The messages of $folder carrying these UIDs, oldest UID first — the
-     * retained messages of a first read, read by name. A UID no longer in
-     * the folder, or a message that cannot be parsed, is simply not in the
-     * answer: the caller drops every UID it asked for either way, so it
-     * plays no part in `lastSkippedUid()`.
+     * The messages of $folder carrying these UIDs, oldest UID first. A UID
+     * no longer in the folder, or a message that cannot be parsed, is
+     * simply not in the answer: the caller moves past every UID it asked
+     * for either way, so none is read twice and none blocks the rest.
      *
      * @param int[] $uids
      * @return FetchedMessage[]
      */
     public function fetchUids(string $folder, array $uids): array;
-
-    /**
-     * The highest UID the last `fetchSince()` read and could not hand
-     * back — a message it skipped as unreadable — or 0 when it skipped
-     * none.
-     *
-     * The caller moves its cursor past it too. A skipped message is not
-     * in what `fetchSince()` returns, so a cursor moved only past those
-     * would stop below it, and a run of them at the top of a folder would
-     * be fetched again on every pass; a whole batch of them would stop the
-     * box for good.
-     */
-    public function lastSkippedUid(): int;
 }

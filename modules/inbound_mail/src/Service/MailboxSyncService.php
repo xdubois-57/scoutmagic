@@ -118,6 +118,14 @@ class MailboxSyncService
      */
     public const FIRST_READ_LIMIT = 5000;
 
+    /**
+     * The largest message a pass fetches, in megabytes, when the setting
+     * says nothing usable (#1542). Above it a message stays on the server,
+     * named in the journal: one message, whoever sent it, must not be able
+     * to exhaust the host's memory on every pass.
+     */
+    public const DEFAULT_MAX_MESSAGE_MB = 25;
+
     /** A write was refused for the quota during this pass (issue #1534). */
     private bool $overQuota = false;
 
@@ -173,7 +181,12 @@ class MailboxSyncService
         private ?ReplyAddressService $replyAddresses = null,
         /** Null builds the normalizer supported by this server on first use. */
         private ?PhotoNormalizer $photoNormalizer = null,
-        private ?JournalService $journal = null
+        private ?JournalService $journal = null,
+        /**
+         * The largest message a pass fetches, in megabytes
+         * (`inbound_mail_max_message_mb`, #1542). Null is the default.
+         */
+        private ?int $maxMessageMb = null
     ) {
         $this->consumerRegistry->setAnalysisJournal($analysisJournal);
     }
@@ -309,7 +322,7 @@ class MailboxSyncService
             // cursor stayed where it was — every later pass re-downloading
             // the same message for ever. Both halves are fixed at their own
             // level (Mime\MimeMessageParser::toUtf8(),
-            // Client\ImapMailboxClient::fetchSince()); this is the net
+            // Client\ImapMailboxClient::fetchUids()); this is the net
             // under them, and it records the failure rather than losing it.
             $reason = $this->errorFormatter->format($e);
             $diagnostic = MailboxFailureDiagnostic::from($e, $credentials);
@@ -398,6 +411,14 @@ class MailboxSyncService
      * pass: a first read of 5 000 messages spans a hundred passes, each as
      * bounded as any other.
      *
+     * **One message at a time, and the cursor saved after each** (#1542).
+     * A batch used to be fetched whole and the cursor saved at its end, so
+     * a pass the host killed halfway — out of memory on one large message,
+     * out of time — lost the whole batch and met the same message first
+     * thing on the next pass, for ever. Now each message is weighed before
+     * it is fetched (`readMessage()`), and a pass that dies has lost only
+     * the message it died on.
+     *
      * @param MessageConsumerInterface[] $consumers
      * @return array{0: int, 1: int} messages seen, messages stored
      */
@@ -415,70 +436,235 @@ class MailboxSyncService
             $cursor = $this->firstRead($mailbox, $client, $folder, $now);
         }
 
-        $seen = 0;
-        $stored = 0;
+        $tally = ['seen' => 0, 'stored' => 0, 'read' => 0, 'stopped' => false];
+        $pass = new FolderPass($mailbox, $client, $folder, $consumers, $direction, $now);
 
         // New arrivals first, so a long first read never holds this week's
-        // mail back. Skipped while a first read is pending and nothing is
-        // above the cursor: a `*` range on an empty tail hands back the
-        // last message, body and all, for nothing.
-        if (!$cursor->hasPending() || $folderState->highestUid > $cursor->lastUid) {
-            $stoppedShort = false;
-            foreach ($client->fetchSince($folder, $cursor->lastUid, self::BATCH_SIZE) as $message) {
-                $seen++;
-                try {
-                    if ($this->storeAlone($mailbox, $folder, $message, $consumers, $client, $direction, $now)) {
-                        $stored++;
-                    }
-                } catch (AttachmentsBeingWrittenElsewhere) {
-                    // Another pass is on this message (issue #1466): the
-                    // cursor stays short of it and the next pass reads it
-                    // again, finished or abandoned by then.
-                    $stoppedShort = true;
-                    break;
-                }
-
-                // Advanced for every message, claimed or not — see the
-                // class docblock.
-                $cursor = $cursor->advancedTo($message->uid);
-            }
-            // And past what the client read but could not hand back: it is
-            // not in the loop above, and a cursor left below it would fetch
-            // it again on every pass.
-            if (!$stoppedShort) {
-                $cursor = $cursor->advancedTo($client->lastSkippedUid());
-            }
-        }
-
-        // Then the retained messages of a first read, by name, with what is
-        // left of this pass's budget. Every UID asked for leaves the list,
-        // handed back or not, so none is read twice and none blocks the
-        // rest. They are all at or below the cursor: it does not move.
-        $batch = $cursor->nextPending(self::BATCH_SIZE - $seen);
-        if ($batch !== []) {
-            $done = $batch;
-            foreach ($client->fetchUids($folder, $batch) as $message) {
-                $seen++;
-                try {
-                    if ($this->storeAlone($mailbox, $folder, $message, $consumers, $client, $direction, $now, true)) {
-                        $stored++;
-                    }
-                } catch (AttachmentsBeingWrittenElsewhere) {
-                    // As above: this one, and what was not reached yet,
-                    // stay on the list for the next pass.
-                    $done = array_values(array_filter(
-                        $batch,
-                        static fn(int $uid): bool => $uid < $message->uid
-                    ));
-                    break;
-                }
-            }
-            $cursor = $cursor->withoutPending($done);
+        // mail back — unless the last pass died on a retained message:
+        // that one goes first, or new mail would replace its mark on every
+        // pass and it would never be recognised as the message that kills
+        // the pass (#1542).
+        if (in_array($cursor->readAttemptUid, $cursor->pendingUids, true)) {
+            $cursor = $this->readPending($pass, $cursor, $tally);
+            $cursor = $this->readNewArrivals($pass, $cursor, $folderState->highestUid, $tally);
+        } else {
+            $cursor = $this->readNewArrivals($pass, $cursor, $folderState->highestUid, $tally);
+            $cursor = $this->readPending($pass, $cursor, $tally);
         }
 
         $this->mailboxRepository->saveCursor($cursor);
 
-        return [$seen, $stored];
+        return [$tally['seen'], $tally['stored']];
+    }
+
+    /**
+     * What arrived above the cursor, oldest first, the cursor moving past
+     * each — claimed or not, read or omitted, see the class docblock.
+     * Skipped while a first read is pending and nothing is above the
+     * cursor: a `*` range on an empty tail hands back the last message,
+     * for nothing.
+     *
+     * @param array{seen: int, stored: int, read: int, stopped: bool} $tally
+     */
+    private function readNewArrivals(
+        FolderPass $pass,
+        FolderCursor $cursor,
+        int $highestUid,
+        array &$tally
+    ): FolderCursor {
+        if ($tally['stopped'] || ($cursor->hasPending() && $highestUid <= $cursor->lastUid)) {
+            return $cursor;
+        }
+        $budget = self::BATCH_SIZE - $tally['read'];
+        if ($budget <= 0) {
+            return $cursor;
+        }
+
+        $uids = $pass->client->uidsSince($pass->folder, $cursor->lastUid, $budget);
+        $sizes = $uids === [] ? [] : $pass->client->messageSizes($pass->folder, $uids);
+        foreach ($uids as $uid) {
+            if (!$this->readMessage($pass, $cursor, $uid, $sizes[$uid] ?? null, false, $tally)) {
+                break;
+            }
+            $cursor = $cursor->advancedTo($uid);
+            $this->mailboxRepository->saveCursor($cursor);
+        }
+
+        return $cursor;
+    }
+
+    /**
+     * The retained messages of a first read, by name, with what is left of
+     * this pass's budget. Every UID asked for leaves the list, handed back
+     * or not, so none is read twice and none blocks the rest. They are all
+     * at or below the cursor: it does not move.
+     *
+     * @param array{seen: int, stored: int, read: int, stopped: bool} $tally
+     */
+    private function readPending(FolderPass $pass, FolderCursor $cursor, array &$tally): FolderCursor
+    {
+        if ($tally['stopped']) {
+            return $cursor;
+        }
+        $batch = $cursor->nextPending(self::BATCH_SIZE - $tally['read']);
+        if ($batch === []) {
+            return $cursor;
+        }
+
+        $sizes = $pass->client->messageSizes($pass->folder, $batch);
+        foreach ($batch as $uid) {
+            if (!$this->readMessage($pass, $cursor, $uid, $sizes[$uid] ?? null, true, $tally)) {
+                break;
+            }
+            $cursor = $cursor->withoutPending([$uid]);
+            $this->mailboxRepository->saveCursor($cursor);
+        }
+
+        return $cursor;
+    }
+
+    /**
+     * Read and store one message, or step over it (#1542).
+     *
+     * Stepped over, with a journal line naming the box, the folder and the
+     * UID — never its sender or subject (§8.6):
+     *
+     * - a message larger than the site's ceiling
+     *   (`inbound_mail_max_message_mb`), by the size the server reports,
+     *   before a byte of it is fetched — or whose size the server did not
+     *   report, the ceiling then being unprovable;
+     * - a message three passes in a row died reading
+     *   (`FolderCursor::MAX_READ_ATTEMPTS`). The mark that counts them is
+     *   saved before the fetch; whatever this method catches puts the
+     *   cursor back as it was, so only a death — which no `catch` sees —
+     *   leaves it behind.
+     *
+     * @param array{seen: int, stored: int, read: int, stopped: bool} $tally
+     * @return bool false when the folder stops here for this pass, the
+     *         cursor short of $uid
+     */
+    private function readMessage(
+        FolderPass $pass,
+        FolderCursor $cursor,
+        int $uid,
+        ?int $size,
+        bool $firstReadHistory,
+        array &$tally
+    ): bool {
+        $tally['read']++;
+        $mailboxId = $pass->mailbox->id;
+
+        if ($cursor->keepsDyingOn($uid)) {
+            $this->journalSkippedMessage(
+                'inbound_message_skipped_after_failures',
+                'Un message de la boîte n° ' . $mailboxId . ' a interrompu la relève '
+                    . FolderCursor::MAX_READ_ATTEMPTS . ' fois de suite ; il est ignoré et la relève continue.',
+                [
+                    'mailbox_id' => $mailboxId,
+                    'folder' => $pass->folder,
+                    'uid' => $uid,
+                    'attempts' => $cursor->readAttempts,
+                ]
+            );
+
+            return true;
+        }
+
+        if ($size === null) {
+            // RFC 3501 makes every server answer RFC822.SIZE; one that does
+            // not for this UID leaves the ceiling unprovable, and a body of
+            // unknown size is never fetched (#1542).
+            $this->journalSkippedMessage(
+                'inbound_message_size_unknown',
+                'Le serveur n\'a pas donné la taille d\'un message de la boîte n° ' . $mailboxId
+                    . ' ; il n\'est pas relevé et reste sur le serveur.',
+                ['mailbox_id' => $mailboxId, 'folder' => $pass->folder, 'uid' => $uid]
+            );
+
+            return true;
+        }
+
+        $ceiling = $this->maxMessageBytes();
+        if ($size > $ceiling) {
+            $this->journalSkippedMessage(
+                'inbound_message_too_large',
+                'Un message de la boîte n° ' . $mailboxId . ' dépasse la taille maximale relevée ('
+                    . self::megabytes($ceiling) . ' Mo) ; il n\'est pas relevé et reste sur le serveur.',
+                ['mailbox_id' => $mailboxId, 'folder' => $pass->folder, 'uid' => $uid, 'size_bytes' => $size]
+            );
+
+            return true;
+        }
+
+        $this->mailboxRepository->saveCursor($cursor->attempting($uid));
+        try {
+            foreach ($pass->client->fetchUids($pass->folder, [$uid]) as $message) {
+                $tally['seen']++;
+                if ($this->storeAlone(
+                    $pass->mailbox,
+                    $pass->folder,
+                    $message,
+                    $pass->consumers,
+                    $pass->client,
+                    $pass->direction,
+                    $pass->now,
+                    $firstReadHistory
+                )) {
+                    $tally['stored']++;
+                }
+            }
+        } catch (AttachmentsBeingWrittenElsewhere) {
+            // Another pass is on this message (issue #1466): the cursor
+            // stays short of it and the next pass reads it again, finished
+            // or abandoned by then.
+            $this->restoreCursor($cursor);
+            $tally['stopped'] = true;
+
+            return false;
+        } catch (\Throwable $e) {
+            // A failure this pass saw is not a death: it is reported as
+            // the failure it is, and must not count towards skipping the
+            // message for good.
+            $this->restoreCursor($cursor);
+
+            throw $e;
+        }
+
+        return true;
+    }
+
+    /** Put back the cursor as it was before a read that failed, if the database lets us. */
+    private function restoreCursor(FolderCursor $cursor): void
+    {
+        try {
+            $this->mailboxRepository->saveCursor($cursor);
+        } catch (\Throwable) {
+            // The database is what failed: the mark stays, and counts one
+            // pass too many at worst.
+        }
+    }
+
+    /**
+     * @param array<string, int|string> $context the box, the folder, the UID — nothing the sender wrote
+     */
+    private function journalSkippedMessage(string $event, string $message, array $context): void
+    {
+        try {
+            $this->journal?->log('inbound_mail', $event, 'warning', $message, $context);
+        } catch (\Throwable $journalError) {
+            error_log('ScoutMagic: inbound message skip journal failed (' . $journalError::class . ').');
+        }
+    }
+
+    /** The largest message a pass fetches, in bytes (#1542). */
+    private function maxMessageBytes(): int
+    {
+        return ($this->maxMessageMb ?? self::DEFAULT_MAX_MESSAGE_MB) * 1024 * 1024;
+    }
+
+    private static function megabytes(int $bytes): int
+    {
+        return intdiv($bytes, 1024 * 1024);
     }
 
     /**

@@ -70,10 +70,16 @@ class ModuleManifestTest extends TestCase
      * #1534): retention, the quota's purge and the listings stop trusting
      * the sender's `Date:`; two intake budgets, and « Supprimer ce
      * message ».
+     *
+     * 1.19.0 bounds a pass (#1542): a size ceiling read before any body
+     * (`inbound_mail_max_message_mb`), one body per command, the cursor
+     * saved after each message, and a message that killed three attempts
+     * (`inbound_mailbox_cursors.read_attempt_uid`/`read_attempts`) stepped
+     * over.
      */
     public function testTheVersionIsBumpedWheneverTheSchemaChanges(): void
     {
-        $this->assertSame('1.18.0', $this->manifest->version);
+        $this->assertSame('1.19.0', $this->manifest->version);
     }
 
     /**
