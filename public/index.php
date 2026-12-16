@@ -7652,7 +7652,8 @@ $frontController->registerController(
         $accountAccessRevoker,
         $accountSecondaryEmailService,
         $notificationService,
-        $gettingStartedRepository
+        $gettingStartedRepository,
+        $passwordAuthMethod
     )
 );
 $frontController->registerController(
