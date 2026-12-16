@@ -2429,11 +2429,48 @@ class SetupControllerTest extends TestCase
 
         $this->postTestEmail([
             'smtp_password' => '',
-            'smtp_user' => 'nouvel-utilisateur',
+            'smtp_host' => ' SMTP.Enregistre.be ',
+            'smtp_user' => 'utilisateur-enregistre',
             'mail_from_address' => 'pas-une-adresse',
         ]);
 
         $this->assertTrue($this->lastMailFailure($journal)['configured']);
+    }
+
+    /**
+     * #1542: the stored password goes only to the relay it was typed for.
+     * Another host, port or account with the field left blank is refused
+     * before anything is sent.
+     *
+     * @return iterable<string, array{array<string, string>}>
+     */
+    public static function anotherRelay(): iterable
+    {
+        $stored = ['smtp_host' => 'smtp.enregistre.be', 'smtp_port' => '587', 'smtp_user' => 'utilisateur-enregistre'];
+
+        yield 'another host' => [['smtp_host' => 'smtp.ailleurs.be'] + $stored];
+        yield 'another port' => [['smtp_port' => '465'] + $stored];
+        yield 'another account' => [['smtp_user' => 'quelqu-un-d-autre'] + $stored];
+    }
+
+    /**
+     * @param array<string, string> $relay
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('anotherRelay')]
+    public function testAnEmptyPasswordIsNeverSentToAnotherRelay(array $relay): void
+    {
+        $this->initialiseSmtpInstallation();
+
+        $response = $this->postTestEmail(['smtp_password' => ''] + $relay);
+
+        $body = json_decode($response->getBody(), true);
+        $this->assertFalse($body['success']);
+        $this->assertStringContainsString('saisissez de nouveau le mot de passe', $body['message']);
+        $this->assertSame(
+            0,
+            (int) $this->pdoForMailTests->query("SELECT COUNT(*) FROM event_log")->fetchColumn(),
+            'nothing was attempted'
+        );
     }
 
     /**

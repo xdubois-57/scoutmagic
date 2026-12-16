@@ -14,6 +14,7 @@ use Modules\InboundMail\Service\MailboxAdminService;
 use Modules\InboundMail\Service\MailboxClientFactory;
 use Modules\InboundMail\Service\MailboxErrorFormatter;
 use Modules\InboundMail\Service\MailboxReservationRefusedException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 use Tests\Modules\InboundMail\InboundMailTestHelper;
@@ -690,13 +691,92 @@ class MailboxAdminServiceTest extends TestCase
         $id = $this->createMailbox();
         $this->service->setEnabled($id, false);
 
-        $this->service->updateConnection($id, 'imap.autre.test', 143, 'starttls', 'locations@unite.be', '', ['INBOX']);
+        $this->service->updateConnection(
+            $id,
+            'imap.autre.test',
+            143,
+            'starttls',
+            'locations@unite.be',
+            'nouveau-secret',
+            ['INBOX']
+        );
 
         $box = $this->repository->findById($id);
         $this->assertNotNull($box);
         $this->assertFalse($box->isEnabled);
         $this->assertSame('imap.autre.test', $box->host);
         $this->assertSame(143, $box->port);
+        $this->assertSame('nouveau-secret', $this->repository->findCredentials($id)?->password);
+    }
+
+    /** A blank password keeps the stored one while the form still points at the same server (#1542). */
+    public function testABlankPasswordKeepsTheStoredOneForTheSameServer(): void
+    {
+        $id = $this->createMailbox();
+
+        $this->service->updateConnection($id, ' IMAP.test ', 993, 'SSL', 'locations@unite.be', '', ['INBOX', 'Devis']);
+
         $this->assertSame('un-mot-de-passe', $this->repository->findCredentials($id)?->password);
+        $this->assertSame(['INBOX', 'Devis'], $this->repository->findById($id)?->folders);
+    }
+
+    /**
+     * The stored password goes only to the server it was typed for (#1542):
+     * a test pointing anywhere else with the field blank is refused before
+     * any connection, and so is the save.
+     *
+     * @return array<string, array{string, int, string, string}>
+     */
+    public static function anotherServer(): array
+    {
+        return [
+            'another host' => ['imap.attaquant.test', 993, 'ssl', 'locations@unite.be'],
+            'another port' => ['imap.test', 143, 'ssl', 'locations@unite.be'],
+            'another encryption' => ['imap.test', 993, 'starttls', 'locations@unite.be'],
+            'another account' => ['imap.test', 993, 'ssl', 'autre@unite.be'],
+        ];
+    }
+
+    #[DataProvider('anotherServer')]
+    public function testTheStoredPasswordIsNeverSentToAnotherServer(
+        string $host,
+        int $port,
+        string $encryption,
+        string $username
+    ): void {
+        $id = $this->createMailbox(password: 'stored-secret');
+        $connected = false;
+        $this->client->onConnect(static function () use (&$connected): void {
+            $connected = true;
+        });
+
+        $result = $this->service->testConnectionFromParams(
+            $host, $port, $encryption, $username, '', $id, new \DateTimeImmutable()
+        );
+
+        $this->assertFalse($result['ok']);
+        $this->assertSame(MailboxAdminService::PASSWORD_REQUIRED_FOR_NEW_SERVER, $result['message']);
+        $this->assertFalse($connected, 'no connection may be attempted with the stored password');
+
+        try {
+            $this->service->updateConnection($id, $host, $port, $encryption, $username, '', ['INBOX']);
+            $this->fail('the save must refuse a blank password for another server');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertSame(MailboxAdminService::PASSWORD_REQUIRED_FOR_NEW_SERVER, $e->getMessage());
+        }
+        $this->assertSame('imap.test', $this->repository->findById($id)?->host);
+    }
+
+    /** Typing the password again is all it takes to point the box elsewhere. */
+    public function testATypedPasswordMayGoToAnotherServer(): void
+    {
+        $id = $this->createMailbox(password: 'stored-secret');
+        $this->client->addRawMessage('INBOX', 1, "From: a@b\r\n\r\nx");
+
+        $result = $this->service->testConnectionFromParams(
+            'imap.autre.test', 993, 'ssl', 'locations@unite.be', 'typed-again', $id, new \DateTimeImmutable()
+        );
+
+        $this->assertTrue($result['ok']);
     }
 }

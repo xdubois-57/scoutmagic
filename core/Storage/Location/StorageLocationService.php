@@ -16,6 +16,10 @@ use Core\Storage\Location\Backend\ManagedRootFolderBackend;
 use Core\Storage\Location\Backend\StorageBackendFactory;
 use Core\Storage\Location\Config\LocalLocationConfig;
 use Core\Storage\Location\Config\LocationConfig;
+use Core\Security\StoredCredentialDestination;
+use Core\Storage\Location\Config\GoogleDriveLocationConfig;
+use Core\Storage\Location\Config\WebDavLocationConfig;
+use Core\Storage\Location\Config\ObjectStorageLocationConfig;
 
 /**
  * What a screen and a consumer do WITH storage locations: create them,
@@ -169,6 +173,18 @@ class StorageLocationService
     ): RootFolderOutcome {
         $this->assertLabelFree($label, $id);
         $before = $this->repository->findById($id);
+
+        // A blank secret keeps the stored one only for the server and the
+        // account it was typed for (#1542) — and the emptiness check just
+        // below would otherwise be the first thing to send it elsewhere.
+        if (
+            $secret === null
+            && $before !== null
+            && $before->secretConfigured
+            && !self::sameCredentialDestination($before->config, $config)
+        ) {
+            throw new StorageLocationException(StoredCredentialDestination::PASSWORD_REQUIRED);
+        }
 
         if ($before !== null && !$existingContentConfirmed && $before->config->target() !== $config->target()) {
             $this->assertTargetEmpty(
@@ -1115,5 +1131,31 @@ class StorageLocationService
         return $refusal->needsReauthorisation
             ? Backend\Drive\DriveAccessException::revoked($message, $refusal->getPrevious())
             : Backend\Drive\DriveAccessException::of($message, $refusal->getPrevious());
+    }
+
+    /**
+     * Whether a stored secret may follow an edit of this location: same
+     * server (scheme, host, port — another folder of it is the same
+     * destination) and same account. A Drive secret belongs to its OAuth
+     * client, a local folder has none.
+     */
+    public static function sameCredentialDestination(LocationConfig $stored, LocationConfig $submitted): bool
+    {
+        if ($stored instanceof ObjectStorageLocationConfig && $submitted instanceof ObjectStorageLocationConfig) {
+            return StoredCredentialDestination::sameOrigin($stored->endpoint, $submitted->endpoint)
+                && trim($stored->accessKey) === trim($submitted->accessKey);
+        }
+        if ($stored instanceof WebDavLocationConfig && $submitted instanceof WebDavLocationConfig) {
+            return StoredCredentialDestination::sameOrigin($stored->baseUrl, $submitted->baseUrl)
+                && trim($stored->username) === trim($submitted->username);
+        }
+        if ($stored instanceof GoogleDriveLocationConfig && $submitted instanceof GoogleDriveLocationConfig) {
+            // An empty client id is a disconnection: nothing can be sent
+            // to Google without one, so the stored secret goes nowhere.
+            return trim($submitted->clientId) === ''
+                || trim($stored->clientId) === trim($submitted->clientId);
+        }
+
+        return $stored::class === $submitted::class;
     }
 }

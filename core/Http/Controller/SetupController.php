@@ -47,6 +47,7 @@ use Core\Security\EncryptionService;
 use Core\Security\PasswordPolicy;
 use Core\Security\SecretManager;
 use Core\Security\SessionStore;
+use Core\Security\StoredCredentialDestination;
 use Core\Statistics\InstallationDateService;
 use Core\Statistics\InstallationIdentityService;
 use Core\Storage\Location\DeclaredStorageDirectories;
@@ -1481,6 +1482,9 @@ class SetupController extends AbstractController
         }
 
         $secrets = $this->mailSecretsUnderTest($request);
+        if ($secrets === null) {
+            return $this->json(['success' => false, 'message' => StoredCredentialDestination::PASSWORD_REQUIRED]);
+        }
 
         try {
             // **Le seul envoi du site qui doit partir pour de vrai, même
@@ -1549,9 +1553,10 @@ class SetupController extends AbstractController
      * come out permanently empty — PHPMailer then refuses the send
      * outright with « Invalid address: (From): ».
      *
-     * @return array<string, string>
+     * @return array<string, string>|null Null when the form names another
+     *         relay than the stored one and leaves the password blank.
      */
-    private function mailSecretsUnderTest(Request $request): array
+    private function mailSecretsUnderTest(Request $request): ?array
     {
         $stored = $this->secretManager->isInitialized() ? $this->secretManager->readSecrets() : [];
 
@@ -1582,7 +1587,28 @@ class SetupController extends AbstractController
         }
 
         $password = (string) $request->getBody('smtp_password', '');
-        $secrets['smtp_password'] = $password !== '' ? $password : $storedValue('smtp_password');
+        if ($password !== '') {
+            $secrets['smtp_password'] = $password;
+
+            return $secrets;
+        }
+
+        // The stored password only goes to the relay it was typed for
+        // (#1542). A test aimed at another host, port or account with the
+        // field left blank would otherwise hand it to whichever server the
+        // form named — the one thing this button must never do.
+        $storedPassword = $storedValue('smtp_password');
+        if (
+            $storedPassword !== ''
+            && (
+                !StoredCredentialDestination::sameHost($storedValue('smtp_host'), $secrets['smtp_host'])
+                || (int) $storedValue('smtp_port') !== (int) $secrets['smtp_port']
+                || trim($storedValue('smtp_user')) !== trim($secrets['smtp_user'])
+            )
+        ) {
+            return null;
+        }
+        $secrets['smtp_password'] = $storedPassword;
 
         return $secrets;
     }

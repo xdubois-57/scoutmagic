@@ -648,7 +648,7 @@ class StorageLocationServiceTest extends TestCase
         $service->update(
             $id,
             'Bucket',
-            new ObjectStorageLocationConfig('https://s3.example.org', 'eu', 'vide', 'ak2', null, 'https://cdn.example.org'),
+            new ObjectStorageLocationConfig('https://s3.example.org', 'eu', 'vide', 'ak', null, 'https://cdn.example.org'),
             null
         );
         $this->assertSame(['https://s3.example.org/vide'], $probes->targets);

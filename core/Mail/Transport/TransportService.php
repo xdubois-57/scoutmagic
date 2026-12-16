@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Core\Mail\Transport;
 
 use Core\Journal\JournalService;
+use Core\Security\StoredCredentialDestination;
 
 /**
  * What the Courrier sortant screen may do to the chains
@@ -168,6 +169,23 @@ final class TransportService
         $host = trim($host);
         if ($host === '') {
             throw new TransportException('Indiquez le serveur SMTP de ce fournisseur.');
+        }
+
+        // A blank password keeps the stored one only for the relay it was
+        // typed for (#1542): sent to another host, port or account, it
+        // would hand the relay's password to a server nobody chose. The
+        // encryption follows the port here, so the port covers it.
+        $prefix = $row['secret_prefix'];
+        if (
+            $password === null
+            && $this->connections->hasPassword($prefix)
+            && (
+                !StoredCredentialDestination::sameHost($this->connections->host($prefix), $host)
+                || $this->connections->port($prefix) !== $this->normalisePort($port)
+                || trim($this->connections->username($prefix)) !== trim($username)
+            )
+        ) {
+            throw new TransportException(StoredCredentialDestination::PASSWORD_REQUIRED);
         }
 
         // Credentials first, metadata second — the same reasoning as

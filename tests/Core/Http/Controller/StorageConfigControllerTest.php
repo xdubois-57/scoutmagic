@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Core\Http\Controller;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use Core\Config\SettingRepository;
 use Core\Config\SettingService;
 use Core\Config\AppConfig;
@@ -292,6 +293,55 @@ class StorageConfigControllerTest extends TestCase
         $config = $location->config;
         $this->assertInstanceOf(WebDavLocationConfig::class, $config);
         $this->assertSame('https://example.org/dav/ailleurs', $config->baseUrl);
+    }
+
+    /**
+     * #1542: a blank password keeps the stored one only for the server and
+     * the account it was typed for. Another host or another user, and the
+     * form asks for it again — nothing is saved, nothing is sent.
+     *
+     * @return iterable<string, array{string, string}>
+     */
+    public static function anotherShare(): iterable
+    {
+        yield 'another host' => ['https://example.com/dav/scoutmagic', 'unite'];
+        yield 'another port' => ['https://example.org:8443/remote.php/dav/files/unite/scoutmagic', 'unite'];
+        yield 'another user' => ['https://example.org/remote.php/dav/files/unite/scoutmagic', 'quelqu-un'];
+    }
+
+    #[DataProvider('anotherShare')]
+    public function testABlankPasswordIsNeverKeptForAnotherShare(string $url, string $username): void
+    {
+        $id = $this->declareWebDav('Nextcloud');
+
+        $response = $this->webDavController()->update($this->formRequest([
+            'label' => 'Nextcloud', 'webdav_url' => $url,
+            'webdav_username' => $username, 'webdav_password' => '',
+        ]), ['id' => (string) $id]);
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertStringContainsString(
+            'saisissez de nouveau le mot de passe',
+            html_entity_decode($response->getBody(), ENT_QUOTES)
+        );
+        $config = $this->repository->findById($id)?->config;
+        $this->assertInstanceOf(WebDavLocationConfig::class, $config);
+        $this->assertSame('https://example.org/remote.php/dav/files/unite/scoutmagic', $config->baseUrl);
+    }
+
+    public function testADriveClientSecretIsNeverKeptForAnotherClient(): void
+    {
+        $id = $this->declareDrive();
+
+        $response = $this->driveController(new FakeDrive('dossier-1', 'Google Drive'))->update(
+            $this->formRequest(['label' => 'Google Drive', 'drive_client_id' => 'client-2']),
+            ['id' => (string) $id]
+        );
+
+        $this->assertSame(422, $response->getStatusCode());
+        $config = $this->repository->findById($id)?->config;
+        $this->assertInstanceOf(GoogleDriveLocationConfig::class, $config);
+        $this->assertSame('client-1', $config->clientId);
     }
 
     public function testUpdatingAWebDavLocationWithANewPasswordReplacesIt(): void
@@ -1350,7 +1400,7 @@ class StorageConfigControllerTest extends TestCase
             '_csrf_token' => $this->csrfToken(),
             'location_id' => $id,
             'secret_key' => '',
-            'endpoint' => 'https://fsn1.your-objectstorage.com',
+            'endpoint' => 'https://example.com',
             'region' => 'fsn1',
             'bucket' => 'scoutmagic',
             'access_key' => 'AK',
@@ -1867,6 +1917,40 @@ class StorageConfigControllerTest extends TestCase
         $payload = $this->decode($response->getBody());
         $this->assertFalse($payload['success']);
         $this->assertStringNotContainsString('secret', (string) $payload['error']);
+    }
+
+    /**
+     * #1542: the stored secret is never tried against another endpoint or
+     * with another access key — the answer asks for it to be retyped.
+     *
+     * @return iterable<string, array{string, string}>
+     */
+    public static function anotherService(): iterable
+    {
+        yield 'another endpoint' => ['https://s3.ailleurs.example.net', 'AK'];
+        yield 'another access key' => ['https://example.com', 'AUTRE'];
+    }
+
+    #[DataProvider('anotherService')]
+    public function testTestConnectionNeverTriesTheStoredSecretElsewhere(string $endpoint, string $accessKey): void
+    {
+        $id = $this->declareObjectStorage('Bucket', null);
+
+        $response = $this->controller->testConnection($this->jsonRequest([
+            '_csrf_token' => $this->csrfToken(),
+            'location_id' => $id,
+            'endpoint' => $endpoint,
+            'region' => 'fr-par',
+            'bucket' => 'photos',
+            'access_key' => $accessKey,
+            'secret_key' => '',
+        ]), []);
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertStringContainsString(
+            'saisissez de nouveau le mot de passe',
+            (string) $this->decode($response->getBody())['error']
+        );
     }
 
     public function testTestConnectionIgnoresAnUnknownLocationId(): void

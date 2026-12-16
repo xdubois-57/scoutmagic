@@ -315,6 +315,62 @@ class TransportServiceTest extends TestCase
      * The credentials were stored; it is the row's update the database
      * refused, and the file is not to blame.
      */
+    // ── a stored password stays with its relay (#1542) ────────────────
+
+    public function testABlankPasswordKeepsTheStoredOneForTheSameRelay(): void
+    {
+        $relay = $this->relayWithPassword();
+
+        $this->service->updateProvider($relay, 'Renommé', ' SMTP.Exemple.test ', 587, 'u', null, null, 50, 10);
+
+        $this->assertSame('secret-du-relais', $this->connections->password('mail_provider_7'));
+        $this->assertSame('Renommé', $this->providers->findById($relay)['name'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{string, int, string}>
+     */
+    public static function anotherRelay(): iterable
+    {
+        yield 'another host' => ['smtp.ailleurs.test', 587, 'u'];
+        yield 'another port' => ['smtp.exemple.test', 465, 'u'];
+        yield 'another account' => ['smtp.exemple.test', 587, 'autre'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('anotherRelay')]
+    public function testABlankPasswordIsNeverKeptForAnotherRelay(string $host, int $port, string $user): void
+    {
+        $relay = $this->relayWithPassword();
+
+        try {
+            $this->service->updateProvider($relay, 'Renommé', $host, $port, $user, null, null, 50, 10);
+            $this->fail('The stored password must not follow the relay to another server.');
+        } catch (TransportException $e) {
+            $this->assertStringContainsString('saisissez de nouveau le mot de passe', $e->getMessage());
+        }
+
+        $this->assertSame('smtp.exemple.test', $this->connections->host('mail_provider_7'));
+        $this->assertSame('Ancien nom', $this->providers->findById($relay)['name'] ?? null);
+    }
+
+    public function testATypedPasswordMayGoToAnotherRelay(): void
+    {
+        $relay = $this->relayWithPassword();
+
+        $this->service->updateProvider($relay, 'Renommé', 'smtp.ailleurs.test', 465, 'autre', 'neuf', null, 50, 10);
+
+        $this->assertSame('smtp.ailleurs.test', $this->connections->host('mail_provider_7'));
+        $this->assertSame('neuf', $this->connections->password('mail_provider_7'));
+    }
+
+    private function relayWithPassword(): int
+    {
+        $relay = $this->providers->create('Ancien nom', null, 50, 10, 'mail_provider_7');
+        $this->connections->store('mail_provider_7', 'smtp.exemple.test', 587, 'u', 'secret-du-relais');
+
+        return $relay;
+    }
+
     public function testAnEditThatTheDatabaseRefusesDoesNotBlameTheSecretsFile(): void
     {
         $relay = $this->providers->create('Ancien nom', null, 50, 10, 'mail_provider_7');

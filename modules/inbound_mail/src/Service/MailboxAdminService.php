@@ -17,6 +17,7 @@ use Modules\InboundMail\Mailbox\MailboxCredentials;
 use Modules\InboundMail\Mailbox\ProviderType;
 use Modules\InboundMail\Mailbox\SyncState;
 use Core\Config\SettingService;
+use Core\Security\StoredCredentialDestination;
 use Modules\InboundMail\Repository\InboundMailboxRepository;
 use Modules\InboundMail\Repository\InboundMessageRepository;
 use Modules\InboundMail\Task\PurgeUnlinkedMessagesHandler;
@@ -32,6 +33,15 @@ use Modules\InboundMail\Task\PurgeUnlinkedMessagesHandler;
  */
 class MailboxAdminService
 {
+    /**
+     * Why a blank password is refused on an edit that moves the connection
+     * (issue #1542). The stored password belongs to the server it was typed
+     * for: reusing it for another host, port, encryption or account would
+     * send it wherever the form now points — to a server the person editing
+     * may control.
+     */
+    public const PASSWORD_REQUIRED_FOR_NEW_SERVER = StoredCredentialDestination::PASSWORD_REQUIRED;
+
     public function __construct(
         private InboundMailboxRepository $repository,
         private MailboxClientFactory $clientFactory,
@@ -248,6 +258,13 @@ class MailboxAdminService
         array $folders,
         string $sentFolder = ''
     ): void {
+        if ($password === '') {
+            $stored = $this->repository->findById($id);
+            if ($stored === null || !self::sameConnection($stored, $host, $port, $encryption, $username)) {
+                throw new \InvalidArgumentException(self::PASSWORD_REQUIRED_FOR_NEW_SERVER);
+            }
+        }
+
         $this->repository->updateConnection(
             $id,
             $host,
@@ -430,9 +447,15 @@ class MailboxAdminService
         bool $offerJunk = false
     ): array {
         if ($password === '' && $existingId !== null && $existingId > 0) {
+            $stored = $this->repository->findById($existingId);
             $storedCredentials = $this->repository->findCredentials($existingId);
-            if ($storedCredentials === null) {
+            if ($stored === null || $storedCredentials === null) {
                 return ['ok' => false, 'message' => 'Boîte introuvable.', 'folders' => []];
+            }
+            // Refused before any connection (issue #1542): the stored
+            // password only ever goes to the server it was typed for.
+            if (!self::sameConnection($stored, $host, $port, $encryption, $username)) {
+                return ['ok' => false, 'message' => self::PASSWORD_REQUIRED_FOR_NEW_SERVER, 'folders' => []];
             }
             $password = $storedCredentials->password;
         }
@@ -525,6 +548,24 @@ class MailboxAdminService
      * An allowlist, never the raw input: 'none' is not on it, so there is
      * no configuration path to an unencrypted IMAP session (§7.5).
      */
+    /**
+     * Whether the form still points at the server and account the stored
+     * password was typed for: same host (case aside), port, encryption and
+     * user name. Anything else needs the password typed again.
+     */
+    private static function sameConnection(
+        Mailbox $stored,
+        string $host,
+        int $port,
+        string $encryption,
+        string $username
+    ): bool {
+        return StoredCredentialDestination::sameHost($stored->host, $host)
+            && $stored->port === $port
+            && self::normaliseEncryption($stored->encryption) === self::normaliseEncryption($encryption)
+            && $stored->username === trim($username);
+    }
+
     private static function normaliseEncryption(string $encryption): string
     {
         $encryption = strtolower(trim($encryption));
