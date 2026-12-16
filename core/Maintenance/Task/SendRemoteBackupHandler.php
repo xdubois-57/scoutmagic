@@ -336,16 +336,12 @@ class SendRemoteBackupHandler implements TaskHandlerInterface
             // written for the journal at all. The class stays beside it —
             // that, not the prose, is what tells the support which
             // destination failed.
-            $this->recordFailure(
-                $carried,
-                $context,
-                JournalTextRedaction::redact(UserFacingMessage::from(
-                    $e,
-                    'L\'envoi vers la destination hors site a échoué. Il sera repris au prochain passage.'
-                ), self::FAILURE_REASON_MAX),
-                $backend,
-                $e::class
+            $sentence = UserFacingMessage::from(
+                $e,
+                'L\'envoi vers la destination hors site a échoué. Il sera repris au prochain passage.'
             );
+            $reason = JournalTextRedaction::redact($sentence, self::FAILURE_REASON_MAX);
+            $this->recordFailure($carried, $context, $reason, $backend, $e::class);
         }
     }
 
