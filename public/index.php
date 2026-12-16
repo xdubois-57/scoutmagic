@@ -8521,7 +8521,7 @@ if ($isEnabled('calendar')) {
     // $moduleHooks, so with the module off the card has no calendar line.
     $moduleHooks->register(
         \Core\Module\GettingStartedCalendarProvider::class,
-        new \Modules\Calendar\Service\GettingStartedCalendarStep()
+        new \Modules\Calendar\Service\GettingStartedCalendarStep($calendarPersonalTokenRepo)
     );
 }
 

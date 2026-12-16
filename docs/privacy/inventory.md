@@ -390,7 +390,7 @@ Agenda de l'unité. IL. Source : le staff.
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
 | `calendar_events` | A (auteur) ; titre, lieu, description peuvent nommer quelqu'un | non appliquée | auteur → NULL ; texte : non recherchable |
-| `calendar_personal_tokens` | C · jeton d'abonnement chiffré | tant que le compte | supprimée par le fournisseur (la cascade `modules/calendar/schema.sql:93` le ferait aussi) ; la copie dit qu'il existe, jamais sa valeur |
+| `calendar_personal_tokens` | C · jeton d'abonnement chiffré ; dates de la première et de la dernière consultation observées (#1867), effacées à la régénération | tant que le compte | supprimée par le fournisseur (la cascade `modules/calendar/schema.sql:93` le ferait aussi) ; la copie dit qu'il existe, jamais sa valeur |
 | `calendar_calendars`, `calendar_unit_feed_token` | aucune personne | — | — |
 
 ### camps

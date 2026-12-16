@@ -43,6 +43,8 @@ class PersonalFeedServiceTest extends TestCase
     private CalendarPersonalTokenRepository $tokenRepository;
     private EncryptionService $encryption;
     private int $scoutYearId;
+    /** @var \Closure(CalendarPersonalTokenRepository): PersonalFeedService */
+    private \Closure $serviceWith;
 
     protected function setUp(): void
     {
@@ -69,8 +71,9 @@ class PersonalFeedServiceTest extends TestCase
 );
         $userAccountRepository = new UserAccountRepository($this->pdo, $this->encryption);
 
-        $this->service = new PersonalFeedService(
-            $this->tokenRepository,
+        $this->serviceWith = fn (CalendarPersonalTokenRepository $tokens): PersonalFeedService =>
+            new PersonalFeedService(
+            $tokens,
             $this->calendarService,
             $this->eventRepository,
             $roleResolver,
@@ -78,6 +81,7 @@ class PersonalFeedServiceTest extends TestCase
             $userAccountRepository,
             $sectionService
         );
+        $this->service = ($this->serviceWith)($this->tokenRepository);
 
         $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date) VALUES ('2025-2026', '2025-09-01', '2026-08-31')");
         $this->scoutYearId = (int) $this->pdo->lastInsertId();
@@ -807,5 +811,52 @@ class PersonalFeedServiceTest extends TestCase
             startDate: '2026-03-15',
             endDate: '2026-03-17'
         );
+    }
+
+    // ---- the fetches that presume a subscription (#1867) ----
+
+    public function testAFetchIsRecordedForTheLinksOwnAccount(): void
+    {
+        $accountId = $this->createUserAccount('feed@test.be');
+        $token = $this->service->getOrCreateToken($accountId);
+
+        $this->service->recordFeedFetch($token, new \DateTimeImmutable('2026-12-01 08:00:00'));
+        $this->service->recordFeedFetch($token, new \DateTimeImmutable('2026-12-01 14:00:00'));
+
+        $this->assertTrue($this->tokenRepository->isSubscriptionPresumed($accountId));
+    }
+
+    public function testAnUnknownTokenRecordsNothing(): void
+    {
+        $accountId = $this->createUserAccount('feed@test.be');
+        $this->service->getOrCreateToken($accountId);
+
+        $this->service->recordFeedFetch('nope', new \DateTimeImmutable('2026-12-01 08:00:00'));
+        $this->service->recordFeedFetch('nope', new \DateTimeImmutable('2026-12-01 14:00:00'));
+
+        $this->assertNull($this->pdo->query('SELECT first_fetched_at FROM calendar_personal_tokens')->fetchColumn());
+    }
+
+    public function testAnOldTokenRecordsNothingForTheNewLink(): void
+    {
+        $accountId = $this->createUserAccount('feed@test.be');
+        $old = $this->service->getOrCreateToken($accountId);
+        $this->service->regenerateToken($accountId);
+
+        $this->service->recordFeedFetch($old, new \DateTimeImmutable('2026-12-01 08:00:00'));
+
+        $this->assertNull($this->pdo->query('SELECT first_fetched_at FROM calendar_personal_tokens')->fetchColumn());
+    }
+
+    public function testADatabaseRefusingTheWriteDoesNotReachTheFeed(): void
+    {
+        $tokens = $this->createStub(CalendarPersonalTokenRepository::class);
+        $tokens->method('findUserAccountIdByToken')->willReturn($this->createUserAccount('feed@test.be'));
+        $tokens->method('recordFeedFetch')->willThrowException(new \PDOException('read-only'));
+        $service = ($this->serviceWith)($tokens);
+
+        $service->recordFeedFetch('tok', new \DateTimeImmutable('2026-12-01 08:00:00'));
+
+        $this->addToAssertionCount(1);
     }
 }

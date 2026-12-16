@@ -27,7 +27,9 @@ attendent.
 Dans les premiers temps, la carte « Bien démarrer dans votre unité »
 rassemble les réglages utiles — installer l'application, une clé
 numérique, les notifications, l'agenda, une adresse familiale : chaque
-ligne mène à l'écran qui s'en charge. Elle se place sous la photo de
+ligne mène à l'écran qui s'en charge. L'agenda disparaît aussi de
+lui-même quand votre lien d'agenda est consulté comme le fait un agenda
+abonné. Elle se place sous la photo de
 l'unité. « Ne plus afficher » la retire de votre compte, sur tous vos
 appareils ; « Revoir les astuces », dans « Mon compte », la fait revenir
 s'il vous reste une étape.

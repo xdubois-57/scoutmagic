@@ -224,6 +224,29 @@ final class GettingStartedServiceTest extends TestCase
         $this->assertNull($this->card()?->calendarUrl);
     }
 
+    /**
+     * #1867: the module's presumption — an agenda fetching the account's
+     * link — is derived on every read, never written as a settled step, so
+     * « Revoir les astuces » cannot bring the line back while it holds.
+     */
+    public function testAPresumedSubscriptionSurvivesRevoirLesAstuces(): void
+    {
+        $this->calendarUrl = null;
+        $this->repository->settle($this->accountId, GettingStartedStep::Calendar);
+
+        $this->repository->reset($this->accountId);
+
+        $this->assertNull($this->card()?->calendarUrl);
+        $this->assertSame([], $this->repository->settledSteps($this->accountId));
+    }
+
+    public function testAPresumedSubscriptionAsTheLastAccountLineLeavesNoCardToShow(): void
+    {
+        $this->calendarUrl = null;
+
+        $this->assertFalse($this->card()?->hasAccountSteps());
+    }
+
     public function testASettledCalendarLineIsGone(): void
     {
         $this->repository->settle($this->accountId, GettingStartedStep::Calendar);

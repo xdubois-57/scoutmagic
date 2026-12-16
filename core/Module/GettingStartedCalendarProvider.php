@@ -23,7 +23,10 @@ interface GettingStartedCalendarProvider
     /**
      * Where a signed-in visitor subscribes their own agenda to their
      * personal feed — the page and the anchor of that block — or null when
-     * this visitor has no such subscription to make.
+     * this visitor has no such subscription to make, which includes an
+     * agenda the module presumes already subscribed (#1867). Asked on every
+     * home page: the answer is derived, never stored by the core, so
+     * « Revoir les astuces » cannot override it.
      *
      * The URL is the page's, never the feed's: the personal feed link is a
      * secret (calendar_personal_tokens) and must not be printed anywhere it

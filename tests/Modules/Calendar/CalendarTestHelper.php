@@ -54,6 +54,8 @@ class CalendarTestHelper
             token_encrypted BLOB NOT NULL,
             token_blind_index TEXT NOT NULL UNIQUE,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            first_fetched_at TEXT,
+            last_fetched_at TEXT,
             FOREIGN KEY (user_account_id) REFERENCES user_accounts(id)
         )');
 
