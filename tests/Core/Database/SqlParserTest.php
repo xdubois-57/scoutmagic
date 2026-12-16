@@ -355,6 +355,56 @@ class SqlParserTest extends TestCase
         $this->assertSame([['table' => 'badges', 'column' => 'icon']], $drops);
     }
 
+    /**
+     * `DROP EMPTY COLUMN` (#1736) marks the drop and nothing else: the
+     * statement after it is read as usual, and a plain drop carries no mark.
+     */
+    public function testParseDropsReadsDropEmptyColumn(): void
+    {
+        $sql = "ALTER TABLE camp_places DROP EMPTY COLUMN `address`;\n"
+            . "ALTER TABLE camp_places DROP COLUMN legacy;\n"
+            . "ALTER TABLE camp_places DROP INDEX idx_old;";
+
+        $this->assertSame([
+            ['table' => 'camp_places', 'column' => 'address', 'when_empty' => true],
+            ['table' => 'camp_places', 'column' => 'legacy'],
+            ['table' => 'camp_places', 'index' => 'idx_old'],
+        ], $this->parser->parseDrops($sql));
+    }
+
+    /**
+     * A rollback or a restore extracts older code over the tree and leaves a
+     * newer drops.sql in place. The pattern below is the parser's as it was
+     * before #1736, copied verbatim: it must find no drop in any guarded line
+     * of the repository, or an older runner would drop values not yet carried
+     * over.
+     */
+    public function testAParserOlderThanDropEmptyColumnSeesNoDropInAGuardedLine(): void
+    {
+        $preDropEmptyPattern = '/ALTER\s+TABLE\s+[`]?(\w+)[`]?\s+DROP\s+'
+            . '(?:COLUMN\s+[`]?(\w+)[`]?|FOREIGN\s+KEY\s+[`]?(\w+)[`]?|INDEX\s+[`]?(\w+)[`]?)/si';
+        $preDropEmptyTablePattern = '/DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?[`]?(\w+)[`]?/si';
+
+        $files = array_merge(
+            glob(dirname(__DIR__, 3) . '/modules/*/drops.sql') ?: [],
+            glob(dirname(__DIR__, 3) . '/schema/drops.sql') ?: []
+        );
+        $guarded = 0;
+        foreach ($files as $file) {
+            foreach (explode(';', (string) file_get_contents($file)) as $statement) {
+                $statement = preg_replace('/^\s*--.*$/m', '', $statement) ?? '';
+                if (preg_match('/DROP\s+EMPTY\s+COLUMN/i', $statement) !== 1) {
+                    continue;
+                }
+                $guarded++;
+                $where = $file . ': ' . trim($statement);
+                $this->assertSame(0, preg_match($preDropEmptyPattern, $statement), $where);
+                $this->assertSame(0, preg_match($preDropEmptyTablePattern, $statement), $where);
+            }
+        }
+        $this->assertGreaterThan(0, $guarded, 'No guarded drop found: the test would prove nothing.');
+    }
+
     public function testParseDropsHandlesMultipleStatementsAndBackticks(): void
     {
         $sql = "ALTER TABLE `badges` DROP COLUMN `icon`;\nALTER TABLE members DROP COLUMN legacy_flag;";

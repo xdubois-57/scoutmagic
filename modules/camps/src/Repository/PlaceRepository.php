@@ -453,9 +453,9 @@ class PlaceRepository
      * Encrypts the retired plaintext `camp_places.address`, once per
      * process, emptying each value as it carries it.
      *
-     * It no longer appears in schema.sql, so MigrationRunner leaves the
-     * column alone, and drops.sql does not drop it either: doing both in one
-     * release would race this carry-over. Row by row, because the ciphertext
+     * It no longer appears in schema.sql, and drops.sql drops it only once
+     * it is empty (`DROP EMPTY COLUMN`, issue #1736): an earlier drop would race
+     * this carry-over. Row by row, because the ciphertext
      * is PHP's to produce; each UPDATE names the clear value it carries and
      * requires `address_encrypted` to be empty, so a concurrent pass or a
      * chief's save in between turns it into a no-op rather than a revert;

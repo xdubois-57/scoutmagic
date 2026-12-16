@@ -82,8 +82,8 @@ CREATE TABLE retro_boards (
     -- lookup of « the boards that notify this person ». It used to be a
     -- clear `close_notify_email VARCHAR(255)`; that column no longer
     -- appears here, so MigrationRunner leaves it on an upgraded database,
-    -- and Repository\NotifyAddressCarryOver encrypts and empties it (see
-    -- drops.sql for why it is not dropped in the same release).
+    -- and Repository\NotifyAddressCarryOver encrypts and empties it;
+    -- drops.sql drops it once it is empty (issue #1736).
     close_notify_enabled BOOLEAN NOT NULL DEFAULT TRUE,
     close_notify_email_encrypted BLOB NULL,
     close_notify_email_blind_index CHAR(64) NULL,

@@ -1040,6 +1040,124 @@ class MigrationRunnerTest extends TestCase
         }
     }
 
+    /**
+     * `DROP EMPTY COLUMN` (#1736): a column that still holds a value is kept, and
+     * the wait is journaled at info level, and nothing is dropped.
+     */
+    public function testAWhenEmptyDropWaitsWhileTheColumnHoldsAValue(): void
+    {
+        $pdo = $this->connection->getPdo();
+        $pdo->exec('CREATE TABLE guarded_drop_test (id INT PRIMARY KEY, legacy VARCHAR(50) NULL)');
+        $pdo->exec("INSERT INTO guarded_drop_test (id, legacy) VALUES (1, NULL), (2, ''), (3, 'kept')");
+
+        $tmpDir = $this->guardedDropFixture();
+
+        try {
+            $journal = $this->createMock(JournalService::class);
+            $journal->expects($this->once())
+                ->method('log')
+                ->with(
+                    'core',
+                    'schema_drop_deferred',
+                    'info',
+                    $this->anything(),
+                    ['table' => 'guarded_drop_test', 'column' => 'legacy']
+                );
+            $runner = new MigrationRunner(
+                $this->connection,
+                $this->introspector,
+                new SchemaComparator(),
+                new SqlParser(),
+                journal: $journal
+            );
+
+            $result = $runner->migrate([$tmpDir . '/schema.sql']);
+
+            $columns = array_map(fn($c) => $c->name, $this->introspector->getColumns('guarded_drop_test'));
+            $this->assertContains('legacy', $columns);
+            $this->assertNotContains(
+                'ALTER TABLE `guarded_drop_test` DROP COLUMN `legacy`',
+                $result->executedStatements
+            );
+            $this->assertSame('kept', $pdo->query('SELECT legacy FROM guarded_drop_test WHERE id = 3')->fetchColumn());
+        } finally {
+            $this->removeGuardedDropFixture($tmpDir);
+        }
+    }
+
+    /** A value made of spaces is a value, though a PAD SPACE collation finds it equal to ''. */
+    public function testAWhenEmptyDropKeepsAColumnHoldingOnlySpaces(): void
+    {
+        $pdo = $this->connection->getPdo();
+        $pdo->exec(
+            'CREATE TABLE guarded_drop_test (id INT PRIMARY KEY, legacy VARCHAR(50) NULL)'
+            . ' DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+        );
+        $pdo->exec("INSERT INTO guarded_drop_test (id, legacy) VALUES (1, NULL), (2, '   ')");
+
+        $tmpDir = $this->guardedDropFixture();
+
+        try {
+            $runner = new MigrationRunner(
+                $this->connection,
+                $this->introspector,
+                new SchemaComparator(),
+                new SqlParser()
+            );
+
+            $runner->migrate([$tmpDir . '/schema.sql']);
+
+            $columns = array_map(fn($c) => $c->name, $this->introspector->getColumns('guarded_drop_test'));
+            $this->assertContains('legacy', $columns);
+        } finally {
+            $this->removeGuardedDropFixture($tmpDir);
+        }
+    }
+
+    /** NULL and the empty string are both « no value »: the column goes. */
+    public function testAWhenEmptyDropRunsOnceNoRowHoldsAValue(): void
+    {
+        $pdo = $this->connection->getPdo();
+        $pdo->exec('CREATE TABLE guarded_drop_test (id INT PRIMARY KEY, legacy VARCHAR(50) NULL)');
+        $pdo->exec("INSERT INTO guarded_drop_test (id, legacy) VALUES (1, NULL), (2, '')");
+
+        $tmpDir = $this->guardedDropFixture();
+
+        try {
+            $runner = new MigrationRunner(
+                $this->connection,
+                $this->introspector,
+                new SchemaComparator(),
+                new SqlParser()
+            );
+
+            $result = $runner->migrate([$tmpDir . '/schema.sql']);
+
+            $columns = array_map(fn($c) => $c->name, $this->introspector->getColumns('guarded_drop_test'));
+            $this->assertNotContains('legacy', $columns);
+            $this->assertContains('ALTER TABLE `guarded_drop_test` DROP COLUMN `legacy`', $result->executedStatements);
+        } finally {
+            $this->removeGuardedDropFixture($tmpDir);
+        }
+    }
+
+    private function guardedDropFixture(): string
+    {
+        $tmpDir = sys_get_temp_dir() . '/migration_guarded_drop_test_' . uniqid();
+        mkdir($tmpDir);
+        file_put_contents($tmpDir . '/schema.sql', "CREATE TABLE guarded_drop_test (\n    id INT PRIMARY KEY\n);");
+        file_put_contents($tmpDir . '/drops.sql', 'ALTER TABLE guarded_drop_test DROP EMPTY COLUMN legacy;');
+
+        return $tmpDir;
+    }
+
+    private function removeGuardedDropFixture(string $tmpDir): void
+    {
+        @unlink($tmpDir . '/schema.sql');
+        @unlink($tmpDir . '/drops.sql');
+        @rmdir($tmpDir);
+    }
+
     public function testMigrateSkipsDropWhenColumnNeverExisted(): void
     {
         $pdo = $this->connection->getPdo();
