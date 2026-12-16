@@ -55,9 +55,10 @@ final class BlindIndexesNameTheirPurposeTest extends TestCase
         $code = '<?php $this->encryption->blindIndex(sprintf("%s:%s", $a, $b));'
             . ' $encryption->blindIndex(strtolower($x), "purpose");'
             . ' $this->blindIndex($y); $this->notifyAddress->blindIndex($z);'
-            . ' $this->encryption' . "\n" . '    ->blindIndex($w);';
+            . ' $this->encryption' . "\n" . '    ->blindIndex($w);'
+            . ' $encryption->blindIndex($v,); $encryption->blindIndex([$k, $l], "p",); $encryption->blindIndex();';
 
-        $this->assertSame([[1, 1], [1, 2], [2, 1]], self::blindIndexCalls($code));
+        $this->assertSame([[1, 1], [1, 2], [2, 1], [2, 1], [2, 2], [2, 0]], self::blindIndexCalls($code));
     }
 
     /**
@@ -92,30 +93,32 @@ final class BlindIndexesNameTheirPurposeTest extends TestCase
                 continue;
             }
 
+            // An argument counts only once it holds a token: PHP accepts a
+            // trailing comma, and `blindIndex($value,)` is one argument.
             $depth = 0;
             $arguments = 0;
+            $hasContent = false;
             for ($j = $i + 1; $j < $count; $j++) {
                 $text = $tokens[$j]->text;
                 if (in_array($text, ['(', '[', '{'], true) || $tokens[$j]->is(T_CURLY_OPEN)) {
                     $depth++;
-                    if ($depth === 1) {
-                        $arguments = 0;
-                    }
+                    $hasContent = $hasContent || $depth > 1;
                     continue;
                 }
                 if (in_array($text, [')', ']', '}'], true)) {
                     $depth--;
                     if ($depth === 0) {
+                        $arguments += $hasContent ? 1 : 0;
                         break;
                     }
                     continue;
                 }
-                if ($depth === 1 && $arguments === 0) {
-                    $arguments = 1;
-                }
                 if ($depth === 1 && $text === ',') {
-                    $arguments++;
+                    $arguments += $hasContent ? 1 : 0;
+                    $hasContent = false;
+                    continue;
                 }
+                $hasContent = true;
             }
             $calls[] = [$tokens[$i]->line, $arguments];
         }
