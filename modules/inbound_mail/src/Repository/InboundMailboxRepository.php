@@ -400,7 +400,9 @@ class InboundMailboxRepository
             $folder,
             (int) $row['uid_validity'],
             (int) $row['last_uid'],
-            self::decodeUids($row['first_read_pending_uids'] ?? null)
+            self::decodeUids($row['first_read_pending_uids'] ?? null),
+            (int) ($row['read_attempt_uid'] ?? 0),
+            (int) ($row['read_attempts'] ?? 0)
         );
     }
 
@@ -439,13 +441,16 @@ class InboundMailboxRepository
         if ($existingId !== false) {
             $stmt = $this->pdo->prepare(
                 'UPDATE inbound_mailbox_cursors
-                 SET uid_validity = ?, last_uid = ?, first_read_pending_uids = ?, updated_at = ?
+                 SET uid_validity = ?, last_uid = ?, first_read_pending_uids = ?,
+                     read_attempt_uid = ?, read_attempts = ?, updated_at = ?
                  WHERE id = ?'
             );
             $stmt->execute([
                 $cursor->uidValidity,
                 $cursor->lastUid,
                 self::encodeUids($cursor),
+                $cursor->readAttemptUid,
+                min(255, $cursor->readAttempts),
                 self::now(),
                 (int) $existingId,
             ]);
@@ -455,8 +460,9 @@ class InboundMailboxRepository
 
         $stmt = $this->pdo->prepare(
             'INSERT INTO inbound_mailbox_cursors
-                (mailbox_id, folder, uid_validity, last_uid, first_read_pending_uids, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?)'
+                (mailbox_id, folder, uid_validity, last_uid, first_read_pending_uids,
+                 read_attempt_uid, read_attempts, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $cursor->mailboxId,
@@ -464,6 +470,8 @@ class InboundMailboxRepository
             $cursor->uidValidity,
             $cursor->lastUid,
             self::encodeUids($cursor),
+            $cursor->readAttemptUid,
+            min(255, $cursor->readAttempts),
             self::now(),
         ]);
     }

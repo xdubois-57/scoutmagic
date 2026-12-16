@@ -252,4 +252,39 @@ class MailboxSyncServiceFactoryTest extends TestCase
             'under the ceiling the attachment is kept'
         );
     }
+
+    /**
+     * #1542: the largest message a pass fetches. A value outside 1–1 000
+     * falls back to the default rather than lifting the ceiling: the
+     * ceiling is what keeps one message from exhausting the host.
+     *
+     * @return array<string, array{?string, ?int}>
+     */
+    public static function maxMessageSettings(): array
+    {
+        return [
+            'not set' => [null, null],
+            'a value' => ['40', 40],
+            'the smallest' => ['1', 1],
+            'the largest' => ['1000', 1000],
+            'zero' => ['0', null],
+            'too large' => ['5000', null],
+            'not a number' => ['beaucoup', null],
+            'negative' => ['-3', null],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('maxMessageSettings')]
+    public function testTheMessageCeilingIsReadFromTheSetting(?string $stored, ?int $expected): void
+    {
+        if ($stored !== null) {
+            // Registered without module.json's pattern, so a value the
+            // settings page would refuse — one written some other way —
+            // still reaches the reader under test.
+            $this->settings->register('inbound_mail_max_message_mb', '25', 'text', 'Taille', '', 'inbound_mail');
+            $this->settings->set('inbound_mail_max_message_mb', $stored, 'inbound_mail');
+        }
+
+        $this->assertSame($expected, MailboxSyncServiceFactory::maxMessageMb($this->settings));
+    }
 }

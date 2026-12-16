@@ -164,7 +164,7 @@ l'ordre :
 | Champ | Ce qu'on attend |
 |---|---|
 | **Adresse e-mail** | L'adresse du compte IMAP. C'est sous cette adresse que la boîte apparaît partout : elle n'a pas d'autre nom. |
-| **Mot de passe d'application** | Il ne sera **plus jamais réaffiché**. En modification, laissez-le vide pour conserver l'ancien. |
+| **Mot de passe d'application** | Il ne sera **plus jamais réaffiché**. En modification, laissez-le vide pour conserver l'ancien — tant que le serveur, le port, le chiffrement et l'adresse ne changent pas (voir §7). |
 | **Serveur IMAP**, **Port**, **Chiffrement** | Remplis pour un fournisseur reconnu. `993` en SSL, `143` en STARTTLS ; il n'existe pas d'option « aucun ». |
 | **Usage** | **Courrier général de l'unité** ou **Réservée à un module** (voir §2). |
 | **Module** | Pour une adresse réservée. Seuls les modules actifs qui lisent le courrier et n'ont pas encore d'adresse réservée sont proposés. |
@@ -234,8 +234,13 @@ prochain passage, « Relever le courrier maintenant » se trouve dans
 « Courrier reçu ».
 
 Le mot de passe n'étant jamais réaffiché, **laissez le champ vide** pour le
-conserver : une modification du port ou des dossiers ne le touche pas. Ne le
-remplissez que pour le changer réellement. Une modification est vérifiée
+conserver : une modification des dossiers ou de l'usage ne le touche pas. Ne
+le remplissez que pour le changer réellement. **Si vous changez le serveur,
+le port, le chiffrement ou l'adresse, le mot de passe est redemandé** : le
+mot de passe enregistré n'est envoyé qu'au serveur pour lequel il a été
+saisi, jamais à un autre, même pour un simple test de connexion. La même
+règle vaut pour les relais d'envoi, le test d'envoi de l'installation et les
+destinations WebDAV, S3 et Google Drive. Une modification est vérifiée
 comme un ajout.
 
 **Désactiver** une boîte arrête la synchronisation en conservant sa
@@ -269,6 +274,17 @@ ne lit que les messages reçus au cours des 12 derniers mois, et au plus les
 5 000 plus récents, jugés sur leur date de réception. Les relèves suivantes
 reprennent de là, sans rien dupliquer : la déduplication se fait sur
 l'identifiant propre de chaque message, pas sur sa position.
+
+**Un message à la fois, et une taille maximale.** ScoutMagic demande d'abord
+la taille de chaque nouveau message, puis les télécharge un par un, en
+enregistrant sa position après chacun. Un message plus lourd que la « Taille
+maximale d'un message relevé (Mo) » (25 Mo par défaut, *Configuration >
+Réglages*) n'est pas téléchargé : il reste dans la boîte, et une ligne du
+journal donne la boîte, le dossier, le numéro du message et sa taille —
+jamais l'expéditeur ni l'objet. Un message dont la lecture interrompt la
+relève trois fois de suite (l'hébergeur arrête le processus, la mémoire
+manque) est de même laissé de côté et signalé au journal, pour que les
+messages suivants arrivent quand même.
 
 **Sans tâche planifiée réelle sur votre hébergement**, la synchronisation ne
 tourne qu'à l'occasion d'une visite du site : un message peut donc mettre

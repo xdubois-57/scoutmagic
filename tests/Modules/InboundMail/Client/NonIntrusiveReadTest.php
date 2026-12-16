@@ -64,18 +64,19 @@ class NonIntrusiveReadTest extends TestCase
 
     public function testTheContractIsOnlyConnectReadAndDisconnect(): void
     {
-        // `firstReadSelection` and `fetchUids` (D11) are reads too: a SEARCH
-        // and the reception dates, then the same passive fetch by name —
-        // what the server sees of them is pinned in ImapClientAgainstAServerTest.
+        // `firstReadSelection`, `uidsSince` and `messageSizes` are reads too:
+        // a SEARCH, the reception dates or the sizes (#1542); `fetchUids` the
+        // passive fetch by name — what the server sees of them is pinned in
+        // ImapClientAgainstAServerTest.
         $expected = [
             'connect',
             'disconnect',
-            'fetchSince',
             'fetchUids',
             'firstReadSelection',
             'folderState',
-            'lastSkippedUid',
             'listFolders',
+            'messageSizes',
+            'uidsSince',
         ];
         $actual = self::interfaceMethods();
         sort($expected);

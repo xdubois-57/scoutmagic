@@ -50,7 +50,7 @@ class ImapClientAgainstAServerTest extends TestCase
         // The premise: without a refusal, the same harness reads the box.
         $client = $this->connected();
 
-        $fetched = $client->fetchSince('INBOX', 0, 10);
+        $fetched = $this->readAll($client);
 
         $this->assertSame(['INBOX'], array_map(static fn($folder): string => $folder->path, $client->listFolders()));
         $this->assertSame(5, $client->folderState('INBOX')->highestUid);
@@ -66,7 +66,7 @@ class ImapClientAgainstAServerTest extends TestCase
      */
     public function testAReadOpensReadOnlyPeeksAtTheBodyAndStoresNothing(): void
     {
-        $fetched = $this->connected()->fetchSince('INBOX', 0, 10);
+        $fetched = $this->readAll($this->connected());
 
         $this->assertCount(1, $fetched);
         $this->assertSame('Bonjour, est-ce libre ?', $fetched[0]->bodyText, 'the body came through BODY.PEEK');
@@ -91,11 +91,11 @@ class ImapClientAgainstAServerTest extends TestCase
         date_default_timezone_set('UTC');
 
         try {
-            $fetched = $this->connected()->fetchSince('INBOX', 0, 10);
+            $fetched = $this->readAll($this->connected());
             $this->assertSame('2027-07-12 07:30:00', $fetched[0]->sentAt->format('Y-m-d H:i:s'));
 
             date_default_timezone_set('America/New_York');
-            $fetched = $this->connected()->fetchSince('INBOX', 0, 10);
+            $fetched = $this->readAll($this->connected());
             $this->assertSame('2027-07-12 03:30:00', $fetched[0]->sentAt->format('Y-m-d H:i:s'));
         } finally {
             date_default_timezone_set($previous);
@@ -114,7 +114,7 @@ class ImapClientAgainstAServerTest extends TestCase
         date_default_timezone_set('UTC');
 
         try {
-            $fetched = $this->connected()->fetchSince('INBOX', 0, 10);
+            $fetched = $this->readAll($this->connected());
         } finally {
             date_default_timezone_set($previous);
         }
@@ -122,6 +122,24 @@ class ImapClientAgainstAServerTest extends TestCase
         $this->assertSame('2027-07-11 06:00:00', $fetched[0]->receivedAt?->format('Y-m-d H:i:s'));
         $this->assertContains('FETCH INTERNALDATE', $this->server->commands);
         $this->assertSame([], $this->server->stored);
+    }
+
+    /**
+     * One body per command (#1542): a batch fetched as one answer held
+     * every body at once, and one large message among them was enough to
+     * exhaust the host's memory.
+     */
+    public function testBodiesAreFetchedOneAtATime(): void
+    {
+        $this->server->folders['INBOX'][6] = str_replace('Demande de location', 'Deuxième demande', self::MESSAGE);
+
+        $fetched = $this->connected()->fetchUids('INBOX', [5, 6]);
+
+        $this->assertCount(2, $fetched);
+        $this->assertCount(2, array_filter(
+            $this->server->commands,
+            static fn(string $command): bool => $command === 'FETCH UID BODY.PEEK[TEXT]'
+        ));
     }
 
     /** The retained messages of a first read carry it too. */
@@ -149,7 +167,7 @@ class ImapClientAgainstAServerTest extends TestCase
     {
         $this->server->refuseInternalDate = true;
 
-        $fetched = $this->connected()->fetchSince('INBOX', 0, 10);
+        $fetched = $this->readAll($this->connected());
 
         $this->assertCount(1, $fetched);
         $this->assertSame('Demande de location', $fetched[0]->subject);
@@ -222,7 +240,7 @@ class ImapClientAgainstAServerTest extends TestCase
         $this->server->refuse = ['search'];
 
         $this->assertConnectionProblem(
-            fn() => $this->connected()->fetchSince('INBOX', 0, 10),
+            fn() => $this->connected()->uidsSince('INBOX', 0, 10),
             MailboxConnectionException::STEP_FETCH
         );
     }
@@ -427,5 +445,16 @@ class ImapClientAgainstAServerTest extends TestCase
     private function credentials(): MailboxCredentials
     {
         return new MailboxCredentials('chef@unite.be', 'chene2026');
+    }
+
+    /**
+     * What the synchronisation reads of the inbox: the UIDs above the
+     * cursor, then those messages by name.
+     *
+     * @return \Modules\InboundMail\Client\FetchedMessage[]
+     */
+    private function readAll(ImapMailboxClient $client): array
+    {
+        return $client->fetchUids('INBOX', $client->uidsSince('INBOX', 0, 10));
     }
 }

@@ -136,13 +136,19 @@ final class TolerantMessageQuery extends WhereQuery
 
         $contents = [];
         if ($this->getFetchBody()) {
-            // Two items, so the library keys each answer by its name: the
-            // server answers `BODY[TEXT]` to a `BODY.PEEK[TEXT]`, which a
-            // single-item request would never match.
-            $bodies = $connection->fetch(['UID', 'BODY.PEEK[TEXT]'], $uids, null, $this->sequence)->validatedData();
-            foreach (is_array($bodies) ? $bodies : [] as $uid => $parts) {
-                if (is_array($parts) && isset($parts['BODY[TEXT]'])) {
-                    $contents[$uid] = (string) $parts['BODY[TEXT]'];
+            // One body per command (#1542): a set of fifty in one answer
+            // is fifty bodies held at once, and one large message among
+            // them used to be enough to exhaust the host's memory.
+            foreach ($uids as $uid) {
+                // Two items, so the library keys each answer by its name:
+                // the server answers `BODY[TEXT]` to a `BODY.PEEK[TEXT]`,
+                // which a single-item request would never match.
+                $bodies = $connection->fetch(['UID', 'BODY.PEEK[TEXT]'], [$uid], null, $this->sequence)
+                    ->validatedData();
+                foreach (is_array($bodies) ? $bodies : [] as $answered => $parts) {
+                    if ((int) $answered === (int) $uid && is_array($parts) && isset($parts['BODY[TEXT]'])) {
+                        $contents[$answered] = (string) $parts['BODY[TEXT]'];
+                    }
                 }
             }
         }

@@ -54,7 +54,11 @@ class FakeMailboxClient implements IncomingMailboxClientInterface
     /** @var (\Closure(): void)|null */
     private ?\Closure $onConnect = null;
 
-    private int $lastSkippedUid = 0;
+    /** @var array<string, array<int, int>> sizes the server reports instead of the raw length */
+    private array $sizes = [];
+
+    /** @var (\Closure(string, int): void)|null */
+    private ?\Closure $onFetch = null;
 
     /**
      * Every UID a fetch handed back, folder by folder and in order — so a
@@ -131,6 +135,26 @@ class FakeMailboxClient implements IncomingMailboxClientInterface
         $this->onConnect = $callback;
     }
 
+    /**
+     * Report $bytes as the size of $folder's message $uid (`RFC822.SIZE`),
+     * whatever its raw length — a 40 MB message without writing one.
+     */
+    public function reportSize(string $folder, int $uid, int $bytes): void
+    {
+        $this->sizes[$folder][$uid] = $bytes;
+    }
+
+    /**
+     * Run $callback just before each message is fetched — to look at what
+     * the synchronisation wrote before reading it, or to fail that read.
+     *
+     * @param \Closure(string, int): void $callback
+     */
+    public function onFetch(\Closure $callback): void
+    {
+        $this->onFetch = $callback;
+    }
+
     public function failNextConnect(\Throwable $failure): void
     {
         $this->connectFailure = $failure;
@@ -198,38 +222,38 @@ class FakeMailboxClient implements IncomingMailboxClientInterface
     }
 
     /**
-     * @return FetchedMessage[]
+     * @return list<int>
      */
-    public function fetchSince(string $folder, int $sinceUid, int $limit): array
+    public function uidsSince(string $folder, int $sinceUid, int $limit): array
     {
-        $this->calls[] = 'fetchSince:' . $folder . ':' . $sinceUid;
-        $this->lastSkippedUid = 0;
+        $this->calls[] = 'uidsSince:' . $folder . ':' . $sinceUid;
 
-        $entries = $this->foldersByPath[$folder] ?? [];
-        usort($entries, static fn(array $a, array $b) => $a['uid'] <=> $b['uid']);
+        $uids = array_values(array_filter(
+            array_map(static fn(array $entry): int => $entry['uid'], $this->foldersByPath[$folder] ?? []),
+            static fn(int $uid): bool => $uid > $sinceUid
+        ));
+        sort($uids);
 
-        $fetched = [];
-        foreach ($entries as $entry) {
-            if ($entry['uid'] <= $sinceUid) {
-                continue;
-            }
-            if (count($fetched) >= $limit) {
-                break;
-            }
+        return array_slice($uids, 0, max(0, $limit));
+    }
 
-            // The same per-message guard the real client carries
-            // (Client\ImapMailboxClient::fetchSince()): a double that
-            // loses a whole batch where production loses one message is a
-            // double that tests the wrong thing.
-            try {
-                $fetched[] = $this->parse($folder, $entry);
-            } catch (\Throwable) {
-                $this->lastSkippedUid = max($this->lastSkippedUid, $entry['uid']);
-                continue;
+    /**
+     * @param int[] $uids
+     * @return array<int, int>
+     */
+    public function messageSizes(string $folder, array $uids): array
+    {
+        $this->calls[] = 'messageSizes:' . $folder . ':' . count($uids);
+
+        $wanted = array_flip($uids);
+        $sizes = [];
+        foreach ($this->foldersByPath[$folder] ?? [] as $entry) {
+            if (isset($wanted[$entry['uid']])) {
+                $sizes[$entry['uid']] = $this->sizes[$folder][$entry['uid']] ?? strlen($entry['raw']);
             }
         }
 
-        return $fetched;
+        return $sizes;
     }
 
     /**
@@ -297,6 +321,12 @@ class FakeMailboxClient implements IncomingMailboxClientInterface
 
         $fetched = [];
         foreach ($entries as $entry) {
+            if ($this->onFetch !== null) {
+                ($this->onFetch)($folder, $entry['uid']);
+            }
+            // The same per-message guard the real client carries: a double
+            // that loses a whole batch where production loses one message
+            // is a double that tests the wrong thing.
             try {
                 $fetched[] = $this->parse($folder, $entry);
             } catch (\Throwable) {
@@ -318,10 +348,5 @@ class FakeMailboxClient implements IncomingMailboxClientInterface
         // The server's reception date travels with the message, as
         // ImapMailboxClient reads it from `INTERNALDATE` (issue #1534).
         return $message->withReceivedAt($entry['receivedAt']);
-    }
-
-    public function lastSkippedUid(): int
-    {
-        return $this->lastSkippedUid;
     }
 }

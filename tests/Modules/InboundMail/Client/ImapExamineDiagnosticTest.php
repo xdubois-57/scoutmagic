@@ -27,7 +27,7 @@ final class ImapExamineDiagnosticTest extends TestCase
     public static function operations(): array
     {
         $cases = [];
-        foreach (['folderState', 'firstReadSelection', 'fetchSince', 'fetchUids'] as $operation) {
+        foreach (['folderState', 'firstReadSelection', 'uidsSince', 'messageSizes', 'fetchUids'] as $operation) {
             foreach (['NO', 'BAD', 'BYE'] as $status) {
                 $cases[$operation . ' ' . $status] = [$operation, $status];
             }
@@ -52,7 +52,8 @@ final class ImapExamineDiagnosticTest extends TestCase
                 match ($operation) {
                     'folderState' => $client->folderState('INBOX'),
                     'firstReadSelection' => $client->firstReadSelection('INBOX', new \DateTimeImmutable('2026-01-01'), 10),
-                    'fetchSince' => $client->fetchSince('INBOX', 0, 10),
+                    'uidsSince' => $client->uidsSince('INBOX', 0, 10),
+                    'messageSizes' => $client->messageSizes('INBOX', [1]),
                     default => $client->fetchUids('INBOX', [1]),
                 };
                 self::fail('The server refused EXAMINE.');

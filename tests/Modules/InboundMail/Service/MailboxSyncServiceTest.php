@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Modules\InboundMail\Service;
 
+use Modules\InboundMail\Mailbox\FolderCursor;
 use Core\File\FileRepository;
 use Core\File\UploadHandler;
 use Core\Image\PhotoNormalizer;
@@ -97,7 +98,8 @@ class MailboxSyncServiceTest extends TestCase
     private function createSyncService(
         ?PhotoNormalizer $normalizer = null,
         ?JournalService $journal = null,
-        ?UploadHandler $uploadHandler = null
+        ?UploadHandler $uploadHandler = null,
+        ?int $maxMessageMb = null
     ): MailboxSyncService {
         $factory = new MailboxClientFactory();
         $factory->register(ProviderType::FAKE, $this->client);
@@ -113,7 +115,8 @@ class MailboxSyncServiceTest extends TestCase
             new AnalysisResultApplier($this->messageRepository),
             $uploadHandler ?? new UploadHandler(new FileRepository($this->pdo), $this->storagePath),
             photoNormalizer: $normalizer,
-            journal: $journal
+            journal: $journal,
+            maxMessageMb: $maxMessageMb
         );
     }
 
@@ -442,7 +445,7 @@ class MailboxSyncServiceTest extends TestCase
         $this->client->calls = [];
         $this->sync();
 
-        $this->assertContains('fetchSince:INBOX:11', $this->client->calls, 'the next pass starts above it');
+        $this->assertContains('uidsSince:INBOX:11', $this->client->calls, 'the next pass starts above it');
         $this->assertSame(1, $this->countMessages());
     }
 
@@ -556,7 +559,149 @@ class MailboxSyncServiceTest extends TestCase
         // The next pass starts above both: nothing is read again.
         $this->client->calls = [];
         $this->sync();
-        $this->assertContains('fetchSince:INBOX:11', $this->client->calls);
+        $this->assertContains('uidsSince:INBOX:11', $this->client->calls);
+    }
+
+    // ── a bounded read (#1542) ────────────────────────────────────────
+
+    /**
+     * A message above the ceiling is never fetched: it stays on the server,
+     * the cursor moves past it, and the journal names it by box, folder,
+     * UID and size — never by what its sender wrote.
+     */
+    public function testAMessageAboveTheCeilingIsLeftOnTheServerAndJournalled(): void
+    {
+        $this->service = $this->createSyncService(
+            journal: new JournalService(new JournalRepository($this->pdo)),
+            maxMessageMb: 1
+        );
+        $this->addMessage(10, subject: 'Un énorme secret', messageId: 'gros@example.be');
+        $this->addMessage(11, messageId: 'apres@example.be');
+        $this->client->reportSize('INBOX', 10, 2 * 1024 * 1024);
+
+        $outcome = $this->sync();
+
+        $this->assertFalse($outcome->isFailure());
+        $this->assertSame([11], $this->client->fetchedUids['INBOX'], 'the large one was never fetched');
+        $this->assertSame(1, $this->countMessages());
+        $this->assertSame(11, $this->mailboxRepository->findCursor($this->mailboxId, 'INBOX')->lastUid);
+
+        $row = $this->pdo->query(
+            "SELECT level, description, context FROM event_log WHERE event_type = 'inbound_message_too_large'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($row);
+        $this->assertSame('warning', $row['level']);
+        $context = (array) json_decode((string) $row['context'], true);
+        ksort($context);
+        $this->assertSame(
+            ['folder' => 'INBOX', 'mailbox_id' => $this->mailboxId, 'size_bytes' => 2 * 1024 * 1024, 'uid' => 10],
+            $context
+        );
+        $this->assertStringContainsString('1 Mo', (string) $row['description']);
+        foreach (['énorme', 'jeanne', 'gros@'] as $leak) {
+            $this->assertStringNotContainsString($leak, $row['description'] . $row['context']);
+        }
+    }
+
+    /**
+     * Each message is fetched alone, the mark that says which one the pass
+     * is on saved before it, and the cursor saved after it: a pass the host
+     * kills loses that message, not the batch.
+     */
+    public function testTheCursorIsMarkedBeforeEachMessageAndSavedAfterIt(): void
+    {
+        $this->addMessage(10, messageId: 'premier@example.be');
+        $this->addMessage(11, messageId: 'second@example.be');
+        $this->mailboxRepository->saveCursor(new FolderCursor($this->mailboxId, 'INBOX', 1, 9));
+        $seen = [];
+        $this->client->onFetch(function (string $folder, int $uid) use (&$seen): void {
+            $cursor = $this->mailboxRepository->findCursor($this->mailboxId, $folder);
+            $seen[$uid] = [$cursor->lastUid, $cursor->readAttemptUid, $cursor->readAttempts];
+        });
+
+        $this->sync();
+
+        $this->assertSame([10 => [9, 10, 1], 11 => [10, 11, 1]], $seen);
+        $after = $this->mailboxRepository->findCursor($this->mailboxId, 'INBOX');
+        $this->assertSame([11, 0, 0], [$after->lastUid, $after->readAttemptUid, $after->readAttempts]);
+        $this->assertSame(['fetchUids:INBOX:1', 'fetchUids:INBOX:1'], array_values(array_filter(
+            $this->client->calls,
+            static fn(string $call): bool => str_starts_with($call, 'fetchUids:')
+        )));
+    }
+
+    /**
+     * What a pass the host killed leaves behind: the mark on the message
+     * it was reading. Two deaths, and the third pass still tries it; three,
+     * and the next steps over it — journalled — instead of dying again
+     * with the whole folder held behind it.
+     */
+    public function testAMessageThreePassesDiedOnIsSteppedOver(): void
+    {
+        $this->service = $this->createSyncService(journal: new JournalService(new JournalRepository($this->pdo)));
+        $this->addMessage(10, subject: 'Le message qui tue', messageId: 'tueur@example.be');
+        $this->addMessage(11, messageId: 'apres@example.be');
+
+        $this->mailboxRepository->saveCursor(new FolderCursor($this->mailboxId, 'INBOX', 1, 9, [], 10, 2));
+        $this->sync();
+        $this->assertSame([10, 11], $this->client->fetchedUids['INBOX'], 'two deaths: tried again');
+
+        $this->pdo->exec('DELETE FROM inbound_messages');
+        $this->client->fetchedUids = [];
+        $this->mailboxRepository->saveCursor(new FolderCursor($this->mailboxId, 'INBOX', 1, 9, [], 10, 3));
+        $this->sync();
+
+        $this->assertSame([11], $this->client->fetchedUids['INBOX'], 'three deaths: stepped over');
+        $cursor = $this->mailboxRepository->findCursor($this->mailboxId, 'INBOX');
+        $this->assertSame([11, 0, 0], [$cursor->lastUid, $cursor->readAttemptUid, $cursor->readAttempts]);
+        $row = $this->pdo->query(
+            "SELECT description, context FROM event_log WHERE event_type = 'inbound_message_skipped_after_failures'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($row);
+        $context = (array) json_decode((string) $row['context'], true);
+        ksort($context);
+        $this->assertSame(
+            ['attempts' => 3, 'folder' => 'INBOX', 'mailbox_id' => $this->mailboxId, 'uid' => 10],
+            $context
+        );
+        $this->assertStringNotContainsString('tue', $row['description'] . $row['context']);
+    }
+
+    /**
+     * A failure the pass sees — the server dropping the connection while
+     * the message is fetched — is reported as such and is not a death:
+     * the mark is taken back, and the message is never skipped for it.
+     */
+    public function testAFailureThePassCatchesIsNotCountedAsADeath(): void
+    {
+        $this->addMessage(10, messageId: 'premier@example.be');
+        $this->mailboxRepository->saveCursor(new FolderCursor($this->mailboxId, 'INBOX', 1, 9, [], 10, 2));
+        $this->client->onFetch(static function (): void {
+            throw new \RuntimeException('connection reset');
+        });
+
+        $this->assertTrue($this->sync()->isFailure());
+
+        $cursor = $this->mailboxRepository->findCursor($this->mailboxId, 'INBOX');
+        $this->assertSame([9, 10, 2], [$cursor->lastUid, $cursor->readAttemptUid, $cursor->readAttempts]);
+    }
+
+    /**
+     * A pass that died on a message of a first read's list starts with that
+     * list next time: read after the new arrivals, it would have its mark
+     * replaced by theirs on every pass and never be recognised.
+     */
+    public function testAPassThatDiedOnTheFirstReadListStartsWithIt(): void
+    {
+        $this->addMessage(3, messageId: 'ancien-3@example.be');
+        $this->addMessage(4, messageId: 'ancien-4@example.be');
+        $this->addMessage(10, messageId: 'nouveau@example.be');
+        $this->mailboxRepository->saveCursor(new FolderCursor($this->mailboxId, 'INBOX', 1, 9, [3, 4], 3, 1));
+
+        $this->sync();
+
+        $this->assertSame([3, 4, 10], $this->client->fetchedUids['INBOX']);
+        $this->assertFalse($this->mailboxRepository->findCursor($this->mailboxId, 'INBOX')->hasPending());
     }
 
     /**
