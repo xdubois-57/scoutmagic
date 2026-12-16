@@ -604,6 +604,34 @@ class MailboxSyncServiceTest extends TestCase
     }
 
     /**
+     * A message whose size the server does not report could be any size:
+     * it is not fetched either, and the journal says why (#1542).
+     */
+    public function testAMessageOfUnknownSizeIsLeftOnTheServerAndJournalled(): void
+    {
+        $this->service = $this->createSyncService(journal: new JournalService(new JournalRepository($this->pdo)));
+        $this->addMessage(10, messageId: 'inconnu@example.be');
+        $this->addMessage(11, messageId: 'apres@example.be');
+        $this->client->withholdSize('INBOX', 10);
+
+        $outcome = $this->sync();
+
+        $this->assertFalse($outcome->isFailure());
+        $this->assertSame([11], $this->client->fetchedUids['INBOX'], 'the unknown one was never fetched');
+        $this->assertSame(1, $this->countMessages());
+        $this->assertSame(11, $this->mailboxRepository->findCursor($this->mailboxId, 'INBOX')->lastUid);
+
+        $row = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'inbound_message_size_unknown'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($row);
+        $this->assertSame('warning', $row['level']);
+        $context = (array) json_decode((string) $row['context'], true);
+        ksort($context);
+        $this->assertSame(['folder' => 'INBOX', 'mailbox_id' => $this->mailboxId, 'uid' => 10], $context);
+    }
+
+    /**
      * Each message is fetched alone, the mark that says which one the pass
      * is on saved before it, and the cursor saved after it: a pass the host
      * kills loses that message, not the batch.

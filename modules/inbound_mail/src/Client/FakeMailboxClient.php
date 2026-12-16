@@ -57,6 +57,9 @@ class FakeMailboxClient implements IncomingMailboxClientInterface
     /** @var array<string, array<int, int>> sizes the server reports instead of the raw length */
     private array $sizes = [];
 
+    /** @var array<string, array<int, true>> UIDs whose size the server leaves unanswered */
+    private array $withheldSizes = [];
+
     /** @var (\Closure(string, int): void)|null */
     private ?\Closure $onFetch = null;
 
@@ -142,6 +145,12 @@ class FakeMailboxClient implements IncomingMailboxClientInterface
     public function reportSize(string $folder, int $uid, int $bytes): void
     {
         $this->sizes[$folder][$uid] = $bytes;
+    }
+
+    /** Leave $folder's message $uid out of the `RFC822.SIZE` answer, as a server may. */
+    public function withholdSize(string $folder, int $uid): void
+    {
+        $this->withheldSizes[$folder][$uid] = true;
     }
 
     /**
@@ -248,7 +257,7 @@ class FakeMailboxClient implements IncomingMailboxClientInterface
         $wanted = array_flip($uids);
         $sizes = [];
         foreach ($this->foldersByPath[$folder] ?? [] as $entry) {
-            if (isset($wanted[$entry['uid']])) {
+            if (isset($wanted[$entry['uid']]) && !isset($this->withheldSizes[$folder][$entry['uid']])) {
                 $sizes[$entry['uid']] = $this->sizes[$folder][$entry['uid']] ?? strlen($entry['raw']);
             }
         }

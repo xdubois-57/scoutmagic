@@ -281,10 +281,12 @@ enregistrant sa position après chacun. Un message plus lourd que la « Taille
 maximale d'un message relevé (Mo) » (25 Mo par défaut, *Configuration >
 Réglages*) n'est pas téléchargé : il reste dans la boîte, et une ligne du
 journal donne la boîte, le dossier, le numéro du message et sa taille —
-jamais l'expéditeur ni l'objet. Un message dont la lecture interrompt la
-relève trois fois de suite (l'hébergeur arrête le processus, la mémoire
-manque) est de même laissé de côté et signalé au journal, pour que les
-messages suivants arrivent quand même.
+jamais l'expéditeur ni l'objet. Un message dont le serveur ne donne pas la
+taille est traité de même, puisque rien ne prouve qu'il respecte le plafond.
+Un message dont la lecture interrompt la relève trois fois de suite
+(l'hébergeur arrête le processus, la mémoire manque) est lui aussi laissé de
+côté et signalé au journal, pour que les messages suivants arrivent quand
+même.
 
 **Sans tâche planifiée réelle sur votre hébergement**, la synchronisation ne
 tourne qu'à l'occasion d'une visite du site : un message peut donc mettre

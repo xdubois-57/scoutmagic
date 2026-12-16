@@ -531,7 +531,8 @@ class MailboxSyncService
      *
      * - a message larger than the site's ceiling
      *   (`inbound_mail_max_message_mb`), by the size the server reports,
-     *   before a byte of it is fetched;
+     *   before a byte of it is fetched — or whose size the server did not
+     *   report, the ceiling then being unprovable;
      * - a message three passes in a row died reading
      *   (`FolderCursor::MAX_READ_ATTEMPTS`). The mark that counts them is
      *   saved before the fetch; whatever this method catches puts the
@@ -569,8 +570,22 @@ class MailboxSyncService
             return true;
         }
 
+        if ($size === null) {
+            // RFC 3501 makes every server answer RFC822.SIZE; one that does
+            // not for this UID leaves the ceiling unprovable, and a body of
+            // unknown size is never fetched (#1542).
+            $this->journalSkippedMessage(
+                'inbound_message_size_unknown',
+                'Le serveur n\'a pas donné la taille d\'un message de la boîte n° ' . $mailboxId
+                    . ' ; il n\'est pas relevé et reste sur le serveur.',
+                ['mailbox_id' => $mailboxId, 'folder' => $pass->folder, 'uid' => $uid]
+            );
+
+            return true;
+        }
+
         $ceiling = $this->maxMessageBytes();
-        if ($size !== null && $size > $ceiling) {
+        if ($size > $ceiling) {
             $this->journalSkippedMessage(
                 'inbound_message_too_large',
                 'Un message de la boîte n° ' . $mailboxId . ' dépasse la taille maximale relevée ('

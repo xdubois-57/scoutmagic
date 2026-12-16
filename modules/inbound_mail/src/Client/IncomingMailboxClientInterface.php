@@ -66,7 +66,7 @@ interface IncomingMailboxClientInterface
      * Each UID's size on the server (`RFC822.SIZE`), in bytes — metadata
      * only, no body, no flag. Read before a message is, so a message above
      * the site's ceiling is never fetched at all (#1542). A UID the server
-     * does not answer for is left out.
+     * does not answer for is left out, and the sync then does not fetch it.
      *
      * @param int[] $uids
      * @return array<int, int>
