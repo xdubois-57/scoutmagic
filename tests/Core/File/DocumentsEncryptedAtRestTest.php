@@ -223,6 +223,49 @@ final class DocumentsEncryptedAtRestTest extends TestCase
         self::assertSame([], glob($this->storage . '/docs/.encrypting_*') ?: []);
     }
 
+    /** No temporary directory to write in: the nullable answer, never an exception. */
+    public function testACopyThatCannotBeWrittenIsNullNotAnException(): void
+    {
+        $id = $this->plainFile('docs/nowhere.txt');
+        rmdir($this->storage . '/temp');
+        touch($this->storage . '/temp');
+
+        self::assertNull((new PlainFileCopies($this->files, $this->encrypted, $this->storage))->pathOf($id));
+    }
+
+    /** A file the migration encrypts between the row read and the byte read. */
+    public function testAFileEncryptedWhileItWasReadIsDecryptedNotCopiedAsCiphertext(): void
+    {
+        $id = $this->plainFile('docs/racing.txt');
+        $migrator = new FileEncryptionMigrator($this->files, $this->encryption, $this->storage);
+        $files = new class ($this->pdo, $migrator, $id) extends FileRepository {
+            private bool $raced = false;
+
+            public function __construct(\PDO $pdo, private FileEncryptionMigrator $migrator, private int $target)
+            {
+                parent::__construct($pdo);
+            }
+
+            public function findById(int $id): ?\Core\File\FileRecord
+            {
+                $record = parent::findById($id);
+                if ($id === $this->target && !$this->raced) {
+                    // The row read says « in clear »; the pass then runs.
+                    $this->raced = true;
+                    $this->migrator->encrypt($id);
+                }
+
+                return $record;
+            }
+        };
+        $storage = new EncryptedFileStorageService($files, $this->encryption, $this->storage);
+
+        $copies = new PlainFileCopies($files, $storage, $this->storage);
+        $path = $copies->pathOf($id);
+        self::assertNotNull($path);
+        self::assertSame(self::CONTENT, file_get_contents($path));
+    }
+
     public function testAPassKilledAfterItsRenameOnlySetsTheFlagNextTime(): void
     {
         $id = $this->plainFile('docs/half.txt');

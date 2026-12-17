@@ -83,6 +83,12 @@ final class PlainFileCopies
                 if ($content === false) {
                     return null;
                 }
+                // The migration may have renamed its ciphertext over the
+                // file between the row read above and this read: the flag,
+                // read again, says which bytes were taken.
+                if ($this->fileRepository->findById($fileId)?->encrypted === true) {
+                    $content = $this->encryptedStorage->retrieve($fileId);
+                }
             }
 
             $directory = $this->storagePath . '/temp';
