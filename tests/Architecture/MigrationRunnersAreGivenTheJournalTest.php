@@ -64,24 +64,52 @@ class MigrationRunnersAreGivenTheJournalTest extends TestCase
     }
 
     /**
-     * Whether the argument list names a journal in CODE: a variable or a
-     * name (`journal:`, `$this->journalService`, `$migrationJournal`). A
-     * comment that mentions the journal next to the arguments is not one —
-     * deleting the argument and leaving its comment behind must still fail.
+     * Whether the argument list hands over a journal in CODE: a variable or
+     * a name containing « journal » (`$this->journalService`,
+     * `$migrationJournal`), or the named argument `journal:` given anything
+     * but a literal `null`. A comment that mentions the journal is not one,
+     * and neither is `journal: null`, which is the constructor's own « none »
+     * written out.
      */
     private function passesAJournal(string $arguments): bool
     {
-        foreach (token_get_all('<?php ' . $arguments) as $token) {
-            if (
-                is_array($token)
-                && in_array($token[0], [T_VARIABLE, T_STRING], true)
-                && stripos($token[1], 'journal') !== false
-            ) {
-                return true;
+        $tokens = array_values(array_filter(
+            token_get_all('<?php ' . $arguments),
+            static fn (mixed $token): bool => !is_array($token)
+                || !in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)
+        ));
+
+        foreach ($tokens as $index => $token) {
+            if (!is_array($token) || !in_array($token[0], [T_VARIABLE, T_STRING], true)) {
+                continue;
             }
+            if (stripos($token[1], 'journal') === false) {
+                continue;
+            }
+            if (strtolower($token[1]) === 'journal' && ($tokens[$index + 1] ?? null) === ':') {
+                if (!$this->isLiteralNull($tokens[$index + 2] ?? null, $tokens[$index + 3] ?? null)) {
+                    return true;
+                }
+
+                continue;
+            }
+
+            return true;
         }
 
         return false;
+    }
+
+    /**
+     * Whether a named argument's value is the bare `null`: the token, then
+     * the end of the arguments or the comma that follows it.
+     */
+    private function isLiteralNull(mixed $value, mixed $next): bool
+    {
+        return is_array($value)
+            && $value[0] === T_STRING
+            && strtolower($value[1]) === 'null'
+            && ($next === null || $next === ',' || $next === ')');
     }
 
     /**
