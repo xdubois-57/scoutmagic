@@ -154,6 +154,7 @@ class RentalTestHelper
             status TEXT NOT NULL DEFAULT "received",
             received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             final_at TEXT,
+            last_payment_on TEXT,
             hold_until TEXT,
             hold_origin TEXT,
             hold_lapsed_at TEXT,

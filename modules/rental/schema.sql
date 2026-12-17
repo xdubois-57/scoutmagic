@@ -451,6 +451,12 @@ CREATE TABLE IF NOT EXISTS rental_bookings (
     -- retention purge reads, with the departure, `received_at`, the last
     -- history entry and the last payment — the most recent decides (#1533).
     final_at DATETIME NULL,
+    -- The latest payment fact seen on the booking's receivable, written by
+    -- the nightly purge before it decides (#1828): Finance purges a movement
+    -- after its own, shorter retention and the purged entry carries no
+    -- date, so the date has to be kept on this side or a payment would stop
+    -- counting as the booking's last fact. Only ever moves forward.
+    last_payment_on DATE NULL,
 
     -- ── Temporary hold (§6.14) ───────────────────────────────────────
     -- ONE mechanism, not two: a single deadline and a single origin

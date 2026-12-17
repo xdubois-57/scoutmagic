@@ -266,6 +266,30 @@ final class RentalPrivacyTest extends ModulePrivacyTestCase
     }
 
     /**
+     * A payment the module kept the date of counts in the preview as it does
+     * in the purge (#1828), even once Finance no longer holds the movement.
+     */
+    public function testAKeptPaymentDateIsAnnouncedLikeAnyOtherLastFact(): void
+    {
+        $subject = new PrivacySubject([], [], ['renter@example.org']);
+        $provider = new RentalPersonalDataProvider($this->context);
+        $contract = $this->booking('LOC-2', 'renter@example.org', 'Léa Dupont', 'confirmed');
+        $atTheStay = self::previewLine($provider->erasurePreview($subject, self::erasureContext()), 'kept_bookings')
+            ->keptUntil;
+        $this->assertNotNull($atTheStay);
+
+        $this->pdo->exec(
+            "INSERT INTO scout_years (label, start_date, end_date) VALUES ('2028-2029', '2028-09-01', '2029-08-31')"
+        );
+        (new RentalBookingRepository($this->pdo, $this->encryption))->recordLastPayment($contract, '2029-02-01');
+
+        $keptUntil = self::previewLine($provider->erasurePreview($subject, self::erasureContext()), 'kept_bookings')
+            ->keptUntil;
+        $this->assertNotNull($keptUntil);
+        $this->assertGreaterThan($atTheStay, $keptUntil);
+    }
+
+    /**
      * The preview counts from the same last fact as the purge (#1533): a
      * kept booking changed after its stay is announced, and kept, for as
      * much longer as the purge keeps it.
