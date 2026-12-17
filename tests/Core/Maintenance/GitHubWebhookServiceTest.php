@@ -73,21 +73,22 @@ class GitHubWebhookServiceTest extends TestCase
         file_put_contents($this->basePath . '/VERSION', "2.4.1\n");
     }
 
-    private function fakeClient(bool $composerLockChanged = false, ?\Throwable $throws = null, ?ReleaseInfo $latestRelease = null): GitHubReleaseClientInterface
+    private function fakeClient(bool $composerLockChanged = false, ?\Throwable $throws = null, ?ReleaseInfo $latestRelease = null, ?\Closure $onCompare = null): GitHubReleaseClientInterface
     {
         $head = function (): ?string {
             $this->headReads++;
             return $this->headSequence !== [] ? array_shift($this->headSequence) : $this->branchHead;
         };
 
-        return new class ($composerLockChanged, $throws, $latestRelease, $head) implements GitHubReleaseClientInterface {
+        return new class ($composerLockChanged, $throws, $latestRelease, $head, $onCompare) implements GitHubReleaseClientInterface {
             public ?string $lastCompareBase = null;
 
             public function __construct(
                 private bool $changed,
                 private ?\Throwable $throws,
                 private ?ReleaseInfo $latestRelease,
-                private \Closure $head
+                private \Closure $head,
+                private ?\Closure $onCompare = null
             ) {
             }
 
@@ -110,6 +111,9 @@ class GitHubWebhookServiceTest extends TestCase
             public function composerLockChanged(string $base, string $head): bool
             {
                 $this->lastCompareBase = $base;
+                if ($this->onCompare !== null) {
+                    ($this->onCompare)();
+                }
                 if ($this->throws !== null) {
                     throw $this->throws;
                 }
@@ -1463,6 +1467,27 @@ class GitHubWebhookServiceTest extends TestCase
         $this->assertSame('pending', $this->updateHistoryRepository->findRecent(10)[0]->status);
     }
 
+    public function testAnInstallThatStartedWhileThisPushWaitedForTheLockIsNotJoinedBySecondOne(): void
+    {
+        $this->enableDev();
+        $this->headFollowsPush = false;
+        $this->branchHead = self::NEWER;
+        $this->service()->handlePushEvent($this->pushPayload('main', self::NEWER));
+        $newer = $this->updateHistoryRepository->findRecent(10)[0];
+
+        // This request read the older head; while it compares and waits for
+        // the lock, the newer install is claimed and starts (#1877 review).
+        $this->headSequence = [self::OLDER];
+        $client = $this->fakeClient(false, null, null, function () use ($newer): void {
+            $this->updateHistoryRepository->setStatus($newer->id, 'backing_up');
+        });
+        $result = $this->service($client)->handlePushEvent($this->pushPayload('main', self::OLDER));
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'update_in_progress'], $result);
+        $versions = array_map(static fn($row): string => $row->versionTo, $this->updateHistoryRepository->findRecent(10));
+        $this->assertSame(['dev-bbbbbbb'], $versions, 'no install of the older commit beside the running one');
+    }
+
     public function testTheCatchUpQueuesTheHeadTheBranchReachedDuringTheInstall(): void
     {
         $this->enableDev();
@@ -1546,6 +1571,19 @@ class GitHubWebhookServiceTest extends TestCase
         $fresh = new SettingService(new SettingRepository($this->pdo));
         $remembered = json_decode((string) $fresh->get(GitHubWebhookService::RECENT_DELIVERIES_KEY), true);
         $this->assertSame(['aaaaaaaa', 'bbbbbbbb'], $remembered);
+    }
+
+    public function testAForgottenDeliveryIsActedOnWhenGitHubRetriesIt(): void
+    {
+        $this->settings->register(GitHubWebhookService::RECENT_DELIVERIES_KEY, '', 'text', 'D', 'D');
+        $service = $this->service();
+        $service->isRepeatedDelivery('aaaaaaaa');
+        $service->isRepeatedDelivery('bbbbbbbb');
+
+        $service->forgetDelivery('AAAAAAAA');
+
+        $this->assertFalse($service->isRepeatedDelivery('aaaaaaaa'), 'the retry is acted on');
+        $this->assertTrue($service->isRepeatedDelivery('bbbbbbbb'), 'the others are kept');
     }
 
     public function testADeliveryWithoutAnIdentifierIsNeverARepeat(): void

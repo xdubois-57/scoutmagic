@@ -262,4 +262,22 @@ class WebhookControllerTest extends TestCase
 
         $this->assertSame(403, $this->controller->github($request, [])->getStatusCode());
     }
+
+    public function testADeliveryWhoseHandlingFailsIsForgottenSoGitHubsRetryIsActedOn(): void
+    {
+        $this->webhookService->method('verifySignature')->willReturn(true);
+        $this->webhookService->method('isRepeatedDelivery')->willReturn(false);
+        $this->webhookService->method('handlePushEvent')->willThrowException(new \RuntimeException('base indisponible'));
+        $this->webhookService->expects($this->once())->method('forgetDelivery')
+            ->with('72d3162e-cc78-11e3-81ab-4c9367dc0958');
+
+        $request = $this->requestWithBody('{"ref":"refs/heads/main"}', [
+            'HTTP_X_HUB_SIGNATURE_256' => 'sha256=valid',
+            'HTTP_X_GITHUB_EVENT' => 'push',
+            'HTTP_X_GITHUB_DELIVERY' => '72d3162e-cc78-11e3-81ab-4c9367dc0958',
+        ]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->controller->github($request, []);
+    }
 }

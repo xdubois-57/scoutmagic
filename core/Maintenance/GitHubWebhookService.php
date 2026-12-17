@@ -196,6 +196,43 @@ class GitHubWebhookService
     }
 
     /**
+     * Takes back a delivery isRepeatedDelivery() just recorded, when acting
+     * on it failed (#1877 review): the request then answers 500, GitHub
+     * retries it, and that retry must be acted on rather than refused as a
+     * repeat. Best effort, like the recording itself.
+     */
+    public function forgetDelivery(string $deliveryId): void
+    {
+        $deliveryId = strtolower(trim($deliveryId));
+        if ($deliveryId === '') {
+            return;
+        }
+
+        $pdo = $this->updateHistoryRepository->connection();
+        try {
+            if (!AdvisoryLock::acquire($pdo, self::DELIVERY_LOCK_NAME, 2)) {
+                return;
+            }
+        } catch (\Throwable) {
+            return;
+        }
+
+        try {
+            $this->settings->clearCache();
+            $seen = json_decode((string) ($this->settings->get(self::RECENT_DELIVERIES_KEY) ?: ''), true);
+            if (!is_array($seen) || !in_array($deliveryId, $seen, true)) {
+                return;
+            }
+            $kept = array_values(array_filter($seen, static fn($id): bool => $id !== $deliveryId));
+            $this->settings->setInternal(self::RECENT_DELIVERIES_KEY, (string) json_encode($kept));
+        } catch (\Throwable) {
+            // The failure being reported matters more than this cleanup.
+        } finally {
+            AdvisoryLock::release($pdo, self::DELIVERY_LOCK_NAME);
+        }
+    }
+
+    /**
      * GitHub signs the raw request body with the shared secret
      * (HMAC-SHA256, hex-encoded, prefixed "sha256=") — constant-time
      * comparison so response timing can't leak how much of the signature
@@ -648,6 +685,24 @@ class GitHubWebhookService
             $trigger,
             $subject
         ): array {
+            // Asked again under the lock (#1877 review): between the check
+            // above and this point — a compare call to GitHub, up to five
+            // seconds of waiting for the lock — another push's install can
+            // have been claimed and started. It is not « queued » any more,
+            // so the test below would miss it and this request would queue a
+            // second install beside the running one, possibly of an older
+            // commit. The catch-up reads the head again when it finishes.
+            if ($this->updateHistoryRepository->findInProgress() !== null) {
+                $this->journalService->log(
+                    'core',
+                    'auto_update_skipped',
+                    'info',
+                    $subject . ' : une mise à jour est déjà en cours d\'installation',
+                    ['branch' => $branch, 'version_to' => $head->shortVersion()]
+                );
+                return ['status' => 'ignored', 'reason' => 'update_in_progress'];
+            }
+
             // Two pushes seconds apart each read the head before taking the
             // lock; the one that read first may get it second, and would then
             // replace the newer install with the older one (issue #1873).
