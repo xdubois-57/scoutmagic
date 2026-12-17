@@ -4399,6 +4399,7 @@ class MaintenanceControllerTest extends TestCase
         $this->settingService->clearCache();
         $body = $this->pageResponse('updatePage')->getBody();
         $this->assertStringContainsString('la branche est rattrapée dès', $body);
+        $this->assertStringContainsString('si elle échoue, la poussée suivante ou « Installer maintenant » la reprend', $body);
     }
 
     /**
