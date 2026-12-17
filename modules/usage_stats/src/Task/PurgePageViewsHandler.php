@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\UsageStats\Task;
 
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -39,24 +40,30 @@ class PurgePageViewsHandler implements TaskHandlerInterface
      */
     public function handle(array $payload, TaskContext $context): void
     {
-        try {
-            $cutoff = Retention::cutoffMonth(new \DateTimeImmutable('now'));
-            $deleted = (new PageViewRepository($context->connection->getPdo()))->deleteMonthsBefore($cutoff);
+        RecurringRun::run(
+            $context,
+            'usage_stats',
+            self::TASK_KEY,
+            static function () use ($context): void {
+                $cutoff = Retention::cutoffMonth(new \DateTimeImmutable('now'));
+                $deleted = (new PageViewRepository($context->connection->getPdo()))->deleteMonthsBefore($cutoff);
 
-            if ($deleted > 0) {
-                $context->journal->log(
-                    'usage_stats',
-                    'usage_page_views_purged',
-                    'info',
-                    $deleted . ' compteur(s) de fréquentation supprimé(s), antérieurs à ' . $cutoff . '.',
-                    ['count' => $deleted, 'cutoff_month' => $cutoff]
-                );
+                if ($deleted > 0) {
+                    $context->journal->log(
+                        'usage_stats',
+                        'usage_page_views_purged',
+                        'info',
+                        $deleted . ' compteur(s) de fréquentation supprimé(s), antérieurs à ' . $cutoff . '.',
+                        ['count' => $deleted, 'cutoff_month' => $cutoff]
+                    );
+                }
+            },
+            static function () use ($context): void {
+                // Rescheduled whatever happened: a purge that threw must not be
+                // a purge that stops.
+                (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))
+                    ->rearmAfter('usage_stats', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
             }
-        } finally {
-            // Rescheduled whatever happened: a purge that threw must not be
-            // a purge that stops.
-            (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))
-                ->rearmAfter('usage_stats', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
-        }
+        );
     }
 }

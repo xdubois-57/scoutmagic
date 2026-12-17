@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\SosStaff\Task;
 
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
@@ -41,33 +42,18 @@ final class PurgeOnCallHandler implements TaskHandlerInterface
      */
     public function handle(array $payload, TaskContext $context): void
     {
-        try {
-            $deleted = SosTaskServices::build($context)->onCall->cleanupOlderThanOneYear();
-            $this->journalDeletion($deleted, $context);
-        } catch (\Throwable $failure) {
-            // Tomorrow, not never: but an exception thrown from a `finally`
-            // REPLACES the one in flight, and the re-arm shares the
-            // connection that may be why the purge failed. So after a failed
-            // purge a failed re-arm is logged on its own and the purge's own
-            // exception is what the scheduler records (the shape of
-            // Finance's RecurringRun, issue #1445 — not importable across
-            // the module boundary).
-            try {
-                $this->rearm($context);
-            } catch (\Throwable $rearmFailure) {
-                error_log(sprintf(
-                    'ScoutMagic sos_staff: could not re-arm the on-call purge after its failure (%s: %s)',
-                    $rearmFailure::class,
-                    $rearmFailure->getMessage()
-                ));
-            }
-
-            throw $failure;
-        }
-
-        // After a purge that worked, a failed re-arm IS the failure: it
-        // propagates, and the composition root seeds the chain again.
-        $this->rearm($context);
+        // Tomorrow, not never — and a failed re-arm never takes the place
+        // of the purge's own error (RecurringRun, issues #1445, #1601).
+        RecurringRun::run(
+            $context,
+            self::MODULE_ID,
+            self::TASK_KEY,
+            function () use ($context): void {
+                $deleted = SosTaskServices::build($context)->onCall->cleanupOlderThanOneYear();
+                $this->journalDeletion($deleted, $context);
+            },
+            fn() => $this->rearm($context)
+        );
     }
 
     private function rearm(TaskContext $context): void

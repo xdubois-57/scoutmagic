@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\OfficialDocuments\Task;
 
 use Core\Config\SettingService;
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -58,30 +59,36 @@ class PurgeHealthSheetsHandler implements TaskHandlerInterface
      */
     public function handle(array $payload, TaskContext $context): void
     {
-        try {
-            $service = new HealthSheetService(
-                new HealthSheetRepository($context->connection->getPdo(), $context->encryption),
-                $context->journal
-            );
+        RecurringRun::run(
+            $context,
+            'official_documents',
+            self::TASK_KEY,
+            static function () use ($context): void {
+                $service = new HealthSheetService(
+                    new HealthSheetRepository($context->connection->getPdo(), $context->encryption),
+                    $context->journal
+                );
 
-            $months = self::retentionMonths($context);
-            $service->purgeUnusedSince(
-                (new \DateTimeImmutable())->modify("-{$months} months"),
-                $months
-            );
-        } finally {
-            // In a `finally`: a run that threw — a database hiccup, a
-            // member row vanishing mid-pass — must not be a chain that
-            // stops. An unrescheduled purge is a retention promise the
-            // site quietly abandons, and nothing would ever say so.
-            //
-            // `rearmAfter()` and not `scheduleAfter()`: the guarded form
-            // is the only acceptable one for a recurring chain, so a
-            // duplicate chain collapses on its next pass instead of living
-            // for ever (Tests\Architecture\RecurringTasksRearmTest).
-            (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))
-                ->rearmAfter('official_documents', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
-        }
+                $months = self::retentionMonths($context);
+                $service->purgeUnusedSince(
+                    (new \DateTimeImmutable())->modify("-{$months} months"),
+                    $months
+                );
+            },
+            static function () use ($context): void {
+                // Whatever happened: a run that threw — a database hiccup, a
+                // member row vanishing mid-pass — must not be a chain that
+                // stops. An unrescheduled purge is a retention promise the
+                // site quietly abandons, and nothing would ever say so.
+                //
+                // `rearmAfter()` and not `scheduleAfter()`: the guarded form
+                // is the only acceptable one for a recurring chain, so a
+                // duplicate chain collapses on its next pass instead of living
+                // for ever (Tests\Architecture\RecurringTasksRearmTest).
+                (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))
+                    ->rearmAfter('official_documents', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
+            }
+        );
     }
 
     /**

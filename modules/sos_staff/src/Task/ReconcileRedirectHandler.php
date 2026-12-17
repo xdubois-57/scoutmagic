@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\SosStaff\Task;
 
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
@@ -55,37 +56,51 @@ final class ReconcileRedirectHandler implements TaskHandlerInterface
         $scheduler = SchedulerService::forPdo($pdo);
         $attempt = isset($payload['attempt']) ? (int) $payload['attempt'] : 0;
 
-        try {
-            $scoutYearId = SosTaskServices::operationalYearId($context);
+        RecurringRun::run(
+            $context,
+            self::MODULE_ID,
+            self::TASK_KEY,
+            static function () use ($attempt, $context, $scheduler): void {
+                try {
+                    $scoutYearId = SosTaskServices::operationalYearId($context);
 
-            $services = SosTaskServices::build($context);
-            $result = $services->reconciler->reconcile(
-                $scoutYearId,
-                $attempt > 0 ? 'retry' : 'hourly'
-            );
-            // The scheduler is running and the line was checked, whatever
-            // it found (issue #1520): what LineCheckWatch reads to say the
-            // checks — and the changes of duty — have stopped.
-            $services->settings->recordLineCheck(new \DateTimeImmutable());
+                    $services = SosTaskServices::build($context);
+                    $result = $services->reconciler->reconcile(
+                        $scoutYearId,
+                        $attempt > 0 ? 'retry' : 'hourly'
+                    );
+                    // The scheduler is running and the line was checked, whatever
+                    // it found (issue #1520): what LineCheckWatch reads to say the
+                    // checks — and the changes of duty — have stopped.
+                    $services->settings->recordLineCheck(new \DateTimeImmutable());
 
-            if (in_array($result['status'], [RedirectReconciler::FAILED, RedirectReconciler::UNREADABLE], true)) {
-                self::scheduleRetry($scheduler, $attempt + 1);
+                    $failed = [RedirectReconciler::FAILED, RedirectReconciler::UNREADABLE];
+                    if (in_array($result['status'], $failed, true)) {
+                        self::scheduleRetry($scheduler, $attempt + 1);
+                    }
+                } catch (\Throwable $e) {
+                    // An error nobody planned for (issue #1520) — reported as a
+                    // monitoring failure, with the next quick retry armed, then left
+                    // to the scheduler to mark the run failed. It used to stop at the
+                    // scheduler's journal line: no alert, no retry.
+                    SosTaskServices::reportUnexpectedFailure($context, $e, self::TASK_KEY, $attempt + 1);
+                    throw $e;
+                }
+            },
+            static function () use ($attempt, $scheduler): void {
+                // Unconditionally, and only for the hourly chain: a retry is
+                // not a link of it (see PurgeCampaignFilesHandler for why
+                // this is rearm and not bootstrap()).
+                if ($attempt === 0) {
+                    $scheduler->rearmAfter(
+                        self::MODULE_ID,
+                        self::TASK_KEY,
+                        self::REFERENCE_HOURLY,
+                        self::INTERVAL_SECONDS
+                    );
+                }
             }
-        } catch (\Throwable $e) {
-            // An error nobody planned for (issue #1520) — reported as a
-            // monitoring failure, with the next quick retry armed, then left
-            // to the scheduler to mark the run failed. It used to stop at the
-            // scheduler's journal line: no alert, no retry.
-            SosTaskServices::reportUnexpectedFailure($context, $e, self::TASK_KEY, $attempt + 1);
-            throw $e;
-        } finally {
-            // Unconditionally, and only for the hourly chain: a retry is
-            // not a link of it (see PurgeCampaignFilesHandler for why
-            // this is rearm and not bootstrap()).
-            if ($attempt === 0) {
-                $scheduler->rearmAfter(self::MODULE_ID, self::TASK_KEY, self::REFERENCE_HOURLY, self::INTERVAL_SECONDS);
-            }
-        }
+        );
     }
 
     /**

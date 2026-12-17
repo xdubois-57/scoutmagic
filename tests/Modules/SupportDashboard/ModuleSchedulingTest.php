@@ -160,9 +160,10 @@ class ModuleSchedulingTest extends TestCase
                 $handler . ' never reschedules itself, so it would run exactly once.'
             );
             $this->assertStringContainsString(
-                'finally',
+                'RecurringRun::run(',
                 $source,
-                $handler . ' must reschedule in a finally: a run that threw must not be a task that stops.'
+                $handler . ' must reschedule through RecurringRun: a run that threw must not be a task that stops,'
+                    . ' and its re-arm must not hide why (issue #1601).'
             );
         }
     }

@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Registration\Task;
 
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -58,13 +59,24 @@ class ReenrollmentCampaignHandler implements TaskHandlerInterface
     {
         $scheduler = new SchedulerService(new SchedulerRepository($context->connection->getPdo()));
 
-        try {
-            $this->run($context, $scheduler, new \DateTimeImmutable());
-        } finally {
-            // Re-armed whatever happened: a campaign whose poll died once
-            // must not stop being a campaign.
-            $scheduler->rearmAfter('registration', 'reenrollment_campaign', self::REFERENCE, self::INTERVAL_SECONDS);
-        }
+        RecurringRun::run(
+            $context,
+            'registration',
+            'reenrollment_campaign',
+            function () use ($context, $scheduler): void {
+                $this->run($context, $scheduler, new \DateTimeImmutable());
+            },
+            static function () use ($scheduler): void {
+                // Re-armed whatever happened: a campaign whose poll died once
+                // must not stop being a campaign.
+                $scheduler->rearmAfter(
+                    'registration',
+                    'reenrollment_campaign',
+                    self::REFERENCE,
+                    self::INTERVAL_SECONDS
+                );
+            }
+        );
     }
 
     private function run(TaskContext $context, SchedulerService $scheduler, \DateTimeImmutable $now): void

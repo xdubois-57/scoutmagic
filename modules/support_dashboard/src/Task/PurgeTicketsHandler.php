@@ -10,6 +10,7 @@ namespace Modules\SupportDashboard\Task;
 
 use Core\File\EncryptedFileStorageService;
 use Core\File\FileRepository;
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -53,85 +54,91 @@ class PurgeTicketsHandler implements TaskHandlerInterface
 
     public function handle(array $payload, TaskContext $context): void
     {
-        try {
-            $pdo = $context->connection->getPdo();
-            $tickets = new SupportTicketRepository($pdo, $context->encryption);
-            $fileRepository = new FileRepository($pdo);
-            $storage = new EncryptedFileStorageService(
-                $fileRepository,
-                $context->encryption,
-                $context->storagePath
-            );
-
-            $now = new \DateTimeImmutable();
-            $archives = 0;
-
-            foreach ($tickets->findArchivesToPurge($now) as $entry) {
-                // The file first, the reference second: the reverse order
-                // would leave an orphaned archive on disk if this threw
-                // between the two, which is the one outcome retention
-                // exists to prevent.
-                $storage->delete($entry['archive_file_id']);
-                $tickets->detachArchive($entry['id']);
-                $archives++;
-            }
-
-            // Archives nothing points at any more (#1467): what deleting an
-            // installation used to leave behind, swept here so the ones
-            // already on the disk go too, and any future gap with them.
-            // A day's grace: an archive stored a moment ago and not yet
-            // attached is not an orphan.
-            $orphans = $tickets->findOrphanArchiveFileIds(
-                TicketArchiveIntakeService::STORAGE_SUBDIRECTORY,
-                $now->modify('-1 day')
-            );
-            foreach ($orphans as $fileId) {
-                $storage->delete($fileId);
-            }
-            if ($orphans !== []) {
-                $context->journal->log(
-                    'support_dashboard',
-                    'support_orphan_archives_removed',
-                    'warning',
-                    count($orphans) . ' archive(s) de diagnostic sans ticket supprimée(s).',
-                    ['count' => count($orphans)]
+        RecurringRun::run(
+            $context,
+            'support_dashboard',
+            self::TASK_KEY,
+            static function () use ($context): void {
+                $pdo = $context->connection->getPdo();
+                $tickets = new SupportTicketRepository($pdo, $context->encryption);
+                $fileRepository = new FileRepository($pdo);
+                $storage = new EncryptedFileStorageService(
+                    $fileRepository,
+                    $context->encryption,
+                    $context->storagePath
                 );
-            }
 
-            $cutoff = $now->modify('-' . SupportTicketRepository::TICKET_RETENTION_DAYS . ' days');
-            $expired = $tickets->findIdsCreatedBefore($cutoff);
-            foreach ($expired as $id) {
-                $tickets->delete($id);
-            }
+                $now = new \DateTimeImmutable();
+                $archives = 0;
 
-            // A stored analysis is a summary OF those descriptions, so it
-            // cannot outlive them: keeping it would be holding a digest of
-            // texts that no longer exist anywhere.
-            $analyses = (new SupportTicketAnalysisRepository($pdo, $context->encryption))
-                ->deleteOlderThan($cutoff);
+                foreach ($tickets->findArchivesToPurge($now) as $entry) {
+                    // The file first, the reference second: the reverse order
+                    // would leave an orphaned archive on disk if this threw
+                    // between the two, which is the one outcome retention
+                    // exists to prevent.
+                    $storage->delete($entry['archive_file_id']);
+                    $tickets->detachArchive($entry['id']);
+                    $archives++;
+                }
 
-            if ($archives > 0 || $expired !== [] || $analyses > 0) {
-                // Counts only — which installation reported what is not
-                // something a retention entry needs to carry forward.
-                $context->journal->log(
-                    'support_dashboard',
-                    'support_tickets_purged',
-                    'info',
-                    sprintf(
-                        '%d archive(s) de diagnostic supprimée(s), %d ticket(s) supprimé(s), %d analyse(s) '
-                            . 'supprimée(s).',
-                        $archives,
-                        count($expired),
-                        $analyses
-                    ),
-                    ['archives' => $archives, 'tickets' => count($expired), 'analyses' => $analyses]
+                // Archives nothing points at any more (#1467): what deleting an
+                // installation used to leave behind, swept here so the ones
+                // already on the disk go too, and any future gap with them.
+                // A day's grace: an archive stored a moment ago and not yet
+                // attached is not an orphan.
+                $orphans = $tickets->findOrphanArchiveFileIds(
+                    TicketArchiveIntakeService::STORAGE_SUBDIRECTORY,
+                    $now->modify('-1 day')
                 );
+                foreach ($orphans as $fileId) {
+                    $storage->delete($fileId);
+                }
+                if ($orphans !== []) {
+                    $context->journal->log(
+                        'support_dashboard',
+                        'support_orphan_archives_removed',
+                        'warning',
+                        count($orphans) . ' archive(s) de diagnostic sans ticket supprimée(s).',
+                        ['count' => count($orphans)]
+                    );
+                }
+
+                $cutoff = $now->modify('-' . SupportTicketRepository::TICKET_RETENTION_DAYS . ' days');
+                $expired = $tickets->findIdsCreatedBefore($cutoff);
+                foreach ($expired as $id) {
+                    $tickets->delete($id);
+                }
+
+                // A stored analysis is a summary OF those descriptions, so it
+                // cannot outlive them: keeping it would be holding a digest of
+                // texts that no longer exist anywhere.
+                $analyses = (new SupportTicketAnalysisRepository($pdo, $context->encryption))
+                    ->deleteOlderThan($cutoff);
+
+                if ($archives > 0 || $expired !== [] || $analyses > 0) {
+                    // Counts only — which installation reported what is not
+                    // something a retention entry needs to carry forward.
+                    $context->journal->log(
+                        'support_dashboard',
+                        'support_tickets_purged',
+                        'info',
+                        sprintf(
+                            '%d archive(s) de diagnostic supprimée(s), %d ticket(s) supprimé(s), %d analyse(s) '
+                                . 'supprimée(s).',
+                            $archives,
+                            count($expired),
+                            $analyses
+                        ),
+                        ['archives' => $archives, 'tickets' => count($expired), 'analyses' => $analyses]
+                    );
+                }
+            },
+            static function () use ($context): void {
+                // Rescheduled whatever happened, exactly like the other daily
+                // tasks: a purge that threw must not be a purge that stops.
+                (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))
+                    ->rearmAfter('support_dashboard', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
             }
-        } finally {
-            // Rescheduled whatever happened, exactly like the other daily
-            // tasks: a purge that threw must not be a purge that stops.
-            (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))
-                ->rearmAfter('support_dashboard', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
-        }
+        );
     }
 }

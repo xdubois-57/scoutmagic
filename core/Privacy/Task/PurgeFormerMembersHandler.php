@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Core\Privacy\Task;
 
 use Core\Privacy\Retention\RetentionPurge;
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -23,7 +24,7 @@ use Core\Scheduler\TaskHandlerInterface;
  *
  * A core task, not a module's: the members and the accounts are the
  * core's, and the purge must run whatever modules are enabled. Seeded by
- * `public/scheduler-bootstrap.php`; re-armed in `finally` whether the pass
+ * `public/scheduler-bootstrap.php`; re-armed (RecurringRun) whether the pass
  * worked or threw — daily, or within the hour while former members remain.
  */
 class PurgeFormerMembersHandler implements TaskHandlerInterface
@@ -38,17 +39,24 @@ class PurgeFormerMembersHandler implements TaskHandlerInterface
 
     public function handle(array $payload, TaskContext $context): void
     {
+        /** @var int $remaining set by the run, read by the re-arm (RecurringRun) */
         $remaining = 0;
-        try {
-            $result = (new RetentionPurge($context))->runPass(new \DateTimeImmutable());
-            $remaining = $result['remaining'];
-        } finally {
-            (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))->rearmAfter(
-                'core',
-                self::TASK_KEY,
-                self::REFERENCE,
-                $remaining > 0 ? self::CATCH_UP_SECONDS : self::INTERVAL_SECONDS
-            );
-        }
+        RecurringRun::run(
+            $context,
+            'core',
+            self::TASK_KEY,
+            static function () use ($context, &$remaining): void {
+                $result = (new RetentionPurge($context))->runPass(new \DateTimeImmutable());
+                $remaining = $result['remaining'];
+            },
+            static function () use ($context, &$remaining): void {
+                (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))->rearmAfter(
+                    'core',
+                    self::TASK_KEY,
+                    self::REFERENCE,
+                    $remaining > 0 ? self::CATCH_UP_SECONDS : self::INTERVAL_SECONDS
+                );
+            }
+        );
     }
 }

@@ -104,8 +104,8 @@ class SendBatchHandler implements TaskHandlerInterface
     private const SUSPENDED_KEY = 'lane_suspended';
 
     /**
-     * One batch, then the chain's next link — **in a `finally`**, so that
-     * whatever the batch threw, the remaining recipients still have a
+     * One batch, then the chain's next link — **whether the batch succeeded
+     * or threw**, so that whatever it threw, the remaining recipients still have a
      * successor to send them (issue #1443). Only `MailException` is caught
      * inside the loop; anything else — a `\PDOException`, a
      * `DecryptionException` — used to escape before the re-arm and leave
@@ -119,20 +119,13 @@ class SendBatchHandler implements TaskHandlerInterface
      */
     public function handle(array $payload, TaskContext $context): void
     {
-        $failure = null;
-        $suspended = false;
         try {
             $suspended = $this->sendBatch($context, ($payload[self::SUSPENDED_KEY] ?? false) === true);
         } catch (\Throwable $e) {
-            $failure = $e;
+            $this->afterFailedBatch($payload, $context, $e);
             throw $e;
-        } finally {
-            if ($failure === null) {
-                $this->rearmAfterSuccess($context, $suspended ? [self::SUSPENDED_KEY => true] : []);
-            } else {
-                $this->afterFailedBatch($payload, $context, $failure);
-            }
         }
+        $this->rearmAfterSuccess($context, $suspended ? [self::SUSPENDED_KEY => true] : []);
     }
 
     /**
@@ -296,7 +289,7 @@ class SendBatchHandler implements TaskHandlerInterface
      * After a batch that threw: journal it, and re-arm unless this was the
      * last failure the cap allows.
      *
-     * **Nothing here may throw.** It runs in the `finally` while the
+     * **Nothing here may throw.** It runs in the `catch` while the
      * batch's own exception is on its way out, and the usual reason for
      * that exception — the database — is the reason this would fail too.
      * A re-arm that could not be written is not lost: {@see bootstrap()}

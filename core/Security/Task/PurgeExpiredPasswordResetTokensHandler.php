@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Security\Task;
 
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -35,15 +36,21 @@ class PurgeExpiredPasswordResetTokensHandler implements TaskHandlerInterface
     public function handle(array $payload, TaskContext $context): void
     {
         $pdo = $context->connection->getPdo();
-        try {
-            (new PasswordResetRepository($pdo))->deleteExpired();
-        } finally {
-            // Armed whether the purge worked or threw: a failed occurrence is
-            // marked `failed` and never claimed again, so without a successor the
-            // chain would stay dead until a later web request re-seeded it. The
-            // failure itself still propagates for the scheduler to record.
-            (new SchedulerService(new SchedulerRepository($pdo)))
-                ->rearmAfter('core', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
-        }
+        RecurringRun::run(
+            $context,
+            'core',
+            self::TASK_KEY,
+            static function () use ($pdo): void {
+                (new PasswordResetRepository($pdo))->deleteExpired();
+            },
+            static function () use ($pdo): void {
+                // Armed whether the purge worked or threw: a failed occurrence is
+                // marked `failed` and never claimed again, so without a successor the
+                // chain would stay dead until a later web request re-seeded it. The
+                // failure itself still propagates for the scheduler to record.
+                (new SchedulerService(new SchedulerRepository($pdo)))
+                    ->rearmAfter('core', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
+            }
+        );
     }
 }

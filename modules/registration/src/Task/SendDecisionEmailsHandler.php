@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\Registration\Task;
 
 use Core\Config\ScoutYearService;
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
@@ -59,7 +60,7 @@ use Modules\Registration\Service\RequestEmailService;
  * due date. Only the planning reads the switch.
  *
  * **A recurring poller, re-armed for the next due date.** It re-arms
- * itself (rearm(), in a `finally`, so a failed run does not end the chain)
+ * itself (rearm(), through RecurringRun, so a failed run does not end the chain)
  * for the earliest due date still scheduled, and never later than an
  * hour: the delay is at least an hour, so an e-mail planned after this
  * run is never due before the next one. A full batch re-arms at once.
@@ -106,74 +107,83 @@ class SendDecisionEmailsHandler implements TaskHandlerInterface
         $pdo = $context->connection->getPdo();
         $decisionEmailRepository = new DecisionEmailRepository($pdo);
         $decisionEmails = new DecisionEmailService($decisionEmailRepository, $context->journal);
+        /** @var bool $full set by the run, read by the re-arm (RecurringRun) */
         $full = false;
 
-        try {
-            $due = $decisionEmails->findDue(self::BATCH_SIZE, $this->now ?? new \DateTimeImmutable());
-            $full = count($due) >= self::BATCH_SIZE;
+        RecurringRun::run(
+            $context,
+            'registration',
+            self::TASK_KEY,
+            function () use ($context, $decisionEmailRepository, $decisionEmails, &$full, $pdo): void {
+                $due = $decisionEmails->findDue(self::BATCH_SIZE, $this->now ?? new \DateTimeImmutable());
+                $full = count($due) >= self::BATCH_SIZE;
 
-            $requests = new RegistrationRequestRepository(
-                $pdo,
-                $context->encryption,
-                null,
-                $decisionEmailRepository
-            );
-            $emailService = new RequestEmailService(
-                $requests,
-                $context->mailService->withoutDeferral(),
-                TaskEmailRenderer::create($context),
-                $context->journal,
-                (string) ($context->settings->get('base_url') ?: ''),
-                (string) ($context->settings->get('site_name') ?: 'Unité scoute'),
-                $decisionEmails,
-                new FamilyEmailCopyService($context->settings, $context->journal)
-            );
-            $scoutYears = new ScoutYearService($pdo);
+                $requests = new RegistrationRequestRepository(
+                    $pdo,
+                    $context->encryption,
+                    null,
+                    $decisionEmailRepository
+                );
+                $emailService = new RequestEmailService(
+                    $requests,
+                    $context->mailService->withoutDeferral(),
+                    TaskEmailRenderer::create($context),
+                    $context->journal,
+                    (string) ($context->settings->get('base_url') ?: ''),
+                    (string) ($context->settings->get('site_name') ?: 'Unité scoute'),
+                    $decisionEmails,
+                    new FamilyEmailCopyService($context->settings, $context->journal)
+                );
+                $scoutYears = new ScoutYearService($pdo);
 
-            $counts = [
-                RequestEmailService::SCHEDULED_SENT => 0,
-                RequestEmailService::SCHEDULED_FAILED => 0,
-                RequestEmailService::SCHEDULED_SKIPPED => 0,
-            ];
-            // The label each e-mail names, read once per scout year.
-            $labels = [];
-            $yearLabel = static function (int $scoutYearId) use ($scoutYears, &$labels): string {
-                return $labels[$scoutYearId] ??= (string) ($scoutYears->findById($scoutYearId)['label'] ?? '');
-            };
-            foreach ($due as $email) {
-                $counts[$emailService->sendScheduled($email, $yearLabel)]++;
+                $counts = [
+                    RequestEmailService::SCHEDULED_SENT => 0,
+                    RequestEmailService::SCHEDULED_FAILED => 0,
+                    RequestEmailService::SCHEDULED_SKIPPED => 0,
+                ];
+                // The label each e-mail names, read once per scout year.
+                $labels = [];
+                $yearLabel = static function (int $scoutYearId) use ($scoutYears, &$labels): string {
+                    return $labels[$scoutYearId] ??= (string) ($scoutYears->findById($scoutYearId)['label'] ?? '');
+                };
+                foreach ($due as $email) {
+                    $counts[$emailService->sendScheduled($email, $yearLabel)]++;
+                }
+
+                $recoveryFull = (new DecisionEmailRecoveryService(
+                    $decisionEmailRepository,
+                    $decisionEmails,
+                    $context->userAccounts,
+                    $context->notifications,
+                    $context->journal
+                ))->recover($this->now ?? new \DateTimeImmutable(), self::BATCH_SIZE);
+                $full = $full || $recoveryFull;
+                if ($due === []) {
+                    return;
+                }
+                $context->journal->log(
+                    'registration',
+                    'registration_decision_emails_auto_sent',
+                    'info',
+                    'Envoi automatique des e-mails de décision',
+                    [
+                        'sent' => $counts[RequestEmailService::SCHEDULED_SENT],
+                        'failed' => $counts[RequestEmailService::SCHEDULED_FAILED],
+                        'skipped' => $counts[RequestEmailService::SCHEDULED_SKIPPED],
+                    ]
+                );
+            },
+            static function () use ($decisionEmails, &$full, $pdo): void {
+                SchedulerService::forPdo($pdo)->rearm(
+                    'registration',
+                    self::TASK_KEY,
+                    self::REFERENCE,
+                    $full
+                        ? new \DateTimeImmutable()
+                        : self::nextRun($decisionEmails->nextDueAt(), new \DateTimeImmutable())
+                );
             }
-
-            $recoveryFull = (new DecisionEmailRecoveryService(
-                $decisionEmailRepository,
-                $decisionEmails,
-                $context->userAccounts,
-                $context->notifications,
-                $context->journal
-            ))->recover($this->now ?? new \DateTimeImmutable(), self::BATCH_SIZE);
-            $full = $full || $recoveryFull;
-            if ($due === []) {
-                return;
-            }
-            $context->journal->log(
-                'registration',
-                'registration_decision_emails_auto_sent',
-                'info',
-                'Envoi automatique des e-mails de décision',
-                [
-                    'sent' => $counts[RequestEmailService::SCHEDULED_SENT],
-                    'failed' => $counts[RequestEmailService::SCHEDULED_FAILED],
-                    'skipped' => $counts[RequestEmailService::SCHEDULED_SKIPPED],
-                ]
-            );
-        } finally {
-            SchedulerService::forPdo($pdo)->rearm(
-                'registration',
-                self::TASK_KEY,
-                self::REFERENCE,
-                $full ? new \DateTimeImmutable() : self::nextRun($decisionEmails->nextDueAt(), new \DateTimeImmutable())
-            );
-        }
+        );
     }
 
     /**

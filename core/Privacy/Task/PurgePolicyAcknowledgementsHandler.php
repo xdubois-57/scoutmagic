@@ -15,6 +15,7 @@ use Core\Privacy\Policy\PolicyAcknowledgementRepository;
 use Core\Privacy\Policy\PrivacyPolicyVersion;
 use Core\Privacy\Policy\PrivacyPolicyVersionRepository;
 use Core\Privacy\PrivacyPolicyService;
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -41,7 +42,7 @@ use Core\ScoutYear\ScoutYearResolver;
  * counts (`core` / `privacy_policy_acknowledgements_purged`).
  *
  * A core task, seeded by `public/scheduler-bootstrap.php`; re-armed daily
- * in `finally`, whether the pass worked or threw.
+ * through RecurringRun, whether the pass worked or threw.
  */
 class PurgePolicyAcknowledgementsHandler implements TaskHandlerInterface
 {
@@ -53,37 +54,43 @@ class PurgePolicyAcknowledgementsHandler implements TaskHandlerInterface
     public function handle(array $payload, TaskContext $context): void
     {
         $pdo = $context->connection->getPdo();
-        try {
-            $before = AppClock::now()->modify('-' . PrivacyPolicyService::RETENTION_YEARS . ' years');
-            $currentYear = (new ScoutYearResolver(
-                new ScoutYearService($pdo),
-                $context->settings,
-                new MemberYearRepository($pdo)
-            ))->getCurrentPublicYear();
-            $acknowledgements = (new PolicyAcknowledgementRepository($pdo, $context->encryption))
-                ->purgeOlderThan($before, $currentYear['id']);
+        RecurringRun::run(
+            $context,
+            'core',
+            self::TASK_KEY,
+            static function () use ($context, $pdo): void {
+                $before = AppClock::now()->modify('-' . PrivacyPolicyService::RETENTION_YEARS . ' years');
+                $currentYear = (new ScoutYearResolver(
+                    new ScoutYearService($pdo),
+                    $context->settings,
+                    new MemberYearRepository($pdo)
+                ))->getCurrentPublicYear();
+                $acknowledgements = (new PolicyAcknowledgementRepository($pdo, $context->encryption))
+                    ->purgeOlderThan($before, $currentYear['id']);
 
-            $cited = $context->privacy()->citedPolicyVersions();
-            $versions = $cited === null ? 0 : (new PrivacyPolicyVersionRepository($pdo))->deleteUncited(
-                $before,
-                [...$cited, ...self::inForce($context)]
-            );
-
-            // One line a pass that removed something, with counts only —
-            // never an address nor who took note of what.
-            if ($acknowledgements > 0 || $versions > 0) {
-                $context->journal->log(
-                    'core',
-                    'privacy_policy_acknowledgements_purged',
-                    'info',
-                    'Purge des prises de connaissance de la politique de protection des données.',
-                    ['acknowledgements' => $acknowledgements, 'versions' => $versions]
+                $cited = $context->privacy()->citedPolicyVersions();
+                $versions = $cited === null ? 0 : (new PrivacyPolicyVersionRepository($pdo))->deleteUncited(
+                    $before,
+                    [...$cited, ...self::inForce($context)]
                 );
+
+                // One line a pass that removed something, with counts only —
+                // never an address nor who took note of what.
+                if ($acknowledgements > 0 || $versions > 0) {
+                    $context->journal->log(
+                        'core',
+                        'privacy_policy_acknowledgements_purged',
+                        'info',
+                        'Purge des prises de connaissance de la politique de protection des données.',
+                        ['acknowledgements' => $acknowledgements, 'versions' => $versions]
+                    );
+                }
+            },
+            static function () use ($pdo): void {
+                (new SchedulerService(new SchedulerRepository($pdo)))
+                    ->rearmAfter('core', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
             }
-        } finally {
-            (new SchedulerService(new SchedulerRepository($pdo)))
-                ->rearmAfter('core', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
-        }
+        );
     }
 
     /**

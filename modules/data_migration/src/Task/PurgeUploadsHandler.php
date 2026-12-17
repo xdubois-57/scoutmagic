@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\DataMigration\Task;
 
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -22,8 +23,8 @@ use Modules\DataMigration\Service\UploadStorage;
  * personal data, and « au plus tard 24 heures après » is what the page and
  * the RGPD page promise.
  *
- * Seeded from the module's block in public/index.php and re-armed in a
- * `finally`, through `rearmAfter()`, like every recurring chain.
+ * Seeded from the module's block in public/index.php and re-armed through
+ * `Core\Scheduler\RecurringRun` and `rearmAfter()`, like every recurring chain.
  */
 final class PurgeUploadsHandler implements TaskHandlerInterface
 {
@@ -39,25 +40,31 @@ final class PurgeUploadsHandler implements TaskHandlerInterface
     {
         $pdo = $context->connection->getPdo();
 
-        try {
-            $result = (new UploadPurger(
-                new RunRepository($pdo, $context->encryption),
-                new UploadStorage($context->storagePath)
-            ))->purge();
+        RecurringRun::run(
+            $context,
+            self::MODULE_ID,
+            self::TASK_KEY,
+            static function () use ($context, $pdo): void {
+                $result = (new UploadPurger(
+                    new RunRepository($pdo, $context->encryption),
+                    new UploadStorage($context->storagePath)
+                ))->purge();
 
-            if ($result['files'] > 0 || $result['orphans'] > 0) {
-                // Counts only: a file name can be a person's.
-                $context->journal->log(
-                    self::MODULE_ID,
-                    'uploads_purged',
-                    'info',
-                    'Fichiers de migration de données supprimés au terme de leur conservation',
-                    $result
-                );
+                if ($result['files'] > 0 || $result['orphans'] > 0) {
+                    // Counts only: a file name can be a person's.
+                    $context->journal->log(
+                        self::MODULE_ID,
+                        'uploads_purged',
+                        'info',
+                        'Fichiers de migration de données supprimés au terme de leur conservation',
+                        $result
+                    );
+                }
+            },
+            static function () use ($pdo): void {
+                (new SchedulerService(new SchedulerRepository($pdo)))
+                    ->rearmAfter(self::MODULE_ID, self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
             }
-        } finally {
-            (new SchedulerService(new SchedulerRepository($pdo)))
-                ->rearmAfter(self::MODULE_ID, self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
-        }
+        );
     }
 }

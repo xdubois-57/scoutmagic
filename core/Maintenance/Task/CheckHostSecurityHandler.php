@@ -19,6 +19,7 @@ use Core\Maintenance\Health\Security\HostSecurityStore;
 use Core\Maintenance\Health\Security\HttpReferenceSource;
 use Core\Maintenance\Health\Security\ReferenceSource;
 use Core\Maintenance\Health\Security\WebRuntimeFacts;
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -37,7 +38,7 @@ use Core\System\CronExecutionFacts;
  * directly, through the connection — that is the server's version, not
  * this process's.
  *
- * **Re-armed whatever happens**, from a `finally`: a source that fails is
+ * **Re-armed whatever happens**, through RecurringRun: a source that fails is
  * already absorbed by the service, and anything worse must still leave the
  * chain alive for next week. The next occurrence is:
  *
@@ -86,57 +87,63 @@ final class CheckHostSecurityHandler implements TaskHandlerInterface
         /** @var array<string, string> $waiting contexts still within their retry window, and why */
         $waiting = [];
 
-        try {
-            $pdo = $context->connection->getPdo();
-            $store = new HostSecurityStore($context->settings);
-            $store->register();
+        RecurringRun::run(
+            $context,
+            'core',
+            self::TASK_KEY,
+            function () use (&$complete, $context, $rerun, &$waiting): void {
+                $pdo = $context->connection->getPdo();
+                $store = new HostSecurityStore($context->settings);
+                $store->register();
 
-            $now = time();
-            $web = WebRuntimeFacts::read($context->settings);
-            $cron = CronExecutionFacts::read($context->settings);
+                $now = time();
+                $web = WebRuntimeFacts::read($context->settings);
+                $cron = CronExecutionFacts::read($context->settings);
 
-            // When each context was first found unmeasured: carried over
-            // from the last snapshot while the gap lasts, dropped with it.
-            $previous = $store->latest();
-            $since = [];
-            $overdue = [];
-            $gapsWithinWindow = [];
-            foreach (HostInventory::gaps($web, $cron, $now) as $gapContext => $kind) {
-                $since[$gapContext] = $previous?->measurementGaps[$gapContext] ?? $now;
-                if ($now - $since[$gapContext] >= HostSecuritySnapshot::MEASUREMENT_RETRY_SECONDS) {
-                    $overdue[] = $gapContext;
-                } else {
-                    $gapsWithinWindow[$gapContext] = $kind;
+                // When each context was first found unmeasured: carried over
+                // from the last snapshot while the gap lasts, dropped with it.
+                $previous = $store->latest();
+                $since = [];
+                $overdue = [];
+                $gapsWithinWindow = [];
+                foreach (HostInventory::gaps($web, $cron, $now) as $gapContext => $kind) {
+                    $since[$gapContext] = $previous?->measurementGaps[$gapContext] ?? $now;
+                    if ($now - $since[$gapContext] >= HostSecuritySnapshot::MEASUREMENT_RETRY_SECONDS) {
+                        $overdue[] = $gapContext;
+                    } else {
+                        $gapsWithinWindow[$gapContext] = $kind;
+                    }
                 }
+
+                $components = HostInventory::collect(
+                    $web,
+                    $cron,
+                    self::serverAttribute($pdo, \PDO::ATTR_DRIVER_NAME),
+                    self::serverAttribute($pdo, \PDO::ATTR_SERVER_VERSION),
+                    $now,
+                    $overdue
+                );
+
+                $snapshot = (new HostSecurityService($store, $this->source ?? new HttpReferenceSource()))
+                    ->refresh($components, $now, $since, $rerun !== null);
+                $complete = $snapshot->complete;
+                // Only a run that saved its snapshot may ask to come back
+                // within the hour: the snapshot is what carries the moment a
+                // gap was first seen, so a run that failed before saving would
+                // restart the 48-hour window every hour and never reach it.
+                // A failed run falls through to the weekly occurrence.
+                $waiting = $gapsWithinWindow;
+
+                (new OperationalAlertService(
+                    new OperationalAlertRepository($pdo),
+                    $context->notifications,
+                    $context->journal
+                ))->run(HostSecurityAlertCheck::forSnapshot($snapshot));
+            },
+            function () use (&$complete, $context, $rerun, &$waiting): void {
+                $this->scheduleNext($context, $complete, $rerun, $waiting);
             }
-
-            $components = HostInventory::collect(
-                $web,
-                $cron,
-                self::serverAttribute($pdo, \PDO::ATTR_DRIVER_NAME),
-                self::serverAttribute($pdo, \PDO::ATTR_SERVER_VERSION),
-                $now,
-                $overdue
-            );
-
-            $snapshot = (new HostSecurityService($store, $this->source ?? new HttpReferenceSource()))
-                ->refresh($components, $now, $since, $rerun !== null);
-            $complete = $snapshot->complete;
-            // Only a run that saved its snapshot may ask to come back
-            // within the hour: the snapshot is what carries the moment a
-            // gap was first seen, so a run that failed before saving would
-            // restart the 48-hour window every hour and never reach it.
-            // A failed run falls through to the weekly occurrence.
-            $waiting = $gapsWithinWindow;
-
-            (new OperationalAlertService(
-                new OperationalAlertRepository($pdo),
-                $context->notifications,
-                $context->journal
-            ))->run(HostSecurityAlertCheck::forSnapshot($snapshot));
-        } finally {
-            $this->scheduleNext($context, $complete, $rerun, $waiting);
-        }
+        );
     }
 
     /** A PDO attribute of the server, null when it cannot be read — also the cron's comparison. */
