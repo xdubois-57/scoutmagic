@@ -389,7 +389,9 @@ class BatchVerificationServiceTest extends TestCase
 
         $this->assertSame(['discarded' => 2, 'filesKept' => 2], $result);
         $this->assertCount(1, $this->lines->findByBatch($this->batchId));
-        $this->assertNotNull($this->files->findById($discardedLine->fileId));
+        $record = $this->files->findById($discardedLine->fileId);
+        $this->assertNotNull($record);
+        $this->assertSame('superadmin', $record->roleMin, 'a discarded certificate is not served any more');
         $row = $this->pdo->query(
             "SELECT level, description, context FROM event_log
              WHERE event_type = 'attestation_batch_selection_committed'"

@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace Tests\Core\File;
 
 use Core\File\EncryptedFileStorageService;
+use Core\File\FileAccessGuard;
 use Core\File\FileRepository;
 use Core\File\StoredFileNotRemovedException;
 use Core\Security\EncryptionService;
+use Core\Security\Role;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\UnremovableFiles;
+use Tests\Support\UnsearchableAfterUnlinkFiles;
 use Tests\Support\UnsearchableFiles;
 
 #[\PHPUnit\Framework\Attributes\Group('database')]
@@ -276,5 +279,43 @@ class EncryptedFileStorageServiceTest extends TestCase
         }
 
         $this->assertSame('intendant', $this->fileRepository->findById($fileId)?->roleMin);
+    }
+
+    /** The directory loses its search right as the removal fails: « gone » cannot be believed. */
+    public function testAFileThatSeemsGoneBecauseTheDirectoryBecameUnsearchableIsKept(): void
+    {
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $service = new EncryptedFileStorageService(
+            $this->fileRepository, $encryption, UnsearchableAfterUnlinkFiles::root()
+        );
+        $fileId = $this->fileRepository->create(
+            'finance/receipts/vanishing.pdf.enc', 'vanishing.pdf', 'application/pdf', 7, 'intendant', null, null, true
+        );
+
+        $this->assertFalse($service->tryDelete($fileId));
+        $this->assertNotNull($this->fileRepository->findById($fileId));
+    }
+
+    /**
+     * What the guard answers once a withdrawn file's bytes stayed: the member
+     * it was scoped to is refused where he was let in before, whichever
+     * caller dropped the reference (issue #1705).
+     */
+    public function testTheMemberAFileWasScopedToIsRefusedOnceItsBytesStayedAfterWithdrawal(): void
+    {
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $service = new EncryptedFileStorageService($this->fileRepository, $encryption, UnremovableFiles::root());
+        $fileId = $this->fileRepository->create(
+            'attestations/documents/stuck.pdf.enc', 'stuck.pdf', 'application/pdf', 7, 'identified',
+            'attestations', null, true, 42
+        );
+        $member = new FileAccessGuard($this->fileRepository, Role::IDENTIFIED, [42]);
+        $this->assertNotNull($member->check($fileId), 'the linked member could download it before');
+
+        $service->tryDelete($fileId);
+
+        $this->assertNull($member->check($fileId));
+        $this->assertNull((new FileAccessGuard($this->fileRepository, Role::CHIEF, []))->check($fileId));
+        $this->assertNotNull($this->fileRepository->findById($fileId));
     }
 }

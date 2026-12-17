@@ -235,7 +235,10 @@ class EncryptedFileStorageService
 
         @unlink($path);
         clearstatcache(true, $path);
-        if (file_exists($path)) {
+        // « Gone » is believed only when the directory can still be searched:
+        // a refusal followed by a directory that lost its search right
+        // answers « no such file » for bytes that are still there.
+        if (file_exists($path) || !$this->absenceIsConfirmed($path)) {
             throw new StoredFileNotRemovedException();
         }
     }
