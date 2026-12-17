@@ -166,6 +166,16 @@ class EncryptedFileStorageService
      * bytes are already gone. A caller that must delete other rows first,
      * inside a transaction, takes the record, deletes the rows, and calls
      * deleteBlob() once they are committed.
+     *
+     * When the blob itself cannot be removed, the record is KEPT and
+     * {@see StoredFileNotRemovedException} is thrown (issue #1705): a
+     * record that went with a file that stayed would leave encrypted bytes
+     * nothing references and nothing will ever delete — an erasure the
+     * caller believes done. A caller that cleans up after another failure
+     * and must not replace it uses {@see tryDelete()}; a purge that runs
+     * again on its next pass lets the exception stop that file only.
+     *
+     * @throws StoredFileNotRemovedException the bytes are still on the disk
      */
     public function delete(int $fileId): void
     {
@@ -179,14 +189,41 @@ class EncryptedFileStorageService
     }
 
     /**
+     * {@see delete()} for the cleanup that follows another failure, which
+     * must not replace it: returns false instead of throwing when the bytes
+     * could not be removed, and the record is kept then too — so the file
+     * stays findable, which a swallowed failure would not have left.
+     *
+     * @return bool true when nothing of the file remains (or none was named)
+     */
+    public function tryDelete(int $fileId): bool
+    {
+        try {
+            $this->delete($fileId);
+        } catch (StoredFileNotRemovedException) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
      * Unlinks the encrypted file on disk and leaves its FileRecord alone.
      * Not an error when the blob is already gone.
+     *
+     * @throws StoredFileNotRemovedException the bytes are still there once
+     *         the attempt is made (what the `unlink` answered is not
+     *         trusted, only what is left on the disk)
      */
     public function deleteBlob(FileRecord $file): void
     {
         $path = $this->storagePath . '/' . $file->relativePath;
         if (is_file($path)) {
             @unlink($path);
+            clearstatcache(true, $path);
+            if (file_exists($path)) {
+                throw new StoredFileNotRemovedException();
+            }
         }
     }
 }

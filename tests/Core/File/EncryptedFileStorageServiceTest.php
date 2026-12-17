@@ -6,8 +6,10 @@ namespace Tests\Core\File;
 
 use Core\File\EncryptedFileStorageService;
 use Core\File\FileRepository;
+use Core\File\StoredFileNotRemovedException;
 use Core\Security\EncryptionService;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\UnremovableFiles;
 
 #[\PHPUnit\Framework\Attributes\Group('database')]
 class EncryptedFileStorageServiceTest extends TestCase
@@ -133,6 +135,79 @@ class EncryptedFileStorageServiceTest extends TestCase
         $this->service->deleteBlob($file);
 
         $this->addToAssertionCount(1);
+    }
+
+    /**
+     * A service whose files cannot be removed (issue #1705), and the id of
+     * a record naming one — what a read-only volume or a lock leaves.
+     *
+     * @return array{0: EncryptedFileStorageService, 1: int}
+     */
+    private function storageThatCannotRemove(): array
+    {
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $service = new EncryptedFileStorageService($this->fileRepository, $encryption, UnremovableFiles::root());
+        $fileId = $this->fileRepository->create(
+            'finance/receipts/stuck.pdf.enc',
+            'stuck.pdf',
+            'application/pdf',
+            7,
+            'intendant',
+            null,
+            null,
+            true
+        );
+
+        return [$service, $fileId];
+    }
+
+    public function testDeleteBlobThatCannotUnlinkRaisesInsteadOfPretendingItWentThrough(): void
+    {
+        [$service, $fileId] = $this->storageThatCannotRemove();
+        $file = $this->fileRepository->findById($fileId);
+
+        $this->expectException(StoredFileNotRemovedException::class);
+
+        $service->deleteBlob($file);
+    }
+
+    public function testDeleteKeepsTheRecordWhenTheBytesCannotBeRemoved(): void
+    {
+        [$service, $fileId] = $this->storageThatCannotRemove();
+
+        try {
+            $service->delete($fileId);
+            $this->fail('A file that stays on the disk must not be reported deleted.');
+        } catch (StoredFileNotRemovedException $e) {
+            // The record is what lets a later pass find the file and try
+            // again; without it the bytes would be unreachable for good.
+            $this->assertNotNull($this->fileRepository->findById($fileId));
+            $this->assertStringNotContainsString('stuck', $e->getMessage());
+        }
+    }
+
+    public function testTryDeleteReportsFalseAndKeepsTheRecordInsteadOfThrowing(): void
+    {
+        [$service, $fileId] = $this->storageThatCannotRemove();
+
+        $this->assertFalse($service->tryDelete($fileId));
+        $this->assertNotNull($this->fileRepository->findById($fileId));
+    }
+
+    public function testTryDeleteOfARemovableFileDeletesBothAndReportsTrue(): void
+    {
+        $fileId = $this->service->store('content', 'application/pdf', 'a.pdf', 'finance/receipts', 'intendant');
+        $file = $this->fileRepository->findById($fileId);
+
+        $this->assertTrue($this->service->tryDelete($fileId));
+
+        $this->assertFileDoesNotExist($this->storagePath . '/' . $file->relativePath);
+        $this->assertNull($this->fileRepository->findById($fileId));
+    }
+
+    public function testTryDeleteOfAnUnknownFileIsTrueBecauseNothingRemains(): void
+    {
+        $this->assertTrue($this->service->tryDelete(9999));
     }
 
     public function testDeleteOfUnknownFileIdIsANoOp(): void
