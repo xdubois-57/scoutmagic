@@ -1048,7 +1048,8 @@ class MigrationRunner
                 'core',
                 'schema_drop_deferred',
                 'info',
-                'Suppression de colonne reportée : la colonne contient encore des valeurs',
+                'Suppression de colonne reportée : la colonne contient encore des valeurs '
+                    . 'ou son contenu n\'a pas pu être vérifié',
                 ['table' => (string) $drop['table'], 'column' => (string) $drop['column']]
             );
         } catch (\Throwable) {

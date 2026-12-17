@@ -1391,13 +1391,10 @@ class RestoreBackupRoundTripTest extends TestCase
         $context = $this->journalContextOf('schema_drop_deferred');
         $this->assertSame(['table' => 'drop_probe', 'column' => 'legacy'], $context);
         $this->assertContains('backup_restored', $this->journalTypes(), 'A drop that waits is not a failure.');
-        $this->assertSame(
-            1,
-            (int) $this->pdo()->query('SELECT COUNT(*) FROM information_schema.COLUMNS '
-                . "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'drop_probe' AND COLUMN_NAME = 'legacy'")
-                ->fetchColumn(),
-            'The column that still holds a value is kept.'
-        );
+        $columns = $this->pdo()->prepare('SELECT COUNT(*) FROM information_schema.COLUMNS '
+            . 'WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?');
+        $columns->execute(['drop_probe', 'legacy']);
+        $this->assertSame(1, (int) $columns->fetchColumn(), 'The column that still holds a value is kept.');
     }
 
     /**
@@ -1941,11 +1938,10 @@ class RestoreBackupRoundTripTest extends TestCase
         );
         file_put_contents($schema . '/drops.sql', "ALTER TABLE drop_probe DROP EMPTY COLUMN legacy;\n");
 
-        $this->pdo()->exec('CREATE TABLE drop_probe (id INT UNSIGNED NOT NULL AUTO_INCREMENT, '
-            . 'legacy VARCHAR(50) NULL, PRIMARY KEY (id)) ENGINE=InnoDB');
-        $this->pdo()->exec(
-            'INSERT INTO drop_probe (legacy) VALUES (' . ($holdsAValue ? "'valeur fictive'" : 'NULL') . ')'
-        );
+        $this->pdo()->prepare('CREATE TABLE drop_probe (id INT UNSIGNED NOT NULL AUTO_INCREMENT, '
+            . 'legacy VARCHAR(50) NULL, PRIMARY KEY (id)) ENGINE=InnoDB')->execute();
+        $this->pdo()->prepare('INSERT INTO drop_probe (legacy) VALUES (?)')
+            ->execute([$holdsAValue ? 'valeur fictive' : null]);
     }
 
     private function createSchema(): void

@@ -402,11 +402,10 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
         );
         file_put_contents($schema . '/drops.sql', "ALTER TABLE drop_probe DROP EMPTY COLUMN legacy;\n");
 
-        $this->pdo()->exec('CREATE TABLE drop_probe (id INT UNSIGNED NOT NULL AUTO_INCREMENT, '
-            . 'legacy VARCHAR(50) NULL, PRIMARY KEY (id)) ENGINE=InnoDB');
-        $this->pdo()->exec(
-            'INSERT INTO drop_probe (legacy) VALUES (' . ($holdsAValue ? "'valeur fictive'" : 'NULL') . ')'
-        );
+        $this->pdo()->prepare('CREATE TABLE drop_probe (id INT UNSIGNED NOT NULL AUTO_INCREMENT, '
+            . 'legacy VARCHAR(50) NULL, PRIMARY KEY (id)) ENGINE=InnoDB')->execute();
+        $this->pdo()->prepare('INSERT INTO drop_probe (legacy) VALUES (?)')
+            ->execute([$holdsAValue ? 'valeur fictive' : null]);
     }
 
     private function devChannelSettings(): SettingService
