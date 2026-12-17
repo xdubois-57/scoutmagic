@@ -902,11 +902,22 @@ class RentalPaymentService
     public function movementsFor(RentalBooking $booking): array
     {
         $receivableId = $this->receivableIdOf($booking);
-        if ($receivableId === null || $this->receivables === null) {
+        if ($receivableId === null) {
             return [];
         }
 
-        return $this->receivables->getReceivableMovements(self::SOURCE_MODULE, $receivableId);
+        return $this->movementsOfReceivable($receivableId);
+    }
+
+    /**
+     * The same movements, for a receivable id already known — what the
+     * nightly sweep of payment facts has in hand (#1828).
+     *
+     * @return list<ReceivableMovement>
+     */
+    public function movementsOfReceivable(int $receivableId): array
+    {
+        return $this->receivables?->getReceivableMovements(self::SOURCE_MODULE, $receivableId) ?? [];
     }
 
     /**

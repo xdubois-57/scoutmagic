@@ -618,6 +618,80 @@ class RentalRetentionServiceTest extends TestCase
         $this->assertSame(0, $this->countReceivables());
     }
 
+    /**
+     * What Finance's own purge leaves behind: the movement is gone, the
+     * receivable keeps only the amount it had allocated (#1828).
+     */
+    private function financePurgesThePayments(): void
+    {
+        $this->pdo->exec('DELETE FROM finance_receivable_allocations');
+        $this->pdo->exec('DELETE FROM finance_transactions');
+        $this->pdo->exec('UPDATE finance_expected_receivables SET purged_allocated_cents = 45000');
+    }
+
+    private function lastPaymentOn(RentalBooking $booking): ?string
+    {
+        $value = $this->pdo->query('SELECT last_payment_on FROM rental_bookings WHERE id = ' . $booking->id)
+            ->fetchColumn();
+
+        return $value === false || $value === null ? null : substr((string) $value, 0, 10);
+    }
+
+    public function testAPaymentFinanceHasPurgedStillKeepsTheBookingForItsOwnRetention(): void
+    {
+        $booking = $this->createBooking('LOC-2A3B4C', '2018-07-01', '2018-07-04');
+        $this->payments->ensureReceivable($booking, $this->paymentSettings());
+        $this->imputePayment($booking, '2022-10-03');
+
+        // The night the payment is still in Finance: nothing goes, and the
+        // date is kept on the booking.
+        $this->assertSame(0, $this->service->purge(new \DateTimeImmutable('2026-01-01')));
+        $this->assertSame('2022-10-03', $this->lastPaymentOn($booking));
+
+        // Finance then lets the movement go, on its shorter retention.
+        $this->financePurgesThePayments();
+
+        $this->assertSame(0, $this->service->purge(new \DateTimeImmutable('2026-01-02')));
+        $this->assertSame(1, $this->countBookings());
+        $this->assertSame('2022-10-03', $this->lastPaymentOn($booking), 'a purged entry must not erase the date');
+    }
+
+    public function testTheBookingGoesOnceTheKeptPaymentIsOutOfRetentionToo(): void
+    {
+        $booking = $this->createBooking('LOC-2A3B4C', '2018-07-01', '2018-07-04');
+        $this->payments->ensureReceivable($booking, $this->paymentSettings());
+        $this->imputePayment($booking, '2018-07-10');
+        $this->service->recordPaymentFacts();
+        $this->financePurgesThePayments();
+
+        $this->assertSame(1, $this->service->purge(new \DateTimeImmutable('2026-01-01')));
+        $this->assertSame(0, $this->countBookings());
+    }
+
+    public function testTheRecordedPaymentDateOnlyMovesForward(): void
+    {
+        $booking = $this->createBooking('LOC-2A3B4C', '2018-07-01', '2018-07-04');
+        $this->payments->ensureReceivable($booking, $this->paymentSettings());
+        $this->imputePayment($booking, '2022-10-03');
+        $this->service->recordPaymentFacts();
+
+        $this->bookingRepository->recordLastPayment($booking->id, '2020-01-01');
+        $this->assertSame('2022-10-03', $this->lastPaymentOn($booking));
+
+        $this->bookingRepository->recordLastPayment($booking->id, '2023-02-02');
+        $this->assertSame('2023-02-02', $this->lastPaymentOn($booking));
+    }
+
+    public function testABookingWithNoPaymentRecordsNoDate(): void
+    {
+        $booking = $this->createBooking('LOC-2A3B4C', '2018-07-01', '2018-07-04');
+        $this->payments->ensureReceivable($booking, $this->paymentSettings());
+
+        $this->service->recordPaymentFacts();
+
+        $this->assertNull($this->lastPaymentOn($booking));
+    }
+
     /** A payment matched to the booking's receivable by its communication, booked on $date. */
     private function imputePayment(RentalBooking $booking, string $date): void
     {

@@ -85,6 +85,21 @@ final class RentalBookingRetentionQueryOnMysqlTest extends TestCase
         $this->assertSame(['LOC-2A3B4C', 'LOC-6E7F8G'], $found);
     }
 
+    public function testTheLastPaymentOnTheCutoffDayIsOutOfRetentionAndTheNextDayIsNot(): void
+    {
+        $onTheDay = $this->booking('LOC-8G9H2J', '2018-07-04', '2018-06-01 10:00:00', null);
+        $dayAfter = $this->booking('LOC-9H2J3K', '2018-07-04', '2018-06-01 10:00:00', null);
+        $this->bookings->recordLastPayment($onTheDay, self::CUTOFF);
+        $this->bookings->recordLastPayment($dayAfter, '2018-09-01');
+
+        $found = array_map(
+            static fn($booking): string => $booking->reference,
+            $this->bookings->findOutOfRetention(self::CUTOFF)
+        );
+
+        $this->assertSame(['LOC-8G9H2J'], $found);
+    }
+
     private function booking(string $reference, string $departure, string $receivedAt, ?string $finalAt): int
     {
         $created = $this->bookings->create(

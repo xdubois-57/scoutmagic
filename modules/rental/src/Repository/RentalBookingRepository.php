@@ -1518,7 +1518,8 @@ class RentalBookingRepository
      * moved to 2010 vanish the next night — with the history that recorded
      * the move. The last payment imputed to its receivable is the other
      * fact, and lives in Finance: the caller checks it
-     * (`RentalRetentionService`).
+     * (`RentalRetentionService`), and `last_payment_on` keeps the date once
+     * Finance has purged the movement that carried it (#1828).
      *
      * Every status, deliberately: a refused request holds the same
      * enquirer's name and address as a completed stay, and there is no
@@ -1537,13 +1538,48 @@ class RentalBookingRepository
             self::SELECT_BOOKINGS
             . ' WHERE b.departure_date <= ? AND b.received_at < ?'
             . ' AND (b.final_at IS NULL OR b.final_at < ?)'
+            . ' AND (b.last_payment_on IS NULL OR b.last_payment_on <= ?)'
             . ' AND NOT EXISTS (SELECT 1 FROM entity_changes c WHERE c.entity_type = ?'
             . ' AND c.entity_id = b.id AND c.created_at >= ?)'
             . ' ORDER BY b.id ASC'
         );
-        $stmt->execute([$cutoff, $dayAfter, $dayAfter, self::HISTORY_ENTITY_TYPE, $dayAfter]);
+        $stmt->execute([$cutoff, $dayAfter, $dayAfter, $cutoff, self::HISTORY_ENTITY_TYPE, $dayAfter]);
 
         return array_map(fn(array $row) => $this->hydrate($row), $stmt->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    /**
+     * The bookings that hold a receivable in Finance, id to receivable id —
+     * what the nightly sweep of payment facts walks (#1828).
+     *
+     * @return array<int, int>
+     */
+    public function receivableIds(): array
+    {
+        $rows = $this->pdo->query(
+            'SELECT id, rental_receivable_id FROM rental_bookings WHERE rental_receivable_id IS NOT NULL ORDER BY id'
+        )->fetchAll(\PDO::FETCH_ASSOC);
+
+        $ids = [];
+        foreach ($rows as $row) {
+            $ids[(int) $row['id']] = (int) $row['rental_receivable_id'];
+        }
+
+        return $ids;
+    }
+
+    /**
+     * Keeps $date (`Y-m-d`) as the booking's latest payment fact (#1828).
+     * Never moves backwards: a detached or corrected payment does not
+     * shorten a retention that was already running.
+     */
+    public function recordLastPayment(int $bookingId, string $date): void
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE rental_bookings SET last_payment_on = ?'
+            . ' WHERE id = ? AND (last_payment_on IS NULL OR last_payment_on < ?)'
+        );
+        $stmt->execute([$date, $bookingId, $date]);
     }
 
     public function deleteById(int $id): void

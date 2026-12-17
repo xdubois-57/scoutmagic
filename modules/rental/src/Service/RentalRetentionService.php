@@ -37,7 +37,8 @@ use Modules\Rental\Repository\RentalStayRepository;
  * **The date compared is the booking's last fact, not its departure**
  * (#1533): the most recent of the stay's departure, the request's
  * receipt, its passage to a final state, the last entry of its history and
- * the last payment imputed to its receivable. The departure is a date a
+ * the last payment imputed to its receivable (kept on the booking, because
+ * Finance forgets it sooner — #1828). The departure is a date a
  * manager edits; the others are not. Reading it alone let a booking
  * received last week and moved to 2010 vanish the next night, with the
  * history that recorded the move.
@@ -129,6 +130,11 @@ class RentalRetentionService
      */
     public function purge(\DateTimeImmutable $today): int
     {
+        // Before anything is decided, and whatever the cutoff: Finance
+        // purges its movements on its own, shorter retention (#1828), and
+        // what it no longer holds cannot be read back.
+        $this->recordPaymentFacts();
+
         $cutoff = $this->cutoffDate($today);
         if ($cutoff === null) {
             // No accounting year has closed long enough ago. On a young
@@ -169,6 +175,40 @@ class RentalRetentionService
     }
 
     /**
+     * Keeps, on each booking, the date of the last payment its receivable
+     * shows (#1828). Finance deletes a movement after its own retention
+     * (5 years by default, against 7 here) and what stays in its place
+     * carries no date, so a payment stopped counting as the booking's last
+     * fact the day Finance purged it, and the booking left up to two years
+     * before the delay the renter was told.
+     *
+     * Run every night by the purge itself, ahead of its decision: a payment
+     * is imported or reconciled years before Finance lets go of it, and no
+     * call of this module is made when Finance matches a transfer on its
+     * own, so only a look at the receivable can see it. The date only moves
+     * forward — a payment detached afterwards keeps the booking a little
+     * longer, never shorter. Without Finance, or when it cannot answer,
+     * nothing is recorded and the next night tries again.
+     */
+    public function recordPaymentFacts(): void
+    {
+        if ($this->payments === null) {
+            return;
+        }
+
+        foreach ($this->bookingRepository->receivableIds() as $bookingId => $receivableId) {
+            try {
+                $lastPayment = self::lastPaymentDate($this->payments->movementsOfReceivable($receivableId));
+            } catch (\Throwable) {
+                continue;
+            }
+            if ($lastPayment !== null) {
+                $this->bookingRepository->recordLastPayment($bookingId, $lastPayment);
+            }
+        }
+    }
+
+    /**
      * Whether a payment was imputed to the booking's receivable after the
      * cutoff (#1533): the last fact about a booking that Finance holds
      * rather than this module. Its booking date, or the day a person
@@ -195,7 +235,8 @@ class RentalRetentionService
      * The last payment fact among a receivable's movements (`Y-m-d`), or
      * null when there is none: each movement's booking date, or the day a
      * person reconciled it, whichever is later. The entry standing for
-     * movements Finance already purged has no date and counts for nothing.
+     * movements Finance already purged has no date and counts for nothing: the
+     * date `recordPaymentFacts()` kept on the booking stands in for it.
      * The erasure preview reads the same date (#1533), so the day it
      * announces is the day this purge acts.
      *

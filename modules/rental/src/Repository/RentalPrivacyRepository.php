@@ -181,10 +181,10 @@ class RentalPrivacyRepository
      *
      * The last fact is what the retention purge reads (#1533): the most
      * recent of the departure, the request's receipt, its passage to a
-     * final state and the last entry of its history. The last payment,
-     * which lives in Finance, is not read here: the caller adds it through
-     * the receivable this returns, and asks yearEndOf() again when it is
-     * the later date.
+     * final state, the last entry of its history and the last payment this
+     * module kept (#1828). The payments Finance still holds are not read
+     * here: the caller adds the latest through the receivable this
+     * returns, and asks yearEndOf() again when it is the later date.
      *
      * @param list<int> $bookingIds
      * @return list<array{id: int, last_fact: string, year_end: ?string, receivable_id: ?int}>
@@ -192,7 +192,7 @@ class RentalPrivacyRepository
     public function keptBookings(array $bookingIds): array
     {
         $rows = $this->rows->fetchAll(
-            "SELECT b.id, b.departure_date, b.received_at, b.final_at, b.rental_receivable_id,
+            "SELECT b.id, b.departure_date, b.received_at, b.final_at, b.last_payment_on, b.rental_receivable_id,
                 (SELECT MAX(c.created_at) FROM entity_changes c
                  WHERE c.entity_type = 'rental_booking' AND c.entity_id = b.id) AS last_history
              FROM rental_bookings b
@@ -206,7 +206,10 @@ class RentalPrivacyRepository
             $lastFact = max(array_map(
                 static fn(mixed $date): string => substr((string) $date, 0, 10),
                 array_filter(
-                    [$row['departure_date'], $row['received_at'], $row['final_at'], $row['last_history']],
+                    [
+                        $row['departure_date'], $row['received_at'], $row['final_at'],
+                        $row['last_payment_on'], $row['last_history'],
+                    ],
                     static fn(mixed $date): bool => $date !== null && $date !== ''
                 )
             ));
