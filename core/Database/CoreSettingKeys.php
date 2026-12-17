@@ -51,11 +51,18 @@ final class CoreSettingKeys
     {
         try {
             $unkeyed = self::hasRowWithoutKey($pdo);
-        } catch (\PDOException) {
+        } catch (\PDOException $e) {
             // No `settings` table, or no `core_setting_key` column yet (the
             // statement that adds it failed, or this pass has none): nothing
-            // can be settled, and the pass that adds it will.
-            return [];
+            // can be settled, and the pass that adds it will. Only that: a
+            // lock wait or a lost connection is no « nothing to settle » and
+            // must keep the pass open like any other refusal. SQLite words
+            // a missing table or column as a generic error, and has one
+            // writer at a time, so there it is the only thing the probe can mean.
+            $missing = in_array($e->errorInfo[0] ?? '', ['42S02', '42S22'], true)
+                || $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite';
+
+            return $missing ? [] : [self::UNSETTLED];
         }
 
         // Whether or not a row lacks its key: the column and its unique index
