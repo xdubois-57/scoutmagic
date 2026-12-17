@@ -13,20 +13,13 @@ use Core\Http\Request;
 use Core\Http\Response;
 use Core\ScoutYear\ScoutYearResolver;
 use Core\Security\AuthSession;
-use Modules\Rental\Ai\ClarificationDraft;
 use Modules\Rental\Ai\RentalAiAssistant;
-use Modules\Rental\Ai\RequestSummary;
-use Modules\Rental\Ai\ThreadTranscript;
-use Modules\Rental\Booking\BookingStatus;
 use Modules\Rental\Booking\RentalBooking;
-use Modules\Rental\Mail\BookingMailTimeline;
 use Modules\Rental\Repository\RentalAsset;
 use Modules\Rental\Repository\RentalAssetRepository;
 use Modules\Rental\Repository\RentalBookingRepository;
-use Modules\Rental\Repository\RentalPricingRepository;
-use Modules\Rental\Repository\RentalSentEmailRepository;
+use Modules\Rental\Service\RentalAiAdvisor;
 use Modules\Rental\Service\RentalAuthorizationService;
-use Modules\Rental\Service\RentalCommunicationService;
 use Modules\Rental\Stay\MeterReading;
 use Twig\Environment;
 
@@ -58,10 +51,8 @@ final class RentalAiController extends AbstractController
         private ScoutYearResolver $scoutYearResolver,
         private RentalAssetRepository $assetRepository,
         private RentalBookingRepository $bookingRepository,
-        private RentalPricingRepository $pricingRepository,
         private RentalAiAssistant $assistant,
-        private ?RentalCommunicationService $communicationService = null,
-        private ?RentalSentEmailRepository $sentEmails = null
+        private RentalAiAdvisor $advisor
     ) {
         parent::__construct($twig);
     }
@@ -99,21 +90,12 @@ final class RentalAiController extends AbstractController
     public function missing(Request $request, array $params): Response
     {
         return $this->guarded($request, $params, function (RentalAsset $asset, RentalBooking $booking): Response {
-            if (!in_array($booking->status, [BookingStatus::RECEIVED, BookingStatus::INFO_REQUESTED], true)) {
+            $found = $this->advisor->missingInformation($asset, $booking);
+            if ($found === null) {
                 return $this->nothing();
             }
 
-            $summary = RequestSummary::of($booking, $asset->name, $this->categoryLabel($asset, $booking));
-            $items = ClarificationDraft::items($this->assistant->missingRequestInformation($summary)->value ?? '');
-            if ($items === []) {
-                return $this->nothing();
-            }
-
-            return $this->json([
-                'success' => true,
-                'items' => $items,
-                'draft' => ClarificationDraft::message($items),
-            ]);
+            return $this->json(['success' => true] + $found);
         }, true);
     }
 
@@ -126,32 +108,7 @@ final class RentalAiController extends AbstractController
     public function summary(Request $request, array $params): Response
     {
         return $this->guarded($request, $params, function (RentalAsset $asset, RentalBooking $booking): Response {
-            $entries = BookingMailTimeline::of(
-                $this->communicationService?->timeline($booking) ?? [],
-                $this->sentEmails?->findForBooking($booking->id) ?? []
-            );
-            if (count($entries) < ThreadTranscript::MIN_MESSAGES) {
-                return $this->nothing();
-            }
-
-            $messages = [];
-            foreach ($entries as $entry) {
-                // A message that never left says nothing about what the
-                // renter was told (« Non envoyé » in Courrier).
-                if ($entry['sent'] !== null && $entry['sent']->failed()) {
-                    continue;
-                }
-                $messages[] = [
-                    'direction' => $entry['direction'],
-                    'at' => $entry['at'],
-                    'text' => $entry['message'] !== null
-                        ? $entry['message']->bodyText
-                        : ($entry['sent'] !== null ? $entry['sent']->displayText() : ''),
-                ];
-            }
-
-            $transcript = ThreadTranscript::of($messages, RequestSummary::known($booking));
-            $summary = $this->assistant->summariseThread($transcript)?->value;
+            $summary = $this->advisor->threadSummary($booking);
             if ($summary === null) {
                 return $this->nothing();
             }
@@ -248,19 +205,5 @@ final class RentalAiController extends AbstractController
         $mime = $detected;
 
         return $bytes;
-    }
-
-    private function categoryLabel(RentalAsset $asset, RentalBooking $booking): ?string
-    {
-        if ($booking->renterCategoryId === null) {
-            return null;
-        }
-        foreach ($this->pricingRepository->findCategories($asset->id) as $category) {
-            if ($category->id === $booking->renterCategoryId) {
-                return $category->label;
-            }
-        }
-
-        return null;
     }
 }

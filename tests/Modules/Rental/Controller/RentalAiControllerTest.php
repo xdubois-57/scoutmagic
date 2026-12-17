@@ -34,6 +34,7 @@ use Modules\Rental\Repository\RentalAssetManagerRepository;
 use Modules\Rental\Repository\RentalAssetRepository;
 use Modules\Rental\Repository\RentalBookingRepository;
 use Modules\Rental\Repository\RentalPricingRepository;
+use Modules\Rental\Service\RentalAiAdvisor;
 use Modules\Rental\Service\RentalAuthorizationService;
 use Modules\Rental\Service\RentalCommunicationService;
 use PHPUnit\Framework\TestCase;
@@ -162,22 +163,27 @@ class RentalAiControllerTest extends TestCase
         bool $available = true,
         ?InMemoryTriageMail $mail = null
     ): RentalAiController {
+        $assistant = new RentalAiAssistant($this->connector($answer, $available));
+
         return new RentalAiController(
             $this->twig,
             $this->authorization,
             $this->years,
             $this->assets,
             $this->bookings,
-            new RentalPricingRepository($this->pdo),
-            new RentalAiAssistant($this->connector($answer, $available)),
-            $mail === null ? null : new RentalCommunicationService(
-                $this->bookings,
-                new \Modules\Rental\Repository\RentalDocumentRepository($this->pdo),
-                $this->authorization,
-                new JournalService(new JournalRepository($this->pdo)),
-                $mail,
-                null,
-                new \Modules\Rental\Repository\RentalMailReadRepository($this->pdo)
+            $assistant,
+            new RentalAiAdvisor(
+                $assistant,
+                new RentalPricingRepository($this->pdo),
+                $mail === null ? null : new RentalCommunicationService(
+                    $this->bookings,
+                    new \Modules\Rental\Repository\RentalDocumentRepository($this->pdo),
+                    $this->authorization,
+                    new JournalService(new JournalRepository($this->pdo)),
+                    $mail,
+                    null,
+                    new \Modules\Rental\Repository\RentalMailReadRepository($this->pdo)
+                )
             )
         );
     }

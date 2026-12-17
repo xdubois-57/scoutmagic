@@ -14573,10 +14573,13 @@ if ($isEnabled('rental')) {
             $scoutYearResolver,
             $rentalAssetRepository,
             $rentalBookingRepository,
-            new \Modules\Rental\Repository\RentalPricingRepository($pdo),
             $rentalAiAssistant,
-            $rentalCommunicationService,
-            new \Modules\Rental\Repository\RentalSentEmailRepository($pdo, $encryptionService)
+            new \Modules\Rental\Service\RentalAiAdvisor(
+                $rentalAiAssistant,
+                new \Modules\Rental\Repository\RentalPricingRepository($pdo),
+                $rentalCommunicationService,
+                new \Modules\Rental\Repository\RentalSentEmailRepository($pdo, $encryptionService)
+            )
         )
     );
     $frontController->registerController(
