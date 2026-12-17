@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Core\File;
 
+use Core\Exception\UserFacingException;
+
 /**
  * The encrypted bytes of a stored file are still on the disk after the
  * attempt to remove them (rights, a read-only volume, a lock).
@@ -18,8 +20,11 @@ namespace Core\File;
  * with a file that stayed leaves bytes nothing references and nothing will
  * ever delete (issue #1705). The message names neither the file nor its
  * path: it is read by whoever catches it, and written to a journal.
+ *
+ * Marked {@see UserFacingException}: the one message is a constant French
+ * sentence that names nothing internal, so an interactive deletion may show it.
  */
-final class StoredFileNotRemovedException extends \RuntimeException
+final class StoredFileNotRemovedException extends \RuntimeException implements UserFacingException
 {
     public function __construct()
     {

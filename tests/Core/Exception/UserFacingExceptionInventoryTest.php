@@ -45,6 +45,7 @@ final class UserFacingExceptionInventoryTest extends TestCase
         \Core\Contact\ContactCardException::class,
         \Core\Database\IncompleteMigrationException::class,
         \Core\Exception\UserFacingException::class,
+        \Core\File\StoredFileNotRemovedException::class,
         \Core\File\UploadException::class,
         \Core\Image\ImageDimensionException::class,
         \Core\Image\PhotoNormalizationException::class,
