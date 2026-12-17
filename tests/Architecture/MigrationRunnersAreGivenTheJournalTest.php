@@ -48,7 +48,7 @@ class MigrationRunnersAreGivenTheJournalTest extends TestCase
                     $found++;
                     $isFreshInstall = $relative === 'core/Http/Controller/SetupController.php'
                         && str_contains($call, self::FRESH_INSTALL_MARKER);
-                    if (!$isFreshInstall && stripos($call, 'journal') === false) {
+                    if (!$isFreshInstall && !$this->passesAJournal($call)) {
                         $missing[] = $relative;
                     }
                 }
@@ -61,6 +61,27 @@ class MigrationRunnersAreGivenTheJournalTest extends TestCase
             $missing,
             'A MigrationRunner built without the journal cannot record a guarded drop; pass `journal:`.'
         );
+    }
+
+    /**
+     * Whether the argument list names a journal in CODE: a variable or a
+     * name (`journal:`, `$this->journalService`, `$migrationJournal`). A
+     * comment that mentions the journal next to the arguments is not one —
+     * deleting the argument and leaving its comment behind must still fail.
+     */
+    private function passesAJournal(string $arguments): bool
+    {
+        foreach (token_get_all('<?php ' . $arguments) as $token) {
+            if (
+                is_array($token)
+                && in_array($token[0], [T_VARIABLE, T_STRING], true)
+                && stripos($token[1], 'journal') !== false
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
