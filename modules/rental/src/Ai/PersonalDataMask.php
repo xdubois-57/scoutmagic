@@ -33,6 +33,16 @@ final class PersonalDataMask
     private const MIN_NAME_WORD = 3;
 
     /**
+     * Ordinary words of an organisation's name (« Les Scouts de Nulle Part »)
+     * that are masked only inside the whole name, never alone: alone they
+     * would garble « les 3 jours » or « à part le samedi » for the model.
+     */
+    private const COMMON_WORDS = [
+        'les', 'des', 'aux', 'une', 'sur', 'par', 'pour', 'dans', 'avec', 'sans', 'chez', 'vers',
+        'part', 'the', 'and', 'van', 'der', 'den', 'het', 'een',
+    ];
+
+    /**
      * The renter's known name, and the organisation's, wherever a message
      * repeats them — a decision e-mail opens « Bonjour Jeanne Martin, ».
      * The whole name and each of its words are replaced, whatever the case.
@@ -49,7 +59,8 @@ final class PersonalDataMask
             }
             $needles[] = $name;
             foreach (preg_split('/[\s,;\'’\-]+/u', $name) ?: [] as $word) {
-                if (mb_strlen($word) >= self::MIN_NAME_WORD) {
+                $common = in_array(mb_strtolower($word), self::COMMON_WORDS, true);
+                if (mb_strlen($word) >= self::MIN_NAME_WORD && !$common) {
                     $needles[] = $word;
                 }
             }

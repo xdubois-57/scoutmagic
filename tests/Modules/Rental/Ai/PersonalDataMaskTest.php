@@ -70,6 +70,18 @@ class PersonalDataMaskTest extends TestCase
         $this->assertStringContainsString('Bonjour [nom], merci.', $text);
     }
 
+    public function testOrdinaryWordsOfAnOrganisationNameAreKeptWhenAlone(): void
+    {
+        $text = PersonalDataMask::names(
+            'Nous venons les 3 jours, à part le samedi. Les Scouts de Nulle Part confirment.',
+            ['Les Scouts de Nulle Part']
+        );
+
+        $this->assertStringContainsString('les 3 jours, à part le samedi', $text);
+        $this->assertStringNotContainsString('Nulle', $text);
+        $this->assertStringNotContainsString('Scouts', $text);
+    }
+
     public function testAThreadNeverCarriesTheRentersName(): void
     {
         $text = ThreadTranscript::of([
