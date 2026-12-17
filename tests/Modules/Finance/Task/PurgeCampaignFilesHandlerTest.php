@@ -21,6 +21,7 @@ use Modules\Finance\Task\PurgeCampaignFilesHandler;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 use Tests\Modules\Finance\FinanceTestHelper;
+use Tests\Support\UnremovableFiles;
 
 /**
  * @group database
@@ -118,6 +119,37 @@ class PurgeCampaignFilesHandlerTest extends TestCase
         (new PurgeCampaignFilesHandler())->handle([], $this->taskContext());
 
         $this->assertSame($fileId, $this->campaigns->findById($campaignId)?->sourceFileId);
+    }
+
+    /**
+     * A source file the disk will not release forgets nothing of its
+     * campaign (issue #1705): the next run comes back to it, and the run
+     * says so instead of reporting a purge that did not happen.
+     */
+    public function testAFileThatCannotBeRemovedLeavesItsCampaignForTheNextRun(): void
+    {
+        [$campaignId, $fileId, $rowId] = $this->campaignWithFile('expired');
+        $realStoragePath = $this->storagePath;
+        $this->storagePath = UnremovableFiles::root();
+
+        (new PurgeCampaignFilesHandler())->handle([], $this->taskContext());
+
+        $campaign = $this->campaigns->findById($campaignId);
+        $this->assertSame($fileId, $campaign?->sourceFileId);
+        $this->assertSame(['Nom', 'Section'], $campaign?->mergeColumns);
+        $this->assertNotNull((new FileRepository($this->pdo))->findById($fileId));
+        $this->assertSame(['Nom' => 'Vandenbrande'], $this->rows->findById($rowId)?->mergeData);
+        $this->assertSame(1, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'campaign_files_purge_kept'"
+        )->fetchColumn());
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'campaign_files_purged'"
+        )->fetchColumn());
+
+        // The disk lets go: the next run forgets the campaign.
+        $this->storagePath = $realStoragePath;
+        (new PurgeCampaignFilesHandler())->handle([], $this->taskContext());
+        $this->assertNull($this->campaigns->findById($campaignId)?->sourceFileId);
     }
 
     public function testASecondRunOverAnAlreadyForgottenCampaignDoesNothing(): void

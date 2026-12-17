@@ -1679,7 +1679,10 @@ final class CommunicationController extends AbstractController
         // the new one: the other order would leave a row naming a file
         // that no longer exists if the update failed in between.
         if ($communication->cardFileId !== null) {
-            $this->cardFiles->delete($communication->cardFileId);
+            // tryDelete(): the row already names the new card, so a file that
+            // cannot be removed must not turn a completed change into an
+            // error page. Its `files` record is kept (issue #1705).
+            $this->cardFiles->tryDelete($communication->cardFileId);
         }
 
         return $this->communications->find($communication->id) ?? $communication;
@@ -1717,8 +1720,9 @@ final class CommunicationController extends AbstractController
         }
 
         $this->communications->updateCardFile($communication->id, null, new \DateTimeImmutable());
-        // The row first, the file second, as above.
-        $this->cardFiles->delete($communication->cardFileId);
+        // The row first, the file second, as above — and tryDelete() for the
+        // same reason (issue #1705).
+        $this->cardFiles->tryDelete($communication->cardFileId);
 
         return $this->communications->find($communication->id) ?? $communication;
     }

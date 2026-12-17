@@ -10,6 +10,7 @@ namespace Modules\SupportDashboard\Task;
 
 use Core\File\EncryptedFileStorageService;
 use Core\File\FileRepository;
+use Core\File\StoredFileNotRemovedException;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -65,13 +66,22 @@ class PurgeTicketsHandler implements TaskHandlerInterface
 
             $now = new \DateTimeImmutable();
             $archives = 0;
+            $archivesKept = 0;
 
             foreach ($tickets->findArchivesToPurge($now) as $entry) {
                 // The file first, the reference second: the reverse order
                 // would leave an orphaned archive on disk if this threw
                 // between the two, which is the one outcome retention
                 // exists to prevent.
-                $storage->delete($entry['archive_file_id']);
+                try {
+                    $storage->delete($entry['archive_file_id']);
+                } catch (StoredFileNotRemovedException) {
+                    // The bytes are still there, so the reference stays too
+                    // (issue #1705): the next pass finds this archive again
+                    // and tries again, and the others are not held back.
+                    $archivesKept++;
+                    continue;
+                }
                 $tickets->detachArchive($entry['id']);
                 $archives++;
             }
@@ -85,16 +95,35 @@ class PurgeTicketsHandler implements TaskHandlerInterface
                 TicketArchiveIntakeService::STORAGE_SUBDIRECTORY,
                 $now->modify('-1 day')
             );
+            $orphansRemoved = 0;
             foreach ($orphans as $fileId) {
-                $storage->delete($fileId);
+                // tryDelete(): a file that stays keeps its record, which is
+                // what the next pass finds it by (issue #1705).
+                if ($storage->tryDelete($fileId)) {
+                    $orphansRemoved++;
+                } else {
+                    $archivesKept++;
+                }
             }
-            if ($orphans !== []) {
+            if ($orphansRemoved > 0) {
                 $context->journal->log(
                     'support_dashboard',
                     'support_orphan_archives_removed',
                     'warning',
-                    count($orphans) . ' archive(s) de diagnostic sans ticket supprimée(s).',
-                    ['count' => count($orphans)]
+                    $orphansRemoved . ' archive(s) de diagnostic sans ticket supprimée(s).',
+                    ['count' => $orphansRemoved]
+                );
+            }
+            if ($archivesKept > 0) {
+                // Counts only. Retried on the next pass; said here so a file
+                // the disk refuses to release is not a silent one.
+                $context->journal->log(
+                    'support_dashboard',
+                    'support_archive_purge_kept',
+                    'warning',
+                    $archivesKept . ' archive(s) de diagnostic n\'ont pas pu être supprimées du disque : '
+                        . 'elles seront reprises au prochain passage.',
+                    ['count' => $archivesKept]
                 );
             }
 

@@ -23,6 +23,7 @@ use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 use Tests\Modules\Attestations\AttestationsTestHelper;
+use Tests\Support\StubbornEncryptedFileStorage;
 
 /**
  * Taking a whole batch back.
@@ -297,5 +298,45 @@ class BatchResetServiceTest extends TestCase
         $this->assertStringContainsString('2 document(s) retiré(s)', (string) $rows[0]['description']);
         $this->assertStringNotContainsString('Vandenbrande', (string) $rows[0]['description']);
         $this->assertStringNotContainsString('Vandenbrande', (string) $rows[0]['context']);
+    }
+
+    /**
+     * The reset has already committed when the bytes are removed. A file the
+     * disk will not release must neither undo it nor stop the other
+     * certificates: its record stays, so it can still be found and retried
+     * (issue #1705), and the journal line says how many were kept.
+     */
+    public function testACertificateThatCannotBeRemovedIsKeptAndSaid(): void
+    {
+        $stubborn = new StubbornEncryptedFileStorage(
+            $this->files, AttestationsTestHelper::encryption(), $this->storageRoot
+        );
+        $service = new BatchResetService(
+            Connection::withPdo($this->pdo),
+            $this->batches,
+            $this->lines,
+            $this->documents,
+            $stubborn,
+            new JournalService(new JournalRepository($this->pdo))
+        );
+        $fileIds = $this->lines->findFileIds($this->batchId);
+
+        $result = $service->reset($this->batchId, null);
+
+        // The result counts the batch's certificates; the journal counts what left the disk.
+        $this->assertSame(['documents' => 0, 'certificates' => 2], $result);
+        $this->assertNull($this->batches->findById($this->batchId));
+        foreach ($fileIds as $fileId) {
+            $this->assertNotNull($this->files->findById($fileId), 'the record that locates the bytes is kept');
+        }
+        $row = $this->pdo
+            ->query("SELECT * FROM event_log WHERE event_type = 'attestation_batch_reset'")
+            ->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($row);
+        $this->assertStringContainsString(
+            '0 attestation(s) supprimée(s). 2 fichier(s) n\'ont pas pu être supprimés du disque',
+            (string) $row['description']
+        );
+        $this->assertSame(2, json_decode((string) $row['context'], true)['files_kept_count']);
     }
 }

@@ -214,7 +214,9 @@ class SectionDocumentService
             );
             $this->fileRepository->updateOwner($fileId, 'section_document', $documentId);
         } catch (\Throwable $e) {
-            $this->fileStorage->delete($fileId);
+            // tryDelete(): a file that cannot be removed must not replace the
+            // failure being reported (issue #1705) — its record is kept.
+            $this->fileStorage->tryDelete($fileId);
 
             throw $e;
         }

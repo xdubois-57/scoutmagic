@@ -20,6 +20,7 @@ use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 use Tests\Modules\Attestations\AttestationsTestHelper;
+use Tests\Support\StubbornEncryptedFileStorage;
 
 /**
  * The two decisions the verification screen commits.
@@ -360,5 +361,42 @@ class BatchVerificationServiceTest extends TestCase
         $this->assertIsArray($row);
         $this->assertStringContainsString('1 attestations retenues, 2 écartées', (string) $row['description']);
         $this->assertStringNotContainsString('Vandenbrande', (string) $row['context']);
+    }
+
+    /**
+     * The rows are committed before the bytes go, so a discarded certificate
+     * the disk will not release cannot undo the selection: its record stays
+     * (issue #1705) and the journal says how many were kept, at a level
+     * somebody will notice.
+     */
+    public function testADiscardedCertificateThatCannotBeRemovedIsKeptAndSaid(): void
+    {
+        $stubborn = new StubbornEncryptedFileStorage(
+            $this->files, AttestationsTestHelper::encryption(), $this->storageRoot
+        );
+        $service = new BatchVerificationService(
+            Connection::withPdo($this->pdo),
+            $this->batches,
+            $this->lines,
+            $this->files,
+            $stubborn,
+            new JournalService(new JournalRepository($this->pdo))
+        );
+        $discardedLine = $this->lines->findById($this->lineIds['unmatched']);
+        $this->assertNotNull($discardedLine);
+
+        $discarded = $service->commitSelection($this->batchId, [$this->lineIds['matched']]);
+
+        $this->assertSame(2, $discarded);
+        $this->assertCount(1, $this->lines->findByBatch($this->batchId));
+        $this->assertNotNull($this->files->findById($discardedLine->fileId));
+        $row = $this->pdo->query(
+            "SELECT level, description, context FROM event_log
+             WHERE event_type = 'attestation_batch_selection_committed'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($row);
+        $this->assertSame('warning', $row['level']);
+        $this->assertStringContainsString('2 fichier(s) n\'ont pas pu être supprimés', (string) $row['description']);
+        $this->assertSame(2, json_decode((string) $row['context'], true)['files_kept_count']);
     }
 }

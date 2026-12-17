@@ -26,6 +26,7 @@ use Modules\SupportDashboard\Task\PurgeTicketsHandler;
 use Modules\SupportDashboard\TicketCategory;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
+use Tests\Support\UnremovableFiles;
 
 /**
  * Ticket retention (roadmap IT-28).
@@ -170,6 +171,75 @@ class PurgeTicketsHandlerTest extends TestCase
 
         $this->assertNull($this->files->findById($fileId));
         $this->assertFileDoesNotExist($path);
+    }
+
+    /**
+     * The same task context over a storage whose files cannot be removed
+     * (issue #1705).
+     */
+    private function contextOverAStorageThatCannotRemove(): TaskContext
+    {
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $connection = $this->createStub(Connection::class);
+        $connection->method('getPdo')->willReturn($this->pdo);
+
+        return new TaskContext(
+            $connection,
+            $encryption,
+            new MailService(
+                'local', 'unite@exemple.be', 'Unité', 'EX', new DkimManager($this->storagePath . '/keys'), 's1'
+            ),
+            new JournalService(new JournalRepository($this->pdo)),
+            new SettingService(new SettingRepository($this->pdo)),
+            new UserAccountRepository($this->pdo, $encryption),
+            UnremovableFiles::root()
+        );
+    }
+
+    /**
+     * An archive the disk will not release keeps its reference and its
+     * record, so the next pass finds it again; the run still goes on to the
+     * tickets, and says what it could not do.
+     */
+    public function testAnArchiveThatCannotBeRemovedKeepsItsReferenceForTheNextPass(): void
+    {
+        $id = $this->ticketWithArchive('-400 days');
+        $fileId = (int) $this->tickets->find($id)['archive_file_id'];
+        $expiredTicket = $this->ticket('-800 days');
+
+        (new PurgeTicketsHandler())->handle([], $this->contextOverAStorageThatCannotRemove());
+
+        $this->assertSame($fileId, (int) $this->tickets->find($id)['archive_file_id']);
+        $this->assertNotNull($this->files->findById($fileId));
+        $this->assertNull($this->tickets->find($expiredTicket), 'one stuck file must not hold the rest back');
+        $line = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'support_archive_purge_kept'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertSame('warning', $line['level']);
+        $this->assertSame(['count' => 1], json_decode((string) $line['context'], true));
+
+        // The disk lets go: the next pass removes it.
+        (new PurgeTicketsHandler())->handle([], $this->context);
+        $this->assertNull($this->tickets->find($id)['archive_file_id']);
+        $this->assertNull($this->files->findById($fileId));
+    }
+
+    public function testAnOrphanArchiveThatCannotBeRemovedIsKeptAndSaidNotReportedAsRemoved(): void
+    {
+        $orphan = $this->storage->store(
+            'PK' . str_repeat('y', 64), 'application/zip', 'support.zip', 'support-tickets', 'superadmin'
+        );
+        $this->ageFile($orphan, '-3 days');
+
+        (new PurgeTicketsHandler())->handle([], $this->contextOverAStorageThatCannotRemove());
+
+        $this->assertNotNull($this->files->findById($orphan));
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'support_orphan_archives_removed'"
+        )->fetchColumn());
+        $this->assertSame(1, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'support_archive_purge_kept'"
+        )->fetchColumn());
     }
 
     public function testTheTicketItselfGoesAtTwoYears(): void
