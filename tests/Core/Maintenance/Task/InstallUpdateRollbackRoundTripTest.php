@@ -345,6 +345,69 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
         $this->assertSame('completed', $history->findById($historyId)?->status);
     }
 
+    /**
+     * Issue #1862. The migration pass of an update is the first to meet a
+     * guarded drop (`DROP EMPTY COLUMN`) whose column still holds a value:
+     * nothing is lost, the update completes, and the wait is written down —
+     * the schema hash is cached afterwards, so no later pass could.
+     */
+    public function testAnUpdateJournalsAGuardedDropThatIsStillWaiting(): void
+    {
+        $this->devChannelSettings();
+
+        $status = $this->installDevBuild(
+            'aaaaaaa1111111111111111111111111111111111',
+            'aaaaaaa1111111111111111111111111111111111',
+            fn () => $this->declareAGuardedDrop(holdsAValue: true)
+        );
+
+        $this->assertSame('completed', $status, 'A drop that waits never fails the update.');
+        $this->assertSame(
+            ['table' => 'drop_probe', 'column' => 'legacy'],
+            json_decode($this->journalLine('schema_drop_deferred')['context'], true)
+        );
+        $this->assertSame('info', $this->journalLine('schema_drop_deferred')['level']);
+    }
+
+    public function testAnUpdateJournalsAGuardedDropThatRan(): void
+    {
+        $this->devChannelSettings();
+
+        $status = $this->installDevBuild(
+            'aaaaaaa1111111111111111111111111111111111',
+            'aaaaaaa1111111111111111111111111111111111',
+            fn () => $this->declareAGuardedDrop(holdsAValue: false)
+        );
+
+        $this->assertSame('completed', $status);
+        $this->assertSame(
+            ['table' => 'drop_probe', 'column' => 'legacy'],
+            json_decode($this->journalLine('schema_drop_executed')['context'], true)
+        );
+    }
+
+    /**
+     * A one-table schema with a guarded drop of its `legacy` column, laid
+     * in the file tree the migration reads, and the table as an older
+     * version left it — with the column, and a value in it or not.
+     */
+    private function declareAGuardedDrop(bool $holdsAValue): void
+    {
+        $schema = dirname($this->storagePath) . '/schema';
+        mkdir($schema, 0o777, true);
+        file_put_contents(
+            $schema . '/core.sql',
+            "CREATE TABLE drop_probe (\n    id INT UNSIGNED NOT NULL AUTO_INCREMENT,\n"
+            . "    PRIMARY KEY (id)\n) ENGINE=InnoDB;\n"
+        );
+        file_put_contents($schema . '/drops.sql', "ALTER TABLE drop_probe DROP EMPTY COLUMN legacy;\n");
+
+        $this->pdo()->prepare('CREATE TABLE drop_probe (id INT UNSIGNED NOT NULL AUTO_INCREMENT, '
+            . 'legacy VARCHAR(50) NULL, PRIMARY KEY (id)) ENGINE=InnoDB')->execute();
+        $this->pdo()->prepare('INSERT INTO drop_probe (legacy) VALUES (?)')
+            ->execute([$holdsAValue ? 'valeur fictive' : null]);
+    }
+
     private function devChannelSettings(): SettingService
     {
         $settings = new SettingService(new SettingRepository($this->pdo()));
@@ -370,8 +433,10 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
      * Installs the development build of $installed over two passes (files,
      * then migration), with GitHub reporting $head as the branch's head —
      * null for « unreachable ». Answers the history row's final status.
+     * $beforeMigration runs between the two passes: the files are in place,
+     * the migration has not run.
      */
-    private function installDevBuild(string $installed, ?string $head): string
+    private function installDevBuild(string $installed, ?string $head, ?callable $beforeMigration = null): string
     {
         $history = new UpdateHistoryRepository($this->pdo());
         $versionTo = 'dev-' . substr($installed, 0, 7);
@@ -417,6 +482,9 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
 
         $this->runner($handler)->processOverdue();
         $this->assertSame('migrating', $history->findById($historyId)?->status, 'first pass: the files');
+        if ($beforeMigration !== null) {
+            $beforeMigration();
+        }
         $this->runner($handler)->processOverdue();
 
         return (string) $history->findById($historyId)?->status;

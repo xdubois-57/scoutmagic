@@ -80,7 +80,8 @@ class MigrationRunner
      *   foreign key or a table (see applyExplicitDrops()). Nullable
      *   because migrate() also runs where no journal can exist yet — a
      *   fresh install, whose `event_log` table is created by the very
-     *   migration being run.
+     *   migration being run. Every other caller passes one, the update and
+     *   the restore included (#1862).
      */
     /**
      * Every table's introspected definition, read in bulk and kept on the
@@ -1047,7 +1048,8 @@ class MigrationRunner
                 'core',
                 'schema_drop_deferred',
                 'info',
-                'Suppression de colonne reportée : la colonne contient encore des valeurs',
+                'Suppression de colonne reportée : la colonne contient encore des valeurs '
+                    . 'ou son contenu n\'a pas pu être vérifié',
                 ['table' => (string) $drop['table'], 'column' => (string) $drop['column']]
             );
         } catch (\Throwable) {

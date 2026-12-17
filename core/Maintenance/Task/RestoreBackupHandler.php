@@ -1373,7 +1373,13 @@ class RestoreBackupHandler implements TaskHandlerInterface
                 $context->connection,
                 new SchemaIntrospector($pdo),
                 new SchemaComparator(),
-                new SqlParser()
+                new SqlParser(),
+                // The journal this task already writes to: a guarded drop
+                // that waits (`schema_drop_deferred`) or that runs
+                // (`schema_drop_executed`) is recorded whichever pass meets
+                // it first. The schema hash is cached once the migration
+                // converges, so no later pass could write the line (#1862).
+                journal: $context->journal
             );
             $migrationResult = $migrationRunner->migrate(SchemaFiles::all($basePath));
 
