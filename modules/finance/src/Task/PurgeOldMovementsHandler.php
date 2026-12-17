@@ -335,14 +335,31 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
             $file = $fileRepository->findById($attachment->fileId);
 
             // Rows first, in one transaction: the receipt row points at the
-            // file, so the file row cannot go before it, and neither is
-            // worth losing the blob for. The blob is unlinked after the
-            // commit — never remove a real file for a database change that
-            // could still be rolled back.
+            // file, so the file row cannot go before it. The blob is
+            // unlinked LAST inside that transaction, once every statement
+            // that can fail (a foreign key, say) has succeeded and only the
+            // commit is left: a file the disk will not release rolls the
+            // whole receipt back — the receipt and its file are kept, as an
+            // unattached receipt the treasurer still sees, and the journal
+            // says so (issue #1705) — instead of leaving bytes whose record
+            // is already gone, which nothing would ever find again. No later
+            // run selects it: the candidates come from the movements purged
+            // in THIS run, and a receipt with no movement left is also what
+            // an unattached receipt looks like. Never the other way round: a
+            // real file is not removed for a database change that could
+            // still fail (the row delete is refused by a foreign key when
+            // another table holds the file — the case this order exists
+            // for). What is left is the commit itself failing after the
+            // unlink: the one window this order cannot close, accepted
+            // because a commit of statements that all succeeded fails only
+            // when the connection is lost.
             $pdo->beginTransaction();
             try {
                 $attachmentRepository->delete($attachmentId);
                 $fileRepository->delete($attachment->fileId);
+                if ($file !== null) {
+                    $fileStorage->deleteBlob($file);
+                }
                 $pdo->commit();
             } catch (\Throwable $e) {
                 if ($pdo->inTransaction()) {
@@ -360,9 +377,6 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
             }
 
             $deletedAttachments++;
-            if ($file !== null) {
-                $fileStorage->deleteBlob($file);
-            }
         }
 
         $context->journal->log(

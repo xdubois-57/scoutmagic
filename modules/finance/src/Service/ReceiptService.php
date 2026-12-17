@@ -302,7 +302,9 @@ class ReceiptService
                 $matchRequiresConfirmation
             );
         } catch (\Throwable $e) {
-            $this->fileStorage->delete($fileId);
+            // tryDelete(): a file that cannot be removed must not replace the
+            // failure being reported (issue #1705) — its record is kept.
+            $this->fileStorage->tryDelete($fileId);
 
             throw $e;
         }
@@ -492,7 +494,7 @@ class ReceiptService
                 // replacement is put out of the way instead.
                 $this->attachmentRepository->archive($newId);
             }
-            $this->fileStorage->delete($fileId);
+            $this->fileStorage->tryDelete($fileId);
 
             throw $e;
         }

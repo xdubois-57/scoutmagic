@@ -112,6 +112,23 @@ class BatchVerificationService
      */
     public function commitSelection(int $batchId, array $selectedLineIds): int
     {
+        return $this->commitSelectionDetailed($batchId, $selectedLineIds)['discarded'];
+    }
+
+    /**
+     * {@see commitSelection()} that also says how many discarded
+     * certificates the disk would not release (their records are kept and
+     * locked, issue #1705), so a screen does not announce an erasure that
+     * did not happen.
+     *
+     * @param list<int> $selectedLineIds
+     *
+     * @return array{discarded: int, filesKept: int}
+     *
+     * @throws AttestationsException when the batch is already published
+     */
+    public function commitSelectionDetailed(int $batchId, array $selectedLineIds): array
+    {
         $batch = $this->batches->findById($batchId);
         if ($batch === null || $batch->status !== BatchStatus::Draft) {
             throw new AttestationsException(
@@ -145,8 +162,16 @@ class BatchVerificationService
         // stored file nothing points at — invisible and recoverable —
         // rather than a row pointing at bytes that are gone, which is a
         // broken download on a page still claiming the document is there.
+        //
+        // tryDelete(): the rows are committed, so a file that cannot be
+        // removed neither stops the others nor the line below. Its `files`
+        // record is kept, which is what leaves it findable (issue #1705),
+        // and the count says so.
+        $filesKept = 0;
         foreach ($discardedFileIds as $fileId) {
-            $this->fileStorage->delete($fileId);
+            if (!$this->fileStorage->tryDelete($fileId)) {
+                $filesKept++;
+            }
         }
 
         $discarded = count($discardedFileIds);
@@ -154,11 +179,19 @@ class BatchVerificationService
         $this->journal->log(
             'attestations',
             'attestation_batch_selection_committed',
-            'info',
-            sprintf('Lot %d : %d attestations retenues, %d écartées.', $batchId, $kept, $discarded),
-            ['batch_id' => $batchId, 'kept_count' => $kept, 'discarded_count' => $discarded]
+            $filesKept > 0 ? 'warning' : 'info',
+            sprintf('Lot %d : %d attestations retenues, %d écartées.', $batchId, $kept, $discarded)
+                . ($filesKept > 0
+                    ? sprintf(' %d fichier(s) n\'ont pas pu être supprimés du disque.', $filesKept)
+                    : ''),
+            [
+                'batch_id' => $batchId,
+                'kept_count' => $kept,
+                'discarded_count' => $discarded,
+                'files_kept_count' => $filesKept,
+            ]
         );
 
-        return $discarded;
+        return ['discarded' => $discarded, 'filesKept' => $filesKept];
     }
 }

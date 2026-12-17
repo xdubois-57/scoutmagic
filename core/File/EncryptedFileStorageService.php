@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Core\File;
 
 use Core\Security\EncryptionService;
+use Core\Security\Role;
 
 /**
  * Generic encrypted-at-rest file storage, built on top of the same
@@ -166,6 +167,16 @@ class EncryptedFileStorageService
      * bytes are already gone. A caller that must delete other rows first,
      * inside a transaction, takes the record, deletes the rows, and calls
      * deleteBlob() once they are committed.
+     *
+     * When the blob itself cannot be removed, the record is KEPT and
+     * {@see StoredFileNotRemovedException} is thrown (issue #1705): a
+     * record that went with a file that stayed would leave encrypted bytes
+     * nothing references and nothing will ever delete — an erasure the
+     * caller believes done. A caller that cleans up after another failure
+     * and must not replace it uses {@see tryDelete()}; a purge that runs
+     * again on its next pass lets the exception stop that file only.
+     *
+     * @throws StoredFileNotRemovedException the bytes are still on the disk
      */
     public function delete(int $fileId): void
     {
@@ -179,14 +190,93 @@ class EncryptedFileStorageService
     }
 
     /**
+     * {@see delete()} for the cleanup that follows another failure, which
+     * must not replace it: returns false instead of throwing when the bytes
+     * could not be removed, and the record is kept then too — so the file
+     * stays findable, which a swallowed failure would not have left. A file
+     * its caller no longer references is no longer for anyone to download:
+     * the kept record's access floor is raised to the highest role.
+     *
+     * @return bool true when nothing of the file remains (or none was named)
+     */
+    public function tryDelete(int $fileId): bool
+    {
+        try {
+            $this->delete($fileId);
+        } catch (StoredFileNotRemovedException) {
+            $this->withdraw($fileId);
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
      * Unlinks the encrypted file on disk and leaves its FileRecord alone.
      * Not an error when the blob is already gone.
+     *
+     * @throws StoredFileNotRemovedException the bytes are still there once
+     *         the attempt is made (what the `unlink` answered is not
+     *         trusted, only what is left on the disk), or the directory
+     *         that holds them cannot be searched, so that their absence
+     *         cannot be told from a refusal to look
      */
     public function deleteBlob(FileRecord $file): void
     {
         $path = $this->storagePath . '/' . $file->relativePath;
-        if (is_file($path)) {
-            @unlink($path);
+        if (!is_file($path)) {
+            if (!$this->absenceIsConfirmed($path)) {
+                throw new StoredFileNotRemovedException();
+            }
+
+            return;
+        }
+
+        @unlink($path);
+        clearstatcache(true, $path);
+        // « Gone » is believed only when the directory can still be searched:
+        // a refusal followed by a directory that lost its search right
+        // answers « no such file » for bytes that are still there.
+        if (file_exists($path) || !$this->absenceIsConfirmed($path)) {
+            throw new StoredFileNotRemovedException();
+        }
+    }
+
+    /**
+     * Whether « no such file » can be believed: PHP answers false to
+     * `is_file()` both for a file that is not there and for one inside a
+     * directory the process may not search. The nearest directory that does
+     * exist must be searchable for the first answer to be the true one.
+     */
+    private function absenceIsConfirmed(string $path): bool
+    {
+        $directory = dirname($path);
+        while (!is_dir($directory)) {
+            $parent = dirname($directory);
+            if ($parent === $directory) {
+                return true;
+            }
+            $directory = $parent;
+        }
+
+        return is_executable($directory);
+    }
+
+    /**
+     * What a record whose bytes could not be removed may still be used for:
+     * nothing but a retry. Its reference is gone, so nobody has a reason to
+     * download it — least of all the member it was scoped to — and the
+     * floor is raised to the highest role, which every other check
+     * (owner scoping, the registry) comes after (issue #1705).
+     */
+    private function withdraw(int $fileId): void
+    {
+        try {
+            $this->fileRepository->updateRoleMin($fileId, Role::SUPERADMIN->value);
+        } catch (\PDOException) {
+            // The bytes and the record are kept either way; the caller has
+            // been told, and there is nothing more to do from here.
         }
     }
 }

@@ -11,6 +11,7 @@ namespace Modules\Finance\Task;
 use Core\Config\ScoutYearService;
 use Core\File\EncryptedFileStorageService;
 use Core\File\FileRepository;
+use Core\File\StoredFileNotRemovedException;
 use Core\Import\ImportJournalRepository;
 use Core\Import\ImportRetentionService;
 use Core\Import\RosterSnapshotRepository;
@@ -113,6 +114,7 @@ class PurgeCampaignFilesHandler implements TaskHandlerInterface
         );
 
         $forgotten = 0;
+        $kept = 0;
         foreach ($expiredYears as $scoutYearId) {
             foreach ($campaigns->findByScoutYear($scoutYearId) as $campaign) {
                 if ($campaign->sourceFileId === null && $campaign->mergeColumns === []) {
@@ -120,12 +122,31 @@ class PurgeCampaignFilesHandler implements TaskHandlerInterface
                 }
 
                 if ($campaign->sourceFileId !== null) {
-                    $storage->delete($campaign->sourceFileId);
+                    try {
+                        $storage->delete($campaign->sourceFileId);
+                    } catch (StoredFileNotRemovedException) {
+                        // The bytes are still there: nothing about this
+                        // campaign is forgotten, so the next run comes back
+                        // to it (issue #1705) and the others go on.
+                        $kept++;
+                        continue;
+                    }
                 }
                 $rows->forgetMergeDataForCampaign($campaign->id);
                 $campaigns->forgetSourceFile($campaign->id);
                 $forgotten++;
             }
+        }
+
+        if ($kept > 0) {
+            $context->journal->log(
+                'finance',
+                'campaign_files_purge_kept',
+                'warning',
+                $kept . ' fichier(s) source de campagne n\'ont pas pu être supprimés du disque : '
+                    . 'ils seront repris à la prochaine exécution.',
+                ['campaign_count' => $kept]
+            );
         }
 
         if ($forgotten > 0) {

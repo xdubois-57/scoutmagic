@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Http\Controller;
 
+use Core\File\StoredFileNotRemovedException;
 use Core\Http\FlashMessage;
 use Core\Http\Request;
 use Core\Http\Response;
@@ -245,6 +246,10 @@ class SectionDocumentController extends AbstractController
             // guardDocuments() read this very row two lines up, in this request: only a delete between the two
             // reads lands here.
             return $this->json(['success' => false, 'error' => $e->getMessage()], 400);
+        } catch (StoredFileNotRemovedException $e) {
+            // The disk kept the bytes, so the document is kept too (issue #1705): said as JSON, because
+            // this endpoint is a fetch() and an uncaught exception would come back as an HTML 500 page.
+            return $this->json(['success' => false, 'error' => $e->getMessage()], 500);
         }
 
         return $this->json(['success' => true]);

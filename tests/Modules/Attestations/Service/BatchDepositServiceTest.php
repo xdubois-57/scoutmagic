@@ -23,6 +23,7 @@ use PHPUnit\Framework\TestCase;
 use Smalot\PdfParser\Parser;
 use Tests\DatabaseTestHelper;
 use Tests\Modules\Attestations\AttestationsTestHelper;
+use Tests\Support\StubbornEncryptedFileStorage;
 
 /**
  * Depositing the golden fixture, end to end: read, cut, store, write.
@@ -104,9 +105,9 @@ class BatchDepositServiceTest extends TestCase
         // « Camille Delacroix » is deliberately unknown to the site.
     }
 
-    private function deposit(?string $path = null): int
+    private function deposit(?string $path = null, ?BatchDepositService $service = null): int
     {
-        return $this->service->deposit(
+        return ($service ?? $this->service)->deposit(
             $path ?? AttestationsTestHelper::goldenFixturePath(),
             $this->scoutYearId,
             AttestationCategory::Tax,
@@ -343,6 +344,39 @@ class BatchDepositServiceTest extends TestCase
         $this->assertSame([], $this->batches->findRecent());
         $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM files')->fetchColumn());
         $this->assertSame([], glob($this->storageRoot . '/attestations/documents/*') ?: []);
+    }
+
+    /**
+     * The disk refuses to remove the certificates the failed write left
+     * behind (issue #1705): the caller still gets the database's failure,
+     * the `files` records are kept so the bytes stay findable, and none of
+     * them can be downloaded by the family they were scoped to.
+     */
+    public function testCertificatesTheDiskKeepsAfterAFailedWriteAreLockedNotServed(): void
+    {
+        $connection = Connection::withPdo($this->pdo);
+        $encryption = AttestationsTestHelper::encryption();
+        $service = new BatchDepositService(
+            $connection,
+            $this->batches,
+            $this->lines,
+            new MemberNameRepository($connection, $encryption),
+            new AttestationPdfReader(),
+            new AttestationPdfSplitter(),
+            new StubbornEncryptedFileStorage($this->files, $encryption, $this->storageRoot),
+            new JournalService(new JournalRepository($this->pdo))
+        );
+        $this->pdo->exec('DROP TABLE attestation_batch_lines');
+
+        try {
+            $this->deposit(null, $service);
+            $this->fail('The deposit must fail once its lines cannot be written.');
+        } catch (\PDOException $e) {
+            $this->assertStringContainsString('attestation_batch_lines', $e->getMessage());
+        }
+
+        $roles = $this->pdo->query('SELECT DISTINCT role_min FROM files')->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertSame(['superadmin'], $roles);
     }
 
     /** Counters, never names: the journal must not become a copy of the roster. */

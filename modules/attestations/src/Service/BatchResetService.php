@@ -96,8 +96,16 @@ class BatchResetService
         // row-first rule). An interruption here leaves orphaned files,
         // which is invisible and recoverable — the other order leaves a
         // member page offering a download that no longer exists.
+        //
+        // tryDelete(): the rows are committed, so a file that cannot be
+        // removed neither stops the others nor the line below. Its `files`
+        // record is kept, which is what leaves it findable (issue #1705),
+        // and the count says so.
+        $filesKept = 0;
         foreach ($fileIds as $fileId) {
-            $this->fileStorage->delete($fileId);
+            if (!$this->fileStorage->tryDelete($fileId)) {
+                $filesKept++;
+            }
         }
 
         $this->journal->log(
@@ -108,12 +116,13 @@ class BatchResetService
                 'Lot %d repris : %d document(s) retiré(s) des pages membres, %d attestation(s) supprimée(s).',
                 $batchId,
                 count($documentIds),
-                count($fileIds)
-            ),
+                count($fileIds) - $filesKept
+            ) . ($filesKept > 0 ? sprintf(' %d fichier(s) n\'ont pas pu être supprimés du disque.', $filesKept) : ''),
             [
                 'batch_id' => $batchId,
                 'document_count' => count($documentIds),
                 'certificate_count' => count($fileIds),
+                'files_kept_count' => $filesKept,
             ],
             $actorAccountId
         );

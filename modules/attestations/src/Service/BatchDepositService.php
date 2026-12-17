@@ -217,7 +217,7 @@ class BatchDepositService
     {
         foreach ($fileIds as $fileId) {
             try {
-                $this->fileStorage->delete($fileId);
+                $this->fileStorage->tryDelete($fileId);
             } catch (\Throwable) {
                 // A file that cannot be deleted must not mask the failure
                 // that brought us here — the caller is already throwing,

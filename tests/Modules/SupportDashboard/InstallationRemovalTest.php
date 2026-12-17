@@ -14,6 +14,7 @@ use Modules\SupportDashboard\Service\StatisticsIntakeService;
 use Modules\SupportDashboard\TicketCategory;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
+use Tests\Support\StubbornEncryptedFileStorage;
 
 /**
  * A superadmin deleting one installation by hand (#1467): the tickets leave
@@ -81,6 +82,34 @@ class InstallationRemovalTest extends TestCase
         // checked here is what the cascade can never do — the archives.)
         $this->assertNull($this->tickets->find($withArchive)['archive_file_id']);
         $this->assertSame(0, $this->tickets->archiveBytes(), 'the quota reads the space really occupied');
+    }
+
+    /**
+     * The disk keeps an archive (issue #1705): the removal stops before the
+     * reference and the installation row, so nothing is lost and a second
+     * attempt finds everything where it was.
+     */
+    public function testAnArchiveTheDiskKeepsStopsTheRemovalAndKeepsEverything(): void
+    {
+        $id = $this->installation('aaaa');
+        $withArchive = $this->ticket($id, archive: true);
+        $stubborn = new StubbornEncryptedFileStorage(
+            $this->files,
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32)),
+            $this->storagePath
+        );
+        $removal = new InstallationRemoval($this->installations, $this->tickets, $stubborn);
+
+        try {
+            $removal->remove($id);
+            $this->fail('A file the disk keeps must stop the removal.');
+        } catch (\Core\File\StoredFileNotRemovedException) {
+            // expected
+        }
+
+        $this->assertNotNull($this->installations->findById($id));
+        $this->assertNotNull($this->tickets->find($withArchive)['archive_file_id']);
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM files')->fetchColumn());
     }
 
     public function testAnotherInstallationsArchiveIsUntouched(): void
