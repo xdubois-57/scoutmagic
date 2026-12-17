@@ -3048,6 +3048,80 @@ class SetupControllerTest extends TestCase
      * $body param alone (used everywhere else in this file for
      * ->getBody() reads) doesn't populate it.
      */
+    /**
+     * Issue #1862. The configuration page of an installed site migrates too,
+     * and that migration is as likely as any to be the first to meet a
+     * guarded drop (`DROP EMPTY COLUMN`) whose column still holds a value:
+     * the column stays, and the wait is written in the journal — the schema
+     * hash is cached afterwards, so no later pass could write it.
+     *
+     * @group database
+     */
+    #[\PHPUnit\Framework\Attributes\Group('database')]
+    public function testSavingTheConfigurationOfAnInstalledSiteJournalsAGuardedDropThatWaits(): void
+    {
+        $pdo = $this->productionEngine();
+        // The engine's own database, not TEST_DB_NAME: that is where the probe table is.
+        $credentials = ['dbName' => (string) $pdo->query('SELECT DATABASE()')->fetchColumn()]
+            + self::productionEngineCredentials();
+        $this->secretManager->generateMasterKey();
+        $this->secretManager->writeSecrets([
+            'db_host' => $credentials['host'],
+            'db_port' => $credentials['port'],
+            'db_name' => $credentials['dbName'],
+            'db_user' => $credentials['user'],
+            'db_password' => $credentials['password'],
+        ]);
+
+        // A one-table schema with a guarded drop, in a tree of its own.
+        mkdir($this->tempDir . '/schema', 0755, true);
+        file_put_contents(
+            $this->tempDir . '/schema/core.sql',
+            "CREATE TABLE drop_probe (\n    id INT UNSIGNED NOT NULL AUTO_INCREMENT,\n"
+            . "    PRIMARY KEY (id)\n) ENGINE=InnoDB;\n"
+        );
+        file_put_contents($this->tempDir . '/schema/drops.sql', "ALTER TABLE drop_probe DROP EMPTY COLUMN legacy;\n");
+        $pdo->prepare('CREATE TABLE drop_probe (id INT UNSIGNED NOT NULL AUTO_INCREMENT, '
+            . 'legacy VARCHAR(50) NULL, PRIMARY KEY (id)) ENGINE=InnoDB')->execute();
+
+        try {
+            $pdo->prepare('INSERT INTO drop_probe (legacy) VALUES (?)')->execute(['valeur fictive']);
+
+            $controller = new SetupController(
+                $this->twig,
+                $this->secretManager,
+                $this->dkimManager,
+                $this->tempDir . '/schema/core.sql'
+            );
+            $controller->setJournalService(
+                new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($pdo))
+            );
+            $this->issueCsrfToken();
+            $controller->save(new Request('POST', '/setup/save', [], [
+                'db_host' => $credentials['host'],
+                'db_port' => (string) $credentials['port'],
+                'db_name' => $credentials['dbName'],
+                'db_user' => $credentials['user'],
+                'db_password' => '',
+                'site_name' => 'Mon Unité',
+                'short_name' => '25SV',
+                'base_url' => 'https://example.com',
+            ], [], []), []);
+
+            $row = $pdo->query("SELECT level, context FROM event_log WHERE event_type = 'schema_drop_deferred'")
+                ->fetch(\PDO::FETCH_ASSOC);
+            $this->assertIsArray($row, 'the migration of a configuration save wrote no journal line');
+            $this->assertSame('info', $row['level']);
+            $this->assertSame(
+                ['table' => 'drop_probe', 'column' => 'legacy'],
+                json_decode((string) $row['context'], true)
+            );
+            $this->assertSame('1', (string) $pdo->query('SELECT COUNT(*) FROM drop_probe')->fetchColumn());
+        } finally {
+            $pdo->exec('DROP TABLE IF EXISTS drop_probe');
+        }
+    }
+
     private function issueCsrfToken(): string
     {
         $token = bin2hex(random_bytes(32));
