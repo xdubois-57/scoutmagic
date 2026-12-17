@@ -351,6 +351,15 @@ class SendBatchHandler implements TaskHandlerInterface
         $emailRepository = new EmailRepository($pdo);
         $attachmentRepository = new EmailAttachmentRepository($pdo);
         $fileRepository = new \Core\File\FileRepository($pdo);
+        // An attachment is stored encrypted (issue #1733): each one is
+        // decrypted once for the whole batch, and the copies go when this
+        // method returns, whichever way — the object's destructor, as a
+        // local variable, and nothing else holds it.
+        $plainCopies = (new \Core\File\StoredFileReader(
+            $fileRepository,
+            new \Core\File\EncryptedFileStorageService($fileRepository, $context->encryption, $context->storagePath),
+            $context->storagePath
+        ))->plainCopies();
         $audienceRepository = new AudienceRepository($pdo, $context->encryption);
         $mergeRenderer = new MergeRenderer();
         $massMailService = $this->buildMassMailService($context);
@@ -528,7 +537,12 @@ class SendBatchHandler implements TaskHandlerInterface
                 $file = $fileRepository->findById($attachment->fileId);
                 if ($file !== null) {
                     $attachments[] = [
-                        'path' => $context->storagePath . '/' . $file->relativePath,
+                        // Never the ciphertext: an encrypted attachment that
+                        // cannot be decrypted stops the batch, which is
+                        // re-armed, rather than go out unreadable.
+                        'path' => $plainCopies->pathOf($file->id) ?? ($file->encrypted
+                            ? throw new \RuntimeException('A mailing attachment could not be decrypted.')
+                            : $context->storagePath . '/' . $file->relativePath),
                         'name' => $file->originalName
                     ];
                 }

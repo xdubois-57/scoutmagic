@@ -524,7 +524,8 @@ class RentalBookingMailService
      * email is a manager pressing this again. That is why resending is a
      * first-class action rather than something to work around.
      *
-     * @param string $absolutePath The file's real path on disk, resolved by the caller.
+     * @param string $readablePath A readable plaintext path, resolved by the caller
+     *                             (RentalDocumentService::readablePath()).
      * @return string The Message-ID, for threading later replies.
      * @throws \Core\Mail\MailException
      */
@@ -532,7 +533,7 @@ class RentalBookingMailService
         RentalBooking $booking,
         RentalAsset $asset,
         string $documentLabel,
-        string $absolutePath,
+        string $readablePath,
         string $fileName,
         bool $isResend = false,
         ?\Modules\Rental\Document\DocumentType $type = null,
@@ -555,7 +556,7 @@ class RentalBookingMailService
             'rental.document',
             $email,
             [[
-                'path' => $absolutePath,
+                'path' => $readablePath,
                 'name' => self::attachmentName($booking, $documentLabel, $fileName),
                 'document_id' => $documentId,
             ]],
@@ -635,7 +636,7 @@ class RentalBookingMailService
         RentalBooking $booking,
         RentalAsset $asset,
         string $documentLabel,
-        string $absolutePath,
+        string $readablePath,
         string $fileName,
         bool $isResend,
         ?string $trackingToken,
@@ -654,7 +655,7 @@ class RentalBookingMailService
             'rental.contract',
             $email,
             [[
-                'path' => $absolutePath,
+                'path' => $readablePath,
                 'name' => self::attachmentName($booking, $documentLabel, $fileName),
                 'document_id' => $documentId,
             ]],
@@ -802,7 +803,7 @@ class RentalBookingMailService
     public function sendSignedContract(
         RentalBooking $booking,
         RentalAsset $asset,
-        string $absolutePath,
+        string $readablePath,
         string $fileName,
         ?string $trackingToken,
         ?int $documentId = null
@@ -817,7 +818,7 @@ class RentalBookingMailService
             'rental.signed_contract',
             $email,
             [[
-                'path' => $absolutePath,
+                'path' => $readablePath,
                 'name' => self::attachmentName($booking, 'Contrat signé', $fileName),
                 'document_id' => $documentId,
             ]],

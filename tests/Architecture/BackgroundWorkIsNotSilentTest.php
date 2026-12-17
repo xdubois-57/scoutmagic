@@ -73,6 +73,13 @@ class BackgroundWorkIsNotSilentTest extends TestCase
      * @var array<string, string>
      */
     private const WRITTEN_BY = [
+        // The migration of issue #1733: the base class journals each pass.
+        'modules/camps/src/Task/EncryptDocumentsHandler.php' => 'core/File/Task/EncryptStoredDocumentsHandler.php',
+        'modules/inbound_mail/src/Task/EncryptAttachmentsHandler.php'
+            => 'core/File/Task/EncryptStoredDocumentsHandler.php',
+        'modules/mass_mail/src/Task/EncryptAttachmentsHandler.php'
+            => 'core/File/Task/EncryptStoredDocumentsHandler.php',
+        'modules/rental/src/Task/EncryptDocumentsHandler.php' => 'core/File/Task/EncryptStoredDocumentsHandler.php',
         'core/Notification/Task/SendNotificationsHandler.php' => 'core/Notification/NotificationService.php',
         // The RGPD retention purge (IT-04): each pass, each erasure and
         // each refusal is journaled by the purge and the engine it drives.

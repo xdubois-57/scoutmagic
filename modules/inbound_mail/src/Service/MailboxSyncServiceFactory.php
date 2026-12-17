@@ -68,6 +68,7 @@ final class MailboxSyncServiceFactory
         $mailboxes = new InboundMailboxRepository($pdo, $encryption);
         $messages = new InboundMessageRepository($pdo, $encryption);
         $files = new FileRepository($pdo);
+        $encryptedFiles = new EncryptedFileStorageService($files, $encryption, $storagePath);
 
         return new MailboxSyncService(
             $mailboxes,
@@ -78,9 +79,10 @@ final class MailboxSyncServiceFactory
             new MailboxErrorFormatter(),
             $clientFactory ?? new MailboxClientFactory(),
             new AnalysisResultApplier($messages),
-            new UploadHandler($files, $storagePath, new DiskBudget($storagePath, $settings)),
+            // A received mail's attachments are stored encrypted (issue #1733).
+            new UploadHandler($files, $storagePath, new DiskBudget($storagePath, $settings), $encryptedFiles),
             self::quota($pdo, $encryption, $settings, $journal, $notifications, $messages),
-            new EncryptedFileStorageService($files, $encryption, $storagePath),
+            $encryptedFiles,
             // One journal line per message stored, saying what each
             // module made of it. A null here also CLEARS the consumers'
             // journal, since the sync service hands its own to the registry.

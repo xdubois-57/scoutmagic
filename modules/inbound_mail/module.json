@@ -291,6 +291,10 @@
   "cookies": [],
   "scheduled_tasks": [
     {
+      "key": "encrypt_attachments",
+      "handler": "Modules\\InboundMail\\Task\\EncryptAttachmentsHandler"
+    },
+    {
       "key": "sync_mailboxes",
       "handler": "Modules\\InboundMail\\Task\\SyncMailboxesHandler"
     },

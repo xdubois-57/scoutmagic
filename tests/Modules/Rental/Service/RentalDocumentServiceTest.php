@@ -93,6 +93,7 @@ class RentalDocumentServiceTest extends TestCase
             RentalTestHelper::bookingAudit($this->pdo, $this->encryption),
             $this->editableContentService,
             $this->fileRepository,
+            new \Core\File\EncryptedFileStorageService($this->fileRepository, $this->encryption, $this->storagePath),
             new \Core\File\AttachedFileRemover($this->fileRepository, $this->storagePath),
             new DocumentPdfService(),
             new HtmlSanitizer(),
@@ -226,7 +227,7 @@ class RentalDocumentServiceTest extends TestCase
     {
         $document = $this->documentRepository->findById($documentId);
         $this->assertNotNull($document);
-        $path = $this->service->absolutePath($document);
+        $path = $this->service->readablePath($document);
         $this->assertIsString($path);
 
         return (string) file_get_contents($path);
@@ -595,6 +596,7 @@ class RentalDocumentServiceTest extends TestCase
             RentalTestHelper::bookingAudit($this->pdo, $this->encryption),
             $this->editableContentService,
             $this->fileRepository,
+            new \Core\File\EncryptedFileStorageService($this->fileRepository, $this->encryption, $this->storagePath),
             new \Core\File\AttachedFileRemover($this->fileRepository, $this->storagePath),
             new DocumentPdfService(),
             new HtmlSanitizer(),
@@ -627,6 +629,7 @@ class RentalDocumentServiceTest extends TestCase
             RentalTestHelper::bookingAudit($this->pdo, $this->encryption),
             $this->editableContentService,
             $this->fileRepository,
+            new \Core\File\EncryptedFileStorageService($this->fileRepository, $this->encryption, $this->storagePath),
             new \Core\File\AttachedFileRemover($this->fileRepository, $this->storagePath),
             new DocumentPdfService(),
             new HtmlSanitizer(),
@@ -1136,6 +1139,7 @@ class RentalDocumentServiceTest extends TestCase
             RentalTestHelper::bookingAudit($this->pdo, $this->encryption),
             $this->editableContentService,
             $this->fileRepository,
+            new \Core\File\EncryptedFileStorageService($this->fileRepository, $this->encryption, $this->storagePath),
             new \Core\File\AttachedFileRemover($this->fileRepository, $this->storagePath),
             new DocumentPdfService(),
             new HtmlSanitizer(),
@@ -1332,6 +1336,7 @@ class RentalDocumentServiceTest extends TestCase
             RentalTestHelper::bookingAudit($this->pdo, $this->encryption),
             $this->editableContentService,
             $this->fileRepository,
+            new \Core\File\EncryptedFileStorageService($this->fileRepository, $this->encryption, $this->storagePath),
             new \Core\File\AttachedFileRemover($this->fileRepository, $this->storagePath),
             new DocumentPdfService(),
             new HtmlSanitizer(),
@@ -1780,7 +1785,7 @@ class RentalDocumentServiceTest extends TestCase
         $document = $this->service->find($documentId);
         $this->assertNotNull($document);
 
-        $this->assertNull($this->service->absolutePath($document));
+        $this->assertNull($this->service->readablePath($document));
     }
 
     // ── Deleting a document never blanks a message (§7.8, §8.59) ────────
@@ -2081,6 +2086,7 @@ class RentalDocumentServiceTest extends TestCase
             RentalTestHelper::bookingAudit($this->pdo, $this->encryption),
             $this->editableContentService,
             $this->fileRepository,
+            new \Core\File\EncryptedFileStorageService($this->fileRepository, $this->encryption, $this->storagePath),
             new \Core\File\AttachedFileRemover($this->fileRepository, $this->storagePath),
             new DocumentPdfService(),
             new HtmlSanitizer(),

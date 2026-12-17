@@ -657,6 +657,10 @@
   ],
   "scheduled_tasks": [
     {
+      "key": "encrypt_documents",
+      "handler": "Modules\\Camps\\Task\\EncryptDocumentsHandler"
+    },
+    {
       "key": "review_reminder",
       "handler": "Modules\\Camps\\Task\\ReviewReminderHandler"
     },

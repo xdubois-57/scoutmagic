@@ -118,6 +118,7 @@ class RentalSignedContractServiceTest extends TestCase
             RentalTestHelper::bookingAudit($this->pdo, $encryption),
             $editable,
             $this->fileRepository,
+            new \Core\File\EncryptedFileStorageService($this->fileRepository, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)), $this->storagePath),
             new \Core\File\AttachedFileRemover($this->fileRepository, $this->storagePath),
             new DocumentPdfService(),
             new HtmlSanitizer(),
@@ -459,7 +460,7 @@ class RentalSignedContractServiceTest extends TestCase
         $copy = $this->service->receiveCopy($booking, $this->asset(), $photo);
         $account = $this->account();
         $this->signatures->save($account, SignatureImage::fromBytes(self::signaturePng()), new \DateTimeImmutable());
-        $path = $this->documents->absolutePath($copy);
+        $path = $this->documents->readablePath($copy);
         $this->assertIsString($path);
         unlink($path);
 
@@ -565,7 +566,7 @@ class RentalSignedContractServiceTest extends TestCase
         $booking = $this->booking();
         $copy = $this->service->receiveCopy($booking, $this->asset(), $this->storedFile(self::photo(), 'jpg', 'image/jpeg'));
         $account = $this->account();
-        $path = $this->documents->absolutePath($copy);
+        $path = $this->documents->readablePath($copy);
         $this->assertIsString($path);
         unlink($path);
 
@@ -638,7 +639,7 @@ class RentalSignedContractServiceTest extends TestCase
 
         $final = $this->service->countersign($booking, $this->asset(), $copy->id, $this->drawnNow($account, false), null, new \DateTimeImmutable());
 
-        $path = $this->documents->absolutePath($final);
+        $path = $this->documents->readablePath($final);
         $this->assertIsString($path);
         $text = (string) preg_replace('/\s+/', ' ', (string) (new \Core\File\PdfTextExtractor())->extractText((string) file_get_contents($path)));
         $this->assertStringContainsString(' par Marie Dupont, le ', $text);
@@ -656,7 +657,7 @@ class RentalSignedContractServiceTest extends TestCase
         $account = $this->account();
         $this->signatures->save($account, SignatureImage::fromBytes(self::signaturePng()), new \DateTimeImmutable());
         $final = $this->service->countersign($booking, $this->asset(), $copy->id, $this->stored($account), null, new \DateTimeImmutable());
-        $path = $this->documents->absolutePath($final);
+        $path = $this->documents->readablePath($final);
         $this->assertIsString($path);
         $before = hash_file('sha256', $path);
 
@@ -830,7 +831,7 @@ class RentalSignedContractServiceTest extends TestCase
         $service = $this->buildService($this->notifications($sent));
         $booking = $this->booking();
         $copy = $service->receiveCopy($booking, $this->asset(), $this->storedFile(self::photo(), 'jpg', 'image/jpeg'));
-        $path = $this->documents->absolutePath($copy);
+        $path = $this->documents->readablePath($copy);
         $this->assertIsString($path);
         unlink($path);
 
@@ -898,7 +899,7 @@ class RentalSignedContractServiceTest extends TestCase
         );
 
         $this->assertSame(DocumentType::SIGNED_CONTRACT, $final->type);
-        $path = $this->documents->absolutePath($final);
+        $path = $this->documents->readablePath($final);
         $this->assertIsString($path);
         $this->assertSame(3, self::pageCount($path));
         $this->assertSame($final->id, $this->service->finalContract($booking->id)?->id);
@@ -918,7 +919,7 @@ class RentalSignedContractServiceTest extends TestCase
 
         $final = $this->service->countersign($booking, $this->asset(), $copy->id, $this->stored($account), null, new \DateTimeImmutable());
 
-        $path = $this->documents->absolutePath($final);
+        $path = $this->documents->readablePath($final);
         $this->assertIsString($path);
         $this->assertSame(2, self::pageCount($path));
         // Signed by both parties: nothing left to send.
@@ -955,7 +956,7 @@ class RentalSignedContractServiceTest extends TestCase
             new \DateTimeImmutable()
         );
 
-        $path = $this->documents->absolutePath($final);
+        $path = $this->documents->readablePath($final);
         $this->assertIsString($path);
         $pdf = new Fpdi();
         $this->assertSame(2, $pdf->setSourceFile($path));
@@ -1058,7 +1059,7 @@ class RentalSignedContractServiceTest extends TestCase
 
     private function pathOf(\Modules\Rental\Document\RentalDocument $document): string
     {
-        $path = $this->documents->absolutePath($document);
+        $path = $this->documents->readablePath($document);
         $this->assertIsString($path);
 
         return $path;
@@ -1129,7 +1130,7 @@ class RentalSignedContractServiceTest extends TestCase
         $opened = $this->service->reviewFileOf($booking, $copy->id);
         $this->assertNotSame($copy->fileId, $opened, 'the manager never opens the file as it came');
         $this->assertSame($opened, $this->service->reviewFileOf($booking, $copy->id), 'made once, then kept');
-        $reviewPath = $this->documents->absoluteFilePath($opened);
+        $reviewPath = $this->documents->readableFilePath($opened);
         $this->assertIsString($reviewPath);
         $reviewed = (string) hash_file('sha256', $reviewPath);
         $record = $this->fileRepository->findById($opened);
@@ -1266,7 +1267,7 @@ class RentalSignedContractServiceTest extends TestCase
         }
 
         $opened = $service->reviewFileOf($booking, $copy->id);
-        $reviewPath = $this->documents->absoluteFilePath($opened);
+        $reviewPath = $this->documents->readableFilePath($opened);
         $this->assertIsString($reviewPath);
         // What the manager sees: no annotation.
         $this->assertStringNotContainsString('Lu et approuve', self::textOf($reviewPath));
@@ -1514,8 +1515,12 @@ class RentalSignedContractServiceTest extends TestCase
         $booking = $this->booking();
         $copy = $this->service->receiveCopy($booking, $this->asset(), $this->storedPdf(self::twoPagePdf()));
         $review = $this->service->reviewFileOf($booking, $copy->id);
-        $reviewPath = $this->documents->absoluteFilePath($review);
-        $this->assertIsString($reviewPath);
+        $reviewFile = $this->fileRepository->findById($review);
+        $this->assertNotNull($reviewFile);
+        $this->assertTrue($reviewFile->encrypted, 'a review copy is stored encrypted (issue #1733)');
+        // The stored bytes, not a decrypted copy of them.
+        $reviewPath = $this->storagePath . '/' . $reviewFile->relativePath;
+        $this->assertFileExists($reviewPath);
 
         $this->documents->delete($this->documentRepository->findById($copy->id) ?? $copy);
 

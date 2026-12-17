@@ -746,7 +746,8 @@ class RentalStayServiceTest extends TestCase
         $written = $this->filedPdfOnDisk();
         $documents = $this->createMock(\Modules\Rental\Service\RentalDocumentService::class);
         $documents->method('attachPdf')->willReturn($this->filedDocument($booking));
-        $documents->method('absolutePath')->willReturn($written);
+        $documents->method('readablePath')->willReturn($written);
+        $documents->method('storedPath')->willReturn($written);
         $documents->expects($this->never())->method('delete');
 
         try {
@@ -792,7 +793,7 @@ class RentalStayServiceTest extends TestCase
         $written = $this->filedPdfOnDisk();
         $documents = $this->createStub(\Modules\Rental\Service\RentalDocumentService::class);
         $documents->method('attachPdf')->willReturn($this->filedDocument($booking));
-        $documents->method('absolutePath')->willReturn($written);
+        $documents->method('readablePath')->willReturn($written);
         $documents->method('markSent')->willThrowException(new \RuntimeException('verrou'));
 
         try {
@@ -853,7 +854,7 @@ class RentalStayServiceTest extends TestCase
         $written = $this->filedPdfOnDisk();
         $documents = $this->createStub(\Modules\Rental\Service\RentalDocumentService::class);
         $documents->method('attachPdf')->willReturn($this->filedDocument($booking));
-        $documents->method('absolutePath')->willReturn($written);
+        $documents->method('readablePath')->willReturn($written);
         try {
             $this->validateWith(
                 $this->validationService(null, $documents),

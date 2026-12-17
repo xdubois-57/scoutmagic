@@ -45,6 +45,7 @@ final class MassMailProcessingDeclarations implements ProcessingDeclarationProvi
                     'Adresse e-mail à laquelle chaque mail est parti, et ce qu\'il en est advenu',
                     'Mails reçus, dans l\'historique du membre',
                     'Nom et adresse e-mail des contacts d\'une liste personnalisée',
+                    'Pièces jointes d\'un mail, chiffrées',
                 ],
                 'Les adresses des membres (Desk et celles que vous ajoutez) ; le Staff pour les contacts d\'une liste',
                 ['Les animateurs qui envoient les mails', 'Le service d\'envoi de mails configuré'],

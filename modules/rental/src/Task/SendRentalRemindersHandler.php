@@ -118,6 +118,7 @@ class SendRentalRemindersHandler implements TaskHandlerInterface
             $bookingAudit,
             new \Core\View\EditableContentService(new \Core\View\EditableContentRepository($pdo)),
             $fileRepository,
+            new \Core\File\EncryptedFileStorageService($fileRepository, $context->encryption, $context->storagePath),
             new \Core\File\AttachedFileRemover($fileRepository, $context->storagePath),
             new \Core\Pdf\DocumentPdfService(),
             new \Core\Security\HtmlSanitizer(),

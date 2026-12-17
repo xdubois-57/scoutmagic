@@ -236,7 +236,8 @@ class EmailHistoryImportService implements EmailHistoryImportInterface
                     EmailAttachment::MAX_SIZE_BYTES,
                     'chief',
                     'mass_mail',
-                    $email->importedBy
+                    $email->importedBy,
+                    encryptAtRest: true
                 );
             } catch (UploadException) {
                 $refused++;

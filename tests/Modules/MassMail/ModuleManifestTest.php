@@ -201,12 +201,13 @@ class ModuleManifestTest extends TestCase
         $this->assertFalse($this->manifest->enabledByDefault);
     }
 
-    public function testSchedulesExactlyTwoTaskTypes(): void
+    public function testSchedulesExactlyThreeTaskTypes(): void
     {
-        // send_batch (module spec: never one job per recipient) plus the
+        // The migration of the attachments stored in clear (issue #1733),
+        // send_batch (module spec: never one job per recipient) and the
         // daily mail-merge audience retention purge (ARCHITECTURE.md §8.61).
         $keys = array_map(fn(array $t) => $t['key'], $this->manifest->scheduledTasks);
-        $this->assertSame(['send_batch', 'purge_merge_audiences'], $keys);
+        $this->assertSame(['encrypt_attachments', 'send_batch', 'purge_merge_audiences'], $keys);
     }
 
     public function testMergeRetentionSettingIsReadOnly(): void

@@ -274,7 +274,7 @@ class FileController extends AbstractController
      * section documents 20 MB); this is a safety bound on the memory one
      * request can force, since a GCM blob cannot be streamed.
      */
-    private const MAX_ENCRYPTED_SERVE_BYTES = 128 * 1024 * 1024;
+    private const MAX_ENCRYPTED_SERVE_BYTES = \Core\File\EncryptedFileStorageService::MAX_SERVABLE_BYTES;
 
     /**
      * GET /files/{id}/thumbnail — a JPEG rendering of a PDF's first page,
@@ -464,6 +464,14 @@ class FileController extends AbstractController
         }
 
         $this->journalOwnerScopedAccess($file);
+
+        // A derivative is plaintext, and an encrypted file never has one:
+        // ImageVariantService::generate() refuses it, and one made before
+        // the file was encrypted (issue #1733) is removed with the
+        // migration — and never served, should one be left.
+        if ($file->encrypted) {
+            return new Response('Not Found', 404);
+        }
 
         $path = $this->imageVariantService->resolvePath($file->relativePath, $variant);
         if ($path === null) {

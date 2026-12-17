@@ -130,7 +130,7 @@ class CampsAttachmentControllerTest extends TestCase
                 new \Core\File\AttachedFileRemover(
                     new \Core\File\FileRepository($this->pdo), sys_get_temp_dir()
                 ),
-                new \Core\File\UploadHandler(new \Core\File\FileRepository($this->pdo), sys_get_temp_dir()),
+                \Tests\Support\EncryptingUploads::handler(new \Core\File\FileRepository($this->pdo), sys_get_temp_dir()),
                 $audit
             ),
             new CampAlbumService($audit, $gallery),

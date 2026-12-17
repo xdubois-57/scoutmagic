@@ -66,4 +66,14 @@ class StoredFileReader
 
         return $contents === false ? null : $contents;
     }
+
+    /**
+     * For a reader that needs a PATH rather than the bytes — a mail
+     * attachment, a hash, a PDF importer (issue #1733). One per unit of
+     * work; release() it in a `finally`.
+     */
+    public function plainCopies(): PlainFileCopies
+    {
+        return new PlainFileCopies($this->fileRepository, $this->encryptedStorage, $this->storagePath);
+    }
 }

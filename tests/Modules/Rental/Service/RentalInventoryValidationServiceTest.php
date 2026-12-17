@@ -308,7 +308,7 @@ final class RentalInventoryValidationServiceTest extends TestCase
             $this->at('2027-07-01 15:30')
         );
 
-        $path = $this->documentService()->absolutePath($result['document']);
+        $path = $this->documentService()->readablePath($result['document']);
         $this->assertIsString($path);
         $this->assertSame(hash_file('sha256', $path), $result['sha256']);
         $validation = $this->stay->inventoryValidations($booking->id)['arrival'];
@@ -382,7 +382,7 @@ final class RentalInventoryValidationServiceTest extends TestCase
 
         $this->assertTrue($result['sent']);
         $this->assertSame([[$booking->id, "État des lieux d'entrée"]], $sent);
-        $path = (string) $this->documentService()->absolutePath($result['document']);
+        $path = (string) $this->documentService()->readablePath($result['document']);
         $text = (string) preg_replace('/\s+/u', ' ', (new Parser())->parseFile($path)->getText());
         $this->assertStringContainsString($inThePdf, $text);
         $this->assertStringContainsString('Signé au doigt par Anne Dupont', $text);
@@ -565,7 +565,7 @@ final class RentalInventoryValidationServiceTest extends TestCase
         );
 
         // The PDF does carry them: the scan below is not blind.
-        $pdf = (string) file_get_contents((string) $this->documentService()->absolutePath($result['document']));
+        $pdf = (string) file_get_contents((string) $this->documentService()->readablePath($result['document']));
         $this->assertStringContainsString($typedName, (string) (new Parser())->parseContent($pdf)->getText());
         $this->assertTrue($this->signatures->has($account), "the manager's own signature was remembered");
 
@@ -618,7 +618,7 @@ final class RentalInventoryValidationServiceTest extends TestCase
             }
         }
 
-        $pdf = (string) file_get_contents((string) $this->documentService()->absolutePath($result['document']));
+        $pdf = (string) file_get_contents((string) $this->documentService()->readablePath($result['document']));
         $text = (new Parser())->parseContent($pdf)->getText();
         $this->assertStringContainsString('Accepté sur place par Jeanne Témoin', (string) preg_replace('/\s+/u', ' ', $text));
         foreach ([$address, 'Pixel-Marqueur-989', 'Android', 'Mozilla'] as $trace) {
@@ -685,7 +685,7 @@ final class RentalInventoryValidationServiceTest extends TestCase
         $this->assertNull($this->pdo->query('SELECT remark_encrypted FROM rental_inventory_validations')->fetchColumn());
         $this->assertSame($result['sha256'], $validation['document_sha256']);
 
-        $path = (string) $this->documentService()->absolutePath($result['document']);
+        $path = (string) $this->documentService()->readablePath($result['document']);
         $text = (string) preg_replace('/\s+/u', ' ', (new Parser())->parseFile($path)->getText());
         $this->assertStringContainsString('Bien remis en bon état, sans remarque', $text);
         $this->assertStringContainsString('Accepté sur place par Jeanne Témoin, signé au doigt', $text);
@@ -732,7 +732,7 @@ final class RentalInventoryValidationServiceTest extends TestCase
         $this->assertStringNotContainsString('chaise', $stored);
         $this->assertSame($remark, $this->encryption->decrypt($stored, 'rental_inventory_validations.remark'));
 
-        $path = (string) $this->documentService()->absolutePath($result['document']);
+        $path = (string) $this->documentService()->readablePath($result['document']);
         $text = (string) preg_replace('/\s+/u', ' ', (new Parser())->parseFile($path)->getText());
         $this->assertStringContainsString('Le local est rendu propre. Une chaise manque au réfectoire.', $text);
         $this->assertStringNotContainsString('sans remarque', $text);
@@ -764,7 +764,7 @@ final class RentalInventoryValidationServiceTest extends TestCase
             $this->at('2027-07-04 10:00')
         );
 
-        $path = (string) $this->documentService()->absolutePath($result['document']);
+        $path = (string) $this->documentService()->readablePath($result['document']);
         $text = (string) preg_replace('/\s+/u', ' ', (new Parser())->parseFile($path)->getText());
         $this->assertStringContainsString('Bien rendu ; incidents constatés ci-dessous', $text);
         $this->assertStringNotContainsString('en bon état', $text);
@@ -904,7 +904,7 @@ final class RentalInventoryValidationServiceTest extends TestCase
         $this->assertFalse($photo->isForRenter, 'the renter has it in the PDF');
         $this->assertSame($booking->id, $photo->bookingId);
 
-        $path = (string) $this->documentService()->absolutePath($result['document']);
+        $path = (string) $this->documentService()->readablePath($result['document']);
         $pdf = (string) file_get_contents($path);
         $parsed = (new Parser())->parseContent($pdf);
         $text = (string) preg_replace('/\s+/u', ' ', $parsed->getText());
@@ -1155,7 +1155,7 @@ final class RentalInventoryValidationServiceTest extends TestCase
         );
         // Where attachPdf() would have written it: the fingerprint is read
         // from the file. No e-mail goes (the mail service is a stub).
-        $documents->method('absolutePath')->willReturnCallback(function (): string {
+        $documents->method('readablePath')->willReturnCallback(function (): string {
             $path = $this->storagePath . '/filed.pdf';
             file_put_contents($path, (string) $this->filedPdf);
 
@@ -1294,14 +1294,21 @@ final class RentalInventoryValidationServiceTest extends TestCase
         return $booking;
     }
 
+    /**
+     * One instance for the test: a path it hands out for an encrypted
+     * document is a decrypted copy that lives as long as the service does.
+     */
+    private ?RentalDocumentService $documentServiceInstance = null;
+
     private function documentService(): RentalDocumentService
     {
-        return new RentalDocumentService(
+        return $this->documentServiceInstance ??= new RentalDocumentService(
             new RentalDocumentRepository($this->pdo),
             $this->bookingRepository,
             RentalTestHelper::bookingAudit($this->pdo, $this->encryption),
             new \Core\View\EditableContentService(new \Core\View\EditableContentRepository($this->pdo)),
             $this->fileRepository,
+            new \Core\File\EncryptedFileStorageService($this->fileRepository, $this->encryption, $this->storagePath),
             new \Core\File\AttachedFileRemover($this->fileRepository, $this->storagePath),
             new DocumentPdfService(),
             new \Core\Security\HtmlSanitizer(),

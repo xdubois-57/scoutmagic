@@ -62,7 +62,8 @@ class DocumentService
                 'camps',
                 $actorUserAccountId,
                 CampFileOwnershipChecker::OWNER_TYPE,
-                $campId
+                $campId,
+                encryptAtRest: true
             );
         } catch (UploadException $e) {
             // UploadException's messages are already written for the

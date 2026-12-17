@@ -385,7 +385,8 @@ class RentalHardeningAuditTest extends TestCase
         // not re-arm runs exactly once, ever.
         foreach (['rental', 'inbound_mail'] as $module) {
             foreach (self::manifest($module)->scheduledTasks as $task) {
-                $file = (new \ReflectionClass($task['handler']))->getFileName();
+                // Where handle() is written: an inherited run re-arms in its parent.
+                $file = (new \ReflectionMethod($task['handler'], 'handle'))->getFileName();
                 $this->assertIsString($file);
 
                 // rearmAfter() specifically: an unguarded scheduleAfter()

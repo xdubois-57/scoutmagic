@@ -630,7 +630,8 @@ class RentalManagementController extends AbstractController
             'rental',
             AuthSession::getUserAccountId(),
             RentalComplianceService::FILE_OWNER_TYPE,
-            $asset->id
+            $asset->id,
+            encryptAtRest: true
         );
     }
 
@@ -1435,7 +1436,7 @@ class RentalManagementController extends AbstractController
                         array_filter(
                             $documents,
                             fn(\Modules\Rental\Document\RentalDocument $d): bool => $d->type === DocumentType::CONTRACT
-                                && $this->documentService?->absolutePath($d) === null
+                                && $this->documentService?->hasFile($d) !== true
                         )
                     )),
                     'uploadable_types' => DocumentType::uploadable(),
@@ -1591,7 +1592,7 @@ class RentalManagementController extends AbstractController
                                     . 'Générez-en une nouvelle version et envoyez-la.'
                             );
                         }
-                        $path = $this->documentService->absolutePath($document);
+                        $path = $this->documentService->readablePath($document);
                         if ($path === null) {
                             return null;
                         }
@@ -2286,7 +2287,7 @@ class RentalManagementController extends AbstractController
                 );
             }
 
-            $path = $this->documentService->absolutePath($document);
+            $path = $this->documentService->readablePath($document);
             if ($path === null) {
                 throw new RentalException("Le fichier de ce document est introuvable. Régénérez-le.");
             }
@@ -2387,7 +2388,9 @@ class RentalManagementController extends AbstractController
                     'rental',
                     AuthSession::getUserAccountId(),
                     RentalDocumentService::OWNER_TYPE,
-                    $booking->id
+                    $booking->id,
+                    // A photo or a reading stays in clear (issue #1733).
+                    encryptAtRest: $type->isEncryptedAtRest()
                 );
             } catch (UploadException $e) {
                 // Narrow on purpose. UploadException's messages are French

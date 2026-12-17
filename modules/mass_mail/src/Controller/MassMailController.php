@@ -659,7 +659,8 @@ class MassMailController extends AbstractController
                 self::ATTACHMENT_MAX_SIZE_BYTES,
                 'chief',
                 'mass_mail',
-                AuthSession::getUserAccountId()
+                AuthSession::getUserAccountId(),
+                encryptAtRest: true
             );
             $this->massMailService->addAttachment($emailId, $fileId);
         } catch (UploadException|MassMailException $e) {

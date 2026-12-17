@@ -636,7 +636,7 @@ class RentalSignedContractService
                         $copy->contractDocumentId,
                         $copy->modificationId
                     );
-                    $writtenPath = $this->documents->absolutePath($final);
+                    $writtenPath = $this->documents->storedPath($final);
 
                     $this->bookingAudit->record(
                         $booking->id,
@@ -692,7 +692,7 @@ class RentalSignedContractService
         // The renter's e-mail says the booking as it now stands.
         $booking = $this->occupancy?->fresh($booking) ?? $booking;
 
-        $finalPath = $this->documents->absolutePath($final);
+        $finalPath = $this->documents->readablePath($final);
         if ($finalPath !== null) {
             try {
                 $this->mail->sendSignedContract(
@@ -902,7 +902,7 @@ class RentalSignedContractService
             }
         }
 
-        $contractPath = $this->documents->absolutePath($contract);
+        $contractPath = $this->documents->readablePath($contract);
 
         return [
             $terms,
@@ -944,7 +944,7 @@ class RentalSignedContractService
         if ($copy->reviewFileId !== null) {
             return !$copy->reviewFlattened;
         }
-        $path = $this->documents->absolutePath($copy);
+        $path = $this->documents->readablePath($copy);
 
         return $path !== null && self::isPdf($path) && !$this->pdfRewriter->ghostscriptAvailable();
     }
@@ -1021,7 +1021,7 @@ class RentalSignedContractService
 
         return [
             'fileId' => $fileId,
-            'path' => (string) $this->documents->absoluteFilePath($fileId),
+            'path' => (string) $this->documents->readableFilePath($fileId),
             'flattened' => $flattened,
         ];
     }
@@ -1036,7 +1036,7 @@ class RentalSignedContractService
         if ($copy->reviewFileId === null) {
             return null;
         }
-        $path = $this->documents->absoluteFilePath($copy->reviewFileId);
+        $path = $this->documents->readableFilePath($copy->reviewFileId);
 
         return $path !== null
             ? ['fileId' => $copy->reviewFileId, 'path' => $path, 'flattened' => $copy->reviewFlattened]
@@ -1172,7 +1172,7 @@ class RentalSignedContractService
      */
     private function copyPath(RentalDocument $copy): string
     {
-        return $this->documents->absolutePath($copy) ?? throw new RentalException(
+        return $this->documents->readablePath($copy) ?? throw new RentalException(
             'Le fichier de cette copie est introuvable. Demandez-en une autre au locataire.'
         );
     }

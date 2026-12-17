@@ -746,7 +746,7 @@ class RentalMessageConsumer implements
         $filedHashes = [];
         foreach ($this->documentService->forBooking($booking->id) as $document) {
             $filedIds[$document->fileId] = true;
-            $path = $this->documentService->absolutePath($document);
+            $path = $this->documentService->readablePath($document);
             $hash = $path === null ? false : hash_file('sha256', $path);
             if ($hash !== false) {
                 $filedHashes[$hash] = true;

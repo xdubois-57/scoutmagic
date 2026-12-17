@@ -71,6 +71,12 @@ final class RecurringHandlersKeepTheRunsErrorTest extends TestCase
             \Modules\UsageStats\Task\PurgePageViewsHandler::class => 'usage_stats',
             \Modules\Finance\Task\ReconcileReceivablesHandler::class => 'finance',
             \Modules\Finance\Task\PurgeCampaignFilesHandler::class => 'finance',
+            // Each module's migration of issue #1733 shares the run of
+            // Core\File\Task\EncryptStoredDocumentsHandler; all four go.
+            \Modules\Camps\Task\EncryptDocumentsHandler::class => 'camps',
+            \Modules\Rental\Task\EncryptDocumentsHandler::class => 'rental',
+            \Modules\MassMail\Task\EncryptAttachmentsHandler::class => 'mass_mail',
+            \Modules\InboundMail\Task\EncryptAttachmentsHandler::class => 'inbound_mail',
         ];
         foreach ($modules as $class => $category) {
             yield $class => [$class, $category, $class::TASK_KEY, []];
@@ -148,9 +154,11 @@ final class RecurringHandlersKeepTheRunsErrorTest extends TestCase
     {
         $root = dirname(__DIR__, 2);
         $listed = array_map(
-            static fn(array $case): string => (string) (new \ReflectionClass($case[0]))->getFileName(),
+            // Where handle() is written: an inherited run is the parent's.
+            static fn(array $case): string => (string) (new \ReflectionMethod($case[0], 'handle'))->getFileName(),
             iterator_to_array(self::handlers())
         );
+        $listed = array_values(array_unique($listed));
         $found = [];
         foreach (['core', 'modules'] as $directory) {
             $files = new \RecursiveIteratorIterator(

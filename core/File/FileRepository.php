@@ -331,4 +331,16 @@ class FileRepository
         $stmt = $this->pdo->prepare('UPDATE files SET size_bytes = ? WHERE id = ?');
         $stmt->execute([$sizeBytes, $id]);
     }
+
+    /**
+     * A file `Core\File\FileEncryptionMigrator` has just encrypted in
+     * place (issue #1733): same id and path, the bytes on disk are now
+     * ciphertext, and `size_bytes` stays the plaintext's — as
+     * `EncryptedFileStorageService::store()` records it.
+     */
+    public function markEncrypted(int $id, int $plaintextSizeBytes): void
+    {
+        $stmt = $this->pdo->prepare('UPDATE files SET encrypted = 1, size_bytes = ? WHERE id = ?');
+        $stmt->execute([$plaintextSizeBytes, $id]);
+    }
 }

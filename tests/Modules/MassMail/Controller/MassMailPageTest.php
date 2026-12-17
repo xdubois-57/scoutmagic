@@ -203,7 +203,7 @@ class MassMailPageTest extends TestCase
             new ScoutYearService($this->pdo),
             new ImportJournalRepository($this->pdo),
             new SettingService(new SettingRepository($this->pdo)),
-            new UploadHandler(new FileRepository($this->pdo), sys_get_temp_dir()),
+            \Tests\Support\EncryptingUploads::handler(new FileRepository($this->pdo), sys_get_temp_dir()),
             new FileRepository($this->pdo),
             // The REAL importer, not a double. The refusal tested below is
             // the importer's own — a spreadsheet it will not accept — and a
