@@ -45,9 +45,45 @@ abstract class EncryptStoredDocumentsHandler implements TaskHandlerInterface
     public const JOURNAL_FAILURE = 'stored_documents_encryption_failed';
 
     /** The module that owns the documents: the task's module and the journal's category. */
-    abstract protected function moduleId(): string;
+    public const MODULE_ID = '';
+    public const TASK_KEY = '';
 
-    abstract protected function taskKey(): string;
+    /** Seeds the subclass's chain, a few minutes after the module is enabled. */
+    public static function bootstrap(SchedulerService $scheduler): void
+    {
+        self::bootstrapChain($scheduler, static::MODULE_ID, static::TASK_KEY);
+    }
+
+    protected function moduleId(): string
+    {
+        return static::MODULE_ID;
+    }
+
+    protected function taskKey(): string
+    {
+        return static::TASK_KEY;
+    }
+
+    /**
+     * Runs a subclass's selector: `$sql` ends with `f.id > ? ORDER BY f.id
+     * LIMIT ?`, after any `$leading` string parameters of its own.
+     *
+     * @param list<string> $leading
+     * @return list<int>
+     */
+    protected static function idsAbove(\PDO $pdo, string $sql, array $leading, int $after, int $limit): array
+    {
+        $statement = $pdo->prepare($sql);
+        $position = 1;
+        foreach ($leading as $value) {
+            $statement->bindValue($position++, $value);
+        }
+        $statement->bindValue($position++, $after, \PDO::PARAM_INT);
+        $statement->bindValue($position, $limit, \PDO::PARAM_INT);
+        $statement->execute();
+
+        return array_map('intval', $statement->fetchAll(\PDO::FETCH_COLUMN));
+    }
 
     /**
      * The ids of this module's documents still in clear (`files.encrypted
