@@ -75,13 +75,11 @@ final class PresumedSubscriptionOnMysqlTest extends TestCase
         $this->fetch('tok-1', '2026-12-02 08:00:00');
 
         $this->assertFalse($this->tokens->isSubscriptionPresumed($this->accountId));
-        $this->assertSame(
-            [null, null],
-            array_values((array) $this->pdo->query(
-                'SELECT first_fetched_at, last_fetched_at FROM calendar_personal_tokens WHERE user_account_id = '
-                    . $this->accountId
-            )->fetch(\PDO::FETCH_ASSOC))
+        $stmt = $this->pdo->prepare(
+            'SELECT first_fetched_at, last_fetched_at FROM calendar_personal_tokens WHERE user_account_id = ?'
         );
+        $stmt->execute([$this->accountId]);
+        $this->assertSame([null, null], array_values((array) $stmt->fetch(\PDO::FETCH_ASSOC)));
     }
 
     public function testDeletingTheAccountErasesWhatWasObserved(): void

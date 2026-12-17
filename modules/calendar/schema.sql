@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS calendar_personal_tokens (
     -- « Bien démarrer » card stops offering the subscription. Emptied
     -- whenever the token is replaced — they describe a link, not an
     -- account. Nothing else is kept about a fetch: no address, no client.
+    -- Both hold UTC, so the autumn clock change cannot blur a span.
     first_fetched_at DATETIME NULL DEFAULT NULL,
     last_fetched_at DATETIME NULL DEFAULT NULL,
     UNIQUE INDEX idx_personal_user (user_account_id),

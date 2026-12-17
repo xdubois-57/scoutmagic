@@ -61,8 +61,8 @@ final class CalendarPrivacyTest extends ModulePrivacyTestCase
         $export = (new CalendarPersonalDataProvider($this->context))->export(new PrivacySubject([], [$chef]));
 
         $record = self::block($export, 'Abonnement personnel à l\'agenda')->records[0];
-        $this->assertSame('2026-12-01 08:00:00', $record['Première consultation observée']);
-        $this->assertSame('2026-12-01 14:00:00', $record['Dernière consultation observée']);
+        $this->assertSame('2026-12-01 08:00:00', $record['Première consultation observée (UTC)']);
+        $this->assertSame('2026-12-01 14:00:00', $record['Dernière consultation observée (UTC)']);
         $this->assertStringNotContainsString('jeton-du-chef', (string) json_encode($record));
     }
 
@@ -74,7 +74,7 @@ final class CalendarPrivacyTest extends ModulePrivacyTestCase
         $export = (new CalendarPersonalDataProvider($this->context))->export(new PrivacySubject([], [$chef]));
 
         $record = self::block($export, 'Abonnement personnel à l\'agenda')->records[0];
-        $this->assertSame('aucune', $record['Première consultation observée']);
+        $this->assertSame('aucune', $record['Première consultation observée (UTC)']);
     }
 
     public function testThePreviewCountsAndTheErasureKeepsTheAgenda(): void

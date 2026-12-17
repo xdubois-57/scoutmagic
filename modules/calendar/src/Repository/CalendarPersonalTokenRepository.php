@@ -52,6 +52,14 @@ class CalendarPersonalTokenRepository
 
     private const DATETIME_FORMAT = 'Y-m-d H:i:s';
 
+    /**
+     * The fetch columns hold UTC instants, never the application's wall
+     * clock: in Europe/Brussels the hour before the autumn change happens
+     * twice, and a naive local value could not tell a span of six hours
+     * from one of five across it.
+     */
+    public const FETCH_TIMEZONE = 'UTC';
+
     public function __construct(
         private \PDO $pdo,
         private EncryptionService $encryption
@@ -143,7 +151,7 @@ class CalendarPersonalTokenRepository
             return;
         }
 
-        $at = $now->format(self::DATETIME_FORMAT);
+        $at = $now->setTimezone(new \DateTimeZone(self::FETCH_TIMEZONE))->format(self::DATETIME_FORMAT);
         $first = self::parse($row['first_fetched_at']);
         $last = self::parse($row['last_fetched_at']);
         if ($first === null || $last === null) {
@@ -196,6 +204,6 @@ class CalendarPersonalTokenRepository
 
     private static function parse(mixed $value): ?\DateTimeImmutable
     {
-        return is_string($value) ? DateInput::fromStorage($value) : null;
+        return is_string($value) ? DateInput::fromStorage($value, new \DateTimeZone(self::FETCH_TIMEZONE)) : null;
     }
 }

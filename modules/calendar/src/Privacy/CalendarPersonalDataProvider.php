@@ -57,8 +57,8 @@ final class CalendarPersonalDataProvider implements PersonalDataProvider
             new PersonalDataBlock('Abonnement personnel à l\'agenda', array_map(
                 static fn(array $token): array => [
                     'Créé le' => $token['created_at'],
-                    'Première consultation observée' => $token['first_fetched_at'] ?? 'aucune',
-                    'Dernière consultation observée' => $token['last_fetched_at'] ?? 'aucune',
+                    'Première consultation observée (UTC)' => $token['first_fetched_at'] ?? 'aucune',
+                    'Dernière consultation observée (UTC)' => $token['last_fetched_at'] ?? 'aucune',
                 ],
                 $this->repository->personalTokensOf($accounts)
             ), 'Le lien d\'abonnement lui-même n\'est pas recopié : il donne accès à votre agenda. '

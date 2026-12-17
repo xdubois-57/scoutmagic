@@ -99,7 +99,7 @@ class CalendarPersonalTokenRepositoryTest extends TestCase
 
     private function at(string $time, int $plusSeconds = 0): \DateTimeImmutable
     {
-        return (new \DateTimeImmutable($time))->modify('+' . $plusSeconds . ' seconds');
+        return (new \DateTimeImmutable($time, new \DateTimeZone('UTC')))->modify('+' . $plusSeconds . ' seconds');
     }
 
     /** @return array{first_fetched_at: ?string, last_fetched_at: ?string} */
@@ -261,5 +261,30 @@ class CalendarPersonalTokenRepositoryTest extends TestCase
         $this->assertTrue($this->repository->isSubscriptionPresumed($other));
         $this->assertFalse($this->repository->isSubscriptionPresumed($this->userAccountId));
         $this->assertSame(self::NEVER_FETCHED, $this->fetches($this->userAccountId));
+    }
+
+    public function testTheAutumnClockChangeDoesNotBlurTheSpan(): void
+    {
+        // In Brussels, 02:30 happens twice on 25 October 2026. Six hours
+        // after the first one presumes a subscription; five hours after
+        // the second one does not — the stored values must tell them apart.
+        $this->pdo->exec("INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES ('enc2', 'idx2')");
+        $other = (int) $this->pdo->lastInsertId();
+        $this->repository->setToken($this->userAccountId, 'tok-1');
+        $this->repository->setToken($other, 'tok-other');
+
+        foreach (['2026-10-25T02:30:00+02:00', '2026-10-25T07:30:00+01:00'] as $at) {
+            $this->repository->recordFeedFetch($this->userAccountId, 'tok-1', new \DateTimeImmutable($at));
+        }
+        foreach (['2026-10-25T02:30:00+01:00', '2026-10-25T07:30:00+01:00'] as $at) {
+            $this->repository->recordFeedFetch($other, 'tok-other', new \DateTimeImmutable($at));
+        }
+
+        $this->assertTrue($this->repository->isSubscriptionPresumed($this->userAccountId));
+        $this->assertFalse($this->repository->isSubscriptionPresumed($other));
+        $this->assertSame(
+            ['first_fetched_at' => '2026-10-25 00:30:00', 'last_fetched_at' => '2026-10-25 06:30:00'],
+            $this->fetches($this->userAccountId)
+        );
     }
 }
