@@ -4194,6 +4194,7 @@ class MaintenanceControllerTest extends TestCase
         $this->assertStringContainsString('data-history-id="' . $first['history_id'] . '"', $body);
         $this->assertStringContainsString('Migration en cours', $body);
         $this->assertStringNotContainsString('Le site est à jour', $body);
+        $this->assertStringContainsString('pour cette même version suit celle-ci', $body);
         $this->assertStringNotContainsString('Installer la mise à jour', $body);
     }
 
