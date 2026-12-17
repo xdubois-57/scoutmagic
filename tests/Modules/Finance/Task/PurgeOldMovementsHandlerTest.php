@@ -171,11 +171,11 @@ class PurgeOldMovementsHandlerTest extends TestCase
 
     /**
      * A file the disk will not release rolls the whole receipt back (issue
-     * #1705): the receipt row and the `files` record stay, so the next pass
-     * finds them again — where the old order deleted both rows and left
-     * bytes nothing referenced.
+     * #1705): the receipt row and the `files` record stay, findable and
+     * journaled — where the old order deleted both rows and left bytes
+     * nothing referenced. (No later run retries it by itself.)
      */
-    public function testAReceiptWhoseFileCannotBeRemovedIsKeptWholeForTheNextPass(): void
+    public function testAReceiptWhoseFileCannotBeRemovedIsKeptWhole(): void
     {
         $this->storagePath = UnremovableFiles::root();
         $fiscalYearId = FinanceTestHelper::createScoutYear($this->pdo, '2014-2015', '2014-09-01', '2015-08-31');

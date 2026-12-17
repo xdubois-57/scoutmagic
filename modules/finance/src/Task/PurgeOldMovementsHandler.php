@@ -337,11 +337,15 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
             // unlinked LAST inside that transaction, once every statement
             // that can fail (a foreign key, say) has succeeded and only the
             // commit is left: a file the disk will not release rolls the
-            // whole receipt back — the receipt and its file are kept and
-            // the next pass comes back to it (issue #1705) — instead of
-            // leaving bytes whose record is already gone, which nothing
-            // would ever find again. Never the other way round: a real file
-            // is not removed for a database change that could still fail.
+            // whole receipt back — the receipt and its file are kept, as an
+            // unattached receipt the treasurer still sees, and the journal
+            // says so (issue #1705) — instead of leaving bytes whose record
+            // is already gone, which nothing would ever find again. No later
+            // run selects it: the candidates come from the movements purged
+            // in THIS run, and a receipt with no movement left is also what
+            // an unattached receipt looks like. Never the other way round: a
+            // real file is not removed for a database change that could
+            // still fail.
             $pdo->beginTransaction();
             try {
                 $attachmentRepository->delete($attachmentId);

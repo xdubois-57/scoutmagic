@@ -327,7 +327,10 @@ class BatchResetServiceTest extends TestCase
         $this->assertSame(['documents' => 0, 'certificates' => 2], $result);
         $this->assertNull($this->batches->findById($this->batchId));
         foreach ($fileIds as $fileId) {
-            $this->assertNotNull($this->files->findById($fileId), 'the record that locates the bytes is kept');
+            $record = $this->files->findById($fileId);
+            $this->assertNotNull($record, 'the record that locates the bytes is kept');
+            // Nobody reaches a withdrawn certificate through it, the member it was scoped to included.
+            $this->assertSame('superadmin', $record->roleMin);
         }
         $row = $this->pdo
             ->query("SELECT * FROM event_log WHERE event_type = 'attestation_batch_reset'")

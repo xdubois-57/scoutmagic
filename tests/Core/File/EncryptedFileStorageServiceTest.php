@@ -10,6 +10,7 @@ use Core\File\StoredFileNotRemovedException;
 use Core\Security\EncryptionService;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\UnremovableFiles;
+use Tests\Support\UnsearchableFiles;
 
 #[\PHPUnit\Framework\Attributes\Group('database')]
 class EncryptedFileStorageServiceTest extends TestCase
@@ -222,5 +223,58 @@ class EncryptedFileStorageServiceTest extends TestCase
         $file = $this->fileRepository->findById($fileId);
 
         $this->assertStringEndsWith('.jpg.enc', $file->relativePath);
+    }
+
+    /**
+     * A directory the process may not search answers « no such file » for a
+     * file that is there: the absence cannot be believed, so the record is
+     * kept instead of going with bytes nobody looked at.
+     */
+    public function testAFileInADirectoryThatCannotBeSearchedIsNotTakenForAbsent(): void
+    {
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $service = new EncryptedFileStorageService($this->fileRepository, $encryption, UnsearchableFiles::root());
+        $fileId = $this->fileRepository->create(
+            'finance/receipts/hidden.pdf.enc', 'hidden.pdf', 'application/pdf', 7, 'intendant', null, null, true
+        );
+
+        $this->assertFalse($service->tryDelete($fileId));
+        $this->assertNotNull($this->fileRepository->findById($fileId));
+    }
+
+    public function testAFileThatIsReallyAbsentIsStillDeletedQuietly(): void
+    {
+        $fileId = $this->fileRepository->create(
+            'finance/receipts/gone.pdf.enc', 'gone.pdf', 'application/pdf', 7, 'intendant', null, null, true
+        );
+
+        $this->assertTrue($this->service->tryDelete($fileId));
+        $this->assertNull($this->fileRepository->findById($fileId));
+    }
+
+    /**
+     * Its caller has dropped the reference: the kept record must not still
+     * hand the bytes to the member it was scoped to (issue #1705).
+     */
+    public function testTryDeleteRaisesTheAccessFloorOfTheRecordItKeeps(): void
+    {
+        [$service, $fileId] = $this->storageThatCannotRemove();
+
+        $this->assertFalse($service->tryDelete($fileId));
+
+        $this->assertSame('superadmin', $this->fileRepository->findById($fileId)?->roleMin);
+    }
+
+    public function testDeleteAloneLeavesTheAccessFloorAsItWas(): void
+    {
+        [$service, $fileId] = $this->storageThatCannotRemove();
+
+        try {
+            $service->delete($fileId);
+        } catch (StoredFileNotRemovedException) {
+            // expected: the caller still references the file
+        }
+
+        $this->assertSame('intendant', $this->fileRepository->findById($fileId)?->roleMin);
     }
 }
