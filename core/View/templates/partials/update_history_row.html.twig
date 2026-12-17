@@ -4,22 +4,26 @@
    five most recent, then the rest behind a Bootstrap collapse — and two
    copies of a status ladder is two places for it to drift. Expects a
    single `entry` (Core\Maintenance\UpdateHistory), passed `only`. #}
+{# The version cell may break between its two halves on a phone, and every
+   badge wraps (issue #1869): « Échouée — restaurée automatiquement » and the
+   running steps were cut off the screen, while the table scrolled sideways
+   instead of the label fitting. #}
 <tr>
-    <td class="small text-nowrap">{{ entry.versionFrom }} → {{ entry.versionTo }}</td>
+    <td class="small text-break">{{ entry.versionFrom }} → {{ entry.versionTo }}</td>
     <td class="small text-nowrap">{{ entry.startedAt }}</td>
     <td class="small">
         {% if entry.status == 'completed' %}
-            {% include 'partials/status_badge.html.twig' with { status: 'done', label: 'Réussie' } only %}
+            {% include 'partials/status_badge.html.twig' with { status: 'done', label: entry.statusLabel(), wrap: true } only %}
         {% elseif entry.status == 'failed' %}
             {# title tooltips (error detail) — kept out of the shared partial, which carries none #}
-            <span class="badge text-bg-danger" title="{{ entry.errorMessage }}">Échouée</span>
+            <span class="badge text-bg-danger badge-wrap text-wrap text-start" title="{{ entry.errorMessage }}">{{ entry.statusLabel() }}</span>
         {% elseif entry.status == 'skipped' %}
             {# Never started, on purpose: a newer version replaced it (issue #622). #}
-            <span class="badge text-bg-secondary" title="{{ entry.errorMessage }}">Ignorée</span>
+            <span class="badge text-bg-secondary badge-wrap text-wrap text-start" title="{{ entry.errorMessage }}">{{ entry.statusLabel() }}</span>
         {% elseif entry.status == 'rolled_back' %}
-            <span class="badge text-bg-warning" title="{{ entry.errorMessage }}">Échouée — restaurée automatiquement</span>
+            <span class="badge text-bg-warning badge-wrap text-wrap text-start" title="{{ entry.errorMessage }}">{{ entry.statusLabel() }}</span>
         {% else %}
-            {% include 'partials/status_badge.html.twig' with { status: 'in_progress', label: 'En cours (' ~ entry.status ~ ')' } only %}
+            {% include 'partials/status_badge.html.twig' with { status: 'in_progress', label: entry.statusLabel(), wrap: true } only %}
         {% endif %}
     </td>
 </tr>

@@ -35,4 +35,34 @@ class UpdateHistory
         public readonly ?string $progressAt = null
     ) {
     }
+
+    /**
+     * What the history and the status poll call each status (issue #1869).
+     *
+     * The values stay the internal ones; only their wording changes. It used
+     * to be « En cours (backing_up) » for every running step, which told an
+     * administrator nothing they could act on. A queued install says « En
+     * attente » and nothing more: why it waits — its artifact, its weekly
+     * slot — is not something this row knows.
+     */
+    public function statusLabel(): string
+    {
+        return self::labelFor($this->status);
+    }
+
+    public static function labelFor(string $status): string
+    {
+        return match ($status) {
+            'pending' => 'En attente',
+            'backing_up' => 'Sauvegarde en cours',
+            'downloading' => 'Téléchargement',
+            'installing' => 'Installation',
+            'migrating' => 'Migration en cours',
+            'completed' => 'Réussie',
+            'failed' => 'Échouée',
+            'skipped' => 'Ignorée',
+            'rolled_back' => 'Échouée — restaurée automatiquement',
+            default => 'En cours',
+        };
+    }
 }

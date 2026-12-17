@@ -83,7 +83,7 @@ class MaintenanceControllerTest extends TestCase
         $schedulerService = new SchedulerService($this->schedulerRepository);
         $journalService = new JournalService(new JournalRepository($this->pdo));
         $this->settingService = new SettingService(new SettingRepository($this->pdo));
-        foreach (['update_latest_version', 'update_checked_at', 'update_release_notes', 'update_release_html_url', 'update_download_url', 'installed_version_notes', 'installed_version_notes_url', 'installed_version_notes_for'] as $key) {
+        foreach (['update_latest_version', 'update_checked_at', 'update_release_notes', 'update_release_html_url', 'update_download_url', 'installed_version_notes', 'installed_version_notes_url', 'installed_version_notes_for', 'update_dev_checked_at', 'update_dev_latest_version', 'update_dev_checked_source'] as $key) {
             $this->settingService->register($key, '', 'text', $key, $key);
         }
         $this->settingService->register('update_dependencies_changed', '0', 'boolean', 'update_dependencies_changed', 'update_dependencies_changed');
@@ -140,6 +140,8 @@ class MaintenanceControllerTest extends TestCase
             public ?array $releases = null;
             /** What GitHub answers instead, when it fails: every read below throws it. */
             public ?\Core\Maintenance\UpdateException $failure = null;
+            /** Runs while the branch head is being read, as an admin acting meanwhile would. */
+            public ?\Closure $whileReading = null;
 
             public function getLatestRelease(): ?ReleaseInfo
             {
@@ -181,6 +183,9 @@ class MaintenanceControllerTest extends TestCase
             public function getLatestCommit(string $branch): ?CommitInfo
             {
                 $this->failIfAsked();
+                if ($this->whileReading !== null) {
+                    ($this->whileReading)();
+                }
 
                 return $this->commit;
             }
@@ -1922,6 +1927,8 @@ class MaintenanceControllerTest extends TestCase
 
     public function testIndexHidesUpdateSectionWhenAlreadyUpToDate(): void
     {
+        $this->settingService->setInternal('update_checked_at', '2026-12-01 10:00:00');
+
         $response = $this->pageResponse('updatePage');
 
         $this->assertStringContainsString('Le site est à jour', $response->getBody());
@@ -2066,6 +2073,7 @@ class MaintenanceControllerTest extends TestCase
         $original = is_file($versionFile) ? file_get_contents($versionFile) : null;
         file_put_contents($versionFile, "dev-a1b2c3d\n");
         $this->settingService->setInternal('update_latest_version', '1.0.22');
+        $this->seedDevCheck('2026-12-01 10:00:00', 'dev-a1b2c3d');
         $this->settingService->set('auto_update_level', 'dev');
         $this->settingService->clearCache();
 
@@ -3887,6 +3895,531 @@ class MaintenanceControllerTest extends TestCase
     }
 
     // --- update history: five rows, then the rest on demand ---
+
+    // ———— Issue #1869: one installation per target, whoever asks ————
+
+    /** @return array<string, mixed> */
+    private function installNow(): array
+    {
+        $response = $this->controller->installUpdate($this->jsonRequest(['_csrf_token' => $this->csrfToken()]), []);
+
+        return (array) json_decode($response->getBody(), true);
+    }
+
+    private function offerRelease(string $version = '99.0.0'): void
+    {
+        $this->settingService->setInternal('update_latest_version', $version);
+        $this->settingService->setInternal('update_download_url', 'https://example.test/artifact.zip');
+    }
+
+    /** @return int[] */
+    private function liveInstallTaskIds(): array
+    {
+        $ids = [];
+        foreach ($this->schedulerRepository->findByModuleAndTaskKey('core', 'install_update') as $row) {
+            if (in_array($row['status'], ['pending', 'processing'], true)) {
+                $ids[] = (int) $row['id'];
+            }
+        }
+
+        return $ids;
+    }
+
+    public function testASecondInstallNowOfTheSameReleaseFollowsTheFirstInsteadOfQueuingAnother(): void
+    {
+        $this->offerRelease();
+
+        $first = $this->installNow();
+        $second = $this->installNow();
+
+        $this->assertTrue($second['success']);
+        $this->assertTrue($second['already']);
+        $this->assertSame($first['history_id'], $second['history_id']);
+        $this->assertStringContainsString('aucune seconde installation', $second['message']);
+        $this->assertCount(1, $this->updateHistoryRepository->findRecent(10));
+        $this->assertCount(1, $this->liveInstallTaskIds());
+    }
+
+    /**
+     * The incident behind #1869: two clicks on the development channel a
+     * minute apart, both for the commit whose artifact was not built yet.
+     */
+    public function testASecondDevInstallOfTheSameCommitFollowsTheFirst(): void
+    {
+        $this->settingService->set('auto_update_level', 'dev');
+        $this->settingService->clearCache();
+        $this->fakeReleaseClient->commit = new CommitInfo('a1b2c3d4e5f6', 'Fix', 'https://github.com/x/y/commit/a1b2c3d4e5f6');
+
+        $first = $this->installNow();
+        $second = $this->installNow();
+
+        $this->assertSame($first['history_id'], $second['history_id']);
+        $this->assertTrue($second['already']);
+        $this->assertCount(1, $this->liveInstallTaskIds());
+    }
+
+    public function testAnInstallAlreadyRunningAtTheSameVersionIsFollowedNotRestarted(): void
+    {
+        $this->offerRelease();
+        $first = $this->installNow();
+        $this->updateHistoryRepository->setStatus((int) $first['history_id'], 'migrating');
+
+        $second = $this->installNow();
+
+        $this->assertSame($first['history_id'], $second['history_id']);
+        $this->assertSame('migrating', $this->updateHistoryRepository->findById((int) $first['history_id'])?->status);
+        $this->assertCount(1, $this->updateHistoryRepository->findRecent(10));
+    }
+
+    public function testARetryAfterAFailedAttemptQueuesANewInstall(): void
+    {
+        $this->offerRelease();
+        $first = $this->installNow();
+        $this->updateHistoryRepository->markFailed((int) $first['history_id'], 'Échec de téléchargement (HTTP 404).');
+        foreach ($this->liveInstallTaskIds() as $id) {
+            $this->schedulerRepository->markDone($id);
+        }
+
+        $second = $this->installNow();
+
+        $this->assertNotSame($first['history_id'], $second['history_id']);
+        $this->assertArrayNotHasKey('already', $second);
+    }
+
+    /**
+     * Orphaned — no task will ever start it — or stalled past the watchdog:
+     * neither is an attempt anybody is waiting on, and neither may stand in
+     * the way of a real retry.
+     */
+    public function testAnOrphanedOrStalledAttemptDoesNotBlockARetry(): void
+    {
+        $this->offerRelease();
+        $orphan = $this->updateHistoryRepository->create('0.0.0', '99.0.0', false, null);
+        $stalled = $this->updateHistoryRepository->create('0.0.0', '99.0.0', false, null);
+        $this->updateHistoryRepository->setStatus($stalled, 'installing');
+        $this->pdo->prepare('UPDATE update_history SET progress_at = ? WHERE id = ?')
+            ->execute([(new \DateTimeImmutable('-20 minutes'))->format('Y-m-d H:i:s'), $stalled]);
+
+        $response = $this->installNow();
+
+        $this->assertNotContains($response['history_id'], [$orphan, $stalled]);
+        $this->assertArrayNotHasKey('already', $response);
+    }
+
+    public function testAnotherVersionStillGetsItsOwnInstall(): void
+    {
+        [$queuedId] = $this->seedPendingScheduledInstall('98.0.0');
+        $this->offerRelease('99.0.0');
+
+        $response = $this->installNow();
+
+        $this->assertNotSame($queuedId, $response['history_id']);
+        $this->assertCount(2, $this->liveInstallTaskIds());
+    }
+
+    /**
+     * « Installer maintenant » on the version the weekly slot already holds:
+     * that task moves to now — no second row, no second backup — rather than
+     * the administrator waiting for Monday 03:00 or getting a duplicate.
+     */
+    public function testInstallNowBringsTheWeeklySlotForwardInsteadOfDuplicatingIt(): void
+    {
+        [$queuedId, $actionId] = $this->seedPendingScheduledInstall('99.0.0');
+        $this->offerRelease('99.0.0');
+
+        $response = $this->installNow();
+
+        $this->assertSame($queuedId, $response['history_id']);
+        $this->assertStringContainsString('démarre maintenant', $response['message']);
+        $this->assertSame([$actionId], $this->liveInstallTaskIds());
+        $runAt = (string) $this->schedulerRepository->findById($actionId)['run_at'];
+        $this->assertLessThanOrEqual(time() + 5, strtotime($runAt));
+    }
+
+    /**
+     * The slot's row became the manual task the click used to create (#1869
+     * review): turning automatic updates off before cron claims it must not
+     * cancel the install the administrator was just told is starting.
+     */
+    public function testATakenOverWeeklySlotSurvivesAPreferencesSave(): void
+    {
+        [, $actionId] = $this->seedPendingScheduledInstall('99.0.0');
+        $this->offerRelease('99.0.0');
+        $this->installNow();
+
+        $this->assertNull($this->schedulerRepository->findById($actionId)['reference']);
+
+        $this->controller->saveAutoUpdatePreferences($this->jsonRequest([
+            'enabled' => false, 'level' => 'minor', 'day' => 'monday', 'time' => '03:00',
+            '_csrf_token' => $this->csrfToken(),
+        ]), []);
+
+        $this->assertSame([$actionId], $this->liveInstallTaskIds());
+    }
+
+    /**
+     * A slot due within minutes, or overdue because cron has not passed yet,
+     * is taken over too (#1869 review): the five-minute margin of
+     * LiveUpdateAttempt::scheduledFor() is for display, not for this.
+     */
+    public function testAnOverdueWeeklySlotIsTakenOverToo(): void
+    {
+        [$queuedId, $actionId] = $this->seedPendingScheduledInstall('99.0.0');
+        $this->pdo->prepare('UPDATE scheduled_actions SET run_at = ? WHERE id = ?')
+            ->execute([(new \DateTimeImmutable('-2 minutes'))->format('Y-m-d H:i:s'), $actionId]);
+        $this->offerRelease('99.0.0');
+
+        $response = $this->installNow();
+
+        $this->assertSame($queuedId, $response['history_id']);
+        $this->assertNull($this->schedulerRepository->findById($actionId)['reference']);
+        $this->controller->saveAutoUpdatePreferences($this->jsonRequest([
+            'enabled' => false, 'level' => 'minor', 'day' => 'monday', 'time' => '03:00',
+            '_csrf_token' => $this->csrfToken(),
+        ]), []);
+        $this->assertSame([$actionId], $this->liveInstallTaskIds());
+    }
+
+    public function testAWeeklySlotCancelledBeforeTheClickIsReplacedNotAnnounced(): void
+    {
+        [$queuedId, $actionId] = $this->seedPendingScheduledInstall('99.0.0');
+        $this->offerRelease('99.0.0');
+        // Cancelled by a preferences save just before the click: its history
+        // row is still `pending`, but nothing will run it any more.
+        $this->pdo->prepare("UPDATE scheduled_actions SET status = 'cancelled' WHERE id = ?")->execute([$actionId]);
+
+        $response = $this->installNow();
+
+        $this->assertNotSame($queuedId, $response['history_id']);
+        $this->assertArrayNotHasKey('already', $response);
+        $this->assertCount(1, $this->liveInstallTaskIds());
+    }
+
+    public function testTheDevChannelNeverOffersTheCachedStableRelease(): void
+    {
+        $this->offerRelease('99.0.0');
+        $this->settingService->set('auto_update_level', 'dev');
+        $this->settingService->clearCache();
+
+        $body = $this->pageResponse('updatePage')->getBody();
+
+        $this->assertStringNotContainsString('Installer la mise à jour', $body);
+        $this->assertStringNotContainsString('Une nouvelle version est disponible', $body);
+    }
+
+    /**
+     * The development channel's last check, as read from $source — the
+     * repository and branch this test case tracks unless told otherwise.
+     */
+    private function seedDevCheck(string $checkedAt, string $latest, string $source = 'owner/repo@main'): void
+    {
+        $this->settingService->setManyInternal([
+            'update_dev_checked_at' => $checkedAt,
+            'update_dev_latest_version' => $latest,
+            'update_dev_checked_source' => $source,
+        ]);
+        $this->settingService->clearCache();
+    }
+
+    /**
+     * @return array{body: string}
+     */
+    private function devPageAfter(callable $change): array
+    {
+        $this->settingService->set('auto_update_level', 'dev');
+        $change();
+        $this->settingService->clearCache();
+
+        return ['body' => $this->pageResponse('updatePage')->getBody()];
+    }
+
+    public function testChangingTheTrackedBranchForgetsTheOtherBranchesHead(): void
+    {
+        $this->seedDevCheck('2026-12-01 10:00:00', 'dev-a1b2c3d');
+
+        $page = $this->devPageAfter(function (): void {
+            $this->controller->saveAutoUpdatePreferences($this->jsonRequest([
+                'enabled' => true, 'level' => 'dev', 'branch' => 'next', '_csrf_token' => $this->csrfToken(),
+            ]), []);
+        });
+
+        $this->assertStringNotContainsString('dev-a1b2c3d', $page['body']);
+        $this->assertStringContainsString('Aucune vérification enregistrée pour ce canal', $page['body']);
+    }
+
+    /**
+     * The repository is editable on the generic settings page, which knows
+     * nothing of the observation: reading it must notice by itself.
+     */
+    public function testChangingTheRepositoryForgetsTheOtherRepositorysHead(): void
+    {
+        $this->seedDevCheck('2026-12-01 10:00:00', 'dev-a1b2c3d');
+
+        $page = $this->devPageAfter(function (): void {
+            $this->settingService->set('update_github_repo', 'fork');
+        });
+
+        $this->assertStringNotContainsString('dev-a1b2c3d', $page['body']);
+        $this->assertStringContainsString('Aucune vérification enregistrée pour ce canal', $page['body']);
+    }
+
+    /**
+     * A check of main that finishes after the admin switched to next keeps
+     * main's identity, so the page never shows it as next's.
+     */
+    public function testACheckThatFinishesAfterABranchChangeIsNotShownForTheNewBranch(): void
+    {
+        $this->settingService->set('auto_update_level', 'dev');
+        $this->settingService->clearCache();
+        $this->fakeReleaseClient->commit = new CommitInfo('a1b2c3d4e5f6', 'Fix', 'https://github.com/x/y/commit/a1b2c3d4e5f6');
+        $this->fakeReleaseClient->whileReading = function (): void {
+            $this->settingService->set('dev_update_branch', 'next');
+        };
+
+        $this->controller->checkForUpdatesNow($this->jsonRequest(['_csrf_token' => $this->csrfToken()]), []);
+
+        $this->settingService->clearCache();
+        $this->assertSame('owner/repo@main', $this->settingService->get('update_dev_checked_source'));
+        $body = $this->pageResponse('updatePage')->getBody();
+        $this->assertStringContainsString('Aucune vérification enregistrée pour ce canal', $body);
+    }
+
+    public function testAStableCheckThatFindsNothingDropsAWithdrawnProposal(): void
+    {
+        $this->offerRelease('99.0.0');
+
+        $this->controller->checkForUpdatesNow($this->jsonRequest(['_csrf_token' => $this->csrfToken()]), []);
+
+        $this->settingService->clearCache();
+        $this->assertSame('', (string) $this->settingService->get('update_latest_version'));
+        $this->assertSame('', (string) $this->settingService->get('update_download_url'));
+    }
+
+    public function testTheStatusPollSaysWhichStepTheInstallIsAt(): void
+    {
+        $id = $this->updateHistoryRepository->create('0.0.0', '99.0.0', false, null);
+        $this->updateHistoryRepository->setStatus($id, 'backing_up');
+
+        $response = $this->controller->updateStatus(new Request('GET', '/', [], [], [], []), ['id' => (string) $id]);
+        $decoded = json_decode($response->getBody(), true);
+
+        $this->assertSame('backing_up', $decoded['status']);
+        $this->assertSame('Sauvegarde en cours', $decoded['status_label']);
+        $this->assertSame('99.0.0', $decoded['version_to']);
+    }
+
+    // ———— Issue #1869: the card says what is true for this channel ————
+
+    /**
+     * Runs $test with VERSION set to $version, restored afterwards.
+     */
+    private function withInstalledVersion(string $version, callable $test): void
+    {
+        $versionFile = dirname($this->storagePath) . '/VERSION';
+        $original = is_file($versionFile) ? file_get_contents($versionFile) : null;
+        file_put_contents($versionFile, $version . "\n");
+        try {
+            $test();
+        } finally {
+            if ($original !== null) {
+                file_put_contents($versionFile, $original);
+            } else {
+                @unlink($versionFile);
+            }
+        }
+    }
+
+    public function testANeverCheckedChannelIsNotCalledUpToDate(): void
+    {
+        $body = $this->pageResponse('updatePage')->getBody();
+
+        $this->assertStringNotContainsString('Le site est à jour', $body);
+        $this->assertStringContainsString('Aucune vérification enregistrée pour ce canal', $body);
+        $this->assertMatchesRegularExpression('#<span id="update-checked-at">\s*jamais\s*</span>#', $body);
+    }
+
+    public function testTheDevChannelShowsItsOwnCheckDateNeverTheReleaseOne(): void
+    {
+        $this->settingService->setInternal('update_checked_at', '2026-01-02 03:04:05');
+        $this->seedDevCheck('2026-12-15 08:30:00', 'dev-a1b2c3d');
+        $this->settingService->set('auto_update_level', 'dev');
+        $this->settingService->clearCache();
+
+        $this->withInstalledVersion('dev-a1b2c3d', function (): void {
+            $body = $this->pageResponse('updatePage')->getBody();
+
+            $this->assertStringContainsString('15/12/2026 à 08:30', $body);
+            $this->assertStringNotContainsString('02/01/2026', $body);
+            $this->assertStringContainsString('Le site est à jour', $body);
+        });
+    }
+
+    public function testADevSiteBehindTheBranchHeadIsNotCalledUpToDate(): void
+    {
+        $this->seedDevCheck('2026-12-15 08:30:00', 'dev-9999999');
+        $this->settingService->set('auto_update_level', 'dev');
+        $this->settingService->clearCache();
+
+        $this->withInstalledVersion('dev-a1b2c3d', function (): void {
+            $body = $this->pageResponse('updatePage')->getBody();
+
+            $this->assertStringNotContainsString('Le site est à jour', $body);
+            $this->assertStringContainsString('Un commit plus récent a été vu', $body);
+            $this->assertStringContainsString('dev-9999999', $body);
+        });
+    }
+
+    public function testAQueuedInstallIsShownInsteadOfUpToDateAndOfASecondInstallButton(): void
+    {
+        $this->settingService->setInternal('update_checked_at', '2026-12-01 10:00:00');
+        $this->offerRelease();
+        $first = $this->installNow();
+        $this->updateHistoryRepository->setStatus((int) $first['history_id'], 'migrating');
+
+        $body = $this->pageResponse('updatePage')->getBody();
+
+        $this->assertStringContainsString('id="update-live-attempt"', $body);
+        $this->assertStringContainsString('data-history-id="' . $first['history_id'] . '"', $body);
+        $this->assertStringContainsString('Migration en cours', $body);
+        $this->assertStringNotContainsString('Le site est à jour', $body);
+        $this->assertStringContainsString('pour cette même version suit celle-ci', $body);
+        $this->assertStringNotContainsString('Installer la mise à jour', $body);
+    }
+
+    /**
+     * The page tells its poller that this attempt is days away, so it reads
+     * it once a minute rather than every five seconds (#1869 review).
+     */
+    public function testAnInstallWaitingForItsWeeklySlotIsMarkedScheduled(): void
+    {
+        $this->settingService->setInternal('update_checked_at', '2026-12-01 10:00:00');
+        [$historyId] = $this->seedPendingScheduledInstall('99.0.0');
+
+        $body = $this->pageResponse('updatePage')->getBody();
+
+        $this->assertMatchesRegularExpression(
+            '#id="update-live-attempt"\s+data-history-id="' . $historyId . '" data-scheduled>#',
+            $body
+        );
+        $this->assertStringContainsString('programmée pour le', $body);
+    }
+
+    public function testAFinishedInstallNoLongerShowsAsLive(): void
+    {
+        $this->settingService->setInternal('update_checked_at', '2026-12-01 10:00:00');
+        $id = $this->updateHistoryRepository->create('0.0.0', '99.0.0', false, null);
+        $this->updateHistoryRepository->markCompleted($id);
+
+        $body = $this->pageResponse('updatePage')->getBody();
+
+        $this->assertStringNotContainsString('id="update-live-attempt"', $body);
+        $this->assertStringContainsString('Le site est à jour', $body);
+    }
+
+    public function testADevCheckRecordsTheBranchHeadAndReturnsItsDate(): void
+    {
+        $this->settingService->set('auto_update_level', 'dev');
+        $this->settingService->clearCache();
+        $this->fakeReleaseClient->commit = new CommitInfo('a1b2c3d4e5f6', 'Fix', 'https://github.com/x/y/commit/a1b2c3d4e5f6');
+
+        $response = $this->controller->checkForUpdatesNow($this->jsonRequest(['_csrf_token' => $this->csrfToken()]), []);
+        $decoded = json_decode($response->getBody(), true);
+
+        $this->assertMatchesRegularExpression('#^\d{2}/\d{2}/\d{4} à \d{2}:\d{2}$#', $decoded['checked_at']);
+        $this->settingService->clearCache();
+        $this->assertSame('dev-a1b2c3d', $this->settingService->get('update_dev_latest_version'));
+        $this->assertNotSame('', (string) $this->settingService->get('update_dev_checked_at'));
+        $this->assertSame('owner/repo@main', $this->settingService->get('update_dev_checked_source'));
+        $this->assertSame('', (string) $this->settingService->get('update_checked_at'));
+    }
+
+    public function testAFailedDevCheckLeavesTheLastCheckDateAlone(): void
+    {
+        $this->settingService->set('auto_update_level', 'dev');
+        $this->settingService->setInternal('update_dev_checked_at', '2026-12-01 10:00:00');
+        $this->settingService->clearCache();
+        $this->fakeReleaseClient->failure = new \Core\Maintenance\UpdateException('GitHub en panne.');
+
+        $response = $this->controller->checkForUpdatesNow($this->jsonRequest(['_csrf_token' => $this->csrfToken()]), []);
+
+        $this->assertSame(502, $response->getStatusCode());
+        $this->settingService->clearCache();
+        $this->assertSame('2026-12-01 10:00:00', $this->settingService->get('update_dev_checked_at'));
+    }
+
+    public function testAStableCheckThatFindsNothingStillRecordsTheCheck(): void
+    {
+        $response = $this->controller->checkForUpdatesNow($this->jsonRequest(['_csrf_token' => $this->csrfToken()]), []);
+        $decoded = json_decode($response->getBody(), true);
+
+        $this->assertFalse($decoded['update_available']);
+        $this->assertNotSame('', $decoded['checked_at']);
+        $this->settingService->clearCache();
+        $this->assertNotSame('', (string) $this->settingService->get('update_checked_at'));
+    }
+
+    public function testInstallingFromTheDevBranchRecordsTheHeadItRead(): void
+    {
+        $this->settingService->set('auto_update_level', 'dev');
+        $this->settingService->clearCache();
+        $this->fakeReleaseClient->commit = new CommitInfo('a1b2c3d4e5f6', 'Fix', 'https://github.com/x/y/commit/a1b2c3d4e5f6');
+
+        $this->installNow();
+
+        $this->settingService->clearCache();
+        $this->assertSame('dev-a1b2c3d', $this->settingService->get('update_dev_latest_version'));
+    }
+
+    /**
+     * The two push outcomes this change adds are read in French, and the
+     * routine one is not painted as a failure (#1869 review).
+     */
+    public function testTheNewPushOutcomesAreExplainedInFrench(): void
+    {
+        $this->settingService->register('auto_update_last_push_at', '', 'text', 'L', 'D');
+        $this->settingService->register('auto_update_last_push_result', '', 'text', 'L', 'D');
+        $this->settingService->set('auto_update_enabled', '1');
+        $this->settingService->set('auto_update_level', 'dev');
+        $this->settingService->setInternal('auto_update_last_push_at', '2026-12-15 08:30:00');
+
+        $this->settingService->setInternal('auto_update_last_push_result', 'already_scheduled');
+        $this->settingService->clearCache();
+        $body = $this->pageResponse('updatePage')->getBody();
+        $this->assertStringContainsString('installation de ce commit déjà prévue ou en cours', $body);
+        $this->assertStringNotContainsString('<code>already_scheduled</code>', $body);
+        $this->assertStringNotContainsString('text-danger">ignorée', $body);
+
+        $this->settingService->setInternal('auto_update_last_push_result', 'request_busy');
+        $this->settingService->clearCache();
+        $body = $this->pageResponse('updatePage')->getBody();
+        $this->assertStringContainsString('était en cours de traitement au même moment', $body);
+        $this->assertStringNotContainsString('<code>request_busy</code>', $body);
+    }
+
+    public function testEveryStepHasItsFrenchLabel(): void
+    {
+        $this->assertSame('En attente', \Core\Maintenance\UpdateHistory::labelFor('pending'));
+        $this->assertSame('Sauvegarde en cours', \Core\Maintenance\UpdateHistory::labelFor('backing_up'));
+        $this->assertSame('Téléchargement', \Core\Maintenance\UpdateHistory::labelFor('downloading'));
+        $this->assertSame('Installation', \Core\Maintenance\UpdateHistory::labelFor('installing'));
+        $this->assertSame('Migration en cours', \Core\Maintenance\UpdateHistory::labelFor('migrating'));
+        $this->assertSame('Réussie', \Core\Maintenance\UpdateHistory::labelFor('completed'));
+        $this->assertSame('Échouée', \Core\Maintenance\UpdateHistory::labelFor('failed'));
+        $this->assertSame('Ignorée', \Core\Maintenance\UpdateHistory::labelFor('skipped'));
+        $this->assertSame('Échouée — restaurée automatiquement', \Core\Maintenance\UpdateHistory::labelFor('rolled_back'));
+    }
+
+    public function testTheHistoryRowShowsTheFrenchStepAndWrapsOnMobile(): void
+    {
+        $id = $this->updateHistoryRepository->create('0.0.0', 'dev-a1b2c3d', false, null);
+        $this->updateHistoryRepository->setStatus($id, 'backing_up');
+
+        $body = $this->pageResponse('updatePage')->getBody();
+
+        $this->assertStringContainsString('Sauvegarde en cours', $body);
+        $this->assertStringNotContainsString('En cours (backing_up)', $body);
+        $this->assertStringContainsString('badge-wrap', $body);
+    }
 
     private function seedUpdateHistory(int $count): void
     {

@@ -93,7 +93,7 @@ final class AbandonedInstallSweeper
     private static function historyIdsWithAQueuedTask(SchedulerRepository $schedulerRepository): array
     {
         $claimed = [];
-        foreach ($schedulerRepository->findByModuleAndTaskKey('core', 'install_update') as $row) {
+        foreach ($schedulerRepository->findLiveByModuleAndTaskKey('core', 'install_update') as $row) {
             if (!in_array((string) ($row['status'] ?? ''), ['pending', 'processing'], true)) {
                 continue;
             }

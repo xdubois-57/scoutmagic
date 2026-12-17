@@ -1224,4 +1224,133 @@ class GitHubWebhookServiceTest extends TestCase
             )->fetchColumn()
         );
     }
+
+    // ———— Issue #1869: one installation per target, whoever asks ————
+
+    private function enableDev(): void
+    {
+        $this->settings->set('auto_update_enabled', '1');
+        $this->settings->set('auto_update_level', 'dev');
+        $this->settings->set('dev_update_branch', 'main');
+        $this->settings->clearCache();
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function liveInstallTasks(): array
+    {
+        return array_values(array_filter(
+            $this->schedulerRepository->findByModuleAndTaskKey('core', 'install_update', 50),
+            static fn(array $row): bool => in_array($row['status'], ['pending', 'processing'], true)
+        ));
+    }
+
+    /**
+     * A signed push of the configured branch is the development channel's
+     * « dernière vérification » (issue #1869) — a push from another
+     * repository is not.
+     */
+    public function testAnAcceptedPushRecordsTheBranchHeadAsTheDevCheck(): void
+    {
+        $this->settings->register('update_dev_checked_at', '', 'text', 'L', 'D');
+        $this->settings->register('update_dev_latest_version', '', 'text', 'L', 'D');
+        $this->settings->register('update_dev_checked_source', '', 'text', 'L', 'D');
+        $this->enableDev();
+
+        $foreign = $this->pushPayload('main', 'bbbbbbbbbbbb');
+        $foreign['repository']['full_name'] = 'attacker/repo';
+        $this->service()->handlePushEvent($foreign);
+        $this->settings->clearCache();
+        $this->assertSame('', (string) $this->settings->get('update_dev_latest_version'));
+
+        $this->service()->handlePushEvent($this->pushPayload('main', 'a1b2c3d4e5f6'));
+
+        $this->settings->clearCache();
+        $this->assertSame('dev-a1b2c3d', $this->settings->get('update_dev_latest_version'));
+        $this->assertNotSame('', (string) $this->settings->get('update_dev_checked_at'));
+        $this->assertSame('owner/repo@main', $this->settings->get('update_dev_checked_source'));
+    }
+
+    public function testABranchDeletionIsNeitherInstalledNorRecordedAsSeen(): void
+    {
+        $this->settings->register('update_dev_checked_at', '', 'text', 'L', 'D');
+        $this->settings->register('update_dev_latest_version', '', 'text', 'L', 'D');
+        $this->settings->register('update_dev_checked_source', '', 'text', 'L', 'D');
+        $this->enableDev();
+        $payload = $this->pushPayload('main', str_repeat('0', 40));
+        $payload['deleted'] = true;
+
+        $result = $this->service()->handlePushEvent($payload);
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'branch_deleted'], $result);
+        $this->assertSame([], $this->liveInstallTasks());
+        $this->settings->clearCache();
+        $this->assertSame('', (string) $this->settings->get('update_dev_latest_version'));
+    }
+
+    /**
+     * An administrator clicked « Installer maintenant » for this commit while
+     * its artifact was still building; the push webhook for that same commit
+     * then arrives. Before, it queued a second install of the same version.
+     */
+    public function testAPushForACommitAlreadyQueuedManuallyQueuesNothingMore(): void
+    {
+        $this->enableDev();
+        $manual = $this->updateHistoryRepository->create('2.4.1', 'dev-a1b2c3d', false, 7);
+        $this->schedulerRepository->create('core', 'install_update', '2000-01-01 00:00:00', (string) json_encode([
+            'history_id' => $manual,
+            'download_url' => 'https://github.com/owner/repo/releases/download/dev-latest/scoutmagic-dev-a1b2c3d.zip',
+        ]), null);
+
+        $result = $this->service()->handlePushEvent($this->pushPayload('main', 'a1b2c3d4e5f6'));
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'already_scheduled'], $result);
+        $this->assertCount(1, $this->liveInstallTasks());
+        $this->assertSame('pending', $this->updateHistoryRepository->findById($manual)?->status);
+    }
+
+    public function testTheSamePushDeliveredTwiceIsInstalledOnce(): void
+    {
+        $this->enableDev();
+
+        $this->service()->handlePushEvent($this->pushPayload('main', 'a1b2c3d4e5f6'));
+        $second = $this->service()->handlePushEvent($this->pushPayload('main', 'a1b2c3d4e5f6'));
+
+        $this->assertSame('already_scheduled', $second['reason'] ?? null);
+        $this->assertCount(1, $this->liveInstallTasks());
+    }
+
+    /**
+     * The supersede chain is untouched: a newer commit still replaces the
+     * install still waiting for an older one.
+     */
+    public function testANewerPushStillSupersedesTheWaitingOne(): void
+    {
+        $this->enableDev();
+
+        $this->service()->handlePushEvent($this->pushPayload('main', 'a1b2c3d4e5f6'));
+        $newer = $this->service()->handlePushEvent($this->pushPayload('main', 'f6e5d4c3b2a1'));
+
+        $this->assertSame('ok', $newer['status']);
+        $live = $this->liveInstallTasks();
+        $this->assertCount(1, $live);
+        $this->assertStringContainsString('dev-f6e5d4c', (string) $live[0]['payload']);
+    }
+
+    public function testARedeliveredReleaseKeepsTheSlotAlreadyQueued(): void
+    {
+        $this->settings->set('auto_update_enabled', '1');
+        $this->settings->set('auto_update_level', 'patch');
+        $this->settings->clearCache();
+
+        $this->service()->handleReleaseEvent($this->releasePayload('v2.4.2'));
+        $first = $this->liveInstallTasks();
+        $again = $this->service()->handleReleaseEvent($this->releasePayload('v2.4.2'));
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'already_scheduled'], $again);
+        $this->assertSame(array_column($first, 'id'), array_column($this->liveInstallTasks(), 'id'));
+        $this->assertSame([], array_filter(
+            $this->updateHistoryRepository->findRecent(10),
+            static fn($row): bool => $row->status === 'skipped'
+        ), 'nothing was superseded by itself');
+    }
 }

@@ -131,6 +131,7 @@
         // that can run for minutes, and each poll now drives a slice of it
         // server-side, so the spinner alone would hide real progress.
         var detailEl = progressEl ? progressEl.querySelector('[data-role="migration-detail"]') : null;
+        var labelEl = progressEl ? progressEl.querySelector('[data-role="status-label"]') : null;
         var polling = window.ScoutMagicApi.pollSlot();
 
         /** @param {unknown} fraction */
@@ -194,7 +195,11 @@
                         showError(res.data.error_message || 'L\'installation de la mise à jour a échoué.');
                         return false;
                     }
-                    // pending / backing_up / downloading / installing / migrating: keep polling.
+                    // pending / backing_up / downloading / installing / migrating: keep polling,
+                    // naming the step in French (#1869) rather than a bare spinner.
+                    if (labelEl && typeof res.data.status_label === 'string') {
+                        labelEl.textContent = res.data.status_label;
+                    }
                     showMigrationProgress(res.data.status === 'migrating' ? res.data.migration_progress : null);
                     return undefined;
                 });
@@ -217,6 +222,12 @@
                         showError(res.data.error || 'Erreur lors du lancement de la mise à jour.');
                         return;
                     }
+                    // The same version was already queued or running (#1869):
+                    // the server started nothing new and says so; the poll
+                    // below follows that attempt.
+                    if (res.data.already && res.data.message) {
+                        window.ScoutMagicToast.show(res.data.message, { variant: 'info' });
+                    }
                     pollStatus(res.data.history_id);
                 });
         });
@@ -224,6 +235,45 @@
 
     wireInstallForm(document.getElementById('update-install-form'));
     wireInstallForm(document.getElementById('update-check-now-install-form'));
+})();
+
+// "Mise à jour" section — an attempt already queued or running when the page
+// was rendered (#1869): #update-live-attempt names its step, followed here
+// through the same update-status endpoint, and the page reloads once it ends
+// so the history and « Le site est à jour » are read afresh. An install still
+// waiting for its weekly slot (data-scheduled) can be days away: it is read
+// once a minute, not every five seconds (#1869 review) — enough to notice an
+// administrator bringing it forward from another tab.
+(function () {
+    var block = document.getElementById('update-live-attempt');
+    if (!block) return;
+    var historyId = block.dataset.historyId;
+    var labelEl = block.querySelector('[data-role="live-label"]');
+    if (!historyId) return;
+    var intervalMs = block.dataset.scheduled === undefined ? 5000 : 60000;
+
+    var polling = window.ScoutMagicApi.pollSlot();
+    polling.start(window.ScoutMagicApi.poll(function () {
+        return window.ScoutMagicApi.getJson('/api/maintenance/update-status/' + historyId).then(function (res) {
+            // Not JSON: the migration progress page is answering instead —
+            // reload onto it, as the install form's poller does.
+            if (res.data === null && res.status === 200) {
+                polling.stop();
+                window.location.reload();
+                return false;
+            }
+            if (!res.data) return undefined;
+            var status = res.data.status;
+            if (status === 'completed' || status === 'skipped' || status === 'failed' || status === 'rolled_back') {
+                window.location.reload();
+                return false;
+            }
+            if (labelEl && typeof res.data.status_label === 'string') {
+                labelEl.textContent = res.data.status_label;
+            }
+            return undefined;
+        });
+    }, { intervalMs: intervalMs }));
 })();
 
 // "Mise à jour" section — "Vérifier maintenant" button: on-demand check
@@ -269,6 +319,21 @@
                     errorEl.textContent = data.error || 'Erreur lors de la vérification.';
                     errorEl.classList.remove('d-none');
                     return;
+                }
+
+                // A successful check is a check: refresh « Dernière
+                // vérification » with the server's own date (#1869).
+                var checkedAtEl = document.getElementById('update-checked-at');
+                if (checkedAtEl && typeof data.checked_at === 'string' && data.checked_at !== '') {
+                    checkedAtEl.textContent = data.checked_at;
+                }
+
+                // Whatever the answer, the line under the button no longer
+                // stands: « à jour », or emptied while the dialog below
+                // offers the newer version.
+                var stateEl = document.getElementById('update-state');
+                if (stateEl) {
+                    stateEl.textContent = data.update_available ? '' : 'Le site est à jour.';
                 }
 
                 if (!data.update_available) {
