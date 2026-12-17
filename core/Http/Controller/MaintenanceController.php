@@ -29,6 +29,8 @@ use Core\Maintenance\Health\Security\WebRuntimeFacts;
 use Core\Maintenance\Task\CheckHostSecurityHandler;
 use Core\System\CronExecutionFacts;
 use Core\Maintenance\GitHubWebhookService;
+use Core\Maintenance\LiveUpdateAttempt;
+use Core\Maintenance\UpdateRequestGuard;
 use Core\Maintenance\ReleaseInfo;
 use Core\Maintenance\Remote\RemoteBackupDestination;
 use Core\Maintenance\Remote\RemotePassphrase;
@@ -47,6 +49,7 @@ use Core\Security\CsrfGuard;
 use Core\Security\EncryptionService;
 use Core\Security\SecretManager;
 use Core\Service\DateInput;
+use Core\View\DateFilterExtension;
 use Core\View\MarkdownRenderer;
 use Twig\Environment;
 
@@ -123,6 +126,9 @@ class MaintenanceController extends AbstractController
     // requires repo admin rights).
     /** @var string[] */
     private const AUTO_UPDATE_LEVELS = ['patch', 'minor', 'major', 'dev'];
+
+    /** Built on first use from collaborators the constructor already holds — see requestGuard(). */
+    private ?UpdateRequestGuard $updateRequestGuard = null;
 
     /** @var string[] */
     private const WEEK_DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
@@ -337,6 +343,69 @@ class MaintenanceController extends AbstractController
     }
 
     /**
+     * What the « Mise à jour » card can honestly say (issue #1869), in order:
+     *
+     *  - `live`: an attempt is queued or running — its state, never
+     *    « à jour » while a backup or a migration is under way;
+     *  - `available`: a newer release is known;
+     *  - `up_to_date`: the channel was checked and nothing newer was found —
+     *    on the release channel a recorded check, on the development channel
+     *    the branch head last seen being the installed commit;
+     *  - `behind`: development only, a newer commit was seen on the branch;
+     *  - `unknown`: never checked on this channel — the page says so rather
+     *    than claiming the site is current.
+     *
+     * Reads settings and the database only: displaying the page never asks
+     * GitHub anything.
+     *
+     * @return array{
+     *     state: string,
+     *     checked_at: string,
+     *     dev_latest: string,
+     *     live: array{history_id: int, version_to: string, label: string, scheduled_for: ?string}|null
+     * }
+     */
+    private function updateState(
+        string $level,
+        string $installedVersion,
+        string $latestVersion,
+        bool $updateAvailable
+    ): array {
+        $isDev = $level === 'dev';
+        $checkedKey = $isDev ? 'update_dev_checked_at' : 'update_checked_at';
+        $checkedAt = (string) ($this->settingService->get($checkedKey) ?: '');
+        $devLatest = $isDev ? (string) ($this->settingService->get('update_dev_latest_version') ?: '') : '';
+
+        $live = null;
+        $attempt = $this->requestGuard()->liveAttempt();
+        if ($attempt !== null) {
+            $scheduledFor = $attempt->scheduledFor();
+            $live = [
+                'history_id' => $attempt->history->id,
+                'version_to' => $attempt->history->versionTo,
+                'label' => $attempt->history->statusLabel(),
+                'scheduled_for' => $scheduledFor !== null ? DateFilterExtension::datetimeFr($scheduledFor) : null,
+            ];
+        }
+
+        $state = match (true) {
+            $live !== null => 'live',
+            $updateAvailable && $latestVersion !== '' => 'available',
+            $isDev && $devLatest !== '' && $devLatest !== $installedVersion => 'behind',
+            $isDev && $devLatest !== '' => 'up_to_date',
+            !$isDev && $checkedAt !== '' => 'up_to_date',
+            default => 'unknown',
+        };
+
+        return [
+            'state' => $state,
+            'checked_at' => $checkedAt !== '' ? DateFilterExtension::datetimeFr($checkedAt) : '',
+            'dev_latest' => $devLatest,
+            'live' => $live,
+        ];
+    }
+
+    /**
      * What the Maintenance page used to render in one screen, now shared by
      * its six sub-pages. The blocks moved as they were (issue #619), so
      * each still finds every variable it read; all of it is local reads —
@@ -355,6 +424,8 @@ class MaintenanceController extends AbstractController
             $installedVersion,
             $level === 'dev'
         );
+
+        $updateState = $this->updateState($level, $installedVersion, $latestVersion, $updateAvailable);
 
         $autoUpdateEnabled = (bool) ((int) ($this->settingService->get('auto_update_enabled') ?: '0'));
         $webhookConfigured = $this->webhookSecret() !== '';
@@ -432,8 +503,17 @@ class MaintenanceController extends AbstractController
             'installed_version_commit' => $installedVersionCommit,
             'installed_version_notes' => $installedNotes['notes'],
             'installed_version_notes_url' => $installedNotes['url'],
-            'update_checked_at' => (string) ($this->settingService->get('update_checked_at') ?: ''),
-            'update_available' => $updateAvailable,
+            // The channel's own date (issue #1869): a dev site used to show
+            // the release channel's, set by checks that never looked at its
+            // branch.
+            'update_checked_at' => $updateState['checked_at'],
+            'update_state' => $updateState['state'],
+            'update_live_attempt' => $updateState['live'],
+            'update_dev_latest_version' => $updateState['dev_latest'],
+            // An available update whose install is already queued or running
+            // shows that attempt instead of a second « Installer » button.
+            'update_available' => $updateAvailable
+                && ($updateState['live'] === null || $updateState['live']['version_to'] !== $latestVersion),
             'update_latest_version' => $latestVersion,
             'update_release_notes' => (string) ($this->settingService->get('update_release_notes') ?: ''),
             'update_release_html_url' => (string) ($this->settingService->get('update_release_html_url') ?: ''),
@@ -574,32 +654,15 @@ class MaintenanceController extends AbstractController
 
         $dependenciesChanged = (bool) ((int) ($this->settingService->get('update_dependencies_changed') ?: '0'));
 
-        $historyId = $this->updateHistoryRepository->create(
+        return $this->queueInstall(
             $installedVersion,
             $latestVersion,
+            $downloadUrl,
             $dependenciesChanged,
-            $userId
-        );
-
-        $this->schedulerService->scheduleAfter(
-            'core',
-            'install_update',
-            0,
-            ['history_id' => $historyId, 'download_url' => $downloadUrl],
-            null,
-            $userId
-        );
-
-        $this->journalService->log(
-            'core',
-            'update_requested',
-            'info',
+            [],
             'Installation de mise à jour demandée',
-            ['history_id' => $historyId, 'version_from' => $installedVersion, 'version_to' => $latestVersion],
             $userId
         );
-
-        return $this->json(['success' => true, 'history_id' => $historyId]);
     }
 
     /**
@@ -638,6 +701,7 @@ class MaintenanceController extends AbstractController
         }
 
         $versionTo = $commit->shortVersion();
+        $this->recordDevBranchSeen($versionTo);
         if ($versionTo === $installedVersion) {
             return $this->json(['success' => false, 'error' => 'Aucune mise à jour disponible.'], 400);
         }
@@ -660,43 +724,191 @@ class MaintenanceController extends AbstractController
         } catch (\Throwable) {
         }
 
-        $historyId = $this->updateHistoryRepository->create(
+        return $this->queueInstall(
             $installedVersion,
             $versionTo,
+            $downloadUrl,
             $dependenciesChanged,
-            $userId
-        );
-
-        $this->schedulerService->scheduleAfter(
-            'core',
-            'install_update',
-            0,
             [
-                'history_id' => $historyId,
-                'download_url' => $downloadUrl,
                 // Flat like a release artifact — see the webhook path.
                 'source_type' => 'release',
                 // A just-pushed commit may not have its artifact yet; the
                 // handler waits and retries against this deadline instead
                 // of failing on the first 404. No reference: a manual
                 // install is deliberately allowed to force an attempt and
-                // is not part of the webhook's supersede chain.
+                // is not part of the webhook's supersede chain — but it is
+                // no longer allowed to duplicate one still alive for the
+                // same commit (queueInstall(), issue #1869).
                 'wait_for_artifact_until' => time() + GitHubWebhookService::ARTIFACT_WAIT_SECONDS,
             ],
-            null,
+            'Installation de mise à jour demandée (mode développement)',
             $userId
         );
+    }
+
+    /**
+     * Queue « Installer maintenant » — unless an attempt at the same target
+     * is already alive, in which case that attempt is the answer (issue
+     * #1869).
+     *
+     * Both channels end here. The check and the creation run under
+     * {@see UpdateRequestGuard::serialized()}, so a second click, a second
+     * tab, a second administrator or a webhook arriving at the same moment
+     * finds the row the first one wrote instead of queuing a second install
+     * of the same version — which would take a second safety backup and, on
+     * the development channel, wait for the same artifact and then install
+     * it again.
+     *
+     * A live attempt is reused, never cancelled, whatever step it is at:
+     * the page follows its progress through the history id returned. One
+     * waiting for its weekly slot is brought forward to now, which is what
+     * « Installer maintenant » has always meant for that version. Anything
+     * that is not alive — failed, rolled back, skipped, orphaned or stalled
+     * past the watchdog — does not count, so a real retry stays possible.
+     *
+     * @param array<string, mixed> $payloadExtra
+     */
+    private function queueInstall(
+        string $installedVersion,
+        string $versionTo,
+        string $downloadUrl,
+        bool $dependenciesChanged,
+        array $payloadExtra,
+        string $journalMessage,
+        ?int $userId
+    ): Response {
+        $guard = $this->requestGuard();
+        $outcome = $guard->serialized(function () use (
+            $guard,
+            $installedVersion,
+            $versionTo,
+            $downloadUrl,
+            $dependenciesChanged,
+            $payloadExtra,
+            $journalMessage,
+            $userId
+        ): array {
+            $live = $guard->liveAttempt($versionTo, $downloadUrl);
+            if ($live !== null) {
+                return $this->reuseLiveAttempt($live, $userId);
+            }
+
+            $historyId = $this->updateHistoryRepository->create(
+                $installedVersion,
+                $versionTo,
+                $dependenciesChanged,
+                $userId
+            );
+
+            $this->schedulerService->scheduleAfter(
+                'core',
+                'install_update',
+                0,
+                ['history_id' => $historyId, 'download_url' => $downloadUrl] + $payloadExtra,
+                null,
+                $userId
+            );
+
+            $this->journalService->log(
+                'core',
+                'update_requested',
+                'info',
+                $journalMessage,
+                ['history_id' => $historyId, 'version_from' => $installedVersion, 'version_to' => $versionTo],
+                $userId
+            );
+
+            return ['success' => true, 'history_id' => $historyId];
+        });
+
+        if ($outcome === null) {
+            return $this->json([
+                'success' => false,
+                'error' => "Une autre demande d'installation est en cours de traitement — patientez quelques "
+                    . 'secondes, puis rechargez la page pour voir son état.',
+            ], 409);
+        }
+
+        return $this->json($outcome);
+    }
+
+    /**
+     * The answer to a request for a version an attempt is already alive for.
+     *
+     * @return array{success: true, history_id: int, already: true, message: string}
+     */
+    private function reuseLiveAttempt(LiveUpdateAttempt $live, ?int $userId): array
+    {
+        $advanced = false;
+        if (
+            $live->scheduledFor() !== null
+            && $live->taskReference() === GitHubWebhookService::SCHEDULED_INSTALL_REFERENCE
+        ) {
+            // The weekly slot's own task, moved to now rather than doubled:
+            // advancePending() moves a row only while it is still queued, so
+            // a pass that claims it in between simply leaves nothing to move.
+            $payload = json_decode((string) ($live->task['payload'] ?? ''), true);
+            $advanced = $this->schedulerService->expedite(
+                'core',
+                'install_update',
+                GitHubWebhookService::SCHEDULED_INSTALL_REFERENCE,
+                0,
+                is_array($payload) ? $payload : []
+            );
+        }
 
         $this->journalService->log(
             'core',
-            'update_requested',
+            'update_request_reused',
             'info',
-            'Installation de mise à jour demandée (mode développement)',
-            ['history_id' => $historyId, 'version_from' => $installedVersion, 'version_to' => $versionTo],
+            $advanced
+                ? 'Installation programmée avancée à maintenant à la demande d\'un administrateur'
+                : 'Demande d\'installation rattachée à la tentative déjà en cours pour la même version',
+            ['history_id' => $live->history->id, 'version_to' => $live->history->versionTo,
+                'status' => $live->history->status],
             $userId
         );
 
-        return $this->json(['success' => true, 'history_id' => $historyId]);
+        return [
+            'success' => true,
+            'history_id' => $live->history->id,
+            'already' => true,
+            'message' => $advanced
+                ? "La mise à jour vers {$live->history->versionTo} était programmée : elle démarre maintenant."
+                : "La mise à jour vers {$live->history->versionTo} est déjà prévue ou en cours — son avancement "
+                    . "s'affiche ici, aucune seconde installation n'est lancée.",
+        ];
+    }
+
+    private function requestGuard(): UpdateRequestGuard
+    {
+        return $this->updateRequestGuard ??= new UpdateRequestGuard(
+            $this->updateHistoryRepository,
+            $this->schedulerService
+        );
+    }
+
+    /**
+     * The development channel's « dernière vérification » (issue #1869): the
+     * branch head GitHub just answered with, and when. Written only after a
+     * successful read — a GitHub error leaves the previous date standing
+     * rather than claiming a check that never happened. Bookkeeping, so a
+     * failure to write it never fails the request it rides on.
+     *
+     * @return string the date as the page shows it, for the AJAX check to
+     *         refresh « Dernière vérification » without a reload
+     */
+    private function recordDevBranchSeen(string $version): string
+    {
+        $checkedAt = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
+        try {
+            $this->settingService->setInternal('update_dev_checked_at', $checkedAt);
+            $this->settingService->setInternal('update_dev_latest_version', $version);
+        } catch (\Throwable) {
+            // An unregistered setting must not turn a good check into a 500.
+        }
+
+        return DateFilterExtension::datetimeFr($checkedAt);
     }
 
     /**
@@ -742,10 +954,12 @@ class MaintenanceController extends AbstractController
                 }
 
                 $commitMessage = trim($commit->message);
+                $checkedAt = $this->recordDevBranchSeen($commit->shortVersion());
 
                 return $this->json([
                     'success' => true,
                     'channel' => 'dev',
+                    'checked_at' => $checkedAt,
                     'update_available' => $installedVersion !== $commit->shortVersion(),
                     'version' => $commit->shortVersion(),
                     // Full message, not just the first line — this team's
@@ -759,14 +973,24 @@ class MaintenanceController extends AbstractController
             }
 
             [$release, $latestVersion] = $this->resolveStableTarget($client, $installedVersion);
+            // A check that found nothing newer is still a check: « Dernière
+            // vérification » used to stay on the previous date (issue #1869).
+            $checkedAt = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
             if ($release === null) {
-                return $this->json(['success' => true, 'channel' => 'release', 'update_available' => false]);
+                $this->settingService->setInternal('update_checked_at', $checkedAt);
+
+                return $this->json([
+                    'success' => true,
+                    'channel' => 'release',
+                    'update_available' => false,
+                    'checked_at' => DateFilterExtension::datetimeFr($checkedAt),
+                ]);
             }
 
             // Same settings cache the webhook path refreshes, so a manual
             // check's result is immediately consistent with the rest of
             // the page (and installUpdate() below can act on it).
-            $this->settingService->setInternal('update_checked_at', (new \DateTimeImmutable())->format('Y-m-d H:i:s'));
+            $this->settingService->setInternal('update_checked_at', $checkedAt);
             $this->settingService->setInternal('update_latest_version', $release->version());
             $this->settingService->setInternal('update_release_notes', $release->body);
             $this->settingService->setInternal('update_release_html_url', $release->htmlUrl);
@@ -776,6 +1000,7 @@ class MaintenanceController extends AbstractController
                 'success' => true,
                 'channel' => 'release',
                 'update_available' => VersionFile::isNewerThan($release->version(), $installedVersion),
+                'checked_at' => DateFilterExtension::datetimeFr($checkedAt),
                 'version' => $release->version(),
                 'notes' => $release->body,
                 'notes_html' => MarkdownRenderer::toHtml($release->body),
@@ -864,6 +1089,10 @@ class MaintenanceController extends AbstractController
 
         return $this->json([
             'status' => $history->status,
+            // The wording the history table uses, so a page following this
+            // attempt can say which step it is at (issue #1869).
+            'status_label' => $history->statusLabel(),
+            'version_to' => $history->versionTo,
             'error_message' => $history->errorMessage,
             'migration_progress' => $progress,
         ]);

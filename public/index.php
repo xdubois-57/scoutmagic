@@ -1007,6 +1007,33 @@ $settingService->register(
     false,
     113
 );
+// The development channel's own « dernière vérification » (issue #1869):
+// the branch head last seen, and when — never mixed with the release
+// channel's pair above, which a dev site still keeps for its stable checks.
+$settingService->register(
+    'update_dev_checked_at',
+    '',
+    'text',
+    'Dernière vérification (développement)',
+    'Horodatage de la dernière lecture de la branche de développement. Géré automatiquement.',
+    null,
+    null,
+    null,
+    false,
+    113
+);
+$settingService->register(
+    'update_dev_latest_version',
+    '',
+    'text',
+    'Dernière version vue (développement)',
+    'Dernier commit vu sur la branche de développement. Géré automatiquement.',
+    null,
+    null,
+    null,
+    false,
+    113
+);
 $settingService->register(
     'update_release_notes',
     '',

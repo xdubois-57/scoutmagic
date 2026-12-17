@@ -613,6 +613,76 @@ describe('maintenance.js: "Vérifier maintenant" (update-check-now)', () => {
     });
 });
 
+describe('maintenance.js: one installation per target (#1869)', () => {
+    function buildForm() {
+        appendAll(el(`<form id="update-install-form">
+            <button type="submit"></button>
+            <div id="update-install-form-progress" class="d-none"><span data-role="status-label">Installation en cours</span><span data-role="migration-detail"></span></div>
+            <div id="update-install-form-error" class="d-none"></div>
+        </form>`));
+    }
+
+    it('says so when the server followed an attempt already under way, then polls it', async () => {
+        buildForm();
+        global.fetch = vi.fn()
+            .mockResolvedValueOnce({ json: () => Promise.resolve({
+                success: true, history_id: 7, already: true,
+                message: 'La mise à jour vers 9.9.9 est déjà prévue ou en cours.',
+            }) })
+            .mockResolvedValueOnce({ json: () => Promise.resolve({ status: 'backing_up', status_label: 'Sauvegarde en cours' }) });
+        vi.useFakeTimers();
+        await boot();
+        const show = vi.spyOn(window.ScoutMagicToast, 'show');
+
+        document.getElementById('update-install-form').dispatchEvent(new Event('submit', { cancelable: true }));
+        await vi.advanceTimersByTimeAsync(3000);
+
+        expect(show).toHaveBeenCalledWith('La mise à jour vers 9.9.9 est déjà prévue ou en cours.', { variant: 'info' });
+        expect(fetch).toHaveBeenNthCalledWith(2, '/api/maintenance/update-status/7', expect.anything());
+        expect(document.querySelector('[data-role="status-label"]').textContent).toBe('Sauvegarde en cours');
+    });
+
+    it('follows the attempt the page was rendered with, and reloads when it ends', async () => {
+        appendAll(el(`<div id="update-live-attempt" data-history-id="12">
+            <span data-role="live-label">En attente</span>
+        </div>`));
+        global.fetch = vi.fn()
+            .mockResolvedValueOnce({ json: () => Promise.resolve({ status: 'migrating', status_label: 'Migration en cours' }) })
+            .mockResolvedValueOnce({ json: () => Promise.resolve({ status: 'completed', status_label: 'Réussie' }) });
+        Object.defineProperty(window, 'location', { configurable: true, value: { reload: vi.fn() } });
+        vi.useFakeTimers();
+        await boot();
+
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(fetch).toHaveBeenCalledWith('/api/maintenance/update-status/12', expect.anything());
+        expect(document.querySelector('[data-role="live-label"]').textContent).toBe('Migration en cours');
+        expect(window.location.reload).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(window.location.reload).toHaveBeenCalled();
+    });
+
+    it('refreshes « Dernière vérification » and the state line after a check', async () => {
+        appendAll(
+            el('<button id="update-check-now"></button>'),
+            el('<div id="update-check-now-progress" class="d-none"></div>'),
+            el('<div id="update-check-now-error" class="d-none"></div>'),
+            el('<div id="update-check-now-dialog" class="d-none"></div>'),
+            el('<span id="update-check-now-message"></span>'),
+            el('<div id="update-check-now-notes"></div>'),
+            el('<span id="update-checked-at">jamais</span>'),
+            el('<p id="update-state">Aucune vérification enregistrée pour ce canal.</p>'),
+        );
+        global.fetch = vi.fn(() => jsonResponse({ success: true, update_available: false, checked_at: '17/12/2026 à 10:15' }));
+        await boot();
+
+        document.getElementById('update-check-now').dispatchEvent(new Event('click'));
+
+        await vi.waitFor(() => expect(document.getElementById('update-checked-at').textContent).toBe('17/12/2026 à 10:15'));
+        expect(document.getElementById('update-state').textContent).toBe('Le site est à jour.');
+    });
+});
+
 describe('maintenance.js: auto-update settings', () => {
     function buildDom() {
         appendAll(

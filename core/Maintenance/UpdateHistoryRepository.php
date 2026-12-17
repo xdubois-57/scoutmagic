@@ -49,6 +49,16 @@ class UpdateHistoryRepository
     }
 
     /**
+     * The connection these rows are written through — for
+     * {@see UpdateRequestGuard}, whose named lock must be taken on the very
+     * connection that then creates the row it protects.
+     */
+    public function connection(): \PDO
+    {
+        return $this->pdo;
+    }
+
+    /**
      * started_at is stamped from PHP, not by the column's DEFAULT
      * CURRENT_TIMESTAMP: isStale() below subtracts it from PHP's own "now"
      * to decide whether a stuck update is still holding every visitor
@@ -226,6 +236,41 @@ class UpdateHistoryRepository
         }
 
         return $history;
+    }
+
+    /**
+     * Every row that has not reached a terminal status, newest first —
+     * queued or at any step of running.
+     *
+     * For {@see UpdateRequestGuard}, which decides from these whether a
+     * request to install a version would duplicate an attempt still alive
+     * (issue #1869). Read-only on purpose, unlike findInProgress(): a
+     * request that merely asks must not close anybody's row while asking.
+     *
+     * @return UpdateHistory[]
+     */
+    public function findUnfinished(): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT * FROM update_history
+             WHERE status IN ('pending', 'backing_up', 'downloading', 'installing', 'migrating')
+             ORDER BY started_at DESC, id DESC"
+        );
+        $stmt->execute();
+
+        return array_map(fn(array $row) => $this->hydrate($row), $stmt->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    /**
+     * Whether a running row has gone silent past the watchdog's threshold —
+     * the same test findInProgress() applies, without its side effect of
+     * marking the row failed. A stalled row is not a live attempt, so it
+     * must never stop a new request (issue #1869); closing it stays the
+     * business of findInProgress() and markOtherInProgressAsFailed().
+     */
+    public function isStalled(UpdateHistory $history): bool
+    {
+        return $this->isStale($history);
     }
 
     private function isStale(UpdateHistory $history): bool

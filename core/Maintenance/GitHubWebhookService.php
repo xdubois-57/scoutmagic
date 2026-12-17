@@ -113,6 +113,9 @@ class GitHubWebhookService
     // isn't. It must never become a second, unconditional correction.
     public const SCHEDULE_TIMEZONE = AppClock::TIMEZONE;
 
+    /** Built on first use from collaborators the constructor already holds. */
+    private ?UpdateRequestGuard $updateRequestGuard = null;
+
     public function __construct(
         private SettingService $settings,
         private SchedulerService $schedulerService,
@@ -267,41 +270,88 @@ class GitHubWebhookService
         $time = (string) ($this->settings->get('auto_update_time') ?: '03:00');
         $runAt = self::nextOccurrence($day, $time, new \DateTimeImmutable());
 
-        $historyId = $this->updateHistoryRepository->create(
+        // A release already queued or running at this version — a
+        // redelivered webhook, the daily stable check finding what the
+        // webhook already scheduled, or an administrator's « Installer
+        // maintenant » — is that attempt, not a second one (issue #1869).
+        return $this->requestGuard()->serialized(function () use (
             $installedVersion,
             $latestVersion,
+            $downloadUrl,
             $dependenciesChanged,
-            null
-        );
+            $runAt
+        ): array {
+            if ($this->requestGuard()->liveAttempt($latestVersion, $downloadUrl) !== null) {
+                return ['status' => 'ignored', 'reason' => 'already_scheduled'];
+            }
 
-        // A later release arriving before the previous one's slot fires
-        // replaces it — only the newest known release should ever be
-        // pending for the weekly slot.
-        $this->supersedeQueuedInstall(
-            self::SCHEDULED_INSTALL_REFERENCE,
-            'Installation planifiée remplacée : une release plus récente est arrivée avant son créneau.'
-        );
-        $this->schedulerService->schedule(
-            'core',
-            'install_update',
-            $runAt,
-            ['history_id' => $historyId, 'download_url' => $downloadUrl, 'source_type' => 'release'],
-            self::SCHEDULED_INSTALL_REFERENCE
-        );
+            $historyId = $this->updateHistoryRepository->create(
+                $installedVersion,
+                $latestVersion,
+                $dependenciesChanged,
+                null
+            );
 
+            // A later release arriving before the previous one's slot fires
+            // replaces it — only the newest known release should ever be
+            // pending for the weekly slot.
+            $this->supersedeQueuedInstall(
+                self::SCHEDULED_INSTALL_REFERENCE,
+                'Installation planifiée remplacée : une release plus récente est arrivée avant son créneau.'
+            );
+            $this->schedulerService->schedule(
+                'core',
+                'install_update',
+                $runAt,
+                ['history_id' => $historyId, 'download_url' => $downloadUrl, 'source_type' => 'release'],
+                self::SCHEDULED_INSTALL_REFERENCE
+            );
+
+            $this->journalService->log(
+                'core',
+                'auto_update_scheduled',
+                'info',
+                'Installation automatique planifiée suite à une nouvelle release GitHub',
+                [
+                    'version_from' => $installedVersion,
+                    'version_to' => $latestVersion,
+                    'run_at' => $runAt->format('Y-m-d H:i:s')
+                ]
+            );
+
+            return ['status' => 'ok'];
+        }) ?? $this->requestBusy(['version_to' => $latestVersion]);
+    }
+
+    /**
+     * Another request held the install-request lock past its wait (issue
+     * #1869). Ignored rather than queued unguarded: that request is queuing
+     * an install itself, and the next push, release check or « Installer
+     * maintenant » picks up whatever is then current — the same reasoning
+     * that already lets a push arriving during an install go.
+     *
+     * @param array<string, mixed> $context
+     * @return array{status: string, reason: string}
+     */
+    private function requestBusy(array $context): array
+    {
         $this->journalService->log(
             'core',
-            'auto_update_scheduled',
-            'info',
-            'Installation automatique planifiée suite à une nouvelle release GitHub',
-            [
-                'version_from' => $installedVersion,
-                'version_to' => $latestVersion,
-                'run_at' => $runAt->format('Y-m-d H:i:s')
-            ]
+            'auto_update_skipped',
+            'warning',
+            'Événement de mise à jour ignoré : une autre demande d\'installation était en cours de traitement',
+            $context
         );
 
-        return ['status' => 'ok'];
+        return ['status' => 'ignored', 'reason' => 'request_busy'];
+    }
+
+    private function requestGuard(): UpdateRequestGuard
+    {
+        return $this->updateRequestGuard ??= new UpdateRequestGuard(
+            $this->updateHistoryRepository,
+            $this->schedulerService
+        );
     }
 
     /**
@@ -326,6 +376,21 @@ class GitHubWebhookService
         $this->recordPushOutcome($result);
 
         return $result;
+    }
+
+    /**
+     * The development channel's last look at its branch, shared with
+     * MaintenanceController's own manual check (issue #1869). Bookkeeping:
+     * an unregistered setting never fails the push it rides on.
+     */
+    private function recordDevBranchSeen(string $version): void
+    {
+        try {
+            $this->settings->setInternal('update_dev_checked_at', (new \DateTimeImmutable())->format('Y-m-d H:i:s'));
+            $this->settings->setInternal('update_dev_latest_version', $version);
+        } catch (\Throwable) {
+            // See recordPushOutcome() below.
+        }
     }
 
     /**
@@ -394,6 +459,11 @@ class GitHubWebhookService
             return ['status' => 'ignored', 'reason' => 'repository_mismatch'];
         }
 
+        // A signed push of the configured branch IS a fresh look at it: the
+        // page's « Dernière vérification » on the development channel reads
+        // this pair (issue #1869), so it never needs to ask GitHub itself.
+        $this->recordDevBranchSeen('dev-' . substr($sha, 0, 7));
+
         // Never start a second automatic install while one is already
         // running — two pushes close together used to both schedule an
         // immediate install (supersedeQueuedInstall() below only dedupes a
@@ -452,65 +522,89 @@ class GitHubWebhookService
         // be the reason a push does not install.
         $dependenciesChanged = $this->composerLockChanged($installedVersion, $sha, false);
 
-        $historyId = $this->updateHistoryRepository->create($installedVersion, $versionTo, $dependenciesChanged, null);
+        // Same target already alive (issue #1869) — typically an
+        // « Installer maintenant » clicked for this very commit while it
+        // waits for its artifact. The check and the creation share one lock
+        // with the manual entry points, so they cannot interleave either.
+        return $this->requestGuard()->serialized(function () use (
+            $installedVersion,
+            $versionTo,
+            $downloadUrl,
+            $dependenciesChanged,
+            $pushedBranch
+        ): array {
+            if ($this->requestGuard()->liveAttempt($versionTo, $downloadUrl) !== null) {
+                $this->journalService->log(
+                    'core',
+                    'auto_update_skipped',
+                    'info',
+                    'Push ignoré : une installation de cette même version est déjà prévue ou en cours',
+                    ['branch' => $pushedBranch, 'version_to' => $versionTo]
+                );
+                return ['status' => 'ignored', 'reason' => 'already_scheduled'];
+            }
 
-        // A push arriving while a previous push's install is still merely
-        // *queued* (not yet claimed/running — supersedeQueuedInstall()
-        // only ever touches a still-'pending' row, never a 'processing' one)
-        // replaces it, exactly like processRelease()'s own dedup above:
-        // only the newest commit should ever be waiting to install. Without
-        // this, two pushes seconds apart queue two separate install_update
-        // tasks that could both become due at once — Repository\
-        // SchedulerRepository::claimOverdue() now claims each row
-        // atomically so two concurrent requests can no longer BOTH run the
-        // same row's InstallUpdateHandler, but two *different* rows can
-        // still legitimately both be due and would then both copy an
-        // extracted archive over the live install directory around the
-        // same time. This dedup avoids ever creating that situation in the
-        // first place.
-        $this->supersedeQueuedInstall(
-            self::PUSH_INSTALL_REFERENCE,
-            'Installation remplacée : un push plus récent est arrivé avant qu\'elle ne démarre.'
-        );
-        $this->schedulerService->scheduleAfter(
-            'core',
-            'install_update',
-            0,
-            [
-                'history_id' => $historyId,
-                'download_url' => $downloadUrl,
-                'source_type' => 'release',
-                // The webhook fires the instant the push lands; the
-                // artifact only exists once CI has built and uploaded it,
-                // a minute or three later. This deadline is what
-                // Task\InstallUpdateHandler waits against: absent artifact
-                // and time left → reschedule itself and stay 'pending';
-                // absent artifact past the deadline → fail, and say so.
-                // It never falls back to the zipball, which would quietly
-                // reintroduce the vendor drift this whole channel exists
-                // to remove.
-                'wait_for_artifact_until' => time() + self::ARTIFACT_WAIT_SECONDS,
-                // Carried explicitly because a scheduled task is not told
-                // its own reference: the handler reschedules under this
-                // same one, so a newer push still supersedes an install
-                // that is only waiting for its artifact
-                // (supersedeQueuedInstall() finds the queued task by
-                // reference). Without it the retry would be invisible to
-                // that dedup and two installs could become due at once.
-                'reference' => self::PUSH_INSTALL_REFERENCE,
-            ],
-            self::PUSH_INSTALL_REFERENCE
-        );
+            $historyId = $this->updateHistoryRepository
+                ->create($installedVersion, $versionTo, $dependenciesChanged, null);
 
-        $this->journalService->log(
-            'core',
-            'auto_update_scheduled',
-            'info',
-            'Installation immédiate planifiée suite à un push sur la branche de développement',
-            ['branch' => $pushedBranch, 'version_from' => $installedVersion, 'version_to' => $versionTo]
-        );
+            // A push arriving while a previous push's install is still merely
+            // *queued* (not yet claimed/running — supersedeQueuedInstall()
+            // only ever touches a still-'pending' row, never a 'processing' one)
+            // replaces it, exactly like processRelease()'s own dedup above:
+            // only the newest commit should ever be waiting to install. Without
+            // this, two pushes seconds apart queue two separate install_update
+            // tasks that could both become due at once — Repository\
+            // SchedulerRepository::claimOverdue() now claims each row
+            // atomically so two concurrent requests can no longer BOTH run the
+            // same row's InstallUpdateHandler, but two *different* rows can
+            // still legitimately both be due and would then both copy an
+            // extracted archive over the live install directory around the
+            // same time. This dedup avoids ever creating that situation in the
+            // first place.
+            $this->supersedeQueuedInstall(
+                self::PUSH_INSTALL_REFERENCE,
+                'Installation remplacée : un push plus récent est arrivé avant qu\'elle ne démarre.'
+            );
+            $this->schedulerService->scheduleAfter(
+                'core',
+                'install_update',
+                0,
+                [
+                    'history_id' => $historyId,
+                    'download_url' => $downloadUrl,
+                    'source_type' => 'release',
+                    // The webhook fires the instant the push lands; the
+                    // artifact only exists once CI has built and uploaded it,
+                    // a minute or three later. This deadline is what
+                    // Task\InstallUpdateHandler waits against: absent artifact
+                    // and time left → reschedule itself and stay 'pending';
+                    // absent artifact past the deadline → fail, and say so.
+                    // It never falls back to the zipball, which would quietly
+                    // reintroduce the vendor drift this whole channel exists
+                    // to remove.
+                    'wait_for_artifact_until' => time() + self::ARTIFACT_WAIT_SECONDS,
+                    // Carried explicitly because a scheduled task is not told
+                    // its own reference: the handler reschedules under this
+                    // same one, so a newer push still supersedes an install
+                    // that is only waiting for its artifact
+                    // (supersedeQueuedInstall() finds the queued task by
+                    // reference). Without it the retry would be invisible to
+                    // that dedup and two installs could become due at once.
+                    'reference' => self::PUSH_INSTALL_REFERENCE,
+                ],
+                self::PUSH_INSTALL_REFERENCE
+            );
 
-        return ['status' => 'ok'];
+            $this->journalService->log(
+                'core',
+                'auto_update_scheduled',
+                'info',
+                'Installation immédiate planifiée suite à un push sur la branche de développement',
+                ['branch' => $pushedBranch, 'version_from' => $installedVersion, 'version_to' => $versionTo]
+            );
+
+            return ['status' => 'ok'];
+        }) ?? $this->requestBusy(['branch' => $pushedBranch, 'version_to' => $versionTo]);
     }
 
     /**

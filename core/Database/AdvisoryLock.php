@@ -87,15 +87,22 @@ final class AdvisoryLock
     /**
      * True when this connection now holds $name for its current database,
      * false when another connection to that database does.
+     *
+     * $waitSeconds is how long to wait for a holder to let go — 0, the
+     * default every existing caller relies on, answers at once. A caller
+     * that serialises two short critical sections (issue #1869: two
+     * requests to install the same update) waits a few seconds instead, so
+     * that the second request finds what the first one wrote rather than
+     * being refused for arriving a millisecond too early.
      */
-    public static function acquire(\PDO $pdo, string $name): bool
+    public static function acquire(\PDO $pdo, string $name, int $waitSeconds = 0): bool
     {
         try {
-            $stmt = $pdo->prepare('SELECT GET_LOCK(' . self::SCOPED_NAME . ', 0)');
+            $stmt = $pdo->prepare('SELECT GET_LOCK(' . self::SCOPED_NAME . ', ?)');
             if ($stmt === false) {
                 return false;
             }
-            $stmt->execute([$name]);
+            $stmt->execute([$name, max(0, $waitSeconds)]);
             $acquired = (int) $stmt->fetchColumn();
             $stmt->closeCursor();
 
