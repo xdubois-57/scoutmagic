@@ -4189,6 +4189,32 @@ class MaintenanceControllerTest extends TestCase
         $this->assertSame('dev-a1b2c3d', $this->settingService->get('update_dev_latest_version'));
     }
 
+    /**
+     * The two push outcomes this change adds are read in French, and the
+     * routine one is not painted as a failure (#1869 review).
+     */
+    public function testTheNewPushOutcomesAreExplainedInFrench(): void
+    {
+        $this->settingService->register('auto_update_last_push_at', '', 'text', 'L', 'D');
+        $this->settingService->register('auto_update_last_push_result', '', 'text', 'L', 'D');
+        $this->settingService->set('auto_update_enabled', '1');
+        $this->settingService->set('auto_update_level', 'dev');
+        $this->settingService->setInternal('auto_update_last_push_at', '2026-12-15 08:30:00');
+
+        $this->settingService->setInternal('auto_update_last_push_result', 'already_scheduled');
+        $this->settingService->clearCache();
+        $body = $this->pageResponse('updatePage')->getBody();
+        $this->assertStringContainsString('installation de ce commit déjà prévue ou en cours', $body);
+        $this->assertStringNotContainsString('<code>already_scheduled</code>', $body);
+        $this->assertStringNotContainsString('text-danger">ignorée', $body);
+
+        $this->settingService->setInternal('auto_update_last_push_result', 'request_busy');
+        $this->settingService->clearCache();
+        $body = $this->pageResponse('updatePage')->getBody();
+        $this->assertStringContainsString('était en cours de traitement au même moment', $body);
+        $this->assertStringNotContainsString('<code>request_busy</code>', $body);
+    }
+
     public function testEveryStepHasItsFrenchLabel(): void
     {
         $this->assertSame('En attente', \Core\Maintenance\UpdateHistory::labelFor('pending'));
