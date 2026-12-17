@@ -103,6 +103,37 @@ class SchedulerServiceTest extends TestCase
         $this->assertSame('task_a', $found['task_key']);
     }
 
+    /**
+     * Issue #1869 review: a preferences save reads the weekly slot's row,
+     * « Installer maintenant » takes it over (clears its reference), then
+     * the save cancels by id — the conditional cancel leaves it running.
+     */
+    public function testACancelUnderAReferenceSparesARowTakenOverMeanwhile(): void
+    {
+        $id = $this->service->schedule('core', 'task_c', new \DateTimeImmutable('+1 day'), [], 'weekly');
+        $this->assertTrue($this->service->takeOverPending($id, 0, null));
+
+        $this->assertFalse($this->service->cancelPendingUnderReference($id, 'weekly'));
+        $this->assertSame('pending', $this->repo->findById($id)['status']);
+    }
+
+    public function testACancelUnderAReferenceCancelsTheRowStillUnderIt(): void
+    {
+        $id = $this->service->schedule('core', 'task_d', new \DateTimeImmutable('+1 day'), [], 'weekly');
+
+        $this->assertTrue($this->service->cancelPendingUnderReference($id, 'weekly'));
+        $this->assertNull($this->service->find('core', 'task_d', 'weekly'));
+    }
+
+    public function testACancelUnderAReferenceSparesAClaimedRow(): void
+    {
+        $id = $this->service->schedule('core', 'task_e', new \DateTimeImmutable('-1 minute'), [], 'weekly');
+        $this->pdo->prepare("UPDATE scheduled_actions SET status = 'processing' WHERE id = ?")->execute([$id]);
+
+        $this->assertFalse($this->service->cancelPendingUnderReference($id, 'weekly'));
+        $this->assertSame('processing', $this->repo->findById($id)['status']);
+    }
+
     public function testFindReturnsNullForCanceledAction(): void
     {
         $runAt = new \DateTimeImmutable('+1 hour');

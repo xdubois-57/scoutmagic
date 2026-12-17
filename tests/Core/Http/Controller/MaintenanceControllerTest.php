@@ -4057,6 +4057,29 @@ class MaintenanceControllerTest extends TestCase
         $this->assertSame([$actionId], $this->liveInstallTaskIds());
     }
 
+    /**
+     * A slot due within minutes, or overdue because cron has not passed yet,
+     * is taken over too (#1869 review): the five-minute margin of
+     * LiveUpdateAttempt::scheduledFor() is for display, not for this.
+     */
+    public function testAnOverdueWeeklySlotIsTakenOverToo(): void
+    {
+        [$queuedId, $actionId] = $this->seedPendingScheduledInstall('99.0.0');
+        $this->pdo->prepare('UPDATE scheduled_actions SET run_at = ? WHERE id = ?')
+            ->execute([(new \DateTimeImmutable('-2 minutes'))->format('Y-m-d H:i:s'), $actionId]);
+        $this->offerRelease('99.0.0');
+
+        $response = $this->installNow();
+
+        $this->assertSame($queuedId, $response['history_id']);
+        $this->assertNull($this->schedulerRepository->findById($actionId)['reference']);
+        $this->controller->saveAutoUpdatePreferences($this->jsonRequest([
+            'enabled' => false, 'level' => 'minor', 'day' => 'monday', 'time' => '03:00',
+            '_csrf_token' => $this->csrfToken(),
+        ]), []);
+        $this->assertSame([$actionId], $this->liveInstallTaskIds());
+    }
+
     public function testAWeeklySlotCancelledBeforeTheClickIsReplacedNotAnnounced(): void
     {
         [$queuedId, $actionId] = $this->seedPendingScheduledInstall('99.0.0');

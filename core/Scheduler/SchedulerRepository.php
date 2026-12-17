@@ -362,6 +362,23 @@ class SchedulerRepository
     }
 
     /**
+     * Cancels ONE row only while it is still queued under $reference, in a
+     * single conditional write (issue #1869): a preferences save that read
+     * the weekly slot's row must not cancel it once « Installer maintenant »
+     * took it over (cleared its reference) or the cron claimed it.
+     * 0 says the row was left alone.
+     */
+    public function cancelPendingUnderReference(int $id, string $reference): int
+    {
+        $stmt = $this->pdo->prepare(
+            "UPDATE scheduled_actions SET status = 'canceled' WHERE id = ? AND status = 'pending' AND reference = ?"
+        );
+        $stmt->execute([$id, $reference]);
+
+        return $stmt->rowCount();
+    }
+
+    /**
      * Every row of a task that is still alive — `pending` or `processing` —
      * however many finished rows the task has accumulated (issue #1869:
      * {@see findByModuleAndTaskKey()} is capped, and finished rows count

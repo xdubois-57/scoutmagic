@@ -538,6 +538,21 @@ class SchedulerService
     }
 
     /**
+     * Cancels one row only if it is still queued under $reference — false
+     * when it was taken over, claimed or is gone, in which case nothing
+     * changed ({@see SchedulerRepository::cancelPendingUnderReference()}).
+     */
+    public function cancelPendingUnderReference(int $id, string $reference): bool
+    {
+        $canceled = $this->repository->cancelPendingUnderReference($id, $reference) > 0;
+        if ($canceled) {
+            $this->liveKeys = null;
+        }
+
+        return $canceled;
+    }
+
+    /**
      * Purge old scheduled actions (any status) for a module/task, run_at
      * before $cutoff — see SchedulerRepository::deleteOlderThan().
      */

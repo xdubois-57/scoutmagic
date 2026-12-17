@@ -864,11 +864,11 @@ class MaintenanceController extends AbstractController
     ): ?array {
         $advanced = false;
         $taskId = (int) ($live->task['id'] ?? 0);
-        if (
-            $taskId > 0
-            && $live->scheduledFor() !== null
-            && $live->taskReference() === GitHubWebhookService::SCHEDULED_INSTALL_REFERENCE
-        ) {
+        // Whenever the row is still the weekly slot's — also when it is due
+        // within minutes or overdue (#1869 review): scheduledFor() is a
+        // display threshold, and a row left under the slot's reference stays
+        // exposed to a preferences save moving or cancelling it.
+        if ($taskId > 0 && $live->taskReference() === GitHubWebhookService::SCHEDULED_INSTALL_REFERENCE) {
             $advanced = $this->schedulerService->takeOverPending($taskId, 0, null);
             if (!$advanced && $this->requestGuard()->liveAttempt($versionTo, $downloadUrl) === null) {
                 return null;
@@ -896,6 +896,20 @@ class MaintenanceController extends AbstractController
                 : "La mise à jour vers {$live->history->versionTo} est déjà prévue ou en cours — son avancement "
                     . "s'affiche ici, aucune seconde installation n'est lancée.",
         ];
+    }
+
+    /**
+     * Cancels the weekly slot's row read a moment ago, unless « Installer
+     * maintenant » took it over in between (it clears the reference) or the
+     * cron claimed it — the read and this write are not one step (#1869
+     * review).
+     */
+    private function cancelWeeklySlot(int $taskId): bool
+    {
+        return $this->schedulerService->cancelPendingUnderReference(
+            $taskId,
+            GitHubWebhookService::SCHEDULED_INSTALL_REFERENCE
+        );
     }
 
     private function requestGuard(): UpdateRequestGuard
@@ -2344,7 +2358,9 @@ class MaintenanceController extends AbstractController
                 return; // Same slot — nothing to move.
             }
 
-            $this->schedulerService->cancel((int) $pending['id']);
+            if (!$this->cancelWeeklySlot((int) $pending['id'])) {
+                return; // Taken over by « Installer maintenant », or claimed.
+            }
             $this->schedulerService->schedule(
                 'core',
                 'install_update',
@@ -2355,7 +2371,9 @@ class MaintenanceController extends AbstractController
             return;
         }
 
-        $this->schedulerService->cancel((int) $pending['id']);
+        if (!$this->cancelWeeklySlot((int) $pending['id'])) {
+            return; // Taken over by « Installer maintenant », or claimed.
+        }
         if ($history !== null && $history->status === 'pending') {
             // Terminal status so the "Historique des mises à jour" table
             // doesn't show this abandoned row as "En cours" forever —
