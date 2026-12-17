@@ -755,21 +755,7 @@ class InstallUpdateHandler implements TaskHandlerInterface
         // Only « skipped » stands us down, and only that: it is the marker a
         // newer push writes (issue #622), and reacting to any other status
         // would silence flows nobody asked about.
-        $current = $updateHistoryRepository->findById($historyId);
-        if ($current !== null && $current->status === 'skipped') {
-            $context->journal->log(
-                'core',
-                'update_superseded_while_waiting',
-                'info',
-                'Installation remplacée par un push plus récent pendant l\'attente de l\'archive — abandonnée',
-                [
-                    'history_id' => $historyId,
-                    'version_to' => $history->versionTo,
-                    'http_status' => $status,
-                ],
-                $history->requestedBy
-            );
-
+        if ($this->standsDownBecauseSuperseded($historyId, $history, $status, $context, $updateHistoryRepository)) {
             return false;
         }
 
@@ -791,6 +777,41 @@ class InstallUpdateHandler implements TaskHandlerInterface
             $context,
             $updateHistoryRepository
         );
+
+        return false;
+    }
+
+    /**
+     * Whether a newer push has marked this install « Ignorée » while it was
+     * waiting or downloading, in which case it stands down: no retry, no
+     * failure written over the marker, nobody told. The read is made as late
+     * as the caller can make it (see waitForArtifact()); the guarded claim
+     * for the backup is what closes the remaining window.
+     */
+    private function standsDownBecauseSuperseded(
+        int $historyId,
+        UpdateHistory $history,
+        ?int $status,
+        TaskContext $context,
+        UpdateHistoryRepository $updateHistoryRepository
+    ): bool {
+        $current = $updateHistoryRepository->findById($historyId);
+        if ($current !== null && $current->status === 'skipped') {
+            $context->journal->log(
+                'core',
+                'update_superseded_while_waiting',
+                'info',
+                'Installation remplacée par un push plus récent pendant l\'attente de l\'archive — abandonnée',
+                [
+                    'history_id' => $historyId,
+                    'version_to' => $history->versionTo,
+                    'http_status' => $status,
+                ],
+                $history->requestedBy
+            );
+
+            return true;
+        }
 
         return false;
     }
@@ -921,6 +942,12 @@ class InstallUpdateHandler implements TaskHandlerInterface
 
             return true;
         } catch (\Core\Maintenance\ArtifactNotAvailableException $notThere) {
+            // The row stays « pending » while the archive is fetched, so a
+            // newer push can have superseded this install in the meantime.
+            if ($this->standsDownBecauseSuperseded($historyId, $history, 404, $context, $updateHistoryRepository)) {
+                return false;
+            }
+
             // Only a development install carries a deadline: its archive is
             // promised for later. A release asset was published before the
             // install was ever scheduled, so for it a 404 is the answer.
@@ -946,6 +973,10 @@ class InstallUpdateHandler implements TaskHandlerInterface
 
             return false;
         } catch (\Throwable $error) {
+            if ($this->standsDownBecauseSuperseded($historyId, $history, null, $context, $updateHistoryRepository)) {
+                return false;
+            }
+
             $this->failBeforeTheBackup($error, $historyId, $history, $context, $updateHistoryRepository);
 
             return false;

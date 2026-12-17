@@ -669,16 +669,16 @@ class InstallUpdateHandlerTest extends TestCase
     }
 
     /**
-     * Any other reason the archive cannot be fetched — here no connection at
-     * all, even with the wait open — ends the update before the copy too: the
-     * retry window of download() has already spent its minute on it.
+     * Any other reason the archive cannot be fetched — here a 400, which is
+     * neither a 404 nor a transient status, so download() does not spend its
+     * retry window on it — ends the update before the copy too.
      */
     public function testADownloadThatFailsForAnotherReasonFailsWithoutABackupOrARollback(): void
     {
         $dir = $this->storagePath . '/maintenance';
         $id = $this->updateHistoryRepository->create('dev-0000000', 'dev-a1b2c3d', false, null);
 
-        $this->handlerWhoseDownloadAnswers($dir, [false, null, 'connexion impossible'])->handle([
+        $this->handlerWhoseDownloadAnswers($dir, [false, 400, 'HTTP 400'])->handle([
             'history_id' => $id,
             'download_url' => self::DEV_ARTIFACT_URL,
             'source_type' => 'release',
@@ -690,9 +690,81 @@ class InstallUpdateHandlerTest extends TestCase
         $this->assertSame('failed', $history->status);
         $this->assertNull($history->backupId);
         $this->assertSame([], glob($dir . '/*.sql') ?: []);
-        $this->assertStringContainsString('connexion impossible', (string) $history->errorMessage);
+        $this->assertStringContainsString('HTTP 400', (string) $history->errorMessage);
         $types = $this->pdo->query('SELECT event_type FROM event_log')->fetchAll(\PDO::FETCH_COLUMN);
         $this->assertNotContains('update_rolled_back', $types);
+    }
+
+    /**
+     * @return array<string, array{0: int, 1: array{0: bool, 1: int|null, 2: string}}>
+     */
+    public static function downloadsFailingWhileSuperseded(): array
+    {
+        return [
+            'not found, wait still open' => [600, [false, 404, 'HTTP 404']],
+            'not found, wait over' => [-1, [false, 404, 'HTTP 404']],
+            'another failure' => [600, [false, 400, 'HTTP 400']],
+        ];
+    }
+
+    /**
+     * The row stays « pending » while the archive is fetched, so a newer push
+     * can mark it « Ignorée » during the download. The failure that follows
+     * must not be written over that marker, must not queue an obsolete retry
+     * and must not tell anybody the update failed.
+     *
+     * @param array{0: bool, 1: int|null, 2: string} $download
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('downloadsFailingWhileSuperseded')]
+    public function testADownloadFailingWhileTheInstallIsSupersededStandsDown(int $waitSeconds, array $download): void
+    {
+        $id = $this->updateHistoryRepository->create('dev-0000000', 'dev-a1b2c3d', false, $this->userId);
+
+        $handler = new class (new UpdateHistoryRepository($this->pdo), $id, $download) extends InstallUpdateHandler {
+            /** @param array{0: bool, 1: int|null, 2: string} $download */
+            public function __construct(
+                private UpdateHistoryRepository $history,
+                private int $historyId,
+                private array $download
+            ) {
+            }
+
+            protected function probeArtifactStatus(string $url): ?int
+            {
+                return 200;
+            }
+
+            protected function attemptDownload(string $url, string $destPath): array
+            {
+                // The newer push lands while the archive is being fetched.
+                $this->history->markSkipped($this->historyId, 'Installation remplacée : un push plus récent.');
+
+                return $this->download;
+            }
+        };
+
+        $handler->handle([
+            'history_id' => $id,
+            'download_url' => self::DEV_ARTIFACT_URL,
+            'source_type' => 'release',
+            'wait_for_artifact_until' => time() + $waitSeconds,
+            'reference' => 'push_install',
+        ], $this->context);
+
+        $this->assertSame('skipped', $this->updateHistoryRepository->findById($id)->status);
+        $this->assertCount(
+            0,
+            (new SchedulerRepository($this->pdo))->findByModuleAndTaskKey('core', 'install_update', 10),
+            'a superseded install queued a retry'
+        );
+        $types = $this->pdo->query('SELECT event_type FROM event_log')->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertContains('update_superseded_while_waiting', $types);
+        $this->assertNotContains('update_failed', $types);
+        $this->assertSame(
+            [],
+            (new NotificationRepository($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))))
+                ->findByUserAccountId($this->userId)
+        );
     }
 
     /**
