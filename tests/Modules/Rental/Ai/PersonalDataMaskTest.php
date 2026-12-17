@@ -56,6 +56,29 @@ class PersonalDataMaskTest extends TestCase
         $this->assertSame('Nous venons à vingt.', PersonalDataMask::mask('Nous venons à vingt.'));
     }
 
+    public function testTheRentersKnownNameIsReplacedWhereverAMessageRepeatsIt(): void
+    {
+        $text = PersonalDataMask::names(
+            'Bonjour Jeanne Martin, merci. JEANNE confirme pour les Scouts de Nulle Part ; ma voisine Martine reste.',
+            ['Jeanne Martin', 'Scouts de Nulle Part']
+        );
+
+        $this->assertStringNotContainsString('Jeanne', $text);
+        $this->assertStringNotContainsString('Martin,', $text);
+        $this->assertStringNotContainsString('Nulle Part', $text);
+        $this->assertStringContainsString('Martine', $text);
+        $this->assertStringContainsString('Bonjour [nom], merci.', $text);
+    }
+
+    public function testAThreadNeverCarriesTheRentersName(): void
+    {
+        $text = ThreadTranscript::of([
+            ['direction' => 'sent', 'at' => new \DateTimeImmutable('2028-03-02'), 'text' => 'Bonjour Jeanne Martin,'],
+        ], ['Jeanne Martin']);
+
+        $this->assertSame('Gestionnaire (02/03/2028) : Bonjour [nom],', $text);
+    }
+
     // ── The thread ──────────────────────────────────────────────────────
 
     public function testAThreadReadsOldestFirstWithEverythingMasked(): void

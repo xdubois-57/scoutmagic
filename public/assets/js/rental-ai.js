@@ -142,41 +142,30 @@ function fill(field, note, value) {
 export async function readMeter(form) {
     const { note, wand } = parts(form);
     const url = urlOf(document, 'aiMeterUrl');
-    if (url === '' || note === null) {
+    // One reading at a time per reading: a second click, or a photo picked
+    // while the first is read, must not ask twice.
+    if (url === '' || note === null || reading.has(form)) {
         return;
     }
-
-    /** @type {Blob|null} */
-    let photo = waiting.get(form) ?? null;
-    if (photo === null && wand?.dataset.aiPhotoUrl) {
-        try {
-            photo = await (await fetch(wand.dataset.aiPhotoUrl, { credentials: 'same-origin' })).blob();
-        } catch {
-            photo = null;
-        }
-    }
-    if (photo === null) {
-        return;
-    }
-
+    reading.add(form);
+    const generation = generationOf(form);
     busy(wand, true);
-    note.textContent = 'Lecture de la photo…';
     try {
-        const body = new FormData();
-        body.append('photo', photo, 'compteur.jpg');
-        body.append('_csrf_token', window.ScoutMagicApi.csrfToken());
-        const response = await fetch(url, {
-            method: 'POST',
-            headers: {
-                'X-CSRF-Token': window.ScoutMagicApi.csrfToken(),
-                'X-Requested-With': 'XMLHttpRequest',
-            },
-            body,
-            credentials: 'same-origin',
-        });
-        const data = await response.json().catch(() => null);
+        const photo = await photoOf(form, wand);
+        if (photo === null) {
+            return;
+        }
+        note.textContent = 'Lecture de la photo…';
+        const data = await askAboutPhoto(url, photo);
+        // The photo changed or went away while it was read: the answer is
+        // about something no longer there.
+        if (generation !== generationOf(form)) {
+            note.replaceChildren();
+
+            return;
+        }
         note.replaceChildren();
-        if (data?.success === true && typeof data.value === 'string' && data.value !== '') {
+        if (typeof data?.value === 'string' && data.value !== '') {
             proposeReading(form, data.value);
         } else {
             toast(NOTHING);
@@ -185,9 +174,62 @@ export async function readMeter(form) {
         note.replaceChildren();
         toast(NOTHING);
     } finally {
+        reading.delete(form);
         busy(wand, false);
         syncWand(form);
     }
+}
+
+/** @type {WeakSet<HTMLFormElement>} the readings under way */
+const reading = new WeakSet();
+
+/** @type {WeakMap<HTMLFormElement, number>} bumped each time a form's photo changes */
+const generations = new WeakMap();
+
+/** @param {HTMLFormElement} form */
+function generationOf(form) {
+    return generations.get(form) ?? 0;
+}
+
+/**
+ * The photo to read: the one waiting in the form, else the one saved with
+ * the reading, else null.
+ *
+ * @param {HTMLFormElement} form
+ * @param {HTMLButtonElement|null} wand
+ * @returns {Promise<Blob|null>}
+ */
+async function photoOf(form, wand) {
+    const chosen = waiting.get(form) ?? null;
+    if (chosen !== null || !wand?.dataset.aiPhotoUrl) {
+        return chosen;
+    }
+    const saved = await fetch(wand.dataset.aiPhotoUrl, { credentials: 'same-origin' });
+
+    return await saved.blob();
+}
+
+/**
+ * @param {string} url
+ * @param {Blob} photo
+ * @returns {Promise<{value?: string}|null>} the answer when it is a success
+ */
+async function askAboutPhoto(url, photo) {
+    const body = new FormData();
+    body.append('photo', photo, 'compteur.jpg');
+    body.append('_csrf_token', window.ScoutMagicApi.csrfToken());
+    const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+            'X-CSRF-Token': window.ScoutMagicApi.csrfToken(),
+            'X-Requested-With': 'XMLHttpRequest',
+        },
+        body,
+        credentials: 'same-origin',
+    });
+    const data = await response.json().catch(() => null);
+
+    return data?.success === true ? data : null;
 }
 
 /**
@@ -273,6 +315,9 @@ export function clarificationForm() {
 export function askForPrecisions(card) {
     const form = clarificationForm();
     if (form === null) {
+        // The request was answered meanwhile: nothing to ask any more.
+        card.querySelector('[data-ai-ask]')?.setAttribute('hidden', '');
+
         return;
     }
     form.dataset.confirmNoteValue = drafts.get(card) ?? '';
@@ -378,6 +423,7 @@ export function wire(doc) {
         const detail = /** @type {CustomEvent} */ (event).detail || {};
         const files = Array.isArray(detail.files) ? detail.files : [];
         waiting.set(form, files[0] ?? null);
+        generations.set(form, generationOf(form) + 1);
         syncWand(form);
         if (Array.isArray(detail.added) && detail.added.length > 0) {
             void readMeter(form);
@@ -408,11 +454,15 @@ export function wire(doc) {
         }
     }, true);
 
-    doc.querySelectorAll('form[data-ai-meter]').forEach((form) => {
+    // A panel re-rendered by rental-booking.js brings new forms, whose wand
+    // starts disabled even when a photo is saved.
+    const syncAll = () => doc.querySelectorAll('form[data-ai-meter]').forEach((form) => {
         if (form instanceof HTMLFormElement) {
             syncWand(form);
         }
     });
+    doc.addEventListener('rental-booking:refreshed', syncAll);
+    syncAll();
 }
 
 wire(document);

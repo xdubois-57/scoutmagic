@@ -149,6 +149,54 @@ describe('readMeter', () => {
     });
 });
 
+describe('a reading in flight', () => {
+    function choose(form, file, added = [file]) {
+        form.querySelector('[data-photo-tile]').dispatchEvent(new CustomEvent('photo-tile:changed', {
+            bubbles: true, detail: { files: file ? [file] : [], added: file ? added : [] },
+        }));
+    }
+
+    it('is not asked twice by a second click', async () => {
+        wire(document);
+        const form = page();
+        let release;
+        globalThis.fetch = vi.fn(() => new Promise((resolve) => {
+            release = () => resolve({ json: () => Promise.resolve({ success: true, value: '5' }) });
+        }));
+        choose(form, new File(['x'], 'p.jpg'), []);
+        form.querySelector('[data-ai-meter-read]').click();
+        form.querySelector('[data-ai-meter-read]').click();
+        await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(1));
+        release();
+        await vi.waitFor(() => expect(form.querySelector('input[name="value"]').value).toBe('5'));
+    });
+
+    it('is dropped when the photo goes away before the answer', async () => {
+        wire(document);
+        const form = page();
+        let release;
+        globalThis.fetch = vi.fn(() => new Promise((resolve) => {
+            release = () => resolve({ json: () => Promise.resolve({ success: true, value: '5' }) });
+        }));
+        const file = new File(['x'], 'p.jpg');
+        choose(form, file);
+        choose(form, null);
+        await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(1));
+        release();
+        await vi.waitFor(() => expect(form.querySelector('[data-ai-meter-read]').disabled).toBe(true));
+        expect(form.querySelector('input[name="value"]').value).toBe('');
+    });
+
+    it('finds its wand ready again after a panel was re-rendered with a saved photo', () => {
+        wire(document);
+        const form = page();
+        const wand = form.querySelector('[data-ai-meter-read]');
+        wand.dataset.aiPhotoUrl = '/files/9';
+        document.dispatchEvent(new CustomEvent('rental-booking:refreshed', { bubbles: true }));
+        expect(wand.disabled).toBe(false);
+    });
+});
+
 describe('the cards', () => {
     it('lists the missing points and offers the draft without a second call', async () => {
         page();

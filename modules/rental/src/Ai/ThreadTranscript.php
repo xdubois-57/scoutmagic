@@ -23,14 +23,15 @@ final class ThreadTranscript
 
     /**
      * @param list<array{direction: string, at: \DateTimeImmutable, text: string}> $messages in any order
+     * @param list<string> $names the renter's known name and organisation, never sent
      */
-    public static function of(array $messages): string
+    public static function of(array $messages, array $names = []): string
     {
         usort($messages, static fn(array $a, array $b): int => $a['at'] <=> $b['at']);
 
         $lines = [];
         foreach ($messages as $message) {
-            $text = trim((string) preg_replace('/\s+/u', ' ', PersonalDataMask::mask($message['text'])));
+            $text = trim((string) preg_replace('/\s+/u', ' ', PersonalDataMask::names(PersonalDataMask::mask($message['text']), $names)));
             if ($text === '') {
                 continue;
             }

@@ -136,6 +136,11 @@ final class RentalAiController extends AbstractController
 
             $messages = [];
             foreach ($entries as $entry) {
+                // A message that never left says nothing about what the
+                // renter was told (« Non envoyé » in Courrier).
+                if ($entry['sent'] !== null && $entry['sent']->failed()) {
+                    continue;
+                }
                 $messages[] = [
                     'direction' => $entry['direction'],
                     'at' => $entry['at'],
@@ -145,7 +150,7 @@ final class RentalAiController extends AbstractController
                 ];
             }
 
-            $summary = $this->assistant->summariseThread(ThreadTranscript::of($messages))?->value;
+            $summary = $this->assistant->summariseThread(ThreadTranscript::of($messages, RequestSummary::known($booking)))?->value;
             if ($summary === null) {
                 return $this->nothing();
             }

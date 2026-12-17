@@ -29,19 +29,36 @@ final class RequestSummary
             'Personnes annoncées : ' . (
                 $booking->estimatedPersons !== null ? (string) $booking->estimatedPersons : 'non précisé'
             ),
-            'Objet : ' . self::free($booking->purpose),
+            'Objet : ' . self::free($booking->purpose, $booking),
             'Type d\'organisation : ' . (
                 $categoryLabel !== null && $categoryLabel !== '' ? $categoryLabel : 'non précisé'
             ),
-            'Message du locataire : ' . self::free($booking->renterComment),
+            'Message du locataire : ' . self::free($booking->renterComment, $booking),
         ];
 
         return implode("\n", $lines);
     }
 
-    private static function free(?string $text): string
+    /**
+     * What the site knows of who the renter is, and so never sends.
+     *
+     * @return list<string>
+     */
+    public static function known(RentalBooking $booking): array
     {
-        $text = trim((string) preg_replace('/\s+/u', ' ', PersonalDataMask::mask((string) $text)));
+        return array_values(array_filter(
+            [$booking->renterName, (string) $booking->renterOrganisation],
+            static fn(string $name): bool => trim($name) !== ''
+        ));
+    }
+
+    private static function free(?string $text, RentalBooking $booking): string
+    {
+        $masked = PersonalDataMask::names(
+            PersonalDataMask::mask((string) $text),
+            self::known($booking)
+        );
+        $text = trim((string) preg_replace('/\s+/u', ' ', $masked));
 
         return $text !== '' ? $text : 'non précisé';
     }

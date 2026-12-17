@@ -409,7 +409,7 @@ class RentalAiControllerTest extends TestCase
     {
         $booking = $this->booking(
             $this->assetId,
-            comment: 'Appelez-moi au 0495 11 22 33 ou écrivez à jeanne.martin@example.be'
+            comment: 'Je suis Jeanne Martin. Appelez-moi au 0495 11 22 33 ou écrivez à jeanne.martin@example.be'
         );
 
         $this->post(

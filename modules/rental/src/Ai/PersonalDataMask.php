@@ -27,6 +27,46 @@ final class PersonalDataMask
     /** A phone number has at least this many digits; fewer is a date, a price, an index. */
     private const MIN_PHONE_DIGITS = 8;
 
+    public const NAME = '[nom]';
+
+    /** A word of a name shorter than this is a particle (« de », « le »), not a name. */
+    private const MIN_NAME_WORD = 3;
+
+    /**
+     * The renter's known name, and the organisation's, wherever a message
+     * repeats them — a decision e-mail opens « Bonjour Jeanne Martin, ».
+     * The whole name and each of its words are replaced, whatever the case.
+     *
+     * @param list<string> $names
+     */
+    public static function names(string $text, array $names): string
+    {
+        $needles = [];
+        foreach ($names as $name) {
+            $name = trim($name);
+            if ($name === '') {
+                continue;
+            }
+            $needles[] = $name;
+            foreach (preg_split('/[\s,;\'’\-]+/u', $name) ?: [] as $word) {
+                if (mb_strlen($word) >= self::MIN_NAME_WORD) {
+                    $needles[] = $word;
+                }
+            }
+        }
+        // The longest first: « Jeanne Martin » before « Jeanne ».
+        usort($needles, static fn(string $a, string $b): int => mb_strlen($b) <=> mb_strlen($a));
+        foreach (array_unique($needles) as $needle) {
+            $text = (string) preg_replace(
+                '/(?<![\p{L}\p{N}])' . preg_quote($needle, '/') . '(?![\p{L}\p{N}])/iu',
+                self::NAME,
+                $text
+            );
+        }
+
+        return $text;
+    }
+
     public static function mask(string $text): string
     {
         $text = (string) preg_replace('/[\p{L}\p{N}._%+\-]+@[\p{L}\p{N}.\-]+\.\p{L}{2,}/u', self::EMAIL, $text);
