@@ -100,19 +100,19 @@ final class FileEncryptionMigrator
         }
 
         if ($plaintextSize === null) {
+            // The clear derivatives go BEFORE the rename, while the file is
+            // still the document: a deletion the disk refuses leaves the
+            // file and its row as they were, served correctly, and the
+            // next pass tries again. After the rename the flag must follow
+            // at once — a row marked plain over ciphertext would be served
+            // as the document's bytes.
+            if (!$this->forgetPlaintextDerivatives($file)) {
+                return self::FAILED;
+            }
             if (!$this->replaceWithCiphertext($path, $bytes)) {
                 return self::FAILED;
             }
             $plaintextSize = strlen($bytes);
-        }
-
-        // The clear derivatives go BEFORE the flag: the flag is what ends
-        // the work (every selector skips an encrypted row), so a pass that
-        // dies, or a deletion the disk refuses, leaves the row plain and
-        // the next pass — which finds ciphertext and only does this part —
-        // tries again.
-        if (!$this->forgetPlaintextDerivatives($file)) {
-            return self::FAILED;
         }
 
         // The size the row keeps is the plaintext's, as
@@ -125,10 +125,13 @@ final class FileEncryptionMigrator
 
             return self::MISSING;
         }
-        // Once more after the flag: a thumbnail rendered from the clear
-        // bytes just before may have been written since (FileController
-        // reads the flag again before caching one, which narrows that to
-        // the instant between its check and its write).
+        // Once more after the flag, best effort: a thumbnail rendered from
+        // the clear bytes just before may have been written since
+        // (FileController reads the flag again before caching one, which
+        // narrows that to the instant between its check and its write), and
+        // a pass killed after its rename comes back here having deleted
+        // nothing. The flag is never held back for it: ciphertext under a
+        // row marked plain is the worse harm.
         $this->forgetPlaintextDerivatives($file);
 
         return self::ENCRYPTED;
