@@ -289,6 +289,31 @@ class RestoreBackupRoundTripTest extends TestCase
         $this->assertSame(['news/publish_scheduled' => 1], json_decode((string) $canceled[0]['context'], true)['tasks']);
     }
 
+    /**
+     * A backup older than `core_setting_key` carries no such column: the core
+     * setting it brings back is given its key here, or it would sit outside
+     * the unique index that keeps a core setting single (issue #1808).
+     */
+    public function testACoreSettingRestoredFromAnOlderDumpIsGivenItsKey(): void
+    {
+        $dump = $this->storagePath . '/backups/config.sql';
+        file_put_contents($dump, implode("\n", [
+            'CREATE TABLE `settings` (`id` int, `module_id` varchar(50), `setting_key` varchar(100), '
+                . '`setting_value` text, `label` varchar(200), `description` text);',
+            "INSERT INTO `settings` VALUES (1,NULL,'ajoute_core','1','L','D'),(2,'fees','ajoute_module','2','L','D');",
+        ]));
+
+        (new \Core\Maintenance\ConfigOnlyRestore($this->pdo()))->apply($dump);
+
+        $this->assertSame(
+            [['ajoute_core', 'ajoute_core'], ['ajoute_module', null]],
+            $this->pdo()->query(
+                "SELECT setting_key, core_setting_key FROM settings
+                 WHERE setting_key IN ('ajoute_core', 'ajoute_module') ORDER BY setting_key"
+            )->fetchAll(\PDO::FETCH_NUM)
+        );
+    }
+
     /** A « configuration » dump that carries the rows of another table is not guessed at. */
     public function testAConfigurationDumpCarryingOtherDataIsRefused(): void
     {

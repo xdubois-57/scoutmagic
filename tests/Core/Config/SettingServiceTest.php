@@ -777,6 +777,32 @@ class SettingServiceTest extends TestCase
     }
 
     /**
+     * The same race on a CORE key (issue #1808): `module_id` is NULL, which
+     * the composite index above cannot hold, so the loser's INSERT used to
+     * succeed and leave two rows — and, with them, a compare-and-swap that
+     * reported a lost write for ever. `core_setting_key` makes it refuse,
+     * and the refusal is absorbed exactly as the module's is.
+     */
+    public function testACoreRowInsertedByAConcurrentRequestIsNotDuplicated(): void
+    {
+        $stale = new SettingService(new SettingRepository($this->pdo));
+        $this->assertNull($stale->get('core_race_key'));
+
+        $winner = new SettingService(new SettingRepository($this->pdo));
+        $winner->register('core_race_key', 'v', 'text', 'L', 'D');
+
+        $stale->register('core_race_key', 'v', 'text', 'L', 'D');
+
+        $this->assertSame('v', $stale->get('core_race_key'));
+        $this->assertSame(
+            1,
+            (int) $this->pdo->query("SELECT COUNT(*) FROM settings WHERE setting_key = 'core_race_key'")->fetchColumn()
+        );
+        // And the swap the duplicate used to break works.
+        $this->assertTrue($stale->replaceIfUnchanged('core_race_key', 'v', 'w'));
+    }
+
+    /**
      * A genuine SQL fault must still be loud — the absorption above is
      * for the duplicate key and for nothing else.
      */

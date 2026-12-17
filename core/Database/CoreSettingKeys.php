@@ -1,0 +1,132 @@
+<?php
+
+/*
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Core\Database;
+
+use Core\Journal\JournalService;
+
+/**
+ * Settles the core rows of `settings` once `core_setting_key` exists (#1808).
+ *
+ * `(module_id, setting_key)` is unique, but NULL is never equal to NULL in a
+ * unique index, so a core setting (`module_id IS NULL`) was never held single:
+ * two first registrations of one key could both land. The column
+ * `core_setting_key`, which `SettingRepository::insert()` fills with the key
+ * of a core row, carries the unique index that does hold it. Two things are
+ * left for this class, both about the rows that predate the column:
+ *
+ * - **The duplicates go, the first row stays.** Every read of a core setting
+ *   answers from its lowest id, so that is the row the application has been
+ *   living with. The others are removed, never merged: every write of a core
+ *   value (`updateValue()`, `replaceIfUnchanged()`) reached all of them, so a
+ *   value that differs between two is not a choice anybody made. One
+ *   `core_setting_duplicate_removed` warning names each key — a setting's
+ *   name, never its value.
+ * - **The rows are given their key**, which is what makes the unique index
+ *   cover them. A row nobody filled is not wrong, only unprotected, and a core
+ *   key's row exists before anyone registers it again, so the race the index
+ *   guards is the first registration, not a later one.
+ *
+ * Called by `MigrationRunner` after the DDL of a pass, and cheap when there is
+ * nothing to do: one query for a core row still without its key.
+ */
+final class CoreSettingKeys
+{
+    /**
+     * @return list<string> a French warning for what could not be settled
+     */
+    public static function settle(\PDO $pdo, ?JournalService $journal = null): array
+    {
+        try {
+            if (!self::hasRowWithoutKey($pdo)) {
+                return [];
+            }
+        } catch (\PDOException) {
+            // No `settings` table, or no `core_setting_key` column yet (the
+            // statement that adds it failed, or this pass has none): nothing
+            // can be settled, and the pass that adds it will.
+            return [];
+        }
+
+        self::removeDuplicates($pdo, $journal);
+
+        try {
+            $pdo->exec(
+                'UPDATE settings SET core_setting_key = setting_key '
+                . 'WHERE module_id IS NULL AND core_setting_key IS NULL'
+            );
+        } catch (\PDOException $e) {
+            if (($e->errorInfo[0] ?? '') !== '23000') {
+                throw $e;
+            }
+            // A registration slipped in between the clean-up and the fill
+            // and now holds a key a row of ours is about to take: clean once
+            // more, and say so if it is still refused rather than loop.
+            self::removeDuplicates($pdo, $journal);
+            try {
+                $pdo->exec(
+                    'UPDATE settings SET core_setting_key = setting_key '
+                    . 'WHERE module_id IS NULL AND core_setting_key IS NULL'
+                );
+            } catch (\PDOException) {
+                return [
+                    'Des réglages du cœur n\'ont pas pu recevoir leur clé d\'unicité : '
+                    . 'la migration la reprendra au prochain passage.',
+                ];
+            }
+        }
+
+        return [];
+    }
+
+    private static function hasRowWithoutKey(\PDO $pdo): bool
+    {
+        $stmt = $pdo->query('SELECT 1 FROM settings WHERE module_id IS NULL AND core_setting_key IS NULL LIMIT 1');
+
+        return $stmt !== false && $stmt->fetchColumn() !== false;
+    }
+
+    private static function removeDuplicates(\PDO $pdo, ?JournalService $journal): void
+    {
+        $keys = $pdo->query(
+            'SELECT setting_key FROM settings WHERE module_id IS NULL GROUP BY setting_key HAVING COUNT(*) > 1'
+        )->fetchAll(\PDO::FETCH_COLUMN);
+
+        foreach ($keys as $key) {
+            $find = $pdo->prepare('SELECT MIN(id) FROM settings WHERE module_id IS NULL AND setting_key = ?');
+            $find->execute([$key]);
+            $kept = (int) $find->fetchColumn();
+
+            $delete = $pdo->prepare('DELETE FROM settings WHERE module_id IS NULL AND setting_key = ? AND id <> ?');
+            $delete->execute([$key, $kept]);
+
+            self::record($journal, (string) $key, $delete->rowCount());
+        }
+    }
+
+    /**
+     * Best-effort, like `ScoutYearLabelDuplicates`: `event_log` may be a
+     * table the same migration is still creating, and a journal that throws
+     * must not stop the clean-up after the duplicate is already gone.
+     */
+    private static function record(?JournalService $journal, string $key, int $removed): void
+    {
+        try {
+            $journal?->log(
+                'core',
+                'core_setting_duplicate_removed',
+                'warning',
+                'Réglage du cœur en double supprimé avant la pose de la clé unique',
+                ['setting_key' => $key, 'removed' => $removed]
+            );
+        } catch (\Throwable) {
+            // See above.
+        }
+    }
+}

@@ -20,8 +20,9 @@ class SettingRepository
     public function findAll(): array
     {
         $stmt = $this->pdo->query(
-            // NULL core scopes are not protected by the composite unique
-            // index. Concurrent registration can leave duplicate rows;
+            // The composite unique index does not hold a NULL core scope
+            // (`uq_settings_core_key` does, since #1808), and a database
+            // the migration has not yet settled may still hold duplicates:
             // the first registration remains authoritative for every read.
             'SELECT * FROM settings
              WHERE module_id IS NOT NULL OR id IN (
@@ -96,13 +97,17 @@ class SettingRepository
         int $sortOrder
     ): void {
         $stmt = $this->pdo->prepare(
-            'INSERT INTO settings (module_id, setting_key, setting_value, default_value, setting_type, label, '
-                . 'description, validation_regex, select_options, editable, sort_order)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            'INSERT INTO settings (module_id, setting_key, core_setting_key, setting_value, default_value, '
+                . 'setting_type, label, description, validation_regex, select_options, editable, sort_order)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $moduleId,
             $key,
+            // What makes a second first registration of a CORE key refuse
+            // (issue #1808): the composite unique index cannot, NULL being
+            // different from every NULL in it.
+            $moduleId === null ? $key : null,
             $value,
             $value,
             $type,
@@ -443,9 +448,16 @@ class SettingRepository
 
         $parameters = [$value];
         if ($moduleId === null) {
-            $sql = 'UPDATE settings SET setting_value = ? WHERE module_id IS NULL AND setting_key = ? AND '
-                . $matchesExpected;
-            $parameters[] = $key;
+            // By the row's id, the one every read answers from (the lowest):
+            // by (module_id, setting_key) the statement touched every
+            // duplicate a core key could once hold and reported `false` for
+            // ever, the write having happened (issue #1808).
+            $id = $this->firstCoreRowId($key);
+            if ($id === null) {
+                return false;
+            }
+            $sql = 'UPDATE settings SET setting_value = ? WHERE id = ? AND ' . $matchesExpected;
+            $parameters[] = $id;
         } else {
             $sql = 'UPDATE settings SET setting_value = ? WHERE module_id = ? AND setting_key = ? AND '
                 . $matchesExpected;
@@ -461,6 +473,22 @@ class SettingRepository
         $stmt->execute($parameters);
 
         return $stmt->rowCount() === 1;
+    }
+
+    /**
+     * The id of a core setting's row — the lowest, which is the one every
+     * read of it answers from — or null when the key has none.
+     */
+    private function firstCoreRowId(string $key): ?int
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT id FROM settings WHERE module_id IS NULL AND setting_key = ? ORDER BY id LIMIT 1'
+        );
+        $stmt->execute([$key]);
+        $id = $stmt->fetchColumn();
+        $stmt->closeCursor();
+
+        return $id === false ? null : (int) $id;
     }
 
     /**

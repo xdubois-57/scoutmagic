@@ -288,6 +288,11 @@ class MigrationRunner
             }
         }
 
+        // The core rows of `settings`, now that the column holding their
+        // unique key is there: duplicates removed, rows given their key
+        // (#1808). Nothing to do — one query — on a settled database.
+        array_push($progress->warnings, ...CoreSettingKeys::settle($pdo, $this->journal));
+
         // Step 3: apply explicit, reviewed column/constraint drops.
         if (!$progress->dropsApplied) {
             $dropWarnings = [];

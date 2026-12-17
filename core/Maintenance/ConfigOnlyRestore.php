@@ -208,6 +208,12 @@ final class ConfigOnlyRestore
             if ($id !== false) {
                 $update->execute([$row['setting_value'] ?? null, (int) $id]);
             } else {
+                // A backup older than `core_setting_key` has none: a core row
+                // is given its key here, or it would sit outside the unique
+                // index that keeps a core setting single (issue #1808).
+                if (($row['module_id'] ?? null) === null && in_array('core_setting_key', $current, true)) {
+                    $row['core_setting_key'] = $key;
+                }
                 $columns = array_values(array_filter(
                     array_keys($row),
                     static fn(string $column): bool => $column !== 'id' && in_array($column, $current, true)

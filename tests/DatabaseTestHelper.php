@@ -689,6 +689,7 @@ class DatabaseTestHelper
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             module_id TEXT,
             setting_key TEXT NOT NULL,
+            core_setting_key TEXT,
             setting_value TEXT,
             default_value TEXT,
             setting_type TEXT NOT NULL DEFAULT \'text\',
@@ -700,6 +701,7 @@ class DatabaseTestHelper
             sort_order INTEGER NOT NULL DEFAULT 0
         )');
         $pdo->exec('CREATE UNIQUE INDEX idx_module_key ON settings (module_id, setting_key)');
+        $pdo->exec('CREATE UNIQUE INDEX uq_settings_core_key ON settings (core_setting_key)');
 
         $pdo->exec('CREATE TABLE event_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
