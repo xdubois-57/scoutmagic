@@ -1375,6 +1375,50 @@ class RestoreBackupRoundTripTest extends TestCase
     }
 
     /**
+     * Issue #1862. The migration this pass runs is the first to meet a
+     * guarded drop (`DROP EMPTY COLUMN`), and the column still holds a
+     * value: nothing is lost, the column stays, and the wait is written
+     * down. Without a journal in the runner it left no trace at all — and
+     * the schema hash is cached afterwards, so no later pass could write
+     * the line either.
+     */
+    public function testAResumedPassJournalsAGuardedDropThatIsStillWaiting(): void
+    {
+        $this->declareAGuardedDrop(holdsAValue: true);
+
+        $this->resume($this->safetyCopyOnDisk());
+
+        $context = $this->journalContextOf('schema_drop_deferred');
+        $this->assertSame(['table' => 'drop_probe', 'column' => 'legacy'], $context);
+        $this->assertContains('backup_restored', $this->journalTypes(), 'A drop that waits is not a failure.');
+        $this->assertSame(
+            1,
+            (int) $this->pdo()->query('SELECT COUNT(*) FROM information_schema.COLUMNS '
+                . "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'drop_probe' AND COLUMN_NAME = 'legacy'")
+                ->fetchColumn(),
+            'The column that still holds a value is kept.'
+        );
+    }
+
+    /**
+     * The other half of the same line: a drop that does run is recorded
+     * too, at the level reserved for what destroys data — by name only.
+     */
+    public function testAResumedPassJournalsAGuardedDropThatRan(): void
+    {
+        $this->declareAGuardedDrop(holdsAValue: false);
+
+        $this->resume($this->safetyCopyOnDisk());
+
+        $this->assertSame(
+            ['table' => 'drop_probe', 'column' => 'legacy'],
+            $this->journalContextOf('schema_drop_executed')
+        );
+        $this->assertNotContains('schema_drop_deferred', $this->journalTypes());
+        $this->assertContains('backup_restored', $this->journalTypes());
+    }
+
+    /**
      * The decision the fix is made of, on its own: where the resumed pass
      * looks for the safety copy, and in what order.
      *
@@ -1881,6 +1925,29 @@ class RestoreBackupRoundTripTest extends TestCase
      * that defines it is the fixture, foreign keys deferred while the
      * tables appear in declaration order.
      */
+    /**
+     * A one-table schema with a guarded drop of its `legacy` column, laid
+     * in the file tree the resumed pass migrates, and the table as an
+     * older version left it — with the column, and a value in it or not.
+     */
+    private function declareAGuardedDrop(bool $holdsAValue): void
+    {
+        $schema = dirname($this->storagePath) . '/schema';
+        mkdir($schema, 0o777, true);
+        file_put_contents(
+            $schema . '/core.sql',
+            "CREATE TABLE drop_probe (\n    id INT UNSIGNED NOT NULL AUTO_INCREMENT,\n"
+            . "    PRIMARY KEY (id)\n) ENGINE=InnoDB;\n"
+        );
+        file_put_contents($schema . '/drops.sql', "ALTER TABLE drop_probe DROP EMPTY COLUMN legacy;\n");
+
+        $this->pdo()->exec('CREATE TABLE drop_probe (id INT UNSIGNED NOT NULL AUTO_INCREMENT, '
+            . 'legacy VARCHAR(50) NULL, PRIMARY KEY (id)) ENGINE=InnoDB');
+        $this->pdo()->exec(
+            'INSERT INTO drop_probe (legacy) VALUES (' . ($holdsAValue ? "'valeur fictive'" : 'NULL') . ')'
+        );
+    }
+
     private function createSchema(): void
     {
         $pdo = $this->pdo();
