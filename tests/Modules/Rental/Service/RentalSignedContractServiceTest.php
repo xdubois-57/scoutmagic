@@ -460,7 +460,7 @@ class RentalSignedContractServiceTest extends TestCase
         $copy = $this->service->receiveCopy($booking, $this->asset(), $photo);
         $account = $this->account();
         $this->signatures->save($account, SignatureImage::fromBytes(self::signaturePng()), new \DateTimeImmutable());
-        $path = $this->documents->readablePath($copy);
+        $path = $this->documents->storedPath($copy);
         $this->assertIsString($path);
         unlink($path);
 
@@ -566,7 +566,7 @@ class RentalSignedContractServiceTest extends TestCase
         $booking = $this->booking();
         $copy = $this->service->receiveCopy($booking, $this->asset(), $this->storedFile(self::photo(), 'jpg', 'image/jpeg'));
         $account = $this->account();
-        $path = $this->documents->readablePath($copy);
+        $path = $this->documents->storedPath($copy);
         $this->assertIsString($path);
         unlink($path);
 
@@ -657,7 +657,9 @@ class RentalSignedContractServiceTest extends TestCase
         $account = $this->account();
         $this->signatures->save($account, SignatureImage::fromBytes(self::signaturePng()), new \DateTimeImmutable());
         $final = $this->service->countersign($booking, $this->asset(), $copy->id, $this->stored($account), null, new \DateTimeImmutable());
-        $path = $this->documents->readablePath($final);
+        // The stored blob, read afresh each time: a decrypted copy is made
+        // once and would not see the file being rewritten.
+        $path = $this->documents->storedPath($final);
         $this->assertIsString($path);
         $before = hash_file('sha256', $path);
 
@@ -831,7 +833,7 @@ class RentalSignedContractServiceTest extends TestCase
         $service = $this->buildService($this->notifications($sent));
         $booking = $this->booking();
         $copy = $service->receiveCopy($booking, $this->asset(), $this->storedFile(self::photo(), 'jpg', 'image/jpeg'));
-        $path = $this->documents->readablePath($copy);
+        $path = $this->documents->storedPath($copy);
         $this->assertIsString($path);
         unlink($path);
 

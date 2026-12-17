@@ -44,20 +44,24 @@ final class EncryptDocumentsHandler extends EncryptStoredDocumentsHandler
 
     protected function plainDocumentIdsAfter(\PDO $pdo, int $after, int $limit): array
     {
-        $inClear = implode(', ', array_map(
-            static fn(string $type): string => $pdo->quote($type),
-            DocumentType::storedInClear()
-        ));
+        $inClear = DocumentType::storedInClear();
         $statement = $pdo->prepare(
             'SELECT DISTINCT f.id FROM (
-                SELECT d.file_id AS id FROM rental_documents d WHERE d.document_type NOT IN (' . $inClear . ')
+                SELECT d.file_id AS id FROM rental_documents d
+                 WHERE d.document_type NOT IN (' . implode(', ', array_fill(0, count($inClear), '?')) . ')
                 UNION SELECT d.review_file_id FROM rental_documents d WHERE d.review_file_id IS NOT NULL
                 UNION SELECT c.file_id FROM rental_compliance_items c WHERE c.file_id IS NOT NULL
              ) documents
              JOIN files f ON f.id = documents.id
-             WHERE f.encrypted = 0 AND f.id > ? ORDER BY f.id LIMIT ' . $limit
+             WHERE f.encrypted = 0 AND f.id > ? ORDER BY f.id LIMIT ?'
         );
-        $statement->execute([$after]);
+        $position = 1;
+        foreach ($inClear as $type) {
+            $statement->bindValue($position++, $type);
+        }
+        $statement->bindValue($position++, $after, \PDO::PARAM_INT);
+        $statement->bindValue($position, $limit, \PDO::PARAM_INT);
+        $statement->execute();
 
         return array_map('intval', $statement->fetchAll(\PDO::FETCH_COLUMN));
     }

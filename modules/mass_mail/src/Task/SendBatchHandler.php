@@ -533,19 +533,36 @@ class SendBatchHandler implements TaskHandlerInterface
             }
 
             $attachments = [];
+            $unreadableAttachment = false;
             foreach ($attachmentRepository->findByEmailId($email->id) as $attachment) {
                 $file = $fileRepository->findById($attachment->fileId);
-                if ($file !== null) {
-                    $attachments[] = [
-                        // Never the ciphertext: an encrypted attachment that
-                        // cannot be decrypted stops the batch, which is
-                        // re-armed, rather than go out unreadable.
-                        'path' => $plainCopies->pathOf($file->id) ?? ($file->encrypted
-                            ? throw new \RuntimeException('A mailing attachment could not be decrypted.')
-                            : $context->storagePath . '/' . $file->relativePath),
-                        'name' => $file->originalName
-                    ];
+                if ($file === null) {
+                    continue;
                 }
+                $path = $plainCopies->pathOf($file->id);
+                if ($path === null && $file->encrypted) {
+                    // Never the ciphertext (issue #1733).
+                    $unreadableAttachment = true;
+                    break;
+                }
+                $attachments[] = [
+                    'path' => $path ?? $context->storagePath . '/' . $file->relativePath,
+                    'name' => $file->originalName
+                ];
+            }
+            if ($unreadableAttachment) {
+                // This message fails, the batch goes on: left pending, it
+                // would be the oldest of the queue on every later batch and
+                // hold up every mailing behind it.
+                if ($deliveryRepository->recordSendFailure(
+                    $delivery,
+                    'Une pièce jointe n\'a pas pu être lue : le message n\'est pas parti.'
+                )) {
+                    $errorCount++;
+                } else {
+                    $massMailService->journalDeliverySkippedMoved($delivery->emailId, $delivery->id);
+                }
+                continue;
             }
 
             // Cached per batch — several messages typically share the

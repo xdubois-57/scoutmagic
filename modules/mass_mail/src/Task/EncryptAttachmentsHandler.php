@@ -43,9 +43,11 @@ final class EncryptAttachmentsHandler extends EncryptStoredDocumentsHandler
     {
         $statement = $pdo->prepare(
             'SELECT DISTINCT f.id FROM files f JOIN mass_mail_attachments a ON a.file_id = f.id
-              WHERE f.encrypted = 0 AND f.id > ? ORDER BY f.id LIMIT ' . $limit
+              WHERE f.encrypted = 0 AND f.id > ? ORDER BY f.id LIMIT ?'
         );
-        $statement->execute([$after]);
+        $statement->bindValue(1, $after, \PDO::PARAM_INT);
+        $statement->bindValue(2, $limit, \PDO::PARAM_INT);
+        $statement->execute();
 
         return array_map('intval', $statement->fetchAll(\PDO::FETCH_COLUMN));
     }

@@ -441,7 +441,11 @@ class RentalSignedContractService
             return $documentId;
         };
 
-        return $this->occupancy !== null ? $this->occupancy->onAsset($asset->id, $file) : $file();
+        $documentId = $this->occupancy !== null ? $this->occupancy->onAsset($asset->id, $file) : $file();
+        // A photo reclassified as the signed copy is encrypted now (#1733).
+        $this->documents->encryptIfNowADocument($documentId);
+
+        return $documentId;
     }
 
     // ── 3. The manager's answer ─────────────────────────────────────────
@@ -692,30 +696,31 @@ class RentalSignedContractService
         // The renter's e-mail says the booking as it now stands.
         $booking = $this->occupancy?->fresh($booking) ?? $booking;
 
-        $finalPath = $this->documents->readablePath($final);
-        if ($finalPath !== null) {
-            try {
-                $this->mail->sendSignedContract(
-                    $booking,
-                    $asset,
-                    $finalPath,
-                    $fileName,
-                    $this->tokenOf($booking),
-                    $final->id
-                );
-                $this->documents->markSent($final->id, $now);
-            } catch (\Throwable) {
-                // Countersigned and filed either way: the renter can
-                // download it from their page, and a manager can resend it
-                // from Documents. The journal says it did not go.
-                $this->journal->log(
-                    'rental',
-                    'rental_signed_contract_send_failed',
-                    'warning',
-                    "Le contrat signé n'a pas pu être envoyé pour " . $booking->reference,
-                    ['booking_id' => $booking->id]
-                );
-            }
+        try {
+            // Inside the try: a copy that cannot be decrypted is a send that
+            // did not happen, journaled like one (issue #1733).
+            $finalPath = $this->documents->readablePath($final)
+                ?? throw new \RuntimeException('The signed contract could not be read back.');
+            $this->mail->sendSignedContract(
+                $booking,
+                $asset,
+                $finalPath,
+                $fileName,
+                $this->tokenOf($booking),
+                $final->id
+            );
+            $this->documents->markSent($final->id, $now);
+        } catch (\Throwable) {
+            // Countersigned and filed either way: the renter can
+            // download it from their page, and a manager can resend it
+            // from Documents. The journal says it did not go.
+            $this->journal->log(
+                'rental',
+                'rental_signed_contract_send_failed',
+                'warning',
+                "Le contrat signé n'a pas pu être envoyé pour " . $booking->reference,
+                ['booking_id' => $booking->id]
+            );
         }
 
         return $this->documentRepository->findById($final->id) ?? $final;
@@ -1037,6 +1042,13 @@ class RentalSignedContractService
             return null;
         }
         $path = $this->documents->readableFilePath($copy->reviewFileId);
+        if ($path === null && $this->documents->hasStoredFile($copy->reviewFileId)) {
+            // There, but unreadable (a key or disk refusal): replacing it
+            // would discard the review the manager may already have opened.
+            throw new RentalException(
+                "La copie de relecture n'a pas pu être relue. Réessayez plus tard ou contactez un administrateur."
+            );
+        }
 
         return $path !== null
             ? ['fileId' => $copy->reviewFileId, 'path' => $path, 'flattened' => $copy->reviewFlattened]

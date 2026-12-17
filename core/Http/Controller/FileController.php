@@ -345,7 +345,10 @@ class FileController extends AbstractController
             return (new Response('Not Found', 404));
         }
 
-        if (!$file->encrypted) {
+        // Read again, not the record loaded before rendering: the
+        // background migration (issue #1733) may have encrypted the file
+        // and swept its derivatives meanwhile.
+        if (!$file->encrypted && !$this->encryptedFileStorageService->isStoredEncrypted($file->id)) {
             $this->writeThumbnailCache($cachePath, $thumbnail);
         }
 

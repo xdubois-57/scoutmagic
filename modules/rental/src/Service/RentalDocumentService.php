@@ -14,6 +14,7 @@ use Core\File\AttachedFileRemover;
 use Core\File\EncryptedFileStorageService;
 use Core\File\FileRepository;
 use Core\File\PlainFileCopies;
+use Core\File\StoredFileReader;
 use Core\Journal\JournalService;
 use Core\Pdf\DocumentPdfService;
 use Core\Pdf\LinkedText;
@@ -1081,6 +1082,7 @@ class RentalDocumentService
         }
 
         $this->documentRepository->updateType($documentId, $type, $isForRenter);
+        $this->encryptIfNowADocument($documentId);
 
         $this->bookingAudit->record(
             $booking->id,
@@ -1164,6 +1166,47 @@ class RentalDocumentService
         $file = $this->fileRepository->findById($document->fileId);
 
         return $file === null ? null : $this->storagePath . '/' . $file->relativePath;
+    }
+
+    /**
+     * Whether a file this module stored is on disk — gone, or there but
+     * unreadable, are two different answers to a null readableFilePath().
+     */
+    public function hasStoredFile(int $fileId): bool
+    {
+        return $this->plainCopies()->exists($fileId);
+    }
+
+    /**
+     * A photo stored in clear and reclassified as a document (a scan of a
+     * signed copy, a certificate) is encrypted now, not at the next daily
+     * pass of the migration (issue #1733). Best effort: should the disk
+     * refuse, that pass retries it.
+     */
+    public function encryptIfNowADocument(int $documentId): void
+    {
+        $document = $this->documentRepository->findById($documentId);
+        if ($document === null || !$document->type->isEncryptedAtRest()) {
+            return;
+        }
+        $file = $this->fileRepository->findById($document->fileId);
+        if ($file !== null && !$file->encrypted) {
+            $this->encryptedStorage->encryptInPlace($file->id);
+        }
+    }
+
+    /**
+     * The SHA-256 of a document's bytes, decrypted in memory — no
+     * plaintext copy on disk for a caller that only compares content (the
+     * mailbox sync's dedupe, which runs for a whole pass). Null when the
+     * file is unknown, gone or unreadable.
+     */
+    public function contentHash(RentalDocument $document): ?string
+    {
+        $bytes = (new StoredFileReader($this->fileRepository, $this->encryptedStorage, $this->storagePath))
+            ->read($document->fileId);
+
+        return $bytes === null ? null : hash('sha256', $bytes);
     }
 
     /** Removes the decrypted copies readablePath() made. */

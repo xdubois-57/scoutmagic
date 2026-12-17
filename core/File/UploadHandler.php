@@ -150,7 +150,10 @@ class UploadHandler
         $relativePath = $subDirectory . '/' . $randomName;
         if ($encryptAtRest) {
             try {
-                $targetPath = TemporaryFile::createIn($this->storagePath . '/temp', 'upload_');
+                $targetPath = TemporaryFile::createIn(
+                    $this->storagePath . '/temp',
+                    PlainFileCopies::UPLOAD_PREFIX
+                );
             } catch (\RuntimeException $e) {
                 throw new UploadException('Impossible de déplacer le fichier.', 0, $e);
             }
@@ -245,18 +248,29 @@ class UploadHandler
                 throw new UploadException('Impossible de déplacer le fichier.');
             }
 
-            return $this->encryptedStorage->store(
-                $content,
-                $mimeType,
-                self::boundedOriginalName($originalName),
-                $subDirectory,
-                $roleMin,
-                $moduleId,
-                $createdBy,
-                null,
-                $ownerType,
-                $ownerId
-            );
+            try {
+                return $this->encryptedStorage->store(
+                    $content,
+                    $mimeType,
+                    self::boundedOriginalName($originalName),
+                    $subDirectory,
+                    $roleMin,
+                    $moduleId,
+                    $createdBy,
+                    null,
+                    $ownerType,
+                    $ownerId
+                );
+            } catch (\PDOException $e) {
+                // The database's own failure stays what it is: callers
+                // retry on a lost connection (MailboxSyncService).
+                throw $e;
+            } catch (\RuntimeException $e) {
+                // A storage directory the disk refuses: the same refusal as
+                // an unencrypted upload that could not be moved, which every
+                // upload screen already answers.
+                throw new UploadException('Impossible d\'enregistrer le fichier sur le serveur.', 0, $e);
+            }
         } finally {
             @unlink($plainPath);
         }

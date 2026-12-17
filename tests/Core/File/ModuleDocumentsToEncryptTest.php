@@ -43,11 +43,13 @@ final class ModuleDocumentsToEncryptTest extends TestCase
         $encrypted = $this->file($pdo, true);
         $another = $this->file($pdo, false);
         $someoneElses = $this->file($pdo, false);
+        // The table names come from the provider's fixed list; values are bound.
+        $insert = $pdo->prepare("INSERT INTO {$table} (file_id) VALUES (?)");
         foreach ([$first, $first, $encrypted, $another] as $fileId) {
-            $pdo->exec("INSERT INTO {$table} (file_id) VALUES ({$fileId})");
+            $insert->execute([$fileId]);
         }
         $other = $table === 'camp_documents' ? 'mass_mail_attachments' : 'camp_documents';
-        $pdo->exec("INSERT INTO {$other} (file_id) VALUES ({$someoneElses})");
+        $pdo->prepare("INSERT INTO {$other} (file_id) VALUES (?)")->execute([$someoneElses]);
 
         self::assertSame([$first, $another], $this->selected($handler, $pdo, 0));
         self::assertSame([$another], $this->selected($handler, $pdo, $first));
@@ -63,7 +65,7 @@ final class ModuleDocumentsToEncryptTest extends TestCase
 
     private function file(\PDO $pdo, bool $encrypted): int
     {
-        $pdo->exec('INSERT INTO files (encrypted) VALUES (' . ($encrypted ? 1 : 0) . ')');
+        $pdo->prepare('INSERT INTO files (encrypted) VALUES (?)')->execute([$encrypted ? 1 : 0]);
 
         return (int) $pdo->lastInsertId();
     }

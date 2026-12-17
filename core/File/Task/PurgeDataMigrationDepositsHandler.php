@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Core\File\Task;
 
 use Core\File\DataMigrationDeposits;
+use Core\File\PlainFileCopies;
 use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
@@ -26,6 +27,11 @@ use Core\Scheduler\TaskHandlerInterface;
  * it once the migration is over is exactly what it is for. Seeded
  * unconditionally from `public/index.php` and re-armed through
  * `Core\Scheduler\RecurringRun`, like every recurring chain.
+ *
+ * The same hourly pass sweeps the plaintext a crashed process left in
+ * `storage/temp/` while handling a document stored encrypted (issue
+ * #1733): a decrypted copy, an upload being staged
+ * ({@see \Core\File\PlainFileCopies::sweepStaleIn()}).
  */
 final class PurgeDataMigrationDepositsHandler implements TaskHandlerInterface
 {
@@ -43,6 +49,16 @@ final class PurgeDataMigrationDepositsHandler implements TaskHandlerInterface
             'core',
             self::TASK_KEY,
             static function () use ($context): void {
+                $plaintext = PlainFileCopies::sweepStaleIn($context->storagePath . '/temp', time());
+                if ($plaintext > 0) {
+                    $context->journal->log(
+                        'core',
+                        'stale_plaintext_copies_purged',
+                        'info',
+                        'Copies temporaires en clair laissées par un traitement interrompu supprimées',
+                        ['entries' => $plaintext]
+                    );
+                }
                 $deleted = (new DataMigrationDeposits($context->storagePath))->sweep(time());
                 if ($deleted > 0) {
                     // A count only: a file name can be a person's.

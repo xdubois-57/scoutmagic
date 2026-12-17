@@ -419,9 +419,17 @@ class MailService
                 $mail->addReplyTo($effectiveReplyTo);
             }
 
-            // Attachments
+            // Attachments. The type follows the NAME the recipient sees: the
+            // path may be a decrypted copy under storage/temp/ with no
+            // extension (Core\File\PlainFileCopies, issue #1733), from which
+            // PHPMailer would only guess application/octet-stream.
             foreach ($attachments as $attachment) {
-                $mail->addAttachment($attachment['path'], $attachment['name']);
+                $mail->addAttachment(
+                    $attachment['path'],
+                    $attachment['name'],
+                    PHPMailer::ENCODING_BASE64,
+                    PHPMailer::filenameToType($attachment['name'])
+                );
             }
 
             foreach ($extraHeaders as $name => $value) {

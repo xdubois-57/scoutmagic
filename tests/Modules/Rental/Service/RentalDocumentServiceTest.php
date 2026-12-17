@@ -223,6 +223,21 @@ class RentalDocumentServiceTest extends TestCase
         return $text;
     }
 
+    /**
+     * The stored bytes themselves, read afresh: what the renter holds was
+     * not rewritten. Not readablePath(), whose decrypted copy is made once
+     * and would not see a later write.
+     */
+    private function storedBlobOf(int $documentId): string
+    {
+        $document = $this->documentRepository->findById($documentId);
+        $this->assertNotNull($document);
+        $path = $this->service->storedPath($document);
+        $this->assertIsString($path);
+
+        return (string) file_get_contents($path);
+    }
+
     private function pdfTextOf(int $documentId): string
     {
         $document = $this->documentRepository->findById($documentId);
@@ -813,7 +828,8 @@ class RentalDocumentServiceTest extends TestCase
     /** @return array{0: list<string>, 1: int} the PDFs on disk, and the `files` rows */
     private function storedPdfs(): array
     {
-        $files = glob($this->storagePath . '/rental/documents/*.pdf') ?: [];
+        // Stored encrypted, as `.pdf.enc` (issue #1733): every PDF, whichever.
+        $files = glob($this->storagePath . '/rental/documents/*.pdf*') ?: [];
         sort($files);
 
         return [$files, (int) $this->pdo->query('SELECT COUNT(*) FROM files')->fetchColumn()];
@@ -2229,7 +2245,7 @@ class RentalDocumentServiceTest extends TestCase
     {
         $booking = $this->createBooking();
         $invoice = $this->sentInvoice($booking);
-        $invoiceBytes = $this->pdfTextOf($invoice->id);
+        $invoiceBytes = $this->storedBlobOf($invoice->id);
         $invoiceSnapshot = $this->documentRepository->findSnapshot($invoice->id);
         $validated = $this->settlement(7, 1, self::stayWithBrokenWindow(), true, 3000, $booking->id);
 
@@ -2276,7 +2292,7 @@ class RentalDocumentServiceTest extends TestCase
         // The invoice the renter holds is exactly what it was.
         $after = $this->documentRepository->findById($invoice->id);
         $this->assertNotNull($after);
-        $this->assertSame($invoiceBytes, $this->pdfTextOf($invoice->id));
+        $this->assertSame($invoiceBytes, $this->storedBlobOf($invoice->id));
         $this->assertSame($invoiceSnapshot, $this->documentRepository->findSnapshot($invoice->id));
         $this->assertEquals($invoice->sentAt, $after->sentAt);
         $this->assertSame($invoice->billedKeptCents, $after->billedKeptCents);

@@ -103,6 +103,31 @@ class MailTransportSeamTest extends TestCase
         );
     }
 
+    /**
+     * A decrypted copy under storage/temp/ has no extension (issue #1733):
+     * the attachment's type comes from the name the recipient sees, so a
+     * PDF still arrives as application/pdf.
+     */
+    public function testAnAttachmentIsTypedByItsNameNotItsPath(): void
+    {
+        $transport = $this->recordingTransport();
+        $attachment = $this->tempDir . '/plain_copy_abc123';
+        file_put_contents($attachment, '%PDF-1.4');
+
+        $this->serviceWith($transport)->send(
+            to: 'destinataire@example.be',
+            subject: 'Bonjour',
+            bodyHtml: '<p>Bonjour</p>',
+            bodyText: 'Bonjour',
+            attachments: [['path' => $attachment, 'name' => 'etat-des-lieux.pdf']]
+        );
+
+        $attachments = $transport->received?->getAttachments() ?? [];
+        $this->assertCount(1, $attachments);
+        $this->assertSame('etat-des-lieux.pdf', $attachments[0][2]);
+        $this->assertSame('application/pdf', $attachments[0][4]);
+    }
+
     public function testAFromOverrideReachesTheTransportButNeverTheEnvelopeSender(): void
     {
         $transport = $this->recordingTransport();

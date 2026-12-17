@@ -106,9 +106,29 @@ final class FileEncryptionMigrator
             $plaintextSize = strlen($bytes);
         }
 
+        // The clear derivatives go BEFORE the flag: the flag is what ends
+        // the work (every selector skips an encrypted row), so a pass that
+        // dies, or a deletion the disk refuses, leaves the row plain and
+        // the next pass — which finds ciphertext and only does this part —
+        // tries again.
+        if (!$this->forgetPlaintextDerivatives($file)) {
+            return self::FAILED;
+        }
+
         // The size the row keeps is the plaintext's, as
         // EncryptedFileStorageService::store() records it.
-        $this->fileRepository->markEncrypted($fileId, $plaintextSize);
+        if (!$this->fileRepository->markEncrypted($fileId, $plaintextSize)) {
+            // Deleted while this pass held its bytes: the rename recreated
+            // a path its owner had just removed, which nothing would find
+            // again.
+            @unlink($path);
+
+            return self::MISSING;
+        }
+        // Once more after the flag: a thumbnail rendered from the clear
+        // bytes just before may have been written since (FileController
+        // reads the flag again before caching one, which narrows that to
+        // the instant between its check and its write).
         $this->forgetPlaintextDerivatives($file);
 
         return self::ENCRYPTED;
@@ -123,7 +143,9 @@ final class FileEncryptionMigrator
         }
 
         $cipher = $this->encryption->encrypt($bytes, 'file_storage');
-        if (file_put_contents($temporary, $cipher) === false) {
+        // A short write (a full disk) returns a count, not false: only the whole
+        // ciphertext may replace the plaintext.
+        if (file_put_contents($temporary, $cipher) !== strlen($cipher)) {
             @unlink($temporary);
 
             return false;
@@ -143,16 +165,22 @@ final class FileEncryptionMigrator
         return true;
     }
 
-    private function forgetPlaintextDerivatives(FileRecord $file): void
+    /** True once none is left on disk. */
+    private function forgetPlaintextDerivatives(FileRecord $file): bool
     {
-        foreach (ImageVariantService::derivativeRelativePaths($file->relativePath) as $derivative) {
-            if (is_file($this->storagePath . '/' . $derivative)) {
-                @unlink($this->storagePath . '/' . $derivative);
+        $paths = array_map(
+            fn(string $derivative): string => $this->storagePath . '/' . $derivative,
+            ImageVariantService::derivativeRelativePaths($file->relativePath)
+        );
+        $paths[] = PdfThumbnailCache::pathFor($this->storagePath, $file->id);
+
+        $allGone = true;
+        foreach ($paths as $path) {
+            if (is_file($path) && !@unlink($path)) {
+                $allGone = false;
             }
         }
-        $thumbnail = PdfThumbnailCache::pathFor($this->storagePath, $file->id);
-        if (is_file($thumbnail)) {
-            @unlink($thumbnail);
-        }
+
+        return $allGone;
     }
 }

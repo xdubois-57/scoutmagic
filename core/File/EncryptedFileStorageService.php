@@ -135,6 +135,28 @@ class EncryptedFileStorageService
     }
 
     /**
+     * Whether the row says the file is encrypted NOW — for a reader that
+     * loaded the record earlier and is about to derive something in clear
+     * from it (FileController's thumbnail cache, issue #1733).
+     */
+    public function isStoredEncrypted(int $fileId): bool
+    {
+        return $this->fileRepository->findById($fileId)?->encrypted === true;
+    }
+
+    /**
+     * Encrypts, where it lies, a file stored in clear — what the background
+     * migration does, for a caller that cannot wait for it (a rental photo
+     * reclassified as a document, issue #1733). One of the
+     * FileEncryptionMigrator outcomes.
+     */
+    public function encryptInPlace(int $fileId): string
+    {
+        return (new FileEncryptionMigrator($this->fileRepository, $this->encryption, $this->storagePath))
+            ->encrypt($fileId);
+    }
+
+    /**
      * Swaps a stored file's content in place — same file id and
      * relative_path, re-encrypted, size_bytes updated. Used by the PDF
      * compression background task (Core\Member\Task\

@@ -546,7 +546,8 @@ class SendBatchHandlerTest extends TestCase
             sys_get_temp_dir()
         );
         $fileId = $storage->store('Programme du camp', 'text/plain', 'programme.txt', 'mass_mail_test', 'chief');
-        $this->pdo->exec("INSERT INTO mass_mail_attachments (email_id, file_id) VALUES ({$this->emailId}, {$fileId})");
+        $this->pdo->prepare('INSERT INTO mass_mail_attachments (email_id, file_id) VALUES (?, ?)')
+            ->execute([$this->emailId, $fileId]);
 
         $sent = [];
         $mailService = $this->mailServiceDouble();
@@ -572,6 +573,36 @@ class SendBatchHandlerTest extends TestCase
         self::assertSame('programme.txt', $sent[0]['name']);
         self::assertSame('Programme du camp', $sent[0]['content']);
         self::assertFileDoesNotExist($sent[0]['path']);
+    }
+
+    /**
+     * An attachment that cannot be decrypted fails its message — never the
+     * ciphertext, and never the whole queue held up behind it.
+     */
+    public function testAnUnreadableAttachmentFailsItsMessageAndTheBatchGoesOn(): void
+    {
+        $storage = new \Core\File\EncryptedFileStorageService(
+            new \Core\File\FileRepository($this->pdo),
+            new EncryptionService(str_repeat('c', 32), str_repeat('d', 32)),
+            sys_get_temp_dir()
+        );
+        $fileId = $storage->store('Programme', 'text/plain', 'programme.txt', 'mass_mail_test', 'chief');
+        $this->pdo->prepare('INSERT INTO mass_mail_attachments (email_id, file_id) VALUES (?, ?)')
+            ->execute([$this->emailId, $fileId]);
+        $mailService = $this->mailServiceDouble();
+        $mailService->expects($this->never())->method('send');
+
+        try {
+            (new SendBatchHandler())->handle([], $this->buildContext($mailService));
+        } finally {
+            $storage->delete($fileId);
+        }
+
+        $statuses = $this->pdo->query('SELECT status, error_message FROM mass_mail_deliveries ORDER BY id')
+            ->fetchAll(\PDO::FETCH_ASSOC);
+        self::assertSame('error', $statuses[0]['status']);
+        self::assertStringContainsString('pièce jointe', (string) $statuses[0]['error_message']);
+        self::assertSame('error', $statuses[1]['status'], 'the next message was reached too');
     }
 
     public function testDoesNotRescheduleWhenNoPendingRemain(): void

@@ -75,7 +75,9 @@ final class DocumentsEncryptedAtRestTest extends TestCase
         self::assertTrue($file->encrypted);
         self::assertSame('owner', $file->ownerType);
         self::assertSame(7, $file->ownerId);
-        self::assertSame('rental', $this->pdo->query('SELECT module_id FROM files WHERE id = ' . $id)->fetchColumn());
+        $moduleId = $this->pdo->prepare('SELECT module_id FROM files WHERE id = ?');
+        $moduleId->execute([$id]);
+        self::assertSame('rental', $moduleId->fetchColumn());
         self::assertSame(strlen(self::CONTENT), $file->sizeBytes);
 
         $onDisk = (string) file_get_contents($this->storage . '/' . $file->relativePath);
@@ -134,12 +136,16 @@ final class DocumentsEncryptedAtRestTest extends TestCase
         self::assertFileDoesNotExist($path);
     }
 
-    public function testAFileInClearIsReadWhereItIs(): void
+    public function testAFileStillInClearIsReadFromACopyTheMigrationCannotChange(): void
     {
         $id = $this->plainFile('docs/plain.txt');
         $copies = new PlainFileCopies($this->files, $this->encrypted, $this->storage);
 
-        self::assertSame($this->storage . '/docs/plain.txt', $copies->pathOf($id));
+        $path = $copies->pathOf($id);
+        self::assertNotNull($path);
+        self::assertStringStartsWith($this->storage . '/temp/' . PlainFileCopies::PREFIX, $path);
+        (new FileEncryptionMigrator($this->files, $this->encryption, $this->storage))->encrypt($id);
+        self::assertSame(self::CONTENT, file_get_contents($path), 'what the reader holds stays the document');
         self::assertTrue($copies->exists($id));
         self::assertNull($copies->pathOf(999));
         self::assertFalse($copies->exists(999));
@@ -162,6 +168,30 @@ final class DocumentsEncryptedAtRestTest extends TestCase
         self::assertFileDoesNotExist($stale);
         self::assertFileExists($recent);
         self::assertFileExists($foreign, 'only this class\'s own copies are swept');
+    }
+
+    /** The hourly core purge sweeps them even when no reader comes along. */
+    public function testTheHourlySweepTakesStaleCopiesAndStagedUploadsOnly(): void
+    {
+        $temp = $this->storage . '/temp/';
+        $paths = [
+            'copy' => $temp . PlainFileCopies::PREFIX . 'old',
+            'upload' => $temp . PlainFileCopies::UPLOAD_PREFIX . 'old',
+            'fresh' => $temp . PlainFileCopies::UPLOAD_PREFIX . 'fresh',
+            'foreign' => $temp . 'gallery_zip_old',
+        ];
+        foreach ($paths as $name => $path) {
+            file_put_contents($path, 'x');
+            if ($name !== 'fresh') {
+                touch($path, time() - PlainFileCopies::STALE_AFTER_SECONDS - 60);
+            }
+        }
+
+        self::assertSame(2, PlainFileCopies::sweepStaleIn($this->storage . '/temp', time()));
+        self::assertFileDoesNotExist($paths['copy']);
+        self::assertFileDoesNotExist($paths['upload']);
+        self::assertFileExists($paths['fresh']);
+        self::assertFileExists($paths['foreign']);
     }
 
     public function testTheMigrationEncryptsInPlaceAndForgetsTheClearDerivatives(): void
@@ -204,6 +234,25 @@ final class DocumentsEncryptedAtRestTest extends TestCase
 
         self::assertSame(FileEncryptionMigrator::ENCRYPTED, $this->migrator()->encrypt($id));
         self::assertSame(self::CONTENT, $this->encrypted->retrieve($id), 'never encrypted twice');
+    }
+
+    /** A row deleted while the pass held its bytes: no path recreated for nobody. */
+    public function testAFileDeletedDuringThePassIsNotRecreated(): void
+    {
+        $id = $this->plainFile('docs/deleted.txt');
+        $files = new class ($this->pdo) extends FileRepository {
+            public function markEncrypted(int $id, int $plaintextSizeBytes): bool
+            {
+                $this->delete($id);
+
+                return parent::markEncrypted($id, $plaintextSizeBytes);
+            }
+        };
+
+        $outcome = (new FileEncryptionMigrator($files, $this->encryption, $this->storage))->encrypt($id);
+
+        self::assertSame(FileEncryptionMigrator::MISSING, $outcome);
+        self::assertFileDoesNotExist($this->storage . '/docs/deleted.txt');
     }
 
     public function testTheMigrationLeavesWhatItCannotTake(): void

@@ -338,9 +338,12 @@ class FileRepository
      * ciphertext, and `size_bytes` stays the plaintext's — as
      * `EncryptedFileStorageService::store()` records it.
      */
-    public function markEncrypted(int $id, int $plaintextSizeBytes): void
+    /** False when no row has this id any more — deleted meanwhile. */
+    public function markEncrypted(int $id, int $plaintextSizeBytes): bool
     {
         $stmt = $this->pdo->prepare('UPDATE files SET encrypted = 1, size_bytes = ? WHERE id = ?');
         $stmt->execute([$plaintextSizeBytes, $id]);
+
+        return $stmt->rowCount() > 0 || $this->findById($id) !== null;
     }
 }
