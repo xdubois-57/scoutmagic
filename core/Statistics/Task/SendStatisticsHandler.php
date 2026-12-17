@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Statistics\Task;
 
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -22,7 +23,7 @@ use Core\Statistics\StatisticsServiceFactory;
  * Self-rescheduling, like every other recurring task in this codebase
  * (Core\Scheduler has no first-class recurring concept — see
  * Core\Notification\Task\PurgeNotificationsHandler). The reschedule happens
- * in a `finally`, **whatever the outcome**, and that single detail carries
+ * through RecurringRun, **whatever the outcome**, and that single detail carries
  * two rules at once: a failed report is never retried the same day (no
  * hammering a receiver that is down), and a site that skipped for weeks
  * resumes on its own the moment the reason disappears.
@@ -46,15 +47,21 @@ class SendStatisticsHandler implements TaskHandlerInterface
 
     public function handle(array $payload, TaskContext $context): void
     {
-        try {
-            $sender = $this->senderFactory !== null
-                ? $this->senderFactory->create($context)
-                : StatisticsServiceFactory::sender($context);
+        RecurringRun::run(
+            $context,
+            'core',
+            self::TASK_KEY,
+            function () use ($context): void {
+                $sender = $this->senderFactory !== null
+                    ? $this->senderFactory->create($context)
+                    : StatisticsServiceFactory::sender($context);
 
-            $sender->send();
-        } finally {
-            $scheduler = new SchedulerService(new SchedulerRepository($context->connection->getPdo()));
-            $scheduler->rearmAfter('core', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
-        }
+                $sender->send();
+            },
+            static function () use ($context): void {
+                $scheduler = new SchedulerService(new SchedulerRepository($context->connection->getPdo()));
+                $scheduler->rearmAfter('core', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
+            }
+        );
     }
 }

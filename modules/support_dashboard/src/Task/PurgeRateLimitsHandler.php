@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\SupportDashboard\Task;
 
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -39,25 +40,31 @@ class PurgeRateLimitsHandler implements TaskHandlerInterface
 
     public function handle(array $payload, TaskContext $context): void
     {
-        try {
-            // The longest window anything in the table is read over: a
-            // day, for the quota on new installations and for the markers
-            // the attention page reads (issue #1113). Purging at the
-            // statistics' hour would forget a quota refusal before anybody
-            // opened the page.
-            $cutoff = (new \DateTimeImmutable('-' . SupportIntakeGuard::RETENTION_MINUTES . ' minutes'))
-                ->format('Y-m-d H:i:s');
+        RecurringRun::run(
+            $context,
+            'support_dashboard',
+            self::TASK_KEY,
+            static function () use ($context): void {
+                // The longest window anything in the table is read over: a
+                // day, for the quota on new installations and for the markers
+                // the attention page reads (issue #1113). Purging at the
+                // statistics' hour would forget a quota refusal before anybody
+                // opened the page.
+                $cutoff = (new \DateTimeImmutable('-' . SupportIntakeGuard::RETENTION_MINUTES . ' minutes'))
+                    ->format('Y-m-d H:i:s');
 
-            (new SupportReportRateLimitRepository($context->connection->getPdo()))->deleteOlderThan($cutoff);
+                (new SupportReportRateLimitRepository($context->connection->getPdo()))->deleteOlderThan($cutoff);
 
-            // A probe whose key has expired is a message that is not
-            // coming: the consumer already stopped recognising it, and
-            // the row is the last thing left of it.
-            (new SupportMailProbeRepository($context->connection->getPdo(), $context->encryption))
-                ->deleteExpired(new \DateTimeImmutable());
-        } finally {
-            $scheduler = new SchedulerService(new SchedulerRepository($context->connection->getPdo()));
-            $scheduler->rearmAfter('support_dashboard', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
-        }
+                // A probe whose key has expired is a message that is not
+                // coming: the consumer already stopped recognising it, and
+                // the row is the last thing left of it.
+                (new SupportMailProbeRepository($context->connection->getPdo(), $context->encryption))
+                    ->deleteExpired(new \DateTimeImmutable());
+            },
+            static function () use ($context): void {
+                $scheduler = new SchedulerService(new SchedulerRepository($context->connection->getPdo()));
+                $scheduler->rearmAfter('support_dashboard', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
+            }
+        );
     }
 }

@@ -36,8 +36,11 @@
                     } only %}
                 {% endif %}
                 <p class="small text-body-secondary">
+                    {#- The channel's own date (#1869): on the development channel,
+                        the last time its branch was read — never the release
+                        channel's, and never stamped by a failed GitHub call. -#}
                     Dernière vérification :
-                    {% if update_checked_at %}{{ update_checked_at }}{% else %}jamais{% endif %}
+                    <span id="update-checked-at">{% if update_checked_at %}{{ update_checked_at }}{% else %}jamais{% endif %}</span>
                 </p>
 
                 <button type="button" class="btn btn-outline-secondary btn-sm mb-3" id="update-check-now">
@@ -63,7 +66,7 @@
                         </button>
                         <button type="button" class="btn btn-outline-secondary btn-sm" id="update-check-now-dismiss">Plus tard</button>
                         <output class="mt-2 small d-none d-block" id="update-check-now-install-progress">
-                            <span class="spinner-border spinner-border-sm"></span> Installation en cours…<span data-role="migration-detail"></span>
+                            <span class="spinner-border spinner-border-sm"></span> <span data-role="status-label">Installation en cours</span>…<span data-role="migration-detail"></span>
                         </output>
                         <div class="mt-2 small text-danger d-none" id="update-check-now-install-error" role="alert"></div>
                     </form>
@@ -98,13 +101,45 @@
                                 <i class="bi bi-cloud-arrow-down" aria-hidden="true"></i> Installer la mise à jour
                             </button>
                             <output class="mt-2 small d-none d-block" id="update-install-progress">
-                                <span class="spinner-border spinner-border-sm"></span> Installation en cours…<span data-role="migration-detail"></span>
+                                <span class="spinner-border spinner-border-sm"></span> <span data-role="status-label">Installation en cours</span>…<span data-role="migration-detail"></span>
                             </output>
                             <div class="mt-2 small text-danger d-none" id="update-install-error" role="alert"></div>
                         </form>
                     </div>
-                {% else %}
-                    <p class="small mb-0">Le site est à jour.</p>
+                {% endif %}
+
+                {#- « Le site est à jour » only when the channel was checked and
+                    nothing newer found; an attempt queued or running shows its
+                    own state instead, refreshed by maintenance.js (#1869). -#}
+                {% if update_live_attempt %}
+                    <div class="alert alert-info small mb-0" id="update-live-attempt"
+                         data-history-id="{{ update_live_attempt.history_id }}"
+                         {%- if update_live_attempt.scheduled_for %} data-scheduled{% endif %}>
+                        <p class="mb-1">
+                            Mise à jour vers <strong class="text-break">{{ update_live_attempt.version_to }}</strong> :
+                            <output data-role="live-label">{{ update_live_attempt.label }}</output>
+                            {%- if update_live_attempt.scheduled_for %}, programmée pour le {{ update_live_attempt.scheduled_for }}{% endif %}.
+                        </p>
+                        <p class="mb-0 text-body-secondary">
+                            Une nouvelle demande pour cette même version suit celle-ci au lieu d'en lancer
+                            une seconde — cette page se met à jour toute seule.
+                        </p>
+                    </div>
+                {% elseif not update_available %}
+                    {% if update_state == 'up_to_date' %}
+                        <p class="small mb-0" id="update-state">Le site est à jour.</p>
+                    {% elseif update_state == 'behind' %}
+                        <p class="small mb-0" id="update-state">
+                            Un commit plus récent a été vu sur la branche de développement
+                            (<span class="text-break">{{ update_dev_latest_version }}</span>) —
+                            « Vérifier maintenant » le propose à l'installation.
+                        </p>
+                    {% else %}
+                        <p class="small mb-0" id="update-state">
+                            Aucune vérification enregistrée pour ce canal —
+                            « Vérifier maintenant » interroge GitHub.
+                        </p>
+                    {% endif %}
                 {% endif %}
 
                 {% if update_history is not empty %}
@@ -284,13 +319,19 @@
                             'dev_mode_disabled': "les mises à jour automatiques sont désactivées, ou le niveau n'est pas « développement »",
                             'repository_mismatch': "la poussée vient d'un autre dépôt que celui configuré ci-dessus",
                             'invalid_payload': 'la poussée reçue était illisible',
+                            'branch_deleted': 'la poussée annonçait la suppression de la branche suivie',
                             'update_in_progress': "une autre mise à jour était déjà en cours (état transitoire)",
+                            'request_busy': "une autre demande d'installation était en cours de traitement au même moment — la poussée suivante ou « Vérifier maintenant » la reprend",
                         } %}
                         {% if auto_update_last_push_at %}
                             <p class="small mb-2" id="auto-update-last-push">
                                 Dernière poussée GitHub examinée : <strong>{{ auto_update_last_push_at|datetime_fr }}</strong>
                                 {% if auto_update_last_push_result == 'ok' %}
                                     — <span class="text-success">installation programmée</span>.
+                                {% elseif auto_update_last_push_result == 'already_scheduled' %}
+                                    {#- Not a failure (#1869): this commit's install was
+                                        already queued or running, and is followed. -#}
+                                    — <span class="text-success">installation de ce commit déjà prévue ou en cours</span>.
                                 {% else %}
                                     — <span class="text-danger">ignorée</span>
                                     {%- if _push_reasons[auto_update_last_push_result] is defined and _push_reasons[auto_update_last_push_result] %}

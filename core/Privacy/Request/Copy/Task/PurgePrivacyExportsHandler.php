@@ -10,6 +10,7 @@ namespace Core\Privacy\Request\Copy\Task;
 
 use Core\Privacy\Request\Copy\PrivacyExport;
 use Core\Privacy\Request\Copy\PrivacyExportService;
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -22,8 +23,8 @@ use Core\Scheduler\TaskHandlerInterface;
  * (`core`/`privacy_export_purge`, chantier RGPD IT-11).
  *
  * Seeded daily by `public/scheduler-bootstrap.php`, brought forward by
- * every copy prepared to the moment the first one expires, and re-armed in
- * `finally` for the next expiry — or a day later when none is left. The
+ * every copy prepared to the moment the first one expires, and re-armed
+ * (RecurringRun) for the next expiry — or a day later when none is left. The
  * service journals what it deleted (`privacy_exports_purged`).
  */
 class PurgePrivacyExportsHandler implements TaskHandlerInterface
@@ -35,18 +36,24 @@ class PurgePrivacyExportsHandler implements TaskHandlerInterface
     public function handle(array $payload, TaskContext $context): void
     {
         $delay = self::INTERVAL_SECONDS;
-        try {
-            $service = PrivacyExportService::fromContext($context);
-            $now = new \DateTimeImmutable();
-            $service->purge($now);
-            $delay = $service->nextPurgeDelay($now);
-        } finally {
-            (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))->rearmAfter(
-                'core',
-                self::TASK_KEY,
-                PrivacyExportService::PURGE_REFERENCE,
-                $delay
-            );
-        }
+        RecurringRun::run(
+            $context,
+            'core',
+            self::TASK_KEY,
+            static function () use ($context, &$delay): void {
+                $service = PrivacyExportService::fromContext($context);
+                $now = new \DateTimeImmutable();
+                $service->purge($now);
+                $delay = $service->nextPurgeDelay($now);
+            },
+            static function () use ($context, &$delay): void {
+                (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))->rearmAfter(
+                    'core',
+                    self::TASK_KEY,
+                    PrivacyExportService::PURGE_REFERENCE,
+                    $delay
+                );
+            }
+        );
     }
 }

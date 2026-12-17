@@ -42,8 +42,8 @@ use Modules\Attestations\Service\BatchPublicationService;
  * calling us, so the guard does not find *us* and the successor is really
  * scheduled (ARCHITECTURE.md §8.5).
  *
- * **And it happens in a `finally`** (issue #1447), the shape of the
- * mailing queue's chain (`Modules\MassMail\Task\SendBatchHandler`, §8.96bis).
+ * **And it happens whether the slice succeeded or threw** (issue #1447),
+ * the shape of the mailing queue's chain (`Modules\MassMail\Task\SendBatchHandler`, §8.96bis).
  * Only a single send is caught inside the slice; a database that refused,
  * the final notification failing, anything else used to escape before the
  * re-arm, and the batch then read « Envoi en cours » for ever with half
@@ -84,28 +84,24 @@ class SendCertificatesHandler implements TaskHandlerInterface
             return;
         }
 
-        $hasMore = false;
-        $failure = null;
         try {
             $hasMore = $this->distribution($context)->sendSlice(
                 $batchId,
                 (string) ($context->settings->get('site_name') ?? 'Votre unité')
             );
         } catch (\Throwable $e) {
-            $failure = $e;
+            $this->afterFailedSlice($batchId, $payload, $context, $e);
             throw $e;
-        } finally {
-            if ($failure !== null) {
-                $this->afterFailedSlice($batchId, $payload, $context, $failure);
-            } elseif ($hasMore) {
-                // Immediately: the queue drains itself through the
-                // scheduler's own continuation (§8.5), so "now" means the
-                // next slice rather than the next hour. Allowed to throw:
-                // no failure of the slice is on its way out to be hidden,
-                // and the run is then marked failed with the re-arm's own
-                // error, the batch screen offering the resume.
-                $this->rearm($context, $batchId, AppClock::now(), []);
-            }
+        }
+
+        if ($hasMore) {
+            // Immediately: the queue drains itself through the scheduler's
+            // own continuation (§8.5), so "now" means the next slice rather
+            // than the next hour. Allowed to throw: no failure of the slice
+            // is on its way out to be hidden, and the run is then marked
+            // failed with the re-arm's own error, the batch screen offering
+            // the resume. Never from a `finally` (issue #1601).
+            $this->rearm($context, $batchId, AppClock::now(), []);
         }
     }
 
@@ -144,7 +140,7 @@ class SendCertificatesHandler implements TaskHandlerInterface
      * After a slice that threw: re-arm while the batch is unfinished and
      * the cap allows it, and journal it in the module's own words.
      *
-     * **Nothing here may throw.** It runs in the `finally` while the
+     * **Nothing here may throw.** It runs in the `catch` while the
      * slice's own exception is on its way out, and PHP lets an exception
      * thrown there replace that one — the scheduler would then record the
      * re-arm's error instead of the cause (issue #1601). The usual cause,

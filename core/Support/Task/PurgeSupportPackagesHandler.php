@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Support\Task;
 
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -38,31 +39,37 @@ class PurgeSupportPackagesHandler implements TaskHandlerInterface
 
     public function handle(array $payload, TaskContext $context): void
     {
-        try {
-            $service = SupportPackageFactory::service($context);
+        RecurringRun::run(
+            $context,
+            'core',
+            self::TASK_KEY,
+            static function () use ($context): void {
+                $service = SupportPackageFactory::service($context);
 
-            try {
-                $purged = $service->purgeExpired();
+                try {
+                    $purged = $service->purgeExpired();
 
-                if ($purged) {
-                    $context->journal->log(
-                        'core',
-                        'support_package_purged',
-                        'info',
-                        'Paquet de support supprimé après ' . SupportPackageService::RETENTION_DAYS . ' jours'
-                    );
+                    if ($purged) {
+                        $context->journal->log(
+                            'core',
+                            'support_package_purged',
+                            'info',
+                            'Paquet de support supprimé après ' . SupportPackageService::RETENTION_DAYS . ' jours'
+                        );
+                    }
+                } finally {
+                    // Runs even when the purge above failed on the database:
+                    // the sweep works from the directory, and bytes nothing
+                    // references any more are exactly what a failing database
+                    // leaves behind.
+                    $service->sweepExpiredFiles();
+                    $service->sweepAbandonedWorkingFiles();
                 }
-            } finally {
-                // Runs even when the purge above failed on the database:
-                // the sweep works from the directory, and bytes nothing
-                // references any more are exactly what a failing database
-                // leaves behind.
-                $service->sweepExpiredFiles();
-                $service->sweepAbandonedWorkingFiles();
+            },
+            static function () use ($context): void {
+                $scheduler = new SchedulerService(new SchedulerRepository($context->connection->getPdo()));
+                $scheduler->rearmAfter('core', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
             }
-        } finally {
-            $scheduler = new SchedulerService(new SchedulerRepository($context->connection->getPdo()));
-            $scheduler->rearmAfter('core', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
-        }
+        );
     }
 }

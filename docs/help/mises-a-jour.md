@@ -12,9 +12,10 @@ related: sauvegardes, reinitialisation
 ---
 
 Le site se met à jour depuis ses versions officielles publiées en
-ligne, sans manipulation de fichiers. Le bloc « Mise à jour » de la
-page Maintenance affiche la version installée, ses notes de version,
-et la date de la dernière vérification.
+ligne, sans manipulation de fichiers. Le bloc « Mise à jour » affiche
+la version installée, ses notes et la date de la dernière vérification
+du canal suivi. « Le site est à jour » n'apparaît qu'après une
+vérification qui n'a rien trouvé de plus récent.
 
 ## La dernière tentative
 
@@ -29,13 +30,10 @@ de l'hébergement.
 version plus récente existe, ses notes s'affichent avec un bouton
 « Installer ». Avant toute installation, le site prend seul une
 sauvegarde complète de sécurité ; pendant l'installation, les
-visiteurs voient une page « Mise à jour en cours » qui se rafraîchit
-d'elle-même.
+visiteurs voient une page « Mise à jour en cours ».
 
-Ce bouton propose toujours la dernière version disponible, quel que
-soit le niveau choisi dans « Types de versions à installer » : ce
-réglage ne concerne que les installations automatiques. Deux
-exceptions :
+Ce bouton propose la dernière version disponible, quel que soit le
+niveau des installations automatiques. Deux exceptions :
 
 - en mode « Développement », c'est le dernier état de la branche
   surveillée qui est proposé, quel qu'il soit ;
@@ -46,10 +44,14 @@ exceptions :
   sa propre sauvegarde de sécurité. Relancez « Vérifier maintenant »
   après chaque étape.
 
-Si l'installation échoue, le site se restaure automatiquement depuis
-la sauvegarde de sécurité — l'historique l'indique alors « Échouée —
-restaurée automatiquement ». Installer demande le rôle de
-super administrateur.
+Une installation déjà prévue ou en cours n'est jamais lancée deux
+fois : un second clic, un autre onglet ou un autre administrateur suit
+son avancement (« Sauvegarde en cours », « Migration en cours »…).
+« Installer maintenant » avance une installation programmée.
+
+Si l'installation échoue, le site se restaure depuis la sauvegarde —
+l'historique indique « Échouée — restaurée automatiquement ». Installer
+demande le rôle de super administrateur.
 
 ## Automatiser
 
@@ -67,19 +69,17 @@ et heure, heure belge). Trois niveaux :
 Le quatrième mode, « Développement », installe chaque évolution
 immédiatement : il est réservé aux sites de test et le dit clairement.
 
-Chaque installation automatique se signale ensuite, réussie ou non, par
-une notification dans la cloche, réservée aux super administrateurs
-(puisqu'eux seuls peuvent installer) et active d'office pour eux ; elle
-se règle dans leurs préférences de notification. « Installer
-maintenant » ne prévient que vous.
+Chaque installation automatique se signale, réussie ou non, par une
+notification dans la cloche des super administrateurs, active d'office
+et réglable dans leurs préférences. Une installation lancée par
+« Installer maintenant » ne prévient que vous ; suivre ou avancer une
+installation existante ne change pas qui est prévenu.
 
-> Restez sur « Patch + Mineur » pour un site d'unité : vous profitez
-> des corrections et des nouveautés sans risquer un changement majeur
-> non préparé un lundi à 3 h du matin.
+> Restez sur « Patch + Mineur » pour un site d'unité : corrections et
+> nouveautés, sans changement majeur imprévu.
 
 ## Si les nouvelles versions ne sont pas détectées
 
 La détection automatique repose sur un lien entre votre site et la
-source des versions ; la page vous avertit s'il n'est pas configuré.
-« Vérifier maintenant » fonctionne toujours à la main, quel que soit
-cet état.
+source des versions ; la page avertit s'il manque. « Vérifier
+maintenant » fonctionne toujours.

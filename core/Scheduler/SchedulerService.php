@@ -508,6 +508,51 @@ class SchedulerService
     }
 
     /**
+     * The task's rows still alive (`pending` or `processing`), uncapped —
+     * {@see SchedulerRepository::findLiveByModuleAndTaskKey()}.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function findLiveForTask(string $moduleId, string $taskKey): array
+    {
+        return $this->repository->findLiveByModuleAndTaskKey($moduleId, $taskKey);
+    }
+
+    /**
+     * Makes one queued row due after $delaySeconds under $reference — false
+     * when it was already claimed or no longer exists, in which case nothing
+     * changed ({@see SchedulerRepository::takeOverPending()}).
+     */
+    public function takeOverPending(int $id, int $delaySeconds, ?string $reference): bool
+    {
+        $moved = $this->repository->takeOverPending(
+            $id,
+            self::secondsFromNow($delaySeconds)->format('Y-m-d H:i:s'),
+            $reference
+        );
+        if ($moved > 0) {
+            $this->liveKeys = null;
+        }
+
+        return $moved > 0;
+    }
+
+    /**
+     * Cancels one row only if it is still queued under $reference — false
+     * when it was taken over, claimed or is gone, in which case nothing
+     * changed ({@see SchedulerRepository::cancelPendingUnderReference()}).
+     */
+    public function cancelPendingUnderReference(int $id, string $reference): bool
+    {
+        $canceled = $this->repository->cancelPendingUnderReference($id, $reference) > 0;
+        if ($canceled) {
+            $this->liveKeys = null;
+        }
+
+        return $canceled;
+    }
+
+    /**
      * Purge old scheduled actions (any status) for a module/task, run_at
      * before $cutoff — see SchedulerRepository::deleteOlderThan().
      */

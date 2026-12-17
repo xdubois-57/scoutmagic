@@ -2,21 +2,21 @@
 
 declare(strict_types=1);
 
-namespace Tests\Modules\Finance\Task;
+namespace Tests\Core\Scheduler;
 
 use Core\Config\SettingService;
 use Core\Database\Connection;
 use Core\Journal\JournalService;
 use Core\Mail\MailService;
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\TaskContext;
 use Core\Security\EncryptionService;
 use Core\Security\UserAccountRepository;
-use Modules\Finance\Task\RecurringRun;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The re-arm of a recurring finance chain never replaces the error of the
- * run it follows (issue #1445, review of #1596).
+ * The re-arm of a recurring chain never replaces the error of the run it
+ * follows (issues #1445, #1601; review of #1596).
  */
 final class RecurringRunTest extends TestCase
 {
@@ -25,6 +25,7 @@ final class RecurringRunTest extends TestCase
         $rearmed = false;
         RecurringRun::run(
             $this->context($this->createStub(JournalService::class)),
+            'some_module',
             'k',
             static function (): void {
             },
@@ -44,6 +45,7 @@ final class RecurringRunTest extends TestCase
         try {
             RecurringRun::run(
                 $this->context($this->createStub(JournalService::class)),
+                'some_module',
                 'k',
                 static function () use ($run): void {
                     throw $run;
@@ -64,7 +66,7 @@ final class RecurringRunTest extends TestCase
     {
         $journal = $this->createMock(JournalService::class);
         $journal->expects($this->once())->method('log')->with(
-            'finance',
+            'some_module',
             'task_rearm_failed',
             'error',
             $this->isString(),
@@ -75,6 +77,7 @@ final class RecurringRunTest extends TestCase
         try {
             RecurringRun::run(
                 $this->context($journal),
+                'some_module',
                 'k',
                 static function () use ($run): void {
                     throw $run;
@@ -100,6 +103,7 @@ final class RecurringRunTest extends TestCase
         try {
             RecurringRun::run(
                 $this->context($journal),
+                'some_module',
                 'k',
                 static function () use ($run): void {
                     throw $run;
@@ -123,6 +127,7 @@ final class RecurringRunTest extends TestCase
         try {
             RecurringRun::run(
                 $this->context($this->createStub(JournalService::class)),
+                'some_module',
                 'k',
                 static function (): void {
                 },

@@ -14,6 +14,7 @@ use Core\Import\MemberYearRepository;
 use Core\Member\Repository\MemberProfileRepository;
 use Core\Member\Repository\SectionRepository;
 use Core\Member\SectionService;
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
@@ -48,7 +49,7 @@ use Modules\Registration\Service\SlotService;
  * waitlists managed, the automatic sending on and the acceptance template
  * written), read at each pass.
  *
- * **A recurring poller**, re-armed in a `finally` — a failed pass does not
+ * **A recurring poller**, re-armed through RecurringRun — a failed pass does not
  * end the chain — an hour later, or at once after a pass that reached its
  * cap. An hour is soon enough: an accepted family hears of it only when
  * the acceptance e-mail leaves, a delay of at least an hour later
@@ -82,18 +83,25 @@ class AutoAcceptRequestsHandler implements TaskHandlerInterface
     public function handle(array $payload, TaskContext $context): void
     {
         $pdo = $context->connection->getPdo();
+        /** @var bool $more set by the run, read by the re-arm (RecurringRun) */
         $more = false;
 
-        try {
-            $more = self::buildService($context)->run()['more'];
-        } finally {
-            SchedulerService::forPdo($pdo)->rearmAfter(
-                'registration',
-                self::TASK_KEY,
-                self::REFERENCE,
-                $more ? 0 : self::INTERVAL_SECONDS
-            );
-        }
+        RecurringRun::run(
+            $context,
+            'registration',
+            self::TASK_KEY,
+            static function () use ($context, &$more): void {
+                $more = self::buildService($context)->run()['more'];
+            },
+            static function () use (&$more, $pdo): void {
+                SchedulerService::forPdo($pdo)->rearmAfter(
+                    'registration',
+                    self::TASK_KEY,
+                    self::REFERENCE,
+                    $more ? 0 : self::INTERVAL_SECONDS
+                );
+            }
+        );
     }
 
     /**

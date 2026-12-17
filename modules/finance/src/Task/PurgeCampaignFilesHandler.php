@@ -15,6 +15,7 @@ use Core\File\StoredFileNotRemovedException;
 use Core\Import\ImportJournalRepository;
 use Core\Import\ImportRetentionService;
 use Core\Import\RosterSnapshotRepository;
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -76,6 +77,7 @@ class PurgeCampaignFilesHandler implements TaskHandlerInterface
 
         RecurringRun::run(
             $context,
+            'finance',
             self::TASK_KEY,
             fn() => $this->purge($context, $pdo),
             static function () use ($pdo): void {
