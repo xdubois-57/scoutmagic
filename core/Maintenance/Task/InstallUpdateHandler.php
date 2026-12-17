@@ -55,9 +55,15 @@ use Core\Storage\Location\DeclaredStorageDirectories;
  * itself until the artifact appears or that deadline passes. See
  * waitForArtifact().
  *
+ * The archive is downloaded first, while the row is still « pending » and
+ * before any backup or lock-protected work: a missing archive costs a
+ * rescheduled task, never a rollback (fetchArtifactBeforeTheBackup(), issue
+ * #1884).
+ *
  * Steps, each recorded in update_history.status: backing_up (a real,
  * restorable Core\Maintenance\BackupService backup — not shortcut, since
- * it's the only thing rollback can restore from) → downloading → installing
+ * it's the only thing rollback can restore from) → downloading (the unpacking
+ * of the archive already fetched) → installing
  * (copy over the live install, excluding storage/ and VERSION, then clear
  * storage/temp/twig_cache so no pre-update compiled template lingers,
  * see clearCompiledTemplateCache()) → migrating
@@ -246,6 +252,29 @@ class InstallUpdateHandler implements TaskHandlerInterface
             // recover from.
             $backupService->ensureRoomForDumpAndArchive(self::UPDATE_WORKSPACE_ESTIMATE_BYTES);
 
+            // Step 0b: the archive itself, BEFORE the safety backup (issue
+            // #1884). Until now the download came after the backup, so an
+            // archive GitHub answered 404 for — which it does for a while
+            // after publishing, and not always to the existence probe and
+            // the download alike — rolled the whole site back from a copy
+            // for an install that had not touched a file, and told two
+            // accounts the update had failed. Fetched here, a missing
+            // archive costs what waitForArtifact() already charges for one:
+            // a rescheduled task. The row is still « pending », which is
+            // what makes that safe.
+            $artifactPath = $tempDir . '/artifact.zip';
+            if (!$this->fetchArtifactBeforeTheBackup(
+                $payload,
+                $historyId,
+                $history,
+                $downloadUrl,
+                $artifactPath,
+                $context,
+                $updateHistoryRepository
+            )) {
+                return;
+            }
+
             // Step 1: mandatory safety backup — the only thing an automatic
             // rollback can restore from, so it must be a genuine, restorable
             // backup (DB dump + full file tree).
@@ -324,13 +353,10 @@ class InstallUpdateHandler implements TaskHandlerInterface
             $updateHistoryRepository->setBackupId($historyId, $backupId);
 
             try {
-                // Steps 2-5: download, install, migrate, write VERSION.
+                // Steps 2-5: unpack, install, migrate, write VERSION.
+                // The archive was fetched before the backup (step 0b), so this
+                // status now covers the unpacking of what is already on disk.
                 $updateHistoryRepository->setStatus($historyId, 'downloading');
-                if (!is_dir($tempDir) && !mkdir($tempDir, 0755, true) && !is_dir($tempDir)) {
-                    throw new UpdateException('Impossible de créer le dossier temporaire de mise à jour.');
-                }
-                $artifactPath = $tempDir . '/artifact.zip';
-                $this->download($downloadUrl, $artifactPath, $context, $history->versionTo);
 
                 $extractedDir = $tempDir . '/extracted';
                 mkdir($extractedDir, 0755, true);
@@ -729,6 +755,46 @@ class InstallUpdateHandler implements TaskHandlerInterface
         // Only « skipped » stands us down, and only that: it is the marker a
         // newer push writes (issue #622), and reacting to any other status
         // would silence flows nobody asked about.
+        if ($this->standsDownBecauseSuperseded($historyId, $history, $status, $context, $updateHistoryRepository)) {
+            return false;
+        }
+
+        if ($status !== null && $status >= 200 && $status < 300) {
+            return true;
+        }
+
+        if (time() < $deadline) {
+            $this->rescheduleWhileTheArtifactIsMissing($payload, $historyId, $history, $status, $context);
+
+            return false;
+        }
+
+        $this->failBecauseTheArtifactIsNotReady(
+            $historyId,
+            $history,
+            $downloadUrl,
+            $status,
+            $context,
+            $updateHistoryRepository
+        );
+
+        return false;
+    }
+
+    /**
+     * Whether a newer push has marked this install « Ignorée » while it was
+     * waiting or downloading, in which case it stands down: no retry, no
+     * failure written over the marker, nobody told. The read is made as late
+     * as the caller can make it (see waitForArtifact()); the guarded claim
+     * for the backup is what closes the remaining window.
+     */
+    private function standsDownBecauseSuperseded(
+        int $historyId,
+        UpdateHistory $history,
+        ?int $status,
+        TaskContext $context,
+        UpdateHistoryRepository $updateHistoryRepository
+    ): bool {
         $current = $updateHistoryRepository->findById($historyId);
         if ($current !== null && $current->status === 'skipped') {
             $context->journal->log(
@@ -744,39 +810,63 @@ class InstallUpdateHandler implements TaskHandlerInterface
                 $history->requestedBy
             );
 
-            return false;
-        }
-
-        if ($status !== null && $status >= 200 && $status < 300) {
             return true;
         }
 
-        if (time() < $deadline) {
-            $schedulerService = new SchedulerService(new SchedulerRepository($context->connection->getPdo()));
-            $schedulerService->scheduleAfter(
-                'core',
-                'install_update',
-                self::ARTIFACT_RETRY_DELAY_SECONDS,
-                $payload,
-                isset($payload['reference']) ? (string) $payload['reference'] : null
-            );
-            $context->journal->log(
-                'core',
-                'update_artifact_pending',
-                'info',
-                'Artefact de mise à jour pas encore publié — nouvelle tentative planifiée',
-                [
-                    'history_id' => $historyId,
-                    'version_to' => $history->versionTo,
-                    'http_status' => $status,
-                    'retry_in_seconds' => self::ARTIFACT_RETRY_DELAY_SECONDS,
-                ],
-                $history->requestedBy
-            );
+        return false;
+    }
 
-            return false;
-        }
+    /**
+     * Puts this install back in the queue for a minute and a half later,
+     * unchanged (same payload, same reference), because its archive is not
+     * downloadable yet. Shared by the existence probe and by the download
+     * itself (issue #1884): both can meet the 404 of an archive that is on
+     * its way.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function rescheduleWhileTheArtifactIsMissing(
+        array $payload,
+        int $historyId,
+        UpdateHistory $history,
+        ?int $status,
+        TaskContext $context
+    ): void {
+        $schedulerService = new SchedulerService(new SchedulerRepository($context->connection->getPdo()));
+        $schedulerService->scheduleAfter(
+            'core',
+            'install_update',
+            self::ARTIFACT_RETRY_DELAY_SECONDS,
+            $payload,
+            isset($payload['reference']) ? (string) $payload['reference'] : null
+        );
+        $context->journal->log(
+            'core',
+            'update_artifact_pending',
+            'info',
+            'Artefact de mise à jour pas encore publié — nouvelle tentative planifiée',
+            [
+                'history_id' => $historyId,
+                'version_to' => $history->versionTo,
+                'http_status' => $status,
+                'retry_in_seconds' => self::ARTIFACT_RETRY_DELAY_SECONDS,
+            ],
+            $history->requestedBy
+        );
+    }
 
+    /**
+     * Ends an install whose archive was still missing when the wait ran out:
+     * the row failed, the journal and the accounts told, nothing modified.
+     */
+    private function failBecauseTheArtifactIsNotReady(
+        int $historyId,
+        UpdateHistory $history,
+        string $downloadUrl,
+        ?int $status,
+        TaskContext $context,
+        UpdateHistoryRepository $updateHistoryRepository
+    ): void {
         // Says what was observed and NOTHING about why (issue #683). The
         // previous wording accused the build — « relancez la construction,
         // puis réessayez » — on the strength of a missing file alone. In the
@@ -825,8 +915,114 @@ class InstallUpdateHandler implements TaskHandlerInterface
             . 'de GitHub Actions était pleine. Rien n\'a été modifié, et le prochain envoi de code installera la '
             . 'version la plus récente.'
         );
+    }
 
-        return false;
+    /**
+     * Downloads the archive to $artifactPath before the lock-protected part
+     * of the install goes on to the safety backup (issue #1884).
+     *
+     * @param array<string, mixed> $payload
+     * @return bool whether the install may go on to the backup
+     */
+    private function fetchArtifactBeforeTheBackup(
+        array $payload,
+        int $historyId,
+        UpdateHistory $history,
+        string $downloadUrl,
+        string $artifactPath,
+        TaskContext $context,
+        UpdateHistoryRepository $updateHistoryRepository
+    ): bool {
+        try {
+            $directory = dirname($artifactPath);
+            if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) {
+                throw new UpdateException('Impossible de créer le dossier temporaire de mise à jour.');
+            }
+            $this->download($downloadUrl, $artifactPath, $context, $history->versionTo);
+
+            return true;
+        } catch (\Core\Maintenance\ArtifactNotAvailableException $notThere) {
+            // The row stays « pending » while the archive is fetched, so a
+            // newer push can have superseded this install in the meantime.
+            if ($this->standsDownBecauseSuperseded($historyId, $history, 404, $context, $updateHistoryRepository)) {
+                return false;
+            }
+
+            // Only a development install carries a deadline: its archive is
+            // promised for later. A release asset was published before the
+            // install was ever scheduled, so for it a 404 is the answer.
+            $deadline = (int) ($payload['wait_for_artifact_until'] ?? 0);
+            if ($deadline > 0) {
+                if (time() < $deadline) {
+                    $this->rescheduleWhileTheArtifactIsMissing($payload, $historyId, $history, 404, $context);
+                } else {
+                    $this->failBecauseTheArtifactIsNotReady(
+                        $historyId,
+                        $history,
+                        $downloadUrl,
+                        404,
+                        $context,
+                        $updateHistoryRepository
+                    );
+                }
+
+                return false;
+            }
+
+            $this->failBeforeTheBackup($notThere, $historyId, $history, $context, $updateHistoryRepository);
+
+            return false;
+        } catch (\Throwable $error) {
+            if ($this->standsDownBecauseSuperseded($historyId, $history, null, $context, $updateHistoryRepository)) {
+                return false;
+            }
+
+            $this->failBeforeTheBackup($error, $historyId, $history, $context, $updateHistoryRepository);
+
+            return false;
+        }
+    }
+
+    /**
+     * The archive could not be fetched for a reason that waiting does not
+     * cure. Nothing was replaced and no backup exists, so — unlike a failure
+     * after the backup — there is nothing to roll back: the row fails and the
+     * accounts are told, and that is all.
+     */
+    private function failBeforeTheBackup(
+        \Throwable $error,
+        int $historyId,
+        UpdateHistory $history,
+        TaskContext $context,
+        UpdateHistoryRepository $updateHistoryRepository
+    ): void {
+        $message = JournalTextRedaction::redact(
+            UserFacingMessage::from(
+                $error,
+                'Le téléchargement de la mise à jour a échoué — aucune modification n\'a été effectuée.'
+            ),
+            UpdateHistoryRepository::ERROR_MESSAGE_MAX
+        );
+        $updateHistoryRepository->markFailed($historyId, $message);
+        $context->journal->log(
+            'core',
+            'update_failed',
+            'error',
+            'Échec du téléchargement de la mise à jour, avant toute sauvegarde ou modification',
+            [
+                'history_id' => $historyId,
+                'version_to' => $history->versionTo,
+                'error' => $message,
+            ],
+            $history->requestedBy
+        );
+        $this->announce(
+            $context,
+            $history,
+            'core.update_failed',
+            'Échec de la mise à jour',
+            $message
+        );
     }
 
     /**
@@ -1483,7 +1679,12 @@ class InstallUpdateHandler implements TaskHandlerInterface
             usleep((int) (min(5.0, max(1.0, $remaining)) * 1_000_000));
         }
 
-        throw new UpdateException("Le téléchargement de la mise à jour a échoué ({$lastError}).");
+        $message = "Le téléchargement de la mise à jour a échoué ({$lastError}).";
+        if ($statusCode === 404) {
+            throw new \Core\Maintenance\ArtifactNotAvailableException($message);
+        }
+
+        throw new UpdateException($message);
     }
 
     /**

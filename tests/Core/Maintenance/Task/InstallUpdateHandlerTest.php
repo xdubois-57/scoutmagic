@@ -256,8 +256,8 @@ class InstallUpdateHandlerTest extends TestCase
      * The update's safety copy, with real files (issue #1504): the handler
      * builds its own BackupService, so the seam hands it one that writes
      * into `$dir` and, on demand, fails at the archive step. The download
-     * is refused too, so a copy that succeeds goes on to roll back without
-     * touching the network.
+     * hands back a file that is not an archive, so a copy that succeeds goes
+     * on to roll back at the unpacking, without touching the network.
      */
     private function handlerWritingBackupsTo(string $dir, bool $archiveFails): InstallUpdateHandler
     {
@@ -273,7 +273,12 @@ class InstallUpdateHandlerTest extends TestCase
 
             protected function attemptDownload(string $url, string $destPath): array
             {
-                return [false, 404, 'HTTP 404'];
+                // Fetched before the safety copy since #1884, so the failure
+                // that exercises the rollback has to come after it: a file
+                // that is not an archive fails at the unpacking.
+                file_put_contents($destPath, 'ceci n\'est pas une archive');
+
+                return [true, 200, ''];
             }
         };
     }
@@ -392,6 +397,16 @@ class InstallUpdateHandlerTest extends TestCase
             {
                 return $this->probeStatus;
             }
+
+            // The archive is fetched before the safety backup (#1884): an
+            // install that is let through reaches the download, which must
+            // not reach the network from a test.
+            protected function attemptDownload(string $url, string $destPath): array
+            {
+                file_put_contents($destPath, 'ceci n\'est pas une archive');
+
+                return [true, 200, ''];
+            }
         };
     }
 
@@ -505,6 +520,310 @@ class InstallUpdateHandlerTest extends TestCase
         $context = json_decode((string) $row['context'], true);
         $this->assertSame(self::DEV_ARTIFACT_URL, $context['download_url']);
         $this->assertSame(404, $context['http_status']);
+    }
+
+    /**
+     * A handler whose existence probe answers 200 and whose download answers
+     * $download, with a safety copy that writes real files into $dir — so
+     * « no backup was taken » is something the disk can contradict.
+     *
+     * @param array{0: bool, 1: int|null, 2: string} $download
+     */
+    private function handlerWhoseDownloadAnswers(string $dir, array $download): InstallUpdateHandler
+    {
+        return new class ($dir, $download) extends InstallUpdateHandler {
+            /** @param array{0: bool, 1: int|null, 2: string} $download */
+            public function __construct(private string $dir, private array $download)
+            {
+            }
+
+            protected function probeArtifactStatus(string $url): ?int
+            {
+                return 200;
+            }
+
+            protected function newBackupService(TaskContext $context): \Core\Maintenance\BackupServiceInterface
+            {
+                return new DumpWritingBackupService($this->dir, false);
+            }
+
+            protected function attemptDownload(string $url, string $destPath): array
+            {
+                return $this->download;
+            }
+        };
+    }
+
+    /**
+     * **The failure of issue #1884.** The probe (HEAD) says the archive is
+     * there, the download (GET) is answered 404 — GitHub's asset hosts keep
+     * serving a 404 for a while after publishing. With the wait still open
+     * that is « not yet », exactly like a probe's 404: the same task is
+     * queued again and nothing is backed up, restored or announced. It used
+     * to be taken after the safety copy, so it rolled the site back and told
+     * two accounts the update had failed, for an install that had touched
+     * nothing.
+     */
+    public function testADownloadThatIsAnsweredNotFoundWhileTheWaitIsOpenReschedulesWithoutABackup(): void
+    {
+        $dir = $this->storagePath . '/maintenance';
+        $id = $this->updateHistoryRepository->create('dev-0000000', 'dev-a1b2c3d', false, $this->userId);
+        $payload = [
+            'history_id' => $id,
+            'download_url' => self::DEV_ARTIFACT_URL,
+            'source_type' => 'release',
+            'wait_for_artifact_until' => time() + 600,
+            'reference' => 'push_install',
+        ];
+
+        $this->handlerWhoseDownloadAnswers($dir, [false, 404, 'HTTP 404'])->handle($payload, $this->context);
+
+        $history = $this->updateHistoryRepository->findById($id);
+        $this->assertSame('pending', $history->status, 'a missing archive is a wait, not a failure');
+        $this->assertNull($history->backupId);
+        $this->assertSame([], glob($dir . '/*.sql') ?: [], 'a safety copy was taken for an archive that was not there');
+
+        $queued = (new SchedulerRepository($this->pdo))->findByModuleAndTaskKey('core', 'install_update', 10);
+        $this->assertCount(1, $queued);
+        $retried = json_decode((string) $queued[0]['payload'], true);
+        $this->assertSame($payload['wait_for_artifact_until'], $retried['wait_for_artifact_until']);
+        $this->assertSame('push_install', $queued[0]['reference']);
+
+        $events = $this->pdo->query('SELECT event_type, context FROM event_log')->fetchAll(\PDO::FETCH_ASSOC);
+        $types = array_column($events, 'event_type');
+        $this->assertContains('update_artifact_pending', $types);
+        $this->assertNotContains('update_rolled_back', $types);
+        $this->assertNotContains('update_failed', $types);
+        $pending = $events[array_search('update_artifact_pending', $types, true)];
+        $this->assertSame(404, json_decode((string) $pending['context'], true)['http_status']);
+        $this->assertSame(
+            [],
+            (new NotificationRepository($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))))
+                ->findByUserAccountId($this->userId),
+            'nobody is told an update failed while it is only waiting'
+        );
+    }
+
+    /**
+     * The same 404 once the wait has run out ends the update as the probe's
+     * does — one failed row, the explanation about the queue, nothing taken
+     * and nothing to roll back.
+     */
+    public function testADownloadThatIsAnsweredNotFoundAfterTheWaitFailsWithoutABackupOrARollback(): void
+    {
+        $dir = $this->storagePath . '/maintenance';
+        $id = $this->updateHistoryRepository->create('dev-0000000', 'dev-a1b2c3d', false, null);
+
+        $this->handlerWhoseDownloadAnswers($dir, [false, 404, 'HTTP 404'])->handle([
+            'history_id' => $id,
+            'download_url' => self::DEV_ARTIFACT_URL,
+            'source_type' => 'release',
+            'wait_for_artifact_until' => time() - 1,
+            'reference' => 'push_install',
+        ], $this->context);
+
+        $history = $this->updateHistoryRepository->findById($id);
+        $this->assertSame('failed', $history->status);
+        $this->assertNull($history->backupId);
+        $this->assertSame([], glob($dir . '/*.sql') ?: []);
+        $this->assertStringContainsString('pas prête à temps', (string) $history->errorMessage);
+        $this->assertCount(
+            0,
+            (new SchedulerRepository($this->pdo))->findByModuleAndTaskKey('core', 'install_update', 10)
+        );
+        $types = $this->pdo->query('SELECT event_type FROM event_log')->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertContains('update_failed', $types);
+        $this->assertNotContains('update_rolled_back', $types);
+    }
+
+    /**
+     * A release asset was published before its install was ever scheduled:
+     * no deadline in the payload, so a 404 is the answer and not a delay —
+     * and, like every failure before the safety copy, it rolls nothing back.
+     * The sentence is the download's own.
+     */
+    public function testAReleaseDownloadThatIsNotFoundFailsAtOnceWithoutABackupOrARollback(): void
+    {
+        $dir = $this->storagePath . '/maintenance';
+        $id = $this->updateHistoryRepository->create('1.0.0', '1.1.0', false, $this->userId);
+
+        $this->handlerWhoseDownloadAnswers($dir, [false, 404, 'HTTP 404'])
+            ->handle(['history_id' => $id, 'download_url' => self::ARTIFACT_URL], $this->context);
+
+        $history = $this->updateHistoryRepository->findById($id);
+        $this->assertSame('failed', $history->status);
+        $this->assertNull($history->backupId);
+        $this->assertSame([], glob($dir . '/*.sql') ?: []);
+        $this->assertStringContainsString('téléchargement', (string) $history->errorMessage);
+        $this->assertCount(
+            0,
+            (new SchedulerRepository($this->pdo))->findByModuleAndTaskKey('core', 'install_update', 10)
+        );
+        $types = $this->pdo->query('SELECT event_type FROM event_log')->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertContains('update_failed', $types);
+        $this->assertNotContains('update_rolled_back', $types);
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $notifications = (new NotificationRepository($this->pdo, $encryption))->findByUserAccountId($this->userId);
+        $this->assertCount(1, $notifications);
+        $this->assertSame('Échec de la mise à jour', $notifications[0]->title);
+    }
+
+    /**
+     * Any other reason the archive cannot be fetched — here a 400, which is
+     * neither a 404 nor a transient status, so download() does not spend its
+     * retry window on it — ends the update before the copy too.
+     */
+    public function testADownloadThatFailsForAnotherReasonFailsWithoutABackupOrARollback(): void
+    {
+        $dir = $this->storagePath . '/maintenance';
+        $id = $this->updateHistoryRepository->create('dev-0000000', 'dev-a1b2c3d', false, null);
+
+        $this->handlerWhoseDownloadAnswers($dir, [false, 400, 'HTTP 400'])->handle([
+            'history_id' => $id,
+            'download_url' => self::DEV_ARTIFACT_URL,
+            'source_type' => 'release',
+            'wait_for_artifact_until' => time() + 600,
+            'reference' => 'push_install',
+        ], $this->context);
+
+        $history = $this->updateHistoryRepository->findById($id);
+        $this->assertSame('failed', $history->status);
+        $this->assertNull($history->backupId);
+        $this->assertSame([], glob($dir . '/*.sql') ?: []);
+        $this->assertStringContainsString('HTTP 400', (string) $history->errorMessage);
+        $types = $this->pdo->query('SELECT event_type FROM event_log')->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertNotContains('update_rolled_back', $types);
+    }
+
+    /**
+     * @return array<string, array{0: int, 1: array{0: bool, 1: int|null, 2: string}}>
+     */
+    public static function downloadsFailingWhileSuperseded(): array
+    {
+        return [
+            'not found, wait still open' => [600, [false, 404, 'HTTP 404']],
+            'not found, wait over' => [-1, [false, 404, 'HTTP 404']],
+            'another failure' => [600, [false, 400, 'HTTP 400']],
+        ];
+    }
+
+    /**
+     * The row stays « pending » while the archive is fetched, so a newer push
+     * can mark it « Ignorée » during the download. The failure that follows
+     * must not be written over that marker, must not queue an obsolete retry
+     * and must not tell anybody the update failed.
+     *
+     * @param array{0: bool, 1: int|null, 2: string} $download
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('downloadsFailingWhileSuperseded')]
+    public function testADownloadFailingWhileTheInstallIsSupersededStandsDown(int $waitSeconds, array $download): void
+    {
+        $id = $this->updateHistoryRepository->create('dev-0000000', 'dev-a1b2c3d', false, $this->userId);
+
+        $handler = new class (new UpdateHistoryRepository($this->pdo), $id, $download) extends InstallUpdateHandler {
+            /** @param array{0: bool, 1: int|null, 2: string} $download */
+            public function __construct(
+                private UpdateHistoryRepository $history,
+                private int $historyId,
+                private array $download
+            ) {
+            }
+
+            protected function probeArtifactStatus(string $url): ?int
+            {
+                return 200;
+            }
+
+            protected function attemptDownload(string $url, string $destPath): array
+            {
+                // The newer push lands while the archive is being fetched.
+                $this->history->markSkipped($this->historyId, 'Installation remplacée : un push plus récent.');
+
+                return $this->download;
+            }
+        };
+
+        $handler->handle([
+            'history_id' => $id,
+            'download_url' => self::DEV_ARTIFACT_URL,
+            'source_type' => 'release',
+            'wait_for_artifact_until' => time() + $waitSeconds,
+            'reference' => 'push_install',
+        ], $this->context);
+
+        $this->assertSame('skipped', $this->updateHistoryRepository->findById($id)->status);
+        $this->assertCount(
+            0,
+            (new SchedulerRepository($this->pdo))->findByModuleAndTaskKey('core', 'install_update', 10),
+            'a superseded install queued a retry'
+        );
+        $types = $this->pdo->query('SELECT event_type FROM event_log')->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertContains('update_superseded_while_waiting', $types);
+        $this->assertNotContains('update_failed', $types);
+        $this->assertSame(
+            [],
+            (new NotificationRepository($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))))
+                ->findByUserAccountId($this->userId)
+        );
+    }
+
+    /**
+     * The other half of the ordering: when the archive IS fetched, it is the
+     * download that comes first and the claim for the safety copy that comes
+     * after — and the update goes on from there, here to its failure at the
+     * unpacking, which is a rollback from that copy as before.
+     */
+    public function testTheArchiveIsFetchedBeforeTheSafetyCopyIsClaimed(): void
+    {
+        $dir = $this->storagePath . '/maintenance';
+        $id = $this->updateHistoryRepository->create('dev-0000000', 'dev-a1b2c3d', false, null);
+
+        $handler = new class ($dir) extends InstallUpdateHandler {
+            /** @var list<string> */
+            public array $steps = [];
+
+            public function __construct(private string $dir)
+            {
+            }
+
+            protected function probeArtifactStatus(string $url): ?int
+            {
+                return 200;
+            }
+
+            protected function newBackupService(TaskContext $context): \Core\Maintenance\BackupServiceInterface
+            {
+                return new DumpWritingBackupService($this->dir, false);
+            }
+
+            protected function attemptDownload(string $url, string $destPath): array
+            {
+                $this->steps[] = 'download';
+                file_put_contents($destPath, 'ceci n\'est pas une archive');
+
+                return [true, 200, ''];
+            }
+
+            protected function claimForBackup(UpdateHistoryRepository $updateHistory, int $historyId): bool
+            {
+                $this->steps[] = 'backup';
+
+                return parent::claimForBackup($updateHistory, $historyId);
+            }
+        };
+
+        $handler->handle([
+            'history_id' => $id,
+            'download_url' => self::DEV_ARTIFACT_URL,
+            'source_type' => 'release',
+            'wait_for_artifact_until' => time() + 600,
+            'reference' => 'push_install',
+        ], $this->context);
+
+        $this->assertSame(['download', 'backup'], $handler->steps);
+        $history = $this->updateHistoryRepository->findById($id);
+        $this->assertSame('rolled_back', $history->status);
+        $this->assertNotNull($history->backupId);
     }
 
     /**
@@ -657,6 +976,13 @@ class InstallUpdateHandlerTest extends TestCase
             protected function probeArtifactStatus(string $url): ?int
             {
                 return 200;
+            }
+
+            protected function attemptDownload(string $url, string $destPath): array
+            {
+                file_put_contents($destPath, 'ceci n\'est pas une archive');
+
+                return [true, 200, ''];
             }
 
             protected function claimForBackup(UpdateHistoryRepository $updateHistory, int $historyId): bool

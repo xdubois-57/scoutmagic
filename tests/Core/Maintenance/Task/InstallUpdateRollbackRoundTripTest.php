@@ -175,7 +175,12 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
         $failingDownload = new class extends InstallUpdateHandler {
             protected function attemptDownload(string $url, string $destPath): array
             {
-                return [false, 404, 'introuvable'];
+                // Fetched before the safety copy since #1884: the failure that
+                // makes this attempt roll back has to come after it, so the
+                // file is not an archive and the unpacking fails.
+                file_put_contents($destPath, 'ceci n\'est pas une archive');
+
+                return [true, 200, ''];
             }
         };
         $pass = $this->runner($failingDownload);
