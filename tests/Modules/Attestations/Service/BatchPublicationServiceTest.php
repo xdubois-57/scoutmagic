@@ -133,7 +133,7 @@ class BatchPublicationServiceTest extends TestCase
             9
         );
 
-        $this->assertSame(['published' => 2, 'discarded' => 1], $result);
+        $this->assertSame(['published' => 2, 'discarded' => 1, 'filesKept' => 0], $result);
 
         foreach (['margaux', 'sacha'] as $key) {
             $documents = $this->documents->findByMemberAndYear($this->memberIds[$key], $this->scoutYearId);

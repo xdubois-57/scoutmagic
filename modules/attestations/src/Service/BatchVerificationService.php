@@ -112,6 +112,23 @@ class BatchVerificationService
      */
     public function commitSelection(int $batchId, array $selectedLineIds): int
     {
+        return $this->commitSelectionDetailed($batchId, $selectedLineIds)['discarded'];
+    }
+
+    /**
+     * {@see commitSelection()} that also says how many discarded
+     * certificates the disk would not release (their records are kept and
+     * locked, issue #1705), so a screen does not announce an erasure that
+     * did not happen.
+     *
+     * @param list<int> $selectedLineIds
+     *
+     * @return array{discarded: int, filesKept: int}
+     *
+     * @throws AttestationsException when the batch is already published
+     */
+    public function commitSelectionDetailed(int $batchId, array $selectedLineIds): array
+    {
         $batch = $this->batches->findById($batchId);
         if ($batch === null || $batch->status !== BatchStatus::Draft) {
             throw new AttestationsException(
@@ -175,6 +192,6 @@ class BatchVerificationService
             ]
         );
 
-        return $discarded;
+        return ['discarded' => $discarded, 'filesKept' => $filesKept];
     }
 }

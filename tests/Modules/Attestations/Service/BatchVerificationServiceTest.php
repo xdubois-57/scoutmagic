@@ -385,9 +385,9 @@ class BatchVerificationServiceTest extends TestCase
         $discardedLine = $this->lines->findById($this->lineIds['unmatched']);
         $this->assertNotNull($discardedLine);
 
-        $discarded = $service->commitSelection($this->batchId, [$this->lineIds['matched']]);
+        $result = $service->commitSelectionDetailed($this->batchId, [$this->lineIds['matched']]);
 
-        $this->assertSame(2, $discarded);
+        $this->assertSame(['discarded' => 2, 'filesKept' => 2], $result);
         $this->assertCount(1, $this->lines->findByBatch($this->batchId));
         $this->assertNotNull($this->files->findById($discardedLine->fileId));
         $row = $this->pdo->query(

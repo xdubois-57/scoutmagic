@@ -345,7 +345,12 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
             // in THIS run, and a receipt with no movement left is also what
             // an unattached receipt looks like. Never the other way round: a
             // real file is not removed for a database change that could
-            // still fail.
+            // still fail (the row delete is refused by a foreign key when
+            // another table holds the file — the case this order exists
+            // for). What is left is the commit itself failing after the
+            // unlink: the one window this order cannot close, accepted
+            // because a commit of statements that all succeeded fails only
+            // when the connection is lost.
             $pdo->beginTransaction();
             try {
                 $attachmentRepository->delete($attachmentId);
