@@ -14,6 +14,7 @@ use Core\Database\SchemaComparator;
 use Core\Database\SchemaIntrospector;
 use Core\Database\SqlParser;
 use Core\Exception\UserFacingMessage;
+use Core\Journal\JournalTextRedaction;
 use Core\File\FileRepository;
 use Core\Http\BoundedHttpClient;
 use Core\Maintenance\BackupPasswords;
@@ -397,13 +398,26 @@ class InstallUpdateHandler implements TaskHandlerInterface
                 // would restore the database to before the security line
                 // was journaled and erase it (issue #1261). The workspace
                 // and the lock are released by the finally below.
-                $updateHistoryRepository->markFailed($historyId, $refused->getMessage());
+                //
+                // The sentence is the one the refusal was written with, kept
+                // through the same two gates as every other failure of this
+                // handler (issue #1752): only a sentence of ours survives,
+                // and an address or a token that one ever quoted is taken
+                // out before the row and the notification keep it.
+                $refusal = JournalTextRedaction::redact(
+                    UserFacingMessage::from(
+                        $refused,
+                        'La mise à jour a été refusée avant que le moindre fichier ne soit remplacé.'
+                    ),
+                    UpdateHistoryRepository::ERROR_MESSAGE_MAX
+                );
+                $updateHistoryRepository->markFailed($historyId, $refusal);
                 $this->announce(
                     $context,
                     $history,
                     'core.update_failed',
                     'Échec de la mise à jour',
-                    $refused->getMessage()
+                    $refusal
                 );
             } catch (\Throwable $installError) {
                 $this->rollbackToSafetyBackup(

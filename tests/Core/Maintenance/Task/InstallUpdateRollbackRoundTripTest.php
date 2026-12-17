@@ -282,6 +282,12 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
         $row = $history->findById($historyId);
         $this->assertSame('failed', $row?->status, 'refused, not rolled back');
         $this->assertStringContainsString('ne correspond pas à la version annoncée', (string) $row?->errorMessage);
+        // Kept through the gate and the masking of issue #1752: the sentence
+        // the refusal was written with, and nothing an address or a URL.
+        $this->assertSame(
+            'L\'archive téléchargée ne correspond pas à la version annoncée : aucune mise à jour n\'a été installée.',
+            $row?->errorMessage
+        );
         $this->assertSame(
             "<?php // fixture\n",
             file_get_contents(dirname($this->storagePath) . '/public/index.php'),
