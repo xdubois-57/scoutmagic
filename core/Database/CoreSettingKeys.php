@@ -109,6 +109,12 @@ final class CoreSettingKeys
             $find = $pdo->prepare('SELECT MIN(id) FROM settings WHERE module_id IS NULL AND setting_key = ?');
             $find->execute([$key]);
             $kept = (int) $find->fetchColumn();
+            if ($kept <= 0) {
+                // MIN() over no row is NULL, not an empty result: every row of
+                // the key went away since the duplicates were listed, and
+                // `id <> 0` would take whatever registered it again with them.
+                continue;
+            }
 
             $delete = $pdo->prepare('DELETE FROM settings WHERE module_id IS NULL AND setting_key = ? AND id <> ?');
             $delete->execute([$key, $kept]);
