@@ -521,7 +521,9 @@ class SettingService
         } catch (\PDOException $e) {
             // Another request registered the same key between this one's
             // cache load and this INSERT. `settings` has a unique index on
-            // (module_id, setting_key), so the loser of that race got a
+            // (module_id, setting_key) — and, for a core key, whose NULL
+            // module_id that one cannot hold, on `core_setting_key` (issue
+            // #1808) — so the loser of that race got a
             // 23000 — and, because register() runs from the composition
             // root, an UNCAUGHT one: the whole page 500ed. Seen in
             // production on `fees-fees_federal_scale_url` while two

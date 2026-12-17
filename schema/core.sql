@@ -895,6 +895,18 @@ CREATE TABLE settings (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     module_id VARCHAR(50),
     setting_key VARCHAR(100) NOT NULL,
+    -- A core setting's own key, NULL on every module's row (issue #1808).
+    -- `(module_id, setting_key)` below cannot keep a CORE setting
+    -- (`module_id IS NULL`) single: NULL is never equal to NULL in a unique
+    -- index, so two first registrations of the same core key both landed.
+    -- This column is what makes the database refuse the second — a plain
+    -- column SettingRepository::insert() writes (`setting_key` for a core
+    -- row, NULL for a module's), because this schema's migration tooling has
+    -- no generated column, and MySQL no partial or functional index that
+    -- MariaDB shares. Rows older than it are filled, and the duplicates
+    -- they may hold removed, by Core\Database\CoreSettingKeys on the
+    -- migration that adds it.
+    core_setting_key VARCHAR(100) NULL,
     setting_value TEXT,
     -- The value SettingRepository::upsert() was called with (i.e. the
     -- declared default from the register() call site) — kept in sync on
@@ -909,7 +921,8 @@ CREATE TABLE settings (
     select_options JSON,
     editable BOOLEAN NOT NULL DEFAULT TRUE,
     sort_order INT NOT NULL DEFAULT 0,
-    UNIQUE INDEX idx_module_key (module_id, setting_key)
+    UNIQUE INDEX idx_module_key (module_id, setting_key),
+    UNIQUE INDEX uq_settings_core_key (core_setting_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE event_log (

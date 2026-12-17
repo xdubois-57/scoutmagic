@@ -41,10 +41,16 @@ final class SessionGenerationOnMysqlTest extends TestCase
     {
         $pdo = $this->productionEngine();
         $repository = new SettingRepository($pdo);
-        foreach ([[null, 'a', 90], [null, 'b', 10], ['test_module', 'c', 20]] as [$scope, $value, $order]) {
+        foreach ([[null, 'a', 90], ['test_module', 'c', 20]] as [$scope, $value, $order]) {
             $repository->insert($scope, SessionGeneration::SETTING, str_repeat($value, 64),
                 'secret', 'Génération de test', '', null, null, false, $order);
         }
+        // A duplicate core row, as an installation older than `core_setting_key`
+        // (issue #1808) may still hold one: it has no key, so the database lets it in.
+        $pdo->prepare(
+            'INSERT INTO settings (module_id, setting_key, setting_value, setting_type, label, description, '
+            . 'editable, sort_order) VALUES (NULL, ?, ?, ?, ?, ?, 0, 10)'
+        )->execute([SessionGeneration::SETTING, str_repeat('b', 64), 'secret', 'Génération de test', '']);
         $count = $pdo->prepare('SELECT COUNT(*) FROM settings WHERE module_id IS NULL AND setting_key = ?');
         $count->execute([SessionGeneration::SETTING]);
         $this->assertSame(2, (int) $count->fetchColumn(), 'The fixture must contain real duplicate core rows.');
