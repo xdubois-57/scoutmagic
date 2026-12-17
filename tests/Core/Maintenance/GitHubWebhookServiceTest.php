@@ -1523,6 +1523,31 @@ class GitHubWebhookServiceTest extends TestCase
         $this->assertTrue($service->isRepeatedDelivery(sprintf('%08x', 50)));
     }
 
+    public function testTwoProcessesWithWarmCachesNeverDropEachOthersDelivery(): void
+    {
+        $this->settings->register(GitHubWebhookService::RECENT_DELIVERIES_KEY, '', 'text', 'D', 'D');
+        // Two PHP processes: each read its settings at bootstrap, before
+        // either took the lock (#1877 review).
+        $settingsB = new SettingService(new SettingRepository($this->pdo));
+        $settingsB->get(GitHubWebhookService::RECENT_DELIVERIES_KEY);
+        $this->settings->get(GitHubWebhookService::RECENT_DELIVERIES_KEY);
+        $serviceB = new GitHubWebhookService(
+            $settingsB,
+            new SchedulerService($this->schedulerRepository),
+            $this->updateHistoryRepository,
+            new JournalService(new JournalRepository($this->pdo)),
+            $this->basePath,
+            $this->fakeClient()
+        );
+
+        $this->service()->isRepeatedDelivery('aaaaaaaa');
+        $serviceB->isRepeatedDelivery('bbbbbbbb');
+
+        $fresh = new SettingService(new SettingRepository($this->pdo));
+        $remembered = json_decode((string) $fresh->get(GitHubWebhookService::RECENT_DELIVERIES_KEY), true);
+        $this->assertSame(['aaaaaaaa', 'bbbbbbbb'], $remembered);
+    }
+
     public function testADeliveryWithoutAnIdentifierIsNeverARepeat(): void
     {
         $this->settings->register(GitHubWebhookService::RECENT_DELIVERIES_KEY, '', 'text', 'D', 'D');

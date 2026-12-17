@@ -170,6 +170,11 @@ class GitHubWebhookService
         }
 
         try {
+            // Read again under the lock: the settings cache was loaded when
+            // this process booted, before the lock — another process may
+            // have written the list since, and a stale read written back
+            // would drop its identifier (#1877 review).
+            $this->settings->clearCache();
             $seen = json_decode((string) ($this->settings->get(self::RECENT_DELIVERIES_KEY) ?: ''), true);
             $seen = is_array($seen) ? array_values(array_filter($seen, 'is_string')) : [];
             if (in_array($deliveryId, $seen, true)) {
