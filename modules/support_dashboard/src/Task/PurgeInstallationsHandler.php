@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\SupportDashboard\Task;
 
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -56,41 +57,47 @@ class PurgeInstallationsHandler implements TaskHandlerInterface
 
     public function handle(array $payload, TaskContext $context): void
     {
-        try {
-            $pdo = $context->connection->getPdo();
-            $installations = new SupportInstallationRepository($pdo);
-            $months = (new SupportDashboardService($installations, $context->settings))->retentionMonths();
+        RecurringRun::run(
+            $context,
+            'support_dashboard',
+            self::TASK_KEY,
+            static function () use ($context): void {
+                $pdo = $context->connection->getPdo();
+                $installations = new SupportInstallationRepository($pdo);
+                $months = (new SupportDashboardService($installations, $context->settings))->retentionMonths();
 
-            $cutoff = (new \DateTimeImmutable('-' . $months . ' months'))->format('Y-m-d H:i:s');
-            $expired = $installations->findIdsLastReceivedBefore($cutoff);
-            $heldByTickets = $installations->countHeldByTicketsLastReceivedBefore($cutoff);
+                $cutoff = (new \DateTimeImmutable('-' . $months . ' months'))->format('Y-m-d H:i:s');
+                $expired = $installations->findIdsLastReceivedBefore($cutoff);
+                $heldByTickets = $installations->countHeldByTicketsLastReceivedBefore($cutoff);
 
-            foreach ($expired as $id) {
-                $installations->delete($id);
+                foreach ($expired as $id) {
+                    $installations->delete($id);
+                }
+
+                if ($expired !== []) {
+                    // Count only: which installations were dropped is not
+                    // something a journal entry needs to carry forward.
+                    $context->journal->log(
+                        'support_dashboard',
+                        'support_installations_purged',
+                        'info',
+                        count($expired) . ' installation(s) supprimée(s) après ' . $months . ' mois sans rapport.',
+                        [
+                            'count' => count($expired),
+                            'retention_months' => $months,
+                            // Past the window but kept: a ticket still hangs
+                            // from them (#1467).
+                            'kept_for_tickets' => $heldByTickets,
+                        ]
+                    );
+                }
+            },
+            static function () use ($context): void {
+                // Rescheduled whatever happened, exactly like the other daily
+                // tasks: a purge that threw must not be a purge that stops.
+                (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))
+                    ->rearmAfter('support_dashboard', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
             }
-
-            if ($expired !== []) {
-                // Count only: which installations were dropped is not
-                // something a journal entry needs to carry forward.
-                $context->journal->log(
-                    'support_dashboard',
-                    'support_installations_purged',
-                    'info',
-                    count($expired) . ' installation(s) supprimée(s) après ' . $months . ' mois sans rapport.',
-                    [
-                        'count' => count($expired),
-                        'retention_months' => $months,
-                        // Past the window but kept: a ticket still hangs
-                        // from them (#1467).
-                        'kept_for_tickets' => $heldByTickets,
-                    ]
-                );
-            }
-        } finally {
-            // Rescheduled whatever happened, exactly like the other daily
-            // tasks: a purge that threw must not be a purge that stops.
-            (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))
-                ->rearmAfter('support_dashboard', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
-        }
+        );
     }
 }

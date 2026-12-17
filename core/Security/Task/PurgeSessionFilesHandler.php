@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Security\Task;
 
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -71,30 +72,37 @@ class PurgeSessionFilesHandler implements TaskHandlerInterface
 
     public function handle(array $payload, TaskContext $context): void
     {
+        /** @var array{deleted: int, complete: bool, skip: int} $result set by the run, read by the re-arm */
         $result = ['deleted' => 0, 'complete' => true, 'skip' => 0];
-        try {
-            $skip = $payload['skip'] ?? 0;
-            $result = $this->purge(time(), self::MAX_ENTRIES_PER_PASS, is_int($skip) ? max(0, $skip) : 0);
-            if ($result['deleted'] > 0) {
-                // A count, never a session id: an id is a credential.
-                $context->journal->log(
+        RecurringRun::run(
+            $context,
+            'core',
+            self::TASK_KEY,
+            function () use ($context, $payload, &$result): void {
+                $skip = $payload['skip'] ?? 0;
+                $result = $this->purge(time(), self::MAX_ENTRIES_PER_PASS, is_int($skip) ? max(0, $skip) : 0);
+                if ($result['deleted'] > 0) {
+                    // A count, never a session id: an id is a credential.
+                    $context->journal->log(
+                        'core',
+                        'session_files_purged',
+                        'info',
+                        sprintf('%d fichier(s) de session périmé(s) supprimé(s).', $result['deleted']),
+                        ['deleted' => $result['deleted'], 'complete' => $result['complete']]
+                    );
+                }
+            },
+            static function () use ($context, &$result): void {
+                // Armed whether the purge worked or threw, as the other purges.
+                (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))->rearmAfter(
                     'core',
-                    'session_files_purged',
-                    'info',
-                    sprintf('%d fichier(s) de session périmé(s) supprimé(s).', $result['deleted']),
-                    ['deleted' => $result['deleted'], 'complete' => $result['complete']]
+                    self::TASK_KEY,
+                    self::REFERENCE,
+                    $result['complete'] ? self::INTERVAL_SECONDS : self::CATCH_UP_SECONDS,
+                    $result['complete'] ? [] : ['skip' => $result['skip']]
                 );
             }
-        } finally {
-            // Armed whether the purge worked or threw, as the other purges.
-            (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))->rearmAfter(
-                'core',
-                self::TASK_KEY,
-                self::REFERENCE,
-                $result['complete'] ? self::INTERVAL_SECONDS : self::CATCH_UP_SECONDS,
-                $result['complete'] ? [] : ['skip' => $result['skip']]
-            );
-        }
+        );
     }
 
     /**

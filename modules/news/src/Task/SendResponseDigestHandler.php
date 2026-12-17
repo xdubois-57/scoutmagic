@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\News\Task;
 
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -47,17 +48,23 @@ class SendResponseDigestHandler implements TaskHandlerInterface
     {
         $pdo = $context->connection->getPdo();
 
-        try {
-            $this->sendPendingDigests($pdo, $context);
-        } finally {
-            // In a `finally`: a pass that threw — the templates, the
-            // database, a send nobody caught — must not be a chain that
-            // stops (issue #1446). Every other recurring task of the
-            // application does the same; an unrescheduled digest is a unit
-            // that stops hearing about its registrations, and nothing says so.
-            $schedulerService = new SchedulerService(new SchedulerRepository($pdo));
-            $schedulerService->rearm('news', self::TASK_KEY, self::REFERENCE, new \DateTimeImmutable('+1 day'));
-        }
+        RecurringRun::run(
+            $context,
+            'news',
+            self::TASK_KEY,
+            function () use ($context, $pdo): void {
+                $this->sendPendingDigests($pdo, $context);
+            },
+            static function () use ($pdo): void {
+                // Whatever happened: a pass that threw — the templates, the
+                // database, a send nobody caught — must not be a chain that
+                // stops (issue #1446). Every other recurring task of the
+                // application does the same; an unrescheduled digest is a unit
+                // that stops hearing about its registrations, and nothing says so.
+                $schedulerService = new SchedulerService(new SchedulerRepository($pdo));
+                $schedulerService->rearm('news', self::TASK_KEY, self::REFERENCE, new \DateTimeImmutable('+1 day'));
+            }
+        );
     }
 
     private function sendPendingDigests(\PDO $pdo, TaskContext $context): void

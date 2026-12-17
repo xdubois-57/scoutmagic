@@ -136,7 +136,7 @@ final class ModuleSchedulingTest extends TestCase
     }
 
     /**
-     * Daily, and rescheduling itself in a `finally`.
+     * Daily, and rescheduling itself through `RecurringRun`, whatever the run did.
      *
      * A handler that forgot to reschedule would run exactly once, which is
      * the same silent death as never being seeded; one that rescheduled
@@ -163,9 +163,10 @@ final class ModuleSchedulingTest extends TestCase
                 $handler . ' never reschedules itself, so it would run exactly once.'
             );
             $this->assertStringContainsString(
-                'finally',
+                'RecurringRun::run(',
                 $source,
-                $handler . ' must reschedule in a finally: a run that threw must not be a task that stops.'
+                $handler . ' must reschedule through RecurringRun: a run that threw must not be a task that stops,'
+                    . ' and its re-arm must not hide why (issue #1601).'
             );
         }
     }

@@ -13,6 +13,7 @@ use Core\File\FileRepository;
 use Core\Import\ImportJournalRepository;
 use Core\Import\ImportRetentionService;
 use Core\Import\RosterSnapshotRepository;
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -28,7 +29,7 @@ use Core\Scheduler\TaskHandlerInterface;
  * one whose personal data should stop being kept. So this is a task on a
  * clock, not a step of the import.
  *
- * Self-rescheduling in a `finally`, the same shape as
+ * Self-rescheduling through `Core\Scheduler\RecurringRun`, the same shape as
  * `Core\Support\Task\PurgeSupportPackagesHandler` and
  * `Core\Notification\Task\PurgeNotificationsHandler`: `Core\Scheduler` has
  * no first-class recurring task, so a run that fails must still put the
@@ -44,22 +45,28 @@ class PurgeImportsHandler implements TaskHandlerInterface
     {
         $pdo = $context->connection->getPdo();
 
-        try {
-            $service = new ImportRetentionService(
-                $pdo,
-                new ImportJournalRepository($pdo),
-                new RosterSnapshotRepository($pdo),
-                new FileRepository($pdo),
-                new ScoutYearService($pdo),
-                $context->settings,
-                $context->journal,
-                $context->storagePath
-            );
+        RecurringRun::run(
+            $context,
+            'core',
+            self::TASK_KEY,
+            static function () use ($context, $pdo): void {
+                $service = new ImportRetentionService(
+                    $pdo,
+                    new ImportJournalRepository($pdo),
+                    new RosterSnapshotRepository($pdo),
+                    new FileRepository($pdo),
+                    new ScoutYearService($pdo),
+                    $context->settings,
+                    $context->journal,
+                    $context->storagePath
+                );
 
-            $service->purge();
-        } finally {
-            $scheduler = new SchedulerService(new SchedulerRepository($pdo));
-            $scheduler->rearmAfter('core', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
-        }
+                $service->purge();
+            },
+            static function () use ($pdo): void {
+                $scheduler = new SchedulerService(new SchedulerRepository($pdo));
+                $scheduler->rearmAfter('core', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
+            }
+        );
     }
 }

@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Finance\Task;
 
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -70,6 +71,7 @@ class ReconcileReceivablesHandler implements TaskHandlerInterface
         // why the run failed (RecurringRun).
         RecurringRun::run(
             $context,
+            'finance',
             self::TASK_KEY,
             fn() => $this->reconcileEveryAccount($context),
             fn() => $this->scheduleNextRun($context)

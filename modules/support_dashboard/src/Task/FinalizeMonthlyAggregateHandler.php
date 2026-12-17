@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\SupportDashboard\Task;
 
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -37,34 +38,40 @@ class FinalizeMonthlyAggregateHandler implements TaskHandlerInterface
 
     public function handle(array $payload, TaskContext $context): void
     {
-        try {
-            $repository = new SupportMonthlyAggregateRepository($context->connection->getPdo());
+        RecurringRun::run(
+            $context,
+            'support_dashboard',
+            self::TASK_KEY,
+            static function () use ($context): void {
+                $repository = new SupportMonthlyAggregateRepository($context->connection->getPdo());
 
-            // Strictly earlier than the current month: a month still in
-            // progress can still gain contributors, and an aggregate is
-            // immutable once written — finalising early would freeze a
-            // half-month as if it were the whole one.
-            $currentMonth = (new \DateTimeImmutable())->format('Y-m');
+                // Strictly earlier than the current month: a month still in
+                // progress can still gain contributors, and an aggregate is
+                // immutable once written — finalising early would freeze a
+                // half-month as if it were the whole one.
+                $currentMonth = (new \DateTimeImmutable())->format('Y-m');
 
-            $finalized = [];
-            foreach ($repository->findUnfinalizedMonthsBefore($currentMonth) as $month) {
-                if ($repository->finalize($month)) {
-                    $finalized[] = $month;
+                $finalized = [];
+                foreach ($repository->findUnfinalizedMonthsBefore($currentMonth) as $month) {
+                    if ($repository->finalize($month)) {
+                        $finalized[] = $month;
+                    }
                 }
-            }
 
-            if ($finalized !== []) {
-                $context->journal->log(
-                    'support_dashboard',
-                    'support_monthly_aggregate_finalized',
-                    'info',
-                    'Agrégat mensuel finalisé pour : ' . implode(', ', $finalized) . '.',
-                    ['months' => $finalized]
-                );
+                if ($finalized !== []) {
+                    $context->journal->log(
+                        'support_dashboard',
+                        'support_monthly_aggregate_finalized',
+                        'info',
+                        'Agrégat mensuel finalisé pour : ' . implode(', ', $finalized) . '.',
+                        ['months' => $finalized]
+                    );
+                }
+            },
+            static function () use ($context): void {
+                (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))
+                    ->rearmAfter('support_dashboard', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
             }
-        } finally {
-            (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))
-                ->rearmAfter('support_dashboard', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
-        }
+        );
     }
 }

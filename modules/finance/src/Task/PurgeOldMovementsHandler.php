@@ -10,6 +10,7 @@ namespace Modules\Finance\Task;
 
 use Core\File\EncryptedFileStorageService;
 use Core\File\FileRepository;
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -74,6 +75,7 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
         // A run that throws still puts the next one on the clock (#1445).
         RecurringRun::run(
             $context,
+            'finance',
             'purge_old_movements',
             fn() => $this->purge($context),
             fn() => $this->scheduleNextRun($context)
