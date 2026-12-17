@@ -8,7 +8,9 @@ declare(strict_types=1);
 
 namespace Modules\SupportDashboard\Controller;
 
+use Core\File\StoredFileNotRemovedException;
 use Core\Http\Controller\AbstractController;
+use Core\Http\FlashMessage;
 use Core\Http\Request;
 use Core\Http\Response;
 use Core\Journal\JournalService;
@@ -159,7 +161,15 @@ class SupportDashboardController extends AbstractController
         }
 
         $id = (int) ($params['id'] ?? 0);
-        $removed = $this->removal->remove($id);
+        try {
+            $removed = $this->removal->remove($id);
+        } catch (StoredFileNotRemovedException $e) {
+            // The disk kept an archive, so the installation and its tickets are kept
+            // too (issue #1705): said on the page, not as a bare 500.
+            FlashMessage::set('error', $e->getMessage() . ' L\'installation n\'a pas été supprimée.');
+
+            return $this->redirect('/support-dashboard');
+        }
         if ($removed['deleted']) {
             // The id is the receiver's own row number, not the reporting
             // installation's identifier: nothing here identifies a unit.

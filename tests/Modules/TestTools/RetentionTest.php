@@ -24,6 +24,7 @@ use Modules\TestTools\Task\PurgeCapturedEmailsHandler;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
+use Tests\Support\StubbornEncryptedFileStorage;
 use Twig\Environment;
 
 /**
@@ -233,6 +234,38 @@ class RetentionTest extends TestCase
             2,
             (int) $this->pdo->query('SELECT COUNT(*) FROM captured_email_attachments')->fetchColumn()
         );
+    }
+
+    /**
+     * A file the disk will not release (issue #1705) must not keep the same
+     * message at the head of the queue on every run: the message goes, the
+     * file's record stays locked, and the retention moves on.
+     */
+    public function testAFileTheDiskKeepsDoesNotStopThePurge(): void
+    {
+        for ($i = 1; $i <= 6; $i++) {
+            $this->capture($i);
+        }
+        $stubborn = new StubbornEncryptedFileStorage(
+            new FileRepository($this->pdo),
+            TestToolsTestHelper::encryption(),
+            $this->tempDir
+        );
+        $service = new MailSandboxService(
+            $this->repository,
+            $this->settingService,
+            $stubborn,
+            new JournalService(new JournalRepository($this->pdo))
+        );
+        $this->settingService->set(MailSandboxService::SETTING_RETENTION, '2', MailSandboxService::MODULE_ID);
+
+        $deleted = $service->purge(PurgeCapturedEmailsHandler::MAX_PER_RUN);
+
+        $this->assertSame(4, $deleted);
+        $this->assertSame(2, $service->count());
+        // The four purged messages kept their eight files: records and bytes both.
+        $this->assertSame(12, $this->fileCount());
+        $this->assertSame(12, $this->filesOnDisk());
     }
 
     public function testThePurgeDoesNothingBelowTheLimit(): void

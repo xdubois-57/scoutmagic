@@ -493,6 +493,30 @@ class SupportDashboardControllerTest extends TestCase
         $this->assertNull((new SupportInstallationRepository($this->pdo))->findById($this->installationId));
     }
 
+    public function testADeletionTheDiskRefusesIsSaidOnThePageAndKeepsTheRecord(): void
+    {
+        AuthSession::login(1, 'superadmin@test.com', 'superadmin');
+        $removal = $this->createStub(InstallationRemoval::class);
+        $removal->method('remove')->willThrowException(new \Core\File\StoredFileNotRemovedException());
+        $controller = new SupportDashboardController(
+            $this->twig,
+            new SupportDashboardService($this->installations, new SettingService(new SettingRepository($this->pdo))),
+            new JournalService(new JournalRepository($this->pdo)),
+            $removal
+        );
+
+        $response = $controller->delete(
+            new Request('POST', '/x', [], ['_csrf_token' => CsrfGuard::generateToken()], [], []),
+            ['id' => (string) $this->installationId]
+        );
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('/support-dashboard', $response->getHeaders()['Location']);
+        $this->assertSame('error', $_SESSION['_flash_message']['type']);
+        $this->assertStringContainsString('n\'a pas été supprimée', $_SESSION['_flash_message']['message']);
+        $this->assertNotNull((new SupportInstallationRepository($this->pdo))->findById($this->installationId));
+    }
+
     public function testTheDeletionJournalEntryNamesNoUnit(): void
     {
         AuthSession::login(1, 'superadmin@test.com', 'superadmin');
