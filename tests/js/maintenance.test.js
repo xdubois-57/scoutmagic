@@ -644,7 +644,7 @@ describe('maintenance.js: one installation per target (#1869)', () => {
 
     it('follows the attempt the page was rendered with, and reloads when it ends', async () => {
         appendAll(el(`<div id="update-live-attempt" data-history-id="12">
-            <span data-role="live-label">En attente</span>
+            <output data-role="live-label">En attente</output>
         </div>`));
         global.fetch = vi.fn()
             .mockResolvedValueOnce({ json: () => Promise.resolve({ status: 'migrating', status_label: 'Migration en cours' }) })

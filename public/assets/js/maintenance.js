@@ -244,7 +244,7 @@
 (function () {
     var block = document.getElementById('update-live-attempt');
     if (!block) return;
-    var historyId = block.getAttribute('data-history-id');
+    var historyId = block.dataset.historyId;
     var labelEl = block.querySelector('[data-role="live-label"]');
     if (!historyId) return;
 

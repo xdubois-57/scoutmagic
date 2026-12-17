@@ -113,10 +113,10 @@
                     own state instead, refreshed by maintenance.js (#1869). -#}
                 {% if update_live_attempt %}
                     <div class="alert alert-info small mb-0" id="update-live-attempt"
-                         data-history-id="{{ update_live_attempt.history_id }}" role="status">
+                         data-history-id="{{ update_live_attempt.history_id }}">
                         <p class="mb-1">
                             Mise à jour vers <strong class="text-break">{{ update_live_attempt.version_to }}</strong> :
-                            <span data-role="live-label">{{ update_live_attempt.label }}</span>
+                            <output data-role="live-label">{{ update_live_attempt.label }}</output>
                             {%- if update_live_attempt.scheduled_for %}, programmée pour le {{ update_live_attempt.scheduled_for }}{% endif %}.
                         </p>
                         <p class="mb-0 text-body-secondary">
