@@ -62,7 +62,13 @@ final class CoreSettingKeys
         // are two statements, checkpointed apart, and two registrations can
         // both write the same key in the window between them — duplicates
         // that are already keyed, which the index then refuses for ever.
-        self::removeDuplicates($pdo, $journal);
+        try {
+            self::removeDuplicates($pdo, $journal);
+        } catch (\PDOException) {
+            // A lock wait, a deadlock: a failed step like any other refusal,
+            // not a 500 for the visitor whose request ran the migration.
+            return [self::UNSETTLED];
+        }
 
         if (!$unkeyed) {
             return [];
@@ -75,8 +81,8 @@ final class CoreSettingKeys
                 // A registration slipped in between the clean-up and the
                 // fill and now holds a key a row of ours is about to take:
                 // clean once more.
-                self::removeDuplicates($pdo, $journal);
                 try {
+                    self::removeDuplicates($pdo, $journal);
                     self::fill($pdo);
 
                     return [];

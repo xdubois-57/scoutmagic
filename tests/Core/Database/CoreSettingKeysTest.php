@@ -154,6 +154,21 @@ final class CoreSettingKeysTest extends TestCase
         $this->assertSame('k', $this->pdo->query('SELECT core_setting_key FROM settings')->fetchColumn());
     }
 
+    /** A refused clean-up is a failed step too, never an exception out of the migration. */
+    public function testACleanUpThatIsRefusedIsReportedToo(): void
+    {
+        $this->pdo->exec('DROP INDEX uq_settings_core_key');
+        $this->seed(null, 'k', 'a');
+        $this->seed(null, 'k', 'b');
+        $this->pdo->exec(
+            "CREATE TRIGGER refuse_delete BEFORE DELETE ON settings
+             BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        );
+
+        $this->assertSame([CoreSettingKeys::UNSETTLED], CoreSettingKeys::settle($this->pdo));
+        $this->assertSame(2, (int) $this->pdo->query('SELECT COUNT(*) FROM settings')->fetchColumn());
+    }
+
     public function testATableWithoutTheColumnIsNothingToSettle(): void
     {
         $pdo = new \PDO('sqlite::memory:');
