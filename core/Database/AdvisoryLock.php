@@ -26,11 +26,16 @@ namespace Core\Database;
  * NAME and the docblock explaining what it protects and why. What lives
  * here is the mechanism and its three non-obvious rules:
  *
- * **Timeout 0, never anything else.** Every caller here wants the loser to
- * find out immediately and stand down. A blocking wait would pile
- * processes up behind the winner — on shared hosting, against an
- * entry-processes ceiling around twenty, that is the failure this is meant
- * to prevent, arriving by another road.
+ * **Timeout 0 by default, and one bounded exception.** Every caller here
+ * but one wants the loser to find out immediately and stand down. A
+ * blocking wait would pile processes up behind the winner — on shared
+ * hosting, against an entry-processes ceiling around twenty, that is the
+ * failure this is meant to prevent, arriving by another road. The
+ * exception is `Maintenance\UpdateRequestGuard` (issue #1869), which waits
+ * up to 5 seconds: two requests to install the same update arriving
+ * together is the very case it exists for, its critical section is a few
+ * queries, and only administrators reach it. Any other wait needs the same
+ * argument written down.
  *
  * **A driver without `GET_LOCK()` gets `true`, not `false` — and only that
  * driver.** The function is MySQL/MariaDB-only and absent from the SQLite

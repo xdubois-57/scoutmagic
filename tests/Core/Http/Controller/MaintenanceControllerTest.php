@@ -4286,6 +4286,24 @@ class MaintenanceControllerTest extends TestCase
         $this->assertStringNotContainsString('Installer la mise à jour', $body);
     }
 
+    /**
+     * The page tells its poller that this attempt is days away, so it reads
+     * it once a minute rather than every five seconds (#1869 review).
+     */
+    public function testAnInstallWaitingForItsWeeklySlotIsMarkedScheduled(): void
+    {
+        $this->settingService->setInternal('update_checked_at', '2026-12-01 10:00:00');
+        [$historyId] = $this->seedPendingScheduledInstall('99.0.0');
+
+        $body = $this->pageResponse('updatePage')->getBody();
+
+        $this->assertMatchesRegularExpression(
+            '#id="update-live-attempt"\s+data-history-id="' . $historyId . '" data-scheduled>#',
+            $body
+        );
+        $this->assertStringContainsString('programmée pour le', $body);
+    }
+
     public function testAFinishedInstallNoLongerShowsAsLive(): void
     {
         $this->settingService->setInternal('update_checked_at', '2026-12-01 10:00:00');

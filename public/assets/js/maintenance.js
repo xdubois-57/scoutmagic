@@ -240,13 +240,17 @@
 // "Mise à jour" section — an attempt already queued or running when the page
 // was rendered (#1869): #update-live-attempt names its step, followed here
 // through the same update-status endpoint, and the page reloads once it ends
-// so the history and « Le site est à jour » are read afresh.
+// so the history and « Le site est à jour » are read afresh. An install still
+// waiting for its weekly slot (data-scheduled) can be days away: it is read
+// once a minute, not every five seconds (#1869 review) — enough to notice an
+// administrator bringing it forward from another tab.
 (function () {
     var block = document.getElementById('update-live-attempt');
     if (!block) return;
     var historyId = block.dataset.historyId;
     var labelEl = block.querySelector('[data-role="live-label"]');
     if (!historyId) return;
+    var intervalMs = block.dataset.scheduled === undefined ? 5000 : 60000;
 
     var polling = window.ScoutMagicApi.pollSlot();
     polling.start(window.ScoutMagicApi.poll(function () {
@@ -269,7 +273,7 @@
             }
             return undefined;
         });
-    }, { intervalMs: 5000 }));
+    }, { intervalMs: intervalMs }));
 })();
 
 // "Mise à jour" section — "Vérifier maintenant" button: on-demand check

@@ -662,6 +662,20 @@ describe('maintenance.js: one installation per target (#1869)', () => {
         expect(window.location.reload).toHaveBeenCalled();
     });
 
+    it('reads an install waiting for its weekly slot once a minute, not every five seconds', async () => {
+        appendAll(el(`<div id="update-live-attempt" data-history-id="12" data-scheduled>
+            <output data-role="live-label">En attente</output>
+        </div>`));
+        global.fetch = vi.fn().mockResolvedValue({ json: () => Promise.resolve({ status: 'pending', status_label: 'En attente' }) });
+        vi.useFakeTimers();
+        await boot();
+
+        await vi.advanceTimersByTimeAsync(55000);
+        expect(fetch).not.toHaveBeenCalledWith('/api/maintenance/update-status/12', expect.anything());
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(fetch).toHaveBeenCalledWith('/api/maintenance/update-status/12', expect.anything());
+    });
+
     it('clears the « never checked » line when the check finds a newer version', async () => {
         appendAll(
             el('<button id="update-check-now"></button>'),
