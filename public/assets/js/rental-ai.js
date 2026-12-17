@@ -351,6 +351,36 @@ export async function runSummary(card, wand) {
 // ── Wiring ──────────────────────────────────────────────────────────────
 
 /**
+ * « Utiliser » under a meter: the value read goes into the field.
+ *
+ * @param {HTMLElement} use
+ * @returns {void}
+ */
+function useReading(use) {
+    const form = use.closest('form');
+    const { field, note } = form ? parts(form) : { field: null, note: null };
+    if (field && note) {
+        note.replaceChildren();
+        fill(field, note, use.dataset.aiUse || '');
+    }
+}
+
+/**
+ * The wand of a card: which helper it runs depends on its card.
+ *
+ * @param {HTMLButtonElement} run
+ * @returns {void}
+ */
+function runCard(run) {
+    const card = /** @type {HTMLElement|null} */ (run.closest('[data-ai-card]'));
+    if (card?.dataset.aiCard === 'missing') {
+        void runMissing(card, run);
+    } else if (card?.dataset.aiCard === 'summary') {
+        void runSummary(card, run);
+    }
+}
+
+/**
  * One delegated click handler for every control of the helpers.
  *
  * @param {Event} event
@@ -360,12 +390,7 @@ function onClick(event) {
     const target = /** @type {HTMLElement} */ (event.target);
     const use = target.closest?.('[data-ai-use]');
     if (use instanceof HTMLElement) {
-        const form = use.closest('form');
-        const { field, note } = form ? parts(form) : { field: null, note: null };
-        if (field && note) {
-            note.replaceChildren();
-            fill(field, note, use.dataset.aiUse || '');
-        }
+        useReading(use);
 
         return;
     }
@@ -382,22 +407,14 @@ function onClick(event) {
 
     const run = target.closest?.('[data-ai-run]');
     if (run instanceof HTMLButtonElement) {
-        const card = /** @type {HTMLElement|null} */ (run.closest('[data-ai-card]'));
-        if (card?.dataset.aiCard === 'missing') {
-            void runMissing(card, run);
-        } else if (card?.dataset.aiCard === 'summary') {
-            void runSummary(card, run);
-        }
+        runCard(run);
 
         return;
     }
 
-    const precisions = target.closest?.('[data-ai-ask]');
-    if (precisions instanceof HTMLElement) {
-        const card = /** @type {HTMLElement|null} */ (precisions.closest('[data-ai-card]'));
-        if (card) {
-            askForPrecisions(card);
-        }
+    const card = target.closest?.('[data-ai-ask]')?.closest('[data-ai-card]');
+    if (card instanceof HTMLElement) {
+        askForPrecisions(card);
     }
 }
 
