@@ -456,7 +456,8 @@ class SettingRepository
             if ($id === null) {
                 return false;
             }
-            $sql = 'UPDATE settings SET setting_value = ? WHERE id = ? AND ' . $matchesExpected;
+            $sql = 'UPDATE settings SET setting_value = ? WHERE id = ? AND '
+                . $matchesExpected;
             $parameters[] = $id;
         } else {
             $sql = 'UPDATE settings SET setting_value = ? WHERE module_id = ? AND setting_key = ? AND '
