@@ -68,6 +68,9 @@ et heure, heure belge). Trois niveaux :
 
 Le quatrième mode, « Développement », installe chaque évolution
 immédiatement : il est réservé aux sites de test et le dit clairement.
+Il installe toujours le dernier état de la branche, même si les
+annonces arrivent dans le désordre ; une évolution publiée pendant une
+installation est installée juste après.
 
 Chaque installation automatique se signale, réussie ou non, par une
 notification dans la cloche des super administrateurs, active d'office

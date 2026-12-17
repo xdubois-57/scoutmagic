@@ -21,6 +21,7 @@ use Core\Maintenance\BackupPasswords;
 use Core\Maintenance\BackupRepository;
 use Core\Maintenance\BackupService;
 use Core\Maintenance\BackupServiceInterface;
+use Core\Maintenance\GitHubWebhookService;
 use Core\Maintenance\InstallLock;
 use Core\Maintenance\OpcodeCache;
 use Core\Maintenance\UnreferencedDump;
@@ -916,6 +917,60 @@ class InstallUpdateHandler implements TaskHandlerInterface
             'core.update_installed',
             'Mise à jour terminée',
             "La mise à jour vers la version {$history->versionTo} est terminée."
+        );
+
+        $this->catchUpDevBranch($context, $history, $updateHistoryRepository);
+    }
+
+    /**
+     * After a development build, installs whatever the branch gained while
+     * this install ran (issue #1873). A push arriving during an install is
+     * ignored (`update_in_progress`) and nothing else came back for it: the
+     * branch's last push of the day used to stay uninstalled until the next
+     * one. One read of the head, once, here — the install it may queue is an
+     * ordinary push install, so it supersedes and dedupes like one.
+     *
+     * Only on success (a failed install catching up would retry itself in a
+     * loop) and never able to fail the install it follows: the files are in
+     * place and the row is completed by the time this runs.
+     */
+    private function catchUpDevBranch(
+        TaskContext $context,
+        UpdateHistory $history,
+        UpdateHistoryRepository $updateHistoryRepository
+    ): void {
+        if (!VersionFile::isDevBuild($history->versionTo)) {
+            return;
+        }
+
+        // The service journals what it decided; nothing to add here.
+        try {
+            $this->newWebhookService($context, $updateHistoryRepository)->catchUpDevBranch();
+        } catch (\Throwable $e) {
+            $context->journal->log(
+                'core',
+                'auto_update_skipped',
+                'warning',
+                'Rattrapage de la branche de développement impossible après la mise à jour',
+                ['version_to' => $history->versionTo, 'error' => $e::class]
+            );
+        }
+    }
+
+    /**
+     * The webhook service the catch-up asks — a seam so tests can hand it a
+     * fake GitHub client.
+     */
+    protected function newWebhookService(
+        TaskContext $context,
+        UpdateHistoryRepository $updateHistoryRepository
+    ): GitHubWebhookService {
+        return new GitHubWebhookService(
+            $context->settings,
+            new SchedulerService(new SchedulerRepository($context->connection->getPdo())),
+            $updateHistoryRepository,
+            $context->journal,
+            dirname($context->storagePath)
         );
     }
 

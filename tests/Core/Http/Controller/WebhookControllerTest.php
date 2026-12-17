@@ -215,4 +215,51 @@ class WebhookControllerTest extends TestCase
         $this->assertSame('ignored', $decoded['status']);
         $this->assertSame('invalid_payload', $decoded['reason']);
     }
+
+    /**
+     * @return array<string, list<string>>
+     */
+    public static function actedOnEvents(): array
+    {
+        return ['push' => ['push', 'handlePushEvent'], 'release' => ['release', 'handleReleaseEvent']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('actedOnEvents')]
+    public function testARepeatedDeliveryIsAnsweredWithoutBeingActedOnAgain(string $event, string $handler): void
+    {
+        $this->webhookService->method('verifySignature')->willReturn(true);
+        $this->webhookService->expects($this->once())->method('isRepeatedDelivery')
+            ->with('72d3162e-cc78-11e3-81ab-4c9367dc0958')
+            ->willReturn(true);
+        $this->webhookService->expects($this->never())->method($handler);
+
+        $request = $this->requestWithBody('{"action":"published","ref":"refs/heads/main"}', [
+            'HTTP_X_HUB_SIGNATURE_256' => 'sha256=valid',
+            'HTTP_X_GITHUB_EVENT' => $event,
+            'HTTP_X_GITHUB_DELIVERY' => '72d3162e-cc78-11e3-81ab-4c9367dc0958',
+        ]);
+        $response = $this->controller->github($request, []);
+
+        $this->assertSame(200, $response->getStatusCode(), 'GitHub must not retry it');
+        $this->assertSame(
+            ['status' => 'ignored', 'reason' => 'duplicate_delivery'],
+            json_decode($response->getBody(), true)
+        );
+    }
+
+    public function testAnUnsignedDeliveryIsNeverRemembered(): void
+    {
+        // Otherwise anyone could pre-register the identifier of GitHub's
+        // next genuine delivery and have it dropped as a repeat.
+        $this->webhookService->method('verifySignature')->willReturn(false);
+        $this->webhookService->expects($this->never())->method('isRepeatedDelivery');
+
+        $request = $this->requestWithBody('{}', [
+            'HTTP_X_HUB_SIGNATURE_256' => 'sha256=forged',
+            'HTTP_X_GITHUB_EVENT' => 'push',
+            'HTTP_X_GITHUB_DELIVERY' => '72d3162e-cc78-11e3-81ab-4c9367dc0958',
+        ]);
+
+        $this->assertSame(403, $this->controller->github($request, [])->getStatusCode());
+    }
 }

@@ -29,6 +29,19 @@ class GitHubWebhookServiceTest extends TestCase
     private UpdateHistoryRepository $updateHistoryRepository;
     private string $basePath;
 
+    /**
+     * The branch head the fake GitHub client reports (issue #1873): the
+     * webhook installs it rather than the payload's commit. pushPayload()
+     * moves it to the commit it builds while $headFollowsPush holds — a push
+     * normally IS the new head — and the ordering tests pin it instead.
+     */
+    private ?string $branchHead = null;
+    private bool $headFollowsPush = true;
+    /** @var list<string|null> successive answers, consumed before $branchHead */
+    private array $headSequence = [];
+    /** Every head read, in order — what the race tests count. */
+    private int $headReads = 0;
+
     protected function setUp(): void
     {
         $this->pdo = DatabaseTestHelper::createTestDatabase();
@@ -62,11 +75,20 @@ class GitHubWebhookServiceTest extends TestCase
 
     private function fakeClient(bool $composerLockChanged = false, ?\Throwable $throws = null, ?ReleaseInfo $latestRelease = null): GitHubReleaseClientInterface
     {
-        return new class ($composerLockChanged, $throws, $latestRelease) implements GitHubReleaseClientInterface {
+        $head = function (): ?string {
+            $this->headReads++;
+            return $this->headSequence !== [] ? array_shift($this->headSequence) : $this->branchHead;
+        };
+
+        return new class ($composerLockChanged, $throws, $latestRelease, $head) implements GitHubReleaseClientInterface {
             public ?string $lastCompareBase = null;
 
-            public function __construct(private bool $changed, private ?\Throwable $throws, private ?ReleaseInfo $latestRelease)
-            {
+            public function __construct(
+                private bool $changed,
+                private ?\Throwable $throws,
+                private ?ReleaseInfo $latestRelease,
+                private \Closure $head
+            ) {
             }
 
             public function getLatestRelease(): ?ReleaseInfo
@@ -96,7 +118,12 @@ class GitHubWebhookServiceTest extends TestCase
 
             public function getLatestCommit(string $branch): ?\Core\Maintenance\CommitInfo
             {
-                return null;
+                $sha = ($this->head)();
+                if ($sha === '') {
+                    throw new \Core\Maintenance\UpdateException('GitHub injoignable');
+                }
+
+                return $sha === null ? null : new \Core\Maintenance\CommitInfo($sha, 'message', 'https://github.com/owner/repo/commit/' . $sha);
             }
 
             public function getCommit(string $sha): ?\Core\Maintenance\CommitInfo
@@ -681,6 +708,10 @@ class GitHubWebhookServiceTest extends TestCase
      */
     private function pushPayload(string $branch, string $sha = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2'): array
     {
+        if ($this->headFollowsPush) {
+            $this->branchHead = $sha;
+        }
+
         return [
             'ref' => 'refs/heads/' . $branch,
             'after' => $sha,
@@ -966,7 +997,7 @@ class GitHubWebhookServiceTest extends TestCase
         }
 
         $this->assertSame('skipped', $byVersion['dev-aaaaaaa']->status);
-        $this->assertStringContainsString('push plus récent', (string) $byVersion['dev-aaaaaaa']->errorMessage);
+        $this->assertStringContainsString('version plus récente', (string) $byVersion['dev-aaaaaaa']->errorMessage);
         $this->assertSame('pending', $byVersion['dev-bbbbbbb']->status, 'the newest push is the one still to install');
     }
 
@@ -1013,7 +1044,7 @@ class GitHubWebhookServiceTest extends TestCase
             $byVersion['dev-aaaaaaa']->status,
             'a push during the probe left the older install pending, so two installs were due at once'
         );
-        $this->assertStringContainsString('push plus récent', (string) $byVersion['dev-aaaaaaa']->errorMessage);
+        $this->assertStringContainsString('version plus récente', (string) $byVersion['dev-aaaaaaa']->errorMessage);
         $this->assertSame('pending', $byVersion['dev-bbbbbbb']->status);
 
         // The claimed row is left alone; only the newer one is queued.
@@ -1352,5 +1383,161 @@ class GitHubWebhookServiceTest extends TestCase
             $this->updateHistoryRepository->findRecent(10),
             static fn($row): bool => $row->status === 'skipped'
         ), 'nothing was superseded by itself');
+    }
+
+    // --- issue #1873: the branch's head, not the payload's commit ---
+
+    private const OLDER = 'aaaaaaa1111111111111111111111111111111111';
+    private const NEWER = 'bbbbbbb2222222222222222222222222222222222';
+
+    public function testAnOlderPushDeliveredLateDoesNotReplaceTheNewerInstall(): void
+    {
+        $this->enableDev();
+        $this->headFollowsPush = false;
+        $this->branchHead = self::NEWER;
+
+        $this->service()->handlePushEvent($this->pushPayload('main', self::NEWER));
+        $late = $this->service()->handlePushEvent($this->pushPayload('main', self::OLDER));
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'already_scheduled'], $late);
+        $live = $this->liveInstallTasks();
+        $this->assertCount(1, $live);
+        $this->assertStringContainsString('dev-bbbbbbb', (string) $live[0]['payload']);
+        $rows = $this->updateHistoryRepository->findRecent(10);
+        $this->assertSame(['dev-bbbbbbb'], array_map(static fn($row): string => $row->versionTo, $rows));
+        $this->assertSame('pending', $rows[0]->status, 'the newer install is not marked « Ignorée »');
+    }
+
+    public function testAReplayedPushAfterItsInstallDoesNotReinstall(): void
+    {
+        $this->enableDev();
+        file_put_contents($this->basePath . '/VERSION', "dev-bbbbbbb\n");
+        $this->headFollowsPush = false;
+        $this->branchHead = self::NEWER;
+
+        $result = $this->service()->handlePushEvent($this->pushPayload('main', self::NEWER));
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'up_to_date'], $result);
+        $this->assertSame([], $this->liveInstallTasks());
+        $this->assertSame([], $this->updateHistoryRepository->findRecent(10));
+    }
+
+    public function testAPushIsIgnoredWhenGitHubCannotTellTheBranchHead(): void
+    {
+        $this->enableDev();
+        $this->headFollowsPush = false;
+        $this->branchHead = '';
+
+        $result = $this->service()->handlePushEvent($this->pushPayload('main', self::NEWER));
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'head_unavailable'], $result);
+        $this->assertSame([], $this->liveInstallTasks(), 'the payload commit is never the fallback');
+        $this->assertSame([], $this->updateHistoryRepository->findRecent(10));
+    }
+
+    public function testTheHeadIsNotReadAgainUnderTheLockWhenNothingElseIsQueued(): void
+    {
+        $this->enableDev();
+
+        $this->service()->handlePushEvent($this->pushPayload('main', self::NEWER));
+
+        $this->assertSame(1, $this->headReads);
+    }
+
+    public function testAPushThatReadTheHeadBeforeANewerOneWasQueuedDefersToIt(): void
+    {
+        $this->enableDev();
+        $this->headFollowsPush = false;
+        $this->branchHead = self::NEWER;
+        $this->service()->handlePushEvent($this->pushPayload('main', self::NEWER));
+
+        // This request read the head while it was still the older commit,
+        // then got the lock after the newer install was queued.
+        $this->headSequence = [self::OLDER];
+        $result = $this->service()->handlePushEvent($this->pushPayload('main', self::OLDER));
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'already_scheduled'], $result);
+        $live = $this->liveInstallTasks();
+        $this->assertCount(1, $live);
+        $this->assertStringContainsString('dev-bbbbbbb', (string) $live[0]['payload']);
+        $this->assertSame('pending', $this->updateHistoryRepository->findRecent(10)[0]->status);
+    }
+
+    public function testTheCatchUpQueuesTheHeadTheBranchReachedDuringTheInstall(): void
+    {
+        $this->enableDev();
+        file_put_contents($this->basePath . '/VERSION', "dev-aaaaaaa\n");
+        $this->branchHead = self::NEWER;
+
+        $result = $this->service()->catchUpDevBranch();
+
+        $this->assertSame(['status' => 'ok'], $result);
+        $live = $this->liveInstallTasks();
+        $this->assertCount(1, $live);
+        $this->assertStringContainsString('dev-bbbbbbb', (string) $live[0]['payload']);
+        $this->assertStringContainsString('push_install', (string) $live[0]['payload']);
+    }
+
+    public function testTheCatchUpDoesNothingWhenTheBranchDidNotMove(): void
+    {
+        $this->enableDev();
+        file_put_contents($this->basePath . '/VERSION', "dev-bbbbbbb\n");
+        $this->branchHead = self::NEWER;
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'up_to_date'], $this->service()->catchUpDevBranch());
+        $this->assertSame([], $this->liveInstallTasks());
+    }
+
+    public function testTheCatchUpDoesNothingOffTheDevelopmentChannel(): void
+    {
+        $this->settings->set('auto_update_enabled', '1');
+        $this->settings->set('auto_update_level', 'minor');
+        $this->settings->clearCache();
+        $this->branchHead = self::NEWER;
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'dev_mode_disabled'], $this->service()->catchUpDevBranch());
+        $this->assertSame(0, $this->headReads);
+    }
+
+    public function testADeliveryIsRecognisedTheSecondTime(): void
+    {
+        $this->settings->register(GitHubWebhookService::RECENT_DELIVERIES_KEY, '', 'text', 'D', 'D');
+        $service = $this->service();
+
+        $this->assertFalse($service->isRepeatedDelivery('72d3162e-cc78-11e3-81ab-4c9367dc0958'));
+        $this->assertTrue($service->isRepeatedDelivery('72d3162e-cc78-11e3-81ab-4c9367dc0958'));
+        $this->assertTrue($service->isRepeatedDelivery('72D3162E-CC78-11E3-81AB-4C9367DC0958'), 'case does not matter');
+        $this->assertFalse($service->isRepeatedDelivery('72d3162e-cc78-11e3-81ab-4c9367dc0959'));
+    }
+
+    public function testOnlyTheLatestDeliveriesAreRemembered(): void
+    {
+        $this->settings->register(GitHubWebhookService::RECENT_DELIVERIES_KEY, '', 'text', 'D', 'D');
+        $service = $this->service();
+
+        for ($i = 0; $i <= 50; $i++) {
+            $service->isRepeatedDelivery(sprintf('%08x', $i));
+        }
+
+        $this->assertFalse($service->isRepeatedDelivery('00000000'), 'the oldest was forgotten');
+        $this->assertTrue($service->isRepeatedDelivery(sprintf('%08x', 50)));
+    }
+
+    public function testADeliveryWithoutAnIdentifierIsNeverARepeat(): void
+    {
+        $this->settings->register(GitHubWebhookService::RECENT_DELIVERIES_KEY, '', 'text', 'D', 'D');
+        $service = $this->service();
+
+        $this->assertFalse($service->isRepeatedDelivery(''));
+        $this->assertFalse($service->isRepeatedDelivery(''));
+        $this->assertFalse($service->isRepeatedDelivery('not a delivery id'));
+    }
+
+    public function testAnUnregisteredDeliverySettingDoesNotBreakTheWebhook(): void
+    {
+        $service = $this->service();
+
+        $this->assertFalse($service->isRepeatedDelivery('72d3162e-cc78-11e3-81ab-4c9367dc0958'));
+        $this->assertFalse($service->isRepeatedDelivery('72d3162e-cc78-11e3-81ab-4c9367dc0958'));
     }
 }

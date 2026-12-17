@@ -10,6 +10,7 @@ namespace Core\Maintenance;
 
 use Core\Config\AppClock;
 use Core\Config\SettingService;
+use Core\Database\AdvisoryLock;
 use Core\Journal\JournalService;
 use Core\Scheduler\SchedulerService;
 
@@ -113,6 +114,15 @@ class GitHubWebhookService
     // isn't. It must never become a second, unconditional correction.
     public const SCHEDULE_TIMEZONE = AppClock::TIMEZONE;
 
+    /**
+     * The deliveries isRepeatedDelivery() remembers (issue #1873): far more
+     * than GitHub ever retries, and a replay of anything older resolves to
+     * the head already installed or queued.
+     */
+    public const RECENT_DELIVERIES_KEY = 'github_webhook_recent_deliveries';
+    private const RECENT_DELIVERIES_KEPT = 50;
+    private const DELIVERY_LOCK_NAME = 'scoutmagic_webhook_delivery';
+
     /** Built on first use from collaborators the constructor already holds. */
     private ?UpdateRequestGuard $updateRequestGuard = null;
 
@@ -124,6 +134,60 @@ class GitHubWebhookService
         private string $basePath,
         private ?GitHubReleaseClientInterface $releaseClient = null
     ) {
+    }
+
+    /**
+     * Whether the signed delivery $deliveryId (GitHub's `X-GitHub-Delivery`
+     * header) was already handled — and, when it was not, remembers it
+     * (issue #1873).
+     *
+     * Answering the same delivery twice is never right — GitHub's own
+     * automatic retries and its « Redeliver » button both resend an event
+     * already acted on, under the same identifier.
+     *
+     * **This is not the replay defence, and must not be mistaken for one.**
+     * The signature covers the body only: the header is not signed, so
+     * whoever replays a captured body can send it under a fresh identifier
+     * and pass here. What makes a replay harmless is that the push path
+     * installs the branch's head as GitHub reports it, not the payload's
+     * commit, and the release path compares versions with the one
+     * installed — both answer an old event with « nothing to do ».
+     *
+     * Fails open: no identifier (an older GitHub Enterprise, a manual test),
+     * a lock not had within two seconds or an unregistered setting all
+     * answer « not a repeat », and the event is handled as before.
+     */
+    public function isRepeatedDelivery(string $deliveryId): bool
+    {
+        $deliveryId = strtolower(trim($deliveryId));
+        if ($deliveryId === '' || preg_match('/^[0-9a-f-]{1,64}$/', $deliveryId) !== 1) {
+            return false;
+        }
+
+        $pdo = $this->updateHistoryRepository->connection();
+        if (!AdvisoryLock::acquire($pdo, self::DELIVERY_LOCK_NAME, 2)) {
+            return false;
+        }
+
+        try {
+            $seen = json_decode((string) ($this->settings->get(self::RECENT_DELIVERIES_KEY) ?: ''), true);
+            $seen = is_array($seen) ? array_values(array_filter($seen, 'is_string')) : [];
+            if (in_array($deliveryId, $seen, true)) {
+                return true;
+            }
+
+            $seen[] = $deliveryId;
+            $seen = array_slice($seen, -self::RECENT_DELIVERIES_KEPT);
+            try {
+                $this->settings->setInternal(self::RECENT_DELIVERIES_KEY, (string) json_encode($seen));
+            } catch (\Throwable) {
+                // An install predating the setting: handled, just not remembered.
+            }
+
+            return false;
+        } finally {
+            AdvisoryLock::release($pdo, self::DELIVERY_LOCK_NAME);
+        }
     }
 
     /**
@@ -450,14 +514,83 @@ class GitHubWebhookService
             return ['status' => 'ignored', 'reason' => 'repository_mismatch'];
         }
 
-        // A signed push of the configured branch IS a fresh look at it: the
-        // page's « Dernière vérification » on the development channel reads
-        // this pair (issue #1869), so it never needs to ask GitHub itself.
-        // isConfiguredRepository() just matched the payload's repository
-        // against the settings, so the tracked source is the one read.
+        // The payload says WHICH branch moved; it no longer says where to
+        // (issue #1873). GitHub neither orders nor de-duplicates its
+        // deliveries, and its delivery log lets anyone holding a signed body
+        // send it again: an older push arriving after a newer one used to
+        // supersede the newer install, mark it « Ignorée », then wait 45
+        // minutes for an artifact dev-build.yml had already deleted. The
+        // branch's head, read from GitHub now, is the same answer whichever
+        // event asks — so an old, repeated or replayed one resolves to what is
+        // already installed or queued, and does nothing.
+        return $this->queueDevBranchHead($pushedBranch, $repoFullName, 'push');
+    }
+
+    /**
+     * The catch-up after a development install (issue #1873): a push that
+     * arrived while the install ran was ignored (`update_in_progress`), and
+     * nothing else would ever come back for it — the branch's last push of
+     * the day stayed uninstalled until the next one. Called once by
+     * Task\InstallUpdateHandler when a development build finishes; the head
+     * it reads is either what was just installed (nothing to do) or newer.
+     *
+     * @return array{status: string, reason?: string}
+     */
+    public function catchUpDevBranch(): array
+    {
+        $enabled = (bool) ((int) ($this->settings->get('auto_update_enabled') ?: '0'));
+        $level = (string) ($this->settings->get('auto_update_level') ?: 'minor');
+        if (!$enabled || $level !== 'dev') {
+            return ['status' => 'ignored', 'reason' => 'dev_mode_disabled'];
+        }
+
+        $owner = trim((string) ($this->settings->get('update_github_owner') ?: ''));
+        $repo = trim((string) ($this->settings->get('update_github_repo') ?: ''));
+        if ($owner === '' || $repo === '') {
+            return ['status' => 'ignored', 'reason' => 'repository_mismatch'];
+        }
+
+        $branch = (string) ($this->settings->get('dev_update_branch') ?: 'main');
+
+        return $this->queueDevBranchHead($branch, $owner . '/' . $repo, 'catch_up');
+    }
+
+    /**
+     * Queues the install of $branch's head as GitHub reports it now —
+     * unless it is already installed, already queued, or an install is
+     * running (the catch-up comes back for it when that one finishes).
+     *
+     * @param 'push'|'catch_up' $trigger
+     * @return array{status: string, reason?: string}
+     */
+    private function queueDevBranchHead(string $branch, string $repoFullName, string $trigger): array
+    {
+        $subject = $trigger === 'push' ? 'Push ignoré' : 'Rattrapage de la branche ignoré';
+
+        // Never the payload's commit as a fallback: trusting it whenever
+        // GitHub is slow to answer would reopen the very ordering this reads
+        // the head to close. The next push, or the catch-up, reads again.
+        $head = $this->readBranchHead($branch);
+        if ($head === null) {
+            $this->journalService->log(
+                'core',
+                'auto_update_skipped',
+                'warning',
+                $subject . ' : la tête de la branche n\'a pas pu être lue sur GitHub',
+                ['branch' => $branch]
+            );
+            return ['status' => 'ignored', 'reason' => 'head_unavailable'];
+        }
+
+        // A head read from GitHub IS a fresh look at the branch: the page's
+        // « Dernière vérification » on the development channel reads this
+        // pair (issue #1869), so it never needs to ask GitHub itself. The
+        // caller matched the repository against the settings (the push path
+        // through isConfiguredRepository(), the catch-up by reading them), so
+        // the tracked source is the one read.
         DevBranchObservation::record(
             $this->settings,
-            'dev-' . substr($sha, 0, 7),
+            $head->shortVersion(),
             DevBranchObservation::currentSource($this->settings)
         );
 
@@ -469,45 +602,23 @@ class GitHubWebhookService
         // in-progress one. Only a manual "Installer maintenant"
         // (MaintenanceController::installUpdate()/installDevBranchUpdate())
         // is allowed to force a new attempt regardless — that path never
-        // calls this method. The superseded push's commit isn't lost: the
-        // next push (or a manual install) picks up whatever is then
-        // current, and Task\InstallUpdateHandler::markOtherInProgressAsFailed()
-        // cleans up this row the moment that next attempt actually starts.
+        // calls this method. The ignored push is not lost: the running
+        // install calls catchUpDevBranch() when it finishes (issue #1873).
         if ($this->updateHistoryRepository->findInProgress() !== null) {
             $this->journalService->log(
                 'core',
                 'auto_update_skipped',
                 'info',
-                'Push ignoré : une mise à jour est déjà en cours d\'installation',
-                ['branch' => $pushedBranch, 'sha' => $sha]
+                $subject . ' : une mise à jour est déjà en cours d\'installation',
+                ['branch' => $branch, 'version_to' => $head->shortVersion()]
             );
             return ['status' => 'ignored', 'reason' => 'update_in_progress'];
         }
 
-        $shortSha = substr($sha, 0, 7);
-        $versionTo = 'dev-' . $shortSha;
-
-        // The CI-built artifact, NOT GitHub's zipball of the commit.
-        //
-        // The zipball is the git tree: it has no vendor/ (gitignored) and
-        // it does have tests/, .github/, bootstrap/ and scripts/, all of
-        // which used to be copied onto a production webroot. Worse,
-        // Task\InstallUpdateHandler::installFiles() copies additively — so
-        // the live vendor/ was never replaced while composer.lock on disk
-        // was, and a site could run months-old dependencies against
-        // months-newer code with nothing to show for it. Measured on
-        // scoutmagic.be: vendor/'s mtime never moved off the original
-        // install date across roughly 40 dev updates.
-        //
-        // .github/workflows/dev-build.yml publishes the same artifact
-        // scripts/release.sh builds (both call scripts/build-artifact.sh),
-        // as an asset of the rolling `dev-latest` prerelease. It is FLAT,
-        // exactly like a release artifact — no wrapping
-        // "{owner}-{repo}-{sha}/" directory — which is why source_type is
-        // 'release' and not 'branch': resolveBranchArchiveRoot() exists
-        // for the zipball's shape and must never be applied to this one.
-        $downloadUrl = self::devArtifactUrl($repoFullName, $sha);
         $installedVersion = VersionFile::read($this->basePath);
+        if ($head->shortVersion() === $installedVersion) {
+            return ['status' => 'ignored', 'reason' => 'up_to_date'];
+        }
 
         // Used to be hardcoded false, which made the "dépendances mises à
         // jour" column of the update history a constant "non" on the dev
@@ -517,7 +628,7 @@ class GitHubWebhookService
         // carries vendor/ itself, so this flag is a statement about what
         // happened, not a precondition for installing, and it must never
         // be the reason a push does not install.
-        $dependenciesChanged = $this->composerLockChanged($installedVersion, $sha, false);
+        $dependenciesChanged = $this->composerLockChanged($installedVersion, $head->sha, false);
 
         // Same target already alive (issue #1869) — typically an
         // « Installer maintenant » clicked for this very commit while it
@@ -525,18 +636,62 @@ class GitHubWebhookService
         // with the manual entry points, so they cannot interleave either.
         return $this->requestGuard()->serialized(function () use (
             $installedVersion,
-            $versionTo,
-            $downloadUrl,
+            $head,
             $dependenciesChanged,
-            $pushedBranch
+            $branch,
+            $repoFullName,
+            $trigger,
+            $subject
         ): array {
+            // Two pushes seconds apart each read the head before taking the
+            // lock; the one that read first may get it second, and would then
+            // replace the newer install with the older one (issue #1873).
+            // Only when another push install is queued for a DIFFERENT commit
+            // is the order in doubt, and only then is the head read again —
+            // GitHub is not called under the lock otherwise. A failed second
+            // read keeps the first: it is seconds old and came from GitHub.
+            $queuedVersion = $this->queuedPushInstallVersion();
+            if ($queuedVersion !== null && $queuedVersion !== $head->shortVersion()) {
+                $current = $this->readBranchHead($branch);
+                if ($current !== null && $current->sha !== $head->sha) {
+                    $head = $current;
+                    if ($head->shortVersion() === $installedVersion) {
+                        return ['status' => 'ignored', 'reason' => 'up_to_date'];
+                    }
+                    $dependenciesChanged = $this->composerLockChanged($installedVersion, $head->sha, false);
+                }
+            }
+
+            $versionTo = $head->shortVersion();
+
+            // The CI-built artifact, NOT GitHub's zipball of the commit.
+            //
+            // The zipball is the git tree: it has no vendor/ (gitignored) and
+            // it does have tests/, .github/, bootstrap/ and scripts/, all of
+            // which used to be copied onto a production webroot. Worse,
+            // Task\InstallUpdateHandler::installFiles() copies additively — so
+            // the live vendor/ was never replaced while composer.lock on disk
+            // was, and a site could run months-old dependencies against
+            // months-newer code with nothing to show for it. Measured on
+            // scoutmagic.be: vendor/'s mtime never moved off the original
+            // install date across roughly 40 dev updates.
+            //
+            // .github/workflows/dev-build.yml publishes the same artifact
+            // scripts/release.sh builds (both call scripts/build-artifact.sh),
+            // as an asset of the rolling `dev-latest` prerelease. It is FLAT,
+            // exactly like a release artifact — no wrapping
+            // "{owner}-{repo}-{sha}/" directory — which is why source_type is
+            // 'release' and not 'branch': resolveBranchArchiveRoot() exists
+            // for the zipball's shape and must never be applied to this one.
+            $downloadUrl = self::devArtifactUrl($repoFullName, $head->sha);
+
             if ($this->requestGuard()->liveAttempt($versionTo, $downloadUrl) !== null) {
                 $this->journalService->log(
                     'core',
                     'auto_update_skipped',
                     'info',
-                    'Push ignoré : une installation de cette même version est déjà prévue ou en cours',
-                    ['branch' => $pushedBranch, 'version_to' => $versionTo]
+                    $subject . ' : une installation de cette même version est déjà prévue ou en cours',
+                    ['branch' => $branch, 'version_to' => $versionTo]
                 );
                 return ['status' => 'ignored', 'reason' => 'already_scheduled'];
             }
@@ -557,10 +712,12 @@ class GitHubWebhookService
             // still legitimately both be due and would then both copy an
             // extracted archive over the live install directory around the
             // same time. This dedup avoids ever creating that situation in the
-            // first place.
+            // first place. What replaces it is the branch's head as GitHub
+            // reported it under this lock, so « plus récente » is now true
+            // rather than assumed from the order events arrived in (#1873).
             $this->supersedeQueuedInstall(
                 self::PUSH_INSTALL_REFERENCE,
-                'Installation remplacée : un push plus récent est arrivé avant qu\'elle ne démarre.'
+                'Installation remplacée : une version plus récente de la branche est arrivée avant qu\'elle ne démarre.'
             );
             $this->schedulerService->scheduleAfter(
                 'core',
@@ -596,12 +753,45 @@ class GitHubWebhookService
                 'core',
                 'auto_update_scheduled',
                 'info',
-                'Installation immédiate planifiée suite à un push sur la branche de développement',
-                ['branch' => $pushedBranch, 'version_from' => $installedVersion, 'version_to' => $versionTo]
+                $trigger === 'push'
+                    ? 'Installation immédiate planifiée suite à un push sur la branche de développement'
+                    : 'Installation planifiée : la branche de développement a avancé pendant la mise à jour précédente',
+                ['branch' => $branch, 'version_from' => $installedVersion, 'version_to' => $versionTo]
             );
 
             return ['status' => 'ok'];
-        }) ?? $this->requestBusy(['branch' => $pushedBranch, 'version_to' => $versionTo]);
+        }) ?? $this->requestBusy(['branch' => $branch, 'version_to' => $head->shortVersion()]);
+    }
+
+    /**
+     * The branch's head as GitHub reports it now, or null when it cannot be
+     * read (unreachable, refused, branch gone).
+     */
+    private function readBranchHead(string $branch): ?CommitInfo
+    {
+        try {
+            return $this->releaseClient()->getLatestCommit($branch);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * The version the push chain's still-unstarted install is waiting to
+     * install, if there is one.
+     */
+    private function queuedPushInstallVersion(): ?string
+    {
+        $queued = $this->schedulerService->findLive('core', 'install_update', self::PUSH_INSTALL_REFERENCE);
+        if ($queued === null) {
+            return null;
+        }
+
+        $payload = json_decode((string) ($queued['payload'] ?? ''), true);
+        $historyId = is_array($payload) ? (int) ($payload['history_id'] ?? 0) : 0;
+        $history = $historyId > 0 ? $this->updateHistoryRepository->findById($historyId) : null;
+
+        return $history !== null && $history->status === 'pending' ? $history->versionTo : null;
     }
 
     /**
