@@ -54,15 +54,19 @@ final class CalendarPersonalDataProvider implements PersonalDataProvider
         $accounts = $subject->userAccountIds();
 
         return new PersonalDataExport([
-            new PersonalDataBlock('Abonnement personnel à l\'agenda', array_map(
-                static fn(array $token): array => [
-                    'Créé le' => $token['created_at'],
-                    'Première consultation observée (UTC)' => $token['first_fetched_at'] ?? 'aucune',
-                    'Dernière consultation observée (UTC)' => $token['last_fetched_at'] ?? 'aucune',
-                ],
-                $this->repository->personalTokensOf($accounts)
-            ), 'Le lien d\'abonnement lui-même n\'est pas recopié : il donne accès à votre agenda. '
-                . 'Les deux consultations servent seulement à ne plus vous proposer de vous abonner.'),
+            new PersonalDataBlock(
+                'Abonnement personnel à l\'agenda',
+                array_map(
+                    static fn(array $token): array => [
+                        'Créé le' => $token['created_at'],
+                        'Première consultation observée (UTC)' => $token['first_fetched_at'] ?? 'aucune',
+                        'Dernière consultation observée (UTC)' => $token['last_fetched_at'] ?? 'aucune',
+                    ],
+                    $this->repository->personalTokensOf($accounts)
+                ),
+                'Le lien d\'abonnement lui-même n\'est pas recopié : il donne accès à votre agenda. '
+                    . 'Les deux consultations servent seulement à ne plus vous proposer de vous abonner.'
+            ),
             new PersonalDataBlock(
                 'Évènements que vous avez ajoutés à l\'agenda',
                 array_map(static fn(array $row): array => [
