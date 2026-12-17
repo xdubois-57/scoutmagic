@@ -45,6 +45,38 @@ final class CalendarPrivacyTest extends ModulePrivacyTestCase
         $this->assertStringNotContainsString('jeton-du-chef', (string) json_encode($tokens->records), 'A credential is never copied out.');
     }
 
+    /**
+     * #1867: the two fetches recorded to presume a subscription are the
+     * account's data, copied out with the link they describe — the link
+     * itself still never.
+     */
+    public function testTheObservedFetchesAreCopiedWithoutTheLink(): void
+    {
+        $chef = $this->account('chef@example.org');
+        $this->token($chef, 'jeton-du-chef');
+        $this->pdo->prepare(
+            'UPDATE calendar_personal_tokens SET first_fetched_at = ?, last_fetched_at = ? WHERE user_account_id = ?'
+        )->execute(['2026-12-01 08:00:00', '2026-12-01 14:00:00', $chef]);
+
+        $export = (new CalendarPersonalDataProvider($this->context))->export(new PrivacySubject([], [$chef]));
+
+        $record = self::block($export, 'Abonnement personnel à l\'agenda')->records[0];
+        $this->assertSame('2026-12-01 08:00:00', $record['Première consultation observée (UTC)']);
+        $this->assertSame('2026-12-01 14:00:00', $record['Dernière consultation observée (UTC)']);
+        $this->assertStringNotContainsString('jeton-du-chef', (string) json_encode($record));
+    }
+
+    public function testALinkNeverFetchedSaysSo(): void
+    {
+        $chef = $this->account('chef@example.org');
+        $this->token($chef, 'jeton-du-chef');
+
+        $export = (new CalendarPersonalDataProvider($this->context))->export(new PrivacySubject([], [$chef]));
+
+        $record = self::block($export, 'Abonnement personnel à l\'agenda')->records[0];
+        $this->assertSame('aucune', $record['Première consultation observée (UTC)']);
+    }
+
     public function testThePreviewCountsAndTheErasureKeepsTheAgenda(): void
     {
         $chef = $this->account('chef@example.org');

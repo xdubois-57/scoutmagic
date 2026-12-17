@@ -656,6 +656,92 @@ class CalendarPublicControllerTest extends TestCase
         $this->assertStringNotContainsString('BEGIN:VEVENT', $response->getBody());
     }
 
+    // ---- the fetches that presume a subscription (#1867) ----
+
+    /** @return array{0: int, 1: string} an account and its personal link's token */
+    private function accountWithAPersonalLink(): array
+    {
+        $accountId = (new UserAccountRepository($this->pdo, $this->encryption))->create('feed@test.be')->id;
+
+        return [$accountId, $this->personalFeedService->getOrCreateToken($accountId)];
+    }
+
+    /** @return array{first_fetched_at: ?string, last_fetched_at: ?string} */
+    private function fetchesOf(int $accountId): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT first_fetched_at, last_fetched_at FROM calendar_personal_tokens WHERE user_account_id = ?'
+        );
+        $stmt->execute([$accountId]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        \assert(is_array($row));
+
+        return ['first_fetched_at' => $row['first_fetched_at'], 'last_fetched_at' => $row['last_fetched_at']];
+    }
+
+    public function testServingAPersonalFeedRecordsItsFetchEvenWithNoEventInIt(): void
+    {
+        [$accountId, $token] = $this->accountWithAPersonalLink();
+
+        $response = $this->controller->personalFeed(
+            new Request('GET', '/calendar/feed/personal/' . $token . '.ics', [], [], [], []),
+            ['token' => $token]
+        );
+
+        $this->assertStringNotContainsString('BEGIN:VEVENT', $response->getBody());
+        $this->assertNotNull($this->fetchesOf($accountId)['first_fetched_at']);
+    }
+
+    public function testOpeningTheCalendarPageIsNoFetchOfTheFeed(): void
+    {
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+        [$accountId] = $this->accountWithAPersonalLink();
+        AuthSession::login($accountId, 'feed@test.be', 'identified');
+
+        try {
+            $this->controller->index(new Request('GET', '/calendar', [], [], [], []), []);
+        } finally {
+            AuthSession::logout();
+        }
+
+        $this->assertSame(['first_fetched_at' => null, 'last_fetched_at' => null], $this->fetchesOf($accountId));
+    }
+
+    public function testAnUnknownTokenAndTheOtherFeedsRecordNothing(): void
+    {
+        [$accountId] = $this->accountWithAPersonalLink();
+        $unitToken = $this->calendarService->getOrCreateUnitFeedToken();
+
+        $this->controller->personalFeed(
+            new Request('GET', '/calendar/feed/personal/nope.ics', [], [], [], []),
+            ['token' => 'nope']
+        );
+        $this->controller->unitFeed(
+            new Request('GET', '/calendar/feed/unit/x.ics', [], [], [], []),
+            ['token' => $unitToken]
+        );
+
+        $this->assertSame(['first_fetched_at' => null, 'last_fetched_at' => null], $this->fetchesOf($accountId));
+    }
+
+    public function testAFeedWhoseAccountIsGoneRecordsNothing(): void
+    {
+        [$accountId, $token] = $this->accountWithAPersonalLink();
+        // The cascade would delete the row with the account; SQLite in the
+        // tests does not enforce it, which leaves exactly the orphan link
+        // the service must not count.
+        $this->pdo->prepare('DELETE FROM user_accounts WHERE id = ?')->execute([$accountId]);
+
+        $this->controller->personalFeed(
+            new Request('GET', '/calendar/feed/personal/' . $token . '.ics', [], [], [], []),
+            ['token' => $token]
+        );
+
+        $this->assertSame(['first_fetched_at' => null, 'last_fetched_at' => null], $this->fetchesOf($accountId));
+    }
+
     // ---- the name a calendar app shows for the subscription (#1344) ----
 
     private const LONG_UNIT_NAME = 'Unité Saint-Georges, Les Aigles de la Vallée — Compagnie du Haut-Pays et de la Rivière';

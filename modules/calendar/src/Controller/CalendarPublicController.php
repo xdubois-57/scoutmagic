@@ -265,7 +265,7 @@ class CalendarPublicController extends AbstractController
         // (§6.30, §6.32). Enriching the existing personal feed rather than
         // adding a second one is deliberate: two feeds would mean two links
         // to subscribe to and two chances to see the same booking twice.
-        return $this->icsResponse(
+        $response = $this->icsResponse(
             $this->unitName,
             $events,
             $this->personalFeedService->getVirtualEventsForToken(
@@ -274,6 +274,14 @@ class CalendarPublicController extends AbstractController
                 $this->virtualEventRegistry
             )
         );
+
+        // Only once the feed exists: a fetch that failed to build one is
+        // nothing a subscribed agenda received (#1867).
+        if ($request->getMethod() === 'GET') {
+            $this->personalFeedService->recordFeedFetch($token);
+        }
+
+        return $response;
     }
 
     /**

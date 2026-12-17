@@ -51,6 +51,16 @@ qu'à l'abonnement, il faut s'abonner de nouveau pour le voir changer.
 > « Régénérer le lien » rend l'ancien inutilisable — il faudra alors
 > réabonner vos agendas avec le nouveau.
 
+Une fois votre agenda abonné, la carte « Bien démarrer » de l'accueil
+cesse d'elle-même de vous proposer « Abonner mon calendrier » : le site
+le **présume** quand votre lien a été consulté deux fois à au moins
+6 heures d'intervalle, ce que fait un agenda en se mettant à jour. Cela
+peut prendre un jour ou deux selon l'agenda ; « C'est fait » sur la
+carte n'oblige pas à attendre. Ce n'est qu'une présomption : le site ne
+sait pas si votre agenda est toujours abonné. Le site ne retient que la
+date de la première et de la dernière consultation de votre lien — ni
+adresse, ni appareil — et les oublie si vous le régénérez.
+
 ## Bon à savoir
 
 Les applications d'agenda ne se rafraîchissent que toutes les

@@ -10,7 +10,8 @@ Les faits structurés — finalité, données, base légale, durée — sont dé
 
 **Données traitées** :
 
-- Jeton ICS personnel (UUID cryptographique unique, stocké en clair dans la base de données, permet l'accès sans authentification)
+- Jeton ICS personnel (valeur aléatoire unique, chiffrée dans la base de données avec un index aveugle pour la retrouver, permet l'accès sans authentification)
+- Dates de la première et de la dernière consultation observées de ce lien (#1867) : deux consultations à au moins 6 heures d'intervalle font présumer qu'un agenda y est abonné, et la carte « Bien démarrer » de l'accueil cesse alors de proposer l'abonnement. Rien d'autre n'est retenu d'une consultation — ni adresse IP, ni application, ni appareil, ni historique — et rien n'est inscrit au journal. Ce n'est qu'une présomption : deux téléchargements faits à la main donnent le même signal, et une absence de consultation ne dit pas qu'un agenda s'est désabonné.
 - Adresse email du membre (relue depuis la fiche membre chiffrée pour l'envoi de rappels, jamais dupliquée ni stockée en clair dans les tables du module)
 - Événements créés par les chefs (titre, description, date, lieu) — visibles par tous les membres ayant un jeton
 
@@ -21,3 +22,4 @@ Les faits structurés — finalité, données, base légale, durée — sont dé
 ## Durées de conservation
 
 - **Jetons ICS (calendrier)** : Valides tant que le compte utilisateur existe. Peuvent être régénérés manuellement à tout moment.
+- **Dates de consultation du lien** : effacées quand le lien est régénéré (elles décrivent un lien, pas le compte) et supprimées avec le compte. La copie des données les contient, jamais le lien lui-même.

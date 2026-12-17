@@ -81,6 +81,37 @@ class PersonalFeedService
     }
 
     /**
+     * Note that the personal feed of $token was just served (#1867), so the
+     * home page's « Bien démarrer » card can presume an agenda subscribed
+     * once two fetches are far enough apart
+     * (CalendarPersonalTokenRepository::PRESUMED_SUBSCRIPTION_SECONDS).
+     *
+     * Called only once the feed has been generated. Counts nothing for a
+     * token that matches no link, or a link whose account is gone — those
+     * are served an empty calendar too, and nobody is behind them. A valid
+     * link whose feed is empty counts: a real subscriber may well have no
+     * event to see yet.
+     *
+     * **Never in the way of the feed.** The calendar has already been built
+     * when this runs; a database that refuses the write loses one
+     * observation, never the subscriber's agenda.
+     */
+    public function recordFeedFetch(string $token, ?\DateTimeImmutable $now = null): void
+    {
+        try {
+            $userAccountId = $this->tokenRepository->findUserAccountIdByToken($token);
+            if ($userAccountId === null || $this->userAccountRepository->findById($userAccountId) === null) {
+                return;
+            }
+
+            $this->tokenRepository->recordFeedFetch($userAccountId, $token, $now ?? new \DateTimeImmutable());
+        } catch (\PDOException) {
+            // Deliberately silent: no journal line per fetch (#1867), and
+            // the next refresh records the same fact.
+        }
+    }
+
+    /**
      * How far the personal feed reaches, either way — the same bound the
      * public feeds use (§6.31).
      */

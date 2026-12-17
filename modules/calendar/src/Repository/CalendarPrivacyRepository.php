@@ -27,15 +27,23 @@ class CalendarPrivacyRepository
     }
 
     /**
+     * When each personal link was created, and the first and last fetch of
+     * it the site recorded (#1867) — never the token itself.
+     *
      * @param list<int> $accountIds
-     * @return list<string> when each personal token was created
+     * @return list<array{created_at: string, first_fetched_at: ?string, last_fetched_at: ?string}>
      */
     public function personalTokensOf(array $accountIds): array
     {
         return array_map(
-            static fn(array $row): string => (string) $row['created_at'],
+            static fn(array $row): array => [
+                'created_at' => (string) $row['created_at'],
+                'first_fetched_at' => $row['first_fetched_at'] !== null ? (string) $row['first_fetched_at'] : null,
+                'last_fetched_at' => $row['last_fetched_at'] !== null ? (string) $row['last_fetched_at'] : null,
+            ],
             $this->rows->fetchAll(
-                'SELECT created_at FROM calendar_personal_tokens WHERE user_account_id IN ({in}) ORDER BY id',
+                'SELECT created_at, first_fetched_at, last_fetched_at FROM calendar_personal_tokens '
+                    . 'WHERE user_account_id IN ({in}) ORDER BY id',
                 $accountIds
             )
         );

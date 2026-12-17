@@ -27,7 +27,8 @@ use Modules\Calendar\Repository\CalendarPrivacyRepository;
  *
  * - The **personal subscription token** is deleted (the key cascades with
  *   the account too; deleted here so the preview counts it). The token
- *   itself is a credential: the copy says it exists, never what it is.
+ *   itself is a credential: the copy says it exists, never what it is,
+ *   with the first and last fetch of it the site recorded (#1867).
  * - **Events the person wrote stay** — they are the unit's agenda — and
  *   lose their author. Their texts may name anybody; that is not counted.
  */
@@ -53,10 +54,19 @@ final class CalendarPersonalDataProvider implements PersonalDataProvider
         $accounts = $subject->userAccountIds();
 
         return new PersonalDataExport([
-            new PersonalDataBlock('Abonnement personnel à l\'agenda', array_map(
-                static fn(string $createdAt): array => ['Créé le' => $createdAt],
-                $this->repository->personalTokensOf($accounts)
-            ), 'Le lien d\'abonnement lui-même n\'est pas recopié : il donne accès à votre agenda.'),
+            new PersonalDataBlock(
+                'Abonnement personnel à l\'agenda',
+                array_map(
+                    static fn(array $token): array => [
+                        'Créé le' => $token['created_at'],
+                        'Première consultation observée (UTC)' => $token['first_fetched_at'] ?? 'aucune',
+                        'Dernière consultation observée (UTC)' => $token['last_fetched_at'] ?? 'aucune',
+                    ],
+                    $this->repository->personalTokensOf($accounts)
+                ),
+                'Le lien d\'abonnement lui-même n\'est pas recopié : il donne accès à votre agenda. '
+                    . 'Les deux consultations servent seulement à ne plus vous proposer de vous abonner.'
+            ),
             new PersonalDataBlock(
                 'Évènements que vous avez ajoutés à l\'agenda',
                 array_map(static fn(array $row): array => [

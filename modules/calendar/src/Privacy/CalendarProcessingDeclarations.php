@@ -41,14 +41,16 @@ final class CalendarProcessingDeclarations implements ProcessingDeclarationProvi
                 [DataSubjectCategory::Staff, DataSubjectCategory::AccountHolder],
                 [
                     'Auteur d\'un évènement ; titre, lieu et description, qui peuvent nommer une personne',
-                    'Lien d\'abonnement personnel d\'un compte',
+                    'Lien d\'abonnement personnel d\'un compte, et les dates de sa première et de sa dernière '
+                        . 'consultation observées, pour présumer qu\'un agenda y est abonné',
                 ],
                 'Le staff',
                 ['Les membres et les familles connectés, selon l\'agenda'],
                 [LegalBasis::LegitimateInterest],
                 RetentionRule::described(
                     'Évènements : tant que l\'unité ne les supprime pas. '
-                        . 'Lien d\'abonnement : tant que le compte existe.',
+                        . 'Lien d\'abonnement : tant que le compte existe ; ses dates de consultation, '
+                        . 'jusqu\'à ce que le lien soit régénéré.',
                     false
                 )
             ),
