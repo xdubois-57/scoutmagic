@@ -732,7 +732,7 @@ class InboundMailService implements InboundMailInterface
                 // deletes the `files` row alone, so the retention this
                 // method exists to honour removed the record of an
                 // attachment and left the attachment itself on disk.
-                $this->fileStorage?->delete($fileId);
+                $this->fileStorage?->tryDelete($fileId);
                 continue;
             }
 
