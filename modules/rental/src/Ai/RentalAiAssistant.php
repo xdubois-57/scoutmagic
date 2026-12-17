@@ -75,7 +75,8 @@ class RentalAiAssistant
             "Lis l'index affiché sur ce compteur. Réponds uniquement par le nombre affiché, "
                 . "avec ses décimales s'il y en a, sans unité et sans phrase. "
                 . "Si l'index n'est pas lisible avec certitude, réponds exactement : ILLISIBLE.",
-            [['mime_type' => $mimeType, 'data' => $imageBytes]]
+            // The providers take the image base64-encoded, as finance's receipts do.
+            [['mime_type' => $mimeType, 'data' => base64_encode($imageBytes)]]
         );
     }
 

@@ -272,6 +272,25 @@ class RentalAiControllerTest extends TestCase
 
     // ── Meter ───────────────────────────────────────────────────────────
 
+    public function testTheThreeRoutesAreDeclaredForAnIdentifiedAccountAndPostOnly(): void
+    {
+        $manifest = json_decode((string) file_get_contents(dirname(__DIR__, 4) . '/modules/rental/module.json'), true);
+        $found = [];
+        foreach ($manifest['routes'] as $route) {
+            if (in_array($route['path'], [self::METER, self::MISSING, self::SUMMARY], true)) {
+                $found[$route['path']] = $route;
+            }
+        }
+
+        $this->assertCount(3, $found);
+        foreach ($found as $path => $route) {
+            // The asset's managers are checked inside the controller; the
+            // route only asks for a signed-in account, and never answers a GET.
+            $this->assertSame('POST', $route['method'], $path);
+            $this->assertSame('identified', $route['role_min'], $path);
+        }
+    }
+
     public function testADialPhotoComesBackAsTheValueAFieldHolds(): void
     {
         $this->photo();
