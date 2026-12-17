@@ -211,6 +211,7 @@ class RentalRequestControllerTest extends TestCase
             RentalTestHelper::bookingAudit($this->pdo, $this->encryption),
             $this->editableContentService,
             $fileRepository,
+            new \Core\File\EncryptedFileStorageService($fileRepository, $this->encryption, $this->storagePath),
             new \Core\File\AttachedFileRemover($fileRepository, $this->storagePath),
             new \Core\Pdf\DocumentPdfService(),
             new \Core\Security\HtmlSanitizer(),
@@ -290,7 +291,7 @@ class RentalRequestControllerTest extends TestCase
             ),
             $this->signedContractService,
             $this->documentService,
-            new \Core\File\UploadHandler($fileRepository, $this->storagePath),
+            \Tests\Support\EncryptingUploads::handler($fileRepository, $this->storagePath),
             // A contract the booking has outgrown is voided (#708, IT-20).
             new \Modules\Rental\Service\RentalContractValidityService(
                 $this->documentService,

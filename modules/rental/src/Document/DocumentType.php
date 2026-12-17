@@ -63,6 +63,31 @@ enum DocumentType: string
     }
 
     /**
+     * Whether a file of this type is stored encrypted at rest (issue
+     * #1733): every document of a booking — a contract, an invoice, a
+     * renter's copy, a certificate — but not the photos of a reading or of
+     * the premises, which stay in clear like every photo of the site (the
+     * maintainer's decision, SECURITY.md) and get their `thumb` derivative.
+     */
+    public function isEncryptedAtRest(): bool
+    {
+        return $this !== self::PHOTO && $this !== self::METER_READING;
+    }
+
+    /**
+     * The types whose files stay in clear — {@see isEncryptedAtRest()}.
+     *
+     * @return list<string>
+     */
+    public static function storedInClear(): array
+    {
+        return array_values(array_map(
+            static fn(self $type): string => $type->value,
+            array_filter(self::cases(), static fn(self $type): bool => !$type->isEncryptedAtRest())
+        ));
+    }
+
+    /**
      * Whether this type is produced by the module from a template, and
      * therefore versioned and never overwritten (§6.25).
      */

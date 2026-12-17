@@ -292,7 +292,7 @@ final class ScheduledRentalMailTest extends TestCase
             new MailboxErrorFormatter(),
             $factory,
             new AnalysisResultApplier($this->messageRepository),
-            new UploadHandler(new FileRepository($this->pdo), $this->storagePath),
+            \Tests\Support\EncryptingUploads::handler(new FileRepository($this->pdo), $this->storagePath),
             null,
             null,
             null,

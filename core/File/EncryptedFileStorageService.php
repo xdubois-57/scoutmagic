@@ -25,6 +25,16 @@ use Core\Security\Role;
  */
 class EncryptedFileStorageService
 {
+    /**
+     * The largest encrypted file this site will hand out: an AES-256-GCM
+     * blob authenticates the whole file against a single tag, so it is
+     * decrypted whole in memory to be served (audit M10). Read by
+     * `FileController` before it decrypts, and by
+     * `FileEncryptionMigrator`, which leaves a larger file as it is
+     * rather than make it unservable.
+     */
+    public const MAX_SERVABLE_BYTES = 128 * 1024 * 1024;
+
     private const EXTENSION_BY_MIME = [
         'application/pdf' => 'pdf',
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'docx',
@@ -80,19 +90,28 @@ class EncryptedFileStorageService
             throw new \RuntimeException('Impossible d\'écrire le fichier chiffré sur le disque.');
         }
 
-        return $this->fileRepository->create(
-            $relativePath,
-            $originalName,
-            $mimeType,
-            strlen($content),
-            $roleMin,
-            $moduleId,
-            $createdBy,
-            true,
-            $ownerMemberId,
-            $ownerType,
-            $ownerId
-        );
+        // A row the database refuses would leave the blob with nothing
+        // pointing at it — the orphan UploadHandler stopped leaving in
+        // issue #1466, and which every encrypted upload now goes through
+        // here (issue #1733).
+        try {
+            return $this->fileRepository->create(
+                $relativePath,
+                $originalName,
+                $mimeType,
+                strlen($content),
+                $roleMin,
+                $moduleId,
+                $createdBy,
+                true,
+                $ownerMemberId,
+                $ownerType,
+                $ownerId
+            );
+        } catch (\Throwable $e) {
+            @unlink($this->storagePath . '/' . $relativePath);
+            throw $e;
+        }
     }
 
     /**
@@ -114,6 +133,45 @@ class EncryptedFileStorageService
         }
 
         return $this->encryption->decrypt($raw, 'file_storage');
+    }
+
+    /**
+     * The plaintext of bytes read from a file whose row still says « in
+     * clear », when those bytes are in fact this service's ciphertext: the
+     * migration renames its blob over the file before it sets the flag, and
+     * a pass killed in between leaves it so until the next one (issue
+     * #1733). Null for bytes that do not decrypt, which are the file itself:
+     * AES-GCM authenticates, so plaintext is never mistaken for a blob.
+     */
+    public function plaintextIfBlob(string $bytes): ?string
+    {
+        try {
+            return $this->encryption->decrypt($bytes, 'file_storage');
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * Whether the row says the file is encrypted NOW — for a reader that
+     * loaded the record earlier and is about to derive something in clear
+     * from it (FileController's thumbnail cache, issue #1733).
+     */
+    public function isStoredEncrypted(int $fileId): bool
+    {
+        return $this->fileRepository->findById($fileId)?->encrypted === true;
+    }
+
+    /**
+     * Encrypts, where it lies, a file stored in clear — what the background
+     * migration does, for a caller that cannot wait for it (a rental photo
+     * reclassified as a document, issue #1733). One of the
+     * FileEncryptionMigrator outcomes.
+     */
+    public function encryptInPlace(int $fileId): string
+    {
+        return (new FileEncryptionMigrator($this->fileRepository, $this->encryption, $this->storagePath))
+            ->encrypt($fileId);
     }
 
     /**

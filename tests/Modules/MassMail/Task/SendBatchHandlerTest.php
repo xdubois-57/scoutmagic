@@ -532,6 +532,79 @@ class SendBatchHandlerTest extends TestCase
         $this->assertContains('member0@test.be', $sentTo);
     }
 
+    /**
+     * An attachment is stored encrypted (issue #1733): what leaves is the
+     * document itself, from a copy decrypted for the batch and gone once
+     * the batch is over — never the ciphertext.
+     */
+    public function testAnEncryptedAttachmentLeavesDecryptedAndItsCopyIsGoneAfterTheBatch(): void
+    {
+        $this->pdo->exec('DELETE FROM mass_mail_deliveries WHERE id NOT IN (SELECT MIN(id) FROM mass_mail_deliveries)');
+        $storage = new \Core\File\EncryptedFileStorageService(
+            new \Core\File\FileRepository($this->pdo),
+            $this->encryption,
+            sys_get_temp_dir()
+        );
+        $fileId = $storage->store('Programme du camp', 'text/plain', 'programme.txt', 'mass_mail_test', 'chief');
+        $this->pdo->prepare('INSERT INTO mass_mail_attachments (email_id, file_id) VALUES (?, ?)')
+            ->execute([$this->emailId, $fileId]);
+
+        $sent = [];
+        $mailService = $this->mailServiceDouble();
+        $mailService->method('send')->willReturnCallback(
+            function (string $to, string $subject, string $html, string $text, ?string $replyTo, array $attachments) use (&$sent): void {
+                foreach ($attachments as $attachment) {
+                    $sent[] = [
+                        'path' => $attachment['path'],
+                        'name' => $attachment['name'],
+                        'content' => file_get_contents($attachment['path']),
+                    ];
+                }
+            }
+        );
+
+        try {
+            (new SendBatchHandler())->handle([], $this->buildContext($mailService));
+        } finally {
+            $storage->delete($fileId);
+        }
+
+        self::assertCount(1, $sent);
+        self::assertSame('programme.txt', $sent[0]['name']);
+        self::assertSame('Programme du camp', $sent[0]['content']);
+        self::assertFileDoesNotExist($sent[0]['path']);
+    }
+
+    /**
+     * An attachment that cannot be decrypted fails its message — never the
+     * ciphertext, and never the whole queue held up behind it.
+     */
+    public function testAnUnreadableAttachmentFailsItsMessageAndTheBatchGoesOn(): void
+    {
+        $storage = new \Core\File\EncryptedFileStorageService(
+            new \Core\File\FileRepository($this->pdo),
+            new EncryptionService(str_repeat('c', 32), str_repeat('d', 32)),
+            sys_get_temp_dir()
+        );
+        $fileId = $storage->store('Programme', 'text/plain', 'programme.txt', 'mass_mail_test', 'chief');
+        $this->pdo->prepare('INSERT INTO mass_mail_attachments (email_id, file_id) VALUES (?, ?)')
+            ->execute([$this->emailId, $fileId]);
+        $mailService = $this->mailServiceDouble();
+        $mailService->expects($this->never())->method('send');
+
+        try {
+            (new SendBatchHandler())->handle([], $this->buildContext($mailService));
+        } finally {
+            $storage->delete($fileId);
+        }
+
+        $statuses = $this->pdo->query('SELECT status, error_message FROM mass_mail_deliveries ORDER BY id')
+            ->fetchAll(\PDO::FETCH_ASSOC);
+        self::assertSame('error', $statuses[0]['status']);
+        self::assertStringContainsString('pièce jointe', (string) $statuses[0]['error_message']);
+        self::assertSame('error', $statuses[1]['status'], 'the next message was reached too');
+    }
+
     public function testDoesNotRescheduleWhenNoPendingRemain(): void
     {
         // Shrink to 1 recipient so a single batch (size 2) drains everything.

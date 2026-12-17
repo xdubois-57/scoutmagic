@@ -102,7 +102,14 @@ class MassMailService
          * waiting, which is the cautious answer — « Renvoyer » stays
          * refused.
          */
-        private ?\Core\Mail\Transport\DeferredMailRepository $deferredQueue = null
+        private ?\Core\Mail\Transport\DeferredMailRepository $deferredQueue = null,
+        /**
+         * Reads an attachment whichever way it is stored (issue #1733: they
+         * are encrypted at rest). Nullable for the tests that never attach
+         * anything; without it an encrypted attachment is refused, never
+         * sent as its ciphertext.
+         */
+        private ?\Core\File\StoredFileReader $storedFiles = null
     ) {
     }
 
@@ -889,10 +896,11 @@ class MassMailService
             // This message is the one thing a chief inspects to know what
             // recipients get, so a divergence here is worse than elsewhere.
             $sender['reply_to'],
-            $this->buildAttachmentPayload($id),
+            $this->buildAttachmentPayload($id, $copies = $this->storedFiles?->plainCopies()),
             $sender['address'],
             $sender['name']
         );
+        $copies?->release();
     }
 
     /**
@@ -1990,9 +1998,15 @@ class MassMailService
     }
 
     /**
+     * The attachments as `MailService` takes them: a readable plaintext
+     * path each — a decrypted copy, made by `$copies`, for an attachment
+     * stored encrypted (issue #1733). The caller releases the copies once
+     * the message is sent.
+     *
      * @return array<int, array{path: string, name: string}>
+     * @throws MassMailException when an encrypted attachment cannot be read
      */
-    public function buildAttachmentPayload(int $emailId): array
+    public function buildAttachmentPayload(int $emailId, ?\Core\File\PlainFileCopies $copies): array
     {
         $payload = [];
         foreach ($this->attachmentRepository->findByEmailId($emailId) as $attachment) {
@@ -2000,7 +2014,19 @@ class MassMailService
             if ($file === null) {
                 continue;
             }
-            $payload[] = ['path' => $this->storagePath . '/' . $file->relativePath, 'name' => $file->originalName];
+            $path = $copies?->pathOf($file->id);
+            // With copies, never the live path: a file in clear may turn into
+            // ciphertext before the message leaves (issue #1733).
+            if ($path === null && ($file->encrypted || $copies !== null)) {
+                throw new MassMailException(
+                    'La pièce jointe « ' . $file->originalName
+                        . ' » n\'a pas pu être lue : le message n\'est pas parti.'
+                );
+            }
+            $payload[] = [
+                'path' => $path ?? $this->storagePath . '/' . $file->relativePath,
+                'name' => $file->originalName,
+            ];
         }
         return $payload;
     }

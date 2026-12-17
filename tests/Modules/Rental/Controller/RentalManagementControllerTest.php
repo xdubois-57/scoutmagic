@@ -261,6 +261,7 @@ class RentalManagementControllerTest extends TestCase
             $bookingAudit,
             new \Core\View\EditableContentService(new \Core\View\EditableContentRepository($this->pdo)),
             $this->fileRepository,
+            new \Core\File\EncryptedFileStorageService($this->fileRepository, $this->encryption, $this->storagePath),
             new \Core\File\AttachedFileRemover($this->fileRepository, $this->storagePath),
             new \Core\Pdf\DocumentPdfService(),
             new \Core\Security\HtmlSanitizer(),
@@ -308,7 +309,7 @@ class RentalManagementControllerTest extends TestCase
             $this->paymentService,
             $this->documentService,
             $this->recordingMailService(),
-            new \Core\File\UploadHandler($this->fileRepository, $this->storagePath),
+            \Tests\Support\EncryptingUploads::handler($this->fileRepository, $this->storagePath),
             $this->stayService,
             null,
             null,
@@ -4093,7 +4094,7 @@ class RentalManagementControllerTest extends TestCase
     /** What a reader of the PDF sees, on one line. */
     private function renderedTextOf(\Modules\Rental\Document\RentalDocument $document): string
     {
-        $path = $this->documentService->absolutePath($document);
+        $path = $this->documentService->readablePath($document);
         $this->assertIsString($path);
         $text = (new \Core\File\PdfTextExtractor())->extractText((string) file_get_contents($path));
         $this->assertNotNull($text, 'the generated PDF carries no readable text layer');
@@ -4310,7 +4311,7 @@ class RentalManagementControllerTest extends TestCase
         $documents = $this->filePage(BookingPage::DOCUMENTS, 'local-saint-georges', $booking->id)->getBody();
         $this->assertStringNotContainsString('Générer une nouvelle version du', $documents);
 
-        unlink((string) $this->documentService->absolutePath($contract));
+        unlink((string) $this->documentService->storedPath($contract));
         $documents = $this->filePage(BookingPage::DOCUMENTS, 'local-saint-georges', $booking->id)->getBody();
         $this->assertStringContainsString('Générer une nouvelle version du', $documents);
     }
@@ -9326,7 +9327,7 @@ class RentalManagementControllerTest extends TestCase
         // the total it printed — not the contract it replaces (#1532).
         $replacement = $this->documentService->find((int) $sent->contractDocumentId);
         $this->assertNotNull($replacement);
-        $finalPath = $this->documentService->absolutePath($final);
+        $finalPath = $this->documentService->readablePath($final);
         $this->assertIsString($finalPath);
         $page = (string) preg_replace('/\s+/', ' ', (new \Smalot\PdfParser\Parser())->parseFile($finalPath)->getText());
         $this->assertStringContainsString(
@@ -9338,7 +9339,7 @@ class RentalManagementControllerTest extends TestCase
             ->findSnapshot($replacement->id);
         $this->assertIsString($printed['prix_total'] ?? null);
         $this->assertStringContainsString('Prix total : ' . $printed['prix_total'] . '.', $page);
-        $replacementPath = $this->documentService->absolutePath($replacement);
+        $replacementPath = $this->documentService->readablePath($replacement);
         $this->assertIsString($replacementPath);
         $this->assertStringContainsString((string) hash_file('sha256', $replacementPath), $page);
 

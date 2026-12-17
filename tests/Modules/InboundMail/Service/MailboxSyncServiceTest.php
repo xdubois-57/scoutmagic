@@ -113,7 +113,7 @@ class MailboxSyncServiceTest extends TestCase
             new MailboxErrorFormatter(),
             $factory,
             new AnalysisResultApplier($this->messageRepository),
-            $uploadHandler ?? new UploadHandler(new FileRepository($this->pdo), $this->storagePath),
+            $uploadHandler ?? \Tests\Support\EncryptingUploads::handler(new FileRepository($this->pdo), $this->storagePath),
             photoNormalizer: $normalizer,
             journal: $journal,
             maxMessageMb: $maxMessageMb
@@ -1468,7 +1468,7 @@ class MailboxSyncServiceTest extends TestCase
         $this->registry->register($this->claimEverything());
         $this->service = $this->createSyncService(
             journal: new JournalService(new JournalRepository($this->pdo)),
-            uploadHandler: new UploadHandler($files, $this->storagePath)
+            uploadHandler: \Tests\Support\EncryptingUploads::handler($files, $this->storagePath)
         );
         $this->addMessageWithAttachment(10, 'refus@example.be', self::pdfBytes(), 'facture.pdf');
 
@@ -1726,7 +1726,16 @@ class MailboxSyncServiceTest extends TestCase
                 private readonly \Throwable $failure,
                 private readonly int $slowOn
             ) {
-                parent::__construct($files, $storagePath);
+                parent::__construct(
+                    $files,
+                    $storagePath,
+                    null,
+                    new \Core\File\EncryptedFileStorageService(
+                        $files,
+                        \Tests\Support\EncryptingUploads::encryption(),
+                        $storagePath
+                    )
+                );
             }
 
             public function handle(
@@ -1739,7 +1748,8 @@ class MailboxSyncServiceTest extends TestCase
                 ?int $createdBy = null,
                 ?string $ownerType = null,
                 ?int $ownerId = null,
-                bool $reencodeImages = true
+                bool $reencodeImages = true,
+                bool $encryptAtRest = false
             ): int {
                 if (++$this->calls === $this->failOn) {
                     throw $this->failure;
@@ -1750,10 +1760,25 @@ class MailboxSyncServiceTest extends TestCase
 
                 return parent::handle(
                     $uploadedFile, $subDirectory, $allowedMimes, $maxSizeBytes, $roleMin,
-                    $moduleId, $createdBy, $ownerType, $ownerId, $reencodeImages
+                    $moduleId, $createdBy, $ownerType, $ownerId, $reencodeImages, $encryptAtRest
                 );
             }
         };
+    }
+
+    /**
+     * The bytes a stored attachment holds — decrypted: every attachment is
+     * encrypted at rest (issue #1733), and none is ever on disk in clear.
+     */
+    private function storedBytes(\Core\File\FileRecord $file): string
+    {
+        $this->assertTrue($file->encrypted);
+
+        return (new \Core\File\EncryptedFileStorageService(
+            new FileRepository($this->pdo),
+            \Tests\Support\EncryptingUploads::encryption(),
+            $this->storagePath
+        ))->retrieve($file->id);
     }
 
     private static function serverGoneAway(): \PDOException
@@ -1912,7 +1937,7 @@ class MailboxSyncServiceTest extends TestCase
         $photo = $this->messageRepository->findForReference('rental', 'LOC-K7Q2M4')[0]->attachments[0];
         $file = (new FileRepository($this->pdo))->findById($photo->fileId);
         $this->assertNotNull($file);
-        $bytes = (string) file_get_contents($this->storagePath . '/' . $file->relativePath);
+        $bytes = $this->storedBytes($file);
         $this->assertSame('image/jpeg', $file->mimeType);
         $this->assertStringNotContainsString('Exif', $bytes);
         $this->assertArrayNotHasKey('GPSLatitude', $this->exifOf($bytes));
@@ -1948,8 +1973,9 @@ class MailboxSyncServiceTest extends TestCase
         $file = (new FileRepository($this->pdo))->findById($first->fileId);
         $this->assertNotNull($file);
         $this->assertSame('image/jpeg', $file->mimeType);
-        $this->assertStringEndsWith('.jpg', $file->relativePath);
-        $bytes = (string) file_get_contents($this->storagePath . '/' . $file->relativePath);
+        $this->assertStringEndsWith('.jpg.enc', $file->relativePath);
+        $this->assertTrue($file->encrypted, 'an attachment is encrypted at rest (issue #1733)');
+        $bytes = $this->storedBytes($file);
         $this->assertStringNotContainsString('PRIVATE-GPS-METADATA', $bytes);
         $this->assertArrayNotHasKey('GPSLatitude', $this->exifOf($bytes));
         $hashes = $this->pdo->query('SELECT content_hash FROM inbound_message_attachments')->fetchAll(\PDO::FETCH_COLUMN);
@@ -1985,7 +2011,7 @@ class MailboxSyncServiceTest extends TestCase
         if ($file === null) {
             throw new \RuntimeException('The synchronized photo has no stored file.');
         }
-        $stored = (string) file_get_contents($this->storagePath . '/' . $file->relativePath);
+        $stored = $this->storedBytes($file);
         $quota = new \Modules\InboundMail\Service\StorageQuotaService(
             $this->messageRepository,
             new \Core\Config\SettingService(new \Core\Config\SettingRepository($this->pdo))
@@ -2031,7 +2057,7 @@ class MailboxSyncServiceTest extends TestCase
         $file = (new FileRepository($this->pdo))->findById($attachment->fileId);
         $this->assertNotNull($file);
         $this->assertSame('image/jpeg', $file->mimeType);
-        $stored = (string) file_get_contents($this->storagePath . '/' . $file->relativePath);
+        $stored = $this->storedBytes($file);
         $this->assertSame('image/jpeg', (new \finfo(FILEINFO_MIME_TYPE))->buffer($stored));
     }
 
@@ -2131,7 +2157,7 @@ class MailboxSyncServiceTest extends TestCase
         $settings = new \Core\Config\SettingService(new \Core\Config\SettingRepository($this->pdo));
         $settings->register(\Core\Storage\DiskBudget::QUOTA_SETTING, '', 'text', 'Quota', 'Quota');
         $settings->set(\Core\Storage\DiskBudget::QUOTA_SETTING, '1 Mo');
-        $this->service = $this->syncServiceWith(new UploadHandler(
+        $this->service = $this->syncServiceWith(\Tests\Support\EncryptingUploads::handler(
             new FileRepository($this->pdo),
             $storage,
             new \Core\Storage\DiskBudget($storage, $settings)
@@ -2204,7 +2230,7 @@ class MailboxSyncServiceTest extends TestCase
         );
         $settings->set(\Modules\InboundMail\Service\StorageQuotaService::SETTING_QUOTA_MB, '1', 'inbound_mail');
         $this->service = $this->syncServiceWith(
-            new UploadHandler(new FileRepository($this->pdo), $this->storagePath),
+            \Tests\Support\EncryptingUploads::handler(new FileRepository($this->pdo), $this->storagePath),
             new \Modules\InboundMail\Service\StorageQuotaService($this->messageRepository, $settings)
         );
         $this->registry->register($this->claimEverything());
@@ -2335,7 +2361,7 @@ class MailboxSyncServiceTest extends TestCase
         ]);
         $old = $this->preloadStoredBytes('jeanne@example.be', 1024 * 1024, '2027-07-12 08:00:00');
         $this->service = $this->syncServiceWith(
-            new UploadHandler(new FileRepository($this->pdo), $this->storagePath),
+            \Tests\Support\EncryptingUploads::handler(new FileRepository($this->pdo), $this->storagePath),
             $quota,
             new JournalService(new JournalRepository($this->pdo))
         );
@@ -2559,7 +2585,7 @@ class MailboxSyncServiceTest extends TestCase
 
     private function uploads(): UploadHandler
     {
-        return new UploadHandler(new FileRepository($this->pdo), $this->storagePath);
+        return \Tests\Support\EncryptingUploads::handler(new FileRepository($this->pdo), $this->storagePath);
     }
 
     private function onlyMessage(?string $messageId = null): InboundMessage

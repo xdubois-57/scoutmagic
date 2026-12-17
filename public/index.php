@@ -3219,12 +3219,15 @@ $storageLocationConsumers->register(
     new \Core\Maintenance\Remote\RemoteBackupConsumer($remoteBackupDestination)
 );
 $operationalRequestChecks = new \Core\Alert\RequestBoundChecks($storagePath);
-$uploadHandler = new UploadHandler($fileRepository, $storagePath, $diskBudget);
 $encryptedFileStorageService = new \Core\File\EncryptedFileStorageService(
     $fileRepository,
     $encryptionService,
     $storagePath
 );
+// The documents that may carry personal data — a camp's, a booking's, a
+// mailing's attachments, a received mail's — are stored encrypted at rest
+// through it (issue #1733); a photo stays in clear.
+$uploadHandler = new UploadHandler($fileRepository, $storagePath, $diskBudget, $encryptedFileStorageService);
 // « Que contient ce fichier ? », posée une fois — the two writers store
 // two shapes (UploadHandler plain, EncryptedFileStorageService a GCM
 // blob) and a reader that picks one and assumes gets silence when it
@@ -10651,7 +10654,9 @@ if ($isEnabled('mass_mail')) {
         $massMailImportedEmailRepo,
         // Whether a message still « en attente chez le fournisseur » is
         // really in the core's deferred queue (issue #1454).
-        new \Core\Mail\Transport\DeferredMailRepository($pdo, $encryptionService)
+        new \Core\Mail\Transport\DeferredMailRepository($pdo, $encryptionService),
+        // The attachments are stored encrypted (issue #1733).
+        $storedFileReader
     );
 
     // « L'envoi … est à l'arrêt » (issue #1443): a mailing still shown
@@ -13809,7 +13814,9 @@ if ($isEnabled('registration')) {
                 new \Core\Mail\Feedback\Bounce\BounceStateRepository($pdo, $encryptionService)
             ),
             new \Modules\MassMail\Repository\ImportedEmailRepository($pdo, $encryptionService),
-            new \Core\Mail\Transport\DeferredMailRepository($pdo, $encryptionService)
+            new \Core\Mail\Transport\DeferredMailRepository($pdo, $encryptionService),
+            // The attachments are stored encrypted (issue #1733).
+            $storedFileReader
         );
         $frontController->registerController(
             \Modules\MassMail\Controller\MassMailController::class,
@@ -14172,6 +14179,7 @@ if ($isEnabled('rental')) {
         $rentalBookingAudit,
         $editableContentService,
         $fileRepository,
+        $encryptedFileStorageService,
         $attachedFileRemover,
         new \Core\Pdf\DocumentPdfService(),
         new \Core\Security\HtmlSanitizer(),

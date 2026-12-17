@@ -530,6 +530,22 @@ class FileControllerTest extends TestCase
     }
 
     /**
+     * A derivative is plaintext: once its file is encrypted at rest (issue
+     * #1733), a rendition left on disk is never served.
+     */
+    public function testVariantOfAnEncryptedFileIsNotFound(): void
+    {
+        $guard = new FileAccessGuard($this->fileRepository, Role::PUBLIC);
+        $controller = new FileController(new Environment(new ArrayLoader(self::REFUSAL_TEMPLATE)), $guard, $this->storagePath, new EncryptedFileStorageService($this->fileRepository, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32)), $this->storagePath), $this->imageVariantService);
+        $id = $this->storeFileWithVariant('public');
+        $this->fileRepository->markEncrypted($id, 10);
+
+        $response = $controller->variant($this->fileRequest(), ['file' => $this->segmentOf($id), 'variant' => 'thumb']);
+
+        $this->assertSame(404, $response->getStatusCode());
+    }
+
+    /**
      * DoD boundary: a role below the file's role_min is denied — same
      * 403 as serve().
      */

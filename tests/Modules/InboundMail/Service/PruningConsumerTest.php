@@ -151,7 +151,7 @@ class PruningConsumerTest extends TestCase
             new MailboxErrorFormatter(),
             $factory,
             new AnalysisResultApplier($messageRepository),
-            new UploadHandler(new FileRepository($this->pdo), $this->storagePath)
+            \Tests\Support\EncryptingUploads::handler(new FileRepository($this->pdo), $this->storagePath)
         ))->syncAll(new \DateTimeImmutable('2026-09-20 10:00:00'));
     }
 

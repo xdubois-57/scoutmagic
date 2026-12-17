@@ -122,6 +122,11 @@ class CoreTaskHandlersTest extends TestCase
             if (!class_exists($class) || !is_subclass_of($class, TaskHandlerInterface::class)) {
                 continue;
             }
+            // A base the modules' handlers extend (issue #1733's migration)
+            // is no task: its concrete subclasses are, each from a manifest.
+            if ((new \ReflectionClass($class))->isAbstract()) {
+                continue;
+            }
 
             $registered = in_array($class, $declared, true)
                 || str_contains($bootstrap, $class . '::TASK_KEY');

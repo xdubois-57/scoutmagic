@@ -11,7 +11,10 @@ namespace Modules\Rental\Service;
 use Core\Config\SettingService;
 use Core\Config\UnitAddresses;
 use Core\File\AttachedFileRemover;
+use Core\File\EncryptedFileStorageService;
 use Core\File\FileRepository;
+use Core\File\PlainFileCopies;
+use Core\File\StoredFileReader;
 use Core\Journal\JournalService;
 use Core\Pdf\DocumentPdfService;
 use Core\Pdf\LinkedText;
@@ -69,6 +72,9 @@ use Modules\Rental\Support;
  */
 class RentalDocumentService
 {
+    /** The decrypted copies readablePath() hands out, made on first need. */
+    private ?PlainFileCopies $plainCopies = null;
+
     /** Where a rental document lands under `storage/`. */
     public const STORAGE_SUBDIRECTORY = 'rental/documents';
 
@@ -88,6 +94,12 @@ class RentalDocumentService
         private BookingAudit $bookingAudit,
         private EditableContentService $editableContentService,
         private FileRepository $fileRepository,
+        /**
+         * Where every document of a booking is stored, encrypted at rest
+         * (issue #1733) — the generated ones here, the uploaded ones by
+         * UploadHandler through the same service.
+         */
+        private EncryptedFileStorageService $encryptedStorage,
         private AttachedFileRemover $fileRemover,
         private DocumentPdfService $pdfService,
         private HtmlSanitizer $sanitizer,
@@ -1070,6 +1082,7 @@ class RentalDocumentService
         }
 
         $this->documentRepository->updateType($documentId, $type, $isForRenter);
+        $this->encryptIfNowADocument($documentId);
 
         $this->bookingAudit->record(
             $booking->id,
@@ -1116,16 +1129,90 @@ class RentalDocumentService
     }
 
     /**
-     * The absolute path of a document's bytes, or null when the row points
-     * at a file that is no longer there.
+     * A readable plaintext path to a document's bytes, or null when the row
+     * points at a file that is no longer there.
      *
      * Null rather than an exception: a missing file is a real state on a
      * restored backup or after a botched migration, and the listing has to
      * keep rendering with the others.
+     *
+     * **Not the stored file when it is encrypted** (issue #1733): then a
+     * decrypted copy under `storage/temp/`, kept while this service lives
+     * (one request, one task) and removed by releaseReadablePaths() or when
+     * the service goes. A caller hashes it, attaches it to a mail, imports
+     * its pages — and never writes to it.
      */
-    public function absolutePath(RentalDocument $document): ?string
+    public function readablePath(RentalDocument $document): ?string
     {
-        return $this->absoluteFilePath($document->fileId);
+        return $this->readableFilePath($document->fileId);
+    }
+
+    /**
+     * Whether a document's bytes are on disk — the listing's question,
+     * answered without decrypting anything.
+     */
+    public function hasFile(RentalDocument $document): bool
+    {
+        return $this->plainCopies()->exists($document->fileId);
+    }
+
+    /**
+     * Where a document's bytes are stored — ciphertext for an encrypted
+     * one, never to be read as the document. For the one use left: a
+     * caller whose transaction rolled back deletes what it had written.
+     */
+    public function storedPath(RentalDocument $document): ?string
+    {
+        $file = $this->fileRepository->findById($document->fileId);
+
+        return $file === null ? null : $this->storagePath . '/' . $file->relativePath;
+    }
+
+    /**
+     * Whether a file this module stored is on disk — gone, or there but
+     * unreadable, are two different answers to a null readableFilePath().
+     */
+    public function hasStoredFile(int $fileId): bool
+    {
+        return $this->plainCopies()->exists($fileId);
+    }
+
+    /**
+     * A photo stored in clear and reclassified as a document (a scan of a
+     * signed copy, a certificate) is encrypted now, not at the next daily
+     * pass of the migration (issue #1733). Best effort: should the disk
+     * refuse, that pass retries it.
+     */
+    public function encryptIfNowADocument(int $documentId): void
+    {
+        $document = $this->documentRepository->findById($documentId);
+        if ($document === null || !$document->type->isEncryptedAtRest()) {
+            return;
+        }
+        $file = $this->fileRepository->findById($document->fileId);
+        if ($file !== null && !$file->encrypted) {
+            $this->encryptedStorage->encryptInPlace($file->id);
+        }
+    }
+
+    /**
+     * The SHA-256 of a document's bytes, decrypted in memory — no
+     * plaintext copy on disk for a caller that only compares content (the
+     * mailbox sync's dedupe, which runs for a whole pass). Null when the
+     * file is unknown, gone or unreadable.
+     */
+    public function contentHash(RentalDocument $document): ?string
+    {
+        $bytes = (new StoredFileReader($this->fileRepository, $this->encryptedStorage, $this->storagePath))
+            ->read($document->fileId);
+
+        return $bytes === null ? null : hash('sha256', $bytes);
+    }
+
+    /** Removes the decrypted copies readablePath() made. */
+    public function releaseReadablePaths(): void
+    {
+        $this->plainCopies?->release();
     }
 
     /**
@@ -1143,19 +1230,22 @@ class RentalDocumentService
     }
 
     /**
-     * The absolute path of a file this module stored, or null when it is
-     * gone — a review copy's (#1532), which has no document row to ask
-     * `absolutePath()` with.
+     * A readable plaintext path to a file this module stored, or null when
+     * it is gone — a review copy's (#1532), which has no document row to
+     * ask `readablePath()` with. The same copy rules as readablePath().
      */
-    public function absoluteFilePath(int $fileId): ?string
+    public function readableFilePath(int $fileId): ?string
     {
-        $file = $this->fileRepository->findById($fileId);
-        if ($file === null) {
-            return null;
-        }
-        $path = $this->storagePath . '/' . $file->relativePath;
+        return $this->plainCopies()->pathOf($fileId);
+    }
 
-        return is_file($path) ? $path : null;
+    private function plainCopies(): PlainFileCopies
+    {
+        return $this->plainCopies ??= new PlainFileCopies(
+            $this->fileRepository,
+            $this->encryptedStorage,
+            $this->storagePath
+        );
     }
 
     /**
@@ -1482,61 +1572,44 @@ class RentalDocumentService
     // ── Internals ───────────────────────────────────────────────────────
 
     /**
-     * Writes the PDF under `storage/` and registers it in `files`.
+     * Stores the PDF encrypted at rest (issue #1733) and registers it in
+     * `files`, through `EncryptedFileStorageService` — the receipts'
+     * service.
      *
      * Not through `UploadHandler`: that one validates and moves an *upload*,
      * and there is no upload here — the bytes were produced a line ago and
      * their type is not in question. What matters is the part that is the
      * same either way, and it is: the file lands outside `public/` under a
      * name nobody chose, and reaches a browser only through
-     * `FileAccessGuard`.
+     * `FileAccessGuard`. A row the database refuses takes its blob with it
+     * (`EncryptedFileStorageService::store()`): a signed inventory's
+     * carries signatures.
      *
      * @throws RentalException
      */
     private function storePdf(string $pdf, string $displayName, int $bookingId): int
     {
-        $directory = $this->storagePath . '/' . self::STORAGE_SUBDIRECTORY;
-        if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) {
-            throw new RentalException("Le dossier de stockage des documents n'a pas pu être créé.");
-        }
-
-        // Random on disk, readable in the interface: the stored name must
-        // not be guessable, and the displayed one must say what it is.
-        $relativePath = self::STORAGE_SUBDIRECTORY . '/' . bin2hex(random_bytes(16)) . '.pdf';
-        $absolutePath = $this->storagePath . '/' . $relativePath;
-        if (file_put_contents($absolutePath, $pdf) === false) {
-            throw new RentalException("Le document n'a pas pu être écrit sur le disque.");
-        }
-
         try {
-            return $this->storedPdfRow($relativePath, $displayName, strlen($pdf), $bookingId);
-        } catch (\Throwable $e) {
-            // No row, so nothing would ever point at these bytes: a PDF
-            // left on disk without its `files` row is an orphan nobody
-            // finds again — and a signed inventory's carries signatures.
-            @unlink($absolutePath);
+            return $this->encryptedStorage->store(
+                $pdf,
+                'application/pdf',
+                $displayName,
+                self::STORAGE_SUBDIRECTORY,
+                self::FILE_ROLE_MIN,
+                'rental',
+                null,
+                null,
+                // The generic owner_type registry, keyed by the BOOKING —
+                // File\RentalDocumentOwnershipChecker narrows access to the
+                // asset's own managers, well below what role_min alone allows.
+                self::OWNER_TYPE,
+                $bookingId
+            );
+        } catch (\PDOException $e) {
             throw $e;
+        } catch (\RuntimeException $e) {
+            throw new RentalException("Le document n'a pas pu être écrit sur le disque.", 0, $e);
         }
-    }
-
-    private function storedPdfRow(string $relativePath, string $displayName, int $size, int $bookingId): int
-    {
-        return $this->fileRepository->create(
-            $relativePath,
-            $displayName,
-            'application/pdf',
-            $size,
-            self::FILE_ROLE_MIN,
-            'rental',
-            null,
-            false,
-            null,
-            // The generic owner_type registry, keyed by the BOOKING —
-            // File\RentalDocumentOwnershipChecker narrows access to the
-            // asset's own managers, well below what role_min alone allows.
-            self::OWNER_TYPE,
-            $bookingId
-        );
     }
 
     private static function nightsBetween(string $arrival, string $departure): int

@@ -119,6 +119,7 @@ class RentalMessageConsumerTest extends TestCase
             $this->registry
         );
 
+        $this->storagePath = sys_get_temp_dir() . '/rental-inbound-test-' . bin2hex(random_bytes(6));
         $journal = new JournalService(new JournalRepository($this->pdo));
         $this->documentService = new \Modules\Rental\Service\RentalDocumentService(
             $this->documentRepository,
@@ -126,6 +127,7 @@ class RentalMessageConsumerTest extends TestCase
             RentalTestHelper::bookingAudit($this->pdo, $this->encryption),
             new \Core\View\EditableContentService(new \Core\View\EditableContentRepository($this->pdo)),
             $fileRepository,
+            new \Core\File\EncryptedFileStorageService($fileRepository, $this->encryption, $this->storagePath),
             new \Core\File\AttachedFileRemover($fileRepository, sys_get_temp_dir()),
             new \Core\Pdf\DocumentPdfService(),
             new HtmlSanitizer(),
@@ -142,7 +144,6 @@ class RentalMessageConsumerTest extends TestCase
 
         $this->client = new FakeMailboxClient();
 
-        $this->storagePath = sys_get_temp_dir() . '/rental-inbound-test-' . bin2hex(random_bytes(6));
         mkdir($this->storagePath, 0777, true);
 
         $this->syncService = $this->syncServiceFor($this->registry);
@@ -205,7 +206,7 @@ class RentalMessageConsumerTest extends TestCase
             new MailboxErrorFormatter(),
             $factory,
             new \Modules\InboundMail\Service\AnalysisResultApplier($this->messageRepository),
-            new UploadHandler(new FileRepository($this->pdo), $this->storagePath),
+            \Tests\Support\EncryptingUploads::handler(new FileRepository($this->pdo), $this->storagePath),
             null,
             null,
             null,

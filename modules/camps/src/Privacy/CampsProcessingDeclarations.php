@@ -46,6 +46,7 @@ final class CampsProcessingDeclarations implements ProcessingDeclarationProvider
                     'Animateur qui a réservé un séjour',
                     'Avis laissé sur un séjour et son auteur',
                     'Historique des changements d\'un séjour',
+                    'Documents joints à un séjour (contrat, devis, courrier), chiffrés',
                 ],
                 'Le Staff, et le courrier reçu du lieu',
                 ['Le Staff d\'unité et les animateurs'],

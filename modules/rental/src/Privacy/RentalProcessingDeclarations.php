@@ -45,6 +45,7 @@ final class RentalProcessingDeclarations implements ProcessingDeclarationProvide
                     'Nom, adresse e-mail, téléphone et organisation du locataire',
                     'Données de facturation et contact sur place',
                     'Objet de la location, commentaires, contrat, factures, états des lieux et photos',
+                    'Documents du dossier (contrat, factures, copie signée, pièces reçues), chiffrés ; photos en clair',
                     'Courrier échangé à propos de la location',
                 ],
                 'Le locataire, par le formulaire de réservation et par e-mail',

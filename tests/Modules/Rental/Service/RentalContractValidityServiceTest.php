@@ -88,6 +88,7 @@ class RentalContractValidityServiceTest extends TestCase
             $audit,
             new EditableContentService(new EditableContentRepository($this->pdo)),
             $fileRepository,
+            new \Core\File\EncryptedFileStorageService($fileRepository, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)), $this->storagePath),
             new \Core\File\AttachedFileRemover($fileRepository, $this->storagePath),
             new DocumentPdfService(),
             new HtmlSanitizer(),

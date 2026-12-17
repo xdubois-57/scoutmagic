@@ -43,7 +43,7 @@ class DocumentServiceTest extends TestCase
         $this->service = new DocumentService(
             $this->documents,
             new \Core\File\AttachedFileRemover($this->files, $this->storagePath),
-            new UploadHandler($this->files, $this->storagePath),
+            \Tests\Support\EncryptingUploads::handler($this->files, $this->storagePath),
             $this->audit
         );
 

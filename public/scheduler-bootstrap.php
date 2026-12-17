@@ -651,6 +651,11 @@ function scoutmagicBootstrapScheduler(
                             $rentalBookingAudit,
                             new \Core\View\EditableContentService(new \Core\View\EditableContentRepository($pdo)),
                             $fileRepository,
+                            new \Core\File\EncryptedFileStorageService(
+                                $fileRepository,
+                                $encryptionService,
+                                $storagePath
+                            ),
                             new \Core\File\AttachedFileRemover($fileRepository, $storagePath),
                             new \Core\Pdf\DocumentPdfService(),
                             new \Core\Security\HtmlSanitizer(),
@@ -922,7 +927,17 @@ function scoutmagicBootstrapScheduler(
                         new \Modules\Camps\Service\DocumentService(
                             new \Modules\Camps\Repository\DocumentRepository($pdo),
                             new \Core\File\AttachedFileRemover($fileRepository, $storagePath),
-                            new \Core\File\UploadHandler($fileRepository, $storagePath, $diskBudget),
+                            new \Core\File\UploadHandler(
+                                $fileRepository,
+                                $storagePath,
+                                $diskBudget,
+                                // A camp's documents are stored encrypted (issue #1733).
+                                new \Core\File\EncryptedFileStorageService(
+                                    $fileRepository,
+                                    $encryptionService,
+                                    $storagePath
+                                )
+                            ),
                             $auditService
                         ),
                         new \Modules\Camps\Mail\MailFieldCompletionService(
@@ -1247,6 +1262,24 @@ function scoutmagicBootstrapScheduler(
     // the manifest.
     if (in_array('news', $enabledModuleIds, true)) {
         \Modules\News\Task\SendResponseDigestHandler::bootstrap($schedulerService);
+    }
+
+    // The documents that may carry personal data, encrypted at rest in the
+    // background (issue #1733): those stored in clear before, and those a
+    // restored backup brings back in clear. One chain per module that owns
+    // such documents, each seeded only while its module is enabled. The
+    // handlers are auto-resolved from the manifests.
+    if (in_array('camps', $enabledModuleIds, true)) {
+        \Modules\Camps\Task\EncryptDocumentsHandler::bootstrap($schedulerService);
+    }
+    if (in_array('rental', $enabledModuleIds, true)) {
+        \Modules\Rental\Task\EncryptDocumentsHandler::bootstrap($schedulerService);
+    }
+    if (in_array('mass_mail', $enabledModuleIds, true)) {
+        \Modules\MassMail\Task\EncryptAttachmentsHandler::bootstrap($schedulerService);
+    }
+    if (in_array('inbound_mail', $enabledModuleIds, true)) {
+        \Modules\InboundMail\Task\EncryptAttachmentsHandler::bootstrap($schedulerService);
     }
 
     // The purge of the discussion groups' rate-limit rows (issue #1595): the

@@ -33,7 +33,14 @@ class UploadHandler
     public function __construct(
         private FileRepository $fileRepository,
         private string $storagePath,
-        private ?\Core\Storage\DiskBudget $diskBudget = null
+        private ?\Core\Storage\DiskBudget $diskBudget = null,
+        /**
+         * Where an upload asked to be encrypted at rest goes (issue
+         * #1733): the service that stores finance receipts and member
+         * documents. Nullable for the callers that never ask; one that
+         * asks without it gets a LogicException, never a file in clear.
+         */
+        private ?EncryptedFileStorageService $encryptedStorage = null
     ) {
     }
 
@@ -56,8 +63,16 @@ class UploadHandler
      * @param bool $reencodeImages False only for fresh pixels already
      *        validated and encoded by PhotoNormalizer. MIME, size and
      *        ownership checks still apply; the prepared bytes are kept.
+     * @param bool $encryptAtRest True for a document that may carry
+     *        personal data (issue #1733): a camp's documents, a booking's,
+     *        a mailing's attachments, a received mail's. The checks are the
+     *        same; the bytes are then stored by EncryptedFileStorageService
+     *        (`files.encrypted = 1`) and never land in clear under their
+     *        own directory. Photos stay in clear, by the maintainer's
+     *        decision (SECURITY.md).
      * @return int File ID in the files table
      * @throws UploadException On validation failure
+     * @throws \LogicException When encryption is asked of a handler built without its service
      */
     public function handle(
         array $uploadedFile,
@@ -69,8 +84,15 @@ class UploadHandler
         ?int $createdBy = null,
         ?string $ownerType = null,
         ?int $ownerId = null,
-        bool $reencodeImages = true
+        bool $reencodeImages = true,
+        bool $encryptAtRest = false
     ): int {
+        if ($encryptAtRest && $this->encryptedStorage === null) {
+            // A wiring mistake, and one that must not degrade into storing
+            // the document in clear: refused before anything is read.
+            throw new \LogicException('UploadHandler asked to encrypt without an EncryptedFileStorageService.');
+        }
+
         // Validate file exists and no upload error
         if (empty($uploadedFile['tmp_name']) || !is_string($uploadedFile['tmp_name'])) {
             throw new UploadException('Aucun fichier n\'a été envoyé.');
@@ -120,28 +142,62 @@ class UploadHandler
             throw new UploadException('Type de fichier non autorisé (' . ($mimeType ?: 'inconnu') . ').');
         }
 
-        // Generate random filename
+        // Generate random filename. An upload to be encrypted is processed
+        // in `storage/temp/` instead, and only its ciphertext reaches the
+        // module's directory.
         $extension = $this->extensionFromMime($mimeType);
         $randomName = bin2hex(random_bytes(16)) . '.' . $extension;
         $relativePath = $subDirectory . '/' . $randomName;
-        $targetDir = $this->storagePath . '/' . $subDirectory;
-        $targetPath = $targetDir . '/' . $randomName;
+        if ($encryptAtRest) {
+            try {
+                $targetPath = TemporaryFile::createIn(
+                    $this->storagePath . '/temp',
+                    PlainFileCopies::UPLOAD_PREFIX
+                );
+            } catch (\RuntimeException $e) {
+                throw new UploadException('Impossible de déplacer le fichier.', 0, $e);
+            }
+        } else {
+            $targetDir = $this->storagePath . '/' . $subDirectory;
+            $targetPath = $targetDir . '/' . $randomName;
 
-        // Create directory if needed
-        if (!is_dir($targetDir)) {
-            mkdir($targetDir, 0755, true);
+            // Create directory if needed
+            if (!is_dir($targetDir)) {
+                mkdir($targetDir, 0755, true);
+            }
         }
 
-        // Strip EXIF from images by re-encoding
-        if ($reencodeImages && in_array($mimeType, ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], true)) {
-            $this->stripExifAndSave($tmpName, $targetPath, $mimeType);
-        } else {
-            // Move file
-            if (!$this->moveFile($tmpName, $targetPath)) {
-                // A copy cut short leaves part of the file behind.
-                @unlink($targetPath);
-                throw new UploadException('Impossible de déplacer le fichier.');
+        try {
+            // Strip EXIF from images by re-encoding
+            if ($reencodeImages && in_array($mimeType, ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], true)) {
+                $this->stripExifAndSave($tmpName, $targetPath, $mimeType);
+            } else {
+                // Move file
+                if (!$this->moveFile($tmpName, $targetPath)) {
+                    // A copy cut short leaves part of the file behind.
+                    @unlink($targetPath);
+                    throw new UploadException('Impossible de déplacer le fichier.');
+                }
             }
+        } catch (\Throwable $e) {
+            if ($encryptAtRest) {
+                @unlink($targetPath);
+            }
+            throw $e;
+        }
+
+        if ($encryptAtRest) {
+            return $this->storeEncrypted(
+                $targetPath,
+                (string) ($uploadedFile['name'] ?? 'file'),
+                $mimeType,
+                $subDirectory,
+                $roleMin,
+                $moduleId,
+                $createdBy,
+                $ownerType,
+                $ownerId
+            );
         }
 
         $originalName = self::boundedOriginalName((string) ($uploadedFile['name'] ?? 'file'));
@@ -167,6 +223,56 @@ class UploadHandler
         } catch (\Throwable $e) {
             @unlink($targetPath);
             throw $e;
+        }
+    }
+
+    /**
+     * The processed upload, encrypted into the module's directory by
+     * EncryptedFileStorageService; the plaintext in `storage/temp/` goes
+     * whatever happens.
+     */
+    private function storeEncrypted(
+        string $plainPath,
+        string $originalName,
+        string $mimeType,
+        string $subDirectory,
+        string $roleMin,
+        ?string $moduleId,
+        ?int $createdBy,
+        ?string $ownerType,
+        ?int $ownerId
+    ): int {
+        try {
+            $content = @file_get_contents($plainPath);
+            if ($content === false || $this->encryptedStorage === null) {
+                throw new UploadException('Impossible de déplacer le fichier.');
+            }
+
+            try {
+                return $this->encryptedStorage->store(
+                    $content,
+                    $mimeType,
+                    self::boundedOriginalName($originalName),
+                    $subDirectory,
+                    $roleMin,
+                    $moduleId,
+                    $createdBy,
+                    null,
+                    $ownerType,
+                    $ownerId
+                );
+            } catch (\PDOException $e) {
+                // The database's own failure stays what it is: callers
+                // retry on a lost connection (MailboxSyncService).
+                throw $e;
+            } catch (\RuntimeException $e) {
+                // A storage directory the disk refuses: the same refusal as
+                // an unencrypted upload that could not be moved, which every
+                // upload screen already answers.
+                throw new UploadException('Impossible d\'enregistrer le fichier sur le serveur.', 0, $e);
+            }
+        } finally {
+            @unlink($plainPath);
         }
     }
 

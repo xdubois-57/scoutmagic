@@ -199,7 +199,8 @@ class RentalRequestController extends AbstractController
                     'rental',
                     null,
                     \Modules\Rental\Service\RentalDocumentService::OWNER_TYPE,
-                    $booking->id
+                    $booking->id,
+                    encryptAtRest: true
                 );
             } catch (\Core\File\UploadException $e) {
                 // French and meant for the visitor (« Le fichier dépasse la
@@ -253,7 +254,7 @@ class RentalRequestController extends AbstractController
             (string) ($params['token'] ?? '')
         );
         $final = $booking !== null ? $this->signedContractService?->finalContract($booking->id) : null;
-        $path = $final !== null ? $this->documentService?->absolutePath($final) : null;
+        $path = $final !== null ? $this->documentService?->readablePath($final) : null;
         if ($booking === null || $path === null) {
             return new Response('Not Found', 404);
         }

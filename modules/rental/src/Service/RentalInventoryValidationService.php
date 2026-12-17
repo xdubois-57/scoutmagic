@@ -342,10 +342,11 @@ class RentalInventoryValidationService
                         true,
                         $actorMemberId
                     );
-                    $writtenPath = $this->documents->absolutePath($document);
+                    $writtenPath = $this->documents->storedPath($document);
                     // The fingerprint of the bytes as filed — the very file
-                    // the renter is sent.
-                    $sha256 = $writtenPath !== null ? hash_file('sha256', $writtenPath) : false;
+                    // the renter is sent, decrypted.
+                    $readablePath = $this->documents->readablePath($document);
+                    $sha256 = $readablePath !== null ? hash_file('sha256', $readablePath) : false;
                     if ($sha256 === false) {
                         throw new RentalException(
                             "Le PDF de l'état des lieux n'a pas pu être relu. Rien n'a été validé ni signé."
@@ -416,7 +417,7 @@ class RentalInventoryValidationService
         // or refusing, they still receive what was recorded. Validated
         // either way: the PDF is filed, and Documents resends it.
         $sent = false;
-        $path = $this->documents->absolutePath($document);
+        $path = $this->documents->readablePath($document);
         if ($path !== null) {
             try {
                 $this->mail->sendDocument(

@@ -1880,7 +1880,10 @@ class MailboxSyncService
                 $messageId,
                 // prepareAttachment() already produced fresh image pixels;
                 // keep exactly the bytes charged against the quota.
-                reencodeImages: false
+                reencodeImages: false,
+                // A received mail's attachment can be anybody's document
+                // (issue #1733).
+                encryptAtRest: true
             );
         } catch (UploadException) {
             // A rejected attachment is a dropped attachment, never a failed

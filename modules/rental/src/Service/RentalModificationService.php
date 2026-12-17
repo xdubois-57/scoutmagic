@@ -864,7 +864,7 @@ class RentalModificationService
         bool $isResend,
         \DateTimeImmutable $now
     ): bool {
-        $path = $this->documents?->absolutePath($contract);
+        $path = $this->documents?->readablePath($contract);
         if ($this->mail === null || $this->documents === null || $path === null) {
             return false;
         }

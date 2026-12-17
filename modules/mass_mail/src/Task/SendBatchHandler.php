@@ -351,6 +351,15 @@ class SendBatchHandler implements TaskHandlerInterface
         $emailRepository = new EmailRepository($pdo);
         $attachmentRepository = new EmailAttachmentRepository($pdo);
         $fileRepository = new \Core\File\FileRepository($pdo);
+        // An attachment is stored encrypted (issue #1733): each one is
+        // decrypted once for the whole batch, and the copies go when this
+        // method returns, whichever way — the object's destructor, as a
+        // local variable, and nothing else holds it.
+        $plainCopies = (new \Core\File\StoredFileReader(
+            $fileRepository,
+            new \Core\File\EncryptedFileStorageService($fileRepository, $context->encryption, $context->storagePath),
+            $context->storagePath
+        ))->plainCopies();
         $audienceRepository = new AudienceRepository($pdo, $context->encryption);
         $mergeRenderer = new MergeRenderer();
         $massMailService = $this->buildMassMailService($context);
@@ -524,14 +533,37 @@ class SendBatchHandler implements TaskHandlerInterface
             }
 
             $attachments = [];
+            $unreadableAttachment = false;
             foreach ($attachmentRepository->findByEmailId($email->id) as $attachment) {
                 $file = $fileRepository->findById($attachment->fileId);
-                if ($file !== null) {
-                    $attachments[] = [
-                        'path' => $context->storagePath . '/' . $file->relativePath,
-                        'name' => $file->originalName
-                    ];
+                if ($file === null) {
+                    continue;
                 }
+                $path = $plainCopies->pathOf($file->id);
+                if ($path === null) {
+                    // Never the ciphertext, nor a live path that may become
+                    // it before the message leaves (issue #1733).
+                    $unreadableAttachment = true;
+                    break;
+                }
+                $attachments[] = [
+                    'path' => $path,
+                    'name' => $file->originalName
+                ];
+            }
+            if ($unreadableAttachment) {
+                // This message fails, the batch goes on: left pending, it
+                // would be the oldest of the queue on every later batch and
+                // hold up every mailing behind it.
+                if ($deliveryRepository->recordSendFailure(
+                    $delivery,
+                    'Une pièce jointe n\'a pas pu être lue : le message n\'est pas parti.'
+                )) {
+                    $errorCount++;
+                } else {
+                    $massMailService->journalDeliverySkippedMoved($delivery->emailId, $delivery->id);
+                }
+                continue;
             }
 
             // Cached per batch — several messages typically share the

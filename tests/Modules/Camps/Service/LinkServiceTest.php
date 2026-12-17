@@ -142,7 +142,7 @@ class LinkServiceTest extends TestCase
             $this->links,
             $this->audit,
             $fetcher,
-            new \Core\File\UploadHandler(new \Core\File\FileRepository($this->pdo), $storage)
+            \Tests\Support\EncryptingUploads::handler(new \Core\File\FileRepository($this->pdo), $storage)
         );
 
         try {

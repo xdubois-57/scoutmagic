@@ -1418,6 +1418,10 @@
   "cookies": [],
   "scheduled_tasks": [
     {
+      "key": "encrypt_documents",
+      "handler": "Modules\\Rental\\Task\\EncryptDocumentsHandler"
+    },
+    {
       "key": "expire_rental_holds",
       "handler": "Modules\\Rental\\Task\\ExpireRentalHoldsHandler"
     },

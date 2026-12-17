@@ -50,7 +50,7 @@ final class ImportedEmailFixture
             new TargetRepository($pdo),
             new EmailAttachmentRepository($pdo),
             new MemberResolutionRepository($pdo, $encryption),
-            new UploadHandler(new FileRepository($pdo), $storagePath),
+            \Tests\Support\EncryptingUploads::handler(new FileRepository($pdo), $storagePath),
             new HtmlSanitizer(),
             new JournalService(new JournalRepository($pdo))
         );

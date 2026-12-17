@@ -503,6 +503,10 @@
   "cookies": [],
   "scheduled_tasks": [
     {
+      "key": "encrypt_attachments",
+      "handler": "Modules\\MassMail\\Task\\EncryptAttachmentsHandler"
+    },
+    {
       "key": "send_batch",
       "handler": "Modules\\MassMail\\Task\\SendBatchHandler"
     },
