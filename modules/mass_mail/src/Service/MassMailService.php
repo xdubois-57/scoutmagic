@@ -2015,7 +2015,9 @@ class MassMailService
                 continue;
             }
             $path = $copies?->pathOf($file->id);
-            if ($path === null && $file->encrypted) {
+            // With copies, never the live path: a file in clear may turn into
+            // ciphertext before the message leaves (issue #1733).
+            if ($path === null && ($file->encrypted || $copies !== null)) {
                 throw new MassMailException(
                     'La pièce jointe « ' . $file->originalName
                         . ' » n\'a pas pu être lue : le message n\'est pas parti.'

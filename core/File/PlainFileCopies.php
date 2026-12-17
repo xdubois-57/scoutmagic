@@ -88,6 +88,10 @@ final class PlainFileCopies
                 // read again, says which bytes were taken.
                 if ($this->fileRepository->findById($fileId)?->encrypted === true) {
                     $content = $this->encryptedStorage->retrieve($fileId);
+                } else {
+                    // Renamed over, the flag not set yet (or a pass killed
+                    // there): bytes that decrypt are the blob, never copied.
+                    $content = $this->encryptedStorage->plaintextIfBlob($content) ?? $content;
                 }
             }
 

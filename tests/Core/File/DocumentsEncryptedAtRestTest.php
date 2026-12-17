@@ -266,6 +266,21 @@ final class DocumentsEncryptedAtRestTest extends TestCase
         self::assertSame(self::CONTENT, file_get_contents($path));
     }
 
+    /** Renamed over, the flag not set yet: the copy is the document, not the blob. */
+    public function testACopyTakenBetweenTheRenameAndTheFlagIsDecrypted(): void
+    {
+        $id = $this->plainFile('docs/between.txt');
+        file_put_contents(
+            $this->storage . '/docs/between.txt',
+            $this->encryption->encrypt(self::CONTENT, 'file_storage')
+        );
+        $copies = new PlainFileCopies($this->files, $this->encrypted, $this->storage);
+
+        $path = $copies->pathOf($id);
+        self::assertNotNull($path);
+        self::assertSame(self::CONTENT, file_get_contents($path));
+    }
+
     public function testAPassKilledAfterItsRenameOnlySetsTheFlagNextTime(): void
     {
         $id = $this->plainFile('docs/half.txt');

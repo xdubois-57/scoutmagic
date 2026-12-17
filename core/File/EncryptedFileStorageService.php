@@ -136,6 +136,23 @@ class EncryptedFileStorageService
     }
 
     /**
+     * The plaintext of bytes read from a file whose row still says « in
+     * clear », when those bytes are in fact this service's ciphertext: the
+     * migration renames its blob over the file before it sets the flag, and
+     * a pass killed in between leaves it so until the next one (issue
+     * #1733). Null for bytes that do not decrypt, which are the file itself:
+     * AES-GCM authenticates, so plaintext is never mistaken for a blob.
+     */
+    public function plaintextIfBlob(string $bytes): ?string
+    {
+        try {
+            return $this->encryption->decrypt($bytes, 'file_storage');
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
      * Whether the row says the file is encrypted NOW — for a reader that
      * loaded the record earlier and is about to derive something in clear
      * from it (FileController's thumbnail cache, issue #1733).

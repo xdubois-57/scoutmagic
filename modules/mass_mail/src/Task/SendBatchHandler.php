@@ -540,13 +540,14 @@ class SendBatchHandler implements TaskHandlerInterface
                     continue;
                 }
                 $path = $plainCopies->pathOf($file->id);
-                if ($path === null && $file->encrypted) {
-                    // Never the ciphertext (issue #1733).
+                if ($path === null) {
+                    // Never the ciphertext, nor a live path that may become
+                    // it before the message leaves (issue #1733).
                     $unreadableAttachment = true;
                     break;
                 }
                 $attachments[] = [
-                    'path' => $path ?? $context->storagePath . '/' . $file->relativePath,
+                    'path' => $path,
                     'name' => $file->originalName
                 ];
             }
