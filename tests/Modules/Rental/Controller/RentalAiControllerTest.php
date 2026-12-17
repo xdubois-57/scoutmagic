@@ -291,6 +291,29 @@ class RentalAiControllerTest extends TestCase
         }
     }
 
+    public function testAnAnonymousVisitorIsRefusedOnEveryRouteAndNothingIsAsked(): void
+    {
+        $booking = $this->booking($this->assetId);
+        $this->photo();
+        \Core\Security\AuthSession::logout();
+
+        $routes = [
+            ['meter', self::METER],
+            ['missing', self::MISSING],
+            ['summary', self::SUMMARY],
+        ];
+        foreach ($routes as [$action, $path]) {
+            $response = $this->post(
+                $this->controller('813,070'),
+                $path,
+                $action,
+                ['slug' => 'local-saint-georges', 'id' => (string) $booking->id]
+            );
+            $this->assertContains($response->getStatusCode(), [302, 401, 403], $action);
+        }
+        $this->assertSame([], $this->requests);
+    }
+
     public function testADialPhotoComesBackAsTheValueAFieldHolds(): void
     {
         $this->photo();
