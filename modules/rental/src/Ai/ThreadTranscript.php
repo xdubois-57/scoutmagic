@@ -31,7 +31,8 @@ final class ThreadTranscript
 
         $lines = [];
         foreach ($messages as $message) {
-            $text = trim((string) preg_replace('/\s+/u', ' ', PersonalDataMask::names(PersonalDataMask::mask($message['text']), $names)));
+            $masked = PersonalDataMask::names(PersonalDataMask::mask($message['text']), $names);
+            $text = trim((string) preg_replace('/\s+/u', ' ', $masked));
             if ($text === '') {
                 continue;
             }

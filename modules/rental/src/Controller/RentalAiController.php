@@ -150,7 +150,8 @@ final class RentalAiController extends AbstractController
                 ];
             }
 
-            $summary = $this->assistant->summariseThread(ThreadTranscript::of($messages, RequestSummary::known($booking)))?->value;
+            $transcript = ThreadTranscript::of($messages, RequestSummary::known($booking));
+            $summary = $this->assistant->summariseThread($transcript)?->value;
             if ($summary === null) {
                 return $this->nothing();
             }
