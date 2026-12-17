@@ -143,6 +143,12 @@ final class UpdateRequestGuard
     }
 
     /**
+     * Case-insensitive (#1869 review): the webhook builds a development
+     * artifact URL from GitHub's own spelling of the repository, the manual
+     * install from the settings as typed, and isConfiguredRepository()
+     * already holds the two the same repository — GitHub names and commit
+     * SHAs are case-insensitive.
+     *
      * @param array<string, mixed> $task
      */
     private static function sameDownloadUrl(array $task, string $downloadUrl): bool
@@ -150,7 +156,7 @@ final class UpdateRequestGuard
         $payload = json_decode((string) ($task['payload'] ?? ''), true);
         $queued = is_array($payload) ? (string) ($payload['download_url'] ?? '') : '';
 
-        return $queued === '' || $queued === $downloadUrl;
+        return $queued === '' || strcasecmp($queued, $downloadUrl) === 0;
     }
 
     /**

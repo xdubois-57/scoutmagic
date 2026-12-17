@@ -97,6 +97,17 @@ final class UpdateRequestGuardTest extends TestCase
     }
 
     /**
+     * The webhook spells the repository as GitHub does, the manual install
+     * as the settings were typed: the same archive either way (#1869 review).
+     */
+    public function testTheSameArchiveSpelledInAnotherCaseIsTheSameTarget(): void
+    {
+        $this->queued('9.0.0');
+
+        $this->assertNotNull($this->guard->liveAttempt('9.0.0', strtoupper(self::URL)));
+    }
+
+    /**
      * A pending row nothing will ever start — what AbandonedInstallSweeper
      * closes — must not stop a retry while it waits to be swept.
      */
