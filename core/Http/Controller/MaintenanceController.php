@@ -28,6 +28,7 @@ use Core\Maintenance\Health\Security\HostSecurityStore;
 use Core\Maintenance\Health\Security\WebRuntimeFacts;
 use Core\Maintenance\Task\CheckHostSecurityHandler;
 use Core\System\CronExecutionFacts;
+use Core\Maintenance\DevBranchObservation;
 use Core\Maintenance\GitHubWebhookService;
 use Core\Maintenance\LiveUpdateAttempt;
 use Core\Maintenance\UpdateRequestGuard;
@@ -372,9 +373,11 @@ class MaintenanceController extends AbstractController
         bool $updateAvailable
     ): array {
         $isDev = $level === 'dev';
-        $checkedKey = $isDev ? 'update_dev_checked_at' : 'update_checked_at';
-        $checkedAt = (string) ($this->settingService->get($checkedKey) ?: '');
-        $devLatest = $isDev ? (string) ($this->settingService->get('update_dev_latest_version') ?: '') : '';
+        $devSeen = $isDev ? DevBranchObservation::read($this->settingService) : null;
+        $checkedAt = $devSeen !== null
+            ? $devSeen['checked_at']
+            : (string) ($this->settingService->get('update_checked_at') ?: '');
+        $devLatest = $devSeen['latest'] ?? '';
 
         $live = null;
         $attempt = $this->requestGuard()->liveAttempt();
@@ -681,6 +684,7 @@ class MaintenanceController extends AbstractController
         $branch = (string) ($this->settingService->get('dev_update_branch') ?: 'main');
         $owner = (string) ($this->settingService->get('update_github_owner') ?: '');
         $repo = (string) ($this->settingService->get('update_github_repo') ?: '');
+        $source = DevBranchObservation::source($owner, $repo, $branch);
 
         try {
             $commit = $this->releaseClient()->getLatestCommit($branch);
@@ -704,7 +708,7 @@ class MaintenanceController extends AbstractController
         }
 
         $versionTo = $commit->shortVersion();
-        $this->recordDevBranchSeen($versionTo);
+        $this->recordDevBranchSeen($versionTo, $source);
         if ($versionTo === $installedVersion) {
             return $this->json(['success' => false, 'error' => 'Aucune mise à jour disponible.'], 400);
         }
@@ -903,42 +907,19 @@ class MaintenanceController extends AbstractController
     }
 
     /**
-     * Forgets the development channel's last head and check, when the
-     * tracked branch changes: they described another branch.
-     */
-    private function forgetDevBranchSeen(): void
-    {
-        try {
-            $this->settingService->setManyInternal(['update_dev_checked_at' => '', 'update_dev_latest_version' => '']);
-        } catch (\Throwable) {
-            // Same bookkeeping rule as recordDevBranchSeen().
-        }
-    }
-
-    /**
      * The development channel's « dernière vérification » (issue #1869): the
-     * branch head GitHub just answered with, and when. Written only after a
-     * successful read — a GitHub error leaves the previous date standing
-     * rather than claiming a check that never happened. Bookkeeping, so a
-     * failure to write it never fails the request it rides on.
+     * branch head GitHub just answered with, when, and from which repository
+     * and branch — DevBranchObservation ignores it once either changes.
+     * Written only after a successful read — a GitHub error leaves the
+     * previous date standing rather than claiming a check that never
+     * happened.
      *
      * @return string the date as the page shows it, for the AJAX check to
      *         refresh « Dernière vérification » without a reload
      */
-    private function recordDevBranchSeen(string $version): string
+    private function recordDevBranchSeen(string $version, string $source): string
     {
-        $checkedAt = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
-        try {
-            // One write, so a check time never stands beside an older head.
-            $this->settingService->setManyInternal([
-                'update_dev_checked_at' => $checkedAt,
-                'update_dev_latest_version' => $version,
-            ]);
-        } catch (\Throwable) {
-            // An unregistered setting must not turn a good check into a 500.
-        }
-
-        return DateFilterExtension::datetimeFr($checkedAt);
+        return DateFilterExtension::datetimeFr(DevBranchObservation::record($this->settingService, $version, $source));
     }
 
     /**
@@ -976,6 +957,9 @@ class MaintenanceController extends AbstractController
         try {
             if ($level === 'dev') {
                 $branch = (string) ($this->settingService->get('dev_update_branch') ?: 'main');
+                // Captured before the read: an admin may change the branch
+                // or repository while it runs (#1869 review).
+                $source = DevBranchObservation::currentSource($this->settingService);
                 $commit = $client->getLatestCommit($branch);
 
                 if ($commit === null) {
@@ -984,7 +968,7 @@ class MaintenanceController extends AbstractController
                 }
 
                 $commitMessage = trim($commit->message);
-                $checkedAt = $this->recordDevBranchSeen($commit->shortVersion());
+                $checkedAt = $this->recordDevBranchSeen($commit->shortVersion(), $source);
 
                 return $this->json([
                     'success' => true,
@@ -2260,15 +2244,9 @@ class MaintenanceController extends AbstractController
                 return $this->json(['success' => false, 'error' => 'Nom de branche invalide.'], 400);
             }
 
-            $previousBranch = (string) ($this->settingService->get('dev_update_branch') ?: 'main');
             $this->settingService->set('auto_update_enabled', $enabled ? '1' : '0');
             $this->settingService->set('auto_update_level', $level);
             $this->settingService->set('dev_update_branch', $branch);
-            if ($previousBranch !== $branch) {
-                // The last head seen was another branch's (#1869 review):
-                // it says nothing about this one until it is read.
-                $this->forgetDevBranchSeen();
-            }
 
             // Development mode takes over the install path entirely — a
             // release install still waiting for its weekly slot from before

@@ -1253,6 +1253,7 @@ class GitHubWebhookServiceTest extends TestCase
     {
         $this->settings->register('update_dev_checked_at', '', 'text', 'L', 'D');
         $this->settings->register('update_dev_latest_version', '', 'text', 'L', 'D');
+        $this->settings->register('update_dev_checked_source', '', 'text', 'L', 'D');
         $this->enableDev();
 
         $foreign = $this->pushPayload('main', 'bbbbbbbbbbbb');
@@ -1266,12 +1267,14 @@ class GitHubWebhookServiceTest extends TestCase
         $this->settings->clearCache();
         $this->assertSame('dev-a1b2c3d', $this->settings->get('update_dev_latest_version'));
         $this->assertNotSame('', (string) $this->settings->get('update_dev_checked_at'));
+        $this->assertSame('owner/repo@main', $this->settings->get('update_dev_checked_source'));
     }
 
     public function testABranchDeletionIsNeitherInstalledNorRecordedAsSeen(): void
     {
         $this->settings->register('update_dev_checked_at', '', 'text', 'L', 'D');
         $this->settings->register('update_dev_latest_version', '', 'text', 'L', 'D');
+        $this->settings->register('update_dev_checked_source', '', 'text', 'L', 'D');
         $this->enableDev();
         $payload = $this->pushPayload('main', str_repeat('0', 40));
         $payload['deleted'] = true;

@@ -379,23 +379,6 @@ class GitHubWebhookService
     }
 
     /**
-     * The development channel's last look at its branch, shared with
-     * MaintenanceController's own manual check (issue #1869). Bookkeeping:
-     * an unregistered setting never fails the push it rides on.
-     */
-    private function recordDevBranchSeen(string $version): void
-    {
-        try {
-            $this->settings->setManyInternal([
-                'update_dev_checked_at' => (new \DateTimeImmutable())->format('Y-m-d H:i:s'),
-                'update_dev_latest_version' => $version,
-            ]);
-        } catch (\Throwable) {
-            // See recordPushOutcome() below.
-        }
-    }
-
-    /**
      * @param array{status: string, reason?: string} $result
      */
     private function recordPushOutcome(array $result): void
@@ -470,7 +453,13 @@ class GitHubWebhookService
         // A signed push of the configured branch IS a fresh look at it: the
         // page's « Dernière vérification » on the development channel reads
         // this pair (issue #1869), so it never needs to ask GitHub itself.
-        $this->recordDevBranchSeen('dev-' . substr($sha, 0, 7));
+        // isConfiguredRepository() just matched the payload's repository
+        // against the settings, so the tracked source is the one read.
+        DevBranchObservation::record(
+            $this->settings,
+            'dev-' . substr($sha, 0, 7),
+            DevBranchObservation::currentSource($this->settings)
+        );
 
         // Never start a second automatic install while one is already
         // running — two pushes close together used to both schedule an

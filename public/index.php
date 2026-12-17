@@ -1023,6 +1023,18 @@ $settingService->register(
     113
 );
 $settingService->register(
+    'update_dev_checked_source',
+    '',
+    'text',
+    'Source vérifiée (développement)',
+    'Dépôt et branche lus lors de la dernière vérification de développement. Géré automatiquement.',
+    null,
+    null,
+    null,
+    false,
+    113
+);
+$settingService->register(
     'update_dev_latest_version',
     '',
     'text',

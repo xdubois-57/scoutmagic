@@ -83,7 +83,7 @@ class MaintenanceControllerTest extends TestCase
         $schedulerService = new SchedulerService($this->schedulerRepository);
         $journalService = new JournalService(new JournalRepository($this->pdo));
         $this->settingService = new SettingService(new SettingRepository($this->pdo));
-        foreach (['update_latest_version', 'update_checked_at', 'update_release_notes', 'update_release_html_url', 'update_download_url', 'installed_version_notes', 'installed_version_notes_url', 'installed_version_notes_for', 'update_dev_checked_at', 'update_dev_latest_version'] as $key) {
+        foreach (['update_latest_version', 'update_checked_at', 'update_release_notes', 'update_release_html_url', 'update_download_url', 'installed_version_notes', 'installed_version_notes_url', 'installed_version_notes_for', 'update_dev_checked_at', 'update_dev_latest_version', 'update_dev_checked_source'] as $key) {
             $this->settingService->register($key, '', 'text', $key, $key);
         }
         $this->settingService->register('update_dependencies_changed', '0', 'boolean', 'update_dependencies_changed', 'update_dependencies_changed');
@@ -140,6 +140,8 @@ class MaintenanceControllerTest extends TestCase
             public ?array $releases = null;
             /** What GitHub answers instead, when it fails: every read below throws it. */
             public ?\Core\Maintenance\UpdateException $failure = null;
+            /** Runs while the branch head is being read, as an admin acting meanwhile would. */
+            public ?\Closure $whileReading = null;
 
             public function getLatestRelease(): ?ReleaseInfo
             {
@@ -181,6 +183,9 @@ class MaintenanceControllerTest extends TestCase
             public function getLatestCommit(string $branch): ?CommitInfo
             {
                 $this->failIfAsked();
+                if ($this->whileReading !== null) {
+                    ($this->whileReading)();
+                }
 
                 return $this->commit;
             }
@@ -2068,8 +2073,7 @@ class MaintenanceControllerTest extends TestCase
         $original = is_file($versionFile) ? file_get_contents($versionFile) : null;
         file_put_contents($versionFile, "dev-a1b2c3d\n");
         $this->settingService->setInternal('update_latest_version', '1.0.22');
-        $this->settingService->setInternal('update_dev_latest_version', 'dev-a1b2c3d');
-        $this->settingService->setInternal('update_dev_checked_at', '2026-12-01 10:00:00');
+        $this->seedDevCheck('2026-12-01 10:00:00', 'dev-a1b2c3d');
         $this->settingService->set('auto_update_level', 'dev');
         $this->settingService->clearCache();
 
@@ -4080,18 +4084,81 @@ class MaintenanceControllerTest extends TestCase
         $this->assertStringNotContainsString('Une nouvelle version est disponible', $body);
     }
 
+    /**
+     * The development channel's last check, as read from $source — the
+     * repository and branch this test case tracks unless told otherwise.
+     */
+    private function seedDevCheck(string $checkedAt, string $latest, string $source = 'owner/repo@main'): void
+    {
+        $this->settingService->setManyInternal([
+            'update_dev_checked_at' => $checkedAt,
+            'update_dev_latest_version' => $latest,
+            'update_dev_checked_source' => $source,
+        ]);
+        $this->settingService->clearCache();
+    }
+
+    /**
+     * @return array{body: string}
+     */
+    private function devPageAfter(callable $change): array
+    {
+        $this->settingService->set('auto_update_level', 'dev');
+        $change();
+        $this->settingService->clearCache();
+
+        return ['body' => $this->pageResponse('updatePage')->getBody()];
+    }
+
     public function testChangingTheTrackedBranchForgetsTheOtherBranchesHead(): void
     {
-        $this->settingService->setInternal('update_dev_checked_at', '2026-12-01 10:00:00');
-        $this->settingService->setInternal('update_dev_latest_version', 'dev-a1b2c3d');
+        $this->seedDevCheck('2026-12-01 10:00:00', 'dev-a1b2c3d');
 
-        $this->controller->saveAutoUpdatePreferences($this->jsonRequest([
-            'enabled' => true, 'level' => 'dev', 'branch' => 'next', '_csrf_token' => $this->csrfToken(),
-        ]), []);
+        $page = $this->devPageAfter(function (): void {
+            $this->controller->saveAutoUpdatePreferences($this->jsonRequest([
+                'enabled' => true, 'level' => 'dev', 'branch' => 'next', '_csrf_token' => $this->csrfToken(),
+            ]), []);
+        });
+
+        $this->assertStringNotContainsString('dev-a1b2c3d', $page['body']);
+        $this->assertStringContainsString('Aucune vérification enregistrée pour ce canal', $page['body']);
+    }
+
+    /**
+     * The repository is editable on the generic settings page, which knows
+     * nothing of the observation: reading it must notice by itself.
+     */
+    public function testChangingTheRepositoryForgetsTheOtherRepositorysHead(): void
+    {
+        $this->seedDevCheck('2026-12-01 10:00:00', 'dev-a1b2c3d');
+
+        $page = $this->devPageAfter(function (): void {
+            $this->settingService->set('update_github_repo', 'fork');
+        });
+
+        $this->assertStringNotContainsString('dev-a1b2c3d', $page['body']);
+        $this->assertStringContainsString('Aucune vérification enregistrée pour ce canal', $page['body']);
+    }
+
+    /**
+     * A check of main that finishes after the admin switched to next keeps
+     * main's identity, so the page never shows it as next's.
+     */
+    public function testACheckThatFinishesAfterABranchChangeIsNotShownForTheNewBranch(): void
+    {
+        $this->settingService->set('auto_update_level', 'dev');
+        $this->settingService->clearCache();
+        $this->fakeReleaseClient->commit = new CommitInfo('a1b2c3d4e5f6', 'Fix', 'https://github.com/x/y/commit/a1b2c3d4e5f6');
+        $this->fakeReleaseClient->whileReading = function (): void {
+            $this->settingService->set('dev_update_branch', 'next');
+        };
+
+        $this->controller->checkForUpdatesNow($this->jsonRequest(['_csrf_token' => $this->csrfToken()]), []);
 
         $this->settingService->clearCache();
-        $this->assertSame('', (string) $this->settingService->get('update_dev_latest_version'));
-        $this->assertSame('', (string) $this->settingService->get('update_dev_checked_at'));
+        $this->assertSame('owner/repo@main', $this->settingService->get('update_dev_checked_source'));
+        $body = $this->pageResponse('updatePage')->getBody();
+        $this->assertStringContainsString('Aucune vérification enregistrée pour ce canal', $body);
     }
 
     public function testAStableCheckThatFindsNothingDropsAWithdrawnProposal(): void
@@ -4151,8 +4218,7 @@ class MaintenanceControllerTest extends TestCase
     public function testTheDevChannelShowsItsOwnCheckDateNeverTheReleaseOne(): void
     {
         $this->settingService->setInternal('update_checked_at', '2026-01-02 03:04:05');
-        $this->settingService->setInternal('update_dev_checked_at', '2026-12-15 08:30:00');
-        $this->settingService->setInternal('update_dev_latest_version', 'dev-a1b2c3d');
+        $this->seedDevCheck('2026-12-15 08:30:00', 'dev-a1b2c3d');
         $this->settingService->set('auto_update_level', 'dev');
         $this->settingService->clearCache();
 
@@ -4167,8 +4233,7 @@ class MaintenanceControllerTest extends TestCase
 
     public function testADevSiteBehindTheBranchHeadIsNotCalledUpToDate(): void
     {
-        $this->settingService->setInternal('update_dev_checked_at', '2026-12-15 08:30:00');
-        $this->settingService->setInternal('update_dev_latest_version', 'dev-9999999');
+        $this->seedDevCheck('2026-12-15 08:30:00', 'dev-9999999');
         $this->settingService->set('auto_update_level', 'dev');
         $this->settingService->clearCache();
 
@@ -4223,6 +4288,7 @@ class MaintenanceControllerTest extends TestCase
         $this->settingService->clearCache();
         $this->assertSame('dev-a1b2c3d', $this->settingService->get('update_dev_latest_version'));
         $this->assertNotSame('', (string) $this->settingService->get('update_dev_checked_at'));
+        $this->assertSame('owner/repo@main', $this->settingService->get('update_dev_checked_source'));
         $this->assertSame('', (string) $this->settingService->get('update_checked_at'));
     }
 
