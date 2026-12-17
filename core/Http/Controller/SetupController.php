@@ -1879,11 +1879,15 @@ class SetupController extends AbstractController
             $testResult = $connection->testConnection();
             if ($testResult === true) {
                 $introspector = new SchemaIntrospector($connection->getPdo());
+                // This path only ever runs on an installed site: its journal
+                // exists, and a guarded drop it meets first must be recorded
+                // like anywhere else (#1862).
                 $runner = new MigrationRunner(
                     $connection,
                     $introspector,
                     new SchemaComparator(),
-                    new SqlParser()
+                    new SqlParser(),
+                    journal: $this->journalService
                 );
                 // One slice is enough on a site already running: a
                 // remainder is picked up by the boot sequence's
