@@ -96,18 +96,9 @@ class SettingRepository
         bool $editable,
         int $sortOrder
     ): void {
-        $stmt = $this->pdo->prepare(
-            'INSERT INTO settings (module_id, setting_key, core_setting_key, setting_value, default_value, '
-                . 'setting_type, label, description, validation_regex, select_options, editable, sort_order)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        );
-        $stmt->execute([
+        $values = [
             $moduleId,
             $key,
-            // What makes a second first registration of a CORE key refuse
-            // (issue #1808): the composite unique index cannot, NULL being
-            // different from every NULL in it.
-            $moduleId === null ? $key : null,
             $value,
             $value,
             $type,
@@ -117,7 +108,34 @@ class SettingRepository
             $selectOptions,
             $editable ? 1 : 0,
             $sortOrder,
-        ]);
+        ];
+
+        try {
+            $stmt = $this->pdo->prepare(
+                'INSERT INTO settings (module_id, setting_key, core_setting_key, setting_value, default_value, '
+                    . 'setting_type, label, description, validation_regex, select_options, editable, sort_order)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            );
+            // `core_setting_key` is what makes a second first registration
+            // of a CORE key refuse (issue #1808): the composite unique index
+            // cannot, NULL being different from every NULL in it.
+            $stmt->execute(array_merge([$moduleId, $key, $moduleId === null ? $key : null], array_slice($values, 2)));
+        } catch (\PDOException $e) {
+            if (($e->errorInfo[0] ?? '') !== '42S22') {
+                throw $e;
+            }
+            // The column does not exist YET: cron registers its settings
+            // before it migrates the schema (public/cron.php), so on the
+            // first tick after an update the table is still the earlier
+            // one. The row is written as it always was — the migration
+            // gives it its key (Core\Database\CoreSettingKeys) — rather than
+            // the cron stopping on a column only the migration can add.
+            $this->pdo->prepare(
+                'INSERT INTO settings (module_id, setting_key, setting_value, default_value, setting_type, label, '
+                    . 'description, validation_regex, select_options, editable, sort_order)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            )->execute($values);
+        }
     }
 
     /**

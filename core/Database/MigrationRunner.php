@@ -291,7 +291,13 @@ class MigrationRunner
         // The core rows of `settings`, now that the column holding their
         // unique key is there: duplicates removed, rows given their key
         // (#1808). Nothing to do — one query — on a settled database.
-        array_push($progress->warnings, ...CoreSettingKeys::settle($pdo, $this->journal));
+        //
+        // A refusal is a failed step like a refused statement: the pass stays
+        // open and tries again, rather than caching the schema hash and
+        // leaving core rows outside the unique key for good.
+        $unsettled = CoreSettingKeys::settle($pdo, $this->journal);
+        array_push($progress->warnings, ...$unsettled);
+        array_push($failures, ...$unsettled);
 
         // Step 3: apply explicit, reviewed column/constraint drops.
         if (!$progress->dropsApplied) {

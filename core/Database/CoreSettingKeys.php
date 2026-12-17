@@ -38,8 +38,13 @@ use Core\Journal\JournalService;
  */
 final class CoreSettingKeys
 {
+    /** What the migration says when it could not give the core rows their key. */
+    public const UNSETTLED = 'Des réglages du cœur n\'ont pas pu recevoir leur clé d\'unicité : '
+        . 'la migration la reprendra au prochain passage.';
+
     /**
-     * @return list<string> a French warning for what could not be settled
+     * @return list<string> a French warning when the rows could not be settled: the migration counts it as a
+     *                       failed step, so the pass stays open and tries again instead of caching its hash
      */
     public static function settle(\PDO $pdo, ?JournalService $journal = null): array
     {
@@ -57,32 +62,34 @@ final class CoreSettingKeys
         self::removeDuplicates($pdo, $journal);
 
         try {
-            $pdo->exec(
-                'UPDATE settings SET core_setting_key = setting_key '
-                . 'WHERE module_id IS NULL AND core_setting_key IS NULL'
-            );
+            self::fill($pdo);
         } catch (\PDOException $e) {
-            if (($e->errorInfo[0] ?? '') !== '23000') {
-                throw $e;
+            if (($e->errorInfo[0] ?? '') === '23000') {
+                // A registration slipped in between the clean-up and the
+                // fill and now holds a key a row of ours is about to take:
+                // clean once more.
+                self::removeDuplicates($pdo, $journal);
+                try {
+                    self::fill($pdo);
+
+                    return [];
+                } catch (\PDOException) {
+                    // Reported below, like any other refusal.
+                }
             }
-            // A registration slipped in between the clean-up and the fill
-            // and now holds a key a row of ours is about to take: clean once
-            // more, and say so if it is still refused rather than loop.
-            self::removeDuplicates($pdo, $journal);
-            try {
-                $pdo->exec(
-                    'UPDATE settings SET core_setting_key = setting_key '
-                    . 'WHERE module_id IS NULL AND core_setting_key IS NULL'
-                );
-            } catch (\PDOException) {
-                return [
-                    'Des réglages du cœur n\'ont pas pu recevoir leur clé d\'unicité : '
-                    . 'la migration la reprendra au prochain passage.',
-                ];
-            }
+
+            return [self::UNSETTLED];
         }
 
         return [];
+    }
+
+    private static function fill(\PDO $pdo): void
+    {
+        $pdo->exec(
+            'UPDATE settings SET core_setting_key = setting_key '
+            . 'WHERE module_id IS NULL AND core_setting_key IS NULL'
+        );
     }
 
     private static function hasRowWithoutKey(\PDO $pdo): bool

@@ -109,6 +109,26 @@ final class CoreSettingKeysTest extends TestCase
         $this->assertSame(2, (int) $this->pdo->query('SELECT COUNT(*) FROM settings')->fetchColumn());
     }
 
+    /**
+     * A refusal is reported, never swallowed: MigrationRunner counts it as a
+     * failed step, so the pass stays open and the rows are settled by a later
+     * one instead of the schema hash being cached over them.
+     */
+    public function testAFillThatIsRefusedIsReportedSoThatThePassTriesAgain(): void
+    {
+        $this->seed(null, 'k', 'a');
+        $this->pdo->exec(
+            "CREATE TRIGGER refuse_fill BEFORE UPDATE ON settings
+             BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        );
+
+        $this->assertSame([CoreSettingKeys::UNSETTLED], CoreSettingKeys::settle($this->pdo));
+
+        $this->pdo->exec('DROP TRIGGER refuse_fill');
+        $this->assertSame([], CoreSettingKeys::settle($this->pdo));
+        $this->assertSame('k', $this->pdo->query('SELECT core_setting_key FROM settings')->fetchColumn());
+    }
+
     public function testATableWithoutTheColumnIsNothingToSettle(): void
     {
         $pdo = new \PDO('sqlite::memory:');

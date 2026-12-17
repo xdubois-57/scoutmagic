@@ -193,7 +193,12 @@ final class ConfigOnlyRestore
     private function applySettings(): int
     {
         $current = $this->settingsColumns();
-        $saved = $this->pdo->query('SELECT * FROM `' . self::TEMPORARY_PREFIX . 'settings`');
+        // By id, and a row repeating a (module, key) already restored is
+        // skipped: a dump that holds a core key twice (a site older than
+        // issue #1808) brings back the first row, the one every read of it
+        // answered from, and not whichever was read last.
+        $saved = $this->pdo->query('SELECT * FROM `' . self::TEMPORARY_PREFIX . 'settings` ORDER BY id');
+        $seen = [];
         $exists = $this->pdo->prepare('SELECT id FROM settings WHERE module_id <=> ? AND setting_key = ?');
         $update = $this->pdo->prepare('UPDATE settings SET setting_value = ? WHERE id = ?');
 
@@ -203,6 +208,11 @@ final class ConfigOnlyRestore
             if ($key === '' || self::isKeptSetting($key) || self::isConfigKeptSetting($key)) {
                 continue;
             }
+            $scope = ($row['module_id'] ?? null) === null ? '' : 'm:' . $row['module_id'];
+            if (isset($seen[$scope . "\0" . $key])) {
+                continue;
+            }
+            $seen[$scope . "\0" . $key] = true;
             $exists->execute([$row['module_id'] ?? null, $key]);
             $id = $exists->fetchColumn();
             if ($id !== false) {

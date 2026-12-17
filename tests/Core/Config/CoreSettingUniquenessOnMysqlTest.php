@@ -33,10 +33,25 @@ final class CoreSettingUniquenessOnMysqlTest extends TestCase
     use UsesProductionEngine;
 
     private \PDO $pdo;
+    private bool $rebuilt = false;
 
     protected function setUp(): void
     {
         $this->pdo = $this->productionEngine();
+        $this->rebuilt = false;
+    }
+
+    /**
+     * `productionEngine()` empties the tables between tests, it does not
+     * restore a schema: a test that rebuilt `settings` as the earlier release
+     * had it leaves the next one without the unique key, whatever order the
+     * suite runs in — and whether or not the test passed.
+     */
+    protected function tearDown(): void
+    {
+        if ($this->rebuilt) {
+            $this->migrate();
+        }
     }
 
     /** The premise: the composite index lets two core rows of one key in. */
@@ -73,13 +88,14 @@ final class CoreSettingUniquenessOnMysqlTest extends TestCase
     public function testAnInstalledSiteHoldingACoreKeyTwiceIsSettledByTheMigration(): void
     {
         $this->rebuildAsBeforeTheKey();
-        $this->pdo->exec(
-            "INSERT INTO settings (module_id, setting_key, setting_value, label, description) VALUES
-             (NULL, 'privacy_policy_draft', 'first', 'L', 'D'),
-             (NULL, 'site_name', 'Unité', 'L', 'D'),
-             (NULL, 'privacy_policy_draft', 'first', 'L', 'D'),
-             ('fees', 'privacy_policy_draft', 'module', 'L', 'D')"
-        );
+        // Written by the repository, as cron does on the first tick after an
+        // update, before it migrates: the column is not there yet, and the
+        // insert must not stop on it.
+        $repository = new SettingRepository($this->pdo);
+        $repository->insert(null, 'privacy_policy_draft', 'first', 'text', 'L', 'D', null, null, false, 0);
+        $repository->insert(null, 'site_name', 'Unité', 'text', 'L', 'D', null, null, false, 0);
+        $repository->insert(null, 'privacy_policy_draft', 'first', 'text', 'L', 'D', null, null, false, 0);
+        $repository->insert('fees', 'privacy_policy_draft', 'module', 'text', 'L', 'D', null, null, false, 0);
 
         $result = $this->migrate();
 
@@ -98,7 +114,6 @@ final class CoreSettingUniquenessOnMysqlTest extends TestCase
         $this->assertSame(['core_setting_key'], $this->indexColumns('uq_settings_core_key'));
 
         // What the duplicates broke: a swap from what was read succeeds, again and again.
-        $repository = new SettingRepository($this->pdo);
         $this->assertTrue($repository->replaceIfUnchanged(null, 'privacy_policy_draft', 'first', 'second'));
         $this->assertTrue($repository->replaceIfUnchanged(null, 'privacy_policy_draft', 'second', 'third'));
 
@@ -137,6 +152,7 @@ final class CoreSettingUniquenessOnMysqlTest extends TestCase
     /** `settings` as the release before the key had it: no column, no unique index on it. */
     private function rebuildAsBeforeTheKey(): void
     {
+        $this->rebuilt = true;
         $this->pdo->exec('DROP TABLE settings');
         $this->pdo->exec(
             'CREATE TABLE settings (
