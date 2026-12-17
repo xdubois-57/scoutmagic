@@ -218,7 +218,11 @@ final class RentalAiController extends AbstractController
     private function uploadedPhoto(?array $file, ?string &$mime): ?string
     {
         $mime = null;
-        if (!is_array($file) || is_array($file['name'] ?? null) || (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        if (
+            !is_array($file)
+            || is_array($file['name'] ?? null)
+            || (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK
+        ) {
             return null;
         }
         $path = (string) ($file['tmp_name'] ?? '');

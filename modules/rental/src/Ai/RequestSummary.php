@@ -26,9 +26,13 @@ final class RequestSummary
             'Bien : ' . $assetName,
             'Arrivée : ' . $booking->arrivalDate,
             'Départ : ' . $booking->departureDate,
-            'Personnes annoncées : ' . ($booking->estimatedPersons !== null ? (string) $booking->estimatedPersons : 'non précisé'),
+            'Personnes annoncées : ' . (
+                $booking->estimatedPersons !== null ? (string) $booking->estimatedPersons : 'non précisé'
+            ),
             'Objet : ' . self::free($booking->purpose),
-            'Type d\'organisation : ' . ($categoryLabel !== null && $categoryLabel !== '' ? $categoryLabel : 'non précisé'),
+            'Type d\'organisation : ' . (
+                $categoryLabel !== null && $categoryLabel !== '' ? $categoryLabel : 'non précisé'
+            ),
             'Message du locataire : ' . self::free($booking->renterComment),
         ];
 

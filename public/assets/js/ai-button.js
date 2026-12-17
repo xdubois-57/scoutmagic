@@ -25,7 +25,7 @@
         if (!btn) return;
         btn.dataset.busy = busy ? '1' : '';
         btn.disabled = busy;
-        var icon = btn.querySelector('i');
+        const icon = btn.querySelector('i');
         if (icon) icon.className = busy ? 'spinner-border spinner-border-sm' : 'bi bi-magic';
     }
 

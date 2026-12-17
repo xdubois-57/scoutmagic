@@ -176,7 +176,7 @@ export async function readMeter(form) {
         });
         const data = await response.json().catch(() => null);
         note.replaceChildren();
-        if (data && data.success === true && typeof data.value === 'string' && data.value !== '') {
+        if (data?.success === true && typeof data.value === 'string' && data.value !== '') {
             proposeReading(form, data.value);
         } else {
             toast(NOTHING);
@@ -217,9 +217,9 @@ async function ask(url) {
         return null;
     }
     const result = await window.ScoutMagicApi.postJson(url, {});
-    const data = result && result.data;
+    const data = result?.data;
 
-    return data && data.success === true ? data : null;
+    return data?.success === true ? data : null;
 }
 
 /**
@@ -306,6 +306,57 @@ export async function runSummary(card, wand) {
 // ── Wiring ──────────────────────────────────────────────────────────────
 
 /**
+ * One delegated click handler for every control of the helpers.
+ *
+ * @param {Event} event
+ * @returns {void}
+ */
+function onClick(event) {
+    const target = /** @type {HTMLElement} */ (event.target);
+    const use = target.closest?.('[data-ai-use]');
+    if (use instanceof HTMLElement) {
+        const form = use.closest('form');
+        const { field, note } = form ? parts(form) : { field: null, note: null };
+        if (field && note) {
+            note.replaceChildren();
+            fill(field, note, use.dataset.aiUse || '');
+        }
+
+        return;
+    }
+
+    const meter = target.closest?.('[data-ai-meter-read]');
+    if (meter instanceof HTMLButtonElement) {
+        const form = meter.closest('form');
+        if (form) {
+            void readMeter(form);
+        }
+
+        return;
+    }
+
+    const run = target.closest?.('[data-ai-run]');
+    if (run instanceof HTMLButtonElement) {
+        const card = /** @type {HTMLElement|null} */ (run.closest('[data-ai-card]'));
+        if (card?.dataset.aiCard === 'missing') {
+            void runMissing(card, run);
+        } else if (card?.dataset.aiCard === 'summary') {
+            void runSummary(card, run);
+        }
+
+        return;
+    }
+
+    const precisions = target.closest?.('[data-ai-ask]');
+    if (precisions instanceof HTMLElement) {
+        const card = /** @type {HTMLElement|null} */ (precisions.closest('[data-ai-card]'));
+        if (card) {
+            askForPrecisions(card);
+        }
+    }
+}
+
+/**
  * @param {Document} doc
  * @returns {void}
  */
@@ -316,50 +367,7 @@ export function wire(doc) {
     }
     /** @type {any} */ (doc).scoutMagicRentalAiWired = true;
 
-    doc.addEventListener('click', (event) => {
-        const target = /** @type {HTMLElement} */ (event.target);
-        const use = target.closest?.('[data-ai-use]');
-        if (use instanceof HTMLElement) {
-            const form = use.closest('form');
-            const { field, note } = form ? parts(form) : { field: null, note: null };
-            if (field && note) {
-                note.replaceChildren();
-                fill(field, note, use.dataset.aiUse || '');
-            }
-
-            return;
-        }
-
-        const meter = target.closest?.('[data-ai-meter-read]');
-        if (meter instanceof HTMLButtonElement) {
-            const form = meter.closest('form');
-            if (form) {
-                void readMeter(form);
-            }
-
-            return;
-        }
-
-        const run = target.closest?.('[data-ai-run]');
-        if (run instanceof HTMLButtonElement) {
-            const card = /** @type {HTMLElement|null} */ (run.closest('[data-ai-card]'));
-            if (card?.dataset.aiCard === 'missing') {
-                void runMissing(card, run);
-            } else if (card?.dataset.aiCard === 'summary') {
-                void runSummary(card, run);
-            }
-
-            return;
-        }
-
-        const precisions = target.closest?.('[data-ai-ask]');
-        if (precisions instanceof HTMLElement) {
-            const card = /** @type {HTMLElement|null} */ (precisions.closest('[data-ai-card]'));
-            if (card) {
-                askForPrecisions(card);
-            }
-        }
-    });
+    doc.addEventListener('click', onClick);
 
     // A photo is read as soon as it is chosen (D3).
     doc.addEventListener('photo-tile:changed', (event) => {

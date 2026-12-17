@@ -162,6 +162,56 @@
     }
 
     /**
+     * The one-line or multi-line field of a prompt, with its label and, when
+     * the caller offers one, the AI wand beside it (#1836). Appended to `body`.
+     *
+     * @param {HTMLElement} body
+     * @param {{value: string, placeholder: string, inputType: string, readonly: boolean,
+     *          multiline: boolean, label: string, maxLength?: number,
+     *          action?: FormFieldAction}} input
+     * @returns {HTMLInputElement}
+     */
+    function buildInput(body, input) {
+        // A textarea when the answer is a few sentences — a word to a
+        // renter alongside a decision — and a single line otherwise.
+        /** @type {any} */
+        var field = document.createElement(input.multiline ? 'textarea' : 'input');
+        if (input.multiline) {
+            field.rows = 3;
+        } else {
+            field.type = input.inputType;
+        }
+        field.className = input.action ? 'form-control' : 'form-control mt-2';
+        field.id = MODAL_ID + '-input';
+        field.value = input.value;
+        field.placeholder = input.placeholder;
+        field.readOnly = input.readonly;
+        if (input.maxLength && input.maxLength > 0) {
+            field.maxLength = input.maxLength;
+        }
+        if (input.label) {
+            // A second sentence exists, so it is the label rather than
+            // the question above it.
+            var fieldLabel = document.createElement('label');
+            fieldLabel.className = 'form-label mt-3 mb-0';
+            fieldLabel.htmlFor = field.id;
+            fieldLabel.textContent = input.label;
+            body.appendChild(fieldLabel);
+        } else {
+            // The message is the field's label — there is no second
+            // sentence to read, so pointing at it is more useful than an
+            // invented one.
+            field.setAttribute('aria-labelledby', MODAL_ID + '-body');
+        }
+        if (input.action) {
+            body.appendChild(buildAssist(field, input.action));
+        } else {
+            body.appendChild(field);
+        }
+        return field;
+    }
+
+    /**
      * Builds the modal element. Not cached between calls: a dialog is
      * short-lived, and rebuilding keeps the DOM free of a hidden modal on
      * every page that never asks anything.
@@ -217,44 +267,7 @@
         });
         body.appendChild(messageEl);
 
-        var field = null;
-        if (opts.input) {
-            // A textarea when the answer is a few sentences — a word to a
-            // renter alongside a decision — and a single line otherwise.
-            field = document.createElement(opts.input.multiline ? 'textarea' : 'input');
-            if (opts.input.multiline) {
-                field.rows = 3;
-            } else {
-                field.type = opts.input.inputType;
-            }
-            field.className = opts.input.action ? 'form-control' : 'form-control mt-2';
-            field.id = MODAL_ID + '-input';
-            field.value = opts.input.value;
-            field.placeholder = opts.input.placeholder;
-            field.readOnly = opts.input.readonly;
-            if (opts.input.maxLength && opts.input.maxLength > 0) {
-                field.maxLength = opts.input.maxLength;
-            }
-            if (opts.input.label) {
-                // A second sentence exists, so it is the label rather than
-                // the question above it.
-                var fieldLabel = document.createElement('label');
-                fieldLabel.className = 'form-label mt-3 mb-0';
-                fieldLabel.htmlFor = field.id;
-                fieldLabel.textContent = opts.input.label;
-                body.appendChild(fieldLabel);
-            } else {
-                // The message is the field's label — there is no second
-                // sentence to read, so pointing at it is more useful than an
-                // invented one.
-                field.setAttribute('aria-labelledby', MODAL_ID + '-body');
-            }
-            if (opts.input.action) {
-                body.appendChild(buildAssist(field, opts.input.action));
-            } else {
-                body.appendChild(field);
-            }
-        }
+        var field = opts.input ? buildInput(body, opts.input) : null;
 
         var form = opts.fields?.length ? buildFields(body, opts.fields) : null;
 
@@ -825,13 +838,13 @@
             icon: 'bi-magic',
             run: function (control) {
                 return window.ScoutMagicApi.postJson(url, {}).then(function (res) {
-                    var data = (res && res.data) || {};
+                    var data = res?.data || {};
                     if (!data.success || typeof data.draft !== 'string' || data.draft === '') {
                         window.ScoutMagicToast.show('Pas de proposition de l\'IA.', { variant: 'error' });
                         return;
                     }
                     var typed = control.value('note');
-                    control.set('note', typed.trim() === '' ? data.draft : typed.replace(/\s+$/, '') + '\n\n' + data.draft);
+                    control.set('note', typed.trim() === '' ? data.draft : typed.trimEnd() + '\n\n' + data.draft);
                     control.note('note', 'Brouillon écrit par l\'IA — relisez et complétez avant d\'envoyer.');
                 });
             }
