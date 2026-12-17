@@ -80,7 +80,7 @@ final class StoredMessageRemover
             // Another message may have deduplicated onto the same bytes;
             // the count is live, so it is asked after the rows are gone.
             if ($this->messages->countAttachmentsForFile($fileId) === 0) {
-                $this->fileStorage?->delete($fileId);
+                $this->fileStorage?->tryDelete($fileId);
                 continue;
             }
 

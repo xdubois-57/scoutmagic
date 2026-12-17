@@ -4371,6 +4371,38 @@ class MaintenanceControllerTest extends TestCase
     }
 
     /**
+     * Issue #1873: the webhook installs the branch's head, so a late or
+     * repeated push is « already on it », not a failure, and a head GitHub
+     * would not give is said in French with what picks it up.
+     */
+    public function testTheHeadBasedPushOutcomesAreExplainedInFrench(): void
+    {
+        $this->settingService->register('auto_update_last_push_at', '', 'text', 'L', 'D');
+        $this->settingService->register('auto_update_last_push_result', '', 'text', 'L', 'D');
+        $this->settingService->set('auto_update_enabled', '1');
+        $this->settingService->set('auto_update_level', 'dev');
+        $this->settingService->setInternal('auto_update_last_push_at', '2026-12-17 08:30:00');
+
+        $this->settingService->setInternal('auto_update_last_push_result', 'up_to_date');
+        $this->settingService->clearCache();
+        $body = $this->pageResponse('updatePage')->getBody();
+        $this->assertStringContainsString('le site était déjà sur la dernière version de la branche', $body);
+        $this->assertStringNotContainsString('text-danger">ignorée', $body);
+
+        $this->settingService->setInternal('auto_update_last_push_result', 'head_unavailable');
+        $this->settingService->clearCache();
+        $body = $this->pageResponse('updatePage')->getBody();
+        $this->assertStringContainsString('pas pu être lue sur GitHub — la poussée suivante', $body);
+        $this->assertStringNotContainsString('<code>head_unavailable</code>', $body);
+
+        $this->settingService->setInternal('auto_update_last_push_result', 'update_in_progress');
+        $this->settingService->clearCache();
+        $body = $this->pageResponse('updatePage')->getBody();
+        $this->assertStringContainsString('la branche est rattrapée dès', $body);
+        $this->assertStringContainsString('si elle échoue, la poussée suivante ou « Installer maintenant » la reprend', $body);
+    }
+
+    /**
      * The two push outcomes this change adds are read in French, and the
      * routine one is not painted as a failure (#1869 review).
      */

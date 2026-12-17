@@ -280,7 +280,10 @@ class DeskImportService
             // happened must leave no copy of the unit's personal data —
             // and that comes FIRST, before anything that can itself fail.
             if ($fileId !== null) {
-                $this->encryptedFileStorage->delete($fileId);
+                // tryDelete(): a copy that cannot be removed must neither
+                // replace the failure nor skip the journal line below
+                // (issue #1705); its record is kept.
+                $this->encryptedFileStorage->tryDelete($fileId);
             }
             // Everything above is undone, and nothing said so: the import
             // that « did nothing » had no line at all (issue #1501). The

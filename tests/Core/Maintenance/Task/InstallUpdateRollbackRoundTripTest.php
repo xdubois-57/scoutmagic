@@ -253,6 +253,176 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
     }
 
     /**
+     * Issue #1873: a push that arrived while a development build was being
+     * installed was ignored (`update_in_progress`), and nothing came back
+     * for it. The install, once complete, reads the branch's head once and
+     * queues it when the branch moved — as an ordinary push install.
+     */
+    public function testACompletedDevelopmentInstallQueuesTheHeadTheBranchReachedMeanwhile(): void
+    {
+        $settings = $this->devChannelSettings();
+        $completed = $this->installDevBuild('aaaaaaa1111111111111111111111111111111111', 'bbbbbbb2222222222222222222222222222222222');
+
+        $this->assertSame('completed', $completed, 'the install itself is unaffected');
+        $queued = array_values(array_filter(
+            $this->liveRows(),
+            static fn (array $row): bool => $row[0] === 'install_update'
+        ));
+        $this->assertCount(1, $queued);
+        $this->assertSame('push_install', $queued[0][1]);
+        $this->assertStringContainsString('scoutmagic-dev-bbbbbbb.zip', (string) $queued[0][2]);
+        $this->assertSame('dev-bbbbbbb', $settings->get(\Core\Maintenance\DevBranchObservation::LATEST_KEY));
+    }
+
+    public function testACompletedDevelopmentInstallOfTheHeadQueuesNothingMore(): void
+    {
+        $this->devChannelSettings();
+        $completed = $this->installDevBuild('aaaaaaa1111111111111111111111111111111111', 'aaaaaaa1111111111111111111111111111111111');
+
+        $this->assertSame('completed', $completed);
+        $this->assertSame([], array_filter(
+            $this->liveRows(),
+            static fn (array $row): bool => $row[0] === 'install_update'
+        ));
+    }
+
+    public function testACatchUpThatCannotReachGitHubLeavesTheInstallCompleted(): void
+    {
+        $this->devChannelSettings();
+        $completed = $this->installDevBuild('aaaaaaa1111111111111111111111111111111111', null);
+
+        $this->assertSame('completed', $completed);
+        $this->assertSame([], array_filter(
+            $this->liveRows(),
+            static fn (array $row): bool => $row[0] === 'install_update'
+        ));
+    }
+
+    public function testACatchUpWhoseFailureCannotEvenBeJournaledLeavesTheInstallCompleted(): void
+    {
+        $this->devChannelSettings();
+        $history = new UpdateHistoryRepository($this->pdo());
+        $historyId = $history->create('1.0.0', 'dev-aaaaaaa', false, null);
+        $due = (new \DateTimeImmutable('-1 minute'))->format('Y-m-d H:i:s');
+        $payload = [
+            'history_id' => $historyId,
+            'download_url' => \Core\Maintenance\GitHubWebhookService::devArtifactUrl('owner/repo', 'aaaaaaa1111111111111111111111111111111111'),
+            'source_type' => 'release',
+            'reference' => 'push_install',
+        ];
+        $this->row('install_update', 'push_install', 'pending', $due, (string) json_encode($payload));
+
+        $handler = new class extends InstallUpdateHandler {
+            protected function attemptDownload(string $url, string $destPath): array
+            {
+                $zip = new \ZipArchive();
+                $zip->open($destPath, \ZipArchive::CREATE);
+                $zip->addFromString('VERSION', "dev-aaaaaaa\n");
+                $zip->addFromString('public/index.php', "<?php // the development build\n");
+                $zip->close();
+
+                return [true, 200, ''];
+            }
+
+            protected function newWebhookService(
+                TaskContext $context,
+                UpdateHistoryRepository $updateHistoryRepository
+            ): \Core\Maintenance\GitHubWebhookService {
+                // The catch-up fails, and so would the line reporting it.
+                $context->connection->getPdo()->exec('DROP TABLE event_log');
+                throw new \RuntimeException('catch-up impossible');
+            }
+        };
+
+        $this->runner($handler)->processOverdue();
+        $this->assertSame('migrating', $history->findById($historyId)?->status);
+
+        // The migration pass run directly, not through the scheduler, which
+        // would catch an exception escaping the handler and hide it: none
+        // may escape an install that is done.
+        $handler->handle($payload, $this->context());
+
+        $this->assertSame('completed', $history->findById($historyId)?->status);
+    }
+
+    private function devChannelSettings(): SettingService
+    {
+        $settings = new SettingService(new SettingRepository($this->pdo()));
+        $settings->register('auto_update_enabled', '0', 'boolean', 'D', 'D');
+        $settings->register('auto_update_level', 'patch', 'select', 'D', 'D', null, null, ['patch', 'minor', 'major', 'dev']);
+        $settings->register('dev_update_branch', 'main', 'text', 'D', 'D');
+        // finishInstall() records the installed version there.
+        $settings->register('site_version', '', 'text', 'D', 'D');
+        foreach ([
+            \Core\Maintenance\DevBranchObservation::CHECKED_AT_KEY,
+            \Core\Maintenance\DevBranchObservation::LATEST_KEY,
+            \Core\Maintenance\DevBranchObservation::SOURCE_KEY,
+        ] as $key) {
+            $settings->register($key, '', 'text', 'D', 'D');
+        }
+        $settings->set('auto_update_enabled', '1');
+        $settings->set('auto_update_level', 'dev');
+
+        return $settings;
+    }
+
+    /**
+     * Installs the development build of $installed over two passes (files,
+     * then migration), with GitHub reporting $head as the branch's head —
+     * null for « unreachable ». Answers the history row's final status.
+     */
+    private function installDevBuild(string $installed, ?string $head): string
+    {
+        $history = new UpdateHistoryRepository($this->pdo());
+        $versionTo = 'dev-' . substr($installed, 0, 7);
+        $historyId = $history->create('1.0.0', $versionTo, false, null);
+        $due = (new \DateTimeImmutable('-1 minute'))->format('Y-m-d H:i:s');
+        $this->row('install_update', 'push_install', 'pending', $due, (string) json_encode([
+            'history_id' => $historyId,
+            'download_url' => \Core\Maintenance\GitHubWebhookService::devArtifactUrl('owner/repo', $installed),
+            'source_type' => 'release',
+            'reference' => 'push_install',
+        ]));
+
+        $handler = new class ($versionTo, $head) extends InstallUpdateHandler {
+            public function __construct(private string $versionTo, private ?string $head)
+            {
+            }
+
+            protected function attemptDownload(string $url, string $destPath): array
+            {
+                $zip = new \ZipArchive();
+                $zip->open($destPath, \ZipArchive::CREATE);
+                $zip->addFromString('VERSION', $this->versionTo . "\n");
+                $zip->addFromString('public/index.php', "<?php // the development build\n");
+                $zip->close();
+
+                return [true, 200, ''];
+            }
+
+            protected function newWebhookService(
+                TaskContext $context,
+                UpdateHistoryRepository $updateHistoryRepository
+            ): \Core\Maintenance\GitHubWebhookService {
+                return new \Core\Maintenance\GitHubWebhookService(
+                    $context->settings,
+                    new \Core\Scheduler\SchedulerService(new SchedulerRepository($context->connection->getPdo())),
+                    $updateHistoryRepository,
+                    $context->journal,
+                    dirname($context->storagePath),
+                    new FixedHeadReleaseClient($this->head)
+                );
+            }
+        };
+
+        $this->runner($handler)->processOverdue();
+        $this->assertSame('migrating', $history->findById($historyId)?->status, 'first pass: the files');
+        $this->runner($handler)->processOverdue();
+
+        return (string) $history->findById($historyId)?->status;
+    }
+
+    /**
      * Issue #1261: an archive that is not the announced release is refused
      * before a file is replaced. Nothing was changed, so nothing is restored:
      * a restore would put the database back to its state from before the
@@ -477,3 +647,49 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
         @rmdir($path);
     }
 }
+
+/**
+ * A GitHub client whose only answer is the branch's head (null: GitHub
+ * cannot be reached).
+ */
+final class FixedHeadReleaseClient implements \Core\Maintenance\GitHubReleaseClientInterface
+{
+    public function __construct(private ?string $head)
+    {
+    }
+
+    public function getLatestRelease(): ?\Core\Maintenance\ReleaseInfo
+    {
+        return null;
+    }
+
+    public function getReleaseByTag(string $tag): ?\Core\Maintenance\ReleaseInfo
+    {
+        return null;
+    }
+
+    public function listReleases(): array
+    {
+        return [];
+    }
+
+    public function composerLockChanged(string $base, string $head): bool
+    {
+        return false;
+    }
+
+    public function getLatestCommit(string $branch): ?\Core\Maintenance\CommitInfo
+    {
+        if ($this->head === null) {
+            throw new \Core\Maintenance\UpdateException('GitHub injoignable');
+        }
+
+        return new \Core\Maintenance\CommitInfo($this->head, 'message', 'https://github.com/owner/repo/commit/' . $this->head);
+    }
+
+    public function getCommit(string $sha): ?\Core\Maintenance\CommitInfo
+    {
+        return null;
+    }
+}
+

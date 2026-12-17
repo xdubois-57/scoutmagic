@@ -10,6 +10,7 @@ namespace Core\File\Held;
 
 use Core\File\EncryptedFileStorageService;
 use Core\File\FileRepository;
+use Core\File\StoredFileNotRemovedException;
 use Core\Journal\JournalService;
 
 /**
@@ -127,8 +128,10 @@ class HeldDocumentService
             );
             $this->storage->assignOwner($fileId, self::OWNER_TYPE, $id);
         } catch (\Throwable $e) {
-            // No row points at the file: nothing would ever purge it.
-            $this->storage->delete($fileId);
+            // No row points at the file: nothing would ever purge it. A
+            // file that cannot be removed must not replace the failure
+            // being reported (issue #1705): its record is kept.
+            $this->storage->tryDelete($fileId);
             throw $e;
         }
 
@@ -193,15 +196,36 @@ class HeldDocumentService
     /**
      * Deletes every expired document, opened or not: file first, then row.
      *
+     * A file the disk will not release keeps its row (issue #1705): the
+     * next pass finds the document again and tries again, and the others
+     * go on. Said once per pass, as a count.
+     *
      * @return int how many were deleted
      */
     public function purgeExpired(\DateTimeImmutable $now): int
     {
         $count = 0;
+        $kept = 0;
         foreach ($this->documents->findExpired($now) as $row) {
-            $this->storage->delete($row['file_id']);
+            try {
+                $this->storage->delete($row['file_id']);
+            } catch (StoredFileNotRemovedException) {
+                $kept++;
+                continue;
+            }
             $this->documents->delete($row['id']);
             $count++;
+        }
+
+        if ($kept > 0) {
+            $this->journal->log(
+                'core',
+                'held_document_purge_kept',
+                'warning',
+                $kept . ' document(s) retenu(s) expiré(s) n\'ont pas pu être supprimés du disque : '
+                    . 'ils seront repris au prochain passage.',
+                ['count' => $kept]
+            );
         }
 
         return $count;

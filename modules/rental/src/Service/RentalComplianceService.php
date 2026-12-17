@@ -173,7 +173,7 @@ class RentalComplianceService
         // which is recoverable, rather than a register entry pointing at
         // nothing, which is not.
         if ($item->fileId !== null && $item->fileId !== $fileId) {
-            $this->fileStorage?->delete($item->fileId);
+            $this->fileStorage?->tryDelete($item->fileId);
         }
 
         $this->journal->log(
@@ -196,7 +196,7 @@ class RentalComplianceService
         $this->repository->delete($itemId);
 
         if ($item->fileId !== null) {
-            $this->fileStorage?->delete($item->fileId);
+            $this->fileStorage?->tryDelete($item->fileId);
         }
 
         $this->journal->log(

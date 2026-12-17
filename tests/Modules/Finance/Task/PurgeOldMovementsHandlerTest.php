@@ -29,6 +29,7 @@ use Modules\Finance\Repository\TransactionRepository;
 use Modules\Finance\Service\BalanceService;
 use Modules\Finance\Task\PurgeOldMovementsHandler;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\UnremovableFiles;
 use Tests\DatabaseTestHelper;
 use Tests\Modules\Finance\FinanceTestHelper;
 
@@ -166,6 +167,38 @@ class PurgeOldMovementsHandlerTest extends TestCase
 
         $this->assertNull($this->attachmentRepository->findById($attachmentId));
         $this->assertFileDoesNotExist($diskPath);
+    }
+
+    /**
+     * A file the disk will not release rolls the whole receipt back (issue
+     * #1705): the receipt row and the `files` record stay, findable and
+     * journaled — where the old order deleted both rows and left bytes
+     * nothing referenced. (No later run retries it by itself.)
+     */
+    public function testAReceiptWhoseFileCannotBeRemovedIsKeptWhole(): void
+    {
+        $this->storagePath = UnremovableFiles::root();
+        $fiscalYearId = FinanceTestHelper::createScoutYear($this->pdo, '2014-2015', '2014-09-01', '2015-08-31');
+        $transactionId = $this->createTransaction($fiscalYearId, '2015-01-01', -10.0);
+        $files = new FileRepository($this->pdo);
+        $fileId = $files->create(
+            'finance/receipts/stuck.pdf.enc', 'r.pdf', 'application/pdf', 7, 'intendant', null, null, true
+        );
+        $attachmentId = $this->attachmentRepository->create(
+            null, $fileId, 'application/pdf', 'r.pdf', null, null, null, 1
+        );
+        $this->transactionAttachmentRepository->associate($transactionId, $attachmentId);
+
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+
+        $this->assertNotNull($this->attachmentRepository->findById($attachmentId));
+        $this->assertNotNull($files->findById($fileId));
+        $this->assertSame(
+            1,
+            (int) $this->pdo
+                ->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'receipt_purge_failed'")
+                ->fetchColumn()
+        );
     }
 
     public function testHandleKeepsAttachmentStillAssociatedWithSurvivingTransaction(): void

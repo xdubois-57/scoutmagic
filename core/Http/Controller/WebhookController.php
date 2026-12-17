@@ -68,12 +68,39 @@ class WebhookController extends AbstractController
             return $this->json(['status' => 'ignored', 'reason' => 'invalid_payload']);
         }
 
-        $result = match ($event) {
-            'release' => $this->webhookService->handleReleaseEvent($payload),
-            'push' => $this->webhookService->handlePushEvent($payload),
-            'ping' => ['status' => 'ok'],
-            default => ['status' => 'ignored', 'reason' => 'unhandled_event'],
-        };
+        // A delivery already handled is answered, not acted on again
+        // (issue #1873) — GitHub's retries and « Redeliver ». After the
+        // signature check, so an unsigned request can never plant an
+        // identifier; not a defence against a deliberate replay, whose
+        // sender picks the (unsigned) header — see isRepeatedDelivery().
+        // 200, not an error: GitHub retries anything else.
+        $deliveryId = (string) $request->getServer('HTTP_X_GITHUB_DELIVERY', '');
+        if ($this->webhookService->isRepeatedDelivery($deliveryId)) {
+            $this->journalService->log(
+                'core',
+                'github_webhook_delivery_repeated',
+                'info',
+                'Livraison de webhook GitHub déjà traitée : ignorée',
+                ['event' => $event, 'delivery' => $deliveryId]
+            );
+
+            return $this->json(['status' => 'ignored', 'reason' => 'duplicate_delivery']);
+        }
+
+        // The identifier was recorded before acting on the event; if acting
+        // throws, GitHub sees a 500 and retries — and that retry must not be
+        // refused as a repeat of a delivery that was never handled.
+        try {
+            $result = match ($event) {
+                'release' => $this->webhookService->handleReleaseEvent($payload),
+                'push' => $this->webhookService->handlePushEvent($payload),
+                'ping' => ['status' => 'ok'],
+                default => ['status' => 'ignored', 'reason' => 'unhandled_event'],
+            };
+        } catch (\Throwable $e) {
+            $this->webhookService->forgetDelivery($deliveryId);
+            throw $e;
+        }
 
         return $this->json($result);
     }

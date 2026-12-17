@@ -50,6 +50,11 @@ class SectionDocumentControllerTest extends TestCase
     private int $otherSectionId;
     private int $scoutYearId;
     private \Core\Security\EncryptionService $encryption;
+    private Connection $connection;
+    private SectionMembershipRepository $membershipRepository;
+    private FileRepository $fileRepository;
+    private SectionService $sectionService;
+    private SettingService $settingService;
 
     protected function setUp(): void
     {
@@ -77,23 +82,13 @@ class SectionDocumentControllerTest extends TestCase
         $settingService->register('section_document_compression_quality', PdfCompressor::QUALITY_BALANCED, 'select', 'x', 'x');
         $settingService->register('section_document_compression_backend', PdfCompressor::BACKEND_NONE, 'text', 'x', 'x', null, null, null, false);
 
-        $service = new SectionDocumentService(
-            $this->documentRepository, $membershipRepository, $fileStorage, $fileRepository,
-            $sectionService, new ScoutYearService($this->pdo), new JournalService(new JournalRepository($this->pdo)),
-            new SchedulerService(new SchedulerRepository($this->pdo)), $settingService
-        );
-
         $this->encryption = $encryption;
-        $this->controller = new SectionDocumentController(
-            $this->createStub(\Twig\Environment::class),
-            $service,
-            new SectionStaffAuthorizationService(
-    new \Core\Member\Repository\StaffedSectionRepository($connection, $encryption, new MemberEmailRepository($this->pdo, $encryption)),
-    $sectionService
-),
-            new ScoutYearResolver(new \Core\Config\ScoutYearService($this->pdo), $settingService, new MemberYearRepository($this->pdo)),
-            new JournalService(new JournalRepository($this->pdo))
-        );
+        $this->connection = $connection;
+        $this->membershipRepository = $membershipRepository;
+        $this->fileRepository = $fileRepository;
+        $this->sectionService = $sectionService;
+        $this->settingService = $settingService;
+        $this->controller = $this->controllerOver($fileStorage);
 
         [$label, $yearStart, $yearEnd] = DatabaseTestHelper::scoutYear();
         $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES ('{$label}', '{$yearStart}', '{$yearEnd}', 1)");
@@ -263,6 +258,30 @@ class SectionDocumentControllerTest extends TestCase
 
         $this->assertSame(200, $response->getStatusCode());
         $this->assertNull($this->documentRepository->findById($id));
+    }
+
+    /**
+     * The disk keeps the bytes (issue #1705): the document is kept, and the
+     * answer is the JSON this fetch() endpoint speaks — not an HTML 500 page.
+     */
+    public function testDeleteSaysItInJsonWhenTheDiskKeepsTheFile(): void
+    {
+        $token = $this->csrfToken();
+        $id = $this->documentRepository->create(
+            $this->sectionId, $this->scoutYearId, $this->makeFile(), 'Doc', null, 100, null
+        );
+        $stubborn = new \Tests\Support\StubbornEncryptedFileStorage(
+            $this->fileRepository, $this->encryption, $this->storagePath
+        );
+
+        $response = $this->controllerOver($stubborn)
+            ->delete($this->jsonRequest(['id' => $id, '_csrf_token' => $token]), []);
+
+        $this->assertSame(500, $response->getStatusCode());
+        $body = json_decode($response->getBody(), true);
+        $this->assertFalse($body['success']);
+        $this->assertSame('Le fichier chiffré n\'a pas pu être supprimé du disque.', $body['error']);
+        $this->assertNotNull($this->documentRepository->findById($id));
     }
 
     public function testReorderSucceedsWithAValidCsrfToken(): void
@@ -545,6 +564,35 @@ class SectionDocumentControllerTest extends TestCase
             'title' => 'Carnet',
             '_csrf_token' => $token,
         ], [], []);
+    }
+
+    private function controllerOver(EncryptedFileStorageService $fileStorage): SectionDocumentController
+    {
+        $service = new SectionDocumentService(
+            $this->documentRepository, $this->membershipRepository, $fileStorage, $this->fileRepository,
+            $this->sectionService, new ScoutYearService($this->pdo),
+            new JournalService(new JournalRepository($this->pdo)),
+            new SchedulerService(new SchedulerRepository($this->pdo)), $this->settingService
+        );
+
+        return new SectionDocumentController(
+            $this->createStub(\Twig\Environment::class),
+            $service,
+            new SectionStaffAuthorizationService(
+                new \Core\Member\Repository\StaffedSectionRepository(
+                    $this->connection,
+                    $this->encryption,
+                    new MemberEmailRepository($this->pdo, $this->encryption)
+                ),
+                $this->sectionService
+            ),
+            new ScoutYearResolver(
+                new \Core\Config\ScoutYearService($this->pdo),
+                $this->settingService,
+                new MemberYearRepository($this->pdo)
+            ),
+            new JournalService(new JournalRepository($this->pdo))
+        );
     }
 
     private function makeFile(): int

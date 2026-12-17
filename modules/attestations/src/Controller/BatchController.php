@@ -202,11 +202,23 @@ class BatchController extends AbstractController
             FlashMessage::set(
                 'success',
                 sprintf(
-                    '%d attestation(s) publiée(s)%s.',
+                    '%d attestation(s) publiée(s)%s.%s',
                     $result['published'],
                     $result['discarded'] === 0
                         ? ''
-                        : sprintf(', %d écartée(s) et supprimée(s)', $result['discarded'])
+                        : sprintf(
+                            $result['filesKept'] === 0
+                                ? ', %d écartée(s) et supprimée(s)'
+                                : ', %d écartée(s) et retirée(s) du lot',
+                            $result['discarded']
+                        ),
+                    $result['filesKept'] === 0
+                        ? ''
+                        : sprintf(
+                            ' %d fichier(s) écarté(s) n\'ont pas pu être supprimés du disque : '
+                            . 'ils ne sont plus accessibles, signalez-le à un administrateur.',
+                            $result['filesKept']
+                        )
                 )
             );
         } catch (\Throwable $e) {

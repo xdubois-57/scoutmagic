@@ -1337,6 +1337,19 @@ $settingService->register(
     127
 );
 $settingService->register(
+    'github_webhook_recent_deliveries',
+    '',
+    'text',
+    'Livraisons GitHub déjà traitées',
+    'Identifiants des dernières livraisons du webhook GitHub, pour refuser une livraison rejouée. Géré '
+        . 'automatiquement.',
+    null,
+    null,
+    null,
+    false,
+    128
+);
+$settingService->register(
     'current_scout_year_id',
     '0',
     'number',

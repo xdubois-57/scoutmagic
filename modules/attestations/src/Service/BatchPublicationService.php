@@ -66,13 +66,14 @@ class BatchPublicationService
      *
      * @param list<int> $selectedLineIds
      *
-     * @return array{published: int, discarded: int}
+     * @return array{published: int, discarded: int, filesKept: int}
      *
      * @throws AttestationsException when the batch is already published
      */
     public function publish(int $batchId, array $selectedLineIds, ?int $actorAccountId): array
     {
-        $discarded = $this->verification->commitSelection($batchId, $selectedLineIds);
+        $selection = $this->verification->commitSelectionDetailed($batchId, $selectedLineIds);
+        $discarded = $selection['discarded'];
 
         $batch = $this->batches->findById($batchId);
         if ($batch === null || $batch->status !== BatchStatus::Draft) {
@@ -123,7 +124,7 @@ class BatchPublicationService
             $actorAccountId
         );
 
-        return ['published' => $published, 'discarded' => $discarded];
+        return ['published' => $published, 'discarded' => $discarded, 'filesKept' => $selection['filesKept']];
     }
 
     /**

@@ -15,6 +15,7 @@ use Core\Security\EncryptionService;
 use Core\Security\Role;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
+use Tests\Support\StubbornEncryptedFileStorage;
 
 /**
  * The two keys of a document the installed application put aside
@@ -206,6 +207,81 @@ final class HeldDocumentServiceTest extends TestCase
         $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM files')->fetchColumn());
         $this->assertCount(1, glob($this->storagePath . '/' . HeldDocumentService::DIRECTORY . '/*') ?: []);
         $this->assertNotNull($this->service->openInApp($later->appToken, self::SESSION, $this->now->modify('+31 minutes')));
+    }
+
+    /**
+     * The same service over a storage that cannot remove a file (issue
+     * #1705).
+     */
+    private function serviceOverAStorageThatCannotRemove(): array
+    {
+        $storage = new StubbornEncryptedFileStorage(
+            $this->files,
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32)),
+            $this->storagePath
+        );
+
+        return [
+            new HeldDocumentService(
+                new HeldDocumentRepository($this->pdo),
+                $storage,
+                $this->files,
+                new JournalService(new JournalRepository($this->pdo))
+            ),
+            $storage,
+        ];
+    }
+
+    /**
+     * A file the disk will not release keeps its row, so the next pass
+     * finds the document again — and the other expired ones still go.
+     */
+    public function testAFileThatCannotBeRemovedKeepsItsRowForTheNextPass(): void
+    {
+        [$service, $storage] = $this->serviceOverAStorageThatCannotRemove();
+        $service->hold(self::PDF, 'application/pdf', 'autorisation.pdf', self::SESSION, null, $this->now);
+        $service->hold(self::PDF, 'application/pdf', 'autorisation.pdf', self::SESSION, null, $this->now);
+        $expiry = $this->now->modify('+' . HeldDocumentService::LIFETIME_MINUTES . ' minutes');
+
+        $this->assertSame(0, $service->purgeExpired($expiry));
+
+        $this->assertSame(2, (int) $this->pdo->query('SELECT COUNT(*) FROM held_documents')->fetchColumn());
+        $this->assertSame(2, (int) $this->pdo->query('SELECT COUNT(*) FROM files')->fetchColumn());
+        $journal = $this->pdo->query(
+            "SELECT description, context FROM event_log WHERE event_type = 'held_document_purge_kept'"
+        )
+            ->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $journal);
+        $this->assertStringContainsString('2 document(s)', $journal[0]['description']);
+
+        // The disk lets go: the very next pass removes both.
+        $storage->refuses = false;
+        $this->assertSame(2, $service->purgeExpired($expiry));
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM held_documents')->fetchColumn());
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM files')->fetchColumn());
+    }
+
+    /**
+     * The cleanup after a refused row must not replace the refusal: the
+     * caller still gets the failure that brought us here.
+     */
+    public function testACleanupThatCannotRemoveTheFileDoesNotMaskTheFailure(): void
+    {
+        [$service] = $this->serviceOverAStorageThatCannotRemove();
+        $this->pdo->exec(
+            "CREATE TRIGGER refuse_held BEFORE INSERT ON held_documents
+             BEGIN SELECT RAISE(ABORT, 'held document refused'); END"
+        );
+
+        try {
+            $service->hold(self::PDF, 'application/pdf', 'autorisation.pdf', self::SESSION, null, $this->now);
+            $this->fail('The refusal must reach the caller.');
+        } catch (\PDOException $e) {
+            $this->assertStringContainsString('held document refused', $e->getMessage());
+        }
+
+        // The record is kept: it is what lets the file be found again.
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM files')->fetchColumn());
     }
 
     public function testCreationAndOpeningAreJournalledWithoutTheKeysOrTheContent(): void

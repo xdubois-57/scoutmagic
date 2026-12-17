@@ -455,11 +455,17 @@ class MailSandboxService
      * pointing at a file that is gone (a detail page that says so, and
      * which the next purge removes anyway), never a file no row references
      * and nothing will ever delete again.
+     *
+     * A file the disk will not release (issue #1705) does not stop the
+     * message: tryDelete() keeps its record, locked, and the row goes — a
+     * purge that stopped on it would stay on the same message at the head
+     * of the queue on every run, and an emptying would skip its journal
+     * entry.
      */
     public function delete(int $id): void
     {
         foreach ($this->repository->findFileIds($id) as $fileId) {
-            $this->fileStorage->delete($fileId);
+            $this->fileStorage->tryDelete($fileId);
         }
 
         $this->repository->delete($id);

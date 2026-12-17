@@ -200,7 +200,9 @@ class CampaignService
             $this->pdo->commit();
         } catch (\Throwable $e) {
             $this->pdo->rollBack();
-            $this->fileStorage->delete($fileId);
+            // tryDelete(): a file that cannot be removed must not replace the
+            // failure being reported (issue #1705) — its record is kept.
+            $this->fileStorage->tryDelete($fileId);
             throw $e;
         }
 
