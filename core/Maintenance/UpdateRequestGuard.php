@@ -163,7 +163,7 @@ final class UpdateRequestGuard
     private function liveTasksByHistoryId(): array
     {
         $tasks = [];
-        foreach ($this->schedulerService->findAllForTask('core', 'install_update') as $row) {
+        foreach ($this->schedulerService->findLiveForTask('core', 'install_update') as $row) {
             if (!in_array((string) ($row['status'] ?? ''), ['pending', 'processing'], true)) {
                 continue;
             }

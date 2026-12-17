@@ -63,6 +63,24 @@ final class UpdateRequestGuardTest extends TestCase
         $this->assertTrue($live->isQueued());
     }
 
+    /**
+     * Finished rows accumulate; they must not crowd a live one out of the
+     * reading that decides whether it is alive (#1869 review).
+     */
+    public function testAQueuedInstallStaysAliveBehindManyFinishedTasks(): void
+    {
+        $id = $this->queued('9.0.0');
+        for ($i = 0; $i < 150; $i++) {
+            $done = $this->scheduler->create('core', 'install_update', '2001-01-01 00:00:00', '{}', null);
+            $this->pdo->prepare("UPDATE scheduled_actions SET status = 'completed' WHERE id = ?")->execute([$done]);
+        }
+
+        $live = $this->guard->liveAttempt('9.0.0', self::URL);
+
+        $this->assertNotNull($live);
+        $this->assertSame($id, $live->history->id);
+    }
+
     public function testAnotherVersionIsNotTheSameTarget(): void
     {
         $this->queued('9.0.0');

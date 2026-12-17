@@ -324,9 +324,15 @@
                     checkedAtEl.textContent = data.checked_at;
                 }
 
+                // Whatever the answer, the line under the button no longer
+                // stands: « à jour », or emptied while the dialog below
+                // offers the newer version.
+                var stateEl = document.getElementById('update-state');
+                if (stateEl) {
+                    stateEl.textContent = data.update_available ? '' : 'Le site est à jour.';
+                }
+
                 if (!data.update_available) {
-                    var stateEl = document.getElementById('update-state');
-                    if (stateEl) stateEl.textContent = 'Le site est à jour.';
                     errorEl.classList.add('d-none');
                     dialog.classList.add('d-none');
                     window.ScoutMagicToast.show('Le site est déjà à jour.', { variant: 'success' });

@@ -662,6 +662,27 @@ describe('maintenance.js: one installation per target (#1869)', () => {
         expect(window.location.reload).toHaveBeenCalled();
     });
 
+    it('clears the « never checked » line when the check finds a newer version', async () => {
+        appendAll(
+            el('<button id="update-check-now"></button>'),
+            el('<div id="update-check-now-progress" class="d-none"></div>'),
+            el('<div id="update-check-now-error" class="d-none"></div>'),
+            el('<div id="update-check-now-dialog" class="d-none"></div>'),
+            el('<span id="update-check-now-message"></span>'),
+            el('<div id="update-check-now-notes"></div>'),
+            el('<p id="update-state">Aucune vérification enregistrée pour ce canal.</p>'),
+        );
+        global.fetch = vi.fn(() => jsonResponse({
+            success: true, update_available: true, version: 'dev-a1b2c3d', checked_at: '17/12/2026 à 10:15',
+        }));
+        await boot();
+
+        document.getElementById('update-check-now').dispatchEvent(new Event('click'));
+
+        await vi.waitFor(() => expect(document.getElementById('update-check-now-dialog').classList.contains('d-none')).toBe(false));
+        expect(document.getElementById('update-state').textContent).toBe('');
+    });
+
     it('refreshes « Dernière vérification » and the state line after a check', async () => {
         appendAll(
             el('<button id="update-check-now"></button>'),

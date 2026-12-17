@@ -386,8 +386,10 @@ class GitHubWebhookService
     private function recordDevBranchSeen(string $version): void
     {
         try {
-            $this->settings->setInternal('update_dev_checked_at', (new \DateTimeImmutable())->format('Y-m-d H:i:s'));
-            $this->settings->setInternal('update_dev_latest_version', $version);
+            $this->settings->setManyInternal([
+                'update_dev_checked_at' => (new \DateTimeImmutable())->format('Y-m-d H:i:s'),
+                'update_dev_latest_version' => $version,
+            ]);
         } catch (\Throwable) {
             // See recordPushOutcome() below.
         }
@@ -450,6 +452,12 @@ class GitHubWebhookService
         $repoFullName = (string) ($payload['repository']['full_name'] ?? '');
         if ($sha === '' || $repoFullName === '') {
             return ['status' => 'ignored', 'reason' => 'invalid_payload'];
+        }
+
+        // A branch deletion is a push too, carrying the all-zero SHA: there
+        // is no head to install, nor to record as seen (#1869 review).
+        if (($payload['deleted'] ?? false) === true || preg_match('/^0+$/', $sha) === 1) {
+            return ['status' => 'ignored', 'reason' => 'branch_deleted'];
         }
 
         // The artifact URL below is built from $repoFullName; it must be the

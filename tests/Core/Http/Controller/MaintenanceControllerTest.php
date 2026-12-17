@@ -4032,6 +4032,79 @@ class MaintenanceControllerTest extends TestCase
         $this->assertLessThanOrEqual(time() + 5, strtotime($runAt));
     }
 
+    /**
+     * The slot's row became the manual task the click used to create (#1869
+     * review): turning automatic updates off before cron claims it must not
+     * cancel the install the administrator was just told is starting.
+     */
+    public function testATakenOverWeeklySlotSurvivesAPreferencesSave(): void
+    {
+        [, $actionId] = $this->seedPendingScheduledInstall('99.0.0');
+        $this->offerRelease('99.0.0');
+        $this->installNow();
+
+        $this->assertNull($this->schedulerRepository->findById($actionId)['reference']);
+
+        $this->controller->saveAutoUpdatePreferences($this->jsonRequest([
+            'enabled' => false, 'level' => 'minor', 'day' => 'monday', 'time' => '03:00',
+            '_csrf_token' => $this->csrfToken(),
+        ]), []);
+
+        $this->assertSame([$actionId], $this->liveInstallTaskIds());
+    }
+
+    public function testAWeeklySlotCancelledBeforeTheClickIsReplacedNotAnnounced(): void
+    {
+        [$queuedId, $actionId] = $this->seedPendingScheduledInstall('99.0.0');
+        $this->offerRelease('99.0.0');
+        // Cancelled by a preferences save just before the click: its history
+        // row is still `pending`, but nothing will run it any more.
+        $this->pdo->prepare("UPDATE scheduled_actions SET status = 'cancelled' WHERE id = ?")->execute([$actionId]);
+
+        $response = $this->installNow();
+
+        $this->assertNotSame($queuedId, $response['history_id']);
+        $this->assertArrayNotHasKey('already', $response);
+        $this->assertCount(1, $this->liveInstallTaskIds());
+    }
+
+    public function testTheDevChannelNeverOffersTheCachedStableRelease(): void
+    {
+        $this->offerRelease('99.0.0');
+        $this->settingService->set('auto_update_level', 'dev');
+        $this->settingService->clearCache();
+
+        $body = $this->pageResponse('updatePage')->getBody();
+
+        $this->assertStringNotContainsString('Installer la mise à jour', $body);
+        $this->assertStringNotContainsString('Une nouvelle version est disponible', $body);
+    }
+
+    public function testChangingTheTrackedBranchForgetsTheOtherBranchesHead(): void
+    {
+        $this->settingService->setInternal('update_dev_checked_at', '2026-12-01 10:00:00');
+        $this->settingService->setInternal('update_dev_latest_version', 'dev-a1b2c3d');
+
+        $this->controller->saveAutoUpdatePreferences($this->jsonRequest([
+            'enabled' => true, 'level' => 'dev', 'branch' => 'next', '_csrf_token' => $this->csrfToken(),
+        ]), []);
+
+        $this->settingService->clearCache();
+        $this->assertSame('', (string) $this->settingService->get('update_dev_latest_version'));
+        $this->assertSame('', (string) $this->settingService->get('update_dev_checked_at'));
+    }
+
+    public function testAStableCheckThatFindsNothingDropsAWithdrawnProposal(): void
+    {
+        $this->offerRelease('99.0.0');
+
+        $this->controller->checkForUpdatesNow($this->jsonRequest(['_csrf_token' => $this->csrfToken()]), []);
+
+        $this->settingService->clearCache();
+        $this->assertSame('', (string) $this->settingService->get('update_latest_version'));
+        $this->assertSame('', (string) $this->settingService->get('update_download_url'));
+    }
+
     public function testTheStatusPollSaysWhichStepTheInstallIsAt(): void
     {
         $id = $this->updateHistoryRepository->create('0.0.0', '99.0.0', false, null);

@@ -1268,6 +1268,22 @@ class GitHubWebhookServiceTest extends TestCase
         $this->assertNotSame('', (string) $this->settings->get('update_dev_checked_at'));
     }
 
+    public function testABranchDeletionIsNeitherInstalledNorRecordedAsSeen(): void
+    {
+        $this->settings->register('update_dev_checked_at', '', 'text', 'L', 'D');
+        $this->settings->register('update_dev_latest_version', '', 'text', 'L', 'D');
+        $this->enableDev();
+        $payload = $this->pushPayload('main', str_repeat('0', 40));
+        $payload['deleted'] = true;
+
+        $result = $this->service()->handlePushEvent($payload);
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'branch_deleted'], $result);
+        $this->assertSame([], $this->liveInstallTasks());
+        $this->settings->clearCache();
+        $this->assertSame('', (string) $this->settings->get('update_dev_latest_version'));
+    }
+
     /**
      * An administrator clicked « Installer maintenant » for this commit while
      * its artifact was still building; the push webhook for that same commit

@@ -419,7 +419,10 @@ class MaintenanceController extends AbstractController
         $latestVersion = (string) ($this->settingService->get('update_latest_version') ?: '');
         $installedVersion = VersionFile::read(dirname($this->storagePath));
         $level = (string) ($this->settingService->get('auto_update_level') ?: 'minor');
-        $updateAvailable = $latestVersion !== '' && VersionFile::isNewerThan(
+        // Never a stable release on the development channel (#1869 review):
+        // « Installer » there installs the branch head, whatever release the
+        // stable cache holds — the card follows the branch observation.
+        $updateAvailable = $level !== 'dev' && $latestVersion !== '' && VersionFile::isNewerThan(
             $latestVersion,
             $installedVersion,
             $level === 'dev'
@@ -789,8 +792,9 @@ class MaintenanceController extends AbstractController
             $userId
         ): array {
             $live = $guard->liveAttempt($versionTo, $downloadUrl);
-            if ($live !== null) {
-                return $this->reuseLiveAttempt($live, $userId);
+            $reused = $live !== null ? $this->reuseLiveAttempt($live, $versionTo, $downloadUrl, $userId) : null;
+            if ($reused !== null) {
+                return $reused;
             }
 
             $historyId = $this->updateHistoryRepository->create(
@@ -833,28 +837,38 @@ class MaintenanceController extends AbstractController
     }
 
     /**
-     * The answer to a request for a version an attempt is already alive for.
+     * The answer to a request for a version an attempt is already alive for —
+     * or null when that attempt turned out not to be alive after all, and a
+     * new one must be queued.
      *
-     * @return array{success: true, history_id: int, already: true, message: string}
+     * A weekly slot's row is TAKEN OVER, not merely moved (#1869 review): one
+     * conditional write makes it due now and drops its weekly reference, so
+     * it becomes the manual task a click used to create — a preferences save
+     * reconciling the weekly slot can no longer move or cancel it. The write
+     * only touches a row still `pending`; when it touches nothing, the row
+     * was claimed (running: followed) or cancelled in between (then nothing
+     * is alive, and the caller queues a fresh install rather than announcing
+     * one that will not run).
+     *
+     * @return array{success: true, history_id: int, already: true, message: string}|null
      */
-    private function reuseLiveAttempt(LiveUpdateAttempt $live, ?int $userId): array
-    {
+    private function reuseLiveAttempt(
+        LiveUpdateAttempt $live,
+        string $versionTo,
+        string $downloadUrl,
+        ?int $userId
+    ): ?array {
         $advanced = false;
+        $taskId = (int) ($live->task['id'] ?? 0);
         if (
-            $live->scheduledFor() !== null
+            $taskId > 0
+            && $live->scheduledFor() !== null
             && $live->taskReference() === GitHubWebhookService::SCHEDULED_INSTALL_REFERENCE
         ) {
-            // The weekly slot's own task, moved to now rather than doubled:
-            // advancePending() moves a row only while it is still queued, so
-            // a pass that claims it in between simply leaves nothing to move.
-            $payload = json_decode((string) ($live->task['payload'] ?? ''), true);
-            $advanced = $this->schedulerService->expedite(
-                'core',
-                'install_update',
-                GitHubWebhookService::SCHEDULED_INSTALL_REFERENCE,
-                0,
-                is_array($payload) ? $payload : []
-            );
+            $advanced = $this->schedulerService->takeOverPending($taskId, 0, null);
+            if (!$advanced && $this->requestGuard()->liveAttempt($versionTo, $downloadUrl) === null) {
+                return null;
+            }
         }
 
         $this->journalService->log(
@@ -889,6 +903,19 @@ class MaintenanceController extends AbstractController
     }
 
     /**
+     * Forgets the development channel's last head and check, when the
+     * tracked branch changes: they described another branch.
+     */
+    private function forgetDevBranchSeen(): void
+    {
+        try {
+            $this->settingService->setManyInternal(['update_dev_checked_at' => '', 'update_dev_latest_version' => '']);
+        } catch (\Throwable) {
+            // Same bookkeeping rule as recordDevBranchSeen().
+        }
+    }
+
+    /**
      * The development channel's « dernière vérification » (issue #1869): the
      * branch head GitHub just answered with, and when. Written only after a
      * successful read — a GitHub error leaves the previous date standing
@@ -902,8 +929,11 @@ class MaintenanceController extends AbstractController
     {
         $checkedAt = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
         try {
-            $this->settingService->setInternal('update_dev_checked_at', $checkedAt);
-            $this->settingService->setInternal('update_dev_latest_version', $version);
+            // One write, so a check time never stands beside an older head.
+            $this->settingService->setManyInternal([
+                'update_dev_checked_at' => $checkedAt,
+                'update_dev_latest_version' => $version,
+            ]);
         } catch (\Throwable) {
             // An unregistered setting must not turn a good check into a 500.
         }
@@ -977,7 +1007,15 @@ class MaintenanceController extends AbstractController
             // vérification » used to stay on the previous date (issue #1869).
             $checkedAt = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
             if ($release === null) {
-                $this->settingService->setInternal('update_checked_at', $checkedAt);
+                // Nothing to propose: a proposal cached earlier (a release
+                // since withdrawn) must not stay offered beside this date.
+                $this->settingService->setManyInternal([
+                    'update_checked_at' => $checkedAt,
+                    'update_latest_version' => '',
+                    'update_release_notes' => '',
+                    'update_release_html_url' => '',
+                    'update_download_url' => '',
+                ]);
 
                 return $this->json([
                     'success' => true,
@@ -2222,9 +2260,15 @@ class MaintenanceController extends AbstractController
                 return $this->json(['success' => false, 'error' => 'Nom de branche invalide.'], 400);
             }
 
+            $previousBranch = (string) ($this->settingService->get('dev_update_branch') ?: 'main');
             $this->settingService->set('auto_update_enabled', $enabled ? '1' : '0');
             $this->settingService->set('auto_update_level', $level);
             $this->settingService->set('dev_update_branch', $branch);
+            if ($previousBranch !== $branch) {
+                // The last head seen was another branch's (#1869 review):
+                // it says nothing about this one until it is read.
+                $this->forgetDevBranchSeen();
+            }
 
             // Development mode takes over the install path entirely — a
             // release install still waiting for its weekly slot from before

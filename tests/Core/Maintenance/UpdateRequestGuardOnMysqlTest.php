@@ -22,7 +22,7 @@ final class UpdateRequestGuardOnMysqlTest extends TestCase
 {
     use UsesProductionEngine;
 
-    private \PDO $other;
+    private ?\PDO $other = null;
     private UpdateRequestGuard $guard;
     private UpdateHistoryRepository $history;
 
@@ -40,12 +40,22 @@ final class UpdateRequestGuardOnMysqlTest extends TestCase
 
     protected function tearDown(): void
     {
-        AdvisoryLock::release($this->other, UpdateRequestGuard::LOCK_NAME);
+        // Null when setUp() skipped before the second session was opened.
+        if ($this->other !== null) {
+            AdvisoryLock::release($this->other, UpdateRequestGuard::LOCK_NAME);
+        }
+    }
+
+    private function other(): \PDO
+    {
+        $this->assertNotNull($this->other);
+
+        return $this->other;
     }
 
     public function testARequestStandsDownWhileAnotherHoldsTheLock(): void
     {
-        $this->assertTrue(AdvisoryLock::acquire($this->other, UpdateRequestGuard::LOCK_NAME));
+        $this->assertTrue(AdvisoryLock::acquire($this->other(), UpdateRequestGuard::LOCK_NAME));
 
         $ran = false;
         $started = microtime(true);
@@ -62,9 +72,17 @@ final class UpdateRequestGuardOnMysqlTest extends TestCase
 
     public function testTheLockIsReleasedForTheNextRequest(): void
     {
-        $this->guard->serialized(fn(): int => $this->history->create('8.0.0', '9.0.0', false, null));
+        $heldDuringWork = null;
+        $result = $this->guard->serialized(function () use (&$heldDuringWork): int {
+            // Held while the work runs: another session cannot have it.
+            $heldDuringWork = !AdvisoryLock::acquire($this->other(), UpdateRequestGuard::LOCK_NAME);
 
-        $this->assertTrue(AdvisoryLock::acquire($this->other, UpdateRequestGuard::LOCK_NAME));
+            return $this->history->create('8.0.0', '9.0.0', false, null);
+        });
+
+        $this->assertIsInt($result, 'the work ran');
+        $this->assertTrue($heldDuringWork, 'the lock was held while the work ran');
+        $this->assertTrue(AdvisoryLock::acquire($this->other(), UpdateRequestGuard::LOCK_NAME));
     }
 
     public function testTheLockIsReleasedEvenWhenTheWorkThrows(): void
@@ -77,6 +95,6 @@ final class UpdateRequestGuardOnMysqlTest extends TestCase
         } catch (\RuntimeException) {
         }
 
-        $this->assertTrue(AdvisoryLock::acquire($this->other, UpdateRequestGuard::LOCK_NAME));
+        $this->assertTrue(AdvisoryLock::acquire($this->other(), UpdateRequestGuard::LOCK_NAME));
     }
 }

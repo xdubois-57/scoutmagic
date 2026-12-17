@@ -30,8 +30,7 @@ de l'hébergement.
 version plus récente existe, ses notes s'affichent avec un bouton
 « Installer ». Avant toute installation, le site prend seul une
 sauvegarde complète de sécurité ; pendant l'installation, les
-visiteurs voient une page « Mise à jour en cours » qui se rafraîchit
-d'elle-même.
+visiteurs voient une page « Mise à jour en cours ».
 
 Ce bouton propose la dernière version disponible, quel que soit le
 niveau des installations automatiques. Deux exceptions :
@@ -72,8 +71,9 @@ immédiatement : il est réservé aux sites de test et le dit clairement.
 
 Chaque installation automatique se signale, réussie ou non, par une
 notification dans la cloche des super administrateurs, active d'office
-et réglable dans leurs préférences. « Installer maintenant » ne
-prévient que vous.
+et réglable dans leurs préférences. Une installation lancée par
+« Installer maintenant » ne prévient que vous ; suivre ou avancer une
+installation existante ne change pas qui est prévenu.
 
 > Restez sur « Patch + Mineur » pour un site d'unité : corrections et
 > nouveautés, sans changement majeur imprévu.

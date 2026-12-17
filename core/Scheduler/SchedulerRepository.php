@@ -345,6 +345,42 @@ class SchedulerRepository
     }
 
     /**
+     * Makes ONE still-queued row due at $runAt under $reference, in a single
+     * conditional write (issue #1869): « Installer maintenant » taking over a
+     * weekly slot's row turns it into a manual task, so a later preferences
+     * save that reconciles the weekly slot no longer moves or cancels it.
+     * A row already claimed, or gone, is left alone — 0 says so.
+     */
+    public function takeOverPending(int $id, string $runAt, ?string $reference): int
+    {
+        $stmt = $this->pdo->prepare(
+            "UPDATE scheduled_actions SET run_at = ?, reference = ? WHERE id = ? AND status = 'pending'"
+        );
+        $stmt->execute([$runAt, $reference, $id]);
+
+        return $stmt->rowCount();
+    }
+
+    /**
+     * Every row of a task that is still alive — `pending` or `processing` —
+     * however many finished rows the task has accumulated (issue #1869:
+     * {@see findByModuleAndTaskKey()} is capped, and finished rows count
+     * against that cap).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function findLiveByModuleAndTaskKey(string $moduleId, string $taskKey): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT * FROM scheduled_actions WHERE module_id = ? AND task_key = ?
+             AND status IN ('pending', 'processing') ORDER BY run_at DESC, id DESC"
+        );
+        $stmt->execute([$moduleId, $taskKey]);
+
+        return array_values($stmt->fetchAll(\PDO::FETCH_ASSOC) ?: []);
+    }
+
+    /**
      * @return array<string, mixed>|null
      */
     public function findById(int $id): ?array
