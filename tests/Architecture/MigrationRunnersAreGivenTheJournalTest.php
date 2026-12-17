@@ -85,7 +85,9 @@ class MigrationRunnersAreGivenTheJournalTest extends TestCase
     }
 
     /**
-     * The argument text of every `new MigrationRunner(...)` in a source.
+     * The argument text of every `new MigrationRunner(...)` in a source —
+     * however the class is spelled: unqualified, `\\Core\\Database\\MigrationRunner`,
+     * `Core\\Database\\MigrationRunner`, with extra whitespace in between.
      *
      * @return list<string>
      */
@@ -93,8 +95,9 @@ class MigrationRunnersAreGivenTheJournalTest extends TestCase
     {
         $calls = [];
         $offset = 0;
-        while (($start = strpos($source, 'new MigrationRunner(', $offset)) !== false) {
-            $open = $start + strlen('new MigrationRunner(');
+        $pattern = '/\bnew\s+\\\\?(?:[A-Za-z_][A-Za-z0-9_]*\\\\)*MigrationRunner\s*\(/';
+        while (preg_match($pattern, $source, $match, PREG_OFFSET_CAPTURE, $offset) === 1) {
+            $open = $match[0][1] + strlen($match[0][0]);
             $depth = 1;
             $i = $open;
             for ($length = strlen($source); $i < $length && $depth > 0; $i++) {
