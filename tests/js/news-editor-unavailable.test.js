@@ -56,6 +56,7 @@ async function loadEditor(visibility, fields = FIELDS) {
     await import('../../public/assets/js/toast.js?u=' + Math.random());
     await import('../../public/assets/js/confirm.js?u=' + Math.random());
     await import('../../public/assets/js/rich-text-link.js?u=' + Math.random());
+    await import('../../public/assets/js/ai-button.js');
     await import('../../public/assets/js/news-form-builder.js?u=' + Math.random());
 }
 

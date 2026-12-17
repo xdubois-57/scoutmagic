@@ -568,10 +568,27 @@ qui s'applique à votre unité.
 
 ## 15. L'intelligence artificielle
 
-Si l'unité a activé le module Intelligence artificielle, vous pouvez demander une aide
-ponctuelle : lire l'index d'un compteur sur une photo, proposer le
-classement d'une pièce jointe, résumer un échange, repérer ce qui manque
-dans une demande.
+Si l'unité a activé le module Intelligence artificielle, une baguette
+magique apparaît à trois endroits. Sans le module, elle n'apparaît nulle part.
+
+- **Lire l'index d'un compteur sur sa photo** (état des lieux). Dès que vous
+  choisissez la photo, l'index est lu. S'il n'y a encore rien dans la case,
+  il y est écrit, en surbrillance jusqu'à ce que vous la modifiiez. Si vous
+  aviez déjà saisi une valeur, elle reste : la valeur lue s'affiche dessous,
+  avec un lien « Utiliser ». La baguette relit la photo enregistrée.
+- **Repérer ce qui manque dans une demande** (tableau de bord de la
+  réservation, tant que la demande est reçue ou en attente de précisions).
+  La carte « Ce qui manque peut-être » liste les points ; « Demander ces
+  précisions » ouvre la fenêtre habituelle avec un brouillon déjà écrit. La
+  baguette de cette fenêtre écrit aussi un brouillon, sous ce que vous avez
+  déjà tapé.
+- **Résumer un échange** (page Courrier, à partir de quatre messages) : la
+  carte « Résumé automatique » écrit trois phrases au plus. Le résumé n'est
+  pas gardé.
+
+Quand l'IA ne propose rien, un message le dit : « Pas de proposition de l'IA. »
+Avant l'envoi, les adresses e-mail et les numéros de téléphone sont masqués,
+et ni le nom, ni l'adresse, ni le téléphone du locataire ne sont transmis.
 
 **Chaque proposition est une proposition.** L'IA n'accepte ni ne refuse une
 réservation, ne modifie aucun prix convenu, n'impute aucun dégât, ne retient

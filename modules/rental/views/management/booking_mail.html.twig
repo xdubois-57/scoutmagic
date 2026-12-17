@@ -115,6 +115,32 @@
     </section>
 
     <div id="{{ boxes.mail.anchor }}">
+        {# The summary of a long exchange (#1836): on demand, three sentences
+           at most, never kept. Outside the panel so a refresh of the list
+           does not wipe it; hidden until there is enough to summarise. #}
+        {% if rental_ai|default(false) and mail_entries|length >= 4 %}
+            <div class="card bg-body-tertiary mb-3" data-ai-card="summary">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between align-items-center gap-2">
+                        <div class="small text-uppercase text-body-secondary fw-semibold">
+                            <i class="bi bi-stars" aria-hidden="true"></i> Résumé automatique
+                        </div>
+                        {% include 'partials/ai_button.html.twig' with {
+                            label: "Résumer l'échange",
+                            size: 'sm',
+                            data: {'ai-run': 'summary'},
+                        } only %}
+                    </div>
+                    <p class="small text-body-secondary mt-2 mb-0" data-ai-wait>
+                        {{ mail_entries|length }} messages échangés avec le locataire. La baguette en écrit un résumé de quelques lignes.
+                    </p>
+                    <p class="mt-2 mb-2" data-ai-summary hidden></p>
+                    <p class="small text-body-secondary mb-0" data-ai-by hidden>
+                        Écrit automatiquement à partir des messages, à l'instant — à vérifier dans les messages eux-mêmes. Il n'est pas gardé.
+                    </p>
+                </div>
+            </div>
+        {% endif %}
         <div data-booking-panel="mail">
             {% if mail_entries is empty %}
                 {% include 'partials/empty_state.html.twig' with {

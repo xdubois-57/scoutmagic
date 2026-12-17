@@ -14460,6 +14460,9 @@ if ($isEnabled('rental')) {
         $journalService
     );
 
+    // Null without the LLM connector module: `isAvailable()` is then false and
+    // none of the helpers is offered (ARCHITECTURE.md §7.5).
+    $rentalAiAssistant = new \Modules\Rental\Ai\RentalAiAssistant($llmConnectorForOthers ?? null);
     $frontController->registerController(
         \Modules\Rental\Controller\RentalManagementController::class,
         new \Modules\Rental\Controller\RentalManagementController(
@@ -14555,7 +14558,25 @@ if ($isEnabled('rental')) {
             $imageVariantService,
             // A superadmin's actions are named by their account (#1355, D3).
             $rentalBookingAudit,
-            $userAccountRepo
+            $userAccountRepo,
+            // Whether the AI helpers are offered at all (#1836).
+            $rentalAiAssistant
+        )
+    );
+    // The three AI helpers of the booking's managers (#1836): proposals
+    // only, nothing stored (§6.36).
+    $frontController->registerController(
+        \Modules\Rental\Controller\RentalAiController::class,
+        new \Modules\Rental\Controller\RentalAiController(
+            $twig,
+            $rentalAuthorizationService,
+            $scoutYearResolver,
+            $rentalAssetRepository,
+            $rentalBookingRepository,
+            new \Modules\Rental\Repository\RentalPricingRepository($pdo),
+            $rentalAiAssistant,
+            $rentalCommunicationService,
+            new \Modules\Rental\Repository\RentalSentEmailRepository($pdo, $encryptionService)
         )
     );
     $frontController->registerController(

@@ -10,8 +10,13 @@
   `_photo_tile.html.twig`; its cross posts the form after the reading's,
   behind `data-confirm`. A new photo is sent with « Enregistrer ».
 
+  With the AI connector (`rental_ai`, #1836) a wand beside the value reads
+  the index off the photo, and does so by itself as soon as a photo is
+  chosen. It only proposes: a value already typed is never overwritten
+  (rental-ai.js).
+
   Requires `consumptions`, `phases` (Stay\ReadingPhase[]), `asset` and
-  `booking`.
+  `booking`; `rental_ai` is optional.
 #}
 {% if consumptions is not empty and phases is not empty %}
     <h3 class="h6 mt-2">Compteurs</h3>
@@ -20,7 +25,8 @@
             {% set reading = phase.value == 'arrival' ? consumption.arrival : consumption.departure %}
             {% set field_id = 'reading-' ~ consumption.meter.id ~ '-' ~ phase.value %}
             <form method="post" action="/mes-locations/releve" enctype="multipart/form-data"
-                  class="row g-2 align-items-end border-bottom py-2 mx-0">
+                  class="row g-2 align-items-end border-bottom py-2 mx-0"
+                  {%- if rental_ai|default(false) %} data-ai-meter{% endif %}>
                 {{ csrf_field()|raw }}
                 <input type="hidden" name="asset_id" value="{{ asset.id }}">
                 <input type="hidden" name="booking_id" value="{{ booking.id }}">
@@ -39,10 +45,25 @@
                     </span>
                 </div>
                 <div class="col-6 col-md-3">
+                    {% if rental_ai|default(false) %}
+                        <div class="input-group input-group-sm">
+                    {% endif %}
                     <input type="text" inputmode="decimal" class="form-control form-control-sm"
                            id="{{ field_id }}" name="value"
                            value="{{ reading ? reading.formatted : '' }}" placeholder="1234,567"
                            aria-label="Relevé {{ phase.label|lower }} — {{ consumption.meter.label }}">
+                    {% if rental_ai|default(false) %}
+                            {% include 'partials/ai_button.html.twig' with {
+                                label: "Lire l'index sur la photo",
+                                size: 'sm',
+                                disabled: true,
+                                data: reading and reading.fileId
+                                    ? {'ai-meter-read': '', 'ai-photo-url': file_url(reading.fileId)}
+                                    : {'ai-meter-read': ''},
+                            } only %}
+                        </div>
+                        <div class="form-text" data-ai-meter-note aria-live="polite"></div>
+                    {% endif %}
                 </div>
                 <div class="col-6 col-md-3">
                     {% include '@rental/management/_photo_tile.html.twig' with {

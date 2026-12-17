@@ -354,6 +354,12 @@ interface Window {
     // alert(), loaded by base.html.twig on every page. Every toast lasts
     // DURATION_MS and carries no action but its close cross (#1657): there
     // is deliberately no option for either.
+    // public/assets/js/ai-button.js — the busy/enabled states every AI wand
+    // button shares (partials/ai_button.html.twig), loaded by base.html.twig.
+    ScoutMagicAiButton?: {
+        setBusy: (button: HTMLButtonElement, busy: boolean) => void;
+        setEnabled: (button: HTMLButtonElement, enabled: boolean) => void;
+    };
     ScoutMagicToast?: {
         show: (message: string, options?: { variant?: 'success' | 'error' | 'warning' | 'info' }) => HTMLElement;
         DURATION_MS: number;

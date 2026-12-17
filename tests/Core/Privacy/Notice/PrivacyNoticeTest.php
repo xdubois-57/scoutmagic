@@ -196,6 +196,7 @@ final class PrivacyNoticeTest extends TestCase
         'registration/reenrollments' => self::MANAGE,
         'rental/bookings' => 'Louer nos locaux',
         'rental/asset_managers' => self::MANAGE,
+        'rental/ai_assistance' => self::MANAGE,
         'retro/retrospectives' => self::MANAGE,
         'social/social_publications' => 'Publier une photo publiquement',
         'sos_staff/on_call' => self::MANAGE,
