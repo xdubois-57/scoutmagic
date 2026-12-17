@@ -34,7 +34,8 @@ use Core\Journal\JournalService;
  *   guards is the first registration, not a later one.
  *
  * Called by `MigrationRunner` after the DDL of a pass, and cheap when there is
- * nothing to do: one query for a core row still without its key.
+ * nothing to do: two queries, one for a core row still without its key and one
+ * for a key held twice.
  */
 final class CoreSettingKeys
 {
@@ -49,9 +50,7 @@ final class CoreSettingKeys
     public static function settle(\PDO $pdo, ?JournalService $journal = null): array
     {
         try {
-            if (!self::hasRowWithoutKey($pdo)) {
-                return [];
-            }
+            $unkeyed = self::hasRowWithoutKey($pdo);
         } catch (\PDOException) {
             // No `settings` table, or no `core_setting_key` column yet (the
             // statement that adds it failed, or this pass has none): nothing
@@ -59,7 +58,15 @@ final class CoreSettingKeys
             return [];
         }
 
+        // Whether or not a row lacks its key: the column and its unique index
+        // are two statements, checkpointed apart, and two registrations can
+        // both write the same key in the window between them — duplicates
+        // that are already keyed, which the index then refuses for ever.
         self::removeDuplicates($pdo, $journal);
+
+        if (!$unkeyed) {
+            return [];
+        }
 
         try {
             self::fill($pdo);

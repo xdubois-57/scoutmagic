@@ -83,6 +83,31 @@ final class CoreSettingKeysTest extends TestCase
         CoreSettingKeys::settle($this->pdo, $journal);
     }
 
+    /**
+     * The column and its unique index are two statements, checkpointed apart:
+     * in the window between them two registrations can both write the same
+     * key, already filled. Nothing lacks its key then, and the duplicates must
+     * still go or the index is refused for ever.
+     */
+    public function testDuplicatesThatAlreadyHaveTheirKeyAreRemovedToo(): void
+    {
+        $this->pdo->exec('DROP INDEX uq_settings_core_key');
+        $this->pdo->exec(
+            "INSERT INTO settings (module_id, setting_key, core_setting_key, setting_value)
+             VALUES (NULL, 'k', 'k', 'first'), (NULL, 'k', 'k', 'second'), ('fees', 'k', NULL, 'module')"
+        );
+
+        $this->assertSame([], CoreSettingKeys::settle($this->pdo));
+
+        $this->assertSame(
+            [['first'], ['module']],
+            $this->pdo->query('SELECT setting_value FROM settings ORDER BY id')->fetchAll(\PDO::FETCH_NUM)
+        );
+        // The index the migration adds next is no longer refused.
+        $this->pdo->exec('CREATE UNIQUE INDEX uq_settings_core_key ON settings (core_setting_key)');
+        $this->addToAssertionCount(1);
+    }
+
     public function testAJournalThatThrowsNeverStopsTheCleanUp(): void
     {
         $this->seed(null, 'k', 'a');
