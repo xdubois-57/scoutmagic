@@ -947,13 +947,19 @@ class InstallUpdateHandler implements TaskHandlerInterface
         try {
             $this->newWebhookService($context, $updateHistoryRepository)->catchUpDevBranch();
         } catch (\Throwable $e) {
-            $context->journal->log(
-                'core',
-                'auto_update_skipped',
-                'warning',
-                'Rattrapage de la branche de développement impossible après la mise à jour',
-                ['version_to' => $history->versionTo, 'error' => $e::class]
-            );
+            // Reporting the failure must not fail the install either: a
+            // journal that cannot be written would otherwise carry this out
+            // of finishInstall() and into the rollback path (#1877 review).
+            try {
+                $context->journal->log(
+                    'core',
+                    'auto_update_skipped',
+                    'warning',
+                    'Rattrapage de la branche de développement impossible après la mise à jour',
+                    ['version_to' => $history->versionTo, 'error' => $e::class]
+                );
+            } catch (\Throwable) {
+            }
         }
     }
 

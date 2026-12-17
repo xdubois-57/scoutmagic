@@ -1488,6 +1488,61 @@ class GitHubWebhookServiceTest extends TestCase
         $this->assertSame(['dev-bbbbbbb'], $versions, 'no install of the older commit beside the running one');
     }
 
+    public function testABranchResetToTheInstalledVersionClosesTheInstallStillWaiting(): void
+    {
+        $this->enableDev();
+        file_put_contents($this->basePath . '/VERSION', "dev-aaaaaaa\n");
+        $this->headFollowsPush = false;
+        $this->branchHead = self::NEWER;
+        $this->service()->handlePushEvent($this->pushPayload('main', self::NEWER));
+
+        // Force-pushed back to the installed commit before the install began.
+        $this->branchHead = self::OLDER;
+        $result = $this->service()->handlePushEvent($this->pushPayload('main', self::OLDER));
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'up_to_date'], $result);
+        $this->assertSame([], $this->liveInstallTasks(), 'the install against the branch is cancelled');
+        $row = $this->updateHistoryRepository->findRecent(10)[0];
+        $this->assertSame('dev-bbbbbbb', $row->versionTo);
+        $this->assertSame('skipped', $row->status);
+        $this->assertStringContainsString('revenue à la version installée', (string) $row->errorMessage);
+    }
+
+    public function testAFailedSecondReadLeavesTheQueuedInstallAlone(): void
+    {
+        $this->enableDev();
+        $this->headFollowsPush = false;
+        $this->branchHead = self::NEWER;
+        $this->service()->handlePushEvent($this->pushPayload('main', self::NEWER));
+
+        // First read: the older head; second read under the lock: GitHub fails.
+        $this->headSequence = [self::OLDER, ''];
+        $result = $this->service()->handlePushEvent($this->pushPayload('main', self::OLDER));
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'head_unavailable'], $result);
+        $live = $this->liveInstallTasks();
+        $this->assertCount(1, $live);
+        $this->assertStringContainsString('dev-bbbbbbb', (string) $live[0]['payload']);
+        $this->assertSame('pending', $this->updateHistoryRepository->findRecent(10)[0]->status);
+    }
+
+    public function testTheHeadReadAgainUnderTheLockIsTheOneRecordedAsSeen(): void
+    {
+        $this->settings->register('update_dev_checked_at', '', 'text', 'L', 'D');
+        $this->settings->register('update_dev_latest_version', '', 'text', 'L', 'D');
+        $this->settings->register('update_dev_checked_source', '', 'text', 'L', 'D');
+        $this->enableDev();
+        $this->headFollowsPush = false;
+        $this->branchHead = self::NEWER;
+        $this->service()->handlePushEvent($this->pushPayload('main', self::NEWER));
+
+        $this->headSequence = [self::OLDER];
+        $this->service()->handlePushEvent($this->pushPayload('main', self::OLDER));
+
+        $this->settings->clearCache();
+        $this->assertSame('dev-bbbbbbb', $this->settings->get('update_dev_latest_version'));
+    }
+
     public function testTheCatchUpQueuesTheHeadTheBranchReachedDuringTheInstall(): void
     {
         $this->enableDev();

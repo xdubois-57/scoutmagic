@@ -658,7 +658,11 @@ class GitHubWebhookService
         }
 
         $installedVersion = VersionFile::read($this->basePath);
-        if ($head->shortVersion() === $installedVersion) {
+        // The fast answer to a late or repeated push — only when nothing of
+        // the push chain waits: a queued install of ANOTHER commit while the
+        // head is back on the installed one (a branch reset) must be closed,
+        // and that is done under the lock below (#1877 review).
+        if ($head->shortVersion() === $installedVersion && $this->queuedPushInstallVersion() === null) {
             return ['status' => 'ignored', 'reason' => 'up_to_date'];
         }
 
@@ -713,13 +717,34 @@ class GitHubWebhookService
             $queuedVersion = $this->queuedPushInstallVersion();
             if ($queuedVersion !== null && $queuedVersion !== $head->shortVersion()) {
                 $current = $this->readBranchHead($branch);
-                if ($current !== null && $current->sha !== $head->sha) {
+                // Unsure which is newer: leave the queued one alone rather
+                // than replace it with a head that may be the older of the
+                // two (#1877 review).
+                if ($current === null) {
+                    return ['status' => 'ignored', 'reason' => 'head_unavailable'];
+                }
+                if ($current->sha !== $head->sha) {
                     $head = $current;
-                    if ($head->shortVersion() === $installedVersion) {
-                        return ['status' => 'ignored', 'reason' => 'up_to_date'];
-                    }
+                    DevBranchObservation::record(
+                        $this->settings,
+                        $head->shortVersion(),
+                        DevBranchObservation::currentSource($this->settings)
+                    );
                     $dependenciesChanged = $this->composerLockChanged($installedVersion, $head->sha, false);
                 }
+            }
+
+            // The branch's head is the installed version: nothing to install,
+            // and an install of another commit still waiting would now go
+            // AGAINST the branch (it was reset) — it is closed, never one
+            // already started (supersedeQueuedInstall() only skips a row
+            // still pending).
+            if ($head->shortVersion() === $installedVersion) {
+                $this->supersedeQueuedInstall(
+                    self::PUSH_INSTALL_REFERENCE,
+                    'Installation annulée : la branche est revenue à la version installée avant qu\'elle ne démarre.'
+                );
+                return ['status' => 'ignored', 'reason' => 'up_to_date'];
             }
 
             $versionTo = $head->shortVersion();

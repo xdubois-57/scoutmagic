@@ -298,6 +298,53 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
         ));
     }
 
+    public function testACatchUpWhoseFailureCannotEvenBeJournaledLeavesTheInstallCompleted(): void
+    {
+        $this->devChannelSettings();
+        $history = new UpdateHistoryRepository($this->pdo());
+        $historyId = $history->create('1.0.0', 'dev-aaaaaaa', false, null);
+        $due = (new \DateTimeImmutable('-1 minute'))->format('Y-m-d H:i:s');
+        $payload = [
+            'history_id' => $historyId,
+            'download_url' => \Core\Maintenance\GitHubWebhookService::devArtifactUrl('owner/repo', 'aaaaaaa1111111111111111111111111111111111'),
+            'source_type' => 'release',
+            'reference' => 'push_install',
+        ];
+        $this->row('install_update', 'push_install', 'pending', $due, (string) json_encode($payload));
+
+        $handler = new class extends InstallUpdateHandler {
+            protected function attemptDownload(string $url, string $destPath): array
+            {
+                $zip = new \ZipArchive();
+                $zip->open($destPath, \ZipArchive::CREATE);
+                $zip->addFromString('VERSION', "dev-aaaaaaa\n");
+                $zip->addFromString('public/index.php', "<?php // the development build\n");
+                $zip->close();
+
+                return [true, 200, ''];
+            }
+
+            protected function newWebhookService(
+                TaskContext $context,
+                UpdateHistoryRepository $updateHistoryRepository
+            ): \Core\Maintenance\GitHubWebhookService {
+                // The catch-up fails, and so would the line reporting it.
+                $context->connection->getPdo()->exec('DROP TABLE event_log');
+                throw new \RuntimeException('catch-up impossible');
+            }
+        };
+
+        $this->runner($handler)->processOverdue();
+        $this->assertSame('migrating', $history->findById($historyId)?->status);
+
+        // The migration pass run directly, not through the scheduler, which
+        // would catch an exception escaping the handler and hide it: none
+        // may escape an install that is done.
+        $handler->handle($payload, $this->context());
+
+        $this->assertSame('completed', $history->findById($historyId)?->status);
+    }
+
     private function devChannelSettings(): SettingService
     {
         $settings = new SettingService(new SettingRepository($this->pdo()));
