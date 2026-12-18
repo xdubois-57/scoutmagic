@@ -53,8 +53,9 @@ final class LlmSubProcessorService implements SubProcessorProvider
         return [new SubProcessorView(
             SubProcessorView::CATEGORY_AI,
             $name,
-            'Traitement par intelligence artificielle (texte écrit par un membre ou une famille, courrier reçu '
-                . 'et ses pièces jointes, justificatifs et mouvements bancaires, contenu du site)',
+            'Traitement par intelligence artificielle, selon les modules activés (texte écrit par un membre ou '
+                . 'une famille, courrier reçu et ses pièces jointes, photos et justificatifs, mouvements '
+                . 'bancaires, contenu du site)',
             $this->assignedModels((int) $provider['id']),
             $outsideEea,
         )];

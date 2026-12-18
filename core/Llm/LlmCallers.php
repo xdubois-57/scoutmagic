@@ -36,6 +36,9 @@ final class LlmCallers
     /** A signed-in member, asking for it or publishing what is sent. */
     public const MEMBER = 'member';
 
+    /** Anybody holding the link of a public board, signed in or not (`retro`). */
+    public const VISITOR = 'visitor';
+
     /** A leader, treasurer or manager acting on a screen. */
     public const STAFF = 'staff';
 
@@ -55,7 +58,7 @@ final class LlmCallers
     public const ADMIN = 'admin';
 
     public const TRIGGERS = [
-        self::MEMBER, self::STAFF, self::FAMILY, self::INCOMING_MAIL,
+        self::MEMBER, self::VISITOR, self::STAFF, self::FAMILY, self::INCOMING_MAIL,
         self::SCHEDULE, self::OTHER_INSTALLATION, self::ADMIN,
     ];
 
@@ -75,15 +78,17 @@ final class LlmCallers
             [
                 'class' => 'Modules\Retro\Service\ModerationService',
                 'module' => 'retro',
-                'triggers' => [self::MEMBER, self::STAFF],
-                'sends' => 'the text of a comment, to moderate it and to reword it',
-                'limit' => 'the board\'s comment length, 120 to 200 characters',
+                'triggers' => [self::MEMBER, self::VISITOR],
+                'sends' => 'the text of a comment, to moderate it, and a text to shorten',
+                'limit' => 'moderation: the board\'s comment length, 120 to 200 characters; shortening: up to four '
+                    . 'times that, sent as typed; per visitor 10 comments and 5 shortenings in 10 minutes; '
+                    . 'per public board 300 moderations and 100 shortenings a day',
             ],
             [
                 'class' => 'Modules\Retro\Service\SummaryService',
                 'module' => 'retro',
-                'triggers' => [self::STAFF],
-                'sends' => 'the comments of a board, to summarise them',
+                'triggers' => [self::STAFF, self::SCHEDULE],
+                'sends' => 'the comments of a board, to summarise them (also when the board closes by itself)',
                 'limit' => 'none of its own beyond the board\'s comments',
             ],
             [

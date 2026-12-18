@@ -78,12 +78,15 @@ final class LlmCallersAreRegisteredTest extends TestCase
         $missing = [];
         foreach (LlmCallers::all() as $entry) {
             $short = substr((string) strrchr('\\' . $entry['class'], '\\'), 1);
-            if (!str_contains($section, '`' . $short . '`') && !str_contains($section, $entry['class'])) {
+            // The module and the class together: « ModerationService » is both
+            // retro's and groups', and one row must not stand for the other.
+            $row = '| `' . $entry['module'] . '` | `' . $short . '` |';
+            if (!str_contains($section, $row)) {
                 $missing[] = $entry['class'];
             }
         }
 
-        $this->assertSame([], $missing, 'SECURITY.md § 18 must name each registered caller in backticks.');
+        $this->assertSame([], $missing, 'SECURITY.md § 18 must have one table row per registered caller, naming its module and its class.');
     }
 
     private function sectionEighteen(): string

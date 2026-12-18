@@ -369,8 +369,8 @@ final class PrivacyNotice
             $cases[] = 'la création d\'un séjour à partir d\'un e-mail reçu';
         }
         if ($this->isActive('finance')) {
-            $cases[] = 'le rapprochement d\'un justificatif avec un mouvement bancaire, lorsque l\'expéditeur est '
-                . 'un membre du staff vérifié';
+            $cases[] = 'le rapprochement d\'un justificatif avec un mouvement bancaire (un justificatif déposé sur '
+                . 'le site, ou reçu d\'un membre du staff vérifié)';
         }
         if ($cases === []) {
             return '';
