@@ -162,6 +162,49 @@ final class PurgeOldMovementsHandlerOnMysqlTest extends TestCase
         );
     }
 
+    /**
+     * Issue #1875, on the real schema (the `purge_failed_at` column comes from
+     * `schema.sql`): the receipt another table kept alive is stamped, and the
+     * run after the holder is gone deletes it, its `files` row and its blob.
+     */
+    public function testAReceiptWhoseDeletionWasRefusedIsDeletedByTheNextRunOnTheRealSchema(): void
+    {
+        [, $attachmentId, $fileId, $diskPath] = $this->anOrphanedReceipt();
+        $this->pdo->exec('CREATE TABLE purge_test_file_holder (
+            file_id INT UNSIGNED NOT NULL,
+            CONSTRAINT fk_purge_test_holder FOREIGN KEY (file_id) REFERENCES files(id)
+        ) ENGINE=InnoDB');
+        try {
+            $this->pdo->exec("INSERT INTO purge_test_file_holder (file_id) VALUES ({$fileId})");
+            (new PurgeOldMovementsHandler())->handle([], $this->taskContext());
+            $stamp = $this->pdo->query("SELECT purge_failed_at FROM finance_attachments WHERE id = {$attachmentId}")
+                ->fetchColumn();
+            $this->assertNotNull($stamp, 'the refused receipt is stamped');
+
+            // Still refused: the stamp stays, and the failure is journaled again.
+            (new PurgeOldMovementsHandler())->handle([], $this->taskContext());
+            $this->assertSame(1, $this->rowCount('finance_attachments', $attachmentId));
+            $this->assertSame(
+                (string) $stamp,
+                (string) $this->pdo->query("SELECT purge_failed_at FROM finance_attachments WHERE id = {$attachmentId}")
+                    ->fetchColumn()
+            );
+        } finally {
+            $this->pdo->exec('DROP TABLE purge_test_file_holder');
+        }
+
+        (new PurgeOldMovementsHandler())->handle([], $this->taskContext());
+
+        $this->assertSame(0, $this->rowCount('finance_attachments', $attachmentId));
+        $this->assertSame(0, $this->rowCount('files', $fileId));
+        $this->assertFileDoesNotExist($diskPath);
+        $this->assertSame(
+            2,
+            (int) $this->pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'receipt_purge_failed'")
+                ->fetchColumn()
+        );
+    }
+
     public function testAPurgedPaymentLeavesItsReceivablePaidAndOffTheFamilysOpenPayments(): void
     {
         $this->assertSame(
