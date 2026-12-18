@@ -96,7 +96,7 @@ final class LlmCallers
                 'module' => 'groups',
                 'triggers' => [self::MEMBER],
                 'sends' => 'the text of a post or of a reply, before it is published',
-                'limit' => '2 000 characters of body; 8 s timeout; the per-member limit, spent first',
+                'limit' => '2 000 characters of body for a reply, 5 000 for a post; 8 s timeout; the per-member limit, spent first',
             ],
             [
                 'class' => 'Modules\Registration\Service\PassageCommentReviewService',
@@ -125,7 +125,7 @@ final class LlmCallers
                 'module' => 'finance',
                 'triggers' => [self::STAFF],
                 'sends' => 'labels, counterparties, comments and events of the movements to classify',
-                'limit' => 'off by default; a treasurer turns it on',
+                'limit' => 'on by default; a treasurer can turn it off',
             ],
             [
                 'class' => 'Modules\Fees\Service\FederalScaleLookupService',
