@@ -847,7 +847,7 @@ Text leaves the hosting network for an AI provider from **20 classes**, listed i
 | `camps` | `DuplicatePlaceDetector` | a leader, treasurer or manager | the names and addresses of two camp places that look alike | at most 200 places compared |
 | `core` | `AttachmentTextReader` | **an e-mail from outside** | a picture attached to a message nothing else classified | one picture a message, 50 KB or more, 4 000 characters read back |
 | `news` | `SeoKeywordService` | a leader, treasurer or manager | the text of an article | 3 000 characters |
-| `support_dashboard` | `TicketAnalysisService` | another installation | the description of a support ticket sent by another installation | 60 tickets, 1 500 characters each |
+| `support_dashboard` | `TicketAnalysisService` | an administrator | the description of a support ticket sent by another installation | 60 tickets, 1 500 characters each |
 | `core` | `RgpdContentService` | an administrator | the notice as rendered, and the list of sub-processors | none of its own; two continuations at most |
 | `core` | `ObjectStorageErrorExplainer` | an administrator | the storage provider, endpoint, bucket, the length of the secret key and the error (§ 18quinquies) | one error, on a click |
 

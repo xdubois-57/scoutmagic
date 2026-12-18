@@ -51,15 +51,12 @@ final class LlmCallers
     /** A scheduled task, with nobody at the screen. */
     public const SCHEDULE = 'schedule';
 
-    /** Another installation, through the support API. */
-    public const OTHER_INSTALLATION = 'other_installation';
-
-    /** An administrator or a superadmin, in settings. */
+    /** An administrator or a superadmin, in settings or on a back-office page. */
     public const ADMIN = 'admin';
 
     public const TRIGGERS = [
         self::MEMBER, self::VISITOR, self::STAFF, self::FAMILY, self::INCOMING_MAIL,
-        self::SCHEDULE, self::OTHER_INSTALLATION, self::ADMIN,
+        self::SCHEDULE, self::ADMIN,
     ];
 
     /**
@@ -194,7 +191,7 @@ final class LlmCallers
             [
                 'class' => 'Modules\SupportDashboard\Service\TicketAnalysisService',
                 'module' => 'support_dashboard',
-                'triggers' => [self::OTHER_INSTALLATION],
+                'triggers' => [self::ADMIN],
                 'sends' => 'the description of a support ticket sent by another installation',
                 'limit' => '60 tickets, 1 500 characters each',
             ],
