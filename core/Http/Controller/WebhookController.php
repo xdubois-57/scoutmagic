@@ -87,9 +87,11 @@ class WebhookController extends AbstractController
             return $this->json(['status' => 'ignored', 'reason' => 'duplicate_delivery']);
         }
 
-        // The identifier was recorded before acting on the event; if acting
-        // throws, GitHub sees a 500 and retries — and that retry must not be
-        // refused as a repeat of a delivery that was never handled.
+        // The identifier was only RESERVED before acting on the event (issue
+        // #1878): confirmed once acting succeeded, taken back if it throws —
+        // GitHub then sees a 500 and retries, and that retry must not be
+        // refused as a repeat of a delivery that was never handled. Should
+        // taking it back fail too, the reservation lapses by itself.
         try {
             $result = match ($event) {
                 'release' => $this->webhookService->handleReleaseEvent($payload),
@@ -101,6 +103,8 @@ class WebhookController extends AbstractController
             $this->webhookService->forgetDelivery($deliveryId);
             throw $e;
         }
+
+        $this->webhookService->confirmDelivery($deliveryId);
 
         return $this->json($result);
     }

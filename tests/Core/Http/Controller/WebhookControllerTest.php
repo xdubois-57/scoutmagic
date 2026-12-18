@@ -277,7 +277,46 @@ class WebhookControllerTest extends TestCase
             'HTTP_X_GITHUB_DELIVERY' => '72d3162e-cc78-11e3-81ab-4c9367dc0958',
         ]);
 
+        $this->webhookService->expects($this->never())->method('confirmDelivery');
+
         $this->expectException(\RuntimeException::class);
+        $this->controller->github($request, []);
+    }
+
+    /**
+     * Issue #1878: the reservation is confirmed once the event was acted on —
+     * and only then, so a failed handling leaves it to be taken back or to lapse.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('actedOnEvents')]
+    public function testADeliveryActedOnIsConfirmedAndNeverForgotten(string $event, string $handler): void
+    {
+        $this->webhookService->method('verifySignature')->willReturn(true);
+        $this->webhookService->method('isRepeatedDelivery')->willReturn(false);
+        $this->webhookService->method($handler)->willReturn(['status' => 'ok']);
+        $this->webhookService->expects($this->once())->method('confirmDelivery')
+            ->with('72d3162e-cc78-11e3-81ab-4c9367dc0958');
+        $this->webhookService->expects($this->never())->method('forgetDelivery');
+
+        $request = $this->requestWithBody('{"action":"published","ref":"refs/heads/main"}', [
+            'HTTP_X_HUB_SIGNATURE_256' => 'sha256=valid',
+            'HTTP_X_GITHUB_EVENT' => $event,
+            'HTTP_X_GITHUB_DELIVERY' => '72d3162e-cc78-11e3-81ab-4c9367dc0958',
+        ]);
+
+        $this->assertSame(200, $this->controller->github($request, [])->getStatusCode());
+    }
+
+    public function testARepeatedDeliveryIsNotConfirmedAgain(): void
+    {
+        $this->webhookService->method('verifySignature')->willReturn(true);
+        $this->webhookService->method('isRepeatedDelivery')->willReturn(true);
+        $this->webhookService->expects($this->never())->method('confirmDelivery');
+
+        $request = $this->requestWithBody('{"ref":"refs/heads/main"}', [
+            'HTTP_X_HUB_SIGNATURE_256' => 'sha256=valid',
+            'HTTP_X_GITHUB_EVENT' => 'push',
+            'HTTP_X_GITHUB_DELIVERY' => '72d3162e-cc78-11e3-81ab-4c9367dc0958',
+        ]);
         $this->controller->github($request, []);
     }
 }
