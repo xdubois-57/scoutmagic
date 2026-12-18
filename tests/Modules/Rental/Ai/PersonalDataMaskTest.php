@@ -50,6 +50,15 @@ class PersonalDataMaskTest extends TestCase
         $this->assertSame($text, PersonalDataMask::mask($text));
     }
 
+    public function testADashSeparatedRangeOfDatesIsLeftAlone(): void
+    {
+        $ranges = ['12/07/2028 - 19/07/2028', '12/07/2028-19/07/2028', '12/07 - 19/07', '12.07.28 - 19.07.28'];
+        foreach ($ranges as $range) {
+            $text = 'Nous louons du ' . $range . ' pour 25 personnes.';
+            $this->assertSame($text, PersonalDataMask::mask($text), $range);
+        }
+    }
+
     public function testATextWithNothingPersonalIsUnchanged(): void
     {
         $this->assertSame('', PersonalDataMask::mask(''));

@@ -84,11 +84,25 @@ final class PersonalDataMask
 
         return (string) preg_replace_callback(
             '/(?<![\p{L}\p{N}])\+?\(?\d[\d\s.\/()\-]{6,}\d(?![\p{L}\p{N}])/u',
-            static fn(array $match): string => preg_match('/^\d{1,2}([\/.\-])\d{1,2}\1\d{2,4}$/', $match[0]) !== 1
+            static fn(array $match): string => !self::isDateOrRange($match[0])
                 && preg_match_all('/\d/', $match[0]) >= self::MIN_PHONE_DIGITS
                     ? self::PHONE
                     : $match[0],
             $text
         );
+    }
+
+    /** « 12/07/2028 », « 12-07-2028 » or a range of dates: « 12/07/2028 - 19/07/2028 », « 12/07-19/07 ». */
+    private static function isDateOrRange(string $run): bool
+    {
+        if (preg_match('/^\d{1,2}([\/.\-])\d{1,2}\1\d{2,4}$/', $run) === 1) {
+            return true;
+        }
+        $parts = preg_split('/\s*-\s*/', trim($run)) ?: [];
+
+        return count($parts) > 1 && array_filter(
+            $parts,
+            static fn(string $part): bool => preg_match('/^\d{1,2}([\/.])\d{1,2}(\1\d{2,4})?$/', $part) !== 1
+        ) === [];
     }
 }
