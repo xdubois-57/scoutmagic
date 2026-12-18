@@ -53,8 +53,9 @@ final class LlmSubProcessorService implements SubProcessorProvider
         return [new SubProcessorView(
             SubProcessorView::CATEGORY_AI,
             $name,
-            'Traitement par intelligence artificielle (génération de texte, lecture de reçus et de photos, '
-                . 'classement du courrier reçu des camps et des locations)',
+            'Traitement par intelligence artificielle, selon les modules activés (texte écrit par un membre ou '
+                . 'une famille, courrier reçu et ses pièces jointes, photos et justificatifs, mouvements '
+                . 'bancaires, contenu du site)',
             $this->assignedModels((int) $provider['id']),
             $outsideEea,
         )];

@@ -198,6 +198,19 @@ budget est un paramètre optionnel des drivers et du transport pour les tests ;
 production en construise un sans budget. La catégorie du compteur (`cheap`,
 `capable`, `ocr`, `selection`, `probe`, `other`) vient de `options['budget_category']`.
 
+## Registre des appelants (#1585)
+
+Toute classe qui demande quelque chose à un fournisseur d'IA est inscrite dans
+`Core\Llm\LlmCallers` : son module, qui la déclenche (un membre, un animateur,
+une famille, **un e-mail reçu**, une tâche planifiée, une autre installation, un
+administrateur), ce qui part chez le fournisseur et sa limite. SECURITY.md § 18
+en reprend la liste. `tests/Architecture/LlmCallersAreRegisteredTest` échoue
+quand une classe appelle `LlmConnectorInterface::complete()` sans y figurer,
+quand une ligne du registre ne correspond plus à aucun appel, ou quand § 18 ne
+nomme pas un appelant : ajoutez la ligne au registre **et** à § 18 dans le même
+changement. `OcrModelSelector` n'y est pas : il fait classer à l'IA les noms de
+ses propres modèles, sans texte de l'unité.
+
 `CallBudgetRepository::reserve()` est une seule instruction
 `UPDATE … WHERE calls_used < cap` (puis un `INSERT` pour la première requête
 du jour, avec reprise si deux requêtes se croisent) : pas de dépassement sous
