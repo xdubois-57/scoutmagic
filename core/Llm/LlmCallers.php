@@ -14,7 +14,7 @@ namespace Core\Llm;
  *
  * WHY A REGISTER. Whatever leaves for a provider leaves the hosting network
  * for a third party, so its exact content is « a matter of record » — and the
- * list in SECURITY.md § 18 had drifted to two modules while nineteen classes
+ * list in SECURITY.md § 18 had drifted to two modules while twenty classes
  * were calling. A caller added tomorrow is listed here, with who triggers it,
  * what leaves and what bounds it, or `Tests\Architecture\LlmCallersAreRegisteredTest`
  * refuses it; § 18 and the privacy notice read from the same facts.

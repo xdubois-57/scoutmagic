@@ -12,7 +12,7 @@ use PHPUnit\Framework\TestCase;
  * register `Core\Llm\LlmCallers` — and SECURITY.md § 18 names it.
  *
  * What leaves for a provider is « a matter of record » (§ 18), and the list
- * in that section had drifted to two modules while nineteen classes called.
+ * in that section had drifted to two modules while twenty classes called.
  * A caller found in the code and absent from the register fails here; so
  * does a register line whose class no longer calls, because a stale line
  * is how the next review trusts a promise nobody keeps.
