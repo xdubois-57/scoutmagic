@@ -306,6 +306,12 @@ final class PrivacyNoticeTest extends TestCase
         $this->assertStringContainsString('création d\'un séjour', $all);
         $this->assertStringContainsString('rapprochement d\'un justificatif', $all);
 
+        $this->assertStringNotContainsString('refuser seule de publier', $all);
+        $moderated = $decisions(['llm_connector', 'groups', 'retro']);
+        $this->assertStringContainsString('Dans les groupes et les rétrospectives', $moderated);
+        $this->assertStringContainsString('refuser seule de publier', $moderated);
+        $this->assertStringNotContainsString('refuser seule de publier', $decisions(['groups']));
+
         $financeOnly = $decisions(['llm_connector', 'finance']);
         $this->assertStringContainsString('rapprochement d\'un justificatif', $financeOnly);
         $this->assertStringNotContainsString('réservation de location', $financeOnly);

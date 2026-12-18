@@ -381,6 +381,27 @@ final class PrivacyNotice
             . 'montre et qu\'une personne peut défaire';
     }
 
+    /**
+     * The one automatic refusal an AI can make: the moderation of a post, a
+     * reply or a retrospective comment before it is published (groups; retro
+     * when its board enforces it). Nobody reviews it — the author is told and
+     * keeps the text to reword. Named only for the modules that are active (#1585).
+     */
+    private function aiModerationSentence(): string
+    {
+        $where = array_values(array_filter([
+            $this->isActive('groups') ? 'les groupes' : null,
+            $this->isActive('retro') ? 'les rétrospectives' : null,
+        ]));
+        if ($where === []) {
+            return '';
+        }
+
+        return 'Dans ' . implode(' et ', $where) . ', quand la modération automatique est activée, une intelligence '
+            . 'artificielle peut refuser seule de publier un texte ; l\'auteur en est informé sur-le-champ et peut '
+            . 'le reformuler, mais aucune personne ne relit ce refus.';
+    }
+
     private function automatedDecisions(): string
     {
         $sentences = [];
@@ -392,6 +413,10 @@ final class PrivacyNotice
         if ($this->isActive('llm_connector')) {
             $sentences[] = 'Quand une intelligence artificielle est utilisée, elle propose et une personne décide'
                 . $this->aiExceptions() . '.';
+            $refusal = $this->aiModerationSentence();
+            if ($refusal !== '') {
+                $sentences[] = $refusal;
+            }
         }
         if ($sentences === []) {
             $sentences[] = 'Le site ne prend aucune décision automatisée vous concernant.';
