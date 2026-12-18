@@ -6,7 +6,7 @@ Les faits structurés — finalité, données, base légale, durée — sont dé
 
 ## Ce que le module traite
 
-**Finalité** : Automatiser des tâches administratives répétitives (reconnaissance de texte sur photos de factures, génération de contenu RGPD personnalisé) et répondre aux questions posées à l'assistant d'aide (section 2.7), via des modèles d'intelligence artificielle hébergés par des fournisseurs tiers.
+**Finalité** : Automatiser des tâches administratives répétitives (texte écrit par un membre ou une famille, courrier reçu et ses pièces jointes, justificatifs et mouvements bancaires, contenu du site) et répondre aux questions posées à l'assistant d'aide (section 2.7), via des modèles d'intelligence artificielle hébergés par des fournisseurs tiers.
 
 **Fournisseurs IA supportés** :
 
@@ -30,7 +30,7 @@ Les faits structurés — finalité, données, base légale, durée — sont dé
 - Réponses des modèles IA (texte généré, données extraites)
 - Compteurs d'appels par jour et par catégorie de modèle (des nombres uniquement : aucune personne, aucun texte, aucun nom de fichier), conservés 62 jours pour plafonner la dépense (plafond journalier)
 
-**Transfert vers les fournisseurs IA** : Les données envoyées dépendent de l'utilisation (OCR de factures : montants, noms de commerçants ; génération RGPD : aucune donnée personnelle). Les fournisseurs ne conservent pas les données au-delà du traitement (selon leurs politiques respectives). Pour Anthropic (USA), le transfert est encadré par les Standard Contractual Clauses (SCC) de la Commission européenne.
+**Transfert vers les fournisseurs IA** : Les données envoyées dépendent de l'utilisation : le registre `Core\Llm\LlmCallers` liste chaque appelant avec ce qu'il envoie et sa limite (SECURITY.md § 18), et le `PRIVACY.md` de chaque module en donne le détail. Les fournisseurs ne conservent pas les données au-delà du traitement (selon leurs politiques respectives). Pour Anthropic (USA), le transfert est encadré par les Standard Contractual Clauses (SCC) de la Commission européenne.
 
 **Vérification technique des modèles Scaleway** : lors du test de connexion et du rafraîchissement des modèles, le site peut envoyer une petite image générée contenant un code aléatoire pour vérifier la lecture d’images. La première vérification après une mise à jour et les reprises espacées après échec sont automatiques. Ces sondes ne contiennent aucune donnée de l’unité. Seuls leurs résultats techniques sont conservés, jusqu’à la suppression du fournisseur.
 

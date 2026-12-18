@@ -285,6 +285,34 @@ final class PrivacyNoticeTest extends TestCase
     ];
 
     /**
+     * #1585: « elle propose et une personne décide » is not true of every AI
+     * use, so the sentence names the exceptions — those of the active modules
+     * only, and none without an AI connector.
+     */
+    public function testTheAiSentenceNamesTheClassificationsOfTheActiveModulesOnly(): void
+    {
+        $decisions = fn(array $enabled): string => self::section(
+            self::plainText($this->notice($enabled, [])->render()),
+            '9. ',
+            '10. '
+        );
+
+        $this->assertStringNotContainsString('sauf pour', $decisions(['llm_connector']));
+        $this->assertStringNotContainsString('intelligence artificielle', $decisions(['finance', 'rental']));
+
+        $all = $decisions(['llm_connector', 'finance', 'rental', 'camps', 'inbound_mail']);
+        $this->assertStringContainsString('elle propose et une personne décide, sauf pour', $all);
+        $this->assertStringContainsString('réservation de location', $all);
+        $this->assertStringContainsString('création d\'un séjour', $all);
+        $this->assertStringContainsString('rapprochement d\'un justificatif', $all);
+
+        $financeOnly = $decisions(['llm_connector', 'finance']);
+        $this->assertStringContainsString('rapprochement d\'un justificatif', $financeOnly);
+        $this->assertStringNotContainsString('réservation de location', $financeOnly);
+        $this->assertStringNotContainsString('création d\'un séjour', $financeOnly);
+    }
+
+    /**
      * @param list<string> $enabled
      */
     #[DataProvider('eachModuleAlone')]
