@@ -301,7 +301,13 @@ class RentalManagementController extends AbstractController
          * comment, ticked step or modification (issue #1418). Null leaves
          * such an author unnamed.
          */
-        private ?UserAccountRepository $accountNames = null
+        private ?UserAccountRepository $accountNames = null,
+        /**
+         * Whether the AI helpers are offered at all (#1836): only
+         * `isAvailable()` is read here, the calls go through
+         * `RentalAiController`.
+         */
+        private ?\Modules\Rental\Ai\RentalAiAssistant $aiAssistant = null
     ) {
         parent::__construct($twig);
     }
@@ -1389,6 +1395,9 @@ class RentalManagementController extends AbstractController
         $context = [
             'asset' => $asset,
             'booking' => $booking,
+            // No wand, no card, no automatic reading without the connector
+            // (#1836).
+            'rental_ai' => $this->aiAssistant?->isAvailable() ?? false,
             // The base every link of the file is built on: the rail's
             // chips (`BookingPage::url()`) and the journey's links into a
             // box, wherever it lives (`BookingBox::href()`).

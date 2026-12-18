@@ -1503,3 +1503,9 @@ div:has(> #image:focus-visible) .editable-image {
 div:has(> #image:focus-visible) .editable-image:not(.news-invalid-target) {
     outline-color: var(--bs-primary);
 }
+
+/* A value the AI proposed, until the manager edits it (#1836, rental-ai.js). */
+.form-control.ai-proposed {
+    background-color: var(--bs-warning-bg-subtle);
+    border-color: var(--bs-warning-border-subtle);
+}

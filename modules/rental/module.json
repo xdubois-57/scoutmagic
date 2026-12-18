@@ -1204,6 +1204,33 @@
       }
     },
     {
+      "path": "/mes-locations/{slug}/ia/compteur",
+      "method": "POST",
+      "controller": "Modules\\Rental\\Controller\\RentalAiController",
+      "action": "meter",
+      "menu": "espace_animes",
+      "role_min": "identified",
+      "label": ""
+    },
+    {
+      "path": "/mes-locations/{slug}/reservations/{id}/ia/manquant",
+      "method": "POST",
+      "controller": "Modules\\Rental\\Controller\\RentalAiController",
+      "action": "missing",
+      "menu": "espace_animes",
+      "role_min": "identified",
+      "label": ""
+    },
+    {
+      "path": "/mes-locations/{slug}/reservations/{id}/ia/resume",
+      "method": "POST",
+      "controller": "Modules\\Rental\\Controller\\RentalAiController",
+      "action": "summary",
+      "menu": "espace_animes",
+      "role_min": "identified",
+      "label": ""
+    },
+    {
       "path": "/mes-locations/{slug}/gabarits/compteurs",
       "method": "POST",
       "controller": "Modules\\Rental\\Controller\\RentalManagementController",

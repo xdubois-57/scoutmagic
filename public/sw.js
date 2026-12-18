@@ -135,6 +135,7 @@ const APP_SHELL_BASE_URLS = [
     // without theme.js, which repaints the saved dark theme.
     '/assets/js/api.js',
     '/assets/js/toast.js',
+    '/assets/js/ai-button.js',
     '/assets/js/confirm.js',
     '/assets/js/rich-text-link.js',
     '/assets/js/theme.js',

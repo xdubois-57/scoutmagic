@@ -87,6 +87,131 @@
     }
 
     /**
+     * A prompt's field with the site's « baguette » beside it (#1836): the
+     * wand writes a proposal into the field — under what is already typed,
+     * never over it — and the line under the field says where it came from.
+     * The same contract as a form() field's `action`, for the one-field
+     * dialog; the button is the AI button's (`ScoutMagicAiButton`).
+     *
+     * @param {HTMLInputElement} field
+     * @param {FormFieldAction} action
+     * @returns {HTMLElement}
+     */
+    function buildAssist(field, action) {
+        var holder = document.createElement('div');
+        holder.className = 'mt-2';
+        var row = document.createElement('div');
+        row.className = 'd-flex gap-2 align-items-start';
+        field.classList.add('flex-grow-1');
+
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-outline-secondary';
+        button.title = action.label;
+        button.setAttribute('aria-label', action.label);
+        var icon = document.createElement('i');
+        icon.className = 'bi ' + action.icon;
+        icon.setAttribute('aria-hidden', 'true');
+        button.appendChild(icon);
+
+        var note = document.createElement('div');
+        note.className = 'form-text mt-1';
+        note.id = MODAL_ID + '-input-note';
+        note.setAttribute('aria-live', 'polite');
+        field.setAttribute('aria-describedby', note.id);
+
+        /** @type {FormControl} */
+        var control = {
+            inputs: [field],
+            value: function () { return field.value; },
+            set: function (name, value) { field.value = value; },
+            note: function (name, text) { note.textContent = text; },
+            values: function () { return { value: field.value }; }
+        };
+        button.addEventListener('click', function () {
+            setAssistBusy(button, true);
+            void Promise.resolve(action.run(control))
+                .catch(function () {
+                    // A proposal that failed leaves the field as it was.
+                })
+                .finally(function () {
+                    setAssistBusy(button, false);
+                });
+        });
+
+        row.appendChild(field);
+        row.appendChild(button);
+        holder.appendChild(row);
+        holder.appendChild(note);
+
+        return holder;
+    }
+
+    /**
+     * @param {HTMLButtonElement} button
+     * @param {boolean} busy
+     * @returns {void}
+     */
+    function setAssistBusy(button, busy) {
+        var shared = /** @type {any} */ (window).ScoutMagicAiButton;
+        if (shared) {
+            shared.setBusy(button, busy);
+        } else {
+            button.disabled = busy;
+        }
+    }
+
+    /**
+     * The one-line or multi-line field of a prompt, with its label and, when
+     * the caller offers one, the AI wand beside it (#1836). Appended to `body`.
+     *
+     * @param {HTMLElement} body
+     * @param {{value: string, placeholder: string, inputType: string, readonly: boolean,
+     *          multiline: boolean, label: string, maxLength?: number,
+     *          action?: FormFieldAction}} input
+     * @returns {HTMLInputElement}
+     */
+    function buildInput(body, input) {
+        // A textarea when the answer is a few sentences — a word to a
+        // renter alongside a decision — and a single line otherwise.
+        /** @type {any} */
+        var field = document.createElement(input.multiline ? 'textarea' : 'input');
+        if (input.multiline) {
+            field.rows = 3;
+        } else {
+            field.type = input.inputType;
+        }
+        field.className = input.action ? 'form-control' : 'form-control mt-2';
+        field.id = MODAL_ID + '-input';
+        field.value = input.value;
+        field.placeholder = input.placeholder;
+        field.readOnly = input.readonly;
+        if (input.maxLength && input.maxLength > 0) {
+            field.maxLength = input.maxLength;
+        }
+        if (input.label) {
+            // A second sentence exists, so it is the label rather than
+            // the question above it.
+            var fieldLabel = document.createElement('label');
+            fieldLabel.className = 'form-label mt-3 mb-0';
+            fieldLabel.htmlFor = field.id;
+            fieldLabel.textContent = input.label;
+            body.appendChild(fieldLabel);
+        } else {
+            // The message is the field's label — there is no second
+            // sentence to read, so pointing at it is more useful than an
+            // invented one.
+            field.setAttribute('aria-labelledby', MODAL_ID + '-body');
+        }
+        if (input.action) {
+            body.appendChild(buildAssist(field, input.action));
+        } else {
+            body.appendChild(field);
+        }
+        return field;
+    }
+
+    /**
      * Builds the modal element. Not cached between calls: a dialog is
      * short-lived, and rebuilding keeps the DOM free of a hidden modal on
      * every page that never asks anything.
@@ -95,7 +220,8 @@
      *          variant: string, content?: Array<{kind?: string, tone?: string, title?: string,
      *          text?: string, items?: string[], note?: string}>,
      *          input: ({value: string, placeholder: string, inputType: string,
-     *          readonly: boolean, multiline: boolean, label: string, maxLength?: number}|null),
+     *          readonly: boolean, multiline: boolean, label: string, maxLength?: number,
+     *          action?: FormFieldAction}|null),
      *          fields?: FormField[]}} opts
      * @returns {{root: HTMLElement, confirmBtn: HTMLButtonElement,
      *            cancelBtn: (HTMLButtonElement|null), field: (HTMLInputElement|null),
@@ -141,40 +267,7 @@
         });
         body.appendChild(messageEl);
 
-        var field = null;
-        if (opts.input) {
-            // A textarea when the answer is a few sentences — a word to a
-            // renter alongside a decision — and a single line otherwise.
-            field = document.createElement(opts.input.multiline ? 'textarea' : 'input');
-            if (opts.input.multiline) {
-                field.rows = 3;
-            } else {
-                field.type = opts.input.inputType;
-            }
-            field.className = 'form-control mt-2';
-            field.id = MODAL_ID + '-input';
-            field.value = opts.input.value;
-            field.placeholder = opts.input.placeholder;
-            field.readOnly = opts.input.readonly;
-            if (opts.input.maxLength && opts.input.maxLength > 0) {
-                field.maxLength = opts.input.maxLength;
-            }
-            if (opts.input.label) {
-                // A second sentence exists, so it is the label rather than
-                // the question above it.
-                var fieldLabel = document.createElement('label');
-                fieldLabel.className = 'form-label mt-3 mb-0';
-                fieldLabel.htmlFor = field.id;
-                fieldLabel.textContent = opts.input.label;
-                body.appendChild(fieldLabel);
-            } else {
-                // The message is the field's label — there is no second
-                // sentence to read, so pointing at it is more useful than an
-                // invented one.
-                field.setAttribute('aria-labelledby', MODAL_ID + '-body');
-            }
-            body.appendChild(field);
-        }
+        var field = opts.input ? buildInput(body, opts.input) : null;
 
         var form = opts.fields?.length ? buildFields(body, opts.fields) : null;
 
@@ -515,7 +608,7 @@
      *          text?: string, items?: string[], note?: string}>,
      *          input: ({value: string, placeholder: string, inputType: string,
      *          readonly: boolean, selectOnOpen: boolean, multiline: boolean, maxLength?: number,
-     *          label: string}|null), fields?: FormField[]}} opts
+     *          label: string, action?: FormFieldAction}|null), fields?: FormField[]}} opts
      * @param {boolean|null} cancelValue what a dismissal resolves to
      * @returns {Promise<boolean|string|Object<string, string>|null>}
      */
@@ -634,6 +727,7 @@
      * @param {string|{message: string, title?: string, value?: string, placeholder?: string,
      *                 inputType?: string, readonly?: boolean, selectOnOpen?: boolean,
      *                 multiline?: boolean, label?: string, maxLength?: number,
+     *                 action?: FormFieldAction,
      *                 confirmLabel?: string, cancelLabel?: string, variant?: 'danger'|'primary'}} input
      * @returns {Promise<string|null>} the value (possibly an empty string)
      *          when confirmed, null on cancel, Escape, backdrop click or
@@ -643,6 +737,7 @@
         /** @type {{message?: string, title?: string, value?: string, placeholder?: string,
          *          inputType?: string, readonly?: boolean, selectOnOpen?: boolean,
          *          multiline?: boolean, label?: string, maxLength?: number,
+         *          action?: FormFieldAction,
          *          confirmLabel?: string, cancelLabel?: string, variant?: string}} */
         var raw = typeof input === 'string' ? { message: input } : (input || {});
         var value = raw.value || '';
@@ -664,6 +759,7 @@
                 multiline: raw.multiline === true,
                 label: raw.label || '',
                 maxLength: raw.maxLength || 0,
+                action: raw.action,
                 // A pre-filled value is there to be replaced, or — in the
                 // clipboard fallback — to be copied. Selecting it serves
                 // both.
@@ -729,6 +825,33 @@
     var api = { ask: ask, prompt: prompt, form: form, inform: inform };
 
     /**
+     * The wand of a note dialog whose form names `data-confirm-note-ai`
+     * (#1836): asks the address for a draft and writes it under what is
+     * already typed.
+     *
+     * @param {string} url
+     * @returns {FormFieldAction}
+     */
+    function draftAction(url) {
+        return {
+            label: 'Écrire un brouillon avec l\'IA',
+            icon: 'bi-magic',
+            run: function (control) {
+                return window.ScoutMagicApi.postJson(url, {}).then(function (res) {
+                    var data = res?.data || {};
+                    if (!data.success || typeof data.draft !== 'string' || data.draft === '') {
+                        window.ScoutMagicToast.show('Pas de proposition de l\'IA.', { variant: 'error' });
+                        return;
+                    }
+                    var typed = control.value('note');
+                    control.set('note', typed.trim() === '' ? data.draft : typed.trimEnd() + '\n\n' + data.draft);
+                    control.note('note', 'Brouillon écrit par l\'IA — relisez et complétez avant d\'envoyer.');
+                });
+            }
+        };
+    }
+
+    /**
      * Stops the submit of any form carrying data-confirm, asks, and
      * replays it once the visitor agrees. Delegated on `document` once for
      * the whole site.
@@ -766,6 +889,14 @@
      *   data-confirm-note-maxlength  the longest note accepted, as the
      *                           field's maxlength. The server still checks:
      *                           this only stops a visitor typing past it.
+     *   data-confirm-note-ai    the address that writes a DRAFT of the note
+     *                           (#1836): a wand beside the field posts there
+     *                           and puts the `draft` it answers under what is
+     *                           already typed, never over it. `{success: false}`
+     *                           says « Pas de proposition de l'IA. » and
+     *                           changes nothing.
+     *   data-confirm-note-value a draft already written, which opens in the
+     *                           field and is forgotten once shown.
      *
      * @param {Document} doc
      */
@@ -839,10 +970,16 @@
             // an empty answer is a real answer — only a dismissal (null)
             // cancels. Danger styling because what is behind it is a
             // refusal or a cancellation, not a form to fill in.
+            var aiUrl = host.dataset.confirmNoteAi || '';
+            var preset = host.dataset.confirmNoteValue || '';
+            delete host.dataset.confirmNoteValue;
             void api.prompt({
                 message: host.dataset.confirm || '',
                 label: note,
                 multiline: true,
+                value: preset,
+                selectOnOpen: false,
+                action: aiUrl !== '' ? draftAction(aiUrl) : undefined,
                 maxLength: Number(host.dataset.confirmNoteMaxlength || 0),
                 variant: 'danger',
                 confirmLabel: host.dataset.confirmLabel || 'Confirmer'

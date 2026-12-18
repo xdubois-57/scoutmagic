@@ -31,6 +31,42 @@
         {# ── 1. Où en est cette réservation ────────────────────────── #}
         {% include '@rental/management/_journey.html.twig' %}
 
+        {# ── 1 bis. What might be missing (#1836) ─────────────────── #}
+        {#
+          Before answering a request, a manager asks the model whether it
+          says everything needed to accept it. On demand, only while the
+          request is still open, never saved: the points disappear on
+          reload. « Demander ces précisions » opens the usual dialog with
+          the draft already in it — rental-ai.js.
+        #}
+        {# Always present, so a refresh after an answer or a refusal removes the card. #}
+        <div data-booking-panel="ai-missing">
+            {% if rental_ai|default(false) and booking.status.value in ['received', 'info_requested'] %}
+                <div class="card bg-body-tertiary mb-4" data-ai-card="missing">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between align-items-center gap-2">
+                            <div class="small text-uppercase text-body-secondary fw-semibold">
+                                <i class="bi bi-stars" aria-hidden="true"></i> Ce qui manque peut-être
+                            </div>
+                            {% include 'partials/ai_button.html.twig' with {
+                                label: 'Chercher ce qui manque dans la demande',
+                                size: 'sm',
+                                data: {'ai-run': 'missing'},
+                            } only %}
+                        </div>
+                        <p class="small text-body-secondary mt-2 mb-0" data-ai-wait>
+                            Avant de répondre, vérifiez si la demande dit tout ce qu'il faut pour l'accepter.
+                        </p>
+                        <ul class="mt-2 mb-2" data-ai-items hidden></ul>
+                        <p class="small text-body-secondary mb-0" data-ai-by hidden>
+                            Écrit automatiquement à partir de la demande — à vérifier.
+                        </p>
+                        <button type="button" class="btn btn-outline-secondary btn-sm mt-1" data-ai-ask hidden>Demander ces précisions</button>
+                    </div>
+                </div>
+            {% endif %}
+        </div>
+
         {# ── 2. Les détails de la réservation ──────────────────────── #}
         {#
           Who, what, when, how much — and no status badge: the journey above

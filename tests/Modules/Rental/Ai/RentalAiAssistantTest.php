@@ -163,40 +163,6 @@ class RentalAiAssistantTest extends TestCase
         $this->assertNull((new Suggestion(''))->asInt());
     }
 
-    // ── Classifying a document (§7.8) ───────────────────────────────────
-
-    public function testADocumentTypeIsSuggestedFromTheFilenameAndSubject(): void
-    {
-        $assistant = new RentalAiAssistant($this->connector('Contrat signé'));
-
-        $suggestion = $assistant->suggestDocumentType('contrat-signe.pdf', 'Re: [LOC-K7Q2M4]', ['Contrat signé', 'Photo']);
-
-        $this->assertNotNull($suggestion);
-        $this->assertSame('Contrat signé', $suggestion->value);
-    }
-
-    public function testTheDocumentsOwnContentsAreNeverSent(): void
-    {
-        // They routinely contain the renter's address and signature, and
-        // the question can be answered without them.
-        $connector = $this->connector('Contrat signé');
-        $assistant = new RentalAiAssistant($connector);
-
-        $assistant->suggestDocumentType('contrat-signe.pdf', 'Re: [LOC-K7Q2M4]', ['Contrat signé']);
-
-        $this->assertCount(1, $this->requests);
-        $this->assertSame([], $this->requests[0]->attachments);
-    }
-
-    public function testWithNoCategoriesToChooseFromNothingIsAsked(): void
-    {
-        $connector = $this->connector('peu importe');
-        $assistant = new RentalAiAssistant($connector);
-
-        $this->assertNull($assistant->suggestDocumentType('x.pdf', 'sujet', []));
-        $this->assertSame([], $this->requests);
-    }
-
     // ── Resolving an email ambiguity (§7.6, level 4) ────────────────────
 
     public function testTheModelIsNeverAskedWhenTheHeadersAlreadySettleIt(): void
@@ -270,6 +236,27 @@ class RentalAiAssistantTest extends TestCase
 
         $this->assertNull($assistant->summariseThread('   '));
         $this->assertSame([], $this->requests);
+    }
+
+    public function testALongThreadIsCutKeepingItsMostRecentEnd(): void
+    {
+        $connector = $this->connector('résumé');
+        $assistant = new RentalAiAssistant($connector);
+
+        $assistant->summariseThread('DÉBUT' . str_repeat('x', 9000) . 'FIN');
+
+        $this->assertStringContainsString('FIN', $this->requests[0]->prompt);
+        $this->assertStringNotContainsString('DÉBUT', $this->requests[0]->prompt);
+    }
+
+    public function testWhatIsMissingInARequestComesBackAsASuggestion(): void
+    {
+        $assistant = new RentalAiAssistant($this->connector("Le nombre de nuits\nL'objet du séjour"));
+
+        $suggestion = $assistant->missingRequestInformation('Bien : Local');
+
+        $this->assertNotNull($suggestion);
+        $this->assertStringContainsString("L'objet du séjour", $suggestion->value);
     }
 
     // ── The prompt says what the model may do ───────────────────────────

@@ -203,6 +203,23 @@ describe('rental-photo-tile', () => {
         expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:http://localhost/un.jpg');
     });
 
+    it('tells who listens which photos wait and which were just added (#1836)', async () => {
+        build();
+        await load();
+        const heard = [];
+        document.addEventListener('photo-tile:changed', (event) => heard.push(event.detail));
+
+        await pick('gallery', photo('un.jpg'));
+        expect(heard).toHaveLength(1);
+        expect(heard[0].files.map((file) => file.name)).toEqual(['un.jpg']);
+        expect(heard[0].added.map((file) => file.name)).toEqual(['un.jpg']);
+
+        tile.querySelector('[data-photo-pending] [data-photo-drop="0"]').click();
+        expect(heard).toHaveLength(2);
+        expect(heard[1].files).toEqual([]);
+        expect(heard[1].added).toEqual([]);
+    });
+
     it('holds the limit: five photos, those attached counted, the tile gone once reached', async () => {
         build({ max: 5, attached: 3 });
         const { remaining } = await load();

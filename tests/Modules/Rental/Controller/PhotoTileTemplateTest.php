@@ -229,7 +229,7 @@ final class PhotoTileTemplateTest extends TestCase
         $this->assertSame(0, self::nodes($xpath, '//*[@data-photo-tile]'));
     }
 
-    private function renderMeters(?MeterReading $arrival): \DOMXPath
+    private function renderMeters(?MeterReading $arrival, bool $ai = false): \DOMXPath
     {
         $twig = TestTwig::create(['rental'], ['csrf_field' => static fn(): string => '']);
         $meter = new RentalMeter(6, 3, 'Électricité', MeterKind::ELECTRICITY, 'kWh', null);
@@ -239,6 +239,7 @@ final class PhotoTileTemplateTest extends TestCase
             'phases' => [ReadingPhase::ARRIVAL],
             'asset' => ['id' => 3],
             'booking' => ['id' => 9],
+            'rental_ai' => $ai,
         ]));
     }
 
@@ -255,6 +256,26 @@ final class PhotoTileTemplateTest extends TestCase
             null,
             null
         );
+    }
+
+    public function testNoWandBesideAMeterWithoutTheAiConnector(): void
+    {
+        $xpath = $this->renderMeters(self::reading(41));
+
+        $this->assertSame(0, self::nodes($xpath, '//*[@data-ai-meter-read]'));
+        $this->assertSame(0, self::nodes($xpath, '//form[@data-ai-meter]'));
+    }
+
+    public function testTheWandReadsASavedPhotoAndWaitsForOneOtherwise(): void
+    {
+        $withPhoto = $this->renderMeters(self::reading(41), true);
+        $this->assertSame(1, self::nodes($withPhoto, '//form[@data-ai-meter]//button[@data-ai-meter-read and @disabled and @aria-label="Lire l\'index sur la photo"]'));
+        $this->assertSame(1, self::nodes($withPhoto, '//button[@data-ai-meter-read][starts-with(@data-ai-photo-url, "/")]'));
+        $this->assertSame(1, self::nodes($withPhoto, '//*[@data-ai-meter-note][@aria-live="polite"]'));
+
+        $without = $this->renderMeters(null, true);
+        $this->assertSame(1, self::nodes($without, '//button[@data-ai-meter-read and @disabled]'));
+        $this->assertSame(0, self::nodes($without, '//button[@data-ai-meter-read][@data-ai-photo-url]'));
     }
 
     public function testAReadingTakesOnePhotoThroughTheTile(): void

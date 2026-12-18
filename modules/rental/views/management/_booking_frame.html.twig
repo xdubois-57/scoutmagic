@@ -40,6 +40,16 @@
         {% include '@rental/management/_booking_nav.html.twig' %}
 
         {% block booking_content %}{% endblock %}
+
+        {% if rental_ai|default(false) %}
+            {# The three addresses of the managers' AI helpers (#1836), said
+               once; rental-ai.js reads them. Outside every panel: a panel
+               re-rendered under a fetch must not lose them. #}
+            <div hidden data-rental-ai
+                 data-ai-meter-url="/mes-locations/{{ asset.slug }}/ia/compteur"
+                 data-ai-missing-url="/mes-locations/{{ asset.slug }}/reservations/{{ booking.id }}/ia/manquant"
+                 data-ai-summary-url="/mes-locations/{{ asset.slug }}/reservations/{{ booking.id }}/ia/resume"></div>
+        {% endif %}
     </div>
 {% endblock %}
 
@@ -49,5 +59,9 @@
     {# Opens the box a fragment names — a journey line on the dashboard
        pointing into another page, and any link sent from elsewhere. #}
     <script src="{{ asset('/assets/js/collapse-anchor.js') }}" defer></script>
+    {% if rental_ai|default(false) %}
+        {# The wand beside a meter, the « Ce qui manque » and summary cards. #}
+        <script type="module" src="{{ asset('/assets/js/rental-ai.js') }}"></script>
+    {% endif %}
     {% block booking_scripts %}{% endblock %}
 {% endblock %}

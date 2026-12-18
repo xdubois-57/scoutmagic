@@ -264,6 +264,7 @@ export async function addFiles(tile, picked) {
     render(tile);
     setBusy(tile, false);
     say(tile, droppedMessage(max, dropped));
+    announce(tile, reduced.slice(0, room));
 
     const form = tile.closest('form');
     if (form?.dataset.photoAutosubmit !== undefined && stateOf(tile).files.length > 0) {
@@ -292,6 +293,23 @@ export function removePending(tile, index) {
     state.files.splice(index, 1);
     render(tile);
     say(tile, '');
+    announce(tile, []);
+}
+
+/**
+ * Tells whoever listens which photos are waiting now, and which of them
+ * were just added (#1836: a meter's photo is read as soon as it is chosen).
+ * Bubbles from the tile; nothing in this file listens to it.
+ *
+ * @param {HTMLElement} tile
+ * @param {File[]} added
+ * @returns {void}
+ */
+function announce(tile, added) {
+    tile.dispatchEvent(new CustomEvent('photo-tile:changed', {
+        bubbles: true,
+        detail: { files: stateOf(tile).files.slice(), added },
+    }));
 }
 
 /**

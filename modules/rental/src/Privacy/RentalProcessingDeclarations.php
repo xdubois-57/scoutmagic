@@ -61,6 +61,31 @@ final class RentalProcessingDeclarations implements ProcessingDeclarationProvide
                 'Le contrat de location ; la facturation relève des obligations comptables de l\'unité.'
             ),
             new ProcessingDeclaration(
+                'ai_assistance',
+                'Aides par intelligence artificielle des gestionnaires',
+                'Aider un gestionnaire, à sa demande, à lire l\'index d\'un compteur sur une photo, à repérer ce '
+                    . 'qui manque dans une demande et à résumer un échange de courrier. L\'IA propose, le '
+                    . 'gestionnaire décide.',
+                [DataSubjectCategory::ThirdParty],
+                [
+                    'Photo d\'un compteur (sans le nom ni les coordonnées du locataire)',
+                    'Bien, dates, nombre de personnes annoncé, objet, type d\'organisation et message du '
+                        . 'locataire, adresses e-mail et numéros de téléphone masqués',
+                    'Messages échangés avec le locataire (8 000 caractères au plus, les plus récents), '
+                        . 'adresses e-mail et numéros de téléphone masqués, sans pièce jointe',
+                ],
+                'Le dossier de la location, au moment où un gestionnaire le demande',
+                ['Le fournisseur d\'IA choisi par l\'unité (sous-traitant)', 'Le gestionnaire qui l\'a demandé'],
+                [LegalBasis::LegitimateInterest],
+                RetentionRule::described(
+                    'Rien n\'est gardé par le site : ni la photo envoyée, ni les points repérés, ni le résumé, '
+                        . 'écrits à l\'écran seulement.',
+                    false
+                ),
+                'Sans le module « Intelligence artificielle », rien n\'est envoyé. Jamais le nom, l\'adresse '
+                    . 'e-mail ni le téléphone du locataire.'
+            ),
+            new ProcessingDeclaration(
                 'asset_managers',
                 'Gestionnaires des locations',
                 'Savoir qui gère chaque bien loué et qui a fait quoi dans le suivi d\'une location.',

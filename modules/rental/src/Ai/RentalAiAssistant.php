@@ -32,7 +32,8 @@ use Modules\LlmConnector\Api\LlmTier;
  *
  * **What is sent leaves the site**, and the RGPD text says so. The methods
  * below therefore send the narrowest thing that can answer the question: a
- * photo of a dial, a filename and a subject line. Never a renter's name,
+ * photo of a dial, a request without its renter's identity, a thread with its
+ * addresses and phone numbers masked (`PersonalDataMask`). Never a renter's name,
  * their address or a whole booking record.
  */
 class RentalAiAssistant
@@ -60,7 +61,9 @@ class RentalAiAssistant
      * Read a meter index off a photograph of the dial (§6.22, §6.36).
      *
      * The suggestion is placed in the input field for a human to check
-     * against the photo they just took — never written to the reading.
+     * against the photo they just took — never written to the reading
+     * (`RentalAiController::meter()` sends it back, formatted, and nothing
+     * else: the photo is not kept either, #1836).
      * A misread digit here is a bill that is wrong by a factor of ten.
      *
      * @param string $imageBytes the photograph, as uploaded
@@ -72,36 +75,8 @@ class RentalAiAssistant
             "Lis l'index affiché sur ce compteur. Réponds uniquement par le nombre affiché, "
                 . "avec ses décimales s'il y en a, sans unité et sans phrase. "
                 . "Si l'index n'est pas lisible avec certitude, réponds exactement : ILLISIBLE.",
-            [['mime_type' => $mimeType, 'data' => $imageBytes]]
-        );
-    }
-
-    /**
-     * Guess what a document is, from its filename and the subject of the
-     * email it arrived on (§7.8, §6.36).
-     *
-     * Suggests a type for a `Non classé` attachment; the manager still
-     * presses the button. Deliberately given the filename and subject only
-     * — the document's own contents are not sent, because they routinely
-     * contain the renter's address and signature.
-     *
-     * @param string[] $availableTypes the labels a manager may choose from
-     */
-    public function suggestDocumentType(string $filename, string $emailSubject, array $availableTypes): ?Suggestion
-    {
-        if ($availableTypes === []) {
-            return null;
-        }
-
-        return $this->ask(
-            LlmTier::CHEAP,
-            "Voici le nom d'un fichier reçu par email et l'objet de cet email.\n"
-                . "Nom du fichier : " . $filename . "\n"
-                . "Objet : " . $emailSubject . "\n\n"
-                . "Parmi ces catégories, laquelle correspond le mieux ? "
-                . implode(', ', $availableTypes) . ".\n"
-                . "Réponds uniquement par la catégorie, telle qu'écrite ci-dessus. "
-                . "Si aucune ne convient clairement, réponds exactement : INCERTAIN."
+            // The providers take the image base64-encoded, as finance's receipts do.
+            [['mime_type' => $mimeType, 'data' => base64_encode($imageBytes)]]
         );
     }
 
@@ -149,11 +124,12 @@ class RentalAiAssistant
             return null;
         }
 
+        // The END of a long exchange is kept, not its beginning (#1836).
         return $this->ask(
             LlmTier::CHEAP,
             "Résume en trois phrases maximum l'échange ci-dessous, du point de vue du gestionnaire "
                 . "de la location. Ne propose aucune action et ne tire aucune conclusion : "
-                . "résume ce qui a été dit.\n\n" . mb_substr($conversation, 0, 8000)
+                . "résume ce qui a été dit.\n\n" . ThreadTranscript::lastCharacters($conversation)
         );
     }
 
@@ -167,6 +143,7 @@ class RentalAiAssistant
             LlmTier::CHEAP,
             "Voici une demande de location. Liste, en une phrase par point, les informations "
                 . "manquantes qu'un gestionnaire devrait demander avant de confirmer. "
+                . "Un point par ligne, sans puce ni numéro. "
                 . "N'invente rien et ne juge pas la demande.\n\n" . mb_substr($requestSummary, 0, 4000)
         );
     }

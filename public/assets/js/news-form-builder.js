@@ -662,11 +662,7 @@
      * @returns {void}
      */
     function setAiButtonBusy(btn, busy) {
-        if (!btn) return;
-        btn.dataset.busy = busy ? '1' : '';
-        btn.disabled = busy;
-        var icon = btn.querySelector('i');
-        if (icon) icon.className = busy ? 'spinner-border spinner-border-sm' : 'bi bi-magic';
+        window.ScoutMagicAiButton.setBusy(btn, busy);
     }
 
     /**
@@ -679,10 +675,7 @@
      * never in front of a comparison that undefined satisfies.
      */
     function setAiButtonEnabled(btn, enabled) {
-        if (!btn || btn.dataset.busy === '1') {
-            return;
-        }
-        btn.disabled = !enabled;
+        window.ScoutMagicAiButton.setEnabled(btn, enabled);
     }
 
     function updateAiButtonsState() {

@@ -122,6 +122,7 @@
 
                         {% include '@rental/management/_inventory_meters.html.twig' with {
                             consumptions: consumptions, phases: meter_phases, asset: asset, booking: booking,
+                            rental_ai: rental_ai|default(false),
                         } only %}
 
                         {% if missing_readings is not empty %}

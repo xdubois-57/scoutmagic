@@ -853,6 +853,75 @@ describe('the delegated data-confirm form handler', () => {
             expect(carriers).toHaveLength(1);
             expect(/** @type {HTMLInputElement} */ (carriers[0]).value).toBe('Second essai');
         });
+
+        describe('with data-confirm-note-ai and data-confirm-note-value (#1836)', () => {
+            /** @returns {HTMLButtonElement} */
+            function wand() {
+                return /** @type {HTMLButtonElement} */ (
+                    document.querySelector('#sm-confirm-modal button[aria-label="Écrire un brouillon avec l\'IA"]')
+                );
+            }
+
+            /** @returns {HTMLTextAreaElement} */
+            function field() {
+                return /** @type {HTMLTextAreaElement} */ (document.getElementById('sm-confirm-modal-input'));
+            }
+
+            beforeEach(() => {
+                window.ScoutMagicToast = { show: vi.fn() };
+            });
+
+            it('shows no wand without data-confirm-note-ai', async () => {
+                await loadConfirm();
+                submit(formWith({ 'data-confirm': 'Demander ?', 'data-confirm-note': 'Précision' }));
+                expect(wand()).toBeNull();
+            });
+
+            it('writes the draft in an empty field, and appends it under typed text', async () => {
+                await loadConfirm();
+                window.ScoutMagicApi = {
+                    postJson: vi.fn(() => Promise.resolve({ ok: true, status: 200, data: { success: true, draft: 'Bonjour,\n- les dates' } })),
+                };
+                submit(formWith({
+                    'data-confirm': 'Demander ?', 'data-confirm-note': 'Précision',
+                    'data-confirm-note-ai': '/ia/manquant',
+                }));
+                wand().click();
+                await vi.waitFor(() => expect(field().value).toBe('Bonjour,\n- les dates'));
+                expect(window.ScoutMagicApi.postJson).toHaveBeenCalledWith('/ia/manquant', {});
+                expect(document.getElementById('sm-confirm-modal').textContent).toContain('relisez et complétez');
+
+                field().value = 'Mon mot';
+                wand().click();
+                await vi.waitFor(() => expect(field().value).toBe('Mon mot\n\nBonjour,\n- les dates'));
+            });
+
+            it('toasts and leaves the field when there is no draft', async () => {
+                await loadConfirm();
+                window.ScoutMagicApi = {
+                    postJson: vi.fn(() => Promise.resolve({ ok: true, status: 200, data: { success: false } })),
+                };
+                submit(formWith({
+                    'data-confirm': 'Demander ?', 'data-confirm-note': 'Précision',
+                    'data-confirm-note-ai': '/ia/manquant',
+                }));
+                field().value = 'Mon mot';
+                wand().click();
+                await vi.waitFor(() => expect(window.ScoutMagicToast.show).toHaveBeenCalledWith("Pas de proposition de l'IA.", { variant: 'error' }));
+                expect(field().value).toBe('Mon mot');
+            });
+
+            it('opens with a prepared draft, used once', async () => {
+                await loadConfirm();
+                const form = formWith({
+                    'data-confirm': 'Demander ?', 'data-confirm-note': 'Précision',
+                    'data-confirm-note-value': 'Brouillon prêt',
+                });
+                submit(form);
+                expect(field().value).toBe('Brouillon prêt');
+                expect(form.dataset.confirmNoteValue).toBeUndefined();
+            });
+        });
     });
 });
 
