@@ -173,7 +173,8 @@ class PurgeOldMovementsHandlerTest extends TestCase
      * A file the disk will not release rolls the whole receipt back (issue
      * #1705): the receipt row and the `files` record stay, findable and
      * journaled — where the old order deleted both rows and left bytes
-     * nothing referenced. (No later run retries it by itself.)
+     * nothing referenced. The receipt is stamped so a later run tries again
+     * (issue #1875, tests below).
      */
     public function testAReceiptWhoseFileCannotBeRemovedIsKeptWhole(): void
     {
@@ -199,6 +200,111 @@ class PurgeOldMovementsHandlerTest extends TestCase
                 ->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'receipt_purge_failed'")
                 ->fetchColumn()
         );
+    }
+
+    /**
+     * A receipt the first purge could not delete (#1875): its row, its
+     * `files` record and its blob on a disk that refuses the removal.
+     *
+     * @return array{attachmentId: int, fileId: int, diskPath: string, realStorage: string}
+     */
+    private function receiptWhoseFirstPurgeFails(): array
+    {
+        $fiscalYearId = FinanceTestHelper::createScoutYear($this->pdo, '2014-2015', '2014-09-01', '2015-08-31');
+        $transactionId = $this->createTransaction($fiscalYearId, '2015-01-01', -10.0);
+        $fileId = $this->fileStorage->store('receipt content', 'application/pdf', 'r.pdf', 'finance/receipts', 'intendant');
+        $attachmentId = $this->attachmentRepository->create(null, $fileId, 'application/pdf', 'r.pdf', null, null, null, 1);
+        $this->transactionAttachmentRepository->associate($transactionId, $attachmentId);
+        $diskPath = $this->storagePath . '/' . (new FileRepository($this->pdo))->findById($fileId)->relativePath;
+        $this->assertFileExists($diskPath);
+
+        $realStorage = $this->storagePath;
+        $this->storagePath = UnremovableFiles::root();
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+        $this->storagePath = $realStorage;
+
+        return ['attachmentId' => $attachmentId, 'fileId' => $fileId, 'diskPath' => $diskPath, 'realStorage' => $realStorage];
+    }
+
+    private function purgeFailedAt(int $attachmentId): ?string
+    {
+        $value = $this->pdo->query("SELECT purge_failed_at FROM finance_attachments WHERE id = $attachmentId")
+            ->fetchColumn();
+
+        return $value === false || $value === null ? null : (string) $value;
+    }
+
+    private function countEvents(string $type): int
+    {
+        return (int) $this->pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type = '$type'")->fetchColumn();
+    }
+
+    public function testAReceiptTheDiskRefusedIsDeletedByALaterRun(): void
+    {
+        $failed = $this->receiptWhoseFirstPurgeFails();
+        $this->assertNotNull($this->attachmentRepository->findById($failed['attachmentId']));
+        $this->assertNotNull($this->purgeFailedAt($failed['attachmentId']));
+
+        // The disk is back, and no fiscal year is left to purge.
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+
+        $this->assertNull($this->attachmentRepository->findById($failed['attachmentId']));
+        $this->assertNull((new FileRepository($this->pdo))->findById($failed['fileId']));
+        $this->assertFileDoesNotExist($failed['diskPath']);
+        $this->assertSame(1, $this->countEvents('receipt_purge_failed'));
+        $this->assertSame(1, $this->countEvents('receipt_purge_retried'));
+    }
+
+    public function testAnUnlinkedReceiptWithoutTheMarkerSurvivesEveryRun(): void
+    {
+        // Filed, never linked: the purge never deletes a receipt nobody linked yet.
+        $fileId = $this->fileStorage->store('waiting', 'application/pdf', 'w.pdf', 'finance/receipts', 'intendant');
+        $waitingId = $this->attachmentRepository->create(null, $fileId, 'application/pdf', 'w.pdf', null, null, null, 1);
+        $waitingPath = $this->storagePath . '/' . (new FileRepository($this->pdo))->findById($fileId)->relativePath;
+
+        $failed = $this->receiptWhoseFirstPurgeFails();
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+
+        $this->assertNull($this->attachmentRepository->findById($failed['attachmentId']));
+        $this->assertNotNull($this->attachmentRepository->findById($waitingId));
+        $this->assertNull($this->purgeFailedAt($waitingId));
+        $this->assertFileExists($waitingPath);
+    }
+
+    public function testAMarkedReceiptAMovementHoldsAgainIsKeptAndUnmarked(): void
+    {
+        $failed = $this->receiptWhoseFirstPurgeFails();
+        $recent = FinanceTestHelper::createScoutYear($this->pdo, '2026-2027', '2026-09-01', '2027-08-31');
+        $transactionId = $this->createTransaction($recent, '2026-10-01', -5.0);
+        $this->transactionAttachmentRepository->associate($transactionId, $failed['attachmentId']);
+
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+
+        $this->assertNotNull($this->attachmentRepository->findById($failed['attachmentId']));
+        $this->assertNull($this->purgeFailedAt($failed['attachmentId']));
+        $this->assertFileExists($failed['diskPath']);
+        $this->assertSame(0, $this->countEvents('receipt_purge_retried'));
+    }
+
+    public function testAFailedRetryKeepsTheMarkerAndJournalsAgain(): void
+    {
+        $failed = $this->receiptWhoseFirstPurgeFails();
+        $firstStamp = $this->purgeFailedAt($failed['attachmentId']);
+        $this->assertNotNull($firstStamp);
+
+        $this->storagePath = UnremovableFiles::root();
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+        $this->storagePath = $failed['realStorage'];
+
+        $this->assertNotNull($this->attachmentRepository->findById($failed['attachmentId']));
+        $this->assertSame($firstStamp, $this->purgeFailedAt($failed['attachmentId']));
+        $this->assertSame(2, $this->countEvents('receipt_purge_failed'));
+        $this->assertFileExists($failed['diskPath']);
+
+        // And the run after that, with the disk back, finishes the job.
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+        $this->assertNull($this->attachmentRepository->findById($failed['attachmentId']));
+        $this->assertFileDoesNotExist($failed['diskPath']);
     }
 
     public function testHandleKeepsAttachmentStillAssociatedWithSurvivingTransaction(): void

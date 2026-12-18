@@ -302,6 +302,14 @@ CREATE TABLE IF NOT EXISTS finance_attachments (
     -- 0 for everything a person uploaded, and for every receipt filed
     -- before the rule existed.
     match_requires_confirmation TINYINT(1) NOT NULL DEFAULT 0,
+    -- When Task\PurgeOldMovementsHandler last failed to delete this receipt
+    -- once no movement held it any more (#1875) — a file the disk would not
+    -- release, say. NULL on every receipt the purge has not given up on. The
+    -- purge looks for the receipts carrying it, with no movement, on every
+    -- run and tries again; an unlinked receipt WITHOUT it is a receipt
+    -- nobody linked yet, and is never touched. The deletion removes the row,
+    -- and the marker with it.
+    purge_failed_at DATETIME NULL,
     INDEX idx_fatt_content_hash (content_hash),
     -- (account_id, status, uploaded_at): the receipts list and the
     -- dashboard's pending counts filter on account + status and order by

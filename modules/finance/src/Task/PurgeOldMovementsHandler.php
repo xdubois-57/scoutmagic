@@ -59,7 +59,11 @@ use Modules\Finance\Service\TreasurerScope;
  *    rather than archived. The receipt row and its `files` row go in one
  *    transaction (`fk_fatt_file` forbids deleting the file first), and the
  *    blob only after it commits: a failure leaves the receipt whole, still
- *    downloadable, and is journaled as a warning.
+ *    downloadable, journaled as a warning, and stamped
+ *    `finance_attachments.purge_failed_at` (#1875). Every run starts by trying
+ *    those marked receipts again — whether or not a fiscal year is purged
+ *    that month — unless a movement holds one again, which clears the marker.
+ *    A receipt without the marker that nobody linked is never touched.
  */
 class PurgeOldMovementsHandler implements TaskHandlerInterface
 {
@@ -112,6 +116,17 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
 
         $retentionYears = $this->retentionYears($context);
         $cutoffDate = (new \DateTimeImmutable())->modify("-{$retentionYears} years")->format('Y-m-d');
+
+        // Before this month's purge, so a receipt that fails now waits for
+        // the next run instead of failing twice in this one.
+        $this->retryMarkedReceipts(
+            $pdo,
+            $transactionAttachmentRepository,
+            $attachmentRepository,
+            $fileRepository,
+            $fileStorage,
+            $context
+        );
 
         $fiscalYear = $fiscalYearRepository->findOldestWithMovementsEndingBefore($cutoffDate);
         if ($fiscalYear !== null) {
@@ -327,56 +342,18 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
                 continue;
             }
 
-            $attachment = $attachmentRepository->findById($attachmentId);
-            if ($attachment === null) {
-                continue;
+            if (
+                $this->deleteOrphanedReceipt(
+                    $attachmentId,
+                    $pdo,
+                    $attachmentRepository,
+                    $fileRepository,
+                    $fileStorage,
+                    $context
+                )
+            ) {
+                $deletedAttachments++;
             }
-
-            $file = $fileRepository->findById($attachment->fileId);
-
-            // Rows first, in one transaction: the receipt row points at the
-            // file, so the file row cannot go before it. The blob is
-            // unlinked LAST inside that transaction, once every statement
-            // that can fail (a foreign key, say) has succeeded and only the
-            // commit is left: a file the disk will not release rolls the
-            // whole receipt back — the receipt and its file are kept, as an
-            // unattached receipt the treasurer still sees, and the journal
-            // says so (issue #1705) — instead of leaving bytes whose record
-            // is already gone, which nothing would ever find again. No later
-            // run selects it: the candidates come from the movements purged
-            // in THIS run, and a receipt with no movement left is also what
-            // an unattached receipt looks like. Never the other way round: a
-            // real file is not removed for a database change that could
-            // still fail (the row delete is refused by a foreign key when
-            // another table holds the file — the case this order exists
-            // for). What is left is the commit itself failing after the
-            // unlink: the one window this order cannot close, accepted
-            // because a commit of statements that all succeeded fails only
-            // when the connection is lost.
-            $pdo->beginTransaction();
-            try {
-                $attachmentRepository->delete($attachmentId);
-                $fileRepository->delete($attachment->fileId);
-                if ($file !== null) {
-                    $fileStorage->deleteBlob($file);
-                }
-                $pdo->commit();
-            } catch (\Throwable $e) {
-                if ($pdo->inTransaction()) {
-                    $pdo->rollBack();
-                }
-                $context->journal->log(
-                    'finance',
-                    'receipt_purge_failed',
-                    'warning',
-                    'Suppression du reçu orphelin échouée : le reçu et son fichier sont conservés.',
-                    ['attachment_id' => $attachmentId, 'error' => $e::class],
-                    null
-                );
-                continue;
-            }
-
-            $deletedAttachments++;
         }
 
         $context->journal->log(
@@ -397,6 +374,131 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
             ],
             null
         );
+    }
+
+    /**
+     * Tries again the receipts a previous purge failed to delete (#1875).
+     *
+     * Only the receipts carrying `purge_failed_at` are looked at: a receipt
+     * with no movement and no marker is one nobody linked yet, and stays. A
+     * marked receipt a movement holds again is no orphan — it is left alone
+     * and its marker is cleared. A deletion that fails again keeps the marker
+     * and is journaled as `receipt_purge_failed` once more.
+     */
+    private function retryMarkedReceipts(
+        \PDO $pdo,
+        TransactionAttachmentRepository $transactionAttachmentRepository,
+        AttachmentRepository $attachmentRepository,
+        FileRepository $fileRepository,
+        EncryptedFileStorageService $fileStorage,
+        TaskContext $context
+    ): void {
+        $deleted = 0;
+        $stillFailing = 0;
+        foreach ($attachmentRepository->findIdsMarkedPurgeFailed() as $attachmentId) {
+            if ($transactionAttachmentRepository->findTransactionIdsForAttachment($attachmentId) !== []) {
+                $attachmentRepository->clearPurgeFailed($attachmentId);
+                continue;
+            }
+
+            if (
+                $this->deleteOrphanedReceipt(
+                    $attachmentId,
+                    $pdo,
+                    $attachmentRepository,
+                    $fileRepository,
+                    $fileStorage,
+                    $context
+                )
+            ) {
+                $deleted++;
+            } else {
+                $stillFailing++;
+            }
+        }
+
+        if ($deleted + $stillFailing === 0) {
+            return;
+        }
+
+        $context->journal->log(
+            'finance',
+            'receipt_purge_retried',
+            $stillFailing === 0 ? 'info' : 'warning',
+            "Purge automatique : reprise des reçus orphelins restés en échec — {$deleted} supprimé(s), "
+            . "{$stillFailing} toujours en échec.",
+            ['deleted_attachments' => $deleted, 'still_failing' => $stillFailing],
+            null
+        );
+    }
+
+    /**
+     * Physically deletes one receipt no movement holds: its row, its `files`
+     * record, then its blob. True when it is gone; false when it was already
+     * gone or when the deletion failed — then the receipt is whole, stamped
+     * `purge_failed_at`, and journaled.
+     */
+    private function deleteOrphanedReceipt(
+        int $attachmentId,
+        \PDO $pdo,
+        AttachmentRepository $attachmentRepository,
+        FileRepository $fileRepository,
+        EncryptedFileStorageService $fileStorage,
+        TaskContext $context
+    ): bool {
+        $attachment = $attachmentRepository->findById($attachmentId);
+        if ($attachment === null) {
+            return false;
+        }
+
+        $file = $fileRepository->findById($attachment->fileId);
+
+        // Rows first, in one transaction: the receipt row points at the
+        // file, so the file row cannot go before it. The blob is
+        // unlinked LAST inside that transaction, once every statement
+        // that can fail (a foreign key, say) has succeeded and only the
+        // commit is left: a file the disk will not release rolls the
+        // whole receipt back — the receipt and its file are kept, as an
+        // unattached receipt the treasurer still sees, and the journal
+        // says so (issue #1705) — instead of leaving bytes whose record
+        // is already gone, which nothing would ever find again. The
+        // receipt is then stamped (issue #1875): a receipt with no movement
+        // left is also what an unattached receipt nobody linked looks like,
+        // so the stamp is what lets a later run tell them apart and try
+        // again. Never the other way round: a real file is not removed for
+        // a database change that could still fail (the row delete is
+        // refused by a foreign key when another table holds the file — the
+        // case this order exists for). What is left is the commit itself
+        // failing after the unlink: the one window this order cannot close,
+        // accepted because a commit of statements that all succeeded fails
+        // only when the connection is lost.
+        $pdo->beginTransaction();
+        try {
+            $attachmentRepository->delete($attachmentId);
+            $fileRepository->delete($attachment->fileId);
+            if ($file !== null) {
+                $fileStorage->deleteBlob($file);
+            }
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            // After the rollback: the stamp must outlive it.
+            $attachmentRepository->markPurgeFailed($attachmentId);
+            $context->journal->log(
+                'finance',
+                'receipt_purge_failed',
+                'warning',
+                'Suppression du reçu orphelin échouée : le reçu et son fichier sont conservés.',
+                ['attachment_id' => $attachmentId, 'error' => $e::class],
+                null
+            );
+
+            return false;
+        }
+
+        return true;
     }
 
     private function scheduleNextRun(TaskContext $context): void

@@ -127,6 +127,7 @@ class FinanceTestHelper
             uploaded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             content_hash TEXT,
             match_requires_confirmation INTEGER NOT NULL DEFAULT 0,
+            purge_failed_at TEXT,
             FOREIGN KEY (account_id) REFERENCES finance_accounts(id),
             FOREIGN KEY (file_id) REFERENCES files(id),
             FOREIGN KEY (parent_attachment_id) REFERENCES finance_attachments(id)

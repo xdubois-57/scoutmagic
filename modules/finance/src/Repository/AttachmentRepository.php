@@ -170,6 +170,43 @@ class AttachmentRepository
     }
 
     /**
+     * Records that the purge could not delete this receipt (#1875): the
+     * marker that makes the next run try again. Written once and kept — a
+     * second failure does not move the date of the first.
+     */
+    public function markPurgeFailed(int $id): void
+    {
+        $this->pdo->prepare(
+            'UPDATE finance_attachments SET purge_failed_at = ? WHERE id = ? AND purge_failed_at IS NULL'
+        )->execute([date('Y-m-d H:i:s'), $id]);
+    }
+
+    /**
+     * Takes the marker back: a movement holds the receipt again, so it is
+     * not an orphan any more (#1875).
+     */
+    public function clearPurgeFailed(int $id): void
+    {
+        $this->pdo->prepare('UPDATE finance_attachments SET purge_failed_at = NULL WHERE id = ?')
+            ->execute([$id]);
+    }
+
+    /**
+     * The receipts a previous purge failed to delete (#1875), oldest first —
+     * whether a movement holds one again is for the caller to look at.
+     *
+     * @return list<int>
+     */
+    public function findIdsMarkedPurgeFailed(): array
+    {
+        $stmt = $this->pdo->query(
+            'SELECT id FROM finance_attachments WHERE purge_failed_at IS NOT NULL ORDER BY id ASC'
+        );
+
+        return $stmt === false ? [] : array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    /**
      * The config page's "zone de danger" bulk archive. Drops every movement
      * association first, exactly as the per-receipt path
      * (Service\ReceiptService::delete()) does — archiving alone used to
