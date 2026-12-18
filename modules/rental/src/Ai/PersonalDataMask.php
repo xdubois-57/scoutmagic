@@ -80,6 +80,10 @@ final class PersonalDataMask
 
     public static function mask(string $text): string
     {
+        // « \s » under /u is ASCII only: a number written with non-breaking
+        // spaces (an e-mail's &nbsp;, French typography's U+202F) would split
+        // into runs too short to be recognised.
+        $text = (string) preg_replace('/[\x{00A0}\x{2007}\x{202F}]/u', ' ', $text);
         $text = (string) preg_replace('/[\p{L}\p{N}._%+\-]+@[\p{L}\p{N}.\-]+\.\p{L}{2,}/u', self::EMAIL, $text);
 
         return (string) preg_replace_callback(

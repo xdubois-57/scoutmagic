@@ -59,6 +59,13 @@ class PersonalDataMaskTest extends TestCase
         }
     }
 
+    public function testAPhoneNumberWrittenWithNonBreakingSpacesIsMasked(): void
+    {
+        foreach (["0495\u{00A0}11\u{00A0}22\u{00A0}33", "+32\u{202F}495\u{202F}11\u{202F}22\u{202F}33"] as $phone) {
+            $this->assertSame('Appelez [téléphone] demain.', PersonalDataMask::mask('Appelez ' . $phone . ' demain.'));
+        }
+    }
+
     public function testATextWithNothingPersonalIsUnchanged(): void
     {
         $this->assertSame('', PersonalDataMask::mask(''));
