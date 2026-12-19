@@ -352,6 +352,59 @@ final class PrivacyNotice
             . '<tbody>' . $rows . '</tbody></table>';
     }
 
+    /**
+     * The classifications an AI makes on its own, each visible and reversible
+     * by a person (#1585) — named only for the modules that are active, so
+     * the sentence is never wider or narrower than the site. No legal
+     * qualification is given here: that is a question for #1738.
+     */
+    private function aiExceptions(): string
+    {
+        $mail = $this->isActive('inbound_mail');
+        $cases = [];
+        if ($this->isActive('rental') && $mail) {
+            $cases[] = 'le rattachement d\'un e-mail reçu à une réservation de location';
+        }
+        if ($this->isActive('camps') && $mail) {
+            $cases[] = 'la création d\'un séjour à partir d\'un e-mail reçu';
+        }
+        if ($this->isActive('finance')) {
+            $cases[] = 'le classement d\'un mouvement bancaire';
+            $cases[] = 'le rapprochement d\'un justificatif avec un mouvement bancaire (déposé sur '
+                . 'le site' . ($mail ? ', ou reçu d\'un membre du staff vérifié' : '') . ')';
+        }
+        if ($cases === []) {
+            return '';
+        }
+
+        return ', sauf pour ' . implode(', ', array_slice($cases, 0, -1)) . (count($cases) > 1 ? ' et ' : '')
+            . $cases[count($cases) - 1] . ', que l\'intelligence artificielle peut faire seule mais que le site '
+            . 'montre et qu\'une personne peut défaire';
+    }
+
+    /**
+     * The one automatic refusal an AI can make: the moderation of a post, a
+     * reply or a retrospective comment before it is published. In groups
+     * nobody reviews it; in a retrospective the board either refuses the same
+     * way or only warns, and the author may then publish anyway. The author is
+     * told at once and keeps the text. Named only for the modules that are
+     * active (#1585).
+     */
+    private function aiModerationSentence(): string
+    {
+        $sentences = [];
+        if ($this->isActive('groups')) {
+            $sentences[] = 'Dans les groupes, la modération automatique peut refuser seule de publier un texte ; '
+                . 'l\'auteur peut le reformuler, mais personne ne relit ce refus.';
+        }
+        if ($this->isActive('retro')) {
+            $sentences[] = 'Dans les rétrospectives, elle refuse un commentaire ou en avertit l\'auteur, qui peut '
+                . 'le publier.';
+        }
+
+        return implode(' ', $sentences);
+    }
+
     private function automatedDecisions(): string
     {
         $sentences = [];
@@ -361,7 +414,12 @@ final class PrivacyNotice
                 . 'une personne.';
         }
         if ($this->isActive('llm_connector')) {
-            $sentences[] = 'Quand une intelligence artificielle est utilisée, elle propose et une personne décide.';
+            $sentences[] = 'Quand une intelligence artificielle est utilisée, elle propose et une personne décide'
+                . $this->aiExceptions() . '.';
+            $refusal = $this->aiModerationSentence();
+            if ($refusal !== '') {
+                $sentences[] = $refusal;
+            }
         }
         if ($sentences === []) {
             $sentences[] = 'Le site ne prend aucune décision automatisée vous concernant.';

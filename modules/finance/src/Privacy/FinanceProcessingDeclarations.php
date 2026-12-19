@@ -49,7 +49,8 @@ final class FinanceProcessingDeclarations implements ProcessingDeclarationProvid
                 'Les relevés de la banque et les justificatifs envoyés par les animateurs',
                 [
                     'Les trésoriers, selon les comptes qui leur sont confiés',
-                    'Le fournisseur d\'IA configuré, pour lire un justificatif ou proposer une catégorie',
+                    'Le fournisseur d\'IA configuré, pour lire un justificatif, le rapprocher d\'un mouvement '
+                        . '(dont le libellé bancaire lui est transmis) ou proposer une catégorie',
                 ],
                 [LegalBasis::LegitimateInterest],
                 RetentionRule::fromSetting(
