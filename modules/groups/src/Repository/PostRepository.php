@@ -30,19 +30,40 @@ class PostRepository
     {
     }
 
-    public function create(int $groupId, int $authorUserAccountId, int $authorMemberId, string $body, string $now): int
-    {
+    public function create(
+        int $groupId,
+        int $authorUserAccountId,
+        int $authorMemberId,
+        string $body,
+        string $now,
+        ?string $requestToken = null
+    ): int {
         $stmt = $this->pdo->prepare(
             'INSERT INTO discussion_group_posts
                 (group_id, author_user_account_id, author_member_id, body, is_pinned, edited_at, last_activity_at, '
-                . 'created_at)
-             VALUES (?, ?, ?, ?, 0, NULL, ?, ?)'
+                . 'created_at, request_token)
+             VALUES (?, ?, ?, ?, 0, NULL, ?, ?, ?)'
         );
         // last_activity_at is seeded with the creation time, never left to
         // a default: the feed ordering and its cursor both read it.
-        $stmt->execute([$groupId, $authorUserAccountId, $authorMemberId, $body, $now, $now]);
+        $stmt->execute([$groupId, $authorUserAccountId, $authorMemberId, $body, $now, $now, $requestToken]);
 
         return (int) $this->pdo->lastInsertId();
+    }
+
+    /**
+     * The post this login already published with $requestToken
+     * (Support\RequestToken, issue #1896), or null.
+     */
+    public function findByRequestToken(int $authorUserAccountId, string $requestToken): ?Post
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT * FROM discussion_group_posts WHERE author_user_account_id = ? AND request_token = ?'
+        );
+        $stmt->execute([$authorUserAccountId, $requestToken]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        return is_array($row) ? $this->hydrate($row) : null;
     }
 
     public function findById(int $id): ?Post

@@ -48,9 +48,17 @@ class PostService
      *         too fast, TYPE_OFFENSIVE when the AI flagged the text — the
      *         latter carrying the suggested rewording, and nothing being
      *         written in either case
+     * @throws DuplicateRequestException when $requestToken (Support\
+     *         RequestToken) was already used by this login — a retry that
+     *         raced its own first attempt past the controller's lookup
      */
-    public function create(DiscussionGroup $group, int $userAccountId, int $authorMemberId, string $body): int
-    {
+    public function create(
+        DiscussionGroup $group,
+        int $userAccountId,
+        int $authorMemberId,
+        string $body,
+        ?string $requestToken = null
+    ): int {
         // Before the moderation call, never after: an abusive burst is
         // stopped by the cheap check and never reaches the LLM (same
         // ordering as Modules\Retro\Service\CommentService).
@@ -59,13 +67,26 @@ class PostService
         $this->assertAcceptable($body);
 
         $now = Timestamps::now();
-        $postId = $this->postRepository->create(
-            $group->id,
-            $userAccountId,
-            $authorMemberId,
-            $this->normalize($body),
-            $now
-        );
+        try {
+            $postId = $this->postRepository->create(
+                $group->id,
+                $userAccountId,
+                $authorMemberId,
+                $this->normalize($body),
+                $now,
+                $requestToken
+            );
+        } catch (\PDOException $e) {
+            // '23000': the UNIQUE (author_user_account_id, request_token)
+            // index — the same attempt, already written by its twin.
+            $existing = $requestToken !== null && $e->getCode() === '23000'
+                ? $this->postRepository->findByRequestToken($userAccountId, $requestToken)
+                : null;
+            if ($existing === null) {
+                throw $e;
+            }
+            throw new DuplicateRequestException($existing->id);
+        }
         $this->activityService->bump($group->id, $postId, $now);
 
         return $postId;

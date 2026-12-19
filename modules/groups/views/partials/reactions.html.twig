@@ -75,6 +75,10 @@
             <form method="post" action="{{ action }}" class="d-inline groups-reaction-form">
                 {{ csrf_field()|raw }}
                 <input type="hidden" name="reaction" value="{{ key }}">
+                {# The state this button asks for, not "flip it" (issue #1896):
+                   a doubled or replayed submit lands on the same state
+                   instead of taking back what the first one did. #}
+                <input type="hidden" name="state" value="{{ summary.ownKey == key ? 'off' : 'on' }}">
                 <button type="submit"
                         class="btn btn-sm groups-reaction-btn{{ summary.ownKey == key ? ' groups-reaction-btn-own' : '' }}"
                         aria-label="Réagir : {{ key }}"

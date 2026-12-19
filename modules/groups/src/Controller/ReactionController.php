@@ -69,6 +69,7 @@ class ReactionController extends AbstractController
             DiscussionGroup $group,
             int $memberId,
             string $key,
+            ?bool $wanted,
             GroupSessionContext $context
         ) use ($params) {
             $post = $this->postRepository->findById((int) ($params['postId'] ?? 0));
@@ -82,7 +83,7 @@ class ReactionController extends AbstractController
                 return null;
             }
 
-            $outcome = $this->reactionService->toggleOnPost($group, $post->id, $memberId, $key);
+            $outcome = $this->reactionService->toggleOnPost($group, $post->id, $memberId, $key, $wanted);
             if ($outcome === ReactionOutcome::ADDED && $context->userAccountId !== null) {
                 // Only on ADDED: taking a reaction back off must not tell
                 // the author somebody reacted, and toggling one on and off
@@ -117,6 +118,7 @@ class ReactionController extends AbstractController
             DiscussionGroup $group,
             int $memberId,
             string $key,
+            ?bool $wanted,
             GroupSessionContext $context
         ) use ($params) {
             $reply = $this->replyRepository->findById((int) ($params['replyId'] ?? 0));
@@ -133,7 +135,7 @@ class ReactionController extends AbstractController
                 return null;
             }
 
-            $outcome = $this->reactionService->toggleOnReply($group, $reply->id, $post->id, $memberId, $key);
+            $outcome = $this->reactionService->toggleOnReply($group, $reply->id, $post->id, $memberId, $key, $wanted);
             if ($outcome === ReactionOutcome::ADDED && $context->userAccountId !== null) {
                 $this->notificationService?->reactionOnReply(
                     $group,
@@ -265,7 +267,7 @@ class ReactionController extends AbstractController
      * back instead, so it can swap it in without a page reload.
      *
      * @param array<string, string> $params
-     * @param callable(DiscussionGroup, int, string, GroupSessionContext): (null|array{
+     * @param callable(DiscussionGroup, int, string, ?bool, GroupSessionContext): (null|array{
      *     0: ReactionOutcome,
      *     1: ?ReactionSummary,
      *     2: string,
@@ -304,7 +306,7 @@ class ReactionController extends AbstractController
         // Support\Reactions' constant map before writing anything, and
         // returns false for anything else.
         $key = (string) $request->getBody('reaction', '');
-        $result = $toggle($group, $memberId, $key, $context);
+        $result = $toggle($group, $memberId, $key, self::wantedState($request), $context);
 
         if ($result === null) {
             return new Response('Not Found', 404);
@@ -320,7 +322,11 @@ class ReactionController extends AbstractController
         }
 
         return $this->json([
-            'outcome' => $outcome === ReactionOutcome::ADDED ? 'added' : 'removed',
+            'outcome' => match ($outcome) {
+                ReactionOutcome::ADDED => 'added',
+                ReactionOutcome::REMOVED => 'removed',
+                default => 'unchanged',
+            },
             'html' => $this->twig->render('@groups/partials/reactions.html.twig', [
                 'summary' => $summary,
                 'action' => $action,
@@ -328,6 +334,24 @@ class ReactionController extends AbstractController
                 'compact' => $compact,
             ]),
         ]);
+    }
+
+    /**
+     * The state the button asked for (issue #1896): partials/
+     * reactions.html.twig renders `state=on` on a button the viewer does
+     * not hold and `state=off` on the one they do, so the request says
+     * what the member saw and meant rather than "flip whatever is there
+     * now". A doubled or replayed submit then cannot take back the
+     * reaction the first one put on. Anything else — a page rendered
+     * before the field existed — keeps the historical toggle.
+     */
+    private static function wantedState(Request $request): ?bool
+    {
+        return match ((string) $request->getBody('state', '')) {
+            'on' => true,
+            'off' => false,
+            default => null,
+        };
     }
 
     /**

@@ -1231,6 +1231,67 @@ class PostControllerTest extends TestCase
         $this->assertSame(['On vote pour le camp'], array_column($this->postNotifications(), 'body'));
     }
 
+    /**
+     * A retry of a publication whose answer was lost (issue #1896): the
+     * same request token comes back with the post already written — the
+     * same card, the same id — and nothing is written or sent twice.
+     */
+    public function testARetryWithTheSameRequestTokenAnswersWithThePostAlreadyPublished(): void
+    {
+        $answers = [];
+        foreach ([1, 2] as $attempt) {
+            $this->withCsrf(['body' => 'Rendez-vous samedi', 'request_token' => '0F8E3C4A-1B2D-4E5F-8A9B-0C1D2E3F4A5B']);
+            $answers[] = json_decode((string) $this->controller([$this->memberId], notificationService: $this->realNotifications())
+                ->create($this->ajaxRequest(), $this->params())->getBody(), true);
+        }
+
+        $posts = $this->postRepo->findPage($this->groupId, 10);
+        $this->assertCount(1, $posts);
+        $this->assertSame($posts[0]->id, $answers[0]['post_id']);
+        $this->assertSame($posts[0]->id, $answers[1]['post_id']);
+        $this->assertStringContainsString('Rendez-vous samedi', $answers[1]['html']);
+        $this->assertCount(1, $this->postNotifications(), 'notified once');
+    }
+
+    public function testEachAttemptWithItsOwnTokenIsItsOwnPost(): void
+    {
+        foreach (['0f8e3c4a-1b2d-4e5f-8a9b-0c1d2e3f4a5b', '1f8e3c4a-1b2d-4e5f-8a9b-0c1d2e3f4a5b'] as $token) {
+            $this->withCsrf(['body' => 'Encore', 'request_token' => $token]);
+            $this->controller([$this->memberId])->create($this->ajaxRequest(), $this->params());
+        }
+
+        $this->assertCount(2, $this->postRepo->findPage($this->groupId, 10));
+    }
+
+    /** A malformed token is no token: the post is published as usual. */
+    public function testAMalformedTokenIsIgnored(): void
+    {
+        foreach ([1, 2] as $attempt) {
+            $this->withCsrf(['body' => 'Encore', 'request_token' => 'pas-un-jeton']);
+            $this->controller([$this->memberId])->create($this->request(), $this->params());
+        }
+
+        $this->assertCount(2, $this->postRepo->findPage($this->groupId, 10));
+    }
+
+    /**
+     * A token only ever finds the caller's own message, and only in the
+     * group it was written in: reused for another group, it is refused
+     * rather than answered with a card from elsewhere.
+     */
+    public function testATokenAlreadyUsedInAnotherGroupIsRefused(): void
+    {
+        $token = '0f8e3c4a-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
+        $otherGroup = $this->groupRepo->create('Autre', null, null, 1);
+        $this->postRepo->create($otherGroup, self::AUTHOR_ACCOUNT, $this->memberId, 'Ailleurs', '2026-01-01 10:00:00', $token);
+        $this->withCsrf(['body' => 'Ici', 'request_token' => $token]);
+
+        $response = $this->controller([$this->memberId])->create($this->ajaxRequest(), $this->params());
+
+        $this->assertSame(409, $response->getStatusCode());
+        $this->assertSame([], $this->postRepo->findPage($this->groupId, 10));
+    }
+
     /** A half-filled poll is not a publication: nothing is stored, nobody is told. */
     public function testAnInvalidPollOnlyPostSendsNoNotification(): void
     {
@@ -1279,6 +1340,32 @@ class PostControllerTest extends TestCase
         $this->assertSame(200, $response->getStatusCode());
         $html = json_decode($response->getBody(), true)['html'];
         $this->assertStringContainsString('1 personne a répondu', $html);
+    }
+
+    /**
+     * The refreshed poll names, on each option, the state its button asks
+     * for (issue #1896): "off" on the answer just given, "on" on the other
+     * — and a second "on" for the same option changes nothing.
+     */
+    public function testTheRefreshedPollNamesTheStateEachOptionAsksFor(): void
+    {
+        $postId = $this->seedPostWithPoll();
+        $options = $this->pollOptionsOf($postId);
+
+        foreach ([1, 2] as $attempt) {
+            $this->withCsrf(['option_id' => (string) $options[0]['id'], 'state' => 'on']);
+            $html = json_decode($this->controller([$this->otherMemberId], self::OTHER_ACCOUNT)
+                ->vote($this->ajaxRequest(), $this->params($postId))->getBody(), true)['html'];
+            $this->assertStringContainsString('1 personne a répondu', $html, 'Attempt ' . $attempt);
+        }
+
+        $this->assertSame(1, substr_count($html, 'name="state" value="off"'));
+        $this->assertSame(1, substr_count($html, 'name="state" value="on"'));
+        $this->assertLessThan(
+            strpos($html, 'value="' . $options[1]['id'] . '"'),
+            strpos($html, 'name="state" value="off"'),
+            'The held option is the first one.'
+        );
     }
 
     public function testAPlainFormVoteRedirectsToTheAnchoredPost(): void
@@ -1561,6 +1648,34 @@ class PostControllerTest extends TestCase
 
         $this->assertStringContainsString('<option value="' . $second . '"', $body);
         $this->assertStringNotContainsString('<optgroup', $body);
+    }
+
+    /**
+     * A member-scoped poll renders what each of the viewer's own members
+     * holds (issue #1896), and each option's state for the default voter:
+     * "off" on the option the first member already picked, "on" on the
+     * other — groups.js re-reads it when the dialog picks someone else.
+     */
+    public function testAMemberScopedPollNamesEachOptionsStateForTheDefaultVoter(): void
+    {
+        $groupId = $this->invitationGroup();
+        $second = GroupsTestHelper::createMember($this->pdo, 'ALSO-INVITED');
+        (new GroupMemberRepository($this->pdo))->add($groupId, $second);
+        $postId = $this->seedPostWithMemberScopedPoll($groupId);
+        $options = $this->pollOptionsOf($postId);
+        $this->withCsrf(['option_id' => (string) $options[0]['id'], 'voter_member_id' => (string) $this->memberId, 'state' => 'on']);
+        $this->controller([$this->memberId, $second])->vote($this->request(), $this->params($postId, $groupId));
+
+        $body = $this->controller([$this->memberId, $second])
+            ->feed(new Request('GET', '/groups/1/feed', [], [], [], []), $this->params(null, $groupId))
+            ->getBody();
+
+        $this->assertStringContainsString(
+            'data-own-by-member="' . htmlspecialchars((string) json_encode([$this->memberId => [$options[0]['id']]]), ENT_QUOTES) . '"',
+            $body
+        );
+        preg_match_all('/name="state" value="(on|off)"\s+class="groups-poll-state-input"/', $body, $states);
+        $this->assertSame(['off', 'on'], $states[1]);
     }
 
     /** @return int[] the option ids this member's ballots hold on the post's poll */

@@ -63,6 +63,8 @@ class GroupsTestHelper
             moderation_cleared INTEGER NOT NULL DEFAULT 0,
             last_activity_at TEXT NOT NULL,
             created_at TEXT NOT NULL,
+            request_token TEXT NULL,
+            UNIQUE (author_user_account_id, request_token),
             FOREIGN KEY (group_id) REFERENCES discussion_groups(id) ON DELETE CASCADE
         )');
 
@@ -105,6 +107,8 @@ class GroupsTestHelper
             hidden_at TEXT NULL,
             moderation_cleared INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL,
+            request_token TEXT NULL,
+            UNIQUE (author_user_account_id, request_token),
             FOREIGN KEY (post_id) REFERENCES discussion_group_posts(id) ON DELETE CASCADE
         )');
 

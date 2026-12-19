@@ -129,6 +129,8 @@ final class UserFacingExceptionInventoryTest extends TestCase
         \Modules\DataMigration\Service\RunMovedException::class => 'no message; internal control flow of a slice',
         \Modules\DataMigration\Ics\IcsUnreadableException::class
             => 'English; the ICS importer replaces it with a French sentence of its own',
+        \Modules\Groups\Service\DuplicateRequestException::class
+            => 'English, fixed text; internal control flow, the controllers answer with the row already published',
         // Library and driver text, or internal identifiers.
         \Core\Cookie\CookieConsentException::class => 'English, names a cookie category and its consent state',
         \Core\Mail\MailException::class => "PHPMailer's ErrorInfo — an SMTP transcript, always English",

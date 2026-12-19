@@ -53,10 +53,11 @@ class ReactionService
         DiscussionGroup $group,
         int $postId,
         int $memberId,
-        string $reactionKey
+        string $reactionKey,
+        ?bool $wanted = null
     ): ReactionOutcome
     {
-        return $this->toggle($this->postReactions, $group, $postId, $postId, $memberId, $reactionKey);
+        return $this->toggle($this->postReactions, $group, $postId, $postId, $memberId, $reactionKey, $wanted);
     }
 
     /**
@@ -70,9 +71,10 @@ class ReactionService
         int $replyId,
         int $postId,
         int $memberId,
-        string $reactionKey
+        string $reactionKey,
+        ?bool $wanted = null
     ): ReactionOutcome {
-        return $this->toggle($this->replyReactions, $group, $replyId, $postId, $memberId, $reactionKey);
+        return $this->toggle($this->replyReactions, $group, $replyId, $postId, $memberId, $reactionKey, $wanted);
     }
 
     /**
@@ -134,6 +136,15 @@ class ReactionService
      * (or none yet) → set it, replacing whatever was there. The uniqueness
      * that makes "replacing" meaningful is the database's, not this
      * read-then-write: see Repository\ReactionRepository::set().
+     *
+     * $wanted is the state the request asked for (issue #1896): true puts
+     * $reactionKey on (replacing another key, since a member holds one
+     * reaction), false takes it off, null flips it — the historical
+     * behaviour, kept for a form rendered before the field existed. A
+     * named state makes the request idempotent: a submit replayed after
+     * its answer was lost, or doubled by a quick second tap, lands on the
+     * same state instead of undoing the first one, and comes back
+     * UNCHANGED — nothing written, no activity bumped, nobody notified.
      */
     private function toggle(
         ReactionRepository $repository,
@@ -141,7 +152,8 @@ class ReactionService
         int $itemId,
         int $postId,
         int $memberId,
-        string $reactionKey
+        string $reactionKey,
+        ?bool $wanted
     ): ReactionOutcome {
         // Validated against the constant map before anything is written,
         // and before the item is even touched: an unknown key, an empty
@@ -151,12 +163,18 @@ class ReactionService
             return ReactionOutcome::INVALID;
         }
 
-        if ($repository->findKeyFor($itemId, [$memberId]) === $reactionKey) {
-            $repository->remove($itemId, $memberId);
-            $outcome = ReactionOutcome::REMOVED;
-        } else {
+        $holds = $repository->findKeyFor($itemId, [$memberId]) === $reactionKey;
+        $wanted ??= !$holds;
+        if ($wanted === $holds) {
+            return ReactionOutcome::UNCHANGED;
+        }
+
+        if ($wanted) {
             $repository->set($itemId, $memberId, $reactionKey);
             $outcome = ReactionOutcome::ADDED;
+        } else {
+            $repository->remove($itemId, $memberId);
+            $outcome = ReactionOutcome::REMOVED;
         }
 
         $this->activityService->bump($group->id, $postId);

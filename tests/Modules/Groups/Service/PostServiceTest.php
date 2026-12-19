@@ -56,6 +56,37 @@ class PostServiceTest extends TestCase
 
     // --- edit window ---------------------------------------------------
 
+    /**
+     * Two copies of one attempt racing past the controller's lookup (issue
+     * #1896): the second is stopped by the UNIQUE (account, token) index
+     * and names the post the first one wrote — one post, never two.
+     */
+    public function testASecondPostWithTheSameRequestTokenNamesTheFirst(): void
+    {
+        $group = $this->groupRepo->findById($this->groupId);
+        $token = '0f8e3c4a-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
+        $first = $this->postService->create($group, 7, 3, 'Bonjour', $token);
+
+        try {
+            $this->postService->create($group, 7, 3, 'Bonjour', $token);
+            $this->fail('A second post with the same token was written.');
+        } catch (\Modules\Groups\Service\DuplicateRequestException $e) {
+            $this->assertSame($first, $e->existingId);
+        }
+        $this->assertCount(1, $this->postRepo->findPage($this->groupId, 10));
+    }
+
+    /** The same token from another login is that login's own attempt. */
+    public function testAnotherLoginsTokenNeverCollides(): void
+    {
+        $group = $this->groupRepo->findById($this->groupId);
+        $token = '0f8e3c4a-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
+        $this->postService->create($group, 7, 3, 'Bonjour', $token);
+        $this->postService->create($group, 8, 3, 'Salut', $token);
+
+        $this->assertCount(2, $this->postRepo->findPage($this->groupId, 10));
+    }
+
     public function testAPostIsEditableByItsAuthorInsideTheFifteenMinuteWindow(): void
     {
         $postId = GroupsTestHelper::createPostAt($this->pdo, $this->groupId, 'Bonjour', $this->minutesAgo(14), 7, 3);

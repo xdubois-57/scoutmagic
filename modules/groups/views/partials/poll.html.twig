@@ -41,8 +41,15 @@
        string when the list is empty, which is a template error rather
        than an empty value. #}
     {% set default_voter_id = members is not empty ? members|first.id : '' %}
+    {# What each of the viewer's own members already holds, for a
+       member-scoped poll: the state an option's button asks for depends
+       on WHOSE answer it is (issue #1896), and groups.js re-reads it when
+       the voter is chosen in its dialog. Only the viewer's own members —
+       the same ballots the buttons already light up. #}
+    {% set own_by_member = is_member_scope ? (poll.own_by_member|default({})) : {} %}
     <div class="groups-poll border rounded p-2 mt-2" data-post-id="{{ post.id }}"
-         data-multiple="{{ poll.allow_multiple ? '1' : '0' }}">
+         data-multiple="{{ poll.allow_multiple ? '1' : '0' }}"
+         {%- if is_member_scope %} data-own-by-member="{{ own_by_member|json_encode }}"{% endif %}>
         <p class="fw-semibold mb-2 small">{{ poll.question }}</p>
 
         {% if can_vote and is_member_scope and members is not empty %}
@@ -103,6 +110,18 @@
                             <input type="hidden" name="voter_member_id" value="{{ default_voter_id }}"
                                    class="groups-poll-voter-input">
                         {% endif %}
+                        {#
+                          The state this button asks for, not "flip it"
+                          (issue #1896), so a doubled or replayed submit
+                          cannot take back the answer the first one gave.
+                          Held by the voter the form names: the default
+                          one here, the chosen one once groups.js asks.
+                        #}
+                        {% set held = is_member_scope
+                            ? option.id in (own_by_member[default_voter_id] ?? [])
+                            : option.is_own %}
+                        <input type="hidden" name="state" value="{{ held ? 'off' : 'on' }}"
+                               class="groups-poll-state-input">
                         <button type="submit"
                                 class="btn btn-sm w-100 text-start d-flex align-items-center justify-content-between {{ option.is_own ? 'btn-primary' : 'btn-outline-secondary' }}"
                                 aria-pressed="{{ option.is_own ? 'true' : 'false' }}">

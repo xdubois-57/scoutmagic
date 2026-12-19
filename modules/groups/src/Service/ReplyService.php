@@ -66,6 +66,7 @@ class ReplyService
      * @throws GroupsException TYPE_RATE_LIMITED or TYPE_OFFENSIVE — same
      *         contract as Service\PostService::create(), and nothing is
      *         written in either case
+     * @throws DuplicateRequestException same as PostService::create()
      */
     public function create(
         DiscussionGroup $group,
@@ -73,7 +74,8 @@ class ReplyService
         int $userAccountId,
         int $authorMemberId,
         string $body,
-        ?int $galleryMediaId = null
+        ?int $galleryMediaId = null,
+        ?string $requestToken = null
     ): int {
         // Cheap check first, so a burst never reaches the LLM.
         $this->rateLimitService->checkAndRecord($authorMemberId, RateLimitService::ACTION_REPLY);
@@ -81,14 +83,26 @@ class ReplyService
         $this->assertAcceptable($body);
 
         $now = Timestamps::now();
-        $replyId = $this->replyRepository->create(
-            $postId,
-            $userAccountId,
-            $authorMemberId,
-            $this->normalize($body),
-            $galleryMediaId,
-            $now
-        );
+        try {
+            $replyId = $this->replyRepository->create(
+                $postId,
+                $userAccountId,
+                $authorMemberId,
+                $this->normalize($body),
+                $galleryMediaId,
+                $now,
+                $requestToken
+            );
+        } catch (\PDOException $e) {
+            // Same index, same twin, as Service\PostService::create().
+            $existing = $requestToken !== null && $e->getCode() === '23000'
+                ? $this->replyRepository->findByRequestToken($userAccountId, $requestToken)
+                : null;
+            if ($existing === null) {
+                throw $e;
+            }
+            throw new DuplicateRequestException($existing->id);
+        }
         $this->activityService->bump($group->id, $postId, $now);
 
         return $replyId;

@@ -215,6 +215,52 @@ class PollServiceTest extends TestCase
     }
 
     /**
+     * The state a button names (issue #1896): "hold" twice keeps the
+     * option, "let go" twice leaves it unpicked — a doubled or replayed
+     * submit never undoes the first one, as a bare toggle would.
+     */
+    public function testANamedStateInAMultipleAnswerPollIsIdempotent(): void
+    {
+        $options = $this->seedPoll(PollService::SCOPE_ACCOUNT, true);
+        $votes = fn(): int => $this->service->forPosts([$this->postId], 9, [3])[$this->postId]['options'][0]['votes'];
+
+        $this->service->vote($this->postId, $options[0]['id'], 9, 0, [3], true);
+        $this->service->vote($this->postId, $options[0]['id'], 9, 0, [3], true);
+        $this->assertSame(1, $votes());
+
+        $this->service->vote($this->postId, $options[0]['id'], 9, 0, [3], false);
+        $this->service->vote($this->postId, $options[0]['id'], 9, 0, [3], false);
+        $this->assertSame(0, $votes());
+    }
+
+    /**
+     * In a member-scoped poll the state is the chosen member's: "hold"
+     * for the second child records their answer even though the first
+     * already holds that option.
+     */
+    public function testANamedStateIsReadForTheMemberAnsweringFor(): void
+    {
+        $options = $this->seedPoll(PollService::SCOPE_MEMBER, true);
+        $this->service->vote($this->postId, $options[0]['id'], 9, 3, [3, 4], true);
+
+        $this->service->vote($this->postId, $options[0]['id'], 9, 4, [3, 4], true);
+
+        $poll = $this->service->forPosts([$this->postId], 9, [3, 4])[$this->postId];
+        $this->assertSame([3 => [$options[0]['id']], 4 => [$options[0]['id']]], $poll['own_by_member']);
+    }
+
+    /** A single-answer poll still cannot be left unanswered by "let go". */
+    public function testLettingGoInASingleAnswerPollChangesNothing(): void
+    {
+        $options = $this->seedPoll();
+        $this->service->vote($this->postId, $options[0]['id'], 9, 0, [3], true);
+
+        $this->assertTrue($this->service->vote($this->postId, $options[0]['id'], 9, 0, [3], false));
+
+        $this->assertSame(1, $this->service->forPosts([$this->postId], 9, [3])[$this->postId]['options'][0]['votes']);
+    }
+
+    /**
      * A single-answer poll has no such move: tapping your own answer
      * again leaves it exactly where it was, rather than quietly leaving
      * you having answered nothing.

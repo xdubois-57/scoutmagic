@@ -154,24 +154,32 @@ describe('groups.js dynamic reactions, in-place pagination and inline edit toggl
         expect(options.body.get('_csrf_token')).toBe('tok');
     });
 
-    it('falls back to a plain form submit when the reaction fetch fails, so a stale session still does something', async () => {
+    // Issue #1896: a reaction that could not be confirmed is SAID, never
+    // replayed. The plain form submit this used to fall back to sent the
+    // same toggle a second time after a lost answer, taking back the
+    // reaction the first one had just recorded.
+    it('never resubmits a reaction the server refused, and says so', async () => {
         document.body.innerHTML = `
             <div class="groups-reactions">
                 <form class="groups-reaction-form" action="/groups/1/posts/9/react" method="post">
                     <input type="hidden" name="reaction" value="heart">
+                    <input type="hidden" name="state" value="on">
                     <button type="submit">reagir</button>
                 </form>
             </div>
         `;
         const form = document.querySelector('.groups-reaction-form');
         form.submit = vi.fn();
-        global.fetch = vi.fn(() => Promise.resolve({ ok: false }));
+        global.fetch = vi.fn(() => Promise.resolve({ ok: false, json: () => Promise.reject(new Error('not json')) }));
 
         document.querySelector('.groups-reaction-form button').click();
-        await vi.waitFor(() => expect(form.submit).toHaveBeenCalled());
+        await vi.waitFor(() => expect(lastToastText()).toContain('n\'a pas pu être enregistrée'));
+
+        expect(form.submit).not.toHaveBeenCalled();
+        expect(fetch.mock.calls[0][1].body.get('state')).toBe('on');
     });
 
-    it('falls back to a plain form submit when the reaction response is not valid JSON', async () => {
+    it('says the session expired when the answer is the redirect a stale token gets, without resubmitting', async () => {
         document.body.innerHTML = `
             <div class="groups-reactions">
                 <form class="groups-reaction-form" action="/groups/1/posts/9/react" method="post">
@@ -182,10 +190,32 @@ describe('groups.js dynamic reactions, in-place pagination and inline edit toggl
         `;
         const form = document.querySelector('.groups-reaction-form');
         form.submit = vi.fn();
-        global.fetch = vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.reject(new Error('bad json')) }));
+        global.fetch = vi.fn(() => Promise.resolve({ ok: true, redirected: true, json: () => Promise.reject(new Error('html')) }));
 
         document.querySelector('.groups-reaction-form button').click();
-        await vi.waitFor(() => expect(form.submit).toHaveBeenCalled());
+        await vi.waitFor(() => expect(lastToastText()).toContain('Votre session a expiré'));
+
+        expect(form.submit).not.toHaveBeenCalled();
+    });
+
+    it('says the connection was lost, and that the reaction may have been recorded, without resubmitting', async () => {
+        document.body.innerHTML = `
+            <div class="groups-reactions">
+                <form class="groups-reaction-form" action="/groups/1/posts/9/react" method="post">
+                    <input type="hidden" name="reaction" value="heart">
+                    <button type="submit">reagir</button>
+                </form>
+            </div>
+        `;
+        const form = document.querySelector('.groups-reaction-form');
+        form.submit = vi.fn();
+        global.fetch = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')));
+
+        document.querySelector('.groups-reaction-form button').click();
+        await vi.waitFor(() => expect(lastToastText()).toContain('Connexion perdue'));
+
+        expect(form.submit).not.toHaveBeenCalled();
+        expect(document.querySelector('.groups-reactions')).not.toBeNull();
     });
 
     it('polls for a still-pending photo after "Charger plus" inserts it, and swaps it in place once processing finishes', async () => {
@@ -694,6 +724,44 @@ describe('groups.js dynamic reactions, in-place pagination and inline edit toggl
         expect(pickerAtSend).toBe('5');
     });
 
+    // Issue #1896: the state an option asks for is the chosen member's.
+    // Member 3 already holds option 4, member 5 does not: answering for 5
+    // asks to HOLD it, whatever the server rendered for the default voter.
+    it('asks for the state the chosen member is in, not the default voter\'s', async () => {
+        document.body.innerHTML = pollWithVoterPicker(`
+            <option value="3">Marie Dupont (Akéla)</option>
+            <option value="5">Marie Dupont (Chil)</option>
+        `);
+        const poll = document.querySelector('.groups-poll');
+        poll.dataset.ownByMember = JSON.stringify({ 3: [4] });
+        const state = document.createElement('input');
+        state.type = 'hidden';
+        state.name = 'state';
+        state.value = 'off';
+        state.className = 'groups-poll-state-input';
+        document.querySelector('.groups-poll-form').appendChild(state);
+        const modalEl = () => document.getElementById('groups-detail-modal');
+        global.bootstrap = {
+            Modal: {
+                getOrCreateInstance: vi.fn(() => ({
+                    show: vi.fn(),
+                    hide: vi.fn(() => modalEl().dispatchEvent(new Event('hidden.bs.modal'))),
+                })),
+            },
+        };
+        global.fetch = vi.fn(() => Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ html: '<div class="groups-poll"></div>' }),
+        }));
+
+        document.querySelector('.groups-poll-form button').click();
+        await vi.waitFor(() => expect(document.querySelectorAll('[data-member-id]').length).toBe(2));
+        document.querySelector('[data-member-id="5"]').click();
+
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+        expect(fetch.mock.calls[0][1].body.get('state')).toBe('on');
+    });
+
     it('a poll vote swaps the poll block in place without reloading', async () => {
         document.body.innerHTML = `
             <div class="groups-poll">
@@ -1068,7 +1136,7 @@ describe('groups.js dynamic reactions, in-place pagination and inline edit toggl
                     </details>
                 </article>
             `;
-            global.fetch = vi.fn(() => Promise.resolve({ ok: true }));
+            global.fetch = vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({ deleted: true }) }));
     
             document.querySelector('.groups-reply-delete-form button').click();
             await vi.waitFor(() => expect(document.getElementById('reply-3')).toBeNull());
@@ -1088,7 +1156,7 @@ describe('groups.js dynamic reactions, in-place pagination and inline edit toggl
                     </details>
                 </article>
             `;
-            global.fetch = vi.fn(() => Promise.resolve({ ok: true }));
+            global.fetch = vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({ deleted: true }) }));
     
             document.querySelector('.groups-post-delete-form button').click();
             await vi.waitFor(() => expect(document.getElementById('post-9')).toBeNull());
@@ -1160,7 +1228,7 @@ describe('groups.js dynamic reactions, in-place pagination and inline edit toggl
                 </form>
             </article>
         `;
-        global.fetch = vi.fn(() => Promise.resolve({ ok: true }));
+        global.fetch = vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({ deleted: true }) }));
 
         document.querySelector('.groups-post-delete-form button').click();
         await vi.waitFor(() => expect(document.getElementById('post-9')).toBeNull());
@@ -1196,7 +1264,7 @@ describe('groups.js dynamic reactions, in-place pagination and inline edit toggl
                 </form>
             </article>
         `;
-        global.fetch = vi.fn(() => Promise.resolve({ ok: true }));
+        global.fetch = vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({ deleted: true }) }));
 
         document.querySelector('.groups-post-delete-form button').click();
         await vi.waitFor(() => expect(document.getElementById('post-9')).toBeNull());
@@ -1258,7 +1326,7 @@ describe('groups.js dynamic reactions, in-place pagination and inline edit toggl
                 </div>
             </article>
         `;
-        global.fetch = vi.fn(() => Promise.resolve({ ok: true }));
+        global.fetch = vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({ deleted: true }) }));
 
         document.querySelector('.groups-reply-delete-form button').click();
         await vi.waitFor(() => expect(document.getElementById('reply-3')).toBeNull());
@@ -1345,7 +1413,7 @@ describe('groups.js dynamic reactions, in-place pagination and inline edit toggl
                 </article>
             </div>
         `;
-        global.fetch = vi.fn(() => Promise.resolve({ ok: true }));
+        global.fetch = vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({ deleted: true }) }));
 
         document.querySelector('.groups-post-delete-form button').click();
         await vi.waitFor(() => expect(document.getElementById('post-9')).toBeNull());
@@ -1367,7 +1435,7 @@ describe('groups.js dynamic reactions, in-place pagination and inline edit toggl
                 </article>
             </div>
         `;
-        global.fetch = vi.fn(() => Promise.resolve({ ok: true }));
+        global.fetch = vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({ deleted: true }) }));
 
         document.querySelector('.groups-post-delete-form button').click();
         await vi.waitFor(() => expect(document.getElementById('post-9')).toBeNull());
@@ -1391,7 +1459,7 @@ describe('groups.js dynamic reactions, in-place pagination and inline edit toggl
                 </article>
             </div>
         `;
-        global.fetch = vi.fn(() => Promise.resolve({ ok: true }));
+        global.fetch = vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({ deleted: true }) }));
 
         document.querySelector('.groups-reply-delete-form button').click();
         await vi.waitFor(() => expect(document.getElementById('reply-3')).toBeNull());
@@ -1450,7 +1518,7 @@ describe('groups.js dynamic reactions, in-place pagination and inline edit toggl
             expect(document.querySelector('.groups-report-form')).not.toBeNull();
         });
 
-        it('falls back to a real form submit when the answer is not the JSON it expects', async () => {
+        it('says so, and never resubmits, when the answer is not the JSON it expects (issue #1896)', async () => {
             cardWithReportEntry();
             const form = document.querySelector('.groups-report-form');
             form.submit = vi.fn();
@@ -1458,7 +1526,9 @@ describe('groups.js dynamic reactions, in-place pagination and inline edit toggl
 
             form.querySelector('button').click();
 
-            await vi.waitFor(() => expect(form.submit).toHaveBeenCalled());
+            await vi.waitFor(() => expect(lastToastText()).toContain('n\'a pas pu être enregistrée'));
+            expect(form.submit).not.toHaveBeenCalled();
+            expect(document.querySelector('.groups-report-form')).not.toBeNull();
         });
     });
 
@@ -1586,7 +1656,7 @@ describe('groups.js dynamic reactions, in-place pagination and inline edit toggl
         expect(document.getElementById('post-edit-9').classList.contains('d-none')).toBe(false);
     });
 
-    it('falls back to a real form submit when the delete request fails', async () => {
+    it('keeps the card and says so, never resubmitting, when the delete request fails (issue #1896)', async () => {
         document.body.innerHTML = `
             <article id="post-9">
                 <form class="groups-post-delete-form" action="/groups/1/posts/9/delete" data-confirm="Supprimer ?">
@@ -1596,10 +1666,30 @@ describe('groups.js dynamic reactions, in-place pagination and inline edit toggl
         `;
         const form = document.querySelector('.groups-post-delete-form');
         form.submit = vi.fn();
-        global.fetch = vi.fn(() => Promise.resolve({ ok: false }));
+        global.fetch = vi.fn(() => Promise.resolve({ ok: false, json: () => Promise.reject(new Error('not json')) }));
 
         document.querySelector('.groups-post-delete-form button').click();
-        await vi.waitFor(() => expect(form.submit).toHaveBeenCalled());
+        await vi.waitFor(() => expect(lastToastText()).toContain('n\'a pas pu être enregistrée'));
+
+        expect(form.submit).not.toHaveBeenCalled();
+        expect(document.getElementById('post-9')).not.toBeNull();
+    });
+
+    // The redirect a stale CSRF token gets is a 200 once fetch() has
+    // followed it: the card used to come off for a deletion that never
+    // happened.
+    it('keeps the card when the answer is a followed redirect rather than the server confirming', async () => {
+        document.body.innerHTML = `
+            <article id="post-9">
+                <form class="groups-post-delete-form" action="/groups/1/posts/9/delete" data-confirm="Supprimer ?">
+                    <button type="submit">Supprimer</button>
+                </form>
+            </article>
+        `;
+        global.fetch = vi.fn(() => Promise.resolve({ ok: true, redirected: true, json: () => Promise.reject(new Error('html')) }));
+
+        document.querySelector('.groups-post-delete-form button').click();
+        await vi.waitFor(() => expect(lastToastText()).toContain('Votre session a expiré'));
 
         expect(document.getElementById('post-9')).not.toBeNull();
     });
