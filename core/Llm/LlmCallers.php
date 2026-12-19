@@ -122,7 +122,9 @@ final class LlmCallers
                 'class' => 'Modules\Finance\Service\AiCategorizationService',
                 'module' => 'finance',
                 'triggers' => [self::STAFF],
-                'sends' => 'labels, counterparties, comments and events of the movements to classify',
+                'sends' => 'the label, amount, date, counterparty, comment, other bank details and attached receipt '
+                    . 'descriptions of a movement, the unit\'s categories with their descriptions, and the '
+                    . 'calendar events around its date',
                 'limit' => 'on by default; a treasurer can turn it off',
             ],
             [
