@@ -74,11 +74,13 @@
 
         {# Dropping every event of a carpool opens it to the whole unit
            (#1893): asked for once the server refused it, never ticked in
-           advance. #}
-        {% if free_trip_confirm %}
+           advance — and kept, ticked, when the same form is refused again
+           for another field. #}
+        {% set free_trip_confirmed = values.confirm_free_trip|default('') == '1' %}
+        {% if free_trip_confirm or free_trip_confirmed %}
             <div class="alert alert-warning small">
                 <div class="form-check">
-                    <input class="form-check-input" type="checkbox" name="confirm_free_trip" value="1" id="carpool-confirm-free-trip">
+                    <input class="form-check-input" type="checkbox" name="confirm_free_trip" value="1" id="carpool-confirm-free-trip"{% if free_trip_confirmed %} checked{% endif %}>
                     <label class="form-check-label" for="carpool-confirm-free-trip">J'en fais un trajet libre, visible par tous les membres identifiés.</label>
                 </div>
             </div>

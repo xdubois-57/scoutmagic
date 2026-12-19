@@ -280,6 +280,12 @@ final class CarpoolAudienceRoutesTest extends TestCase
         $this->assertStringContainsString('confirm_free_trip', $refused->getBody());
         $this->assertSame(1, $this->rowsWhere('SELECT COUNT(*) FROM carpool_events WHERE carpool_id = ?', $this->carpoolId));
 
+        // Confirmed, but refused for another field: the box stays, ticked.
+        $again = $this->handle('POST', '/covoiturage/organiser/{id}/modifier', 'update', 'carpool', ['outbound_date' => ''] + $body + ['confirm_free_trip' => '1']);
+        $this->assertSame(200, $again->getStatusCode());
+        $this->assertMatchesRegularExpression('/name="confirm_free_trip"[^>]*checked/', $again->getBody());
+        $this->assertSame(1, $this->rowsWhere('SELECT COUNT(*) FROM carpool_events WHERE carpool_id = ?', $this->carpoolId));
+
         $saved = $this->handle('POST', '/covoiturage/organiser/{id}/modifier', 'update', 'carpool', $body + ['confirm_free_trip' => '1']);
         $this->assertSame(302, $saved->getStatusCode());
         $this->assertSame(0, $this->rowsWhere('SELECT COUNT(*) FROM carpool_events WHERE carpool_id = ?', $this->carpoolId));
