@@ -1448,6 +1448,23 @@ class GitHubWebhookServiceTest extends TestCase
         $this->assertSame('2.4.4', $this->settings->get('update_latest_version'));
     }
 
+    public function testAWarmSettingsCacheDoesNotHideWhatAnotherProcessJustWrote(): void
+    {
+        // This process read its settings at bootstrap...
+        $this->settings->get('update_latest_version');
+        $service = $this->service();
+
+        // ...then another one took the lock first and cached a newer release.
+        $other = new SettingService(new SettingRepository($this->pdo));
+        $other->setInternal('update_latest_version', '2.4.4');
+
+        $late = $service->handleReleaseEvent($this->releasePayload('v2.4.2'));
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'not_newer_than_cached'], $late);
+        $fresh = new SettingService(new SettingRepository($this->pdo));
+        $this->assertSame('2.4.4', $fresh->get('update_latest_version'));
+    }
+
     public function testTheDailyCheckStillLowersTheCacheToWhatGitHubSaysIsLatest(): void
     {
         $this->service()->handleReleaseEvent($this->releasePayload('v2.4.4'));

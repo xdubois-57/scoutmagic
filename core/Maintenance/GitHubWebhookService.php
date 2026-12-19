@@ -931,6 +931,10 @@ class GitHubWebhookService
      */
     private function cachedReleaseIsNewerThan(string $version): bool
     {
+        // Read from the database, not from the cache this process loaded at
+        // its bootstrap: another request may have written the value while
+        // this one waited for the lock.
+        $this->settings->clearCache();
         $cached = (string) ($this->settings->get('update_latest_version') ?: '');
 
         return $cached !== '' && !VersionFile::isDevBuild($cached) && version_compare($cached, $version, '>');
