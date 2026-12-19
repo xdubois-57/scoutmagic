@@ -148,6 +148,22 @@ final class EventAudienceLookupTest extends TestCase
     }
 
     /**
+     * A section hidden or deactivated after its event was linked is in no
+     * family's scope: its events have no level, so the carpool reads as
+     * UNRESOLVED and is flagged, rather than sound and seen by nobody.
+     */
+    public function testAnEventOfAHiddenOrDeactivatedSectionHasNoLevel(): void
+    {
+        $hidden = $this->event($this->sectionCalendar($this->louveteaux), 'Sortie Louveteaux');
+        $inactive = $this->event($this->sectionCalendar($this->baladins), 'Sortie Baladins');
+        $this->pdo->prepare('UPDATE sections SET is_visible = 0 WHERE id = ?')->execute([$this->louveteaux]);
+        $this->pdo->prepare('UPDATE sections SET is_active = 0 WHERE id = ?')->execute([$this->baladins]);
+
+        $this->assertSame([], $this->lookup->visibilityLevels([$hidden, $inactive]));
+        $this->assertSame([], $this->lookup->eventsConcerning([$hidden], 'louveteaux@test.be', $this->scoutYearId));
+    }
+
+    /**
      * @param array<int, string> $levels
      * @return array<int, string>
      */

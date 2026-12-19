@@ -304,6 +304,23 @@ class PersonalFeedService
     }
 
     /**
+     * The sections a personal scope can contain at all: active and visible
+     * (SectionService::getAllWithBranches()). A section calendar of any other
+     * section is in nobody's « Mes évènements » — EventAudienceLookup reads
+     * it as unknown rather than as a level nobody would ever be concerned by
+     * (#1893).
+     *
+     * @return list<int>
+     */
+    public function scopableSectionIds(): array
+    {
+        return array_map(
+            static fn(array $section): int => (int) $section['id'],
+            array_values($this->sectionService->getAllWithBranches())
+        );
+    }
+
+    /**
      * The calendar ids behind both the personal ICS feed AND the "Mes
      * évènements" entry on the chefs calendar page (same underlying
      * scope, just reached via a token there and via the logged-in

@@ -43,8 +43,17 @@ class EventAudienceLookup implements EventAudienceLookupInterface
         }
 
         $calendarsById = [];
-        $calendars = [...$this->calendars->getSectionCalendars(), ...$this->calendars->getSupplementaryCalendars()];
-        foreach ($calendars as $calendar) {
+        // A section hidden or deactivated is in nobody's personal scope:
+        // its calendar is left out, so its events read as unknown — the
+        // carpool is UNRESOLVED and its organisers are told — instead of a
+        // clean level that no family would ever be concerned by.
+        $scopable = array_flip($this->personalScope->scopableSectionIds());
+        foreach ($this->calendars->getSectionCalendars() as $calendar) {
+            if ($calendar->sectionId !== null && isset($scopable[$calendar->sectionId])) {
+                $calendarsById[$calendar->id] = $calendar;
+            }
+        }
+        foreach ($this->calendars->getSupplementaryCalendars() as $calendar) {
             $calendarsById[$calendar->id] = $calendar;
         }
 
