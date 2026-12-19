@@ -305,6 +305,7 @@ final class PrivacyNoticeTest extends TestCase
         $this->assertStringContainsString('réservation de location', $all);
         $this->assertStringContainsString('création d\'un séjour', $all);
         $this->assertStringContainsString('rapprochement d\'un justificatif', $all);
+        $this->assertStringContainsString('classement d\'un mouvement bancaire', $all);
 
         $this->assertStringNotContainsString('refuser seule de publier', $all);
         $moderated = $decisions(['llm_connector', 'groups', 'retro']);
@@ -314,6 +315,7 @@ final class PrivacyNoticeTest extends TestCase
 
         $financeOnly = $decisions(['llm_connector', 'finance']);
         $this->assertStringContainsString('rapprochement d\'un justificatif', $financeOnly);
+        $this->assertStringContainsString('classement d\'un mouvement bancaire', $financeOnly);
         $this->assertStringNotContainsString('réservation de location', $financeOnly);
         $this->assertStringNotContainsString('création d\'un séjour', $financeOnly);
     }

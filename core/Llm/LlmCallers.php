@@ -106,7 +106,7 @@ final class LlmCallers
             [
                 'class' => 'Modules\Finance\Task\ExtractReceiptDataHandler',
                 'module' => 'finance',
-                'triggers' => [self::STAFF, self::INCOMING_MAIL],
+                'triggers' => [self::STAFF, self::SCHEDULE, self::INCOMING_MAIL],
                 'sends' => 'the text or the image of a receipt, and its file name, each framed as data',
                 'limit' => '8 000 characters of text, 255 of file name (#1837)',
             ],

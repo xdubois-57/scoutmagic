@@ -202,7 +202,7 @@ production en construise un sans budget. La catégorie du compteur (`cheap`,
 
 Toute classe qui demande quelque chose à un fournisseur d'IA est inscrite dans
 `Core\Llm\LlmCallers` : son module, qui la déclenche (un membre, un animateur,
-une famille, **un e-mail reçu**, une tâche planifiée, une autre installation, un
+une famille, **un e-mail reçu**, une tâche planifiée, un visiteur d'un tableau public, un
 administrateur), ce qui part chez le fournisseur et sa limite. SECURITY.md § 18
 en reprend la liste. `tests/Architecture/LlmCallersAreRegisteredTest` échoue
 quand une classe appelle `LlmConnectorInterface::complete()` sans y figurer,
