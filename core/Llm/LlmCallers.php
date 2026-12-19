@@ -126,7 +126,7 @@ final class LlmCallers
                 'sends' => 'the label, amount, date, counterparty, comment, other bank details and attached receipt '
                     . 'descriptions of a movement, the unit\'s categories with their descriptions, and the '
                     . 'calendar events around its date',
-                'limit' => 'on by default; a treasurer can turn it off',
+                'limit' => 'on by default; only a superadmin can turn it off',
             ],
             [
                 'class' => 'Modules\Fees\Service\FederalScaleLookupService',
