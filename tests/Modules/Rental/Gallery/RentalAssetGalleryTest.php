@@ -499,6 +499,10 @@ final class RentalAssetGalleryTest extends TestCase
         $this->assertStringContainsString('/locations/local/galerie/media/' . $ready . '/medium', $body);
         $this->assertStringContainsString('href="/locations/local/galerie"', $body);
         $this->assertStringNotContainsString('/galerie/media/' . $pending . '/', $body);
+        $this->assertStringContainsString('Voir la photo', $body, 'One photo: singular, no « les 1 ».');
+
+        $this->photo($assetId);
+        $this->assertStringContainsString('Voir les 2 photos', $show('local'));
     }
 
     /** The cover: the chosen photo while it is ready, otherwise the first ready one. */

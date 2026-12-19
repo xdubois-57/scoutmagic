@@ -116,7 +116,7 @@
                         <img src="{{ gallery_cover_url }}" alt="Photo de {{ asset.name }}"
                              class="img-fluid rounded w-100" style="max-height:20rem;object-fit:cover;" loading="lazy">
                         <span class="d-inline-block mt-2">
-                            Voir les {{ gallery_photo_count }} photo{{ gallery_photo_count > 1 ? 's' : '' }}
+                            {{ gallery_photo_count > 1 ? 'Voir les ' ~ gallery_photo_count ~ ' photos' : 'Voir la photo' }}
                         </span>
                     </a>
                 </div>
