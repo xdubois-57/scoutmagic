@@ -830,7 +830,7 @@ Text leaves the hosting network for an AI provider from **20 classes**, listed i
 
 | Module | Class | Who triggers it | What leaves | Bound |
 |---|---|---|---|---|
-| `core` | `AssistantService` | a signed-in member | the question typed, and the help topics selected for it | 500 characters; 20 questions an hour per account |
+| `core` | `AssistantService` | a signed-in member | the question typed, the previous exchanges of the conversation, and the help topics selected for it | 500 characters a question, up to 6 previous exchanges; 20 questions an hour per account |
 | `retro` | `ModerationService` | a signed-in member, a visitor of a public board | the text of a comment, to moderate it, and a text to shorten | moderation: the board's comment length, 120 to 200 characters; shortening: up to four times that, sent as typed; per visitor 10 comments and 5 shortenings in 10 minutes; per public board 300 moderations and 100 shortenings a day |
 | `retro` | `SummaryService` | a leader, treasurer or manager, a scheduled task | the comments of a board, to summarise them (also when the board closes by itself) | none of its own beyond the board's comments |
 | `groups` | `ModerationService` | a signed-in member | the text of a post or of a reply, before it is published | 2 000 characters of body for a reply, 5 000 for a post; 8 s timeout; the per-member limit, spent first |

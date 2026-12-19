@@ -69,8 +69,9 @@ final class LlmCallers
                 'class' => \Core\Help\Assistant\AssistantService::class,
                 'module' => 'core',
                 'triggers' => [self::MEMBER],
-                'sends' => 'the question typed, and the help topics selected for it',
-                'limit' => '500 characters; 20 questions an hour per account',
+                'sends' => 'the question typed, the previous exchanges of the conversation, and the help topics '
+                    . 'selected for it',
+                'limit' => '500 characters a question, up to 6 previous exchanges; 20 questions an hour per account',
             ],
             [
                 'class' => 'Modules\Retro\Service\ModerationService',
