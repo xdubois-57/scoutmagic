@@ -172,8 +172,9 @@ final class LlmCallers
                 'class' => 'Modules\Camps\Service\DuplicatePlaceDetector',
                 'module' => 'camps',
                 'triggers' => [self::STAFF],
-                'sends' => 'the names and addresses of two camp places that look alike',
-                'limit' => 'at most 200 places compared',
+                'sends' => 'the name and address of the place being created, and of every place of the same '
+                    . 'locality the textual test could not decide',
+                'limit' => 'no cap on the number of candidates; one call, only when the textual test found no match',
             ],
             [
                 'class' => \Core\Mail\AttachmentTextReader::class,

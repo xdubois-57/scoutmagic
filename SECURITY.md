@@ -844,7 +844,7 @@ Text leaves the hosting network for an AI provider from **20 classes**, listed i
 | `camps` | `StayFromMailService` | **an e-mail from outside** | the text of a message, to read a stay in it | 4 000 characters; 5 stays created a day |
 | `camps` | `StayChoiceByModel` | **an e-mail from outside** | the text of a message and the stays it could belong to | 4 000 characters of message |
 | `camps` | `PlaceSummaryService` | a leader, treasurer or manager, a scheduled task | the name, reviews and notes of a camp place | 1 200 characters a note, 12 000 in all |
-| `camps` | `DuplicatePlaceDetector` | a leader, treasurer or manager | the names and addresses of two camp places that look alike | at most 200 places compared |
+| `camps` | `DuplicatePlaceDetector` | a leader, treasurer or manager | the name and address of the place being created, and of every place of the same locality the textual test could not decide | no cap on the number of candidates; one call, only when the textual test found no match |
 | `core` | `AttachmentTextReader` | **an e-mail from outside** | a picture attached to a message nothing else classified | one picture a message, 50 KB or more, 4 000 characters read back |
 | `news` | `SeoKeywordService` | a leader, treasurer or manager | the text of an article | 3 000 characters |
 | `support_dashboard` | `TicketAnalysisService` | an administrator | the description of a support ticket sent by another installation | 60 tickets, 1 500 characters each |
