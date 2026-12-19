@@ -217,7 +217,8 @@ class GitHubWebhookService
      * Confirms a delivery isRepeatedDelivery() reserved: the event was acted
      * on, so from now on it is a repeat for good (#1878). Best effort — when
      * this fails the reservation simply lapses, and a redelivery after that
-     * is acted on once more, which every handler answers with « nothing to do ».
+     * is acted on once more: a push resolves to the head already installed or
+     * queued, a release is queued again (ARCHITECTURE.md, « The branch's head »).
      */
     public function confirmDelivery(string $deliveryId): void
     {
