@@ -129,6 +129,68 @@ class GroupNotificationServiceTest extends TestCase
         $this->assertSame('Message sans texte.', $this->rows()[0]['body']);
     }
 
+    /** Issue #1895: a post with no text but a poll is previewed by the poll's question. */
+    public function testAPollOnlyPostIsPreviewedByItsQuestion(): void
+    {
+        $post = $this->post('');
+
+        $this->service([['userAccountId' => 10, 'memberId' => 1]])
+            ->postPublished($this->group(), $post, 1, 'Qui vient   au camp ?');
+
+        $rows = $this->rows();
+        $this->assertCount(1, $rows);
+        $this->assertSame('Qui vient au camp ?', $rows[0]['body'], 'whitespace collapsed like a text');
+        $this->assertSame('groups.post_published', $rows[0]['type_id']);
+        $this->assertSame('/groups/' . $this->groupId . '/posts/' . $post->id, $rows[0]['url']);
+    }
+
+    public function testATextStaysThePreviewEvenWhenAPollIsAttached(): void
+    {
+        $post = $this->post('On part au camp samedi !');
+
+        $this->service([['userAccountId' => 10, 'memberId' => 1]])
+            ->postPublished($this->group(), $post, 1, 'Qui vient ?');
+
+        $this->assertSame('On part au camp samedi !', $this->rows()[0]['body']);
+    }
+
+    public function testAPostWithNeitherTextNorPollKeepsTheWordsItAlwaysHad(): void
+    {
+        $post = $this->post('');
+
+        $this->service([['userAccountId' => 10, 'memberId' => 1]])
+            ->postPublished($this->group(), $post, 1, null);
+        $this->service([['userAccountId' => 11, 'memberId' => 2]])
+            ->postPublished($this->group(), $post, 1, '   ');
+
+        $this->assertSame(['Message sans texte.', 'Message sans texte.'], array_column($this->rows(), 'body'));
+    }
+
+    public function testALongPollQuestionIsTruncatedLikeAText(): void
+    {
+        $post = $this->post('');
+
+        $this->service([['userAccountId' => 10, 'memberId' => 1]])
+            ->postPublished($this->group(), $post, 1, str_repeat('q', 500));
+
+        $body = $this->rows()[0]['body'];
+        $this->assertLessThanOrEqual(120, mb_strlen($body));
+        $this->assertStringEndsWith('…', $body);
+    }
+
+    /** The question of a hidden post is never quoted either. */
+    public function testAHiddenPollOnlyPostNeverCarriesItsQuestion(): void
+    {
+        $post = $this->post('', true);
+
+        $this->service([['userAccountId' => 10, 'memberId' => 1]])
+            ->postPublished($this->group(), $post, 1, 'Une question à ne pas relayer');
+
+        $rows = $this->rows();
+        $this->assertSame('Ce contenu a été masqué.', $rows[0]['body']);
+        $this->assertStringNotContainsString('question', $rows[0]['body'] . $rows[0]['title']);
+    }
+
     /**
      * The author of a message is never told about their own message.
      *
