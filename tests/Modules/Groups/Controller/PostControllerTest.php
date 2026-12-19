@@ -144,7 +144,8 @@ class PostControllerTest extends TestCase
         bool $completeProfile = true,
         ?DelegatedAlbumManager $delegatedAlbumManager = null,
         ?LinkPreviewFetcher $linkPreviewFetcher = null,
-        ?\Modules\Groups\Service\ModerationService $moderationService = null
+        ?\Modules\Groups\Service\ModerationService $moderationService = null,
+        ?\Modules\Groups\Service\GroupNotificationService $notificationService = null
     ): PostController {
         AuthSession::login($accountId, 'parent@test.be', $role);
 
@@ -233,7 +234,7 @@ class PostControllerTest extends TestCase
             $postLinkService,
             $stack['replyService'],
             $stack['reportService'],
-            null,
+            $notificationService,
             new \Modules\Groups\Service\SeenByService($readStateService, GroupsTestHelper::identityService($this->pdo)),
             new \Modules\Groups\Service\MentionService(
                 $this->recipientResolverFor([$this->memberId, $this->otherMemberId]),
@@ -1128,6 +1129,118 @@ class PostControllerTest extends TestCase
         $this->controller([$this->memberId])->create($this->request(), $this->params());
 
         $this->assertCount(1, $this->postRepo->findPage($this->groupId, 10));
+    }
+
+    /**
+     * A real notification stack — core's NotificationService writing real
+     * rows — whose recipients are the group's other account, so a
+     * notification that is never triggered shows as a missing row, not as
+     * a payload nobody built (issue #1895).
+     */
+    private function realNotifications(): \Modules\Groups\Service\GroupNotificationService
+    {
+        $encryption = new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $settings = new \Core\Config\SettingService(new \Core\Config\SettingRepository($this->pdo));
+        $notifications = new \Core\Notification\NotificationService(
+            new \Core\Notification\NotificationRepository($this->pdo, $encryption),
+            new \Core\Notification\PushSubscriptionRepository($this->pdo, $encryption),
+            new \Core\Notification\NotificationPreferenceRepository($this->pdo),
+            null,
+            $settings,
+            new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo)),
+            new \Core\Scheduler\SchedulerService(new \Core\Scheduler\SchedulerRepository($this->pdo)),
+            new UserAccountRepository($this->pdo, $encryption)
+        );
+        $manifest = json_decode(
+            (string) file_get_contents(dirname(__DIR__, 4) . '/modules/groups/module.json'),
+            true,
+            512,
+            JSON_THROW_ON_ERROR
+        );
+        $notifications->registerModuleTypes('groups', $manifest['notifications']);
+
+        $resolver = $this->createStub(\Modules\Groups\Service\GroupRecipientResolver::class);
+        $resolver->method('forGroupExcluding')->willReturnCallback(
+            static fn($group, int $yearId, array $excluded): array => in_array(self::OTHER_ACCOUNT, $excluded, true)
+                ? []
+                : [['userAccountId' => self::OTHER_ACCOUNT, 'memberId' => null]]
+        );
+
+        return new \Modules\Groups\Service\GroupNotificationService(
+            $resolver,
+            GroupsTestHelper::reactionNoticeThrottle($this->pdo, $settings),
+            $notifications
+        );
+    }
+
+    /**
+     * @return array<int, array{user_account_id: int, type_id: string, body: string, url: string}>
+     */
+    private function postNotifications(): array
+    {
+        $encryption = new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $rows = $this->pdo->query(
+            "SELECT * FROM notifications WHERE type_id = 'groups.post_published' ORDER BY id"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+
+        return array_map(fn(array $row): array => [
+            'user_account_id' => (int) $row['user_account_id'],
+            'type_id' => (string) $row['type_id'],
+            'body' => $encryption->decrypt($row['body'], 'notifications.body'),
+            'url' => (string) $row['url'],
+        ], $rows);
+    }
+
+    /**
+     * Issue #1895, through the real creation path: a poll published with no
+     * text stores the poll AND sends exactly one « Nouveau message »
+     * notification to the other account, previewed by the poll's question
+     * and linked to the post.
+     */
+    public function testAPollOnlyPostNotifiesTheOtherAccountWithTheQuestion(): void
+    {
+        $this->withCsrf([
+            'body' => '',
+            'poll_question' => '  Qui vient   au camp ?  ',
+            'poll_options' => ['Samedi', 'Dimanche'],
+        ]);
+
+        $this->controller([$this->memberId], notificationService: $this->realNotifications())
+            ->create($this->request(), $this->params());
+
+        $postId = $this->postRepo->findPage($this->groupId, 10)[0]->id;
+        $this->assertCount(2, $this->pollOptionsOf($postId), 'the poll is stored');
+        $rows = $this->postNotifications();
+        $this->assertCount(1, $rows, 'one notification, none for the author');
+        $this->assertSame(self::OTHER_ACCOUNT, $rows[0]['user_account_id']);
+        $this->assertSame('Qui vient au camp ?', $rows[0]['body']);
+        $this->assertSame('/groups/' . $this->groupId . '/posts/' . $postId, $rows[0]['url']);
+    }
+
+    public function testAPostWithTextAndAPollKeepsTheTextAsItsPreview(): void
+    {
+        $this->withCsrf([
+            'body' => 'On vote pour le camp',
+            'poll_question' => 'Qui vient ?',
+            'poll_options' => ['Samedi', 'Dimanche'],
+        ]);
+
+        $this->controller([$this->memberId], notificationService: $this->realNotifications())
+            ->create($this->request(), $this->params());
+
+        $this->assertSame(['On vote pour le camp'], array_column($this->postNotifications(), 'body'));
+    }
+
+    /** A half-filled poll is not a publication: nothing is stored, nobody is told. */
+    public function testAnInvalidPollOnlyPostSendsNoNotification(): void
+    {
+        $this->withCsrf(['body' => '', 'poll_question' => 'Qui vient ?', 'poll_options' => ['Samedi']]);
+
+        $this->controller([$this->memberId], notificationService: $this->realNotifications())
+            ->create($this->request(), $this->params());
+
+        $this->assertCount(0, $this->postRepo->findPage($this->groupId, 10));
+        $this->assertSame([], $this->postNotifications());
     }
 
     /**

@@ -322,7 +322,12 @@ class PostController extends AbstractController
         // is not undone because a notification could not go out.
         $created = $this->postRepository->findById($postId);
         if ($created !== null) {
-            $this->notificationService?->postPublished($group, $created, $context->effectiveScoutYearId);
+            $this->notificationService?->postPublished(
+                $group,
+                $created,
+                $context->effectiveScoutYearId,
+                $poll['question'] ?? null
+            );
             $this->notifyMentions($group, $created->id, $created->body, $created->isHidden(), $context);
         }
 

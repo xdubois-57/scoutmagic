@@ -92,9 +92,17 @@ class GroupNotificationService
      * authorization year (GroupRecipientResolver::forGroup(), issue
      * #1539), not in the author's $effectiveScoutYearId, which is only
      * where the candidates start from.
+     *
+     * $pollQuestion is the question of the poll the post carries, when it
+     * carries one (#1895): the preview of a post with no text. Callers that
+     * cannot attach a poll (Service\GroupPublisherService) leave it out.
      */
-    public function postPublished(DiscussionGroup $group, Post $post, int $effectiveScoutYearId): void
-    {
+    public function postPublished(
+        DiscussionGroup $group,
+        Post $post,
+        int $effectiveScoutYearId,
+        ?string $pollQuestion = null
+    ): void {
         $this->send(
             self::TYPE_POST_PUBLISHED,
             fn(): array => $this->recipientResolver->forGroupExcluding(
@@ -104,7 +112,7 @@ class GroupNotificationService
             ),
             [
                 'title' => 'Nouveau message — ' . $group->name,
-                'body' => $this->excerptOf($post->body, $post->isHidden()),
+                'body' => $this->excerptOf($post->body, $post->isHidden(), $pollQuestion),
                 'url' => $this->urlFor($group->id, $post->id),
             ],
             $post->authorUserAccountId
@@ -590,14 +598,26 @@ class GroupNotificationService
      * the feed for everyone but the group's moderators, so its text must
      * not reappear on a phone. (An AI-flagged item never reaches here at
      * all — it is refused before anything is stored, prompt 9.)
+     *
+     * $pollQuestion stands in for a body that has no text (#1895): the
+     * question of the poll a post carries, as stored. Same rules as the
+     * text — hidden means nothing is quoted, whitespace is collapsed, and
+     * the same length limit applies.
      */
-    private function excerptOf(string $body, bool $suppressed): string
+    private function excerptOf(string $body, bool $suppressed, ?string $pollQuestion = null): string
     {
         if ($suppressed) {
             return 'Ce contenu a été masqué.';
         }
 
         $normalized = trim((string) preg_replace('/\s+/u', ' ', $body));
+        if ($normalized === '' && $pollQuestion !== null) {
+            // A post with no text of its own but a poll (#1895): the poll's
+            // question is what it says. Only ever reached for a post that is
+            // not hidden — the check above comes first — and never replaces
+            // a text, which stays the preview even with a poll attached.
+            $normalized = trim((string) preg_replace('/\s+/u', ' ', $pollQuestion));
+        }
         if ($normalized === '') {
             return 'Message sans texte.';
         }

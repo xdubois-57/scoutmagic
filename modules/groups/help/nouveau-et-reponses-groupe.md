@@ -26,6 +26,15 @@ Le bandeau « Du nouveau dans vos groupes » de la page d'accueil suit la
 même règle : il compte les nouveaux messages et les nouvelles réponses,
 pas les réactions.
 
+## Ce que dit la notification d'un nouveau message
+
+« Nouveau message — » suivi du nom du groupe annonce un message publié
+par quelqu'un d'autre. L'aperçu reprend le début du texte du message ;
+pour un message qui ne porte qu'un sondage, c'est la question du sondage
+qui s'affiche, et « Message sans texte. » pour un message sans texte ni
+sondage (une photo seule, par exemple). Un contenu masqué par des
+signalements n'est jamais cité. Le lien ouvre directement le message.
+
 ## Qui est prévenu d'une réponse
 
 Quand quelqu'un répond à un message, sont prévenus l'auteur du message
