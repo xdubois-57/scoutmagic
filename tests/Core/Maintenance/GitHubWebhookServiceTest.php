@@ -1435,6 +1435,36 @@ class GitHubWebhookServiceTest extends TestCase
         $this->assertSame('2.4.4', $this->settings->get('update_latest_version'));
     }
 
+    public function testAnOlderDeliveryDoesNotOverwriteANewerCachedRelease(): void
+    {
+        // Auto-update off: nothing is ever queued, only the cache holds the
+        // newer release — the window between a newer delivery's cache write
+        // and the queueing of its install.
+        $this->service()->handleReleaseEvent($this->releasePayload('v2.4.4'));
+
+        $late = $this->service()->handleReleaseEvent($this->releasePayload('v2.4.2'));
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'not_newer_than_cached'], $late);
+        $this->assertSame('2.4.4', $this->settings->get('update_latest_version'));
+    }
+
+    public function testTheDailyCheckStillLowersTheCacheToWhatGitHubSaysIsLatest(): void
+    {
+        $this->service()->handleReleaseEvent($this->releasePayload('v2.4.4'));
+
+        // The poll asks GitHub itself: its answer is the current truth, not a
+        // late delivery.
+        $release = new ReleaseInfo(
+            'v2.4.2',
+            'Notes',
+            'https://github.com/owner/repo/releases/tag/v2.4.2',
+            self::assetUrl('v2.4.2')
+        );
+        $this->service($this->fakeClient(false, null, $release))->checkForNewRelease();
+
+        $this->assertSame('2.4.2', $this->settings->get('update_latest_version'));
+    }
+
     public function testANewerReleaseStillReplacesTheOlderQueuedOne(): void
     {
         $this->settings->set('auto_update_enabled', '1');
