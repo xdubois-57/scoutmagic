@@ -66,6 +66,10 @@ class CarpoolService
         . '(public, animateurs, Staff d\'U) : un covoiturage commun montrerait aux uns l\'activité réservée aux '
         . 'autres. Organisez un covoiturage par niveau de visibilité.';
 
+    public const UNRESOLVED_EVENT_REFUSED = 'Le calendrier ne peut plus dire à qui s\'adresse un de ces évènements '
+        . '(sa section a été masquée ou désactivée) : le covoiturage ne serait visible d\'aucune famille. Retirez-le '
+        . 'ou choisissez un évènement d\'une section active.';
+
     public const WIDENING_TO_FREE_TRIP = 'Sans évènement lié, ce covoiturage devient un trajet libre : tous les '
         . 'membres identifiés le verront, et plus seulement les familles des évènements. Cochez la confirmation '
         . 'pour l\'enregistrer ainsi, ou liez-lui à nouveau un évènement.';
@@ -426,8 +430,11 @@ class CarpoolService
         }
         // The audience is the events' (#1893): never one built from levels
         // that would show an animateurs' activity to the families.
-        if ($eventIds !== [] && !$this->audience->isHomogeneous($eventIds)) {
-            throw new CarpoolException(self::MIXED_LEVELS_REFUSED);
+        $problem = $this->audience->selectionProblem($eventIds);
+        if ($problem !== null) {
+            throw new CarpoolException(
+                $problem === CarpoolAudience::MIXED ? self::MIXED_LEVELS_REFUSED : self::UNRESOLVED_EVENT_REFUSED
+            );
         }
         // Dropping every event opens the carpool to the whole unit: said,
         // and confirmed, never done in passing.

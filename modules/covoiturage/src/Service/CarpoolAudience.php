@@ -166,17 +166,33 @@ class CarpoolAudience
      */
     public function isHomogeneous(array $eventIds): bool
     {
-        if ($eventIds === [] || $this->calendar === null) {
-            return $eventIds === [];
+        return $this->selectionProblem($eventIds) === null;
+    }
+
+    /**
+     * Why events with these ids may not share one carpool, told apart the
+     * way integrity() tells them apart: UNRESOLVED when the calendar cannot
+     * give one of them a level (gone, its section hidden or deactivated, no
+     * calendar module), MIXED when their levels differ, null when they may.
+     *
+     * @param list<int> $eventIds
+     */
+    public function selectionProblem(array $eventIds): ?string
+    {
+        if ($eventIds === []) {
+            return null;
+        }
+        if ($this->calendar === null) {
+            return self::UNRESOLVED;
         }
         $levels = $this->calendar->visibilityLevels($eventIds);
         foreach ($eventIds as $id) {
             if (!isset($levels[$id])) {
-                return false;
+                return self::UNRESOLVED;
             }
         }
 
-        return count(array_unique($levels)) === 1;
+        return count(array_unique($levels)) === 1 ? null : self::MIXED;
     }
 
     /**

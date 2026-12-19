@@ -151,6 +151,13 @@ final class CarpoolAudienceTest extends TestCase
         $this->assertFalse($this->audience->isHomogeneous([701, 703]));
         $this->assertFalse($this->audience->isHomogeneous([701, 799]));
         $this->assertTrue($this->audience->isHomogeneous([]));
+
+        // Told apart for the organiser: a level that differs, or one the
+        // calendar cannot give (#1903 review).
+        $this->assertSame(CarpoolAudience::MIXED, $this->audience->selectionProblem([701, 703]));
+        $this->assertSame(CarpoolAudience::UNRESOLVED, $this->audience->selectionProblem([799]));
+        $this->assertSame(CarpoolAudience::UNRESOLVED, $this->audience->selectionProblem([701, 799]));
+        $this->assertNull($this->audience->selectionProblem([701, 702]));
     }
 
     /**

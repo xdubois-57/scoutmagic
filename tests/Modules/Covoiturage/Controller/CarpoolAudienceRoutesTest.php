@@ -310,6 +310,30 @@ final class CarpoolAudienceRoutesTest extends TestCase
     }
 
     /**
+     * One event, whose section has since been hidden: the calendar gives it
+     * no level. The organiser is told so — not that their events mix levels.
+     */
+    public function testAnEventWithoutALevelIsRefusedWithItsOwnReason(): void
+    {
+        $creator = $this->account('createur@test.be');
+        $this->pdo->prepare('UPDATE carpools SET created_by_user_account_id = ?')->execute([$creator]);
+        AuthSession::login($creator, 'createur@test.be', Role::CHIEF->value);
+        $this->calendar = new FakeEventAudience([self::CHIEFS_EVENT => Levels::LEVEL_CHIEF], []);
+
+        $response = $this->handle('POST', '/covoiturage/organiser/{id}/modifier', 'update', 'carpool', [
+            'event_ids' => [self::EVENT],
+            'address' => 'Plaine de Basse-Wavre',
+            'outbound_date' => H::day(10),
+            'return_date' => H::day(11),
+        ]);
+
+        $body = html_entity_decode($response->getBody(), ENT_QUOTES);
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringContainsString('sa section a été masquée ou désactivée', $body);
+        $this->assertStringNotContainsString('calendriers de visibilités différentes', $body);
+    }
+
+    /**
      * @param array<string, mixed> $body
      */
     private function handle(string $method, string $path, string $action, string $target = 'carpool', array $body = []): Response
