@@ -1389,6 +1389,41 @@ class GitHubWebhookServiceTest extends TestCase
         ), 'nothing was superseded by itself');
     }
 
+    public function testAnOlderReleaseDeliveredLateDoesNotReplaceTheNewerQueuedOne(): void
+    {
+        $this->settings->set('auto_update_enabled', '1');
+        $this->settings->set('auto_update_level', 'patch');
+        $this->settings->clearCache();
+
+        $this->service()->handleReleaseEvent($this->releasePayload('v2.4.2'));
+        $this->service()->handleReleaseEvent($this->releasePayload('v2.4.3'));
+        $queued = $this->liveInstallTasks();
+
+        $late = $this->service()->handleReleaseEvent($this->releasePayload('v2.4.2'));
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'not_newer_than_queued'], $late);
+        $this->assertSame(array_column($queued, 'id'), array_column($this->liveInstallTasks(), 'id'));
+        $this->assertSame('2.4.3', $this->settings->get('update_latest_version'));
+        $pending = array_filter(
+            $this->updateHistoryRepository->findRecent(10),
+            static fn($row): bool => $row->status === 'pending'
+        );
+        $this->assertSame(['2.4.3'], array_values(array_map(static fn($row): string => $row->versionTo, $pending)));
+    }
+
+    public function testANewerReleaseStillReplacesTheOlderQueuedOne(): void
+    {
+        $this->settings->set('auto_update_enabled', '1');
+        $this->settings->set('auto_update_level', 'patch');
+        $this->settings->clearCache();
+
+        $this->service()->handleReleaseEvent($this->releasePayload('v2.4.2'));
+        $result = $this->service()->handleReleaseEvent($this->releasePayload('v2.4.3'));
+
+        $this->assertSame('ok', $result['status']);
+        $this->assertSame('2.4.3', $this->settings->get('update_latest_version'));
+    }
+
     // --- issue #1873: the branch's head, not the payload's commit ---
 
     private const OLDER = 'aaaaaaa1111111111111111111111111111111111';

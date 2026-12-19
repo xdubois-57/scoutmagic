@@ -307,6 +307,15 @@ class GitHubWebhookService
     {
         $latestVersion = ltrim($tagName, 'vV');
 
+        // A release older than the one already waiting for its slot — the
+        // manual « Redeliver » of an old delivery whose id the site no longer
+        // remembers — is not news: it would take the place of the newer
+        // install and rewrite the version cache with the older release
+        // (issue #1897). Nothing is touched, the cache included.
+        if ($this->queuedReleaseIsNewerThan($latestVersion)) {
+            return ['status' => 'ignored', 'reason' => 'not_newer_than_queued'];
+        }
+
         // Same cache Task\CheckUpdateHandler used to populate — kept in
         // sync regardless of whether this specific release ends up
         // auto-installed, so the admin always sees the true latest version
@@ -389,6 +398,12 @@ class GitHubWebhookService
         ): array {
             if ($this->requestGuard()->liveAttempt($latestVersion, $downloadUrl) !== null) {
                 return ['status' => 'ignored', 'reason' => 'already_scheduled'];
+            }
+
+            // Read again under the lock: a newer release may have been queued
+            // between the check above and this point.
+            if ($this->queuedReleaseIsNewerThan($latestVersion)) {
+                return ['status' => 'ignored', 'reason' => 'not_newer_than_queued'];
             }
 
             $historyId = $this->updateHistoryRepository->create(
@@ -877,6 +892,27 @@ class GitHubWebhookService
         $history = $historyId > 0 ? $this->updateHistoryRepository->findById($historyId) : null;
 
         return $history !== null && $history->status === 'pending' ? $history->versionTo : null;
+    }
+
+    /**
+     * Whether an install already queued or running targets a release strictly
+     * newer than $version — the one a late redelivery must not replace.
+     */
+    private function queuedReleaseIsNewerThan(string $version): bool
+    {
+        $live = $this->requestGuard()->liveAttempt();
+        if ($live === null) {
+            return false;
+        }
+
+        // A development build is named by its commit, not by a version
+        // number: there is nothing to compare it with.
+        $queued = $live->history->versionTo;
+        if (VersionFile::isDevBuild($queued)) {
+            return false;
+        }
+
+        return version_compare($queued, $version, '>');
     }
 
     /**
