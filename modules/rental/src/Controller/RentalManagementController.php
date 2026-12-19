@@ -42,6 +42,7 @@ use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Booking\RenterDecision;
 use Modules\Rental\Calendar\PublishFrom;
 use Modules\Rental\Document\AssetConditions;
+use Modules\Rental\Document\AssetPresentation;
 use Modules\Rental\Document\DocumentKeywords;
 use Modules\Rental\Document\DocumentType;
 use Modules\Rental\Document\StandardTemplates;
@@ -2909,6 +2910,100 @@ class RentalManagementController extends AbstractController
             'csrf_token' => CsrfGuard::generateToken(),
             'nav_page' => 'calendar',
         ]);
+    }
+
+    /**
+     * GET /mes-locations/{slug}/informations — the three texts of the
+     * asset's public page, edited by its managers (issue #1891).
+     *
+     * **Here because the configuration mode is not theirs.** Those texts
+     * used to be writable only from the public page in the site's
+     * configuration mode, which a manager who is not unit staff does not
+     * have — the person who lets the hall could not describe it. Same
+     * reasoning, and same shape, as Gabarits › Conditions de location.
+     *
+     * **One source of truth.** The form opens on what a visitor sees today
+     * (Document\AssetPresentation::textFor(), the stored row or the very
+     * default `editable()` prints), and saving writes those same entries:
+     * the configuration mode keeps working on them, unchanged.
+     *
+     * @param array<string, string> $params
+     */
+    public function information(Request $request, array $params): Response
+    {
+        $asset = $this->manageableAsset($params);
+        if ($asset === null) {
+            return $this->notFound();
+        }
+
+        $fields = [];
+        foreach (AssetPresentation::FIELDS as $field => $definition) {
+            $fields[] = [
+                'name' => $field,
+                'label' => $definition['label'],
+                'value' => AssetPresentation::textFor($this->editableContentService, $asset->id, $field),
+            ];
+        }
+
+        return $this->render('@rental/management/information.html.twig', [
+            'asset' => $asset,
+            'breadcrumb_current' => 'Informations',
+            'breadcrumb_trail' => $this->assetSubPageTrail($asset),
+            'fields' => $fields,
+            'nav_page' => 'information',
+        ]);
+    }
+
+    /**
+     * POST /mes-locations/{slug}/informations — save the three texts.
+     *
+     * **The server decides what is written.** The asset is the one the URL
+     * resolves to and its managers may manage (a 404 otherwise, like every
+     * page of this space), the keys are built here from that asset's id,
+     * and only the fields of AssetPresentation::FIELDS are read: a body
+     * naming a key, an asset id or another field changes nothing. The
+     * generic `/api/editable-content` endpoints keep their own floor; this
+     * route does not widen them, it is a second door to three known rows
+     * of one asset.
+     *
+     * The rich text is sanitised by EditableContentService::set() itself,
+     * the single write path of that store (SECURITY.md §7). A field left
+     * out of the body is left as it is rather than emptied. An emptied
+     * field is stored empty, which the public page shows as no text — the
+     * manager removed it on purpose.
+     *
+     * @param array<string, string> $params
+     */
+    public function saveInformation(Request $request, array $params): Response
+    {
+        $page = '/mes-locations/' . rawurlencode((string) ($params['slug'] ?? '')) . '/informations';
+        if (($guard = $this->guardCsrf($request, $page)) !== null) {
+            return $guard;
+        }
+
+        $asset = $this->manageableAsset($params);
+        if ($asset === null) {
+            return $this->notFound();
+        }
+
+        $userId = AuthSession::getUserAccountId() ?? 0;
+        foreach (array_keys(AssetPresentation::FIELDS) as $field) {
+            $value = $request->getBody($field);
+            if (!is_string($value)) {
+                continue;
+            }
+
+            $this->editableContentService->set(
+                AssetPresentation::key($asset->id, $field),
+                $value,
+                AssetPresentation::CONTENT_TYPE,
+                $userId
+            );
+        }
+
+        FlashMessage::set('success', 'Les informations du bien ont été enregistrées.');
+
+        return $this->redirect('/mes-locations/' . $asset->slug . '/informations');
     }
 
     /**

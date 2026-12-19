@@ -1,0 +1,72 @@
+{% extends 'base.html.twig' %}
+{% block title %}Informations — {{ asset.name }} — {{ site_name }}{% endblock %}
+{#
+  The asset's Informations page (issue #1891): the three texts of its
+  public page — presentation, practical information, what is included —
+  edited by its managers without the site's configuration mode, which a
+  manager who is not unit staff does not have.
+
+  The same entries as the public page's editable() blocks
+  (Document\AssetPresentation): the form opens on what a visitor sees
+  today, and the configuration mode keeps editing the very same rows.
+  Capacity, times and booking rules are not text and stay in Réglages; the
+  rental conditions stay in Gabarits, where they are versioned.
+
+  Requires `asset` and `fields` (name, label, value). Saved by
+  RentalManagementController::saveInformation().
+#}
+{% block content %}
+    <div class="page-medium">
+        {% include 'partials/page_header.html.twig' with {
+            title: 'Informations — ' ~ asset.name,
+        } only %}
+
+        {% include '@rental/management/_nav.html.twig' %}
+
+        <p class="text-body-secondary">
+            Ces textes s'affichent sur la page publique du bien.
+            {% if asset.isPubliclyVisible %}
+                Ils sont visibles par tout le monde, sans connexion.
+            {% else %}
+                Le bien n'est pas publié pour l'instant : seuls ses gestionnaires voient sa page.
+            {% endif %}
+            <a href="/locations/{{ asset.slug }}" target="_blank" rel="noopener">Voir la page publique</a>.
+        </p>
+        <p class="text-body-secondary small">
+            La capacité, les horaires et les règles de réservation se règlent dans
+            <a href="/mes-locations/{{ asset.slug }}/reglages">Réglages</a> ; les conditions de
+            location dans <a href="/mes-locations/{{ asset.slug }}/gabarits">Gabarits</a>.
+        </p>
+
+        <form method="post" action="/mes-locations/{{ asset.slug }}/informations">
+            {{ csrf_field()|raw }}
+
+            {% for field in fields %}
+                {% include 'partials/rich_text_form_field.html.twig' with {
+                    field_id: 'information-' ~ field.name,
+                    field_name: field.name,
+                    value: field.value,
+                    label: field.label,
+                    rows_height: '14rem',
+                } %}
+            {% endfor %}
+
+            <div class="d-flex flex-wrap gap-2">
+                <button type="submit" class="btn btn-primary">Enregistrer les informations</button>
+                <a href="/locations/{{ asset.slug }}" class="btn btn-outline-secondary" target="_blank" rel="noopener">
+                    Prévisualiser la page publique
+                </a>
+            </div>
+        </form>
+    </div>
+{% endblock %}
+
+{% block stylesheets %}
+<link rel="stylesheet" href="{{ asset('/assets/css/components.css') }}">
+{% endblock %}
+
+{% block scripts %}
+    {# type="module" — the file uses `export`, and a classic <script> tag
+       rejects it with a SyntaxError before a line of it runs. #}
+    <script type="module" src="{{ asset('/assets/js/rich-text-form-field.js') }}"></script>
+{% endblock %}

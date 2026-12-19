@@ -53,7 +53,7 @@
         {% endif %}
 
         <div class="mb-4">
-            {{ editable(editable_prefix ~ '_intro', '<p>Présentez ce bien en quelques lignes.</p>')|raw }}
+            {{ editable(presentation.intro.key, presentation.intro.default)|raw }}
         </div>
 
         <div id="rental-calendar-fragment">
@@ -94,14 +94,14 @@
                         <dd class="col-sm-8">{{ constraints.minNoticeDays }} jour{{ constraints.minNoticeDays > 1 ? 's' : '' }}</dd>
                     {% endif %}
                 </dl>
-                {{ editable(editable_prefix ~ '_practical', '<p>Décrivez ici l\'équipement, l\'accès, le parking…</p>')|raw }}
+                {{ editable(presentation.practical.key, presentation.practical.default)|raw }}
             </div>
         </div>
 
         <div class="card mb-4">
             <div class="card-body">
                 <h2 class="h5 mb-3">Ce qui est inclus</h2>
-                {{ editable(editable_prefix ~ '_included', '<p>Précisez ce qui est inclus et ce qui ne l\'est pas.</p>')|raw }}
+                {{ editable(presentation.included.key, presentation.included.default)|raw }}
             </div>
         </div>
     </div>

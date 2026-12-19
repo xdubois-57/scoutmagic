@@ -153,6 +153,12 @@ class RentalRbacTest extends TestCase
         $this->twig->addGlobal('menus', null);
         $this->twig->addGlobal('current_path', '/admin/locations');
         $this->twig->addGlobal('csp_nonce', 'test-nonce');
+        // What production hands editable(): without it the public page
+        // prints every block's default, whatever was written (issue #1891).
+        $this->twig->addGlobal(
+            '_editable_content_service',
+            new \Core\View\EditableContentService(new \Core\View\EditableContentRepository($this->pdo))
+        );
 
         $this->configController = new RentalConfigController(
             $this->twig,
@@ -1729,5 +1735,253 @@ class RentalRbacTest extends TestCase
         // on /mes-locations and hunting for the asset again was a detour the
         // button's own label promised not to take.
         $this->assertStringContainsString('href="/mes-locations/local"', $body);
+    }
+
+    // ── The Informations page (issue #1891) ────────────────────────────
+
+    private function dispatchInformationPage(string $slug): Response
+    {
+        return $this->dispatch(
+            '/mes-locations/{slug}/informations',
+            '/mes-locations/' . $slug . '/informations',
+            RentalManagementController::class,
+            'information',
+            'identified'
+        );
+    }
+
+    /** @param array<string, mixed> $body */
+    private function dispatchInformationWrite(string $slug, array $body): Response
+    {
+        return $this->dispatchPost(
+            '/mes-locations/{slug}/informations',
+            '/mes-locations/' . $slug . '/informations',
+            RentalManagementController::class,
+            'saveInformation',
+            'identified',
+            $body
+        );
+    }
+
+    private function storedText(string $key): ?string
+    {
+        return (new \Core\View\EditableContentService(new \Core\View\EditableContentRepository($this->pdo)))
+            ->get($key);
+    }
+
+    /**
+     * The form opens on what a visitor sees today: while nobody wrote
+     * anything, the very defaults the public page prints.
+     */
+    public function testTheInformationPageOpensOnTheTextsThePublicPageShows(): void
+    {
+        $this->createAsset('Local', 'local');
+        $this->loginAsManagerOf('local');
+
+        $response = $this->dispatchInformationPage('local');
+        $body = (string) $response->getBody();
+
+        $this->assertSame(200, $response->getStatusCode());
+        foreach (\Modules\Rental\Document\AssetPresentation::FIELDS as $definition) {
+            $this->assertStringContainsString($definition['label'], $body);
+            $this->assertStringContainsString(
+                htmlspecialchars($definition['default'], ENT_QUOTES),
+                $body,
+                'The form must open on the default the public page shows.'
+            );
+        }
+        $this->assertStringContainsString('action="/mes-locations/local/informations"', $body);
+    }
+
+    /**
+     * The point of the page: a manager who is not unit staff, and has no
+     * configuration mode, writes the three texts, and the public page —
+     * which reads the same entries — shows them.
+     */
+    public function testAManagerWhoIsNotStaffWritesThePublicTexts(): void
+    {
+        $assetId = $this->createAsset('Local', 'local');
+        $this->loginAsManagerOf('local');
+
+        $response = $this->dispatchInformationWrite('local', [
+            'intro' => '<p>Un grand local lumineux.</p>',
+            'practical' => '<p>Parking pour dix voitures.</p>',
+            'included' => '<p>Vaisselle comprise.</p>',
+        ]);
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('<p>Un grand local lumineux.</p>', $this->storedText('rental_asset_' . $assetId . '_intro'));
+        $this->assertSame('<p>Parking pour dix voitures.</p>', $this->storedText('rental_asset_' . $assetId . '_practical'));
+        $this->assertSame('<p>Vaisselle comprise.</p>', $this->storedText('rental_asset_' . $assetId . '_included'));
+
+        AuthSession::logout();
+        $public = (string) $this->dispatchPublicAsset('local')->getBody();
+        $this->assertStringContainsString('Un grand local lumineux.', $public);
+        $this->assertStringContainsString('Parking pour dix voitures.', $public);
+        $this->assertStringContainsString('Vaisselle comprise.', $public);
+        $this->assertStringNotContainsString('Présentez ce bien en quelques lignes.', $public);
+    }
+
+    /**
+     * One source of truth: a text written earlier through the configuration
+     * mode — the same entry — is what the form shows, and a field the body
+     * leaves out is left exactly as it was.
+     */
+    public function testAnExistingTextIsShownAndAFieldLeftOutIsKept(): void
+    {
+        $assetId = $this->createAsset('Local', 'local');
+        $store = new \Core\View\EditableContentService(new \Core\View\EditableContentRepository($this->pdo));
+        $store->set('rental_asset_' . $assetId . '_intro', '<p>Écrit en mode édition.</p>', 'rich_text', 1);
+        $store->set('rental_asset_' . $assetId . '_included', '<p>Draps fournis.</p>', 'rich_text', 1);
+        $this->loginAsManagerOf('local');
+
+        $this->assertStringContainsString(
+            htmlspecialchars('<p>Écrit en mode édition.</p>', ENT_QUOTES),
+            (string) $this->dispatchInformationPage('local')->getBody()
+        );
+
+        $this->dispatchInformationWrite('local', ['intro' => '<p>Réécrit par le gestionnaire.</p>']);
+
+        $this->assertSame('<p>Réécrit par le gestionnaire.</p>', $this->storedText('rental_asset_' . $assetId . '_intro'));
+        $this->assertSame('<p>Draps fournis.</p>', $this->storedText('rental_asset_' . $assetId . '_included'));
+        $this->assertNull($this->storedText('rental_asset_' . $assetId . '_practical'));
+    }
+
+    /** An emptied text is stored empty, and the public page then shows none. */
+    public function testAnEmptiedTextDisappearsFromThePublicPage(): void
+    {
+        $assetId = $this->createAsset('Local', 'local');
+        $this->loginAsManagerOf('local');
+
+        $this->dispatchInformationWrite('local', ['included' => '']);
+
+        $this->assertSame('', $this->storedText('rental_asset_' . $assetId . '_included'));
+        AuthSession::logout();
+        $this->assertStringNotContainsString(
+            'Précisez ce qui est inclus',
+            (string) $this->dispatchPublicAsset('local')->getBody()
+        );
+    }
+
+    /** The rich text goes through the site's sanitiser, like every other. */
+    public function testTheTextsAreSanitised(): void
+    {
+        $assetId = $this->createAsset('Local', 'local');
+        $this->loginAsManagerOf('local');
+
+        $this->dispatchInformationWrite('local', [
+            'intro' => '<p onclick="alert(1)">Bienvenue</p><script>alert(2)</script>',
+        ]);
+
+        $stored = (string) $this->storedText('rental_asset_' . $assetId . '_intro');
+        $this->assertStringContainsString('Bienvenue', $stored);
+        $this->assertStringNotContainsString('<script', $stored);
+        $this->assertStringNotContainsString('onclick', $stored);
+    }
+
+    /**
+     * The server builds the keys from the asset it resolved: a body naming
+     * another asset's key, another asset's id or a field outside the three
+     * writes nothing anywhere else.
+     */
+    public function testTheBodyCannotNameAKeyAnAssetOrAnotherField(): void
+    {
+        $assetId = $this->createAsset('Local', 'local');
+        $otherId = $this->createAsset('Autre', 'autre');
+        $this->loginAsManagerOf('local');
+
+        $this->dispatchInformationWrite('local', [
+            'key' => 'rental_asset_' . $otherId . '_intro',
+            'asset_id' => (string) $otherId,
+            'rental_asset_' . $otherId . '_intro' => '<p>Détourné</p>',
+            'conditions' => '<p>Détourné</p>',
+            'intro' => '<p>Le mien.</p>',
+        ]);
+
+        $this->assertSame('<p>Le mien.</p>', $this->storedText('rental_asset_' . $assetId . '_intro'));
+        $this->assertNull($this->storedText('rental_asset_' . $otherId . '_intro'));
+        $this->assertNull($this->storedText('rental_asset_' . $assetId . '_conditions'));
+        $this->assertNull($this->storedText('rental_asset_' . $otherId . '_conditions'));
+    }
+
+    /**
+     * The manager of ANOTHER asset, an ordinary member, and a chief who
+     * manages nothing all meet a 404 on both the page and the write, and
+     * nothing is written.
+     */
+    public function testOnlyTheAssetsManagersReachTheInformationPage(): void
+    {
+        $assetId = $this->createAsset('Local', 'local');
+        $this->createAsset('Autre', 'autre');
+
+        $this->loginAsManagerOf('autre');
+        $this->assertSame(404, $this->dispatchInformationPage('local')->getStatusCode());
+        $this->assertSame(404, $this->dispatchInformationWrite('local', ['intro' => '<p>X</p>'])->getStatusCode());
+
+        AuthSession::login(1, 'member@test.be', 'identified');
+        $this->assertSame(404, $this->dispatchInformationPage('local')->getStatusCode());
+        $this->assertSame(404, $this->dispatchInformationWrite('local', ['intro' => '<p>X</p>'])->getStatusCode());
+
+        AuthSession::login(1, 'chief@test.be', 'chief');
+        $this->assertSame(404, $this->dispatchInformationWrite('local', ['intro' => '<p>X</p>'])->getStatusCode());
+
+        $this->assertNull($this->storedText('rental_asset_' . $assetId . '_intro'));
+    }
+
+    /** Anonymous: the route's floor sends the visitor away before the controller runs. */
+    public function testAnAnonymousVisitorCannotWriteTheTexts(): void
+    {
+        $assetId = $this->createAsset('Local', 'local');
+        AuthSession::logout();
+
+        $this->assertNotSame(200, $this->dispatchInformationPage('local')->getStatusCode());
+        $this->dispatchInformationWrite('local', ['intro' => '<p>X</p>']);
+        $this->assertNull($this->storedText('rental_asset_' . $assetId . '_intro'));
+    }
+
+    /** A write without the CSRF token changes nothing. */
+    public function testAWriteWithoutTheCsrfTokenChangesNothing(): void
+    {
+        $assetId = $this->createAsset('Local', 'local');
+        $this->loginAsManagerOf('local');
+
+        $router = new Router();
+        $router->addRoute(
+            'POST',
+            '/mes-locations/{slug}/informations',
+            RentalManagementController::class,
+            'saveInformation',
+            'identified'
+        );
+        $configFile = sys_get_temp_dir() . '/test_rental_config_' . uniqid() . '.php';
+        file_put_contents($configFile, "<?php\nreturn ['site_name' => 'Test', 'debug' => false];");
+        $frontController = new FrontController($router, $this->twig, new AppConfig($configFile));
+        $frontController->registerController(RentalManagementController::class, $this->managementController);
+        $_POST = ['intro' => '<p>Forgé</p>'];
+        $frontController->handle(
+            new Request('POST', '/mes-locations/local/informations', [], $_POST, [], [])
+        );
+        $_POST = [];
+        @unlink($configFile);
+
+        $this->assertNull($this->storedText('rental_asset_' . $assetId . '_intro'));
+    }
+
+    /** The sub-page sits between Réservations and Gabarits in the asset's navigation. */
+    public function testInformationsSitsBetweenBookingsAndTemplates(): void
+    {
+        $this->createAsset('Local', 'local');
+        $this->loginAsManagerOf('local');
+
+        $body = (string) $this->dispatchInformationPage('local')->getBody();
+
+        $bookings = strpos($body, '/mes-locations/local/reservations');
+        $information = strpos($body, '/mes-locations/local/informations"');
+        $templates = strpos($body, '/mes-locations/local/gabarits');
+        $this->assertNotFalse($bookings);
+        $this->assertNotFalse($information);
+        $this->assertNotFalse($templates);
+        $this->assertLessThan($information, $bookings);
+        $this->assertLessThan($templates, $information);
     }
 }
