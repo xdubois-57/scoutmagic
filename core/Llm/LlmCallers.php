@@ -69,8 +69,9 @@ final class LlmCallers
                 'class' => \Core\Help\Assistant\AssistantService::class,
                 'module' => 'core',
                 'triggers' => [self::MEMBER],
-                'sends' => 'the question typed, the previous exchanges of the conversation, and the help topics '
-                    . 'selected for it',
+                'sends' => 'the question typed, the previous exchanges of the conversation, the whole help-topic '
+                    . 'catalogue of the member\'s role (identifier, title, summary, questions), the page being '
+                    . 'viewed with the topics it documents, then the topics selected for the answer',
                 'limit' => '500 characters a question, up to 6 previous exchanges; 20 questions an hour per account',
             ],
             [
@@ -117,7 +118,8 @@ final class LlmCallers
                 'triggers' => [self::STAFF, self::SCHEDULE, self::INCOMING_MAIL],
                 'sends' => 'merchant, amount and date of a receipt, and the date, amount and bank label '
                     . 'of the candidate movements',
-                'limit' => 'candidates within 21 days of the receipt; once per receipt',
+                'limit' => 'candidates within 21 days of the receipt, with no cap on their number and, for a receipt '
+                    . 'not yet attached to an account, across every account; once per receipt',
             ],
             [
                 'class' => 'Modules\Finance\Service\AiCategorizationService',
@@ -183,8 +185,10 @@ final class LlmCallers
                 'class' => \Core\Mail\AttachmentTextReader::class,
                 'module' => 'core',
                 'triggers' => [self::STAFF, self::INCOMING_MAIL],
-                'sends' => 'a picture attached to a message nothing else classified',
-                'limit' => 'one picture a message, 50 KB or more, 4 000 characters read back',
+                'sends' => 'a picture attached to a message nothing else classified, or the first page of a PDF '
+                    . 'without text, sent as a picture',
+                'limit' => 'one picture per reading pass (the camps and finance readers each make their own), '
+                    . '50 KB or more, 5 MB at most, among the first 3 attachments, 4 000 characters read back',
             ],
             [
                 'class' => 'Modules\News\Service\SeoKeywordService',
