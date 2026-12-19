@@ -1411,6 +1411,30 @@ class GitHubWebhookServiceTest extends TestCase
         $this->assertSame(['2.4.3'], array_values(array_map(static fn($row): string => $row->versionTo, $pending)));
     }
 
+    public function testAnOlderManualAttemptCreatedLaterDoesNotHideTheNewerScheduledInstall(): void
+    {
+        $this->settings->set('auto_update_enabled', '1');
+        $this->settings->set('auto_update_level', 'patch');
+        $this->settings->clearCache();
+
+        $this->service()->handleReleaseEvent($this->releasePayload('v2.4.4'));
+        // « Installer maintenant » on the cached 2.4.2, created after the
+        // scheduled 2.4.4: the newest attempt is no longer the highest.
+        $manualId = $this->updateHistoryRepository->create('2.4.1', '2.4.2', false, null);
+        $this->schedulerRepository->create(
+            'core',
+            'install_update',
+            (new \DateTimeImmutable('+1 hour'))->format('Y-m-d H:i:s'),
+            (string) json_encode(['history_id' => $manualId, 'download_url' => 'https://example.test/x']),
+            null
+        );
+
+        $result = $this->service()->handleReleaseEvent($this->releasePayload('v2.4.3'));
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'not_newer_than_queued'], $result);
+        $this->assertSame('2.4.4', $this->settings->get('update_latest_version'));
+    }
+
     public function testANewerReleaseStillReplacesTheOlderQueuedOne(): void
     {
         $this->settings->set('auto_update_enabled', '1');

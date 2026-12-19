@@ -311,19 +311,31 @@ class GitHubWebhookService
         // manual « Redeliver » of an old delivery whose id the site no longer
         // remembers — is not news: it would take the place of the newer
         // install and rewrite the version cache with the older release
-        // (issue #1897). Nothing is touched, the cache included.
-        if ($this->queuedReleaseIsNewerThan($latestVersion)) {
+        // (issue #1897). Nothing is touched, the cache included — which is why
+        // the decision and the cache writes share one lock: a newer release
+        // writing its own cache in between would be overwritten by this one.
+        $cached = $this->requestGuard()->serialized(function () use ($latestVersion, $body, $htmlUrl): bool {
+            if ($this->queuedReleaseIsNewerThan($latestVersion)) {
+                return false;
+            }
+
+            // Same cache Task\CheckUpdateHandler used to populate — kept in
+            // sync regardless of whether this specific release ends up
+            // auto-installed, so the admin always sees the true latest
+            // version on the Maintenance page.
+            $this->settings->setInternal('update_checked_at', (new \DateTimeImmutable())->format('Y-m-d H:i:s'));
+            $this->settings->setInternal('update_latest_version', $latestVersion);
+            $this->settings->setInternal('update_release_notes', $body);
+            $this->settings->setInternal('update_release_html_url', $htmlUrl);
+
+            return true;
+        });
+        if ($cached === null) {
+            return $this->requestBusy(['version_to' => $latestVersion]);
+        }
+        if (!$cached) {
             return ['status' => 'ignored', 'reason' => 'not_newer_than_queued'];
         }
-
-        // Same cache Task\CheckUpdateHandler used to populate — kept in
-        // sync regardless of whether this specific release ends up
-        // auto-installed, so the admin always sees the true latest version
-        // on the Maintenance page.
-        $this->settings->setInternal('update_checked_at', (new \DateTimeImmutable())->format('Y-m-d H:i:s'));
-        $this->settings->setInternal('update_latest_version', $latestVersion);
-        $this->settings->setInternal('update_release_notes', $body);
-        $this->settings->setInternal('update_release_html_url', $htmlUrl);
 
         $installedVersion = VersionFile::read($this->basePath);
         $level = (string) ($this->settings->get('auto_update_level') ?: 'minor');
@@ -895,24 +907,21 @@ class GitHubWebhookService
     }
 
     /**
-     * Whether an install already queued or running targets a release strictly
+     * Whether any install already queued or running targets a release strictly
      * newer than $version — the one a late redelivery must not replace.
      */
     private function queuedReleaseIsNewerThan(string $version): bool
     {
-        $live = $this->requestGuard()->liveAttempt();
-        if ($live === null) {
-            return false;
+        foreach ($this->requestGuard()->liveAttempts() as $live) {
+            // A development build is named by its commit, not by a version
+            // number: there is nothing to compare it with.
+            $target = $live->history->versionTo;
+            if (!VersionFile::isDevBuild($target) && version_compare($target, $version, '>')) {
+                return true;
+            }
         }
 
-        // A development build is named by its commit, not by a version
-        // number: there is nothing to compare it with.
-        $queued = $live->history->versionTo;
-        if (VersionFile::isDevBuild($queued)) {
-            return false;
-        }
-
-        return version_compare($queued, $version, '>');
+        return false;
     }
 
     /**
