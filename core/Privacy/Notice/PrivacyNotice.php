@@ -371,7 +371,7 @@ final class PrivacyNotice
         if ($this->isActive('finance')) {
             $cases[] = 'le classement d\'un mouvement bancaire';
             $cases[] = 'le rapprochement d\'un justificatif avec un mouvement bancaire (déposé sur '
-                . 'le site, ou reçu d\'un membre du staff vérifié)';
+                . 'le site' . ($mail ? ', ou reçu d\'un membre du staff vérifié' : '') . ')';
         }
         if ($cases === []) {
             return '';

@@ -113,7 +113,7 @@ final class LlmCallers
             [
                 'class' => 'Modules\Finance\Service\ReceiptMatchingService',
                 'module' => 'finance',
-                'triggers' => [self::SCHEDULE, self::INCOMING_MAIL],
+                'triggers' => [self::STAFF, self::SCHEDULE, self::INCOMING_MAIL],
                 'sends' => 'merchant, amount and date of a receipt, and the date, amount and bank label '
                     . 'of the candidate movements',
                 'limit' => 'candidates within 21 days of the receipt; once per receipt',
@@ -150,7 +150,7 @@ final class LlmCallers
             [
                 'class' => 'Modules\Camps\Mail\StayFromMailService',
                 'module' => 'camps',
-                'triggers' => [self::INCOMING_MAIL],
+                'triggers' => [self::STAFF, self::INCOMING_MAIL],
                 'sends' => 'the text of a message, to read a stay in it',
                 'limit' => '4 000 characters; 5 stays created a day',
             ],
@@ -179,7 +179,7 @@ final class LlmCallers
             [
                 'class' => \Core\Mail\AttachmentTextReader::class,
                 'module' => 'core',
-                'triggers' => [self::INCOMING_MAIL],
+                'triggers' => [self::STAFF, self::INCOMING_MAIL],
                 'sends' => 'a picture attached to a message nothing else classified',
                 'limit' => 'one picture a message, 50 KB or more, 4 000 characters read back',
             ],
