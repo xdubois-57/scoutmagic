@@ -168,7 +168,10 @@ class GitHubWebhookService
      * and pass here. What makes a replay harmless is that the push path
      * installs the branch's head as GitHub reports it, not the payload's
      * commit, and the release path compares versions with the one
-     * installed — both answer an old event with « nothing to do ».
+     * installed: an old push, or a release not newer than the installed one,
+     * is answered with « nothing to do ». A release still newer than the
+     * installed one is queued again, even over a newer one already queued
+     * (issue #1897).
      *
      * Fails open: no identifier (an older GitHub Enterprise, a manual test),
      * a lock not had within two seconds or an unregistered setting all
