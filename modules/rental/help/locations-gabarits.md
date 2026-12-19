@@ -10,7 +10,7 @@ question: Où écrire les conditions de location d'un bien ?
 question: Comment modifier le modèle de contrat d'un bien ?
 question: Comment préparer la liste de l'état des lieux ?
 paths: /mes-locations/*/gabarits, /mes-locations/*/gabarits/*
-related: gerer-les-locations, locations-documents, locations-reglages
+related: gerer-les-locations, locations-documents, locations-reglages, locations-informations
 ---
 
 La page « Gabarits » rassemble ce que le bien prépare une fois pour

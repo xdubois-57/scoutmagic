@@ -18,6 +18,7 @@ use Core\Service\IntegerInput;
 use Core\View\MonthGrid\DayState;
 use Core\View\MonthGrid\DayStateGridBuilder;
 use Modules\Rental\Availability\BookingConstraints;
+use Modules\Rental\Document\AssetPresentation;
 use Modules\Rental\Document\ConditionsVersion;
 use Modules\Rental\Pricing\PricingRequest;
 use Modules\Rental\Repository\RentalAsset;
@@ -129,7 +130,10 @@ class RentalPublicController extends AbstractController
                     'can_manage' => $canManage,
                     'breadcrumb_current' => $asset->name,
                     'constraints' => $constraints,
-                    'editable_prefix' => 'rental_asset_' . $asset->id,
+                    // Keys and defaults of the three text blocks, from the
+                    // one list the managed space's « Informations » page
+                    // edits too (issue #1891).
+                    'presentation' => AssetPresentation::blocksFor($asset->id),
                 ]
             )
         );
