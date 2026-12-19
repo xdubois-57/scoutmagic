@@ -384,23 +384,25 @@ final class PrivacyNotice
 
     /**
      * The one automatic refusal an AI can make: the moderation of a post, a
-     * reply or a retrospective comment before it is published (groups; retro
-     * when its board enforces it). Nobody reviews it — the author is told and
-     * keeps the text to reword. Named only for the modules that are active (#1585).
+     * reply or a retrospective comment before it is published. In groups
+     * nobody reviews it; in a retrospective the board either refuses the same
+     * way or only warns, and the author may then publish anyway. The author is
+     * told at once and keeps the text. Named only for the modules that are
+     * active (#1585).
      */
     private function aiModerationSentence(): string
     {
-        $where = array_values(array_filter([
-            $this->isActive('groups') ? 'les groupes' : null,
-            $this->isActive('retro') ? 'les rétrospectives' : null,
-        ]));
-        if ($where === []) {
-            return '';
+        $sentences = [];
+        if ($this->isActive('groups')) {
+            $sentences[] = 'Dans les groupes, la modération automatique peut refuser seule de publier un texte ; '
+                . 'l\'auteur peut le reformuler, mais personne ne relit ce refus.';
+        }
+        if ($this->isActive('retro')) {
+            $sentences[] = 'Dans les rétrospectives, elle refuse un commentaire ou en avertit l\'auteur, qui peut '
+                . 'le publier.';
         }
 
-        return 'Dans ' . implode(' et ', $where) . ', quand la modération automatique est activée, une intelligence '
-            . 'artificielle peut refuser seule de publier un texte ; l\'auteur en est informé sur-le-champ et peut '
-            . 'le reformuler, mais aucune personne ne relit ce refus.';
+        return implode(' ', $sentences);
     }
 
     private function automatedDecisions(): string
