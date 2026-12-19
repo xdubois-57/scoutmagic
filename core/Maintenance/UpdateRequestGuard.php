@@ -103,12 +103,26 @@ final class UpdateRequestGuard
      */
     public function liveAttempt(?string $versionTo = null, ?string $downloadUrl = null): ?LiveUpdateAttempt
     {
+        return $this->liveAttempts($versionTo, $downloadUrl)[0] ?? null;
+    }
+
+    /**
+     * Every live attempt, newest first, under the same filters as
+     * {@see liveAttempt()} — which answers the first of them. The newest one
+     * is not the one aiming highest: a manual install of an older version can
+     * be created after a scheduled install of a newer one (issue #1897).
+     *
+     * @return list<LiveUpdateAttempt>
+     */
+    public function liveAttempts(?string $versionTo = null, ?string $downloadUrl = null): array
+    {
         $unfinished = $this->updateHistoryRepository->findUnfinished();
         if ($unfinished === []) {
-            return null;
+            return [];
         }
 
         $tasks = $this->liveTasksByHistoryId();
+        $live = [];
         foreach ($unfinished as $history) {
             if ($versionTo !== null && $history->versionTo !== $versionTo) {
                 continue;
@@ -123,10 +137,10 @@ final class UpdateRequestGuard
                 continue;
             }
 
-            return new LiveUpdateAttempt($history, $task);
+            $live[] = new LiveUpdateAttempt($history, $task);
         }
 
-        return null;
+        return $live;
     }
 
     /**

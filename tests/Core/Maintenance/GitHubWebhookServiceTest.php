@@ -1389,6 +1389,112 @@ class GitHubWebhookServiceTest extends TestCase
         ), 'nothing was superseded by itself');
     }
 
+    public function testAnOlderReleaseDeliveredLateDoesNotReplaceTheNewerQueuedOne(): void
+    {
+        $this->settings->set('auto_update_enabled', '1');
+        $this->settings->set('auto_update_level', 'patch');
+        $this->settings->clearCache();
+
+        $this->service()->handleReleaseEvent($this->releasePayload('v2.4.2'));
+        $this->service()->handleReleaseEvent($this->releasePayload('v2.4.3'));
+        $queued = $this->liveInstallTasks();
+
+        $late = $this->service()->handleReleaseEvent($this->releasePayload('v2.4.2'));
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'not_newer_than_queued'], $late);
+        $this->assertSame(array_column($queued, 'id'), array_column($this->liveInstallTasks(), 'id'));
+        $this->assertSame('2.4.3', $this->settings->get('update_latest_version'));
+        $pending = array_filter(
+            $this->updateHistoryRepository->findRecent(10),
+            static fn($row): bool => $row->status === 'pending'
+        );
+        $this->assertSame(['2.4.3'], array_values(array_map(static fn($row): string => $row->versionTo, $pending)));
+    }
+
+    public function testAnOlderManualAttemptCreatedLaterDoesNotHideTheNewerScheduledInstall(): void
+    {
+        $this->settings->set('auto_update_enabled', '1');
+        $this->settings->set('auto_update_level', 'patch');
+        $this->settings->clearCache();
+
+        $this->service()->handleReleaseEvent($this->releasePayload('v2.4.4'));
+        // « Installer maintenant » on the cached 2.4.2, created after the
+        // scheduled 2.4.4: the newest attempt is no longer the highest.
+        $manualId = $this->updateHistoryRepository->create('2.4.1', '2.4.2', false, null);
+        $this->schedulerRepository->create(
+            'core',
+            'install_update',
+            (new \DateTimeImmutable('+1 hour'))->format('Y-m-d H:i:s'),
+            (string) json_encode(['history_id' => $manualId, 'download_url' => 'https://example.test/x']),
+            null
+        );
+
+        $result = $this->service()->handleReleaseEvent($this->releasePayload('v2.4.3'));
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'not_newer_than_queued'], $result);
+        $this->assertSame('2.4.4', $this->settings->get('update_latest_version'));
+    }
+
+    public function testAnOlderDeliveryDoesNotOverwriteANewerCachedRelease(): void
+    {
+        // Auto-update off: nothing is ever queued, only the cache holds the
+        // newer release — the window between a newer delivery's cache write
+        // and the queueing of its install.
+        $this->service()->handleReleaseEvent($this->releasePayload('v2.4.4'));
+
+        $late = $this->service()->handleReleaseEvent($this->releasePayload('v2.4.2'));
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'not_newer_than_cached'], $late);
+        $this->assertSame('2.4.4', $this->settings->get('update_latest_version'));
+    }
+
+    public function testAWarmSettingsCacheDoesNotHideWhatAnotherProcessJustWrote(): void
+    {
+        // This process read its settings at bootstrap...
+        $this->settings->get('update_latest_version');
+        $service = $this->service();
+
+        // ...then another one took the lock first and cached a newer release.
+        $other = new SettingService(new SettingRepository($this->pdo));
+        $other->setInternal('update_latest_version', '2.4.4');
+
+        $late = $service->handleReleaseEvent($this->releasePayload('v2.4.2'));
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'not_newer_than_cached'], $late);
+        $fresh = new SettingService(new SettingRepository($this->pdo));
+        $this->assertSame('2.4.4', $fresh->get('update_latest_version'));
+    }
+
+    public function testTheDailyCheckStillLowersTheCacheToWhatGitHubSaysIsLatest(): void
+    {
+        $this->service()->handleReleaseEvent($this->releasePayload('v2.4.4'));
+
+        // The poll asks GitHub itself: its answer is the current truth, not a
+        // late delivery.
+        $release = new ReleaseInfo(
+            'v2.4.2',
+            'Notes',
+            'https://github.com/owner/repo/releases/tag/v2.4.2',
+            self::assetUrl('v2.4.2')
+        );
+        $this->service($this->fakeClient(false, null, $release))->checkForNewRelease();
+
+        $this->assertSame('2.4.2', $this->settings->get('update_latest_version'));
+    }
+
+    public function testANewerReleaseStillReplacesTheOlderQueuedOne(): void
+    {
+        $this->settings->set('auto_update_enabled', '1');
+        $this->settings->set('auto_update_level', 'patch');
+        $this->settings->clearCache();
+
+        $this->service()->handleReleaseEvent($this->releasePayload('v2.4.2'));
+        $result = $this->service()->handleReleaseEvent($this->releasePayload('v2.4.3'));
+
+        $this->assertSame('ok', $result['status']);
+        $this->assertSame('2.4.3', $this->settings->get('update_latest_version'));
+    }
+
     // --- issue #1873: the branch's head, not the payload's commit ---
 
     private const OLDER = 'aaaaaaa1111111111111111111111111111111111';

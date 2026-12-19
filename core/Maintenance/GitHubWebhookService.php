@@ -375,7 +375,8 @@ class GitHubWebhookService
             (string) $release['tag_name'],
             (string) ($release['body'] ?? ''),
             (string) ($release['html_url'] ?? ''),
-            $this->resolveReleaseDownloadUrl($release)
+            $this->resolveReleaseDownloadUrl($release),
+            true
         );
     }
 
@@ -403,18 +404,54 @@ class GitHubWebhookService
     /**
      * @return array{status: string, reason?: string}
      */
-    private function processRelease(string $tagName, string $body, string $htmlUrl, ?string $downloadUrl): array
-    {
+    private function processRelease(
+        string $tagName,
+        string $body,
+        string $htmlUrl,
+        ?string $downloadUrl,
+        bool $fromDelivery = false
+    ): array {
         $latestVersion = ltrim($tagName, 'vV');
 
-        // Same cache Task\CheckUpdateHandler used to populate — kept in
-        // sync regardless of whether this specific release ends up
-        // auto-installed, so the admin always sees the true latest version
-        // on the Maintenance page.
-        $this->settings->setInternal('update_checked_at', (new \DateTimeImmutable())->format('Y-m-d H:i:s'));
-        $this->settings->setInternal('update_latest_version', $latestVersion);
-        $this->settings->setInternal('update_release_notes', $body);
-        $this->settings->setInternal('update_release_html_url', $htmlUrl);
+        // A release older than the one already waiting for its slot — the
+        // manual « Redeliver » of an old delivery whose id the site no longer
+        // remembers — is not news: it would take the place of the newer
+        // install and rewrite the version cache with the older release
+        // (issue #1897). Nothing is touched, the cache included — which is why
+        // the decision and the cache writes share one lock. A delivery is also
+        // held to the cache itself: the install it belongs to is only queued
+        // further down, and an older one passing in between must not
+        // overwrite what the newer one has just written.
+        $cached = $this->requestGuard()->serialized(function () use (
+            $latestVersion,
+            $body,
+            $htmlUrl,
+            $fromDelivery
+        ): string {
+            if ($this->queuedReleaseIsNewerThan($latestVersion)) {
+                return 'not_newer_than_queued';
+            }
+            if ($fromDelivery && $this->cachedReleaseIsNewerThan($latestVersion)) {
+                return 'not_newer_than_cached';
+            }
+
+            // Same cache Task\CheckUpdateHandler used to populate — kept in
+            // sync regardless of whether this specific release ends up
+            // auto-installed, so the admin always sees the true latest
+            // version on the Maintenance page.
+            $this->settings->setInternal('update_checked_at', (new \DateTimeImmutable())->format('Y-m-d H:i:s'));
+            $this->settings->setInternal('update_latest_version', $latestVersion);
+            $this->settings->setInternal('update_release_notes', $body);
+            $this->settings->setInternal('update_release_html_url', $htmlUrl);
+
+            return '';
+        });
+        if ($cached === null) {
+            return $this->requestBusy(['version_to' => $latestVersion]);
+        }
+        if ($cached !== '') {
+            return ['status' => 'ignored', 'reason' => $cached];
+        }
 
         $installedVersion = VersionFile::read($this->basePath);
         $level = (string) ($this->settings->get('auto_update_level') ?: 'minor');
@@ -489,6 +526,12 @@ class GitHubWebhookService
         ): array {
             if ($this->requestGuard()->liveAttempt($latestVersion, $downloadUrl) !== null) {
                 return ['status' => 'ignored', 'reason' => 'already_scheduled'];
+            }
+
+            // Read again under the lock: a newer release may have been queued
+            // between the check above and this point.
+            if ($this->queuedReleaseIsNewerThan($latestVersion)) {
+                return ['status' => 'ignored', 'reason' => 'not_newer_than_queued'];
             }
 
             $historyId = $this->updateHistoryRepository->create(
@@ -977,6 +1020,42 @@ class GitHubWebhookService
         $history = $historyId > 0 ? $this->updateHistoryRepository->findById($historyId) : null;
 
         return $history !== null && $history->status === 'pending' ? $history->versionTo : null;
+    }
+
+    /**
+     * Whether the release cache already holds a version strictly newer than
+     * $version. A delivery is the one source that can arrive late and out of
+     * order — the daily poll asks GitHub itself and is the current truth, so
+     * it is never held to this. It closes the window between the cache write
+     * and the queueing of the install it belongs to (issue #1897).
+     */
+    private function cachedReleaseIsNewerThan(string $version): bool
+    {
+        // Read from the database, not from the cache this process loaded at
+        // its bootstrap: another request may have written the value while
+        // this one waited for the lock.
+        $this->settings->clearCache();
+        $cached = (string) ($this->settings->get('update_latest_version') ?: '');
+
+        return $cached !== '' && !VersionFile::isDevBuild($cached) && version_compare($cached, $version, '>');
+    }
+
+    /**
+     * Whether any install already queued or running targets a release strictly
+     * newer than $version — the one a late redelivery must not replace.
+     */
+    private function queuedReleaseIsNewerThan(string $version): bool
+    {
+        foreach ($this->requestGuard()->liveAttempts() as $live) {
+            // A development build is named by its commit, not by a version
+            // number: there is nothing to compare it with.
+            $target = $live->history->versionTo;
+            if (!VersionFile::isDevBuild($target) && version_compare($target, $version, '>')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

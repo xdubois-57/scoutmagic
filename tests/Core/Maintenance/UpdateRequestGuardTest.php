@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Core\Maintenance;
 
+use Core\Maintenance\LiveUpdateAttempt;
 use Core\Maintenance\UpdateHistoryRepository;
 use Core\Maintenance\UpdateRequestGuard;
 use Core\Scheduler\SchedulerRepository;
@@ -174,6 +175,26 @@ final class UpdateRequestGuardTest extends TestCase
         $waiting = $this->guard->liveAttempt('9.1.0');
         $this->assertNotNull($waiting);
         $this->assertNull($waiting->scheduledFor(), 'a minute-by-minute artifact wait is not a planned date');
+    }
+
+    public function testLiveAttemptsListsEveryLiveOneNewestFirst(): void
+    {
+        $this->assertSame([], $this->guard->liveAttempts());
+
+        $this->queued('9.0.0', '2099-01-04 03:00:00', 'scheduled_install');
+        $this->queued('9.0.1');
+
+        $versions = array_map(
+            static fn (LiveUpdateAttempt $attempt): string => $attempt->history->versionTo,
+            $this->guard->liveAttempts()
+        );
+        $this->assertEqualsCanonicalizing(['9.0.0', '9.0.1'], $versions);
+        $this->assertSame(
+            $this->guard->liveAttempts()[0]->history->id,
+            $this->guard->liveAttempt()?->history->id,
+            'liveAttempt() answers the first of them'
+        );
+        $this->assertSame([], $this->guard->liveAttempts('9.9.9'));
     }
 
     public function testSerializedRunsTheWorkAndAnswersItsResult(): void
