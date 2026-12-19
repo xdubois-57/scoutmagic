@@ -1625,7 +1625,100 @@ class GitHubWebhookServiceTest extends TestCase
 
         $fresh = new SettingService(new SettingRepository($this->pdo));
         $remembered = json_decode((string) $fresh->get(GitHubWebhookService::RECENT_DELIVERIES_KEY), true);
-        $this->assertSame(['aaaaaaaa', 'bbbbbbbb'], $remembered);
+        $this->assertSame(['aaaaaaaa', 'bbbbbbbb'], array_column($remembered, 'id'));
+    }
+
+    /** The stored list, whatever mix of reserved and confirmed entries it holds. */
+    private function rememberedDeliveries(): array
+    {
+        $fresh = new SettingService(new SettingRepository($this->pdo));
+
+        return json_decode((string) $fresh->get(GitHubWebhookService::RECENT_DELIVERIES_KEY), true);
+    }
+
+    /** Makes every reservation older than the window, as if time had passed. */
+    private function ageEveryReservation(): void
+    {
+        $aged = array_map(
+            static fn($entry) => is_array($entry)
+                ? ['id' => $entry['id'], 'at' => time() - GitHubWebhookService::DELIVERY_RESERVATION_SECONDS - 5]
+                : $entry,
+            $this->rememberedDeliveries()
+        );
+        $this->settings->setInternal(GitHubWebhookService::RECENT_DELIVERIES_KEY, (string) json_encode($aged));
+    }
+
+    /**
+     * Issue #1878: the processing failed AND the clean-up failed (the database
+     * was still down): nothing took the reservation back. GitHub's redelivery,
+     * once the reservation has lapsed, is acted on — it used to be answered
+     * `duplicate_delivery` for ever.
+     */
+    public function testAReservationNobodyConfirmedOrTookBackLapsesAndTheRedeliveryIsActedOn(): void
+    {
+        $this->settings->register(GitHubWebhookService::RECENT_DELIVERIES_KEY, '', 'text', 'D', 'D');
+        $service = $this->service();
+        $this->assertFalse($service->isRepeatedDelivery('aaaaaaaa'));
+        // A retry racing the first attempt is still a repeat.
+        $this->assertTrue($service->isRepeatedDelivery('aaaaaaaa'));
+
+        $this->ageEveryReservation();
+
+        $this->assertFalse($service->isRepeatedDelivery('aaaaaaaa'), 'acted on again');
+        $this->assertTrue($service->isRepeatedDelivery('aaaaaaaa'), 'and reserved afresh');
+        $this->assertCount(1, $this->rememberedDeliveries(), 'one entry for the delivery, not two');
+    }
+
+    public function testAConfirmedDeliveryStaysARepeatWhateverTheTimePassed(): void
+    {
+        $this->settings->register(GitHubWebhookService::RECENT_DELIVERIES_KEY, '', 'text', 'D', 'D');
+        $service = $this->service();
+        $service->isRepeatedDelivery('aaaaaaaa');
+        $service->confirmDelivery('AAAAAAAA');
+
+        $this->ageEveryReservation();
+
+        $this->assertSame(['aaaaaaaa'], $this->rememberedDeliveries(), 'confirmed: a plain identifier');
+        $this->assertTrue($service->isRepeatedDelivery('aaaaaaaa'));
+    }
+
+    public function testConfirmingADeliveryNobodyReservedChangesNothing(): void
+    {
+        $this->settings->register(GitHubWebhookService::RECENT_DELIVERIES_KEY, '', 'text', 'D', 'D');
+        $service = $this->service();
+        $service->isRepeatedDelivery('aaaaaaaa');
+
+        $service->confirmDelivery('bbbbbbbb');
+        $service->confirmDelivery('');
+
+        $this->assertSame(['aaaaaaaa'], array_column($this->rememberedDeliveries(), 'id'));
+        $this->assertFalse($service->isRepeatedDelivery('bbbbbbbb'));
+    }
+
+    public function testAListWrittenBeforeReservationsReadsAsConfirmed(): void
+    {
+        $this->settings->register(GitHubWebhookService::RECENT_DELIVERIES_KEY, '', 'text', 'D', 'D');
+        $this->settings->setInternal(
+            GitHubWebhookService::RECENT_DELIVERIES_KEY,
+            (string) json_encode(['aaaaaaaa', 'bbbbbbbb'])
+        );
+        $service = $this->service();
+
+        $this->assertTrue($service->isRepeatedDelivery('aaaaaaaa'));
+        $this->assertFalse($service->isRepeatedDelivery('cccccccc'));
+        $this->assertTrue($service->isRepeatedDelivery('bbbbbbbb'), 'the others are kept');
+    }
+
+    public function testAMalformedStoredListIsReadAsEmpty(): void
+    {
+        $this->settings->register(GitHubWebhookService::RECENT_DELIVERIES_KEY, '', 'text', 'D', 'D');
+        $this->settings->setInternal(
+            GitHubWebhookService::RECENT_DELIVERIES_KEY,
+            (string) json_encode([['id' => 'aaaaaaaa'], 42, ['id' => 7, 'at' => 1], 'bbbbbbbb'])
+        );
+
+        $this->assertFalse($this->service()->isRepeatedDelivery('aaaaaaaa'));
+        $this->assertTrue($this->service()->isRepeatedDelivery('bbbbbbbb'));
     }
 
     public function testAForgottenDeliveryIsActedOnWhenGitHubRetriesIt(): void

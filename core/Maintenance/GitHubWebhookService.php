@@ -121,6 +121,13 @@ class GitHubWebhookService
      */
     public const RECENT_DELIVERIES_KEY = 'github_webhook_recent_deliveries';
     private const RECENT_DELIVERIES_KEPT = 50;
+    /**
+     * How long a delivery reserved but not confirmed still counts as being
+     * handled (#1878): longer than any request, so a retry racing the first
+     * attempt is still answered as a repeat, short enough that a delivery
+     * whose clean-up failed is acted on when GitHub sends it again.
+     */
+    public const DELIVERY_RESERVATION_SECONDS = 120;
     private const DELIVERY_LOCK_NAME = 'scoutmagic_webhook_delivery';
 
     /** Built on first use from collaborators the constructor already holds. */
@@ -138,12 +145,22 @@ class GitHubWebhookService
 
     /**
      * Whether the signed delivery $deliveryId (GitHub's `X-GitHub-Delivery`
-     * header) was already handled — and, when it was not, remembers it
-     * (issue #1873).
+     * header) was already handled — and, when it was not, RESERVES it
+     * (issues #1873, #1878).
      *
      * Answering the same delivery twice is never right — GitHub's own
      * automatic retries and its « Redeliver » button both resend an event
      * already acted on, under the same identifier.
+     *
+     * The record is made in two steps. The identifier is reserved here, before
+     * the event is acted on, and confirmed by confirmDelivery() once it was;
+     * forgetDelivery() takes the reservation back when acting failed. A
+     * reservation nobody confirmed or took back — the request died, or the
+     * clean-up itself failed because the database was still down — counts as a
+     * repeat for DELIVERY_RESERVATION_SECONDS only: past that, the delivery is
+     * acted on again, instead of being answered `duplicate_delivery` for ever
+     * and leaving the site behind its branch (#1878). A confirmed delivery
+     * stays a repeat for as long as it is remembered.
      *
      * **This is not the replay defence, and must not be mistaken for one.**
      * The signature covers the body only: the header is not signed, so
@@ -151,7 +168,10 @@ class GitHubWebhookService
      * and pass here. What makes a replay harmless is that the push path
      * installs the branch's head as GitHub reports it, not the payload's
      * commit, and the release path compares versions with the one
-     * installed — both answer an old event with « nothing to do ».
+     * installed: an old push, or a release not newer than the installed one,
+     * is answered with « nothing to do ». A release still newer than the
+     * installed one is queued again, even over a newer one already queued
+     * (issue #1897).
      *
      * Fails open: no identifier (an older GitHub Enterprise, a manual test),
      * a lock not had within two seconds or an unregistered setting all
@@ -170,21 +190,22 @@ class GitHubWebhookService
         }
 
         try {
-            // Read again under the lock: the settings cache was loaded when
-            // this process booted, before the lock — another process may
-            // have written the list since, and a stale read written back
-            // would drop its identifier (#1877 review).
-            $this->settings->clearCache();
-            $seen = json_decode((string) ($this->settings->get(self::RECENT_DELIVERIES_KEY) ?: ''), true);
-            $seen = is_array($seen) ? array_values(array_filter($seen, 'is_string')) : [];
-            if (in_array($deliveryId, $seen, true)) {
-                return true;
+            $now = time();
+            $kept = [];
+            foreach ($this->readDeliveries() as $entry) {
+                if ($entry['id'] !== $deliveryId) {
+                    $kept[] = $entry;
+                    continue;
+                }
+                if ($entry['at'] === null || $now - $entry['at'] < self::DELIVERY_RESERVATION_SECONDS) {
+                    return true;
+                }
+                // An expired reservation: nobody confirmed this delivery.
             }
 
-            $seen[] = $deliveryId;
-            $seen = array_slice($seen, -self::RECENT_DELIVERIES_KEPT);
+            $kept[] = ['id' => $deliveryId, 'at' => $now];
             try {
-                $this->settings->setInternal(self::RECENT_DELIVERIES_KEY, (string) json_encode($seen));
+                $this->writeDeliveries(array_slice($kept, -self::RECENT_DELIVERIES_KEPT));
             } catch (\Throwable) {
                 // An install predating the setting: handled, just not remembered.
             }
@@ -196,10 +217,38 @@ class GitHubWebhookService
     }
 
     /**
-     * Takes back a delivery isRepeatedDelivery() just recorded, when acting
+     * Confirms a delivery isRepeatedDelivery() reserved: the event was acted
+     * on, so from now on it is a repeat for good (#1878). Best effort — when
+     * this fails the reservation simply lapses, and a redelivery after that
+     * is acted on once more: a push resolves to the head already installed or
+     * queued, a release is queued again (ARCHITECTURE.md, « The branch's head »).
+     */
+    public function confirmDelivery(string $deliveryId): void
+    {
+        $deliveryId = strtolower(trim($deliveryId));
+        if ($deliveryId === '') {
+            return;
+        }
+
+        $this->underDeliveryLock(function () use ($deliveryId): void {
+            $entries = $this->readDeliveries();
+            foreach ($entries as $index => $entry) {
+                if ($entry['id'] === $deliveryId && $entry['at'] !== null) {
+                    $entries[$index]['at'] = null;
+                    $this->writeDeliveries($entries);
+
+                    return;
+                }
+            }
+        });
+    }
+
+    /**
+     * Takes back a delivery isRepeatedDelivery() just reserved, when acting
      * on it failed (#1877 review): the request then answers 500, GitHub
      * retries it, and that retry must be acted on rather than refused as a
-     * repeat. Best effort, like the recording itself.
+     * repeat. Best effort, like the recording itself — and when it fails, the
+     * reservation lapses by itself after DELIVERY_RESERVATION_SECONDS (#1878).
      */
     public function forgetDelivery(string $deliveryId): void
     {
@@ -208,6 +257,24 @@ class GitHubWebhookService
             return;
         }
 
+        $this->underDeliveryLock(function () use ($deliveryId): void {
+            $entries = $this->readDeliveries();
+            $kept = array_values(array_filter(
+                $entries,
+                static fn(array $entry): bool => $entry['id'] !== $deliveryId
+            ));
+            if (count($kept) !== count($entries)) {
+                $this->writeDeliveries($kept);
+            }
+        });
+    }
+
+    /**
+     * Runs $work under the deliveries lock, swallowing everything: the
+     * failure being reported matters more than this clean-up.
+     */
+    private function underDeliveryLock(callable $work): void
+    {
         $pdo = $this->updateHistoryRepository->connection();
         try {
             if (!AdvisoryLock::acquire($pdo, self::DELIVERY_LOCK_NAME, 2)) {
@@ -218,18 +285,51 @@ class GitHubWebhookService
         }
 
         try {
-            $this->settings->clearCache();
-            $seen = json_decode((string) ($this->settings->get(self::RECENT_DELIVERIES_KEY) ?: ''), true);
-            if (!is_array($seen) || !in_array($deliveryId, $seen, true)) {
-                return;
-            }
-            $kept = array_values(array_filter($seen, static fn($id): bool => $id !== $deliveryId));
-            $this->settings->setInternal(self::RECENT_DELIVERIES_KEY, (string) json_encode($kept));
+            $work();
         } catch (\Throwable) {
-            // The failure being reported matters more than this cleanup.
+            // See above.
         } finally {
             AdvisoryLock::release($pdo, self::DELIVERY_LOCK_NAME);
         }
+    }
+
+    /**
+     * The remembered deliveries, oldest first: `at` is null for a confirmed
+     * one, the reservation's Unix time for one nobody confirmed yet. Read
+     * again from the store each time — the settings cache was loaded when
+     * this process booted, before the lock; another process may have written
+     * the list since, and a stale read written back would drop its identifier
+     * (#1877 review). A list written before #1878 holds plain identifiers,
+     * which read as confirmed.
+     *
+     * @return list<array{id: string, at: ?int}>
+     */
+    private function readDeliveries(): array
+    {
+        $this->settings->clearCache();
+        $stored = json_decode((string) ($this->settings->get(self::RECENT_DELIVERIES_KEY) ?: ''), true);
+        $entries = [];
+        foreach (is_array($stored) ? $stored : [] as $item) {
+            if (is_string($item)) {
+                $entries[] = ['id' => $item, 'at' => null];
+            } elseif (is_array($item) && is_string($item['id'] ?? null) && is_int($item['at'] ?? null)) {
+                $entries[] = ['id' => $item['id'], 'at' => $item['at']];
+            }
+        }
+
+        return $entries;
+    }
+
+    /**
+     * @param list<array{id: string, at: ?int}> $entries
+     */
+    private function writeDeliveries(array $entries): void
+    {
+        $stored = array_map(
+            static fn(array $entry): string|array => $entry['at'] === null ? $entry['id'] : $entry,
+            $entries
+        );
+        $this->settings->setInternal(self::RECENT_DELIVERIES_KEY, (string) json_encode($stored));
     }
 
     /**
