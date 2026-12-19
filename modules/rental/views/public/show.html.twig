@@ -113,7 +113,7 @@
                 <div class="card-body">
                     <h2 class="h5 mb-3">Galerie photo</h2>
                     <a href="/locations/{{ asset.slug }}/galerie" class="d-block text-decoration-none">
-                        <img src="{{ gallery_cover_url }}" alt="Photo de {{ asset.name }}"
+                        <img src="{{ gallery_cover_url }}" alt="{{ asset.name }}"
                              class="img-fluid rounded w-100" style="max-height:20rem;object-fit:cover;" loading="lazy">
                         <span class="d-inline-block mt-2">
                             {{ gallery_photo_count > 1 ? 'Voir les ' ~ gallery_photo_count ~ ' photos' : 'Voir la photo' }}
