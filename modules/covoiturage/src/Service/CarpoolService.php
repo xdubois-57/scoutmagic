@@ -49,9 +49,26 @@ class CarpoolService
         private OfferRepository $offers,
         private SectionService $sections,
         private MemberService $members,
-        private ?CalendarEventLookupInterface $calendar = null
+        private ?CalendarEventLookupInterface $calendar = null,
+        /**
+         * Who each carpool is for (#1893). Left out, no event can be
+         * checked for its level, and a carpool linked to events is refused:
+         * the safe reading.
+         */
+        ?CarpoolAudience $audience = null
     ) {
+        $this->audience = $audience ?? new CarpoolAudience();
     }
+
+    private CarpoolAudience $audience;
+
+    public const MIXED_LEVELS_REFUSED = 'Ces évènements sont sur des calendriers de visibilités différentes '
+        . '(public, animateurs, Staff d\'U) : un covoiturage commun montrerait aux uns l\'activité réservée aux '
+        . 'autres. Organisez un covoiturage par niveau de visibilité.';
+
+    public const WIDENING_TO_FREE_TRIP = 'Sans évènement lié, ce covoiturage devient un trajet libre : tous les '
+        . 'membres identifiés le verront, et plus seulement les familles des évènements. Cochez la confirmation '
+        . 'pour l\'enregistrer ainsi, ou liez-lui à nouveau un évènement.';
 
     /**
      * The section a carpool created by this viewer is managed by, beside the
@@ -389,6 +406,21 @@ class CarpoolService
         $events = $this->resolveEvents($eventIds, $viewer);
         if (count($events) !== count($eventIds)) {
             throw new CarpoolException('Un des évènements choisis n\'existe plus ou ne vous est pas visible.');
+        }
+        // The audience is the events' (#1893): never one built from levels
+        // that would show an animateurs' activity to the families.
+        if ($eventIds !== [] && !$this->audience->isHomogeneous($eventIds)) {
+            throw new CarpoolException(self::MIXED_LEVELS_REFUSED);
+        }
+        // Dropping every event opens the carpool to the whole unit: said,
+        // and confirmed, never done in passing.
+        if (
+            $existing !== null
+            && $existing->events !== []
+            && $eventIds === []
+            && ($input['confirm_free_trip'] ?? '') !== '1'
+        ) {
+            throw new AudienceWideningException(self::WIDENING_TO_FREE_TRIP);
         }
 
         // One event, one carpool: offer to join the one that exists.

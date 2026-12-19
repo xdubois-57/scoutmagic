@@ -7549,6 +7549,11 @@ $calendarEventLookupForOthers = null;
 // consumers.
 $calendarSectionEventLookupForOthers = null;
 
+// Who a calendar event concerns — « Mes évènements », as the calendar
+// decides it (ARCHITECTURE.md §7.5, issue #1893): what the carpool module
+// shows a carpool to. Set in calendar's block; null with the module off.
+$calendarEventAudienceForOthers = null;
+
 // Optional dependency on the finance module (ARCHITECTURE.md §7.5) for
 // keeping a document as a receipt on one of the unit's accounts — set in
 // finance's own block below. The fees module's federation invoice is the
@@ -8490,6 +8495,11 @@ if ($isEnabled('calendar')) {
         // set rather than in a year picked for them.
         $authorizationYearService,
         $calendarDescriptionEnrichers
+    );
+    $calendarEventAudienceForOthers = new \Modules\Calendar\Service\EventAudienceLookup(
+        $calendarService,
+        $calendarEventRepo,
+        $calendarPersonalFeedService
     );
     $calendarPickerService = new \Modules\Calendar\Service\CalendarPickerService(
         $calendarService,
@@ -12620,6 +12630,11 @@ if ($isEnabled('covoiturage')) {
     $covoiturageCarpoolRepo = new \Modules\Covoiturage\Repository\CarpoolRepository($pdo);
     $covoiturageOfferRepo = new \Modules\Covoiturage\Repository\OfferRepository($pdo, $encryptionService);
     $covoiturageRequestRepo = new \Modules\Covoiturage\Repository\SeatRequestRepository($pdo, $encryptionService);
+    // Who each carpool is for (#1893): the events' « Mes évènements »,
+    // through the calendar's contract — null with calendar off, which
+    // closes every carpool linked to an event to all but its managers and
+    // participants rather than opening it.
+    $covoiturageAudience = new \Modules\Covoiturage\Service\CarpoolAudience($calendarEventAudienceForOthers ?? null);
     $covoiturageBoard = new \Modules\Covoiturage\Service\CarpoolBoard(
         $covoiturageCarpoolRepo,
         $covoiturageOfferRepo,
@@ -12627,7 +12642,8 @@ if ($isEnabled('covoiturage')) {
         $settingService,
         $sectionService,
         $memberService,
-        $userAccountRepo
+        $userAccountRepo,
+        $covoiturageAudience
     );
     $covoiturageViewers = new \Modules\Covoiturage\Service\CarpoolViewerResolver(
         $scoutYearResolver,
@@ -12684,7 +12700,8 @@ if ($isEnabled('covoiturage')) {
                 $covoiturageOfferRepo,
                 $sectionService,
                 $memberService,
-                $calendarServiceForOthers
+                $calendarServiceForOthers,
+                $covoiturageAudience
             ),
             $covoiturageBoard,
             $sectionService,
@@ -12739,6 +12756,14 @@ if ($isEnabled('covoiturage')) {
         $userAccountRepo,
         (string) ($settingService->get('base_url') ?? '')
     ));
+
+    // A carpool to come that its families no longer see — events of mixed
+    // levels or lost (#1893): the Staff d'U is told here, its organisers on
+    // their own page.
+    $attentionProviders[] = new \Modules\Covoiturage\Service\CarpoolAttentionProvider(
+        $covoiturageCarpoolRepo,
+        $covoiturageAudience
+    );
 
     // The organiser's form draws a map: the CSP has to let the tiles in.
     $mapTileOrigin = \Core\Geo\MapTiles::ORIGIN;

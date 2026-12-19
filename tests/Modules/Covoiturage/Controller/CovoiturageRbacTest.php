@@ -35,6 +35,7 @@ use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 use Tests\Modules\Covoiturage\CovoiturageTestHelper as H;
 use Tests\Modules\Covoiturage\FakeCalendar;
+use Tests\Modules\Covoiturage\FakeEventAudience;
 use Tests\TestTwig;
 use Twig\Environment;
 use Core\Member\Repository\MemberProfileRepository;
@@ -97,7 +98,7 @@ final class CovoiturageRbacTest extends TestCase
         $offers = new OfferRepository($this->pdo, $encryption);
         $requests = new SeatRequestRepository($this->pdo, $encryption);
         $sections = H::sections($this->pdo);
-        $board = new CarpoolBoard($carpools, $offers, $requests, $settings, $sections);
+        $board = new CarpoolBoard($carpools, $offers, $requests, $settings, $sections, null, null, FakeEventAudience::openAudience());
         $viewers = new CarpoolViewerResolver(new ScoutYearResolver(
             new ScoutYearService($this->pdo),
             $settings,
@@ -131,7 +132,7 @@ final class CovoiturageRbacTest extends TestCase
         $this->board = $board;
         $this->sections = $sections;
         $this->viewers = $viewers;
-        $this->service = new CarpoolService($carpools, $offers, $sections, H::members($this->pdo), new FakeCalendar([]));
+        $this->service = new CarpoolService($carpools, $offers, $sections, H::members($this->pdo), new FakeCalendar([]), FakeEventAudience::openAudience());
         $this->organizer = new CarpoolOrganizerController(
             $twig,
             $carpools,
@@ -754,7 +755,8 @@ final class CovoiturageRbacTest extends TestCase
                 new OfferRepository($this->pdo, H::encryption()),
                 $this->sections,
                 H::members($this->pdo),
-                new FakeCalendar(array_values($events))
+                new FakeCalendar(array_values($events)),
+                FakeEventAudience::openAudience()
             ),
             $this->board,
             $this->sections,

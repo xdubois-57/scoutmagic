@@ -1,0 +1,392 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Modules\Covoiturage\Controller;
+
+use Core\Config\AppConfig;
+use Core\Config\ScoutYearService;
+use Core\Config\SettingRepository;
+use Core\Config\SettingService;
+use Core\Http\FrontController;
+use Core\Http\Request;
+use Core\Http\Response;
+use Core\Http\Router;
+use Core\Import\MemberYearRepository;
+use Core\ScoutYear\ScoutYearResolver;
+use Core\Security\AuthSession;
+use Core\Security\Role;
+use Modules\Calendar\Api\EventAudienceLookupInterface as Levels;
+use Modules\Calendar\Api\EventSummary;
+use Modules\Covoiturage\Controller\CarpoolController;
+use Modules\Covoiturage\Controller\CarpoolOrganizerController;
+use Modules\Covoiturage\Repository\CarpoolEvent;
+use Modules\Covoiturage\Repository\CarpoolRepository;
+use Modules\Covoiturage\Repository\OfferRepository;
+use Modules\Covoiturage\Repository\SeatRequestRepository;
+use Modules\Covoiturage\Service\CarpoolAttentionProvider;
+use Modules\Covoiturage\Service\CarpoolAudience;
+use Modules\Covoiturage\Service\CarpoolBoard;
+use Modules\Covoiturage\Service\CarpoolService;
+use Modules\Covoiturage\Service\CarpoolViewerResolver;
+use Modules\Covoiturage\Service\OfferService;
+use PHPUnit\Framework\TestCase;
+use Tests\DatabaseTestHelper;
+use Tests\Modules\Covoiturage\CovoiturageTestHelper as H;
+use Tests\Modules\Covoiturage\FakeCalendar;
+use Tests\Modules\Covoiturage\FakeEventAudience;
+use Tests\TestTwig;
+
+/**
+ * Issue #1893 through the real Router: a carpool linked to the Louveteaux'
+ * party is opened by the Louveteaux families, its managers and those
+ * already on it — and by nobody else, by NO route: the list, the page, the
+ * forms, the offers, the requests and the travel lookup all answer
+ * « introuvable » to a Baladins family, as for an id that never existed.
+ */
+#[\PHPUnit\Framework\Attributes\Group('database')]
+final class CarpoolAudienceRoutesTest extends TestCase
+{
+    private const LOUVETEAUX = 'louveteaux@test.be';
+    private const BALADINS = 'baladins@test.be';
+    private const EVENT = 801;
+    private const CHIEFS_EVENT = 802;
+
+    private \PDO $pdo;
+    private int $louveteauxParent;
+    private int $baladinsParent;
+    private int $driver;
+    private int $carpoolId;
+    private int $offerId;
+    private int $requestId;
+    private FakeEventAudience $calendar;
+
+    protected function setUp(): void
+    {
+        $this->pdo = DatabaseTestHelper::createTestDatabase();
+        H::createTables($this->pdo);
+        $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES ('2026-2027', '2026-09-01', '2027-08-31', 1)");
+        $this->louveteauxParent = $this->account(self::LOUVETEAUX);
+        $this->baladinsParent = $this->account(self::BALADINS);
+        $this->driver = $this->account('conducteur@test.be');
+
+        $this->carpoolId = H::carpool($this->pdo, 10, 11, [new CarpoolEvent(self::EVENT, 'Fête — Louveteaux', 20, 'Louveteaux')]);
+        $this->offerId = H::offer($this->pdo, $this->carpoolId, $this->driver);
+        $this->requestId = H::request($this->pdo, $this->offerId, $this->louveteauxParent, ['Tom Leroy']);
+
+        $this->calendar = new FakeEventAudience(
+            [self::EVENT => Levels::LEVEL_PUBLIC, self::CHIEFS_EVENT => Levels::LEVEL_CHIEF],
+            [self::LOUVETEAUX => [self::EVENT], 'conducteur@test.be' => [self::EVENT]]
+        );
+
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+    }
+
+    protected function tearDown(): void
+    {
+        AuthSession::logout();
+    }
+
+    /**
+     * Every route that reaches a carpool, by its own id or through an offer
+     * or a request.
+     *
+     * @return array<string, array{string, string, string, string}>
+     */
+    public static function memberRoutes(): array
+    {
+        return [
+            'page' => ['GET', '/covoiturage/{id}', 'show', 'carpool'],
+            'offer form' => ['GET', '/covoiturage/{id}/proposer', 'offerForm', 'carpool'],
+            'offer' => ['POST', '/covoiturage/{id}/proposer', 'storeOffer', 'carpool'],
+            'travel' => ['GET', '/covoiturage/{id}/trajet', 'travel', 'carpool'],
+            'edit car' => ['GET', '/covoiturage/voitures/{id}/modifier', 'editOffer', 'offer'],
+            'update car' => ['POST', '/covoiturage/voitures/{id}/modifier', 'updateOffer', 'offer'],
+            'cancel car' => ['POST', '/covoiturage/voitures/{id}/retirer', 'cancelOffer', 'offer'],
+            'ask a seat' => ['POST', '/covoiturage/voitures/{id}/demander', 'requestSeats', 'offer'],
+            'accept' => ['POST', '/covoiturage/demandes/{id}/accepter', 'accept', 'request'],
+            'refuse' => ['POST', '/covoiturage/demandes/{id}/refuser', 'refuse', 'request'],
+            'revoke' => ['POST', '/covoiturage/demandes/{id}/retirer-la-place', 'revoke', 'request'],
+            'withdraw' => ['POST', '/covoiturage/demandes/{id}/annuler', 'withdraw', 'request'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('memberRoutes')]
+    public function testAFamilyOfAnotherSectionFindsNothingByAnyRoute(string $method, string $path, string $action, string $target): void
+    {
+        AuthSession::login($this->baladinsParent, self::BALADINS, Role::IDENTIFIED->value);
+
+        $response = $this->handle($method, $path, $action, $target);
+
+        $this->assertSame(404, $response->getStatusCode(), "{$method} {$path}");
+        $this->assertStringNotContainsString('Fête', $response->getBody());
+        $this->assertStringNotContainsString('Sophie Martin', $response->getBody());
+    }
+
+    public function testTheListShowsTheCarpoolToItsFamiliesOnly(): void
+    {
+        AuthSession::login($this->baladinsParent, self::BALADINS, Role::IDENTIFIED->value);
+        $this->assertStringNotContainsString('Fête — Louveteaux', $this->handle('GET', '/covoiturage', 'index')->getBody());
+
+        // A trip without an event stays everybody's.
+        H::carpool($this->pdo, 12, null, [], null, 'Gare de Wavre');
+        $this->assertStringContainsString('Gare de Wavre', $this->handle('GET', '/covoiturage', 'index')->getBody());
+
+        AuthSession::login($this->account('autre-louveteaux@test.be'), 'autre-louveteaux@test.be', Role::IDENTIFIED->value);
+        $this->calendar = new FakeEventAudience(
+            [self::EVENT => Levels::LEVEL_PUBLIC],
+            ['autre-louveteaux@test.be' => [self::EVENT]]
+        );
+        $this->assertStringContainsString('Fête — Louveteaux', $this->handle('GET', '/covoiturage', 'index')->getBody());
+        $this->assertSame(200, $this->handle('GET', '/covoiturage/{id}', 'show', 'carpool')->getStatusCode());
+    }
+
+    /**
+     * The maintainer's decision on #1893: a family already on the trip keeps
+     * it when it leaves the audience — here, its event moved to a calendar
+     * reserved to the animateurs — and can still withdraw.
+     */
+    public function testAFamilyAlreadyOnTheTripKeepsItAndCanWithdraw(): void
+    {
+        $this->calendar = new FakeEventAudience([self::EVENT => Levels::LEVEL_CHIEF], []);
+        AuthSession::login($this->louveteauxParent, self::LOUVETEAUX, Role::IDENTIFIED->value);
+
+        $this->assertSame(200, $this->handle('GET', '/covoiturage/{id}', 'show', 'carpool')->getStatusCode());
+        $this->assertStringContainsString('Fête — Louveteaux', $this->handle('GET', '/covoiturage', 'index')->getBody());
+
+        $response = $this->handle('POST', '/covoiturage/demandes/{id}/annuler', 'withdraw', 'request');
+        $this->assertNotSame(404, $response->getStatusCode());
+        // A withdrawn request is deleted, not kept with a status.
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM carpool_requests WHERE id = ' . $this->requestId)->fetchColumn());
+    }
+
+    public function testTheDriverKeepsTheCarpoolOfTheirCar(): void
+    {
+        $this->calendar = new FakeEventAudience([], []);
+        AuthSession::login($this->driver, 'conducteur@test.be', Role::IDENTIFIED->value);
+
+        $this->assertSame(200, $this->handle('GET', '/covoiturage/{id}', 'show', 'carpool')->getStatusCode());
+        $this->assertSame(200, $this->handle('GET', '/covoiturage/voitures/{id}/modifier', 'editOffer', 'offer')->getStatusCode());
+    }
+
+    public function testAChiefOfAnotherSectionNeitherSeesNorEditsIt(): void
+    {
+        $chief = $this->account('chef-baladins@test.be');
+        AuthSession::login($chief, 'chef-baladins@test.be', Role::CHIEF->value);
+
+        $this->assertStringNotContainsString('Fête — Louveteaux', $this->handle('GET', '/covoiturage/organiser', 'index')->getBody());
+        foreach (
+            [
+                ['GET', '/covoiturage/organiser/{id}/modifier', 'edit'],
+                ['POST', '/covoiturage/organiser/{id}/modifier', 'update'],
+                ['POST', '/covoiturage/organiser/{id}/supprimer', 'delete'],
+            ] as [$method, $path, $action]
+        ) {
+            $this->assertSame(404, $this->handle($method, $path, $action, 'carpool')->getStatusCode(), "{$method} {$path}");
+        }
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM carpools WHERE id = ' . $this->carpoolId)->fetchColumn());
+    }
+
+    /**
+     * A carpool whose events are of different levels is closed to its
+     * families; its organiser keeps it, and is told why — on their list, on
+     * the form, and the Staff d'U on « Points d'attention ».
+     */
+    public function testAMixedCarpoolIsClosedToFamiliesAndItsOrganiserIsTold(): void
+    {
+        (new CarpoolRepository($this->pdo))->replaceEvents($this->carpoolId, [
+            new CarpoolEvent(self::EVENT, 'Fête — Louveteaux', 20, 'Louveteaux'),
+            new CarpoolEvent(self::CHIEFS_EVENT, 'Réunion des animateurs', null, null),
+        ]);
+        $creator = $this->account('createur@test.be');
+        $this->pdo->exec('UPDATE carpools SET created_by_user_account_id = ' . $creator);
+
+        $family = $this->account('famille@test.be');
+        $this->calendar = new FakeEventAudience(
+            [self::EVENT => Levels::LEVEL_PUBLIC, self::CHIEFS_EVENT => Levels::LEVEL_CHIEF],
+            ['famille@test.be' => [self::EVENT]]
+        );
+        AuthSession::login($family, 'famille@test.be', Role::IDENTIFIED->value);
+        $this->assertSame(404, $this->handle('GET', '/covoiturage/{id}', 'show', 'carpool')->getStatusCode());
+
+        AuthSession::login($creator, 'createur@test.be', Role::CHIEF->value);
+        $warning = 'calendriers de visibilités différentes';
+        $this->assertStringContainsString($warning, html_entity_decode($this->handle('GET', '/covoiturage/organiser', 'index')->getBody(), ENT_QUOTES));
+        $form = $this->handle('GET', '/covoiturage/organiser/{id}/modifier', 'edit', 'carpool');
+        $this->assertSame(200, $form->getStatusCode());
+        $this->assertStringContainsString($warning, html_entity_decode($form->getBody(), ENT_QUOTES));
+
+        $points = (new CarpoolAttentionProvider(new CarpoolRepository($this->pdo), new CarpoolAudience($this->calendar)))
+            ->collect(1);
+        $this->assertCount(1, $points);
+        $this->assertStringContainsString('est masqué aux familles', $points[0]->title);
+        $this->assertSame('/covoiturage/organiser/' . $this->carpoolId . '/modifier', $points[0]->actionUrl);
+    }
+
+    public function testASoundCarpoolRaisesNoAttentionPoint(): void
+    {
+        $points = (new CarpoolAttentionProvider(new CarpoolRepository($this->pdo), new CarpoolAudience($this->calendar)))
+            ->collect(1);
+
+        $this->assertSame([], $points);
+    }
+
+    /**
+     * Saving a carpool without its events opens it to the whole unit: the
+     * organiser is asked first, and nothing changes until they confirm.
+     */
+    public function testDroppingEveryEventAsksForAnExplicitConfirmation(): void
+    {
+        $creator = $this->account('createur@test.be');
+        $this->pdo->exec('UPDATE carpools SET created_by_user_account_id = ' . $creator);
+        AuthSession::login($creator, 'createur@test.be', Role::CHIEF->value);
+        $body = [
+            'address' => 'Plaine de Basse-Wavre',
+            'outbound_date' => H::day(10),
+            'return_date' => H::day(11),
+        ];
+
+        $refused = $this->handle('POST', '/covoiturage/organiser/{id}/modifier', 'update', 'carpool', $body);
+        $this->assertSame(200, $refused->getStatusCode());
+        $this->assertStringContainsString('confirm_free_trip', $refused->getBody());
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM carpool_events WHERE carpool_id = ' . $this->carpoolId)->fetchColumn());
+
+        $saved = $this->handle('POST', '/covoiturage/organiser/{id}/modifier', 'update', 'carpool', $body + ['confirm_free_trip' => '1']);
+        $this->assertSame(302, $saved->getStatusCode());
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM carpool_events WHERE carpool_id = ' . $this->carpoolId)->fetchColumn());
+    }
+
+    public function testEventsOfDifferentLevelsAreRefusedWhenSaving(): void
+    {
+        $creator = $this->account('createur@test.be');
+        $this->pdo->exec('UPDATE carpools SET created_by_user_account_id = ' . $creator);
+        AuthSession::login($creator, 'createur@test.be', Role::CHIEF->value);
+
+        $response = $this->handle('POST', '/covoiturage/organiser/{id}/modifier', 'update', 'carpool', [
+            'event_ids' => [self::EVENT, self::CHIEFS_EVENT],
+            'address' => 'Plaine de Basse-Wavre',
+            'outbound_date' => H::day(10),
+            'return_date' => H::day(11),
+        ]);
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringContainsString('calendriers de visibilités différentes', html_entity_decode($response->getBody(), ENT_QUOTES));
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM carpool_events WHERE carpool_id = ' . $this->carpoolId)->fetchColumn());
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    private function handle(string $method, string $path, string $action, string $target = 'carpool', array $body = []): Response
+    {
+        $id = match ($target) {
+            'offer' => $this->offerId,
+            'request' => $this->requestId,
+            default => $this->carpoolId,
+        };
+        $isOrganizer = str_starts_with($path, '/covoiturage/organiser');
+        $class = $isOrganizer ? CarpoolOrganizerController::class : CarpoolController::class;
+        $floor = $isOrganizer ? 'chief' : 'identified';
+
+        $router = new Router();
+        $router->addRoute($method, $path, $class, $action, $floor);
+        $configFile = sys_get_temp_dir() . '/test_covoiturage_config_' . uniqid() . '.php';
+        file_put_contents($configFile, "<?php\nreturn ['site_name' => 'Test', 'debug' => false];");
+        $front = new FrontController($router, $this->twig(), new AppConfig($configFile));
+        $front->registerController($class, $isOrganizer ? $this->organizer() : $this->members());
+
+        if ($method === 'POST') {
+            $body['_csrf_token'] = \Core\Security\CsrfGuard::generateToken();
+        }
+
+        return $front->handle(new Request($method, str_replace('{id}', (string) $id, $path), [], $body, [], []));
+    }
+
+    private function members(): CarpoolController
+    {
+        return new CarpoolController(
+            $this->twig(),
+            new CarpoolRepository($this->pdo),
+            new OfferRepository($this->pdo, H::encryption()),
+            new SeatRequestRepository($this->pdo, H::encryption()),
+            $this->board(),
+            new OfferService(new OfferRepository($this->pdo, H::encryption()), new SeatRequestRepository($this->pdo, H::encryption()), $this->pdo),
+            $this->viewers()
+        );
+    }
+
+    private function organizer(): CarpoolOrganizerController
+    {
+        $audience = new CarpoolAudience($this->calendar);
+
+        return new CarpoolOrganizerController(
+            $this->twig(),
+            new CarpoolRepository($this->pdo),
+            new CarpoolService(
+                new CarpoolRepository($this->pdo),
+                new OfferRepository($this->pdo, H::encryption()),
+                H::sections($this->pdo),
+                H::members($this->pdo),
+                new FakeCalendar([
+                    new EventSummary(self::EVENT, 'Fête — Louveteaux', 'Louveteaux', H::day(10), H::day(10), null, 'Plaine de Basse-Wavre', 20, 'Louveteaux'),
+                    new EventSummary(self::CHIEFS_EVENT, 'Réunion des animateurs', 'Animateurs', H::day(10), H::day(10), null, 'Plaine de Basse-Wavre'),
+                ]),
+                $audience
+            ),
+            $this->board(),
+            H::sections($this->pdo),
+            $this->viewers()
+        );
+    }
+
+    private function board(): CarpoolBoard
+    {
+        return new CarpoolBoard(
+            new CarpoolRepository($this->pdo),
+            new OfferRepository($this->pdo, H::encryption()),
+            new SeatRequestRepository($this->pdo, H::encryption()),
+            new SettingService(new SettingRepository($this->pdo)),
+            H::sections($this->pdo),
+            null,
+            null,
+            new CarpoolAudience($this->calendar)
+        );
+    }
+
+    private function viewers(): CarpoolViewerResolver
+    {
+        return new CarpoolViewerResolver(new ScoutYearResolver(
+            new ScoutYearService($this->pdo),
+            new SettingService(new SettingRepository($this->pdo)),
+            new MemberYearRepository($this->pdo)
+        ));
+    }
+
+    private function twig(): \Twig\Environment
+    {
+        $twig = TestTwig::create(
+            ['covoiturage' => dirname(__DIR__, 4) . '/modules/covoiturage/views'],
+            ['param' => static fn(string $key): string => 'Test Unit']
+        );
+        $twig->addGlobal('site_name', 'Test Unit');
+        $twig->addGlobal('is_authenticated', true);
+        $twig->addGlobal('current_user_role', 'identified');
+        $twig->addGlobal('config_mode', false);
+        $twig->addGlobal('cookie_consent_given', true);
+        $twig->addGlobal('menus', null);
+        $twig->addGlobal('current_path', '/');
+
+        return $twig;
+    }
+
+    private function account(string $email): int
+    {
+        $encryption = H::encryption();
+        $this->pdo->prepare('INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES (?, ?)')
+            ->execute([$encryption->encrypt($email, 'user_accounts.email'), $encryption->blindIndex($email, 'email')]);
+
+        return (int) $this->pdo->lastInsertId();
+    }
+}

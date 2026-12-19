@@ -70,7 +70,7 @@ class CarpoolController extends AbstractController
      */
     public function show(Request $request, array $params): Response
     {
-        $carpool = $this->carpools->findById((int) ($params['id'] ?? 0));
+        $carpool = $this->consultableCarpool((int) ($params['id'] ?? 0));
         if ($carpool === null) {
             return $this->notFound();
         }
@@ -96,7 +96,7 @@ class CarpoolController extends AbstractController
      */
     public function offerForm(Request $request, array $params): Response
     {
-        $carpool = $this->carpools->findById((int) ($params['id'] ?? 0));
+        $carpool = $this->consultableCarpool((int) ($params['id'] ?? 0));
         if ($carpool === null) {
             return $this->notFound();
         }
@@ -109,7 +109,7 @@ class CarpoolController extends AbstractController
      */
     public function storeOffer(Request $request, array $params): Response
     {
-        $carpool = $this->carpools->findById((int) ($params['id'] ?? 0));
+        $carpool = $this->consultableCarpool((int) ($params['id'] ?? 0));
         if ($carpool === null) {
             return $this->notFound();
         }
@@ -260,7 +260,7 @@ class CarpoolController extends AbstractController
     {
         $seatRequest = $this->requests->findById((int) ($params['id'] ?? 0));
         $offer = $seatRequest !== null ? $this->offers->findById($seatRequest->offerId) : null;
-        $carpool = $offer !== null ? $this->carpools->findById($offer->carpoolId) : null;
+        $carpool = $offer !== null ? $this->consultableCarpool($offer->carpoolId) : null;
         if ($seatRequest === null || $offer === null || $carpool === null) {
             return $this->notFound();
         }
@@ -381,7 +381,7 @@ class CarpoolController extends AbstractController
      */
     public function travel(Request $request, array $params): Response
     {
-        $carpool = $this->carpools->findById((int) ($params['id'] ?? 0));
+        $carpool = $this->consultableCarpool((int) ($params['id'] ?? 0));
         if ($carpool === null) {
             return $this->notFound();
         }
@@ -418,7 +418,26 @@ class CarpoolController extends AbstractController
     {
         $offer = $this->offers->findById((int) ($params['id'] ?? 0));
 
-        return [$offer, $offer !== null ? $this->carpools->findById($offer->carpoolId) : null];
+        $carpool = $offer !== null ? $this->consultableCarpool($offer->carpoolId) : null;
+
+        return $carpool !== null ? [$offer, $carpool] : [null, null];
+    }
+
+    /**
+     * The carpool behind an id, or null when it does not exist OR the
+     * reader may not open it (#1893) — one answer for both, so a refused
+     * reader gets the same « introuvable » as for an id that never existed
+     * and learns nothing of it. Every route of this controller reaches its
+     * carpool through here, the offer and request routes included.
+     */
+    private function consultableCarpool(int $id): ?Carpool
+    {
+        $carpool = $this->carpools->findById($id);
+        if ($carpool === null || !$this->board->mayConsult($carpool, $this->viewer())) {
+            return null;
+        }
+
+        return $carpool;
     }
 
     private function carpoolUrl(Carpool $carpool, Offer $offer): string

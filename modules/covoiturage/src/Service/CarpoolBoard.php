@@ -52,8 +52,60 @@ class CarpoolBoard
         private SettingService $settings,
         private SectionService $sections,
         private ?MemberService $members = null,
-        private ?UserAccountRepository $accounts = null
+        private ?UserAccountRepository $accounts = null,
+        /**
+         * Who each carpool is for (#1893). Left out, it has no calendar to
+         * ask, and every carpool linked to an event is closed to all but
+         * its managers and participants: the safe reading, never the open
+         * one.
+         */
+        ?CarpoolAudience $audience = null
     ) {
+        $this->audience = $audience ?? new CarpoolAudience();
+    }
+
+    private CarpoolAudience $audience;
+
+    /**
+     * Whether $viewer may open $carpool at all (#1893) — asked by every
+     * route that shows a carpool or acts on it, before anything else is
+     * read, so a refused reader learns nothing, not even that it exists.
+     */
+    public function mayConsult(Carpool $carpool, CarpoolViewer $viewer): bool
+    {
+        [$offersByCarpool, $requestsByOffer] = $this->load([$carpool]);
+
+        return $this->consultable([$carpool], $viewer, $offersByCarpool, $requestsByOffer) !== [];
+    }
+
+    /**
+     * The carpools $viewer may open, in their order (#1893).
+     *
+     * @param list<Carpool> $carpools
+     * @param array<int, list<Offer>> $offersByCarpool
+     * @param array<int, list<SeatRequest>> $requestsByOffer
+     * @return list<Carpool>
+     */
+    private function consultable(
+        array $carpools,
+        CarpoolViewer $viewer,
+        array $offersByCarpool,
+        array $requestsByOffer
+    ): array {
+        $states = $this->audience->statesFor($carpools, $viewer);
+        $kept = [];
+        foreach ($carpools as $carpool) {
+            $participates = Participation::forAccount(
+                $viewer->accountId,
+                $offersByCarpool[$carpool->id] ?? [],
+                $requestsByOffer
+            ) !== [];
+            if ($viewer->mayConsult($carpool, $states[$carpool->id] ?? CarpoolAudience::UNRESOLVED, $participates)) {
+                $kept[] = $carpool;
+            }
+        }
+
+        return $kept;
     }
 
     public function retentionDays(): int
@@ -80,6 +132,9 @@ class CarpoolBoard
 
         $carpools = $this->carpools->findEndingOnOrAfter($since);
         [$offersByCarpool, $requestsByOffer] = $this->load($carpools);
+        // Filtered before a single row is built: what a reader may not open
+        // is neither listed nor counted (#1893).
+        $carpools = $this->consultable($carpools, $viewer, $offersByCarpool, $requestsByOffer);
 
         $upcoming = [];
         $past = [];
@@ -269,8 +324,9 @@ class CarpoolBoard
     }
 
     /**
-     * The organisers' list: every carpool to come, with its counts where
-     * the reader may see them.
+     * The organisers' list: every carpool to come that the reader may open
+     * (#1893), with its counts where the reader may see them, and what is
+     * wrong with its audience where the reader manages it.
      *
      * @return list<array<string, mixed>>
      */
@@ -279,7 +335,9 @@ class CarpoolBoard
         $today ??= new \DateTimeImmutable('today');
         $carpools = $this->carpools->findEndingOnOrAfter($today->format('Y-m-d'));
         [$offersByCarpool, $requestsByOffer] = $this->load($carpools);
+        $carpools = $this->consultable($carpools, $viewer, $offersByCarpool, $requestsByOffer);
         $names = $this->sectionNamesOf($carpools);
+        $problems = $this->audience->problemsOf($carpools);
 
         $rows = [];
         foreach ($carpools as $carpool) {
@@ -310,6 +368,10 @@ class CarpoolBoard
                 'dates' => $this->dates($carpool, $today),
                 'visible' => $visible,
                 'may_organize' => $viewer->mayOrganize($carpool),
+                // Said to whoever can repair it, and only to them.
+                'audience_problem' => $viewer->mayOrganize($carpool)
+                    ? self::audienceProblemText($problems[$carpool->id] ?? null)
+                    : null,
                 'cars' => $visible ? count($offers) : null,
                 'seats' => $visible ? $seats : null,
                 'taken' => $visible ? $taken : null,
@@ -319,6 +381,30 @@ class CarpoolBoard
         }
 
         return $rows;
+    }
+
+    /**
+     * What a manager is told about a carpool hidden from the families
+     * (#1893) — null when its audience is sound.
+     */
+    public function audienceProblem(Carpool $carpool): ?string
+    {
+        return self::audienceProblemText($this->audience->problemsOf([$carpool])[$carpool->id] ?? null);
+    }
+
+    public static function audienceProblemText(?string $problem): ?string
+    {
+        return match ($problem) {
+            CarpoolAudience::MIXED => 'Les familles ne voient plus ce covoiturage : ses évènements sont sur des '
+                . 'calendriers de visibilités différentes (public, animateurs, Staff d\'U). Seuls ses gestionnaires '
+                . 'et les personnes qui y ont déjà une voiture ou une demande le voient. Retirez les évènements '
+                . 'qui ne vont pas ensemble pour le rendre aux familles concernées.',
+            CarpoolAudience::UNRESOLVED => 'Les familles ne voient plus ce covoiturage : un de ses évènements est '
+                . 'introuvable dans le calendrier (supprimé, ou calendrier désactivé). Seuls ses gestionnaires et '
+                . 'les personnes qui y ont déjà une voiture ou une demande le voient. Retirez cet évènement pour '
+                . 'le rendre aux familles concernées.',
+            default => null,
+        };
     }
 
     /**

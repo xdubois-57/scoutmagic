@@ -37,6 +37,12 @@
         subtitle: 'Un covoiturage par sortie. Il fixe le lieu et les dates ; chaque famille y ajoute ensuite les places libres de sa voiture.',
     } only %}
 
+    {% if audience_problem %}
+        <div class="alert alert-warning" role="status">
+            <i class="bi bi-eye-slash" aria-hidden="true"></i> {{ audience_problem }}
+        </div>
+    {% endif %}
+
     {% if errors is not empty %}
         <div class="alert alert-danger" role="alert">
             {% for error in errors %}<div>{{ error }}</div>{% endfor %}
@@ -60,8 +66,20 @@
                 selected: selected_events,
                 placeholder: 'Chercher un évènement, un calendrier, une section…',
                 empty_label: 'Aucun évènement ne correspond.',
-                help: 'Cherchez par titre, par calendrier ou par section. Un évènement répliqué dans plusieurs calendriers — fête d\'unité, week-end de rentrée — se sélectionne autant de fois qu\'il apparaît : un seul covoiturage, une seule liste de voitures. Les animateurs de chacune des sections retenues voient les passagers.',
+                help: 'Cherchez par titre, par calendrier ou par section. Un évènement répliqué dans plusieurs calendriers — fête d\'unité, week-end de rentrée — se sélectionne autant de fois qu\'il apparaît : un seul covoiturage, une seule liste de voitures. Les animateurs de chacune des sections retenues voient les passagers. Le covoiturage n\'est visible que des personnes concernées par ces évènements, comme dans « Mes évènements » ; tous les évènements doivent donc avoir la même visibilité (public, animateurs ou Staff d\'U).',
             } only %}
+        {% endif %}
+
+        {# Dropping every event of a carpool opens it to the whole unit
+           (#1893): asked for once the server refused it, never ticked in
+           advance. #}
+        {% if free_trip_confirm %}
+            <div class="alert alert-warning small">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="confirm_free_trip" value="1" id="carpool-confirm-free-trip">
+                    <label class="form-check-label" for="carpool-confirm-free-trip">J'en fais un trajet libre, visible par tous les membres identifiés.</label>
+                </div>
+            </div>
         {% endif %}
 
         {# No « Section concernée » to choose any more (issue #650): the

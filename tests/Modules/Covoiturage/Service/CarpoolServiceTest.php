@@ -19,6 +19,7 @@ use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 use Tests\Modules\Covoiturage\CovoiturageTestHelper as H;
 use Tests\Modules\Covoiturage\FakeCalendar;
+use Tests\Modules\Covoiturage\FakeEventAudience;
 
 /**
  * Organising a carpool: who may, the two guards at creation, the place and
@@ -54,7 +55,8 @@ final class CarpoolServiceTest extends TestCase
                 new EventSummary(502, "Fête d'unité — Louveteaux", 'Louveteaux', H::day(20), H::day(20), null, 'Plaine de Basse-Wavre', 20, 'Louveteaux'),
                 new EventSummary(503, 'Week-end — Éclaireurs', 'Éclaireurs', H::day(30), H::day(31), null, 'Gîte de Han', 30, 'Éclaireurs'),
                 new EventSummary(504, 'Réunion', 'Animateurs', H::day(5), H::day(5), null, null, null, null),
-            ])
+            ]),
+            FakeEventAudience::openAudience()
         );
     }
 
@@ -143,7 +145,8 @@ final class CarpoolServiceTest extends TestCase
             H::members($this->pdo),
             new FakeCalendar([
                 new EventSummary(601, 'Hike', 'Pionniers', H::day(9) . ' 08:30:00', H::day(10) . ' 17:00:00'),
-            ])
+            ]),
+            FakeEventAudience::openAudience()
         );
 
         $this->assertSame(
