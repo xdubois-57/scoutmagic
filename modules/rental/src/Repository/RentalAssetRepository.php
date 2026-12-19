@@ -278,6 +278,24 @@ class RentalAssetRepository
      * — Service\RentalAssetService is what enforces that, since only it
      * knows which other tables reference an asset.
      */
+    /**
+     * Records that the asset has a photo album in the gallery module (issue
+     * #1891). Never reset: an emptied album still exists.
+     */
+    public function markPhotoAlbum(int $id): void
+    {
+        $this->pdo->prepare('UPDATE rental_assets SET has_photo_album = 1 WHERE id = ? AND has_photo_album = 0')
+            ->execute([$id]);
+    }
+
+    public function hasPhotoAlbum(int $id): bool
+    {
+        $stmt = $this->pdo->prepare('SELECT has_photo_album FROM rental_assets WHERE id = ?');
+        $stmt->execute([$id]);
+
+        return (int) $stmt->fetchColumn() === 1;
+    }
+
     public function delete(int $id): void
     {
         $stmt = $this->pdo->prepare('DELETE FROM rental_assets WHERE id = ?');

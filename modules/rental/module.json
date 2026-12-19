@@ -118,6 +118,36 @@
       }
     },
     {
+      "path": "/locations/{slug}/galerie",
+      "method": "GET",
+      "controller": "Modules\\Rental\\Controller\\RentalGalleryController",
+      "action": "show",
+      "menu": "notre_unite",
+      "role_min": "public",
+      "label": "",
+      "breadcrumb": {
+        "label": "Galerie photo",
+        "parents": [
+          "Notre unité"
+        ],
+        "ancestors": [
+          {
+            "label": "Locations",
+            "path": "/locations"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/locations/{slug}/galerie/media/{media_id}/{size}",
+      "method": "GET",
+      "controller": "Modules\\Rental\\Controller\\RentalGalleryController",
+      "action": "media",
+      "menu": "notre_unite",
+      "role_min": "public",
+      "label": ""
+    },
+    {
       "path": "/mes-locations",
       "method": "GET",
       "controller": "Modules\\Rental\\Controller\\RentalManagementController",
@@ -554,6 +584,57 @@
       "method": "POST",
       "controller": "Modules\\Rental\\Controller\\RentalManagementController",
       "action": "saveInformation",
+      "menu": "espace_animes",
+      "role_min": "identified",
+      "label": ""
+    },
+    {
+      "path": "/mes-locations/{slug}/galerie",
+      "method": "GET",
+      "controller": "Modules\\Rental\\Controller\\RentalGalleryController",
+      "action": "manage",
+      "menu": "espace_animes",
+      "role_min": "identified",
+      "label": "",
+      "breadcrumb": {
+        "label": "Galerie photo",
+        "parents": [
+          "Espace membres"
+        ]
+      }
+    },
+    {
+      "path": "/mes-locations/{slug}/galerie/photos",
+      "method": "POST",
+      "controller": "Modules\\Rental\\Controller\\RentalGalleryController",
+      "action": "upload",
+      "menu": "espace_animes",
+      "role_min": "identified",
+      "label": ""
+    },
+    {
+      "path": "/mes-locations/{slug}/galerie/photos/{media_id}/supprimer",
+      "method": "POST",
+      "controller": "Modules\\Rental\\Controller\\RentalGalleryController",
+      "action": "delete",
+      "menu": "espace_animes",
+      "role_min": "identified",
+      "label": ""
+    },
+    {
+      "path": "/mes-locations/{slug}/galerie/couverture",
+      "method": "POST",
+      "controller": "Modules\\Rental\\Controller\\RentalGalleryController",
+      "action": "cover",
+      "menu": "espace_animes",
+      "role_min": "identified",
+      "label": ""
+    },
+    {
+      "path": "/mes-locations/{slug}/galerie/ordre",
+      "method": "POST",
+      "controller": "Modules\\Rental\\Controller\\RentalGalleryController",
+      "action": "reorder",
       "menu": "espace_animes",
       "role_min": "identified",
       "label": ""

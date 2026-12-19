@@ -70,6 +70,12 @@ CREATE TABLE IF NOT EXISTS rental_assets (
     -- "Notre unité" menu — there is deliberately no per-asset menu entry,
     -- so this flag alone decides public reachability.
     is_public TINYINT(1) NOT NULL DEFAULT 0,
+    -- Whether the asset ever had a photo album in the gallery module (issue
+    -- #1891) — set on its first photo, never reset. The album itself lives
+    -- in the gallery's tables, which this module never reads; this flag is
+    -- what lets a permanent deletion refuse to go ahead while the gallery is
+    -- off, rather than leave photos behind that nothing points at any more.
+    has_photo_album TINYINT(1) NOT NULL DEFAULT 0,
 
     -- ── Booking constraints (module spec, iteration 3) ───────────────
     -- What a visitor may ASK for, as opposed to whether the asset is free.

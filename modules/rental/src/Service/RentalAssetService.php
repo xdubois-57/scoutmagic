@@ -11,6 +11,8 @@ namespace Modules\Rental\Service;
 use Core\Journal\JournalService;
 use Modules\Rental\Repository\RentalAsset;
 use Modules\Rental\Repository\RentalAssetRepository;
+use Modules\Rental\Gallery\RentalAssetAlbum;
+
 
 /**
  * Asset lifecycle: create, edit the "général" section, archive, restore.
@@ -59,7 +61,13 @@ class RentalAssetService
         private RentalAssetRepository $assetRepository,
         private RentalSlugGenerator $slugGenerator,
         private JournalService $journal,
-        private array $allowedTypes = self::DEFAULT_TYPES
+        private array $allowedTypes = self::DEFAULT_TYPES,
+        /**
+         * The asset's photo album (issue #1891), removed with the asset.
+         * Defaulted to one without the gallery, so existing constructions
+         * keep working — and refuse to delete an asset that has photos.
+         */
+        private RentalAssetAlbum $album = new RentalAssetAlbum()
     ) {
     }
 
@@ -261,10 +269,37 @@ class RentalAssetService
                 );
             }
 
+            // Its photos go with it, through the gallery (issue #1891). With
+            // the gallery off they cannot, and deleting the asset anyway
+            // would leave them stored with nothing pointing at them.
+            if (!$this->album->isAvailable() && $this->assetRepository->hasPhotoAlbum($assetId)) {
+                throw new RentalException(
+                    'Ce bien a une galerie photo : activez le module Galerie pour le supprimer avec ses photos, '
+                    . 'ou archivez-le.'
+                );
+            }
+
             $this->assetRepository->delete($assetId);
 
             return $asset;
         });
+
+        // After the row is gone and the lock released: removing stored
+        // photos cannot be rolled back, so it never happens for a deletion
+        // that was refused. The album is found by the asset's id, which
+        // outlives the row. A failure leaves the asset deleted and says so.
+        try {
+            $this->album->deleteAlbumOf($assetId);
+        } catch (\Throwable $e) {
+            $this->journal->log(
+                'rental',
+                'rental_asset_album_delete_failed',
+                'warning',
+                'Bien supprimé, mais sa galerie photo n\'a pas pu être supprimée : ' . $asset->name,
+                ['asset_id' => $assetId, 'error' => $e::class],
+                $userId
+            );
+        }
 
         $this->journal->log(
             'rental',

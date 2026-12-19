@@ -697,6 +697,8 @@ final class UxConventionsTest extends TestCase
         '/gallery/media/{media_id}/download',
         '/gallery/media/{media_id}/{size}',
         '/gallery/{id}/download',
+        // A rental asset's photo rendition (issue #1891) — an image, never a page.
+        '/locations/{slug}/galerie/media/{media_id}/{size}',
         '/groups/{id}/feed',
         '/groups/{id}/media-status',
         '/groups/{id}/member-search',

@@ -11313,6 +11313,16 @@ if ($isEnabled('gallery')) {
         $storageBackendFactory,
         $scoutYearService
     );
+    // One processed photo rendition of a delegated album, for an owning
+    // module that serves its photos on a route of its own after its own
+    // decision (Api\DelegatedRenditionServer — a rental asset's public
+    // album, issue #1891). The same delivery as the gallery's own
+    // delegated path.
+    $galleryDelegatedRenditionServer = new \Modules\Gallery\Service\DelegatedRenditionService(
+        $galleryAlbumRepo,
+        $galleryMediaRepo,
+        new \Modules\Gallery\Service\DelegatedMediaDelivery($galleryLocationService, $storageBackendFactory)
+    );
 
     $frontController->registerController(
         \Modules\Gallery\Controller\GalleryChiefController::class,
@@ -13954,13 +13964,33 @@ if ($isEnabled('rental')) {
     // The closed list of asset types comes from configuration, so a unit
     // that lets out something nobody anticipated adds it once rather than
     // retyping it per asset. The service, not the form, is what enforces it.
+    // An asset's photo album (issue #1891): a delegated gallery album,
+    // reached only through the gallery's Api\ — both null while the gallery
+    // module is off, and the asset's pages then show no gallery at all. The
+    // album outlives a disabled module and is found again when it returns.
+    $rentalAssetAlbum = new \Modules\Rental\Gallery\RentalAssetAlbum(
+        $galleryDelegatedAlbumManager ?? null,
+        $galleryDelegatedRenditionServer ?? null,
+        $rentalAssetRepository
+    );
+    // Whether the asset's management rail offers « Galerie photo ».
+    $twig->addGlobal('rental_gallery_available', $rentalAssetAlbum->isAvailable());
+    // How the gallery's storage administration names this album. No access
+    // checker beside it on purpose: the gallery's own routes and its photo
+    // picker refuse an owner type nobody vouches for, and this album's
+    // photos are served by the rental module's routes alone.
+    $galleryDelegatedAlbumDescribers[] = new \Modules\Rental\Gallery\RentalAssetAlbumDescriber(
+        $rentalAssetRepository
+    );
     $rentalAssetService = new \Modules\Rental\Service\RentalAssetService(
         $rentalAssetRepository,
         $rentalSlugGenerator,
         $journalService,
         \Modules\Rental\Service\RentalAssetService::parseTypeList(
             (string) ($settingService->get('asset_type_suggestions', 'rental') ?: '')
-        )
+        ),
+        // Deleting an asset for good deletes its photos with it.
+        $rentalAssetAlbum
     );
     // Who hears about an asset — new requests and reminders alike (#708,
     // IT-05): its managers with an account, the Staff d'U when none.
@@ -14165,7 +14195,21 @@ if ($isEnabled('rental')) {
             // Read-only: the public asset page RENDERS the conditions, and
             // no longer offers to edit them in place (§22.5); the two
             // conditions pages serve them by version (issue #494).
-            $rentalConditionsService
+            $rentalConditionsService,
+            // The « Galerie photo » box and the covers of /locations.
+            $rentalAssetAlbum
+        )
+    );
+    // The asset's photo album: its management page, its public page, and
+    // the one route its photos are served on (issue #1891).
+    $frontController->registerController(
+        \Modules\Rental\Controller\RentalGalleryController::class,
+        new \Modules\Rental\Controller\RentalGalleryController(
+            $twig,
+            $rentalAssetRepository,
+            $rentalAuthorizationService,
+            $scoutYearResolver,
+            $rentalAssetAlbum
         )
     );
     // Documents: contracts, invoices and whatever a manager attaches

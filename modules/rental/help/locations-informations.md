@@ -9,7 +9,7 @@ question: Comment modifier la présentation d'un local sur sa page publique ?
 question: Où décrire l'accès, le parking ou l'équipement d'un bien ?
 question: Comment indiquer ce qui est inclus dans une location ?
 paths: /mes-locations/*/informations
-related: gerer-les-locations, locations-gabarits, locations-reglages
+related: gerer-les-locations, locations-gabarits, locations-reglages, locations-galerie
 ---
 
 La page publique d'un bien, celle que les visiteurs consultent avant de

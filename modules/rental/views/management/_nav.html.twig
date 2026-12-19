@@ -14,10 +14,19 @@
     {'key': 'calendar', 'url': '/mes-locations/' ~ asset.slug ~ '/calendrier', 'label': 'Calendrier'},
     {'key': 'bookings', 'url': '/mes-locations/' ~ asset.slug ~ '/reservations', 'label': 'Réservations'},
     {'key': 'information', 'url': '/mes-locations/' ~ asset.slug ~ '/informations', 'label': 'Informations'},
+] %}
+{# « Galerie photo » only while the gallery module is on (issue #1891):
+   `rental_gallery_available` is set by the composition root. #}
+{% if rental_gallery_available ?? false %}
+    {% set management_pages = management_pages|merge([
+        {'key': 'gallery', 'url': '/mes-locations/' ~ asset.slug ~ '/galerie', 'label': 'Galerie photo'},
+    ]) %}
+{% endif %}
+{% set management_pages = management_pages|merge([
     {'key': 'templates', 'url': '/mes-locations/' ~ asset.slug ~ '/gabarits', 'label': 'Gabarits'},
     {'key': 'compliance', 'url': '/mes-locations/' ~ asset.slug ~ '/conformite', 'label': 'Conformité'},
     {'key': 'settings', 'url': '/mes-locations/' ~ asset.slug ~ '/reglages', 'label': 'Réglages'},
-] %}
+]) %}
 {% set pages = [] %}
 {% set current_management_path = '' %}
 {% for page in management_pages %}
