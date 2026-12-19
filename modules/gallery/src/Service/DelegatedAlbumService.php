@@ -163,6 +163,41 @@ class DelegatedAlbumService implements DelegatedAlbumManager
         $this->mediaService->deleteWithoutAuthorisationCheck($media, $album);
     }
 
+    public function setCover(int $albumId, ?int $mediaId): void
+    {
+        $this->resolveDelegatedAlbum($albumId);
+
+        if ($mediaId !== null) {
+            $media = $this->mediaRepository->findById($mediaId);
+            if ($media === null || $media->albumId !== $albumId) {
+                throw new GalleryException('Ce média n\'appartient pas à cet album.');
+            }
+        }
+
+        $this->albumRepository->setCoverMediaId($albumId, $mediaId);
+    }
+
+    public function reorderMedia(int $albumId, array $orderedMediaIds): void
+    {
+        $this->resolveDelegatedAlbum($albumId);
+
+        $ordered = array_values(array_map('intval', $orderedMediaIds));
+        $current = array_map(static fn(Media $m): int => $m->id, $this->mediaRepository->findByAlbumId($albumId));
+
+        // Exactly the album's media, each once — never a partial order that
+        // would leave two media on the same rank, nor an id from elsewhere
+        // (MediaRepository::reorder() would ignore it, but a list that names
+        // one is a request built on a stale or forged page).
+        $sortedOrdered = $ordered;
+        sort($sortedOrdered);
+        sort($current);
+        if (count(array_unique($ordered)) !== count($ordered) || $sortedOrdered !== $current) {
+            throw new GalleryException('L\'ordre envoyé ne correspond pas aux médias de cet album.');
+        }
+
+        $this->mediaRepository->reorder($albumId, $ordered);
+    }
+
     public function moveMedia(string $ownerType, int $fromAlbumId, int $toAlbumId): int
     {
         if ($fromAlbumId === $toAlbumId) {
@@ -341,7 +376,7 @@ class DelegatedAlbumService implements DelegatedAlbumManager
 
     private function toAlbumDto(Album $album): DelegatedAlbum
     {
-        return new DelegatedAlbum($album->id, $album->title, $album->albumDate);
+        return new DelegatedAlbum($album->id, $album->title, $album->albumDate, $album->coverMediaId);
     }
 
     private function toMediaDto(Media $media): DelegatedMedia

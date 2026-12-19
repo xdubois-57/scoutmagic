@@ -22,6 +22,12 @@
                 {% for asset in assets %}
                     <div class="col-12 col-md-6">
                         <div class="card h-100">
+                            {# The asset's album cover (issue #1891), above its
+                               name — only when there is one to show. #}
+                            {% if covers[asset.id] is defined %}
+                                <img src="{{ covers[asset.id] }}" alt="" class="card-img-top"
+                                     style="aspect-ratio:3/2;object-fit:cover;" loading="lazy">
+                            {% endif %}
                             <div class="card-body">
                                 <h2 class="h5 card-title mb-1">
                                     <a href="/locations/{{ asset.slug }}" class="stretched-link text-decoration-none">

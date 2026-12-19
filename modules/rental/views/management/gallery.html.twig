@@ -1,0 +1,134 @@
+{% extends 'base.html.twig' %}
+{% block title %}Galerie photo — {{ asset.name }} — {{ site_name }}{% endblock %}
+{#
+  The asset's photo album, for its managers (issue #1891): a DELEGATED
+  gallery album (Modules\Rental\Gallery\RentalAssetAlbum), shown on the
+  asset's public page while the asset is published.
+
+  Built from the gallery's own pieces — the shared drop zone and the upload,
+  reorder, delete and cover behaviour of assets/js/gallery.js — pointed at
+  this module's routes (RentalGalleryController), which decide on the asset
+  before the gallery does anything. Photos only.
+
+  Requires `asset`, `rows` ({media, thumb_url, medium_url}),
+  `cover_media_id` (the cover a visitor sees, or null) and
+  `chosen_cover_media_id`.
+#}
+{% block content %}
+    <div class="page-medium">
+        {% include 'partials/page_header.html.twig' with {
+            title: 'Galerie photo — ' ~ asset.name,
+        } only %}
+
+        {% include '@rental/management/_nav.html.twig' %}
+
+        <div class="alert alert-warning">
+            <p class="mb-0">
+                <strong>Ces photos sont publiques</strong> dès que le bien est publié : tout le monde
+                peut les voir sur sa page, sans connexion. N'y mettez ni document, ni photo
+                confidentielle, ni enfant reconnaissable.
+            </p>
+        </div>
+
+        <p class="text-body-secondary">
+            {% if asset.isPubliclyVisible %}
+                La photo de couverture s'affiche sur la page du bien et dans la liste des locations.
+            {% else %}
+                Le bien n'est pas publié pour l'instant : seuls ses gestionnaires voient ses photos.
+            {% endif %}
+            <a href="/locations/{{ asset.slug }}/galerie" target="_blank" rel="noopener">Prévisualiser la galerie</a>.
+        </p>
+
+        <div class="card mb-3">
+            <div class="card-body">
+                <h2 class="h6 mb-3">Ajouter des photos</h2>
+                {% embed 'partials/drop_zone.html.twig' with {
+                    id: 'gallery-upload-zone',
+                    data: { 'upload-url': '/mes-locations/' ~ asset.slug ~ '/galerie/photos' },
+                    icon: 'bi-cloud-upload',
+                    message: 'Glissez-déposez des photos ici, ou cliquez pour parcourir',
+                    input_id: 'gallery-upload-input',
+                    input_label: 'Sélectionner des photos à ajouter',
+                    multiple: true,
+                    accept: 'image/jpeg,image/png,image/webp',
+                } only %}
+                    {% block extra %}
+                        <p class="small text-body-secondary mb-0 mt-2">
+                            JPEG, PNG ou WebP. Les photos sont redimensionnées et leurs informations
+                            de localisation retirées avant d'être publiées.
+                        </p>
+                    {% endblock %}
+                {% endembed %}
+                <output id="gallery-upload-progress" class="mt-3 d-none d-block">
+                    <div class="progress" style="height:0.5rem;">
+                        <div id="gallery-upload-progress-bar" class="progress-bar" style="width:0%;"></div>
+                    </div>
+                    <p class="small text-body-secondary mb-0 mt-1" id="gallery-upload-progress-label">0 / 0</p>
+                </output>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-body">
+                <h2 class="h6 mb-3">Photos ({{ rows|length }})</h2>
+                {% if rows is empty %}
+                    <p class="text-body-secondary mb-0">
+                        Aucune photo pour l'instant. Tant qu'il n'y en a pas, la page du bien n'affiche
+                        pas de galerie.
+                    </p>
+                {% else %}
+                    <p class="small text-body-secondary">
+                        Faites glisser les photos pour changer leur ordre ; l'étoile choisit la photo de couverture.
+                    </p>
+                    <div class="row g-2" id="gallery-existing-media"
+                         data-reorder-url="/mes-locations/{{ asset.slug }}/galerie/ordre">
+                        {% for row in rows %}
+                            {% set m = row.media %}
+                            <div class="col-6 col-sm-4 col-md-3 gallery-media-item" data-media-id="{{ m.id }}" draggable="true">
+                                <div class="position-relative rounded overflow-hidden" style="aspect-ratio:1/1;background:#eee;">
+                                    {% if m.processingStatus == 'done' %}
+                                        <img src="{{ row.thumb_url }}" alt="" class="w-100 h-100" style="object-fit:cover;">
+                                    {% elseif m.processingStatus == 'failed' %}
+                                        <span class="d-flex align-items-center justify-content-center h-100 text-danger" title="Échec du traitement">
+                                            <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+                                        </span>
+                                    {% else %}
+                                        <span class="d-flex align-items-center justify-content-center h-100" title="Traitement en cours">
+                                            <span class="spinner-border spinner-border-sm text-body-secondary"></span>
+                                        </span>
+                                    {% endif %}
+                                    {% if cover_media_id == m.id %}
+                                        <span class="badge text-bg-primary position-absolute top-0 start-0 m-1">Couverture</span>
+                                    {% endif %}
+                                    <div class="position-absolute bottom-0 end-0 m-1 d-flex gap-1">
+                                        {% if chosen_cover_media_id != m.id and m.processingStatus == 'done' %}
+                                            <button type="button" class="btn btn-sm btn-outline-secondary bg-white gallery-media-set-cover"
+                                                    title="Définir comme couverture" aria-label="Définir comme couverture"
+                                                    data-url="/mes-locations/{{ asset.slug }}/galerie/couverture" data-media-id="{{ m.id }}">
+                                                <i class="bi bi-star" aria-hidden="true"></i>
+                                            </button>
+                                        {% endif %}
+                                        <button type="button" class="btn btn-sm btn-outline-danger bg-white gallery-media-delete"
+                                                title="Supprimer" aria-label="Supprimer"
+                                                data-url="/mes-locations/{{ asset.slug }}/galerie/photos/{{ m.id }}/supprimer">
+                                            <i class="bi bi-trash" aria-hidden="true"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                                {% if m.processingStatus == 'failed' %}
+                                    <p class="small text-danger mt-1 mb-0">Échec du traitement</p>
+                                {% endif %}
+                            </div>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+{% endblock %}
+
+{% block scripts %}
+    <script src="{{ asset('/assets/js/drop-zone.js') }}" defer></script>
+    <script src="{{ asset('/assets/js/sortable.js') }}" defer></script>
+    <script src="{{ asset('/assets/js/gallery.js') }}" defer></script>
+{% endblock %}

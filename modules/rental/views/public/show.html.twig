@@ -104,6 +104,24 @@
                 {{ editable(presentation.included.key, presentation.included.default)|raw }}
             </div>
         </div>
+
+        {# ── Photo album (issue #1891) ────────────────────────────────────
+           Only with a cover to show: the gallery module on, and at least
+           one processed photo. No empty box, no broken image otherwise. #}
+        {% if gallery_cover_url %}
+            <div class="card mb-4">
+                <div class="card-body">
+                    <h2 class="h5 mb-3">Galerie photo</h2>
+                    <a href="/locations/{{ asset.slug }}/galerie" class="d-block text-decoration-none">
+                        <img src="{{ gallery_cover_url }}" alt="Photo de {{ asset.name }}"
+                             class="img-fluid rounded w-100" style="max-height:20rem;object-fit:cover;" loading="lazy">
+                        <span class="d-inline-block mt-2">
+                            Voir les {{ gallery_photo_count }} photo{{ gallery_photo_count > 1 ? 's' : '' }}
+                        </span>
+                    </a>
+                </div>
+            </div>
+        {% endif %}
     </div>
 {% endblock %}
 

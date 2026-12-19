@@ -20,7 +20,11 @@ final class DelegatedAlbum
     public function __construct(
         public readonly int $id,
         public readonly string $title,
-        public readonly string $albumDate
+        public readonly string $albumDate,
+        // The media the album opens on (issue #1891): the first one added
+        // unless its owner chose another, null once that media is gone.
+        // Last and defaulted so every existing construction keeps working.
+        public readonly ?int $coverMediaId = null
     ) {
     }
 }

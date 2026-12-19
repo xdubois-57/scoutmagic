@@ -26,6 +26,7 @@ use Modules\Gallery\Repository\MediaRepository;
 use Modules\Gallery\Service\AlbumService;
 use Modules\Gallery\Service\AlbumVisibility;
 use Modules\Gallery\Service\DelegatedAlbumAccessRegistry;
+use Modules\Gallery\Service\DelegatedMediaDelivery;
 use Modules\Gallery\Service\GalleryLocationService;
 use Modules\Gallery\Service\MediaFileName;
 use Modules\Gallery\Service\MediaService;
@@ -38,14 +39,6 @@ use Twig\Environment;
 
 class GalleryController extends AbstractController
 {
-    /**
-     * A delegated album's presigned S3 URL is a bearer credential for as
-     * long as it stays valid — kept deliberately short, unlike the 1-hour
-     * default ObjectStorageBackend::url() uses for an ordinary album's <img
-     * src> (module spec: "a few minutes").
-     */
-    private const DELEGATED_PRESIGN_TTL = '+5 minutes';
-
     /**
      * Why an album is refused, said in French to the person who
      * followed the link — a shared address, a page bookmarked while
@@ -812,69 +805,11 @@ class GalleryController extends AbstractController
             return new Response('Not Found', 404);
         }
 
-        if ($album->isMigrating()) {
-            return new Response('Album en cours de migration.', 503);
-        }
-
-        // Covers both an unknown $size and a still-pending/failed media
-        // (Repository\Media's derived paths are null until processing
-        // marks it done) — never a 500 either way.
-        $path = $this->pathForSize($media, $size);
-        if ($path === null) {
-            return new Response('Not Found', 404);
-        }
-
-        $location = $this->galleryLocationService->resolveLocationForAlbum($album);
-        if ($location === null) {
-            return new Response('Not Found', 404);
-        }
-
-        // Service\DelegatedAlbumService::ensureAlbum() refuses to create a
-        // delegated album on a location that serves permanent public URLs,
-        // because such a URL is world-readable and defeats the access
-        // control entirely. That invariant was only enforced at creation
-        // time: a superadmin adding a public URL to a location later would
-        // silently turn the short presign below into a permanent,
-        // unauthenticated link. Re-assert it here, where the bytes are
-        // actually handed out (SECURITY.md § Gallery).
-        //
-        // Asked of the LOCATION, never of one backend's own fields. The
-        // question lives on Config\LocationConfig so that every kind of
-        // storage has to answer it — a check written as « is this an S3
-        // config with a public prefix » answers « no » for every kind that
-        // did not exist when it was written, which is the one way this
-        // guard can fail and publish somebody's private photographs.
-        if ($location->servesPubliclyWithoutExpiry()) {
-            return new Response('Not Found', 404);
-        }
-
-        $backend = $this->storageBackendFactory->create($location);
-
-        // Minted fresh for this one request, never stored or logged — a
-        // presigned URL is a bearer credential for as long as it stays
-        // valid, hence the short TTL (self::DELEGATED_PRESIGN_TTL) instead
-        // of the 1-hour default an ordinary album's own <img src> uses.
-        // Null means this destination cannot hand the visitor anything, so
-        // the bytes go out through here instead — which is the ordinary
-        // case for the local disk, and for every destination without
-        // signed URLs.
-        $url = $backend->directUrl($path, self::DELEGATED_PRESIGN_TTL);
-        if ($url !== null) {
-            return (new Response('', 302))
-                ->setHeader('Location', $url)
-                ->setHeader('Cache-Control', 'private, no-store');
-        }
-
-        try {
-            $contents = $backend->get($path);
-        } catch (\RuntimeException) {
-            return new Response('Not Found', 404);
-        }
-
-        return (new Response($contents))
-            ->setHeader('Content-Type', $this->mimeTypeFor($media, $size))
-            ->setHeader('Content-Length', (string) strlen($contents))
-            ->setHeader('Cache-Control', 'private, no-store');
+        // The delivery itself — migration, rendition path, the location's
+        // public-URL guard, presign or stream, `no-store` — is shared with
+        // the owning modules' own routes (issue #1891).
+        return (new DelegatedMediaDelivery($this->galleryLocationService, $this->storageBackendFactory))
+            ->deliver($album, $media, $size);
     }
 
     /**

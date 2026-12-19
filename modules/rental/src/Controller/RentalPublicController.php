@@ -20,6 +20,7 @@ use Core\View\MonthGrid\DayStateGridBuilder;
 use Modules\Rental\Availability\BookingConstraints;
 use Modules\Rental\Document\AssetPresentation;
 use Modules\Rental\Document\ConditionsVersion;
+use Modules\Rental\Gallery\RentalAssetAlbum;
 use Modules\Rental\Pricing\PricingRequest;
 use Modules\Rental\Repository\RentalAsset;
 use Modules\Rental\Repository\RentalAssetRepository;
@@ -68,7 +69,14 @@ class RentalPublicController extends AbstractController
          * this page (§22.5), and read as the version in force so the text a
          * visitor sees is already archived (issue #494).
          */
-        private RentalConditionsService $conditionsService
+        private RentalConditionsService $conditionsService,
+        /**
+         * The asset's photo album (issue #1891). Without the gallery module
+         * it answers "no photo" everywhere and both pages render exactly
+         * as before. Last and defaulted so existing constructions keep
+         * working.
+         */
+        private RentalAssetAlbum $album = new RentalAssetAlbum()
     ) {
         parent::__construct($twig);
     }
@@ -85,8 +93,22 @@ class RentalPublicController extends AbstractController
      */
     public function index(Request $request, array $params): Response
     {
+        $assets = $this->assetRepository->findAllPublic();
+
+        // The cover of each asset's album, above its name — only for those
+        // that have a ready photo (issue #1891). Every asset listed here is
+        // public, so its cover is too.
+        $covers = [];
+        foreach ($assets as $asset) {
+            $cover = $this->coverUrl($asset);
+            if ($cover !== null) {
+                $covers[$asset->id] = $cover;
+            }
+        }
+
         return $this->render('@rental/public/index.html.twig', [
-            'assets' => $this->assetRepository->findAllPublic(),
+            'assets' => $assets,
+            'covers' => $covers,
         ]);
     }
 
@@ -134,6 +156,9 @@ class RentalPublicController extends AbstractController
                     // one list the managed space's « Informations » page
                     // edits too (issue #1891).
                     'presentation' => AssetPresentation::blocksFor($asset->id),
+                    // The « Galerie photo » box: only with a cover to show.
+                    'gallery_cover_url' => $this->coverUrl($asset),
+                    'gallery_photo_count' => count($this->album->readyPhotos($asset)),
                 ]
             )
         );
@@ -207,6 +232,20 @@ class RentalPublicController extends AbstractController
             'current' => $current,
             'is_current' => $shown->hash === $current->hash,
         ]);
+    }
+
+    /**
+     * Where the asset's album cover is served, or null when there is none
+     * to show — the gallery off, no album, nothing processed yet. Read
+     * only: a page view never creates an album.
+     */
+    private function coverUrl(RentalAsset $asset): ?string
+    {
+        $mediaId = $this->album->isAvailable() ? $this->album->coverMediaId($asset) : null;
+
+        return $mediaId !== null
+            ? '/locations/' . rawurlencode($asset->slug) . '/galerie/media/' . $mediaId . '/medium'
+            : null;
     }
 
     /**

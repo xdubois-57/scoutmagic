@@ -7,7 +7,7 @@ role_min: public
 question: Quels locaux l'unité met-elle en location ?
 question: Combien coûte la location d'un local pour un week-end ?
 question: Comment savoir si le local est libre à mes dates ?
-paths: /locations, /locations/*
+paths: /locations, /locations/*, /locations/*/galerie
 related: gerer-les-locations, locations-demande, locations-suivi
 ---
 

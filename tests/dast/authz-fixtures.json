@@ -310,6 +310,8 @@
       "token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     },
     "/locations/{slug}": {
+      "media_id": "1",
+      "size": "medium",
       "slug": "salle-des-fetes",
       "version": "0123456789ab"
     },
@@ -343,6 +345,7 @@
       "document": "conditions",
       "documentId": "1",
       "id": "1",
+      "media_id": "1",
       "modificationId": "1",
       "slug": "salle-des-fetes",
       "type": "contrat"

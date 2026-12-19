@@ -96,6 +96,30 @@ interface DelegatedAlbumManager
     public function deleteMedia(int $albumId, int $mediaId): void;
 
     /**
+     * Makes $mediaId the album's cover, or clears the cover with null —
+     * the delegated counterpart of an ordinary album's « Définir comme
+     * couverture » (issue #1891). Performs no authorisation, like every
+     * other method here.
+     *
+     * @throws \Modules\Gallery\Api\GalleryException when the album is
+     *         unknown or not delegated, or $mediaId doesn't belong to it
+     */
+    public function setCover(int $albumId, ?int $mediaId): void;
+
+    /**
+     * Puts the album's media in the order of $orderedMediaIds, the first
+     * one first — what listMedia() then returns. The list must name every
+     * media of the album exactly once: a partial or foreign list is
+     * refused rather than half-applied, the same rule as an ordinary
+     * album's reorder.
+     *
+     * @param array<int, int> $orderedMediaIds
+     * @throws \Modules\Gallery\Api\GalleryException when the album is
+     *         unknown or not delegated, or the list is not exactly its media
+     */
+    public function reorderMedia(int $albumId, array $orderedMediaIds): void;
+
+    /**
      * Moves every media of $fromAlbumId into $toAlbumId and returns how many
      * moved — so an owning module can merge two of the albums it owns
      * (camps merging two stays of one place, say) without its members'

@@ -1,0 +1,45 @@
+{% extends 'base.html.twig' %}
+{% block title %}Galerie photo — {{ asset.name }} — {{ site_name }}{% endblock %}
+{#
+  The photo album of one rental asset, for anybody who may see the asset's
+  page (issue #1891) — no login needed for a published asset.
+
+  The gallery's own grid and lightbox (@gallery/partials), fed with this
+  module's routes: every rendition goes through
+  /locations/{slug}/galerie/media/{id}/{size}, which serves only processed
+  photos of THIS asset's album. No download control (`download_url` empty):
+  an original is nobody's to fetch from here.
+
+  Rendered only while the gallery module is on (the controller answers 404
+  otherwise), so the @gallery namespace exists whenever this does.
+
+  Requires `asset` and `rows` ({media, thumb_url, medium_url, download_url}).
+#}
+{% block content %}
+    <div class="page-medium">
+        {% include 'partials/page_header.html.twig' with {
+            title: 'Galerie photo — ' ~ asset.name,
+        } only %}
+
+
+        {% if not asset.isPubliclyVisible %}
+            <output class="alert alert-warning d-block">
+                Ce bien n'est pas visible publiquement. Vous voyez ses photos parce que vous le gérez.
+            </output>
+        {% endif %}
+
+        {% if rows is empty %}
+            {% include 'partials/empty_state.html.twig' with {
+                message: "Aucune photo n'est publiée pour ce bien.",
+                icon: 'bi-images',
+            } only %}
+        {% else %}
+            {% include '@gallery/partials/media_grid.html.twig' with { rows: rows } %}
+            {% include '@gallery/partials/lightbox.html.twig' %}
+        {% endif %}
+    </div>
+{% endblock %}
+
+{% block scripts %}
+    <script src="{{ asset('/assets/js/gallery.js') }}" defer nonce="{{ csp_nonce }}"></script>
+{% endblock %}

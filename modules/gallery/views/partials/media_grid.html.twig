@@ -11,7 +11,10 @@
   is a second grid whose cells open each photo in a new browser tab: the
   same media, a visibly worse page, and two places to fix anything.
 
-  Requires `rows`, a list of `{media, thumb_url, medium_url}`. `media` needs only
+  Requires `rows`, a list of `{media, thumb_url, medium_url}`, each with an
+  optional `download_url`: gallery's own download route when absent, and an
+  empty string for no download control at all — a host whose route serves
+  renditions to look at only (a rental asset's public album, issue #1891). `media` needs only
   `mediaType` and `processingStatus` — true of both gallery's own
   Repository\Media and Api\DelegatedMedia, which is what lets one grid serve
   both.
@@ -59,7 +62,7 @@
                       file after the storage key
                       (Controller\GalleryController::downloadMedia()).
                     #}
-                    data-download-url="/gallery/media/{{ m.id }}/download">
+                    data-download-url="{{ row.download_url is defined ? row.download_url : '/gallery/media/' ~ m.id ~ '/download' }}">
                 {#
                   The name is the button's own content, hidden from the eye, and
                   not an `aria-label`: a button whose label attribute is not the
