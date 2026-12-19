@@ -1314,11 +1314,11 @@ class PostControllerTest extends TestCase
     }
 
     /**
-     * A retry answers with the post as it stands now — the replies it
-     * gathered since its first attempt included — not as a post nobody has
-     * answered yet.
+     * A retry answers with the post as it stands now — the replies and
+     * reactions it gathered since its first attempt included — not as a
+     * post nobody has answered yet.
      */
-    public function testARecoveredPostCarriesTheRepliesItGatheredSince(): void
+    public function testARecoveredPostCarriesTheRepliesAndReactionsItGatheredSince(): void
     {
         $token = '0f8e3c4a-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
         $this->withCsrf(['body' => 'Rendez-vous samedi', 'request_token' => $token]);
@@ -1326,6 +1326,9 @@ class PostControllerTest extends TestCase
             ->create($this->ajaxRequest(), $this->params())->getBody(), true);
         (new \Modules\Groups\Repository\ReplyRepository($this->pdo))
             ->create($first['post_id'], self::AUTHOR_ACCOUNT, $this->memberId, 'Je serai là', null, '2026-01-01 12:00:00');
+        \Modules\Groups\Repository\ReactionRepository::forPosts($this->pdo)
+            ->set($first['post_id'], $this->otherMemberId, 'thumbs_up');
+        $this->assertStringNotContainsString('groups-reaction-count', $first['html'], 'the premise: no reaction at first');
 
         $this->withCsrf(['body' => 'Rendez-vous samedi', 'request_token' => $token]);
         $retry = json_decode((string) $this->controller([$this->memberId])
@@ -1333,6 +1336,7 @@ class PostControllerTest extends TestCase
 
         $this->assertSame($first['post_id'], $retry['post_id']);
         $this->assertStringContainsString('Je serai là', $retry['html']);
+        $this->assertMatchesRegularExpression('/groups-reaction-count[^>]*>\s*<span aria-hidden="true">👍<\/span>1/', $retry['html']);
     }
 
     /**
