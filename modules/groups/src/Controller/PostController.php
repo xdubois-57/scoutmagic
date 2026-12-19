@@ -19,7 +19,6 @@ use Modules\Groups\Repository\DiscussionGroup;
 use Modules\Groups\Repository\GroupRepository;
 use Modules\Groups\Repository\Post;
 use Modules\Groups\Repository\PostRepository;
-use Modules\Groups\Service\DuplicateRequestException;
 use Modules\Groups\Service\GroupAccessService;
 use Modules\Groups\Service\GroupFeedService;
 use Modules\Groups\Service\GroupNotificationService;
@@ -289,27 +288,21 @@ class PostController extends AbstractController
         // A retry of an attempt the server already published — its answer
         // lost on the way back (issue #1896) — gets that post back, before
         // anything else is written, checked or sent: no second post, no
-        // second notification, no rate-limit slot spent.
+        // second notification, no rate-limit slot spent. Only a FINISHED
+        // post carries its token (claimed below), so what is found here is
+        // never one whose first attempt is still uploading.
         $requestToken = RequestToken::from($request->getBody('request_token', ''));
         if ($requestToken !== null) {
             $already = $this->postRepository->findByRequestToken($context->userAccountId, $requestToken);
             if ($already !== null) {
-                return $this->publishedResponse($request, $group, $already, $context, $permission);
+                return $this->publishedResponse($request, $group, $already, $context, $permission, true);
             }
         }
 
         try {
-            $postId = $this->postService->create($group, $context->userAccountId, $authorMemberId, $body, $requestToken);
+            $postId = $this->postService->create($group, $context->userAccountId, $authorMemberId, $body);
         } catch (GroupsException $e) {
             return $this->refuse($request, $e, $group->id, $body, null);
-        } catch (DuplicateRequestException $e) {
-            return $this->publishedResponse(
-                $request,
-                $group,
-                $this->postRepository->findById($e->existingId),
-                $context,
-                $permission
-            );
         }
 
         if ($files !== []) {
@@ -338,6 +331,28 @@ class PostController extends AbstractController
             $this->pollService->attachTo($postId, $poll);
         }
 
+        // The post is whole: only now does it take its attempt's token. A
+        // twin of this attempt that finished first already holds it — this
+        // copy goes, before anybody is told about it, and the twin is the
+        // answer.
+        if ($requestToken !== null) {
+            $twinId = $this->postService->claimRequestToken($postId, $context->userAccountId, $authorMemberId, $requestToken);
+            if ($twinId !== null) {
+                $this->postMediaService->deleteAllForPost($group, $postId);
+                $this->postLinkService->deleteForPost($postId);
+                $this->postRepository->delete($postId);
+
+                return $this->publishedResponse(
+                    $request,
+                    $group,
+                    $this->postRepository->findById($twinId),
+                    $context,
+                    $permission,
+                    true
+                );
+            }
+        }
+
         // Last, and only once the post is complete: notifying about a
         // post whose media upload then failed and rolled it back would
         // deep-link everyone to a 404. Never throws (see
@@ -361,19 +376,25 @@ class PostController extends AbstractController
      * What a publication answers — the card for groups.js, or the
      * redirect for a plain form — whether the post was written by this
      * request or found already written by an earlier attempt carrying the
-     * same request token (issue #1896). A token naming a post of another
-     * group is refused rather than answered with a card that belongs
-     * somewhere else.
+     * same request token (issue #1896, $recovered). A token naming a post
+     * of another group is refused rather than answered with a card that
+     * belongs somewhere else; a recovered post moderation has hidden since
+     * is not handed back either — the token confirms an earlier write, it
+     * does not let anybody read past canReachPost().
      */
     private function publishedResponse(
         Request $request,
         DiscussionGroup $group,
         ?Post $created,
         GroupSessionContext $context,
-        PostPermission $permission
+        PostPermission $permission,
+        bool $recovered = false
     ): Response {
         if ($created !== null && $created->groupId !== $group->id) {
             return $this->failure($request, $group->id, 'Ce message n\'a pas pu être publié. Rechargez la page et réessayez.', 409);
+        }
+        if ($recovered && $created !== null && !$this->accessService->canReachPost($group, $created, $context)) {
+            return $this->failure($request, $group->id, 'Ce message n\'est plus disponible.', 404);
         }
 
         // groups.js inserts this fragment straight into the feed instead
@@ -384,7 +405,11 @@ class PostController extends AbstractController
         // it; falling back to the redirect is still correct either way.
         if ($this->wantsJson($request) && $created !== null) {
             $canModerate = $this->accessService->canModerate($group, $context);
-            $row = $this->feedService->rowForNewPost($group, $created, $context, $canModerate);
+            // A recovered post may have gathered replies, reactions and
+            // reports since: those are read, not assumed empty.
+            $row = $recovered
+                ? $this->feedService->rowForExistingPost($group, $created, $context, $canModerate)
+                : $this->feedService->rowForNewPost($group, $created, $context, $canModerate);
 
             return $this->json([
                 'html' => $this->twig->render('@groups/partials/post_card.html.twig', [

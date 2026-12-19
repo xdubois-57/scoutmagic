@@ -43,6 +43,32 @@ class RateLimitServiceTest extends TestCase
         $this->assertSame(5, $this->repository->countSince(3, 'post', '2000-01-01 00:00:00'));
     }
 
+    /**
+     * A copy of an attempt already counted gives its slot back (issue
+     * #1896) — the latest of that member's slots for that action, and only
+     * that one.
+     */
+    public function testReleaseGivesBackOneSlotOfThatMemberAndAction(): void
+    {
+        $this->service->checkAndRecord(3, RateLimitService::ACTION_POST);
+        $this->service->checkAndRecord(3, RateLimitService::ACTION_POST);
+        $this->service->checkAndRecord(3, RateLimitService::ACTION_REPLY);
+        $this->service->checkAndRecord(4, RateLimitService::ACTION_POST);
+
+        $this->service->release(3, RateLimitService::ACTION_POST);
+
+        $this->assertSame(1, $this->repository->countSince(3, 'post', '2000-01-01 00:00:00'));
+        $this->assertSame(1, $this->repository->countSince(3, 'reply', '2000-01-01 00:00:00'));
+        $this->assertSame(1, $this->repository->countSince(4, 'post', '2000-01-01 00:00:00'));
+    }
+
+    public function testReleasingWithNothingRecordedDoesNothing(): void
+    {
+        $this->service->release(3, RateLimitService::ACTION_POST);
+
+        $this->assertSame(0, $this->repository->countSince(3, 'post', '2000-01-01 00:00:00'));
+    }
+
     public function testPostingPastTheLimitIsRefusedWithATypedException(): void
     {
         $caught = null;

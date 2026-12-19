@@ -31,6 +31,27 @@ class RateLimitRepository
     }
 
     /**
+     * Takes back this member's latest $actionType row — the slot of an
+     * attempt that turned out to be a copy of one already counted (issue
+     * #1896). Two statements rather than a DELETE … ORDER BY … LIMIT,
+     * which SQLite does not accept, nor MySQL a subquery on the same table.
+     */
+    public function deleteLatest(int $memberId, string $actionType): void
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT id FROM discussion_group_rate_limits
+             WHERE member_id = ? AND action_type = ? ORDER BY id DESC LIMIT 1'
+        );
+        $stmt->execute([$memberId, $actionType]);
+        $id = $stmt->fetchColumn();
+        if ($id === false) {
+            return;
+        }
+
+        $this->pdo->prepare('DELETE FROM discussion_group_rate_limits WHERE id = ?')->execute([(int) $id]);
+    }
+
+    /**
      * Number of $actionType actions by this member since $sinceDatetime
      * ('Y-m-d H:i:s') — Service\RateLimitService compares this against a
      * per-action-type ceiling.

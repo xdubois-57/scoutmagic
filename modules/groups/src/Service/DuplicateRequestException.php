@@ -9,11 +9,11 @@ declare(strict_types=1);
 namespace Modules\Groups\Service;
 
 /**
- * A post or a reply carrying a request token (Support\RequestToken) that
- * the same login has already published with — two copies of one attempt
+ * A reply carrying a request token (Support\RequestToken) that the same
+ * login has already published with — two copies of one attempt
  * that raced past the controller's own lookup, the second stopped by the
  * UNIQUE index. Never shown to anybody: the controller answers with the
- * message that already exists, exactly as it does when its lookup finds
+ * reply that already exists, exactly as it does when its lookup finds
  * it first.
  */
 final class DuplicateRequestException extends \RuntimeException

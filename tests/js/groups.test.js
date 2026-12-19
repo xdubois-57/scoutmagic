@@ -562,6 +562,61 @@ describe('groups.js dynamic post submit and draft cache', () => {
 
             expect(token(1)).not.toBe(token(0));
         });
+
+        it('keeps the attempt across a reload of the unchanged draft', async () => {
+            await loadGroups();
+            global.fetch = vi.fn()
+                .mockImplementationOnce(() => Promise.reject(new TypeError('Failed to fetch')));
+            const form = document.getElementById('groups-post-form');
+
+            textarea().value = 'Rendez-vous samedi';
+            submit(form);
+            await vi.waitFor(() => expect(document.getElementById('groups-post-error').textContent).toContain('Connexion perdue'));
+            expect(JSON.parse(localStorage.getItem('groups-draft-1')).requestToken).toBe(token(0));
+
+            // A fresh page load: the form forgets everything, the draft
+            // cache brings back the text and the attempt it was sent as.
+            delete form.dataset.requestToken;
+            delete form.dataset.requestTokenText;
+            textarea().value = '';
+            await loadGroups();
+            // Read off the form rather than resubmitted: loading the script
+            // again over the same markup binds a second submit listener.
+            expect(textarea().value).toBe('Rendez-vous samedi');
+            expect(form.dataset.requestToken).toBe(token(0));
+        });
+
+        it('makes a different photo a new attempt, and the same photo the same one', async () => {
+            await loadGroups();
+            global.fetch = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')));
+            const form = document.getElementById('groups-post-form');
+            const photos = [
+                new File(['a'], 'a.jpg', { lastModified: 1 }),
+                new File(['a'], 'a.jpg', { lastModified: 1 }),
+                new File(['bb'], 'b.jpg', { lastModified: 2 }),
+            ];
+            const RealFormData = global.FormData;
+            let picked = 0;
+            global.FormData = class extends RealFormData {
+                constructor(source) {
+                    super(source);
+                    if (source === form) this.append('media[]', photos[picked++]);
+                }
+            };
+            try {
+                textarea().value = 'Les photos';
+                for (let attempt = 1; attempt <= 3; attempt++) {
+                    submit(form);
+                    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(attempt));
+                    await vi.waitFor(() => expect(textarea().disabled).toBe(false));
+                }
+            } finally {
+                global.FormData = RealFormData;
+            }
+
+            expect(token(1)).toBe(token(0));
+            expect(token(2)).not.toBe(token(1));
+        });
     });
 
     it('caches the draft after typing, and restores it on the next load', async () => {

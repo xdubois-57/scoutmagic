@@ -72,4 +72,14 @@ class RateLimitService
 
         $this->repository->record($memberId, $actionType);
     }
+
+    /**
+     * Gives back the slot checkAndRecord() just took, for an attempt that
+     * turned out to repeat one already counted — a retry that lost the
+     * race to its own first copy (issue #1896): one publication, one slot.
+     */
+    public function release(int $memberId, string $actionType): void
+    {
+        $this->repository->deleteLatest($memberId, $actionType);
+    }
 }

@@ -66,7 +66,12 @@ class ReplyService
      * @throws GroupsException TYPE_RATE_LIMITED or TYPE_OFFENSIVE — same
      *         contract as Service\PostService::create(), and nothing is
      *         written in either case
-     * @throws DuplicateRequestException same as PostService::create()
+     * @throws DuplicateRequestException when $requestToken (Support\
+     *         RequestToken) was already used by this login — a retry that
+     *         raced its own first attempt past the controller's lookup; its
+     *         rate-limit slot is given back. A reply is whole at its insert
+     *         (its image is uploaded first), so the token goes in with it,
+     *         unlike Service\PostService::claimRequestToken()
      */
     public function create(
         DiscussionGroup $group,
@@ -101,6 +106,8 @@ class ReplyService
             if ($existing === null) {
                 throw $e;
             }
+            // One reply, one slot: the copy gives back what it just took.
+            $this->rateLimitService->release($authorMemberId, RateLimitService::ACTION_REPLY);
             throw new DuplicateRequestException($existing->id);
         }
         $this->activityService->bump($group->id, $postId, $now);

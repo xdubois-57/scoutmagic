@@ -58,22 +58,24 @@ class PostServiceTest extends TestCase
 
     /**
      * Two copies of one attempt racing past the controller's lookup (issue
-     * #1896): the second is stopped by the UNIQUE (account, token) index
-     * and names the post the first one wrote — one post, never two.
+     * #1896): the one that finishes first takes the token, the second
+     * finds it taken by the UNIQUE (account, token) index, is told which
+     * post holds it, and gives its rate-limit slot back — one publication,
+     * one slot.
      */
-    public function testASecondPostWithTheSameRequestTokenNamesTheFirst(): void
+    public function testTheCopyThatFinishesSecondNamesTheFirstAndGivesItsSlotBack(): void
     {
         $group = $this->groupRepo->findById($this->groupId);
         $token = '0f8e3c4a-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
-        $first = $this->postService->create($group, 7, 3, 'Bonjour', $token);
+        $first = $this->postService->create($group, 7, 3, 'Bonjour');
+        $second = $this->postService->create($group, 7, 3, 'Bonjour');
+        $this->assertSame(2, $this->rateLimitRows());
 
-        try {
-            $this->postService->create($group, 7, 3, 'Bonjour', $token);
-            $this->fail('A second post with the same token was written.');
-        } catch (\Modules\Groups\Service\DuplicateRequestException $e) {
-            $this->assertSame($first, $e->existingId);
-        }
-        $this->assertCount(1, $this->postRepo->findPage($this->groupId, 10));
+        $this->assertNull($this->postService->claimRequestToken($first, 7, 3, $token));
+        $this->assertSame($first, $this->postService->claimRequestToken($second, 7, 3, $token));
+
+        $this->assertSame(1, $this->rateLimitRows());
+        $this->assertSame($first, $this->postRepo->findByRequestToken(7, $token)?->id);
     }
 
     /** The same token from another login is that login's own attempt. */
@@ -81,10 +83,14 @@ class PostServiceTest extends TestCase
     {
         $group = $this->groupRepo->findById($this->groupId);
         $token = '0f8e3c4a-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
-        $this->postService->create($group, 7, 3, 'Bonjour', $token);
-        $this->postService->create($group, 8, 3, 'Salut', $token);
 
-        $this->assertCount(2, $this->postRepo->findPage($this->groupId, 10));
+        $this->assertNull($this->postService->claimRequestToken($this->postService->create($group, 7, 3, 'Bonjour'), 7, 3, $token));
+        $this->assertNull($this->postService->claimRequestToken($this->postService->create($group, 8, 3, 'Salut'), 8, 3, $token));
+    }
+
+    private function rateLimitRows(): int
+    {
+        return (int) $this->pdo->query('SELECT COUNT(*) FROM discussion_group_rate_limits')->fetchColumn();
     }
 
     public function testAPostIsEditableByItsAuthorInsideTheFifteenMinuteWindow(): void

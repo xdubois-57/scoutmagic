@@ -116,8 +116,11 @@
                           cannot take back the answer the first one gave.
                           Held by the voter the form names: the default
                           one here, the chosen one once groups.js asks.
+                          With no picker — one member to answer as, and
+                          no voter named — the viewer's own ballot is that
+                          member's, which is_own already says.
                         #}
-                        {% set held = is_member_scope
+                        {% set held = is_member_scope and default_voter_id != ''
                             ? option.id in (own_by_member[default_voter_id] ?? [])
                             : option.is_own %}
                         <input type="hidden" name="state" value="{{ held ? 'off' : 'on' }}"

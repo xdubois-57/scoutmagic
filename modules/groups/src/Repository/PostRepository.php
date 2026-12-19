@@ -30,25 +30,31 @@ class PostRepository
     {
     }
 
-    public function create(
-        int $groupId,
-        int $authorUserAccountId,
-        int $authorMemberId,
-        string $body,
-        string $now,
-        ?string $requestToken = null
-    ): int {
+    public function create(int $groupId, int $authorUserAccountId, int $authorMemberId, string $body, string $now): int
+    {
         $stmt = $this->pdo->prepare(
             'INSERT INTO discussion_group_posts
                 (group_id, author_user_account_id, author_member_id, body, is_pinned, edited_at, last_activity_at, '
-                . 'created_at, request_token)
-             VALUES (?, ?, ?, ?, 0, NULL, ?, ?, ?)'
+                . 'created_at)
+             VALUES (?, ?, ?, ?, 0, NULL, ?, ?)'
         );
         // last_activity_at is seeded with the creation time, never left to
         // a default: the feed ordering and its cursor both read it.
-        $stmt->execute([$groupId, $authorUserAccountId, $authorMemberId, $body, $now, $now, $requestToken]);
+        $stmt->execute([$groupId, $authorUserAccountId, $authorMemberId, $body, $now, $now]);
 
         return (int) $this->pdo->lastInsertId();
+    }
+
+    /**
+     * Stamps a finished post with the request token of the attempt that
+     * wrote it (Support\RequestToken, issue #1896). Throws the engine's
+     * '23000' when this login already holds the token on another post —
+     * the UNIQUE (author_user_account_id, request_token) index.
+     */
+    public function claimRequestToken(int $postId, string $requestToken): void
+    {
+        $stmt = $this->pdo->prepare('UPDATE discussion_group_posts SET request_token = ? WHERE id = ?');
+        $stmt->execute([$requestToken, $postId]);
     }
 
     /**

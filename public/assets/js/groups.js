@@ -74,8 +74,11 @@
      * sent again with a retry of the SAME text — so a retry whose first
      * answer was lost gets back the message already published rather than
      * a second copy — and dropped once the server has confirmed. Changing
-     * any text after a failed attempt makes it a new attempt. A browser
-     * without crypto.randomUUID() sends none and publishes as before.
+     * any text, or the photos, after a failed attempt makes it a new
+     * attempt. The draft caches below keep it beside the text they keep,
+     * so a reload in between does not turn the retry into a new attempt.
+     * A browser without crypto.randomUUID() sends none and publishes as
+     * before.
      *
      * @param {HTMLFormElement} form
      * @param {FormData} payload
@@ -84,14 +87,21 @@
         if (typeof crypto === 'undefined' || typeof crypto.randomUUID !== 'function') {
             return;
         }
-        // Every text field, not only the message: a poll question
-        // corrected after a failed attempt makes it a new attempt too.
-        // Files are left out — re-picking the same photo is the same post.
+        // Every field, not only the message: a poll question corrected,
+        // or a photo swapped, after a failed attempt makes it a new
+        // attempt too — the server skips the attachments of an attempt it
+        // already published. A file counts by what identifies it rather
+        // than its bytes, so re-picking the same photo is the same post.
         var parts = [];
         payload.forEach(function (value, name) {
-            if (typeof value === 'string' && name !== '_csrf_token' && name !== 'request_token') {
-                parts.push(name + '=' + value);
+            // An empty file input still sends a nameless File, stamped
+            // with the current time — it says nothing about the attempt.
+            if (name === '_csrf_token' || name === 'request_token' || (typeof value !== 'string' && value.name === '')) {
+                return;
             }
+            parts.push(typeof value === 'string'
+                ? name + '=' + value
+                : name + '=file:' + value.name + ':' + value.size + ':' + value.lastModified);
         });
         var text = parts.join('\n');
         if (!form.dataset.requestToken || form.dataset.requestTokenText !== text) {
@@ -107,6 +117,34 @@
     function forgetRequestToken(form) {
         delete form.dataset.requestToken;
         delete form.dataset.requestTokenText;
+    }
+
+    /**
+     * The form's current attempt, as a draft cache stores it beside the
+     * text — nothing when no attempt has been sent yet.
+     *
+     * @param {HTMLFormElement} form
+     * @returns {{requestToken?: string, requestTokenText?: string}}
+     */
+    function savedRequestToken(form) {
+        return form.dataset.requestToken && form.dataset.requestTokenText !== undefined
+            ? { requestToken: form.dataset.requestToken, requestTokenText: form.dataset.requestTokenText }
+            : {};
+    }
+
+    /**
+     * Puts back the attempt a restored draft was sent with, so resending
+     * it unchanged after a reload is still the same attempt.
+     * attachRequestToken() draws a new one the moment anything differs.
+     *
+     * @param {HTMLFormElement} form
+     * @param {any} draft
+     */
+    function restoreRequestToken(form, draft) {
+        if (typeof draft?.requestToken === 'string' && typeof draft?.requestTokenText === 'string') {
+            form.dataset.requestToken = draft.requestToken;
+            form.dataset.requestTokenText = draft.requestTokenText;
+        }
     }
 
     /**
@@ -486,7 +524,10 @@
                 return;
             }
             try {
-                localStorage.setItem(draftKey, JSON.stringify({ body: body, savedAt: Date.now() }));
+                localStorage.setItem(
+                    draftKey,
+                    JSON.stringify({ body: body, savedAt: Date.now(), ...savedRequestToken(form) })
+                );
             } catch (e) {
                 // Storage full, disabled, or private browsing — the draft
                 // is simply not cached; nothing else here depends on it.
@@ -537,6 +578,7 @@
             // locally-cached draft.
             if (textarea.value.trim() === '') {
                 textarea.value = draft.body;
+                restoreRequestToken(form, draft);
                 fetchLinkPreview();
             }
         }
@@ -846,6 +888,10 @@
             // with the text silently dropped).
             var payload = new FormData(form);
             attachRequestToken(form, payload);
+            // At once, not on the typing debounce: the attempt has to be
+            // in the cache before its answer can be lost.
+            clearTimeout(draftSaveTimer);
+            saveDraft();
 
             setBusy(true);
 
@@ -1461,7 +1507,10 @@
             if (input.value.trim() === '') {
                 localStorage.removeItem(key);
             } else {
-                localStorage.setItem(key, JSON.stringify({ body: input.value, savedAt: Date.now() }));
+                localStorage.setItem(
+                    key,
+                    JSON.stringify({ body: input.value, savedAt: Date.now(), ...savedRequestToken(form) })
+                );
             }
         } catch (e) {
             // Storage full, disabled, or private browsing — the draft is
@@ -1529,6 +1578,7 @@
             }
 
             input.value = draft.body;
+            restoreRequestToken(form, draft);
             // A thread with something waiting to be sent in it is opened,
             // for the same reason one with a new comment is: a draft
             // nobody is shown is a draft nobody finishes.
@@ -1902,6 +1952,8 @@
         // initComposer()'s submit handler).
         var replyPayload = new FormData(form);
         attachRequestToken(form, replyPayload);
+        clearTimeout(replyDraftTimers.get(form));
+        saveReplyDraft(form);
         if (replySubmitBtn) replySubmitBtn.disabled = true;
 
         void fetch(form.action, {
@@ -2004,7 +2056,10 @@
         var stateField = /** @type {HTMLInputElement|null} */ (form.querySelector('.groups-poll-state-input'));
         var voterField = /** @type {HTMLInputElement|null} */ (form.querySelector('.groups-poll-voter-input'));
         var optionField = /** @type {HTMLInputElement|null} */ (form.querySelector('input[name="option_id"]'));
-        if (!poll || !stateField || !voterField || !optionField || poll.dataset.ownByMember === undefined) {
+        // No voter named (one member to answer as, so no picker): the
+        // state the template rendered already belongs to that member.
+        if (!poll || !stateField || !voterField || !voterField.value || !optionField
+            || poll.dataset.ownByMember === undefined) {
             return;
         }
         var ownByMember;

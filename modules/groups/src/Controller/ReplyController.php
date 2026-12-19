@@ -195,7 +195,7 @@ class ReplyController extends AbstractController
         if ($requestToken !== null) {
             $already = $this->replyRepository->findByRequestToken($context->userAccountId, $requestToken);
             if ($already !== null) {
-                return $this->publishedReply($request, $group, $post, $already, $context);
+                return $this->publishedReply($request, $group, $post, $already, $context, true);
             }
         }
 
@@ -227,7 +227,14 @@ class ReplyController extends AbstractController
                 $this->postMediaService->deleteOne($group, $mediaId);
             }
 
-            return $this->publishedReply($request, $group, $post, $this->replyRepository->findById($e->existingId), $context);
+            return $this->publishedReply(
+                $request,
+                $group,
+                $post,
+                $this->replyRepository->findById($e->existingId),
+                $context,
+                true
+            );
         } catch (GroupsException $e) {
             // The image was uploaded before the reply row existed, so a
             // refusal here has to take it back out again — otherwise a
@@ -264,18 +271,25 @@ class ReplyController extends AbstractController
      * What a new reply answers — its card for groups.js, the redirect for
      * a plain form — whether this request wrote it or found it already
      * written by an earlier attempt with the same request token (issue
-     * #1896). A token naming a reply under another post is refused rather
-     * than answered with a card that belongs somewhere else.
+     * #1896, $recovered). A token naming a reply under another post is
+     * refused rather than answered with a card that belongs somewhere
+     * else; a recovered reply moderation has hidden since is not handed
+     * back either — the token confirms an earlier write, it does not let
+     * anybody read past canReachReply().
      */
     private function publishedReply(
         Request $request,
         DiscussionGroup $group,
         Post $post,
         ?Reply $reply,
-        GroupSessionContext $context
+        GroupSessionContext $context,
+        bool $recovered = false
     ): Response {
         if ($reply !== null && $reply->postId !== $post->id) {
             return $this->failure($request, $group->id, 'Cette réponse n\'a pas pu être publiée. Rechargez la page et réessayez.', 409);
+        }
+        if ($recovered && $reply !== null && !$this->accessService->canReachReply($group, $post, $reply, $context)) {
+            return $this->failure($request, $group->id, 'Cette réponse n\'est plus disponible.', 404);
         }
 
         if ($this->wantsJson($request) && $reply !== null) {

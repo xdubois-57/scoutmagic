@@ -762,6 +762,30 @@ describe('groups.js dynamic reactions, in-place pagination and inline edit toggl
         expect(fetch.mock.calls[0][1].body.get('state')).toBe('on');
     });
 
+    it('keeps the rendered state of a member-scoped poll with no voter to choose (issue #1896)', async () => {
+        // One member to answer as: no picker, no voter named in the form —
+        // the state the template rendered is already that member's.
+        document.body.innerHTML = `
+            <div class="groups-poll" data-own-by-member='{"3":[4]}'>
+                <form class="groups-poll-form" action="/groups/1/posts/9/vote" method="post">
+                    <input type="hidden" name="option_id" value="4">
+                    <input type="hidden" name="voter_member_id" value="" class="groups-poll-voter-input">
+                    <input type="hidden" name="state" value="off" class="groups-poll-state-input">
+                    <button type="submit">Samedi</button>
+                </form>
+            </div>
+        `;
+        global.fetch = vi.fn(() => Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ html: '<div class="groups-poll"></div>' }),
+        }));
+
+        document.querySelector('.groups-poll-form button').click();
+
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+        expect(fetch.mock.calls[0][1].body.get('state')).toBe('off');
+    });
+
     it('a poll vote swaps the poll block in place without reloading', async () => {
         document.body.innerHTML = `
             <div class="groups-poll">

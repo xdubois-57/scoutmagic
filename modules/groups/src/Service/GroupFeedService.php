@@ -267,6 +267,26 @@ class GroupFeedService
     }
 
     /**
+     * One row for a post that already existed — the one a retried
+     * publication finds under its request token (issue #1896), which may
+     * have gathered replies, reactions and reports since its first
+     * attempt: everything is read, through the same resolveFor()/
+     * decorate() pair as the feed, nothing assumed empty as
+     * rowForNewPost() may.
+     *
+     * @return array<string, mixed>
+     */
+    public function rowForExistingPost(
+        DiscussionGroup $group,
+        Post $post,
+        GroupSessionContext $context,
+        bool $canModerate
+    ): array
+    {
+        return $this->decorate($post, $this->resolveFor($group, [$post], $context, $canModerate), $context, $canModerate);
+    }
+
+    /**
      * One row, in exactly the shape decorate() builds for a page — the
      * post PostController::create() just made has no replies, no reports
      * and no reactions yet, so those three batched lookups are trivially

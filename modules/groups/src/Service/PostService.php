@@ -48,16 +48,12 @@ class PostService
      *         too fast, TYPE_OFFENSIVE when the AI flagged the text — the
      *         latter carrying the suggested rewording, and nothing being
      *         written in either case
-     * @throws DuplicateRequestException when $requestToken (Support\
-     *         RequestToken) was already used by this login — a retry that
-     *         raced its own first attempt past the controller's lookup
      */
     public function create(
         DiscussionGroup $group,
         int $userAccountId,
         int $authorMemberId,
-        string $body,
-        ?string $requestToken = null
+        string $body
     ): int {
         // Before the moderation call, never after: an abusive burst is
         // stopped by the cheap check and never reaches the LLM (same
@@ -67,29 +63,49 @@ class PostService
         $this->assertAcceptable($body);
 
         $now = Timestamps::now();
+        $postId = $this->postRepository->create(
+            $group->id,
+            $userAccountId,
+            $authorMemberId,
+            $this->normalize($body),
+            $now
+        );
+        $this->activityService->bump($group->id, $postId, $now);
+
+        return $postId;
+    }
+
+    /**
+     * Stamps a post with the request token of the attempt that wrote it
+     * (Support\RequestToken, issue #1896) — called once the post is
+     * finished, media, link and poll attached, never at its insert: a
+     * retry that finds the token finds a whole post, never one whose
+     * first attempt is still uploading its photos or is about to roll it
+     * back.
+     *
+     * @return int|null null once the token is this post's; otherwise the
+     *         id of the post this login already finished with it — this
+     *         attempt was a copy, its rate-limit slot is given back, and
+     *         the caller discards the copy
+     */
+    public function claimRequestToken(int $postId, int $userAccountId, int $authorMemberId, string $requestToken): ?int
+    {
         try {
-            $postId = $this->postRepository->create(
-                $group->id,
-                $userAccountId,
-                $authorMemberId,
-                $this->normalize($body),
-                $now,
-                $requestToken
-            );
+            $this->postRepository->claimRequestToken($postId, $requestToken);
+            return null;
         } catch (\PDOException $e) {
             // '23000': the UNIQUE (author_user_account_id, request_token)
-            // index — the same attempt, already written by its twin.
-            $existing = $requestToken !== null && $e->getCode() === '23000'
+            // index — the same attempt, finished first by its twin.
+            $existing = $e->getCode() === '23000'
                 ? $this->postRepository->findByRequestToken($userAccountId, $requestToken)
                 : null;
             if ($existing === null) {
                 throw $e;
             }
-            throw new DuplicateRequestException($existing->id);
-        }
-        $this->activityService->bump($group->id, $postId, $now);
+            $this->rateLimitService->release($authorMemberId, RateLimitService::ACTION_POST);
 
-        return $postId;
+            return $existing->id;
+        }
     }
 
     /**

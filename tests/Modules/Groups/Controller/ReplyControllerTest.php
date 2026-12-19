@@ -408,6 +408,25 @@ class ReplyControllerTest extends GroupsControllerTestCase
         $this->assertSame(0, $this->replyRepo->countForPost($this->postId));
     }
 
+    /**
+     * A retry finds a reply moderation has hidden since its first attempt:
+     * the token confirms that write, it does not hand back what
+     * canReachReply() keeps from its own author.
+     */
+    public function testARecoveredReplyHiddenSinceIsNotHandedBack(): void
+    {
+        $token = '0f8e3c4a-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
+        $replyId = $this->replyRepo->create($this->postId, self::AUTHOR_ACCOUNT, $this->memberId, 'Bien reçu', null, '2026-01-01 10:00:00', $token);
+        $this->replyRepo->setHiddenAt($replyId, '2026-01-01 12:00:00');
+        $this->withCsrf(['body' => 'Bien reçu', 'request_token' => $token]);
+
+        $response = $this->controller([$this->memberId])->create($this->ajaxRequest(), $this->params($this->postId));
+
+        $this->assertSame(404, $response->getStatusCode());
+        $this->assertStringNotContainsString('Bien reçu', (string) $response->getBody());
+        $this->assertSame(1, $this->replyRepo->countForPost($this->postId, true));
+    }
+
     public function testAnImageOnlyReplyIsValid(): void
     {
         $album = $this->createStub(DelegatedAlbumManager::class);
