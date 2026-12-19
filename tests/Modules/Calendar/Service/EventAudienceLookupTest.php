@@ -76,7 +76,8 @@ final class EventAudienceLookupTest extends TestCase
         );
         $this->lookup = new EventAudienceLookup($this->calendars, $this->events, $feed);
 
-        $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date) VALUES ('2025-2026', '2025-09-01', '2026-08-31')");
+        $this->pdo->prepare('INSERT INTO scout_years (label, start_date, end_date) VALUES (?, ?, ?)')
+            ->execute(['2025-2026', '2025-09-01', '2026-08-31']);
         $this->scoutYearId = (int) $this->pdo->lastInsertId();
 
         $this->louveteaux = $this->section('LOU01', 'Louveteaux');
@@ -186,7 +187,7 @@ final class EventAudienceLookupTest extends TestCase
         $this->pdo->prepare('INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES (?, ?)')
             ->execute([$this->encryption->encrypt($email, 'user_accounts.email'), $this->encryption->blindIndex($email, 'email')]);
 
-        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('DESK_" . uniqid() . "')");
+        $this->pdo->prepare('INSERT INTO members (desk_id) VALUES (?)')->execute(['DESK_' . uniqid()]);
         $memberId = (int) $this->pdo->lastInsertId();
         $this->pdo->prepare(
             'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted, email_encrypted, email_blind_index)
@@ -201,7 +202,8 @@ final class EventAudienceLookupTest extends TestCase
         ]);
         $memberYearId = (int) $this->pdo->lastInsertId();
 
-        $this->pdo->exec("INSERT OR IGNORE INTO functions (desk_code, label, role, confirmed) VALUES ('{$functionRole}', '{$functionRole}', '{$functionRole}', 1)");
+        $this->pdo->prepare('INSERT OR IGNORE INTO functions (desk_code, label, role, confirmed) VALUES (?, ?, ?, 1)')
+            ->execute([$functionRole, $functionRole, $functionRole]);
         $function = $this->pdo->prepare('SELECT id FROM functions WHERE desk_code = ?');
         $function->execute([$functionRole]);
         $branch = $this->pdo->prepare('SELECT age_branch_id FROM sections WHERE id = ?');

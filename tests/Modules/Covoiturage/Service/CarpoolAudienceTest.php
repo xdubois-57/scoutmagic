@@ -31,9 +31,9 @@ final class CarpoolAudienceTest extends TestCase
     {
         $this->calendar = new FakeEventAudience(
             [
-                701 => Levels::LEVEL_PUBLIC, // Fête — Louveteaux
-                702 => Levels::LEVEL_PUBLIC, // Fête — Éclaireurs
-                703 => Levels::LEVEL_CHIEF,  // Réunion des animateurs
+                701 => Levels::LEVEL_PUBLIC, // The Louveteaux party
+                702 => Levels::LEVEL_PUBLIC, // The Éclaireurs party
+                703 => Levels::LEVEL_CHIEF,  // The chiefs' meeting
             ],
             [
                 self::LOUVETEAUX_PARENT => [701],
@@ -106,17 +106,43 @@ final class CarpoolAudienceTest extends TestCase
         $this->assertSame([], $this->audience->problemsOf([$this->carpool(1, 701, 702), $this->carpool(2)]));
     }
 
-    /** One page, two questions to the calendar — never one per carpool. */
-    public function testAWholeListCostsTwoCallsToTheCalendar(): void
+    /**
+     * One page, a fixed number of questions to the calendar — never one per
+     * carpool: two, and a third when an event lets the reader in.
+     */
+    public function testAWholeListCostsAFixedNumberOfCallsToTheCalendar(): void
     {
         $carpools = [];
         for ($id = 1; $id <= 30; $id++) {
             $carpools[] = $this->carpool($id, 701);
         }
 
-        $this->audience->statesFor($carpools, $this->viewer(self::LOUVETEAUX_PARENT));
-
+        $this->audience->statesFor($carpools, $this->viewer(self::BALADINS_PARENT));
         $this->assertSame(2, $this->calendar->calls);
+
+        $this->calendar->calls = 0;
+        $this->audience->statesFor($carpools, $this->viewer(self::LOUVETEAUX_PARENT));
+        $this->assertSame(3, $this->calendar->calls);
+    }
+
+    /**
+     * Two chiefs' events, and one of their calendars made public between the
+     * calendar's two answers: the concern sees it public, the levels saw it
+     * restricted. Neither calendar lets the family in — before, both events
+     * are the chiefs'; after, the carpool is mixed — so the combination
+     * must not either.
+     */
+    public function testACalendarChangedBetweenTheTwoAnswersLetsNobodyIn(): void
+    {
+        $this->calendar->setLevel(701, Levels::LEVEL_CHIEF);
+        $this->calendar->afterConcerning = static function (FakeEventAudience $calendar): void {
+            $calendar->setLevel(701, Levels::LEVEL_PUBLIC);
+        };
+
+        $this->assertSame(
+            [1 => CarpoolAudience::UNRESOLVED],
+            $this->audience->statesFor([$this->carpool(1, 701, 703)], $this->viewer(self::LOUVETEAUX_PARENT))
+        );
     }
 
     public function testOnlyEventsOfOneLevelMayShareACarpool(): void

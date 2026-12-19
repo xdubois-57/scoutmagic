@@ -315,6 +315,12 @@ class CarpoolController extends AbstractController
         }
 
         FlashMessage::set('success', $success);
+        // A family outside the carpool's audience saw it only through the
+        // car or the request just withdrawn (#1893): back to the list, not
+        // to a page that now answers « introuvable ».
+        if (!$this->board->mayConsult($carpool, $this->viewer())) {
+            return $this->redirect('/covoiturage');
+        }
 
         return $this->redirect($back);
     }

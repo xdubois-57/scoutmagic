@@ -3639,8 +3639,8 @@ adresse personnelle.
   est visible de tout membre identifié. Un covoiturage lié à des évènements
   ne l'est que des comptes que ces évènements concernent selon « Mes
   évènements » du calendrier — section liée **et** visibilité du calendrier
-  —, de ses gestionnaires et de ceux qui y ont déjà une voiture ou une
-  demande. Les évènements d'un covoiturage ont tous la même visibilité
+  —, de ses gestionnaires et de ceux qui y ont déjà une voiture, ou une
+  demande en attente ou acceptée. Les évènements d'un covoiturage ont tous la même visibilité
   (public, animateurs, Staff d'U) : un mélange est refusé à l'enregistrement.
   Un covoiturage dont un évènement a disparu, ou dont les évènements ne sont
   plus de même visibilité, est masqué aux familles et signalé aux

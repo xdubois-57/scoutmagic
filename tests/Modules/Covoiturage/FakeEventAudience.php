@@ -21,6 +21,14 @@ final class FakeEventAudience implements EventAudienceLookupInterface
     public int $calls = 0;
 
     /**
+     * Run once the concern has been answered — a calendar changed by
+     * somebody else between two calls of the same request.
+     *
+     * @var (\Closure(self): void)|null
+     */
+    public ?\Closure $afterConcerning = null;
+
+    /**
      * @param array<int, string>|null $levels event id => level; null: every
      *        event exists, public
      * @param array<string, list<int>>|null $concerning email => event ids;
@@ -51,9 +59,34 @@ final class FakeEventAudience implements EventAudienceLookupInterface
         return array_intersect_key($this->levels, array_flip($eventIds));
     }
 
+    /** A calendar's visibility changed, as an admin would. */
+    public function setLevel(int $eventId, string $level): void
+    {
+        $this->levels[$eventId] = $level;
+    }
+
     public function eventsConcerning(array $eventIds, string $email, int $scoutYearId): array
     {
         $this->calls++;
+        if ($this->afterConcerning !== null) {
+            $hook = $this->afterConcerning;
+            $this->afterConcerning = null;
+            try {
+                return $this->concern($eventIds, $email);
+            } finally {
+                $hook($this);
+            }
+        }
+
+        return $this->concern($eventIds, $email);
+    }
+
+    /**
+     * @param list<int> $eventIds
+     * @return list<int>
+     */
+    private function concern(array $eventIds, string $email): array
+    {
         if ($email === '') {
             return [];
         }

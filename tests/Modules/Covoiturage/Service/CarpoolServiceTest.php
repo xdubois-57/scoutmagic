@@ -9,6 +9,7 @@ use Core\Geo\GeoPointException;
 use Core\Security\Role;
 use Modules\Calendar\Api\CalendarEventLookupInterface;
 use Modules\Calendar\Api\EventSummary;
+use Modules\Covoiturage\Repository\CarpoolEvent;
 use Modules\Covoiturage\Repository\CarpoolRepository;
 use Modules\Covoiturage\Repository\OfferRepository;
 use Modules\Covoiturage\Service\CarpoolException;
@@ -108,6 +109,50 @@ final class CarpoolServiceTest extends TestCase
         $this->assertNotNull($carpool);
         $this->service->update($carpool, $this->input(['event_ids' => ['501', '502']]), H::viewer(1, Role::CHIEF));
         $this->assertCount(2, $this->carpools->findById($existing)?->events ?? []);
+    }
+
+    /**
+     * #1893: a carpool's events decide who sees it, so a save that fails
+     * while replacing them — after the DELETE, before the INSERTs — keeps
+     * the carpool as it was, events and address, instead of leaving it
+     * without events: open to the whole unit.
+     */
+    public function testASaveThatFailsHalfwayKeepsTheEventsAndTheAddress(): void
+    {
+        $id = $this->service->create(
+            $this->input(['event_ids' => ['502'], 'address' => 'Plaine de Basse-Wavre']),
+            H::viewer(1, Role::CHIEF)
+        );
+        $failing = new class ($this->pdo) extends CarpoolRepository {
+            public function replaceEvents(int $carpoolId, array $events): void
+            {
+                parent::replaceEvents($carpoolId, []);
+                throw new \RuntimeException('The database went away.');
+            }
+        };
+        $service = new CarpoolService(
+            $failing,
+            new OfferRepository($this->pdo, H::encryption()),
+            H::sections($this->pdo),
+            H::members($this->pdo),
+            new FakeCalendar([
+                new EventSummary(502, "Fête d'unité — Louveteaux", 'Louveteaux', H::day(20), H::day(20), null, 'Plaine de Basse-Wavre', 20, 'Louveteaux'),
+            ]),
+            FakeEventAudience::openAudience()
+        );
+        $carpool = $this->carpools->findById($id);
+        $this->assertNotNull($carpool);
+
+        try {
+            $service->update($carpool, $this->input(['event_ids' => ['502'], 'address' => 'Ailleurs']), H::viewer(1, Role::CHIEF));
+            $this->fail('The failing save went through.');
+        } catch (\RuntimeException) {
+        }
+
+        $after = $this->carpools->findById($id);
+        $this->assertSame('Plaine de Basse-Wavre', $after?->address);
+        $this->assertSame([502], array_map(static fn(CarpoolEvent $e): int => $e->eventId, $after->events));
+        $this->assertFalse($this->pdo->inTransaction());
     }
 
     /**

@@ -258,26 +258,30 @@ class CarpoolService
         }
         $data = $this->validate($input, $viewer, null);
 
-        $id = $this->carpools->create(
-            $data['address'],
-            $data['outbound'],
-            $data['return'],
-            // Taken HERE and nowhere else: the one write of this column
-            // (issue #650), which is what « figée à la création » means.
-            $this->creatorSectionId($viewer),
-            $viewer->accountId
-        );
-        $this->carpools->replaceEvents($id, $data['events']);
-        // A point placed before saving is a human's point — unless the form
-        // says it came from the address and nobody touched it (#642). None
-        // at all leaves the address to the geocoding task: a new carpool has
-        // no lock for « Réinitialiser » to lift (#1678).
-        $point = $data['point'];
-        if ($point->point !== null) {
-            $this->savePoint($id, $point);
-        }
+        // One transaction (#1893): never a carpool without the events that
+        // decide who sees it.
+        return $this->carpools->transactionally(function () use ($data, $viewer): int {
+            $id = $this->carpools->create(
+                $data['address'],
+                $data['outbound'],
+                $data['return'],
+                // Taken HERE and nowhere else: the one write of this column
+                // (issue #650), which is what « figée à la création » means.
+                $this->creatorSectionId($viewer),
+                $viewer->accountId
+            );
+            $this->carpools->replaceEvents($id, $data['events']);
+            // A point placed before saving is a human's point — unless the
+            // form says it came from the address and nobody touched it
+            // (#642). None at all leaves the address to the geocoding task:
+            // a new carpool has no lock for « Réinitialiser » to lift (#1678).
+            $point = $data['point'];
+            if ($point->point !== null) {
+                $this->savePoint($id, $point);
+            }
 
-        return $id;
+            return $id;
+        });
     }
 
     /**
@@ -296,14 +300,27 @@ class CarpoolService
             throw new CarpoolException(self::RETURN_REMOVAL_REFUSED);
         }
 
-        $this->carpools->update(
-            $carpool->id,
-            $data['address'],
-            $data['outbound'],
-            $data['return']
-        );
-        $this->carpools->replaceEvents($carpool->id, $data['events']);
+        // One transaction (#1893): a save that fails halfway keeps the
+        // events it had — and so the audience they give it.
+        $this->carpools->transactionally(function () use ($carpool, $data): void {
+            $this->carpools->update(
+                $carpool->id,
+                $data['address'],
+                $data['outbound'],
+                $data['return']
+            );
+            $this->carpools->replaceEvents($carpool->id, $data['events']);
+            $this->savePointOf($carpool, $data);
+        });
+    }
 
+    /**
+     * The point after an edit: the address's rules, then the form's.
+     *
+     * @param array{address: string, point: PointSubmission} $data
+     */
+    private function savePointOf(Carpool $carpool, array $data): void
+    {
         $points = $this->carpools->points();
         $addressChanged = TextNormalizerService::fold($carpool->address)
             !== TextNormalizerService::fold($data['address']);

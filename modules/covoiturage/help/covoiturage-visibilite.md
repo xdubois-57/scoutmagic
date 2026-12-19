@@ -26,9 +26,10 @@ connectés.
 
 - Ceux qui le gèrent : son créateur, les animateurs des sections concernées
   et le Staff d'unité.
-- Ceux qui y ont **déjà une voiture ou une demande** : ils le gardent même
-  si leur enfant change de section ou si l'évènement change de calendrier,
-  et peuvent toujours retirer leur voiture ou leur demande.
+- Ceux qui y ont **déjà une voiture, ou une demande en attente ou
+  acceptée** : ils le gardent même si leur enfant change de section ou si
+  l'évènement change de calendrier, et peuvent toujours retirer leur voiture
+  ou leur demande. Une demande refusée ne le garde pas ouvert.
 
 ## Pour l'organisateur
 

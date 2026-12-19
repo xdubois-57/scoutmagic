@@ -61,7 +61,8 @@ class CarpoolAudience
 
     /**
      * The state of each carpool for one reader — two calls to the calendar
-     * whatever the number of carpools.
+     * whatever the number of carpools, three when an event concerns the
+     * reader (recheckConcerned()).
      *
      * @param list<Carpool> $carpools
      * @return array<int, string> keyed by carpool id
@@ -92,6 +93,42 @@ class CarpoolAudience
                 }
             }
             $states[$carpool->id] = $state;
+        }
+
+        return $this->recheckConcerned($carpools, $states, $levels);
+    }
+
+    /**
+     * The levels read again for the carpools a reader is let into because
+     * an event concerns them — the one outcome that opens a door. The
+     * calendar answers the levels and the concern in two calls; a
+     * visibility changed between them could admit a reader that neither
+     * the old nor the new calendar admits (a chiefs' event beside one just
+     * made public). If a level moved, the carpool is UNRESOLVED for this
+     * request: refused, as it is whenever the calendar cannot say.
+     *
+     * @param list<Carpool> $carpools
+     * @param array<int, string> $states
+     * @param array<int, string> $levels
+     * @return array<int, string>
+     */
+    private function recheckConcerned(array $carpools, array $states, array $levels): array
+    {
+        $concerned = array_values(array_filter(
+            $carpools,
+            static fn(Carpool $carpool): bool => $states[$carpool->id] === self::CONCERNED
+        ));
+        if ($concerned === []) {
+            return $states;
+        }
+        $now = $this->levels($concerned);
+        foreach ($concerned as $carpool) {
+            foreach ($carpool->events as $event) {
+                if (($now[$event->eventId] ?? null) !== ($levels[$event->eventId] ?? null)) {
+                    $states[$carpool->id] = self::UNRESOLVED;
+                    break;
+                }
+            }
         }
 
         return $states;

@@ -158,8 +158,11 @@ final class CarpoolAudienceRoutesTest extends TestCase
 
         $response = $this->handle('POST', '/covoiturage/demandes/{id}/annuler', 'withdraw', 'request');
         $this->assertNotSame(404, $response->getStatusCode());
+        // Nothing keeps the carpool open to them now: back to the list, not
+        // to a page that would answer « introuvable ».
+        $this->assertSame('/covoiturage', $response->getHeaders()['Location'] ?? null);
         // A withdrawn request is deleted, not kept with a status.
-        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM carpool_requests WHERE id = ' . $this->requestId)->fetchColumn());
+        $this->assertSame(0, $this->rowsWhere('SELECT COUNT(*) FROM carpool_requests WHERE id = ?', $this->requestId));
     }
 
     public function testTheDriverKeepsTheCarpoolOfTheirCar(): void
@@ -186,7 +189,7 @@ final class CarpoolAudienceRoutesTest extends TestCase
         ) {
             $this->assertSame(404, $this->handle($method, $path, $action, 'carpool')->getStatusCode(), "{$method} {$path}");
         }
-        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM carpools WHERE id = ' . $this->carpoolId)->fetchColumn());
+        $this->assertSame(1, $this->rowsWhere('SELECT COUNT(*) FROM carpools WHERE id = ?', $this->carpoolId));
     }
 
     /**
@@ -225,7 +228,7 @@ final class CarpoolAudienceRoutesTest extends TestCase
             new CarpoolEvent(self::CHIEFS_EVENT, 'Réunion des animateurs', null, null),
         ]);
         $creator = $this->account('createur@test.be');
-        $this->pdo->exec('UPDATE carpools SET created_by_user_account_id = ' . $creator);
+        $this->pdo->prepare('UPDATE carpools SET created_by_user_account_id = ?')->execute([$creator]);
 
         $family = $this->account('famille@test.be');
         $this->calendar = new FakeEventAudience(
@@ -264,7 +267,7 @@ final class CarpoolAudienceRoutesTest extends TestCase
     public function testDroppingEveryEventAsksForAnExplicitConfirmation(): void
     {
         $creator = $this->account('createur@test.be');
-        $this->pdo->exec('UPDATE carpools SET created_by_user_account_id = ' . $creator);
+        $this->pdo->prepare('UPDATE carpools SET created_by_user_account_id = ?')->execute([$creator]);
         AuthSession::login($creator, 'createur@test.be', Role::CHIEF->value);
         $body = [
             'address' => 'Plaine de Basse-Wavre',
@@ -275,17 +278,17 @@ final class CarpoolAudienceRoutesTest extends TestCase
         $refused = $this->handle('POST', '/covoiturage/organiser/{id}/modifier', 'update', 'carpool', $body);
         $this->assertSame(200, $refused->getStatusCode());
         $this->assertStringContainsString('confirm_free_trip', $refused->getBody());
-        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM carpool_events WHERE carpool_id = ' . $this->carpoolId)->fetchColumn());
+        $this->assertSame(1, $this->rowsWhere('SELECT COUNT(*) FROM carpool_events WHERE carpool_id = ?', $this->carpoolId));
 
         $saved = $this->handle('POST', '/covoiturage/organiser/{id}/modifier', 'update', 'carpool', $body + ['confirm_free_trip' => '1']);
         $this->assertSame(302, $saved->getStatusCode());
-        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM carpool_events WHERE carpool_id = ' . $this->carpoolId)->fetchColumn());
+        $this->assertSame(0, $this->rowsWhere('SELECT COUNT(*) FROM carpool_events WHERE carpool_id = ?', $this->carpoolId));
     }
 
     public function testEventsOfDifferentLevelsAreRefusedWhenSaving(): void
     {
         $creator = $this->account('createur@test.be');
-        $this->pdo->exec('UPDATE carpools SET created_by_user_account_id = ' . $creator);
+        $this->pdo->prepare('UPDATE carpools SET created_by_user_account_id = ?')->execute([$creator]);
         AuthSession::login($creator, 'createur@test.be', Role::CHIEF->value);
 
         $response = $this->handle('POST', '/covoiturage/organiser/{id}/modifier', 'update', 'carpool', [
@@ -297,7 +300,7 @@ final class CarpoolAudienceRoutesTest extends TestCase
 
         $this->assertSame(200, $response->getStatusCode());
         $this->assertStringContainsString('calendriers de visibilités différentes', html_entity_decode($response->getBody(), ENT_QUOTES));
-        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM carpool_events WHERE carpool_id = ' . $this->carpoolId)->fetchColumn());
+        $this->assertSame(1, $this->rowsWhere('SELECT COUNT(*) FROM carpool_events WHERE carpool_id = ?', $this->carpoolId));
     }
 
     /**
@@ -326,6 +329,15 @@ final class CarpoolAudienceRoutesTest extends TestCase
         }
 
         return $front->handle(new Request($method, str_replace('{id}', (string) $id, $path), [], $body, [], []));
+    }
+
+    /** A bound count: one row id, never concatenated into the SQL. */
+    private function rowsWhere(string $sql, int $id): int
+    {
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute([$id]);
+
+        return (int) $stmt->fetchColumn();
     }
 
     private function members(): CarpoolController
