@@ -93,7 +93,8 @@ final class LlmCallers
                 'module' => 'groups',
                 'triggers' => [self::MEMBER],
                 'sends' => 'the text of a post or of a reply, before it is published',
-                'limit' => '2 000 characters of body for a reply, 5 000 for a post; 8 s timeout; the per-member limit, spent first',
+                'limit' => '2 000 characters of body for a reply, 5 000 for a post; 8 s timeout; '
+                    . 'the per-member limit, spent first',
             ],
             [
                 'class' => 'Modules\Registration\Service\PassageCommentReviewService',
