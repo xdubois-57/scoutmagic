@@ -190,6 +190,30 @@ final class CarpoolAudienceRoutesTest extends TestCase
     }
 
     /**
+     * The event of another section is offered to a chief, and its carpool
+     * already exists: the refusal must not send them to a page that answers
+     * « introuvable » — it says why it cannot be joined instead. Whoever
+     * may open it still gets the link.
+     */
+    public function testADuplicateTheChiefCannotOpenIsNamedWithoutALink(): void
+    {
+        $chief = $this->account('chef-baladins@test.be');
+        AuthSession::login($chief, 'chef-baladins@test.be', Role::CHIEF->value);
+        $body = ['event_ids' => [self::EVENT], 'address' => 'Plaine de Basse-Wavre', 'outbound_date' => H::day(10)];
+
+        $page = $this->handle('POST', '/covoiturage/organiser/nouveau', 'store', 'carpool', $body)->getBody();
+        $this->assertStringContainsString('Un covoiturage existe déjà', $page);
+        $this->assertStringNotContainsString('href="/covoiturage/' . $this->carpoolId . '"', $page);
+        $this->assertStringContainsString('Vous ne pouvez pas l\'ouvrir', $page);
+
+        AuthSession::login($chief, self::LOUVETEAUX, Role::CHIEF->value);
+        $page = $this->handle('POST', '/covoiturage/organiser/nouveau', 'store', 'carpool', $body)->getBody();
+        $this->assertStringContainsString('href="/covoiturage/' . $this->carpoolId . '"', $page);
+        $this->assertStringNotContainsString('Vous ne pouvez pas l\'ouvrir', $page);
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM carpools')->fetchColumn());
+    }
+
+    /**
      * A carpool whose events are of different levels is closed to its
      * families; its organiser keeps it, and is told why — on their list, on
      * the form, and the Staff d'U on « Points d'attention ».

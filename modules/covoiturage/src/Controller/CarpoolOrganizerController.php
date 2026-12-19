@@ -271,6 +271,8 @@ class CarpoolOrganizerController extends AbstractController
             }
         }
 
+        $duplicateOf = $error instanceof DuplicateCarpoolException ? $error->existingCarpoolId : null;
+
         return $this->render('@covoiturage/organize/form.html.twig', [
             'carpool' => $carpool,
             'values' => $values,
@@ -288,7 +290,12 @@ class CarpoolOrganizerController extends AbstractController
             // is the one frozen at ITS creation — which is why this asks the
             // carpool first and the viewer only for a new one.
             'managing_section' => $this->managingSectionName($carpool),
-            'duplicate_of' => $error instanceof DuplicateCarpoolException ? $error->existingCarpoolId : null,
+            // The way to the carpool that already exists — only for a reader
+            // it would open for (#1893): to anyone else the link would lead
+            // to « introuvable », so the form says why there is none.
+            'duplicate_of' => $duplicateOf !== null && $this->consultableCarpool($duplicateOf) !== null
+                ? $duplicateOf : null,
+            'duplicate_closed' => $duplicateOf !== null && $this->consultableCarpool($duplicateOf) === null,
             'location_mismatch' => $error instanceof LocationMismatchException ? $error->locations : [],
             // #1893: why the families no longer see it, for whoever can fix
             // it — this form is only ever drawn for someone who may.

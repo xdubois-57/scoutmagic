@@ -548,6 +548,22 @@ final class CovoiturageRbacTest extends TestCase
             ->handle(new Request('GET', '/covoiturage/organiser/' . $this->carpoolId . '/modifier', [], [], [], []));
         $this->assertSame(403, $response->getStatusCode());
 
+        // The save is refused the same way (#1893): before, the service's
+        // refusal came back as the form, filled with the carpool's values.
+        $addressBefore = $this->pdo->query('SELECT address FROM carpools WHERE id = ' . $this->carpoolId)->fetchColumn();
+        $response = $this->frontController('POST', '/covoiturage/organiser/{id}/modifier', 'update', 'chief')
+            ->handle(new Request('POST', '/covoiturage/organiser/' . $this->carpoolId . '/modifier', [], [
+                '_csrf_token' => \Core\Security\CsrfGuard::generateToken(),
+                'address' => 'Ailleurs, rue du Détour 1',
+                'outbound_date' => (new \DateTimeImmutable('+10 days'))->format('Y-m-d'),
+            ], [], []));
+        $this->assertSame(403, $response->getStatusCode());
+        $this->assertStringNotContainsString('name="address"', $response->getBody());
+        $this->assertSame(
+            $addressBefore,
+            $this->pdo->query('SELECT address FROM carpools WHERE id = ' . $this->carpoolId)->fetchColumn()
+        );
+
         AuthSession::login($this->accountId, 'parent@test.be', Role::ADMIN->value);
         $response = $this->frontController('GET', '/covoiturage/organiser/{id}/modifier', 'edit', 'chief')
             ->handle(new Request('GET', '/covoiturage/organiser/' . $this->carpoolId . '/modifier', [], [], [], []));

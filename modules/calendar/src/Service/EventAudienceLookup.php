@@ -43,7 +43,8 @@ class EventAudienceLookup implements EventAudienceLookupInterface
         }
 
         $calendarsById = [];
-        foreach ([...$this->calendars->getSectionCalendars(), ...$this->calendars->getSupplementaryCalendars()] as $calendar) {
+        $calendars = [...$this->calendars->getSectionCalendars(), ...$this->calendars->getSupplementaryCalendars()];
+        foreach ($calendars as $calendar) {
             $calendarsById[$calendar->id] = $calendar;
         }
 
