@@ -74,12 +74,32 @@
         }
     }
 
+    /**
+     * Every link opens in a new tab, whatever target the sender gave it.
+     *
+     * The frame's `<base target="_blank">` is only a default: the sanitiser
+     * keeps a link's own `target`, and inside the frame `_self` would
+     * navigate the frame itself (refused by the page's policy for any other
+     * site) while `_top` and `_parent` are refused by the sandbox — the link
+     * would do nothing at all. Removing the attribute hands every link to
+     * the base. Done here rather than in Core\Security\HtmlSanitizer, which
+     * the news import shares, and so it reaches messages already stored.
+     *
+     * @param {Document} doc
+     */
+    function releaseLinks(doc) {
+        doc.querySelectorAll('a[target]').forEach(function (link) {
+            link.removeAttribute('target');
+        });
+    }
+
     /** @param {HTMLIFrameElement} frame */
     function prepare(frame) {
         var doc = frameDocument(frame);
         if (!doc?.body) {
             return;
         }
+        releaseLinks(doc);
         dress(frame);
         fit(frame);
         var previous = observers.get(frame);

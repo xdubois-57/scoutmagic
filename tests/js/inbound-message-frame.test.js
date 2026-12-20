@@ -153,6 +153,21 @@ describe('inbound-message-frame', () => {
             .toBe('rgb(200, 200, 200)');
     });
 
+    it("drops each link's own target, so the frame's base opens it in a new tab", () => {
+        const frame = addFrame();
+        frame.contentDocument.body.innerHTML =
+            '<a id="a" href="https://example.org/" target="_self">a</a>'
+            + '<a id="b" href="https://example.org/" target="_top">b</a>'
+            + '<a id="c" href="https://example.org/">c</a>';
+        setContentHeight(frame, 10);
+
+        loaded(frame);
+
+        const doc = frame.contentDocument;
+        expect(doc.querySelectorAll('a[target]')).toHaveLength(0);
+        expect(doc.getElementById('c').getAttribute('href')).toBe('https://example.org/');
+    });
+
     it('does nothing when the frame document cannot be read', () => {
         const frame = addFrame();
         Object.defineProperty(frame, 'contentDocument', { get() { throw new Error('blocked'); } });
