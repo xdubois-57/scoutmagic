@@ -7553,6 +7553,7 @@ $calendarSectionEventLookupForOthers = null;
 // decides it (ARCHITECTURE.md §7.5, issue #1893): what the carpool module
 // shows a carpool to. Set in calendar's block; null with the module off.
 $calendarEventAudienceForOthers = null;
+$calendarEventLocationWriterForOthers = null;
 
 // Optional dependency on the finance module (ARCHITECTURE.md §7.5) for
 // keeping a document as a receipt on one of the unit's accounts — set in
@@ -8524,17 +8525,26 @@ if ($isEnabled('calendar')) {
     // import writes through this, and through nothing else: an event
     // created without « Nouvelle activité » and with the importing
     // account's rights re-checked at every write.
+    $calendarAccountRights = new \Modules\Calendar\Service\AccountCalendarRights(
+        $userAccountRepo,
+        $roleResolver,
+        $authorizationYearService,
+        $sectionStaffAuthorizationService,
+        $scoutYearResolver,
+        $staffYearEligibility
+    );
     $calendarImportWriterForOthers = new \Modules\Calendar\Service\CalendarImportWriter(
         $calendarEventService,
         $calendarService,
-        new \Modules\Calendar\Service\AccountCalendarRights(
-            $userAccountRepo,
-            $roleResolver,
-            $authorizationYearService,
-            $sectionStaffAuthorizationService,
-            $scoutYearResolver,
-            $staffYearEligibility
-        )
+        $calendarAccountRights
+    );
+    // Api\EventLocationWriterInterface (#1894) — a carpool organiser's
+    // corrected place, copied to the carpool's events only on request and
+    // only where the organiser's OWN calendar rights allow it.
+    $calendarEventLocationWriterForOthers = new \Modules\Calendar\Service\EventLocationWriter(
+        $calendarEventService,
+        $calendarEventRepo,
+        $calendarAccountRights
     );
 
     $frontController->registerController(
@@ -8609,6 +8619,10 @@ if ($isEnabled('calendar')) {
             '+1 minute'
         );
     }
+
+    // The event dialog draws a map (#1894): the CSP has to let the tiles
+    // in, whether or not camps or covoiturage is enabled.
+    $mapTileOrigin = \Core\Geo\MapTiles::ORIGIN;
 }
 
 // Documents officiels (specifications.md §44) — the federation's own forms,
@@ -12733,7 +12747,11 @@ if ($isEnabled('covoiturage')) {
                 $sectionService,
                 $memberService,
                 $calendarServiceForOthers,
-                $covoiturageAudience
+                $covoiturageAudience,
+                // « Mettre à jour la localisation des évènements » (#1894):
+                // through the calendar's own edit, with the organiser's own
+                // calendar rights. Null with calendar off.
+                $calendarEventLocationWriterForOthers ?? null
             ),
             $covoiturageBoard,
             $sectionService,

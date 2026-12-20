@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Covoiturage\Service;
 
+use Core\Geo\GeoPoint;
 use Core\Geo\PointSubmission;
 use Core\Member\MemberService;
 use Core\Member\SectionService;
@@ -16,6 +17,7 @@ use Core\Service\TextNormalizerService;
 use Core\View\SearchPickerResult;
 use Core\View\SectionPickerHelper;
 use Modules\Calendar\Api\CalendarEventLookupInterface;
+use Modules\Calendar\Api\EventLocationWriterInterface;
 use Modules\Calendar\Api\EventSummary;
 use Modules\Covoiturage\Repository\Carpool;
 use Modules\Covoiturage\Repository\CarpoolEvent;
@@ -55,7 +57,12 @@ class CarpoolService
          * checked for its level, and a carpool linked to events is refused:
          * the safe reading.
          */
-        ?CarpoolAudience $audience = null
+        ?CarpoolAudience $audience = null,
+        /**
+         * The calendar's write contract for an event's place (#1894): null
+         * with the module off, and then no event is ever updated.
+         */
+        private ?EventLocationWriterInterface $eventPlaceWriter = null
     ) {
         $this->audience = $audience ?? new CarpoolAudience();
     }
@@ -283,6 +290,7 @@ class CarpoolService
             if ($point->point !== null) {
                 $point->writeTo($this->carpools->points(), $id, new \DateTimeImmutable());
             }
+            $this->settleEventPlaces($id, $data, $viewer);
 
             return $id;
         });
@@ -306,7 +314,7 @@ class CarpoolService
 
         // One transaction (#1893): a save that fails halfway keeps the
         // events it had — and so the audience they give it.
-        $this->carpools->transactionally(function () use ($carpool, $data): void {
+        $this->carpools->transactionally(function () use ($carpool, $data, $viewer): void {
             $this->carpools->update(
                 $carpool->id,
                 $data['address'],
@@ -315,7 +323,157 @@ class CarpoolService
             );
             $this->carpools->replaceEvents($carpool->id, $data['events']);
             $this->savePointOf($carpool, $data);
+            $this->settleEventPlaces($carpool->id, $data, $viewer);
         });
+    }
+
+    /**
+     * The carpool's place and its events' after a save (#1894), inside the
+     * save's transaction:
+     *
+     * 1. **An event's point is taken rather than looked up again**: the
+     *    carpool still has none of its own, and an event of the same text
+     *    has one — a human's stays a human's (GeoPointStore::copy()), one
+     *    the calendar found is recorded as found, so the task does not ask
+     *    Nominatim for it a second time.
+     * 2. **The events are updated only when the organiser asked**
+     *    (`sync_event_locations`), and only those whose place differs —
+     *    re-read here, on the values just saved. The organiser's OWN
+     *    calendar rights decide, checked again by the calendar: one event
+     *    they may not edit refuses the whole save, carpool included, rather
+     *    than updating half of them. The point goes with the text, or is
+     *    removed when the carpool has none (the maintainer's decision).
+     *
+     * @param array{address: string, summaries: list<EventSummary>, sync: bool} $data
+     * @throws CarpoolException
+     */
+    private function settleEventPlaces(int $carpoolId, array $data, CarpoolViewer $viewer): void
+    {
+        $saved = $this->carpools->findById($carpoolId);
+        if ($saved === null) {
+            return;
+        }
+        $taken = CarpoolLocationCheck::eventPointFor($saved->address, $data['summaries']);
+        if ($saved->point === null && !$saved->pointIsManual && $taken !== null) {
+            $points = $this->carpools->points();
+            if ($taken['manual']) {
+                $points->copy($carpoolId, $taken['point'], true, new \DateTimeImmutable());
+            } else {
+                $points->recordGeocoding($carpoolId, $taken['point'], new \DateTimeImmutable());
+            }
+            $saved = $this->carpools->findById($carpoolId) ?? $saved;
+        }
+        if (!$data['sync']) {
+            return;
+        }
+
+        $diverging = CarpoolLocationCheck::diverging($saved->address, $saved->point, $data['summaries']);
+        if ($diverging === []) {
+            return;
+        }
+        $blocked = $this->blockedTitles($diverging, $viewer);
+        if ($blocked !== []) {
+            throw new CarpoolException(self::syncRefusal($blocked));
+        }
+        \assert($this->eventPlaceWriter !== null);
+        foreach ($diverging as $event) {
+            try {
+                $this->eventPlaceWriter->relocate(
+                    $viewer->accountId,
+                    $event->id,
+                    $saved->address,
+                    $saved->point,
+                    $saved->pointIsManual
+                );
+            } catch (\RuntimeException $e) {
+                throw new CarpoolException(
+                    'La localisation de « ' . $event->title . ' » n\'a pas pu être mise à jour : '
+                    . $e->getMessage() . ' Rien n\'a été enregistré.',
+                    0,
+                    $e
+                );
+            }
+        }
+    }
+
+    /**
+     * The titles of the events among these that this organiser may not edit
+     * in the calendar — all of them when the calendar cannot be written to.
+     *
+     * @param list<EventSummary> $events
+     * @return list<string>
+     */
+    private function blockedTitles(array $events, CarpoolViewer $viewer): array
+    {
+        $editable = $this->eventPlaceWriter?->editableEventIds(
+            $viewer->accountId,
+            array_map(static fn(EventSummary $e): int => $e->id, $events)
+        ) ?? [];
+
+        return array_values(array_map(
+            static fn(EventSummary $e): string => $e->title,
+            array_filter($events, static fn(EventSummary $e): bool => !in_array($e->id, $editable, true))
+        ));
+    }
+
+    /**
+     * @param list<string> $titles
+     */
+    public static function syncRefusal(array $titles): string
+    {
+        return 'Vous ne pouvez pas modifier ' . (count($titles) > 1 ? 'ces évènements' : 'cet évènement')
+            . ' dans le calendrier : « ' . implode(' », « ', $titles) . ' » (seuls les animateurs de sa section '
+            . 'le peuvent). Décochez la mise à jour des évènements pour enregistrer le covoiturage seul.';
+    }
+
+    /**
+     * What the form says about the place (#1894), for the address and point
+     * it holds right now, saved or not: the events' distinct texts (the
+     * « même destination » check), the events whose place differs from the
+     * carpool's, which of those this organiser may not edit, and the
+     * points the events already give — the same rules as the save.
+     *
+     * @param list<int> $eventIds
+     * @return array{
+     *     locations: list<string>,
+     *     diverging: list<array{id: int, title: string, location: string}>,
+     *     blocked: list<string>,
+     *     points: list<array{location: string, latitude: float, longitude: float, manual: bool}>
+     * }
+     */
+    public function locationState(array $eventIds, string $address, ?GeoPoint $point, CarpoolViewer $viewer): array
+    {
+        $events = $this->resolveEvents($eventIds, $viewer);
+        $locations = [];
+        $points = [];
+        foreach ($events as $event) {
+            if ($event->location === null) {
+                continue;
+            }
+            $locations[TextNormalizerService::fold($event->location)] ??= $event->location;
+            if ($event->point !== null) {
+                $points[] = [
+                    'location' => $event->location,
+                    'latitude' => $event->point->latitude,
+                    'longitude' => $event->point->longitude,
+                    'manual' => $event->pointIsManual,
+                ];
+            }
+        }
+        // An empty address takes the first event's place at the save.
+        $address = trim($address) !== '' ? $address : (string) (array_values($locations)[0] ?? '');
+        $diverging = CarpoolLocationCheck::diverging($address, $point, $events);
+
+        return [
+            'locations' => array_values($locations),
+            'diverging' => array_map(static fn(EventSummary $e): array => [
+                'id' => $e->id,
+                'title' => $e->title,
+                'location' => $e->location ?? '',
+            ], $diverging),
+            'blocked' => $diverging === [] ? [] : $this->blockedTitles($diverging, $viewer),
+            'points' => $points,
+        ];
     }
 
     /**
@@ -385,7 +543,8 @@ class CarpoolService
      * creator instead.
      *
      * @return array{address: string, outbound: string, return: ?string,
-     *               events: list<CarpoolEvent>, point: PointSubmission}
+     *               events: list<CarpoolEvent>, point: PointSubmission,
+     *               summaries: list<EventSummary>, sync: bool}
      * @throws CarpoolException
      */
     private function validate(array $input, CarpoolViewer $viewer, ?Carpool $existing): array
@@ -478,6 +637,9 @@ class CarpoolService
             // An untouched pin found for another address is dropped there,
             // and the geocoding task finds this address's point.
             'point' => PointSubmission::fromInput($input, $address),
+            // Read again at the save, for the event points (#1894).
+            'summaries' => $events,
+            'sync' => ($input['sync_event_locations'] ?? '') === '1',
         ];
     }
 

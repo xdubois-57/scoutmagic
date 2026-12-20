@@ -10,6 +10,7 @@ namespace Modules\Covoiturage\Controller;
 
 use Core\Geo\AddressLocator;
 use Core\Geo\AddressLookup;
+use Core\Geo\GeoPoint;
 use Core\Geo\GeoPointException;
 use Core\Geo\PointSubmission;
 use Core\Http\Controller\AbstractController;
@@ -201,10 +202,23 @@ class CarpoolOrganizerController extends AbstractController
         ));
 
         $viewer = $this->viewer();
+        $state = $this->service->locationState(
+            $ids,
+            (string) $request->getQuery('address', ''),
+            self::pointOrNull((string) $request->getQuery('latitude', ''), (string) $request->getQuery('longitude', '')),
+            $viewer
+        );
 
         return $this->json([
             'success' => true,
-            'locations' => $this->service->eventLocations($ids, $viewer),
+            'locations' => $state['locations'],
+            // #1894: the events whose place is not the carpool's as the form
+            // holds it now, which of them this organiser may not edit (and
+            // the sentence that says so), and the points the events give.
+            'diverging' => $state['diverging'],
+            'blocked' => $state['blocked'],
+            'blocked_message' => $state['blocked'] !== [] ? CarpoolService::syncRefusal($state['blocked']) : '',
+            'points' => $state['points'],
             // The earliest start and the latest end, which the form puts
             // into dates still empty — never over one typed by hand (#692).
             'dates' => $this->service->eventDates($ids, $viewer),
@@ -297,6 +311,9 @@ class CarpoolOrganizerController extends AbstractController
                 ? $duplicateOf : null,
             'duplicate_closed' => $duplicateOf !== null && $this->consultableCarpool($duplicateOf) === null,
             'location_mismatch' => $error instanceof LocationMismatchException ? $error->locations : [],
+            // #1894: the events whose place differs from the carpool's, for
+            // the address and point the form shows — the save's own rule.
+            'location_state' => $this->locationStateOf($values, array_column($selectedEvents, 'id')),
             // #1893: why the families no longer see it, for whoever can fix
             // it — this form is only ever drawn for someone who may.
             'audience_problem' => $carpool !== null ? $this->board->audienceProblem($carpool) : null,
@@ -317,6 +334,41 @@ class CarpoolOrganizerController extends AbstractController
             'address_lookup' => $this->locator !== null,
             'breadcrumb_current' => $carpool !== null ? 'Modifier le covoiturage' : null,
         ]);
+    }
+
+    /**
+     * @param array<string, mixed> $values
+     * @param list<int> $eventIds
+     * @return array{diverging: list<array{id: int, title: string, location: string}>, blocked: list<string>,
+     *     blocked_message: string}
+     */
+    private function locationStateOf(array $values, array $eventIds): array
+    {
+        if ($eventIds === []) {
+            return ['diverging' => [], 'blocked' => [], 'blocked_message' => ''];
+        }
+        $state = $this->service->locationState(
+            array_map('intval', $eventIds),
+            (string) ($values['address'] ?? ''),
+            self::pointOrNull((string) ($values['latitude'] ?? ''), (string) ($values['longitude'] ?? '')),
+            $this->viewer()
+        );
+
+        return [
+            'diverging' => $state['diverging'],
+            'blocked' => $state['blocked'],
+            'blocked_message' => $state['blocked'] !== [] ? CarpoolService::syncRefusal($state['blocked']) : '',
+        ];
+    }
+
+    /** What the form holds as a point — none when it is not one yet. */
+    private static function pointOrNull(string $latitude, string $longitude): ?GeoPoint
+    {
+        try {
+            return GeoPoint::fromInput($latitude, $longitude);
+        } catch (GeoPointException) {
+            return null;
+        }
     }
 
     /**

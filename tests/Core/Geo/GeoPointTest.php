@@ -64,4 +64,24 @@ final class GeoPointTest extends TestCase
         $this->assertNull(GeoPoint::fromColumns('', ''));
         $this->assertSame('50.000000, 4.000000', GeoPoint::fromColumns('50', 4)?->line());
     }
+
+    public function testTheDistanceBetweenTwoPointsIsInMetres(): void
+    {
+        $ohain = new GeoPoint(50.704128, 4.452134);
+
+        $this->assertSame(0.0, $ohain->metresTo($ohain));
+        // 0.001° of latitude is about 111 m everywhere.
+        $this->assertEqualsWithDelta(111.2, $ohain->metresTo(new GeoPoint(50.705128, 4.452134)), 0.5);
+        // Brussels — Namur, about 55.7 km as the crow flies.
+        $this->assertEqualsWithDelta(
+            55_700,
+            (new GeoPoint(50.8467, 4.3525))->metresTo(new GeoPoint(50.4669, 4.8675)),
+            500
+        );
+        $this->assertEqualsWithDelta(
+            $ohain->metresTo(new GeoPoint(-33.8, 151.2)),
+            (new GeoPoint(-33.8, 151.2))->metresTo($ohain),
+            0.001
+        );
+    }
 }

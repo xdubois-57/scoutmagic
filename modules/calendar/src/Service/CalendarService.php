@@ -401,7 +401,9 @@ class CalendarService implements
             sectionId: $section['id'] ?? null,
             sectionName: $section['name'] ?? null,
             startTime: self::hourMinute($event->startTime),
-            endTime: $event->startTime === null ? null : self::hourMinute($event->endTime)
+            endTime: $event->startTime === null ? null : self::hourMinute($event->endTime),
+            point: $event->point,
+            pointIsManual: $event->pointIsManual
         );
     }
 

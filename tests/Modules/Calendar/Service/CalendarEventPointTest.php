@@ -255,4 +255,76 @@ class CalendarEventPointTest extends TestCase
         $this->assertSame(0, $this->events->countPendingGeocoding(self::today()));
         $this->assertNull($this->events->findById($id)?->point);
     }
+
+    /**
+     * Api\EventLocationWriterInterface's write (#1894): the text and the
+     * point, every other field as it was, the ICS SEQUENCE bumped.
+     */
+    public function testRelocatingChangesTheTextAndThePointAndNothingElse(): void
+    {
+        $id = $this->service->createEvent(
+            $this->calendarId, 'Grand jeu', self::day(), self::day(11), '14:00', '17:30', 'Local', 'Prévoir un pique-nique',
+            null, true, Role::ADMIN
+        )->id;
+        $before = $this->events->findById($id);
+        \assert($before !== null);
+
+        $after = $this->service->relocateEvent(
+            $id, 'Les Marnières (Ohain)', new \Core\Geo\GeoPoint(50.704128, 4.452134), true, 9, Role::ADMIN, []
+        );
+
+        $this->assertSame('Les Marnières (Ohain)', $after->location);
+        $this->assertSame('50.704128, 4.452134', $after->point?->line());
+        $this->assertTrue($after->pointIsManual);
+        $this->assertGreaterThan($before->sequence, $after->sequence);
+        foreach (['calendarId', 'title', 'startDate', 'endDate', 'startTime', 'endTime', 'description', 'autoCreateRetro'] as $field) {
+            $this->assertSame($before->{$field}, $after->{$field}, $field);
+        }
+    }
+
+    public function testRelocatingWithAFoundPointLiftsAHumansLock(): void
+    {
+        $id = $this->create(self::manual('50.12', '5.19'));
+
+        $after = $this->service->relocateEvent($id, 'Domaine de Mozet', new \Core\Geo\GeoPoint(50.4, 4.9), false, null, Role::ADMIN, []);
+
+        $this->assertSame('50.400000, 4.900000', $after->point?->line());
+        $this->assertFalse($after->pointIsManual);
+        $this->assertSame(0, $this->events->countPendingGeocoding(self::today()));
+    }
+
+    /** « Retirer le point »: a carpool without one removes the event's, a human's included. */
+    public function testRelocatingWithoutAPointRemovesItAndQueuesTheText(): void
+    {
+        $id = $this->create(self::manual('50.12', '5.19'));
+
+        $after = $this->service->relocateEvent($id, 'Domaine de Mozet', null, false, null, Role::ADMIN, []);
+
+        $this->assertNull($after->point);
+        $this->assertFalse($after->pointIsManual);
+        $this->assertSame($id, $this->events->findNextToGeocode(self::today())?->id);
+    }
+
+    public function testRelocatingIsRefusedWhereTheCalendarIsNotTheEditors(): void
+    {
+        $adminOnly = (new CalendarRepository($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))))
+            ->createSupplementaryCalendar('Direction', false, Calendar::VISIBILITY_ADMIN, 'tok-admin');
+        $id = $this->service->createEvent($adminOnly, 'Conseil', self::day(), null, null, null, 'Local', null, null, false, Role::ADMIN)->id;
+
+        try {
+            $this->service->relocateEvent($id, 'Ailleurs', null, false, null, Role::CHIEF, []);
+            $this->fail('A chief relocated an event of a calendar they may not edit.');
+        } catch (\Modules\Calendar\Service\CalendarException) {
+        }
+
+        $this->assertSame('Local', $this->events->findById($id)?->location);
+    }
+
+    public function testATooLongTextIsRefusedAsInTheDialog(): void
+    {
+        $id = $this->create([]);
+
+        $this->expectException(\Modules\Calendar\Service\CalendarException::class);
+        $this->service->relocateEvent($id, str_repeat('x', 300), null, false, null, Role::ADMIN, []);
+    }
 }

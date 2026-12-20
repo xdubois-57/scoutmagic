@@ -652,7 +652,16 @@ final class CovoiturageRbacTest extends TestCase
             ->handle(new Request('GET', '/covoiturage/organiser/lieux', ['ids' => '494,495'], [], [], []));
 
         $this->assertSame(
-            ['success' => true, 'locations' => ['Gîte de Han'], 'dates' => ['outbound' => '2027-10-09', 'return' => '2027-10-12']],
+            [
+                'success' => true,
+                'locations' => ['Gîte de Han'],
+                // #1894: no address asked about, so nothing diverges yet.
+                'diverging' => [],
+                'blocked' => [],
+                'blocked_message' => '',
+                'points' => [],
+                'dates' => ['outbound' => '2027-10-09', 'return' => '2027-10-12'],
+            ],
             json_decode($response->getBody(), true)
         );
     }

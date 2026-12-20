@@ -60,6 +60,7 @@ final class CarpoolAudienceRoutesTest extends TestCase
     private int $offerId;
     private int $requestId;
     private FakeEventAudience $calendar;
+    private ?\Tests\Modules\Covoiturage\FakeEventLocationWriter $locationWriter = null;
 
     protected function setUp(): void
     {
@@ -334,6 +335,73 @@ final class CarpoolAudienceRoutesTest extends TestCase
     }
 
     /**
+     * #1894: the edit form opens on the place zone the save would apply —
+     * the event whose place is not the carpool's, the box unchecked.
+     */
+    public function testTheEditFormNamesTheEventWhosePlaceDiffers(): void
+    {
+        $creator = $this->account('createur@test.be');
+        $this->pdo->prepare('UPDATE carpools SET created_by_user_account_id = ?')->execute([$creator]);
+        AuthSession::login($creator, 'createur@test.be', Role::CHIEF->value);
+        $this->locationWriter = new \Tests\Modules\Covoiturage\FakeEventLocationWriter();
+
+        $body = html_entity_decode(
+            $this->handle('GET', '/covoiturage/organiser/{id}/modifier', 'edit')->getBody(),
+            ENT_QUOTES
+        );
+
+        $this->assertMatchesRegularExpression('/<div class="\s*" data-carpool-divergence>/', $body);
+        $this->assertStringContainsString('« Fête — Louveteaux » (Plaine de Basse-Wavre)', $body);
+        $this->assertStringContainsString('Mettre à jour la localisation des évènements associés avec celle du covoiturage.', $body);
+        $this->assertDoesNotMatchRegularExpression('/id="carpool-sync-events"[^>]*checked/', $body);
+        $this->assertDoesNotMatchRegularExpression('/id="carpool-sync-events"[^>]*disabled/', $body);
+    }
+
+    public function testAnOrganiserWithoutCalendarRightsIsToldWhyAndMayStillSave(): void
+    {
+        $creator = $this->account('createur@test.be');
+        $this->pdo->prepare('UPDATE carpools SET created_by_user_account_id = ?')->execute([$creator]);
+        AuthSession::login($creator, 'createur@test.be', Role::CHIEF->value);
+        $this->locationWriter = new \Tests\Modules\Covoiturage\FakeEventLocationWriter([]);
+
+        $body = html_entity_decode(
+            $this->handle('GET', '/covoiturage/organiser/{id}/modifier', 'edit')->getBody(),
+            ENT_QUOTES
+        );
+        $this->assertMatchesRegularExpression('/id="carpool-sync-events"[^>]*disabled/', $body);
+        $this->assertStringContainsString('Vous ne pouvez pas modifier cet évènement dans le calendrier : « Fête — Louveteaux »', $body);
+
+        $saved = $this->handle('POST', '/covoiturage/organiser/{id}/modifier', 'update', 'carpool', [
+            'event_ids' => [self::EVENT],
+            'address' => 'Gîte de Han',
+            'outbound_date' => H::day(10),
+            'return_date' => H::day(11),
+        ]);
+        $this->assertSame(302, $saved->getStatusCode());
+        $this->assertSame([], $this->locationWriter->relocated);
+    }
+
+    public function testThePlaceRouteComparesTheAddressAsTyped(): void
+    {
+        $creator = $this->account('createur@test.be');
+        AuthSession::login($creator, 'createur@test.be', Role::CHIEF->value);
+        $this->locationWriter = new \Tests\Modules\Covoiturage\FakeEventLocationWriter();
+        $controller = $this->organizer();
+
+        $differs = json_decode($controller->eventLocations(new Request('GET', '/covoiturage/organiser/lieux', [
+            'ids' => (string) self::EVENT, 'address' => 'Gîte de Han', 'latitude' => '', 'longitude' => '',
+        ], [], [], []), [])->getBody(), true);
+        $same = json_decode($controller->eventLocations(new Request('GET', '/covoiturage/organiser/lieux', [
+            'ids' => (string) self::EVENT, 'address' => 'plaine de basse-wavre', 'latitude' => 'x', 'longitude' => '',
+        ], [], [], []), [])->getBody(), true);
+
+        $this->assertSame([self::EVENT], array_column($differs['diverging'], 'id'));
+        $this->assertSame([], $differs['blocked']);
+        $this->assertSame('', $differs['blocked_message']);
+        $this->assertSame([], $same['diverging'], 'formatting alone; and a half-typed point is no point yet');
+    }
+
+    /**
      * @param array<string, mixed> $body
      */
     private function handle(string $method, string $path, string $action, string $target = 'carpool', array $body = []): Response
@@ -399,7 +467,8 @@ final class CarpoolAudienceRoutesTest extends TestCase
                     new EventSummary(self::EVENT, 'Fête — Louveteaux', 'Louveteaux', H::day(10), H::day(10), null, 'Plaine de Basse-Wavre', 20, 'Louveteaux'),
                     new EventSummary(self::CHIEFS_EVENT, 'Réunion des animateurs', 'Animateurs', H::day(10), H::day(10), null, 'Plaine de Basse-Wavre'),
                 ]),
-                $audience
+                $audience,
+                $this->locationWriter
             ),
             $this->board(),
             H::sections($this->pdo),

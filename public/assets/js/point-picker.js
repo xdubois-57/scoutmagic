@@ -39,7 +39,8 @@
     'use strict';
 
     /**
-     * @typedef {{locate: () => void, refresh: () => void}} PointPickerHandle
+     * @typedef {{locate: () => void, refresh: () => void,
+     *   place: (latitude: number, longitude: number, isManual: boolean) => void}} PointPickerHandle
      */
 
     /** @type {WeakMap<HTMLElement, PointPickerHandle>} */
@@ -274,6 +275,9 @@
             // old pin, and the server must see it is not the new one.
             fill(pointAddress, manual ? '' : pinAddress);
             sayPoint();
+            // For a page that follows the point (#1894: the carpool form
+            // compares it with its events'), whatever moved it.
+            box.dispatchEvent(new CustomEvent('point-picker:change', { bubbles: true }));
         }
 
         /** @param {[number, number]} position */
@@ -555,6 +559,27 @@
             /** Look the address up again — a page that filled the field itself calls it. */
             locate: function () {
                 void locate();
+            },
+            /**
+             * Put the pin on a point the page already knows for the address
+             * it just filled (#1894: a calendar event's), instead of looking
+             * the address up again. A human's point (`isManual`) stays a
+             * human's; otherwise the pin is the address's, as if the lookup
+             * had found it. A pin a person placed here is never moved.
+             *
+             * @param {number} latitude
+             * @param {number} longitude
+             * @param {boolean} isManual
+             */
+            place: function (latitude, longitude, isManual) {
+                if (manual || !Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+                    return;
+                }
+                manual = isManual;
+                pinAddress = manual ? '' : addressLine(addressFields);
+                fill(resetField, '0');
+                pin([latitude, longitude]);
+                map.setView([latitude, longitude], 15);
             },
             /**
              * Tell the map its box changed size — a picker inside a block
