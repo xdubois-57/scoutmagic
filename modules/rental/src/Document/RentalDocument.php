@@ -86,7 +86,13 @@ final class RentalDocument
          * and form fields; false when the host had none and its pages were
          * imported as they are — the manager then confirms it.
          */
-        public readonly bool $reviewFlattened = false
+        public readonly bool $reviewFlattened = false,
+        /**
+         * Who drew that review copy (#1947, `review_source`): one of the
+         * `RentalSignedContractService::REVIEW_*` values, null for a review
+         * copy made before it.
+         */
+        public readonly ?string $reviewSource = null
     ) {
     }
 

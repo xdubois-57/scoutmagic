@@ -1028,6 +1028,14 @@ CREATE TABLE IF NOT EXISTS rental_documents (
     -- imported as they are, annotations and fields left out — then the
     -- manager confirms, before countersigning, the copy so shown.
     review_flattened TINYINT(1) NULL,
+    -- Who drew that review copy (#1947): 'ghostscript' on the server,
+    -- 'browser' when MuPDF.js flattened it in the manager's browser because
+    -- Ghostscript was absent or failed, 'pages' when both failed and the
+    -- manager chose to countersign the pages without their annotations
+    -- (review_flattened 0, confirmed at the countersignature). NULL for a
+    -- review copy made before #1947: unflattened, it is never reused — the
+    -- copy is prepared again and reviewed anew.
+    review_source VARCHAR(16) NULL,
 
     -- A contract stops being valid the moment the booking no longer says
     -- what it says (#708, IT-20). `fingerprint` is the hash of the values a

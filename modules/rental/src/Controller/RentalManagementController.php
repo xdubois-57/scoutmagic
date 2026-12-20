@@ -1837,11 +1837,14 @@ class RentalManagementController extends AbstractController
             // The countersignature (#708, IT-16): the copy waiting for an
             // answer, and whether THIS manager has a signature to sign with.
             'pending_copy' => $pendingCopy,
-            // Unflattened (no Ghostscript, or it failed on the file), the
-            // copy is countersigned without its annotations, once confirmed
-            // (#1532) — read from the stored review copy once it exists.
+            // Unflattened by the manager's choice once neither Ghostscript
+            // nor their browser could draw it, the copy is countersigned
+            // without its annotations, once confirmed (#1532, #1947).
             'needs_review_confirmation' => $pendingCopy !== null
                 && $this->signedContractService->reviewNeedsConfirmation($pendingCopy),
+            // Whether it is a PDF to prepare, and the review copy it already
+            // has (#1947) — what the step's script starts from.
+            'review' => $pendingCopy !== null ? $this->signedContractService->reviewState($pendingCopy) : null,
             'refused_copy' => $this->signedContractService?->lastRefusedCopy($booking->id),
             'has_signature' => $account !== null && ($this->personalSignatures?->has($account) ?? false),
             'max_refusal_length' => \Modules\Rental\Service\RentalSignedContractService::MAX_REFUSAL_LENGTH,
@@ -1920,7 +1923,10 @@ class RentalManagementController extends AbstractController
                 new \DateTimeImmutable(),
                 // The box the dialog shows for an unflattened review copy
                 // (#1532): the copy as opened, annotations left out, confirmed.
-                (string) $request->getBody('review_confirmed', '') === '1'
+                (string) $request->getBody('review_confirmed', '') === '1',
+                // The review copy the page opened (#1947): another one kept
+                // since is refused rather than signed unseen.
+                self::optionalInt($request->getBody('review_file_id', ''))
             );
 
             // Said as it happened: an e-mail that did not leave is not « il
@@ -1981,6 +1987,110 @@ class RentalManagementController extends AbstractController
         $url = \Core\File\FilePublicIds::urlFor($fileId);
 
         return $url !== '' ? $this->redirect($url) : $this->notFound();
+    }
+
+    /**
+     * POST /mes-locations/copie-preparer — prepares the renter's copy for
+     * its review (#1947): `ready` with the review copy to open, or
+     * `browser` with the original the page flattens with MuPDF.js because
+     * Ghostscript is absent or failed. `sans_annotations=1` is the
+     * manager's last resort once both failed: the pages as they are,
+     * countersigned after a confirmation. Answered in JSON to the page's
+     * script, through bookingAction() like every gesture on a booking
+     * (CSRF, the manager's right on this asset, this asset's booking).
+     *
+     * @param array<string, string> $params
+     */
+    public function prepareSignedCopy(Request $request, array $params): Response
+    {
+        return $this->bookingAction($request, function (RentalBooking $booking) use ($request): array {
+            if ($this->signedContractService === null) {
+                throw new RentalException("La relecture des copies n'est pas disponible.");
+            }
+
+            return self::preparedCopyAsJson($this->signedContractService->prepareForReview(
+                $booking,
+                (int) $request->getBody('document_id', 0),
+                (string) $request->getBody('sans_annotations', '') === '1'
+            ));
+        });
+    }
+
+    /**
+     * POST /mes-locations/copie-aplatie — the review copy the manager's
+     * browser flattened with MuPDF.js (#1947), posted as `copie` with the
+     * original it was made from (`original_file_id`). Untrusted bytes:
+     * RentalSignedContractService::keepBrowserReview() says what it checks
+     * and why that is not proof — the manager opens the result before
+     * countersigning it. Read only from a file PHP received with this
+     * request, within the size a signed contract may weigh.
+     *
+     * @param array<string, string> $params
+     */
+    public function keepBrowserFlattenedCopy(Request $request, array $params): Response
+    {
+        return $this->bookingAction($request, function (RentalBooking $booking) use ($request): array {
+            if ($this->signedContractService === null) {
+                throw new RentalException("La relecture des copies n'est pas disponible.");
+            }
+
+            return self::preparedCopyAsJson($this->signedContractService->keepBrowserReview(
+                $booking,
+                (int) $request->getBody('document_id', 0),
+                (int) $request->getBody('original_file_id', 0),
+                self::uploadedFlattenedCopy($request)
+            ));
+        });
+    }
+
+    /**
+     * The bytes of the flattened copy posted as `copie`.
+     *
+     * @throws RentalException when none came, PHP refused it, or it is too heavy
+     */
+    private static function uploadedFlattenedCopy(Request $request): string
+    {
+        $file = $request->getFile('copie');
+        $error = is_array($file) ? (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) : UPLOAD_ERR_NO_FILE;
+        $path = is_array($file) ? (string) ($file['tmp_name'] ?? '') : '';
+        $limit = \Modules\Rental\Service\RentalSignedContractService::MAX_SIGNED_CONTRACT_BYTES;
+        if ($error === UPLOAD_ERR_INI_SIZE || $error === UPLOAD_ERR_FORM_SIZE
+            || ($error === UPLOAD_ERR_OK && (int) ($file['size'] ?? 0) > $limit)) {
+            throw new RentalException(
+                'La copie préparée par votre navigateur dépasse ce que cet hébergement accepte. Contresignez-la '
+                    . 'sans ses annotations, ou demandez au locataire un fichier plus léger.'
+            );
+        }
+        if ($error !== UPLOAD_ERR_OK || $path === '' || !is_uploaded_file($path)) {
+            throw new RentalException("La copie préparée par votre navigateur n'est pas arrivée. Réessayez.");
+        }
+        $bytes = file_get_contents($path, false, null, 0, $limit + 1);
+        if ($bytes === false) {
+            throw new RentalException("La copie préparée par votre navigateur n'est pas arrivée. Réessayez.");
+        }
+
+        return $bytes;
+    }
+
+    /**
+     * What the page's script reads of a prepared copy (#1947): the state,
+     * the review copy's id and URL when it is ready, and the original's URL
+     * — the file as the renter sent it, opened beside the review copy and
+     * flattened by the browser when the state is `browser`.
+     *
+     * @param array{state: string, fileId: ?int, flattened: bool, originalFileId: int} $prepared
+     * @return array<string, mixed>
+     */
+    private static function preparedCopyAsJson(array $prepared): array
+    {
+        return [
+            'state' => $prepared['state'],
+            'review_file_id' => $prepared['fileId'],
+            'review_url' => $prepared['fileId'] !== null ? \Core\File\FilePublicIds::urlFor($prepared['fileId']) : null,
+            'flattened' => $prepared['flattened'],
+            'original_file_id' => $prepared['originalFileId'],
+            'original_url' => \Core\File\FilePublicIds::urlFor($prepared['originalFileId']),
+        ];
     }
 
     /**
@@ -4805,11 +4915,15 @@ class RentalManagementController extends AbstractController
             'final_contract' => $this->signedContractService?->finalContract($booking->id),
             'progress' => $progress,
             'has_signature' => $account !== null && ($this->personalSignatures?->has($account) ?? false),
-            // Unflattened (no Ghostscript, or it failed on the file), the
-            // copy is countersigned without its annotations, once confirmed
-            // (#1532) — read from the stored review copy once it exists.
+            // Unflattened by the manager's choice once neither Ghostscript
+            // nor their browser could draw it, the copy is countersigned
+            // without its annotations, once confirmed (#1532, #1947).
             'needs_review_confirmation' => $progress?->pendingCopy !== null
                 && ($this->signedContractService?->reviewNeedsConfirmation($progress->pendingCopy) ?? false),
+            // What the replacement's countersignature script starts from (#1947).
+            'review' => $progress?->pendingCopy !== null
+                ? $this->signedContractService?->reviewState($progress->pendingCopy)
+                : null,
             'max_refusal_length' => \Modules\Rental\Service\RentalSignedContractService::MAX_REFUSAL_LENGTH,
         ];
     }

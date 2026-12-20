@@ -824,7 +824,7 @@ RewriteRule ^ index.php [L]
 # silently when it is absent, like the rest of this file.
 # ---------------------------------------------------------------------
 <IfModule mod_headers.c>
-    <FilesMatch "\.(css|js|mjs|map|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|eot|webmanifest)$">
+    <FilesMatch "\.(css|js|mjs|map|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|eot|webmanifest|wasm)$">
         Header always set X-Content-Type-Options "nosniff"
 
         # HSTS is an origin-wide policy: one HTML response already covers
@@ -868,6 +868,19 @@ RewriteRule ^ index.php [L]
     AddOutputFilterByType DEFLATE text/calendar text/javascript
     AddOutputFilterByType DEFLATE application/javascript application/json
     AddOutputFilterByType DEFLATE application/manifest+json image/svg+xml
+    # MuPDF.js's WebAssembly (#1947), loaded only when a manager's browser
+    # flattens a signed PDF: 10 MB that compress to about 3 MB.
+    AddOutputFilterByType DEFLATE application/wasm
+</IfModule>
+
+# ---------------------------------------------------------------------
+# The WebAssembly type, for the hosts whose mime.types predates it: a
+# browser compiles a `.wasm` while it downloads only when it is served as
+# application/wasm (MuPDF.js falls back to a slower path otherwise), and
+# the compression above matches on that type.
+# ---------------------------------------------------------------------
+<IfModule mod_mime.c>
+    AddType application/wasm .wasm
 </IfModule>
 
 HTACCESS;
