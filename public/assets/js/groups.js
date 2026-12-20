@@ -1922,14 +1922,25 @@
             }
         }
 
+        // The card on screen when the answer comes: an edit answered in
+        // the meantime swaps a reply's whole card, and carries the marker
+        // over (confirmEdit()).
+        var key = String(++pendingDeleteCount);
+        function live() {
+            return document.querySelector('[data-pending-delete="' + key + '"]') ?? container;
+        }
+
         function restore() {
-            container?.classList.remove('groups-pending-delete');
-            container?.removeAttribute('aria-hidden');
+            var item = live();
+            item?.classList.remove('groups-pending-delete');
+            item?.removeAttribute('aria-hidden');
+            if (item instanceof HTMLElement) {
+                delete item.dataset.pendingDelete;
+            }
             countAs(1);
         }
 
-        container?.classList.add('groups-pending-delete');
-        container?.setAttribute('aria-hidden', 'true');
+        markPendingDelete(container, key);
         countAs(-1);
 
         void fetch(form.action, {
@@ -1938,7 +1949,7 @@
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
         }).then(readResult).then(function (result) {
             if (result.ok && result.data?.deleted === true) {
-                container?.remove();
+                live()?.remove();
                 countAs(0);
                 return;
             }
@@ -1948,6 +1959,21 @@
             restore();
             showFailure(null);
         });
+    }
+
+    var pendingDeleteCount = 0;
+
+    /**
+     * @param {Element|null} item
+     * @param {string} key
+     */
+    function markPendingDelete(item, key) {
+        if (!(item instanceof HTMLElement)) {
+            return;
+        }
+        item.classList.add('groups-pending-delete');
+        item.setAttribute('aria-hidden', 'true');
+        item.dataset.pendingDelete = key;
     }
 
     // In-flight inline edits, one queue per item (keyed by the edit
@@ -2140,8 +2166,14 @@
     function confirmEdit(prefix, id, entry, html) {
         clearProvisionalEdit(prefix, id);
         var target = editTarget(prefix, id);
+        // A reply whose deletion is on its way stays hidden under the card
+        // that replaces it, and that deletion still finds it.
+        var pendingDelete = target instanceof HTMLElement ? target.dataset.pendingDelete : undefined;
         if (target) {
             target.outerHTML = html;
+        }
+        if (pendingDelete) {
+            markPendingDelete(editTarget(prefix, id), pendingDelete);
         }
         var body = document.getElementById(prefix + '-body-' + id);
         entry.confirmed = body ? body.cloneNode(true) : null;

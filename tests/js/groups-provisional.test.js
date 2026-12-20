@@ -517,3 +517,65 @@ describe('an edit of a comment that has a photo (issue #1896)', () => {
         expect(document.getElementById('reply-edit-3').classList.contains('d-none')).toBe(false);
     });
 });
+
+describe('a comment deleted while its edit is on its way (issue #1896)', () => {
+    beforeEach(() => {
+        document.body.innerHTML = `
+            <details class="groups-thread" open>
+                <summary><span class="groups-thread-count" data-count="1">1 commentaire</span></summary>
+                <div class="groups-replies">
+                    <div class="groups-reply d-flex">
+                        <div class="groups-reply-bubble"><p id="reply-body-3" class="groups-post-body">Ancien</p></div>
+                        <form class="groups-reply-delete-form" action="/groups/1/replies/3/delete"><button type="submit">Supprimer</button></form>
+                        <form class="groups-reply-edit-form" id="reply-edit-3" action="/groups/1/replies/3/edit">
+                            <textarea id="reply-edit-body-3" name="body"></textarea>
+                            <button type="submit">Enregistrer</button>
+                        </form>
+                    </div>
+                </div>
+            </details>
+        `;
+    });
+
+    const servedCard = `
+        <div class="groups-reply d-flex">
+            <div class="groups-reply-bubble"><p id="reply-body-3" class="groups-post-body">Nouveau</p></div>
+            <form class="groups-reply-delete-form" action="/groups/1/replies/3/delete"><button type="submit">Supprimer</button></form>
+            <form class="groups-reply-edit-form d-none" id="reply-edit-3" action="/groups/1/replies/3/edit"></form>
+        </div>`;
+
+    async function editThenDelete() {
+        await loadGroups();
+        document.getElementById('reply-edit-body-3').value = 'Nouveau';
+        submit(document.getElementById('reply-edit-3'));
+        await vi.waitFor(() => expect(held.calls).toHaveLength(1));
+        submit(document.querySelector('.groups-reply-delete-form'));
+        expect(held.calls).toHaveLength(2);
+        held.calls[0].resolve(json({ html: servedCard }));
+        await vi.waitFor(() => expect(document.getElementById('reply-body-3').textContent).toBe('Nouveau'));
+    }
+
+    it('stays hidden under the edit\'s answer, and goes once the deletion is confirmed', async () => {
+        await editThenDelete();
+
+        expect(document.querySelector('.groups-reply').classList.contains('groups-pending-delete')).toBe(true);
+        expect(document.querySelector('.groups-reply').getAttribute('aria-hidden')).toBe('true');
+        expect(document.querySelector('.groups-thread-count').textContent).toBe('Commenter');
+
+        held.calls[1].resolve(json({ deleted: true }));
+        await vi.waitFor(() => expect(document.querySelector('.groups-reply')).toBeNull());
+        expect(document.querySelector('.groups-thread-count').textContent).toBe('Commenter');
+    });
+
+    it('comes back as the edit left it when the deletion is refused', async () => {
+        await editThenDelete();
+        held.calls[1].resolve(json({ error: 'Refusé.' }, false));
+
+        await vi.waitFor(() => expect(toastText()).toBe('Refusé.'));
+        const reply = document.querySelector('.groups-reply');
+        expect(reply.classList.contains('groups-pending-delete')).toBe(false);
+        expect(reply.hasAttribute('aria-hidden')).toBe(false);
+        expect(reply.textContent).toContain('Nouveau');
+        expect(document.querySelector('.groups-thread-count').textContent).toBe('1 commentaire');
+    });
+});
