@@ -344,7 +344,7 @@ class CarpoolService
      *    than updating half of them. The point goes with the text, or is
      *    removed when the carpool has none (the maintainer's decision).
      *
-     * @param array{address: string, summaries: list<EventSummary>, sync: bool, sync_ids: list<int>} $data
+     * @param array{address: string, point: PointSubmission, summaries: list<EventSummary>, sync: bool, sync_ids: list<int>} $data
      * @throws CarpoolException
      */
     private function settleEventPlaces(int $carpoolId, array $data, CarpoolViewer $viewer): void
@@ -356,7 +356,9 @@ class CarpoolService
         $taken = CarpoolLocationCheck::eventPointFor($saved->address, $data['summaries']);
         if ($saved->point === null && !$saved->pointIsManual && $taken !== null) {
             $points = $this->carpools->points();
-            if ($taken['manual']) {
+            // « Réinitialiser » gives the point back to the address: the
+            // event's point for that address is taken, but never its lock.
+            if ($taken['manual'] && !$data['point']->reset) {
                 $points->copy($carpoolId, $taken['point'], true, new \DateTimeImmutable());
             } else {
                 $points->recordGeocoding($carpoolId, $taken['point'], new \DateTimeImmutable());
@@ -471,7 +473,7 @@ class CarpoolService
             if ($event->location === null) {
                 continue;
             }
-            $locations[TextNormalizerService::fold($event->location)] ??= $event->location;
+            $locations[TextNormalizerService::placeKey($event->location)] ??= $event->location;
             if ($event->point !== null) {
                 $points[] = [
                     'location' => $event->location,

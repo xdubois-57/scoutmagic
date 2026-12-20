@@ -360,6 +360,48 @@ describe('covoiturage-organize', () => {
             }
         });
 
+        it('unchecks the box when the pin moves, the events and the address unchanged', async () => {
+            vi.useFakeTimers();
+            try {
+                buildForm({ address: 'Les Marnières (Ohain)', divergingIds: '1', lat: '50.7', lng: '4.45' });
+                document.getElementById('carpool-events').dataset.selected = JSON.stringify([{ id: 1, label: 'Fête' }]);
+                await load();
+                window.ScoutMagicApi.getJson = vi.fn().mockResolvedValue({ ok: true, status: 200, data: DIVERGING });
+                sync().checked = true;
+
+                const latitude = /** @type {HTMLInputElement} */ (document.querySelector('[data-point-picker-latitude]'));
+                latitude.value = '50.9';
+                document.dispatchEvent(new CustomEvent('point-picker:change'));
+                await vi.runAllTimersAsync();
+
+                expect(sync().checked).toBe(false);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it('still fills the address from the events when a point change overtakes their answer', async () => {
+            vi.useFakeTimers();
+            try {
+                buildForm({ address: '' });
+                await load();
+                /** @type {(value: unknown) => void} */
+                let first = () => {};
+                window.ScoutMagicApi.getJson = vi.fn()
+                    .mockImplementationOnce(() => new Promise((resolve) => { first = resolve; }))
+                    .mockResolvedValue({ ok: true, status: 200, data: { ...DIVERGING, locations: ['Local'] } });
+                chooseOne();
+                document.dispatchEvent(new CustomEvent('point-picker:change'));
+                await vi.runAllTimersAsync();
+                first({ ok: true, status: 200, data: { ...DIVERGING, locations: ['Local'] } });
+                await vi.runAllTimersAsync();
+
+                expect(/** @type {HTMLInputElement} */ (document.getElementById('carpool-address')).value).toBe('Local');
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
         it('disables the box and says why when the organiser may not edit an event', async () => {
             buildForm({ address: 'Les Marnières (Ohain)' });
             await load();

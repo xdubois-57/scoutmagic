@@ -80,6 +80,24 @@ class TextNormalizerService
     }
 
     /**
+     * A place's text, for telling two places apart (#1894): fold()'s rules —
+     * case, accents, punctuation and spacing do not count — but every
+     * script's letters kept. fold() keeps a-z and 0-9 only, so « Αθήνα »
+     * and « Σπάρτη » would both read as empty, and one place as the other.
+     */
+    public static function placeKey(?string $value): string
+    {
+        if ($value === null) {
+            return '';
+        }
+
+        $value = self::withoutAccents(mb_strtolower(trim($value), 'UTF-8'));
+        $value = preg_replace('/[^\p{L}\p{N}]+/u', ' ', $value) ?? $value;
+
+        return trim($value);
+    }
+
+    /**
      * $lowercase with its accents folded and nothing else changed — no
      * case, no punctuation: the accent half of fold(), for a comparison
      * that must keep punctuation significant. The explicit map applies

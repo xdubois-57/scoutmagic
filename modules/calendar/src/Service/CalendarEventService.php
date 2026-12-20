@@ -402,8 +402,8 @@ class CalendarEventService
     private function savePointOf(CalendarEvent $existing, ?string $location, ?PointSubmission $point): void
     {
         $points = $this->eventRepository->points();
-        $locationChanged = TextNormalizerService::fold($existing->location)
-            !== TextNormalizerService::fold($location);
+        $locationChanged = TextNormalizerService::placeKey($existing->location)
+            !== TextNormalizerService::placeKey($location);
         if ($locationChanged) {
             // Another place on the map: the automatic point goes with the
             // old text and the event is queued again; a point a chief

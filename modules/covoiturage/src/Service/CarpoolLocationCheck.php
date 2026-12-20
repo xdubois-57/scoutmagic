@@ -21,7 +21,7 @@ use Modules\Calendar\Api\EventSummary;
  * An event differs from the carpool when:
  *
  * - its location text is another one — or it has none. Texts are compared
- *   folded (TextNormalizerService::fold()): case, accents and spacing are
+ *   folded (TextNormalizerService::placeKey()): case, accents and spacing are
  *   formatting, not another place;
  * - or, when the carpool has a point, the event has none, or one more than
  *   TOLERANCE_METRES away. Two points closer than that are the same place
@@ -41,14 +41,14 @@ final class CarpoolLocationCheck
      */
     public static function diverging(string $address, ?GeoPoint $point, array $events): array
     {
-        $text = TextNormalizerService::fold($address);
+        $text = TextNormalizerService::placeKey($address);
         if ($text === '') {
             return [];
         }
 
         return array_values(array_filter(
             $events,
-            static fn(EventSummary $event): bool => TextNormalizerService::fold($event->location) !== $text
+            static fn(EventSummary $event): bool => TextNormalizerService::placeKey($event->location) !== $text
                 || ($point !== null && (
                     $event->point === null || $event->point->metresTo($point) > self::TOLERANCE_METRES
                 ))
@@ -65,9 +65,9 @@ final class CarpoolLocationCheck
      */
     public static function eventPointFor(string $address, array $events): ?array
     {
-        $text = TextNormalizerService::fold($address);
+        $text = TextNormalizerService::placeKey($address);
         foreach ($events as $event) {
-            if ($event->point !== null && $text !== '' && TextNormalizerService::fold($event->location) === $text) {
+            if ($event->point !== null && $text !== '' && TextNormalizerService::placeKey($event->location) === $text) {
                 return ['point' => $event->point, 'manual' => $event->pointIsManual];
             }
         }

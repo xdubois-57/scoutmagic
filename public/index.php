@@ -8611,7 +8611,11 @@ if ($isEnabled('calendar')) {
     // periodic, seeded only while an event to come is waiting
     // (Tests\Modules\Camps\Task\GeocodeSeedWiringTest explains the spin
     // the unconditional version caused).
-    if ($calendarEventRepo->countPendingGeocoding((new DateTimeImmutable())->format('Y-m-d')) > 0) {
+    // Switched off, the task would only wake to do nothing, again and again.
+    if (
+        (string) $settingService->get('calendar_geocoding_enabled', 'calendar', '1') === '1'
+        && $calendarEventRepo->countPendingGeocoding((new DateTimeImmutable())->format('Y-m-d')) > 0
+    ) {
         $schedulerService->seed(
             'calendar',
             \Modules\Calendar\Task\GeocodeEventsHandler::TASK_KEY,

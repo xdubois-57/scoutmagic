@@ -575,6 +575,9 @@
                 if (manual || !Number.isFinite(latitude) || !Number.isFinite(longitude)) {
                     return;
                 }
+                // A lookup still in flight was for an earlier address: its
+                // answer must not replace the point given here.
+                asked++;
                 manual = isManual;
                 pinAddress = manual ? '' : addressLine(addressFields);
                 fill(resetField, '0');

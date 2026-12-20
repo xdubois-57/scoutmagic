@@ -328,4 +328,15 @@ class CalendarEventPointTest extends TestCase
         $this->expectException(\Modules\Calendar\Service\CalendarException::class);
         $this->service->relocateEvent($id, str_repeat('x', 300), null, false, null, Role::ADMIN, []);
     }
+
+    /** fold() reads both as empty: the place key tells them apart. */
+    public function testAnotherNonLatinLocationForgetsTheAutomaticPoint(): void
+    {
+        $id = $this->create(self::automatic('37.98', '23.72', 'Αθήνα'), 'Αθήνα');
+        $this->assertNotNull($this->events->findById($id)?->point);
+
+        $this->update($id, 'Σπάρτη', null);
+
+        $this->assertNull($this->events->findById($id)?->point);
+    }
 }

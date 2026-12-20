@@ -163,15 +163,19 @@
         /** @type {string[]} the events chosen now — those the page opened with, until the picker says otherwise */
         var ids = openingIds(picker);
         var shownIds = part(zone, '[data-carpool-divergent-events]')?.dataset.ids || '';
-        var shown = shownIds + '|' + folded(addressField.value);
+        var shown = shownIds + '|' + folded(addressField.value)
+            + '|' + (lat ? lat.value.trim() : '') + ',' + (lng ? lng.value.trim() : '');
 
         var asked = 0;
+        /** An events' fill not applied yet — a later refresh carries it on. */
+        var fillPending = false;
         /**
          * @param {boolean} eventsChanged the picker's selection changed: fill
          *        what is still empty from the events
          */
         async function refresh(eventsChanged) {
             var mine = ++asked;
+            fillPending = fillPending || eventsChanged;
             if (ids.length === 0) {
                 showPlace(zone, placeState(null), true, true);
                 return;
@@ -185,7 +189,8 @@
                 return;
             }
             var state = placeState(res.data);
-            if (eventsChanged) {
+            if (fillPending) {
+                fillPending = false;
                 fillDates(res.data?.success ? res.data.dates : null);
                 if (addressField.value.trim() === '' && state.locations.length > 0) {
                     addressField.value = state.locations[0];
@@ -204,8 +209,11 @@
                     return;
                 }
             }
+            // Everything the box would copy: the events, the address and
+            // the point — a pin moved is a new destination to confirm.
             var key = state.diverging.map(function (event) { return String(event.id); }).join(',')
-                + '|' + folded(addressField.value);
+                + '|' + folded(addressField.value)
+                + '|' + (lat ? lat.value.trim() : '') + ',' + (lng ? lng.value.trim() : '');
             var changed = key !== shown;
             shown = key;
             // The server's answer counts the point the save adopts from an

@@ -104,6 +104,21 @@ final class CarpoolEventPlaceTest extends TestCase
         $this->assertTrue($carpool?->pointIsManual);
     }
 
+    /** After « Réinitialiser » the carpool takes the event's point, not its lock. */
+    public function testAResetTakesTheEventsPointWithoutItsLock(): void
+    {
+        $service = $this->service([self::event(1, self::OHAIN, new GeoPoint(50.704128, 4.452134), true)], null);
+        $id = $service->create(self::input(['latitude' => '50.8', 'longitude' => '4.5', 'point_manual' => '1']), H::viewer(1, Role::CHIEF));
+        $carpool = $this->carpools->findById($id);
+        \assert($carpool !== null && $carpool->pointIsManual);
+
+        $service->update($carpool, self::input(['latitude' => '', 'longitude' => '', 'point_reset' => '1']), H::viewer(1, Role::CHIEF));
+
+        $after = $this->carpools->findById($id);
+        $this->assertFalse($after?->pointIsManual);
+        $this->assertSame('50.704128, 4.452134', $after?->point?->line());
+    }
+
     public function testAPointPlacedOnTheCarpoolWinsOverTheEvents(): void
     {
         $service = $this->service([self::event(1, self::OHAIN, new GeoPoint(50.704128, 4.452134))], null);

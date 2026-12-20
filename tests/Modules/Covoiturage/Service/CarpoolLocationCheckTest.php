@@ -93,4 +93,14 @@ final class CarpoolLocationCheckTest extends TestCase
         $this->assertTrue($taken['manual'] ?? false);
         $this->assertNull(CarpoolLocationCheck::eventPointFor('Ailleurs', $events));
     }
+
+    /** A non-Latin address is a place like any other, not an empty one. */
+    public function testANonLatinAddressStillComparesAndLendsItsPoint(): void
+    {
+        $point = new GeoPoint(37.98, 23.72);
+        $events = [self::event(1, 'Αθήνα', $point), self::event(2, 'Σπάρτη')];
+
+        $this->assertSame([2], self::ids('Αθήνα', null, $events));
+        $this->assertSame($point, CarpoolLocationCheck::eventPointFor('ΑΘΉΝΑ', $events)['point'] ?? null);
+    }
 }
