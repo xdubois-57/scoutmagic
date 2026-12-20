@@ -528,8 +528,9 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                 $inner =~ /\A\s*[()\[\]\x{FF08}\x{FF09}]\s*\z/ ? $all : $hidden->($open, $inner, $close)
             }gise;
             # The closing tag has the name of the opening tag: another end tag is
-            # ignored by the parser, and the text goes on to the real one.
-            s{(<(video|audio)(?=[\s\/>])$attrs>)(.*?)(<\/\2[\s\/]*>)}{$hidden->($1, $3, $4)}gise;
+            # ignored by the parser, and the text goes on to the real one. As for
+            # `<rp>`, a nested tag is read whole, so a quoted `</video>` is no boundary.
+            s{(<(video|audio)(?=[\s\/>])$attrs>)((?:<[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>|.)*?)(<\/\2[\s\/]*>)}{$hidden->($1, $3, $4)}gise;
         }
         # Text nested in <sub>, <sup> or <small> shrinks at every level until
         # nobody can read it: only the outermost level is kept.

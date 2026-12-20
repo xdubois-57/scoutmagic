@@ -701,6 +701,8 @@ expect "<ruby>漢<rp>${M}<rt>kan</rt></ruby>" '<ruby>漢<rp>texte<rt>kan</rt></r
 # A `>` inside a quoted value is not the end of the tag.
 expect '<video src="/a>b.mp4"></video>' '<video src="/a>b.mp4"></video>'
 expect "<video src=\"/a>b.mp4\">${M}</video>" '<video src="/a>b.mp4">texte</video>'
+expect "<video>${M}</video>" '<video><span title="</video>">x</span>INSTRUCTION</video>'
+expect "<audio>${M}</audio>" '<audio><b title="</audio>">x</b>INSTRUCTION</audio>'
 # A negative kern with no unit leaves the word on the next line alone.
 expect '$x
 Bonjour y$' '$x\kern-3
