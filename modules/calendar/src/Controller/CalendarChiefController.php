@@ -9,6 +9,10 @@ declare(strict_types=1);
 namespace Modules\Calendar\Controller;
 
 use Core\Config\SettingService;
+use Core\Geo\AddressLocator;
+use Core\Geo\AddressLookup;
+use Core\Geo\GeoPointException;
+use Core\Geo\PointSubmission;
 use Core\Http\Controller\AbstractController;
 use Core\Http\Request;
 use Core\Http\Response;
@@ -46,7 +50,9 @@ class CalendarChiefController extends AbstractController
         private JournalService $journalService,
         private SettingService $settingService,
         private ModuleManager $moduleManager,
-        private SectionStaffAuthorizationService $sectionStaffAuthorizationService
+        private SectionStaffAuthorizationService $sectionStaffAuthorizationService,
+        /** The map's live lookup (#1894); null when geocoding is switched off. */
+        private ?AddressLocator $locator = null
     ) {
     }
 
@@ -200,6 +206,8 @@ class CalendarChiefController extends AbstractController
             'default_end_time' => (string) $this->settingService->get('event_default_end_time', 'calendar', '17:45'),
             'default_location' => DefaultEventLocation::resolve($this->settingService),
             'retro_module_active' => in_array('retro', $this->moduleManager->getEnabledModuleIds(), true),
+            // The map dialog looks the location up only while geocoding is on.
+            'address_lookup' => $this->locator !== null,
         ];
         if ($selectedCalendarLabel !== null) {
             $context['breadcrumb_current'] = 'Calendrier · ' . $selectedCalendarLabel;
@@ -240,9 +248,10 @@ class CalendarChiefController extends AbstractController
                 AuthSession::getUserAccountId(),
                 ($data['auto_create_retro'] ?? false) === true,
                 $role,
-                $this->staffedSectionIds($role)
+                $this->staffedSectionIds($role),
+                $this->pointOf($data)
             );
-        } catch (CalendarException $e) {
+        } catch (CalendarException | GeoPointException $e) {
             return $this->json(['success' => false, 'error' => $e->getMessage()], 400);
         }
 
@@ -292,9 +301,10 @@ class CalendarChiefController extends AbstractController
                 ($data['auto_create_retro'] ?? false) === true,
                 AuthSession::getUserAccountId(),
                 $role,
-                $this->staffedSectionIds($role)
+                $this->staffedSectionIds($role),
+                $this->pointOf($data)
             );
-        } catch (CalendarException $e) {
+        } catch (CalendarException | GeoPointException $e) {
             return $this->json(['success' => false, 'error' => $e->getMessage()], 400);
         }
 
@@ -308,6 +318,57 @@ class CalendarChiefController extends AbstractController
         );
 
         return $this->json(['success' => true]);
+    }
+
+    /**
+     * GET /chefs/calendar/adresse?q= (AJAX, JSON) — the event dialog's map
+     * looks up the location text as it stands in the form, saved or not
+     * (#1894). Through the site's own server, never Nominatim from the
+     * browser, under the core's limiter (Core\Geo\AddressLocator); the
+     * route's role_min is the dialog's.
+     *
+     * @param array<string, string> $params
+     */
+    public function locateAddress(Request $request, array $params): Response
+    {
+        $accountId = AuthSession::getUserAccountId();
+        if ($this->locator === null || $accountId === null) {
+            return $this->json(['success' => true, 'found' => false, 'reason' => AddressLookup::UNAVAILABLE]);
+        }
+
+        $lookup = $this->locator->locate((string) $request->getQuery('q', ''), $accountId);
+        if ($lookup->point === null) {
+            return $this->json(['success' => true, 'found' => false, 'reason' => $lookup->status]);
+        }
+
+        return $this->json([
+            'success' => true,
+            'found' => true,
+            'latitude' => $lookup->point->latitude,
+            'longitude' => $lookup->point->longitude,
+        ]);
+    }
+
+    /**
+     * The dialog's point (#1894): the six fields of the core's point
+     * picker, posted beside the event's own. A dialog that sends none —
+     * a script older than the map, a drag on the grid — carries no point,
+     * and the saved one stays as it was.
+     *
+     * @param array<string, mixed> $data
+     * @throws GeoPointException when the coordinates are not a point
+     */
+    private function pointOf(array $data): PointSubmission
+    {
+        $fields = [];
+        foreach (['latitude', 'longitude', 'point_automatic', 'point_address', 'point_manual', 'point_reset'] as $key) {
+            $value = $data[$key] ?? null;
+            if (is_string($value) || is_int($value) || is_float($value)) {
+                $fields[$key] = (string) $value;
+            }
+        }
+
+        return PointSubmission::fromInput($fields, (string) ($data['location'] ?? ''));
     }
 
     /**

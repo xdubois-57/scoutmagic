@@ -46,6 +46,9 @@ L'agenda affiche l'abonnement sous le **nom de votre unité**, tel qu'il
 est réglé sur le site. Les agendas déjà abonnés gardent l'ancien nom : un agenda ne lit le nom
 qu'à l'abonnement, il faut s'abonner de nouveau pour le voir changer.
 
+Quand une activité a un point sur la carte, Calendrier d'Apple peut
+l'utiliser ; d'autres agendas n'affichent que le texte.
+
 > Ce lien est personnel et secret : quiconque le possède voit vos
 > activités, sans mot de passe. Si vous l'avez transmis par erreur,
 > « Régénérer le lien » rend l'ancien inutilisable — il faudra alors

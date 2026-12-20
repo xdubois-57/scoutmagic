@@ -8,8 +8,11 @@ declare(strict_types=1);
 
 namespace Modules\Calendar\Service;
 
+use Core\Geo\GeoPoint;
+use Core\Geo\PointSubmission;
 use Core\Security\Role;
 use Core\Service\DateInput;
+use Core\Service\TextNormalizerService;
 use Modules\Calendar\Repository\Calendar;
 use Modules\Calendar\Repository\CalendarEvent;
 use Modules\Calendar\Repository\CalendarEventRepository;
@@ -125,7 +128,8 @@ class CalendarEventService
         ?int $createdBy,
         bool $autoCreateRetro = false,
         ?Role $viewerRole = null,
-        array $staffedSectionIds = []
+        array $staffedSectionIds = [],
+        ?PointSubmission $point = null
     ): CalendarEvent {
         $event = $this->storeNewEvent(
             $calendarId,
@@ -141,6 +145,13 @@ class CalendarEventService
             $viewerRole,
             $staffedSectionIds
         );
+        // A point placed before saving is a human's — unless the dialog
+        // says it came from the location and nobody touched it. None at
+        // all leaves the location to Task\GeocodeEventsHandler (#1894).
+        if ($point !== null && $point->point !== null) {
+            $point->writeTo($this->eventRepository->points(), $event->id, new \DateTimeImmutable());
+            $event = $this->eventRepository->findById($event->id) ?? $event;
+        }
         // Not for an event already over — recorded after the fact
         // (CalendarNotificationService::dispatchEventNotification()).
         $this->notificationService->dispatchEventPublished($event, $createdBy);
@@ -274,7 +285,8 @@ class CalendarEventService
         bool $autoCreateRetro = false,
         ?int $updatedBy = null,
         ?Role $viewerRole = null,
-        array $staffedSectionIds = []
+        array $staffedSectionIds = [],
+        ?PointSubmission $point = null
     ): CalendarEvent {
         $existing = $this->eventRepository->findById($id);
         if ($existing === null) {
@@ -311,6 +323,7 @@ class CalendarEventService
             $this->emptyToNull($description),
             $autoCreateRetro
         );
+        $this->savePointOf($existing, $location, $point);
         $updated = $this->eventRepository->findById($id);
         \assert($updated !== null);
         $this->notificationService->syncReminderForEvent($updated);
@@ -321,6 +334,90 @@ class CalendarEventService
         $this->notificationService->dispatchEventChanged($existing, $updated, $updatedBy);
         $this->retroAutoCreateService?->syncAutoCreateForEvent($updated);
         return $updated;
+    }
+
+    /**
+     * Another module's correction of an event's place (#1894,
+     * Api\EventLocationWriterInterface): the location text and the point,
+     * every other field as it is. Through updateEvent(), so the checks, the
+     * SEQUENCE, the reminders and the « Activité modifiée » notification are
+     * the dialog's — a point moved alone announces nothing.
+     *
+     * The point is the caller's decision, written whatever was there: a
+     * human's when `$pointIsManual`, as found from the text otherwise, and
+     * none at all lifts the lock and leaves the text to the geocoding task
+     * (the maintainer's « retirer le point » for a carpool without one).
+     *
+     * @param int[] $staffedSectionIds
+     * @throws CalendarException
+     */
+    public function relocateEvent(
+        int $id,
+        string $location,
+        ?GeoPoint $point,
+        bool $pointIsManual,
+        ?int $updatedBy,
+        Role $viewerRole,
+        array $staffedSectionIds
+    ): CalendarEvent {
+        $existing = $this->eventRepository->findById($id);
+        if ($existing === null) {
+            throw new CalendarException('Évènement introuvable.');
+        }
+        $this->updateEvent(
+            $id,
+            $existing->calendarId,
+            $existing->title,
+            $existing->startDate,
+            $existing->endDate,
+            // As stored, seconds included (validateEventFields() reads
+            // both forms): a place-only change must not move a time.
+            $existing->startTime,
+            $existing->endTime,
+            trim($location),
+            $existing->description,
+            $existing->autoCreateRetro,
+            $updatedBy,
+            $viewerRole,
+            $staffedSectionIds
+        );
+        $points = $this->eventRepository->points();
+        $now = new \DateTimeImmutable();
+        if ($point === null) {
+            $points->release($id, null, $now);
+        } elseif ($pointIsManual) {
+            $points->setManual($id, $point, $now);
+        } else {
+            // Lift a human's lock first: the organiser asked for THIS point.
+            $points->release($id, $point, $now);
+        }
+        $relocated = $this->eventRepository->findById($id);
+        \assert($relocated !== null);
+
+        return $relocated;
+    }
+
+    /**
+     * The point after an edit (#1894): the location's rules, then the
+     * dialog's — the carpool's, through Core\Geo\PointSubmission. A point
+     * changed on its own notifies nobody (dispatchEventChanged() compares
+     * the fields a family reads), but the save above already bumped the
+     * ICS SEQUENCE, so subscribed agendas take the new point.
+     */
+    private function savePointOf(CalendarEvent $existing, ?string $location, ?PointSubmission $point): void
+    {
+        $points = $this->eventRepository->points();
+        $locationChanged = TextNormalizerService::placeKey($existing->location)
+            !== TextNormalizerService::placeKey($location);
+        if ($locationChanged) {
+            // Another place on the map: the automatic point goes with the
+            // old text and the event is queued again; a point a chief
+            // placed by hand stays where it is (the core's lock).
+            $points->forgetGeocoding($existing->id);
+        }
+        if ($point !== null && $point->changes($existing->point, $existing->pointIsManual, $locationChanged)) {
+            $point->writeTo($points, $existing->id, new \DateTimeImmutable());
+        }
     }
 
     /**

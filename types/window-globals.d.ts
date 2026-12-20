@@ -180,7 +180,12 @@ interface Window {
     // public/assets/js/point-picker.js — the core's point picker (#1353),
     // loaded after map.js by the pages whose form carries a point.
     ScoutMagicPointPicker?: {
-        wire: (box: HTMLElement | null) => { locate: () => void; refresh: () => void } | null;
+        wire: (box: HTMLElement | null) => {
+            locate: () => void;
+            refresh: () => void;
+            // #1894: a point the page already knows (a calendar event's).
+            place: (latitude: number, longitude: number, isManual: boolean) => void;
+        } | null;
     };
     // public/assets/js/theme.js — the light/dark/auto color-scheme
     // toolbox, loaded by base.html.twig on every page (design.md §7.8).

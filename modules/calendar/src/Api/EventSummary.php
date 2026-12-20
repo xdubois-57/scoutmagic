@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Modules\Calendar\Api;
 
+use Core\Geo\GeoPoint;
+
 /**
  * Public contract DTO for consuming modules (ARCHITECTURE.md §7.5) — a
  * calendar event as seen from outside the calendar module: no internal
@@ -52,7 +54,15 @@ final class EventSummary
          * must not read it as midnight. The end may be null on its own.
          */
         public readonly ?string $startTime = null,
-        public readonly ?string $endTime = null
+        public readonly ?string $endTime = null,
+        /**
+         * The location's point on a map, when the event has one (#1894) —
+         * for the carpool, which takes it rather than looking the text up
+         * again. Null: the text alone, as before.
+         */
+        public readonly ?GeoPoint $point = null,
+        /** A human placed that point (Core\Geo\GeoPointStore's lock). */
+        public readonly bool $pointIsManual = false
     ) {
     }
 }

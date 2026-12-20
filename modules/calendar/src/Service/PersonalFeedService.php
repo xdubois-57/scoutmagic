@@ -299,7 +299,9 @@ class PersonalFeedService
             sequence: $event->sequence,
             autoCreateRetro: $event->autoCreateRetro,
             createdBy: $event->createdBy,
-            updatedAt: $event->updatedAt
+            updatedAt: $event->updatedAt,
+            point: $event->point,
+            pointIsManual: $event->pointIsManual
         );
     }
 

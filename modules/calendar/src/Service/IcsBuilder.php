@@ -151,6 +151,7 @@ class IcsBuilder implements \Modules\Calendar\Api\IcsFeedBuilderInterface
         if ($event->location !== null && $event->location !== '') {
             $lines[] = $this->property('LOCATION', $this->escapeText($event->location));
         }
+        array_push($lines, ...$this->pointLines($event));
         if ($event->description !== null && $event->description !== '') {
             $lines[] = $this->property('DESCRIPTION', $this->escapeText($event->description));
         }
@@ -273,6 +274,61 @@ class IcsBuilder implements \Modules\Calendar\Api\IcsFeedBuilderInterface
     private function read(string $stored, \DateTimeZone $zone): \DateTimeImmutable
     {
         return DateInput::requireFromStorage($stored, 'calendar event date', $zone);
+    }
+
+    /**
+     * The location's point (#1894), when the event has one — two
+     * properties, because no single one is read everywhere:
+     *
+     * - `GEO` (RFC 5545 §3.8.1.6), the standard one: `lat;lng`, read by
+     *   Google Calendar, Thunderbird and most clients that show a map;
+     * - `X-APPLE-STRUCTURED-LOCATION`, the one Apple Calendar (macOS,
+     *   iOS) needs to put a pin and offer a route instead of searching the
+     *   text: a `geo:` URI, with the location text as its title and
+     *   address. Clients that do not know it ignore it, as RFC 5545 asks
+     *   of any X- property.
+     *
+     * LOCATION keeps the text either way: a client that reads neither still
+     * shows where, and a point alone would mean nothing to a reader.
+     *
+     * @return list<string>
+     */
+    private function pointLines(CalendarEvent $event): array
+    {
+        $point = $event->point;
+        if ($point === null) {
+            return [];
+        }
+        $latitude = sprintf('%.6F', $point->latitude);
+        $longitude = sprintf('%.6F', $point->longitude);
+        $lines = [$this->property('GEO', $latitude . ';' . $longitude)];
+        $text = trim((string) $event->location);
+        $params = ['VALUE' => 'URI'];
+        if ($text !== '') {
+            $params['X-ADDRESS'] = $this->paramValue($text);
+            $params['X-TITLE'] = $this->paramValue($text);
+        }
+        // The radius Apple's own exports use for a street address.
+        $params['X-APPLE-RADIUS'] = '70';
+        $lines[] = $this->property('X-APPLE-STRUCTURED-LOCATION', "geo:{$latitude},{$longitude}", $params);
+
+        return $lines;
+    }
+
+    /**
+     * A parameter value (RFC 5545 §3.2, RFC 6868): always quoted — a
+     * location holds commas, colons and semicolons, which end an unquoted
+     * value — and the three characters a quoted one cannot carry written
+     * with RFC 6868's caret: `^^` for `^`, `^'` for `"`, `^n` for a line
+     * break. No backslash escaping: that is TEXT's, not a parameter's.
+     */
+    private function paramValue(string $value): string
+    {
+        $value = str_replace('^', '^^', $value);
+        $value = str_replace('"', "^'", $value);
+        $value = str_replace(["\r\n", "\r", "\n"], '^n', $value);
+
+        return '"' . $value . '"';
     }
 
     /**

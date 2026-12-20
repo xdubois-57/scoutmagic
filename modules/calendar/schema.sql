@@ -54,6 +54,15 @@ CREATE TABLE IF NOT EXISTS calendar_events (
     start_time TIME NULL,
     end_time TIME NULL,
     location VARCHAR(255) NULL,
+    -- The location's point on a map (#1894), optional: placed in the event
+    -- dialog or found from the location text by Task\GeocodeEventsHandler.
+    -- Core\Geo's four columns, written only through Core\Geo\GeoPointStore
+    -- (the manual lock). An event without a point keeps working exactly as
+    -- before: its maps link and its ICS LOCATION carry the text alone.
+    latitude DECIMAL(9, 6) NULL,
+    longitude DECIMAL(9, 6) NULL,
+    coordinates_are_manual BOOLEAN NOT NULL DEFAULT FALSE,
+    geocoded_at DATETIME NULL,
     description TEXT NULL,
     -- Incremented on every edit, feeds the ICS SEQUENCE property so clients
     -- know a re-fetched event supersedes the one they already cached.
@@ -75,6 +84,8 @@ CREATE TABLE IF NOT EXISTS calendar_events (
     -- "upcoming events" widget filters by calendar and date range —
     -- start_date was in no index at all before this.
     INDEX idx_ce_calendar_start (calendar_id, start_date),
+    -- The geocoding task's queue (CalendarEventRepository::findNextToGeocode()).
+    INDEX idx_ce_geocoding (coordinates_are_manual, geocoded_at),
     CONSTRAINT fk_event_calendar FOREIGN KEY (calendar_id) REFERENCES calendar_calendars(id) ON DELETE CASCADE,
     CONSTRAINT fk_event_created_by FOREIGN KEY (created_by) REFERENCES user_accounts(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

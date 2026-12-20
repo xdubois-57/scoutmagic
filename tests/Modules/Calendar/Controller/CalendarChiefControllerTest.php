@@ -53,6 +53,7 @@ class CalendarChiefControllerTest extends TestCase
 {
     private \PDO $pdo;
     private CalendarChiefController $controller;
+    private \Twig\Environment $twig;
     private CalendarService $calendarService;
     private CalendarEventRepository $eventRepository;
     private CalendarRepository $calendarRepository;
@@ -134,6 +135,7 @@ class CalendarChiefControllerTest extends TestCase
         $twig->addGlobal('current_path', '/chefs/calendar');
         $twig->addGlobal('route_breadcrumb', ['label' => 'Calendrier', 'parents' => ['Espace animateurs']]);
         $twig->addGlobal('csp_nonce', 'test-nonce');
+        $this->twig = $twig;
 
         $calendarPickerService = new CalendarPickerService($this->calendarService, $personalFeedService);
 
@@ -716,6 +718,144 @@ class CalendarChiefControllerTest extends TestCase
      * The add/edit dialog's own calendar <select>, isolated from the page's
      * calendar picker — two different lists with two different rules.
      */
+    /**
+     * #1894: the map button right of « Localisation », and the map dialog it
+     * opens — a <template> the script clones at each opening. No lookup
+     * route without geocoding: the map still takes a point by hand.
+     */
+    public function testTheDialogOffersTheMapNextToTheLocation(): void
+    {
+        $body = $this->controller->index(new Request('GET', '/chefs/calendar', [], [], [], []), [])->getBody();
+
+        $this->assertStringContainsString('id="event-location-map"', $body);
+        $this->assertStringContainsString('aria-label="Placer la localisation sur la carte"', $body);
+        $this->assertStringContainsString('id="eventMapModal"', $body);
+        $this->assertMatchesRegularExpression('/<template id="event-map-template">\s*<fieldset[^>]*data-point-picker/', $body);
+        $this->assertStringContainsString('data-address-field="event-map-location"', $body);
+        $this->assertStringNotContainsString('data-locate-url', $body);
+        $this->assertStringContainsString('/assets/js/point-picker.js', $body);
+        $this->assertStringContainsString('/assets/vendor/leaflet/leaflet.js', $body);
+    }
+
+    public function testTheEditDialogReopensOnTheSavedPoint(): void
+    {
+        $sectionId = $this->createSection('BAL01', 'Renards');
+        $this->makeAnimateurOf($sectionId);
+        $this->calendarService->ensureSectionCalendars();
+        $calendar = $this->calendarRepository->findBySectionId($sectionId);
+        $eventId = $this->eventRepository->create($calendar->id, 'Sortie', '2099-01-10', null, null, null, 'Ohain', null, null);
+        $this->eventRepository->points()->setManual($eventId, new \Core\Geo\GeoPoint(50.704128, 4.452134), new \DateTimeImmutable());
+
+        $body = $this->controller->index(
+            new Request('GET', '/chefs/calendar', ['calendar' => (string) $calendar->id, 'month' => '2099-01'], [], [], []),
+            []
+        )->getBody();
+
+        $this->assertStringContainsString('data-latitude="50.704128"', $body);
+        $this->assertStringContainsString('data-longitude="4.452134"', $body);
+        $this->assertStringContainsString('data-point-manual="1"', $body);
+    }
+
+    public function testCreateEventSavesThePointPlacedOnTheMap(): void
+    {
+        $sectionId = $this->createSection('BAL01', 'Renards');
+        $this->makeAnimateurOf($sectionId);
+        $this->calendarService->ensureSectionCalendars();
+        $calendar = $this->calendarRepository->findBySectionId($sectionId);
+        $token = bin2hex(random_bytes(32));
+        $_SESSION['_csrf_token'] = $token;
+
+        $response = $this->controller->createEvent($this->createJsonRequest([
+            'calendar_id' => $calendar->id,
+            'title' => 'Sortie',
+            'start_date' => '2099-03-15',
+            'location' => 'Ohain',
+            'latitude' => '50.704128',
+            'longitude' => '4,452134',
+            'point_automatic' => '0',
+            'point_address' => '',
+            'point_manual' => '1',
+            'point_reset' => '0',
+            '_csrf_token' => $token,
+        ]), []);
+
+        $decoded = json_decode($response->getBody(), true);
+        $this->assertTrue($decoded['success']);
+        $event = $this->eventRepository->findById((int) $decoded['event_id']);
+        $this->assertSame('50.704128, 4.452134', $event?->point?->line());
+        $this->assertTrue($event?->pointIsManual);
+    }
+
+    /** Coordinates are checked on the server: bounds, and both or neither. */
+    public function testCoordinatesThatAreNotAPointAreRefusedAndNothingIsCreated(): void
+    {
+        $sectionId = $this->createSection('BAL01', 'Renards');
+        $this->makeAnimateurOf($sectionId);
+        $this->calendarService->ensureSectionCalendars();
+        $calendar = $this->calendarRepository->findBySectionId($sectionId);
+        $token = bin2hex(random_bytes(32));
+        $_SESSION['_csrf_token'] = $token;
+
+        foreach ([['95', '4.4'], ['50.7', ''], ['nord', '4.4']] as [$latitude, $longitude]) {
+            $response = $this->controller->createEvent($this->createJsonRequest([
+                'calendar_id' => $calendar->id,
+                'title' => 'Sortie',
+                'start_date' => '2099-03-15',
+                'latitude' => $latitude,
+                'longitude' => $longitude,
+                'point_manual' => '1',
+                '_csrf_token' => $token,
+            ]), []);
+
+            $this->assertSame(400, $response->getStatusCode(), $latitude . ';' . $longitude);
+            $this->assertNotSame('', (string) json_decode($response->getBody(), true)['error']);
+        }
+        $this->assertFalse($this->eventRepository->calendarHasEvents($calendar->id));
+    }
+
+    /**
+     * Through the router, at the route's own role_min (module.json): a chief
+     * is answered, an intendant — one level below — is refused.
+     */
+    public function testTheAddressLookupWithoutGeocodingSaysItIsUnavailable(): void
+    {
+        AuthSession::login(1, 'chief@test.be', 'chief');
+
+        $response = $this->addressFrontController()->handle(new Request('GET', '/chefs/calendar/adresse', ['q' => 'Ohain'], [], [], []));
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(
+            ['success' => true, 'found' => false, 'reason' => \Core\Geo\AddressLookup::UNAVAILABLE],
+            json_decode($response->getBody(), true)
+        );
+    }
+
+    public function testTheAddressLookupIsRefusedBelowChief(): void
+    {
+        AuthSession::login(1, 'intendant@test.be', 'intendant');
+
+        $response = $this->addressFrontController()->handle(new Request('GET', '/chefs/calendar/adresse', ['q' => 'Ohain'], [], [], []));
+
+        $this->assertSame(403, $response->getStatusCode());
+    }
+
+    private function addressFrontController(): \Core\Http\FrontController
+    {
+        $manifest = json_decode((string) file_get_contents(dirname(__DIR__, 4) . '/modules/calendar/module.json'), true);
+        $route = array_values(array_filter(
+            $manifest['routes'],
+            static fn(array $r): bool => $r['path'] === '/chefs/calendar/adresse'
+        ))[0];
+        $router = new \Core\Http\Router();
+        $router->addRoute('GET', $route['path'], CalendarChiefController::class, 'locateAddress', $route['role_min']);
+        $configFile = sys_get_temp_dir() . '/test_calendar_chief_' . uniqid() . '.php';
+        file_put_contents($configFile, "<?php\nreturn ['site_name' => 'Test', 'debug' => false];");
+        $frontController = new \Core\Http\FrontController($router, $this->twig, new \Core\Config\AppConfig($configFile));
+        $frontController->registerController(CalendarChiefController::class, $this->controller);
+
+        return $frontController;
+    }
+
     private function dialogCalendarSelect(string $body): string
     {
         $start = strpos($body, 'id="event-calendar"');

@@ -69,6 +69,23 @@ final class GeoPoint
         return number_format($this->latitude, 6, '.', '') . ', ' . number_format($this->longitude, 6, '.', '');
     }
 
+    /**
+     * The distance to another point along the Earth's surface, in metres
+     * (haversine, mean radius) — enough to tell « the same place » from
+     * « another place » (#1894's 100 m tolerance), not a route length.
+     */
+    public function metresTo(self $other): float
+    {
+        $radius = 6_371_000.0;
+        $lat1 = deg2rad($this->latitude);
+        $lat2 = deg2rad($other->latitude);
+        $dLat = $lat2 - $lat1;
+        $dLng = deg2rad($other->longitude - $this->longitude);
+        $a = sin($dLat / 2) ** 2 + cos($lat1) * cos($lat2) * sin($dLng / 2) ** 2;
+
+        return 2 * $radius * asin(min(1.0, sqrt($a)));
+    }
+
     private static function parseCoordinate(?string $value, float $min, float $max, string $label): ?float
     {
         $value = $value !== null ? trim(str_replace(',', '.', $value)) : '';

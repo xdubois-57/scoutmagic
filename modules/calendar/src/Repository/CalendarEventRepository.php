@@ -8,8 +8,15 @@ declare(strict_types=1);
 
 namespace Modules\Calendar\Repository;
 
+use Core\Geo\GeoPoint;
+use Core\Geo\GeoPointStore;
+
 class CalendarEventRepository
 {
+    /** The geocoding queue (#1894). One placeholder: today's date. */
+    private const PENDING_GEOCODING = "coordinates_are_manual = 0 AND geocoded_at IS NULL
+        AND location IS NOT NULL AND location <> '' AND COALESCE(end_date, start_date) >= ?";
+
     public function __construct(private \PDO $pdo)
     {
     }
@@ -280,6 +287,55 @@ class CalendarEventRepository
             $autoCreateRetro ? 1 : 0, $id]);
     }
 
+    /**
+     * A new revision of the event for the feeds — SEQUENCE and LAST-MODIFIED
+     * — when only its point changed behind the dialog's back (the background
+     * lookup, #1894): an agenda that caches by revision takes the new GEO.
+     */
+    public function markRevised(int $id): void
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE calendar_events SET sequence = sequence + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
+        );
+        $stmt->execute([$id]);
+    }
+
+    /**
+     * The next event whose location still has to be looked up (#1894):
+     * automatic, never tried, with a location, and not over yet — an
+     * event already behind us is nobody's journey any more, and a site
+     * with years of history would otherwise send them all to Nominatim.
+     */
+    public function findNextToGeocode(string $today): ?CalendarEvent
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT * FROM calendar_events WHERE ' . self::PENDING_GEOCODING
+            . ' ORDER BY start_date ASC, id ASC LIMIT 1'
+        );
+        $stmt->execute([$today]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        return $row !== false ? $this->hydrate($row) : null;
+    }
+
+    public function countPendingGeocoding(string $today): int
+    {
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM calendar_events WHERE ' . self::PENDING_GEOCODING);
+        $stmt->execute([$today]);
+
+        return (int) $stmt->fetchColumn();
+    }
+
+    /**
+     * The four point columns of `calendar_events`, under the core's manual
+     * lock (Core\Geo\GeoPointStore): a point a chief placed is never
+     * overwritten by the geocoding task.
+     */
+    public function points(): GeoPointStore
+    {
+        return new GeoPointStore($this->pdo, 'calendar_events');
+    }
+
     public function delete(int $id): void
     {
         $stmt = $this->pdo->prepare('DELETE FROM calendar_events WHERE id = ?');
@@ -304,7 +360,9 @@ class CalendarEventRepository
             sequence: (int) $row['sequence'],
             autoCreateRetro: (bool) $row['auto_create_retro'],
             createdBy: $row['created_by'] !== null ? (int) $row['created_by'] : null,
-            updatedAt: (string) $row['updated_at']
+            updatedAt: (string) $row['updated_at'],
+            point: GeoPoint::fromColumns($row['latitude'] ?? null, $row['longitude'] ?? null),
+            pointIsManual: (bool) ($row['coordinates_are_manual'] ?? false)
         );
     }
 }

@@ -184,4 +184,13 @@ class TextNormalizerServiceTest extends TestCase
             TextNormalizerService::fold('DOMAINE-DE-MOZET  ')
         );
     }
+
+    /** #1894: a place's key keeps every script, where fold() keeps a-z. */
+    public function testPlaceKeyKeepsNonLatinLettersAndFoldsTheRest(): void
+    {
+        $this->assertSame('', TextNormalizerService::fold('Αθήνα'));
+        $this->assertSame('αθηνα', TextNormalizerService::placeKey('  ΑΘΉΝΑ '));
+        $this->assertNotSame(TextNormalizerService::placeKey('Αθήνα'), TextNormalizerService::placeKey('Σπάρτη'));
+        $this->assertSame(TextNormalizerService::placeKey('Les Marnières (Ohain)'), TextNormalizerService::placeKey('les marnieres - ohain'));
+    }
 }

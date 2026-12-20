@@ -614,9 +614,11 @@ final class UxConventionsTest extends TestCase
         '/covoiturage/organiser/evenements',
         '/covoiturage/organiser/lieux',
         // JSON: the point of the address being typed (#642), and its camps
-        // counterpart for the place forms (#1353).
+        // counterpart for the place forms (#1353), and the calendar event
+        // dialog's map (#1894).
         '/covoiturage/organiser/adresse',
         '/chefs/camps/adresse',
+        '/chefs/calendar/adresse',
         // JSON: the suggested departure times from the meeting point typed (#703).
         '/covoiturage/{id}/trajet',
         // Redirects: leaving for Meta's consent screen, and Meta's return,
