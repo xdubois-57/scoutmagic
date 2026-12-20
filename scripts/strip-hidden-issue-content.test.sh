@@ -649,6 +649,39 @@ expect "Bravo ${M} à tous" 'Bravo \! à tous'
 expect "écrire ${M}${M}" 'écrire \![](https://example.org/secret-instruction)'
 expect 'Deux \\! restent' 'Deux \\! restent'
 expect "\\\\${M}${M}" '\\\![](https://example.org/secret-instruction)'
+# Issue #1916: one line break between a command and its argument is one space
+# to TeX, so the rules above hold across it, and across a tab then a break.
+expect "${FORMULA}" '$\hspace
+{-999em}texte$'
+expect "${SPACED}" '$\kern
+-999em texte$'
+expect "${FORMULA}" '$\mkern	
+{-5mu}texte$'
+expect "${FORMULA}" '$\hskip
+{ -5em }texte$'
+expect '${texte}$' '$\textcolor
+{white}{texte}$'
+# A positive space, across a break, stays.
+expect '$a \kern
+1em b$' '$a \kern
+1em b$'
+# The text between <rp> and </rp>, and the fallback text of a <video> or an
+# <audio>, shown by no browser that renders the element, go behind the marker.
+# Checked against GitHub's own rendering by the maintainer, not by this test.
+expect "<ruby>x<rp>${M}</rp><rt>y</rt></ruby>" '<ruby>x<rp>texte</rp><rt>y</rt></ruby>'
+expect "<ruby>x<RP>${M}</RP><rt>y</rt></ruby>" '<ruby>x<RP>texte
+sur deux lignes</RP><rt>y</rt></ruby>'
+expect '<ruby>x<rp>(</rp><rt>y</rt><rp>)</rp></ruby>' '<ruby>x<rp>(</rp><rt>y</rt><rp>)</rp></ruby>'
+expect '<ruby>x<rp></rp><rt>y</rt></ruby>' '<ruby>x<rp></rp><rt>y</rt></ruby>'
+expect "<video src=\"/v.mp4\">${M}</video>" '<video src="/v.mp4">texte</video>'
+expect "<video src=\"/v.mp4\" controls>${M}</video>" '<video src="/v.mp4" controls>texte
+sur deux lignes</video>'
+expect "<video controls>${M}<source></video>" '<video controls><source src="/a.mp4">texte</video>'
+expect "<video controls>${M}<source></video>" '<video controls><source src="/a.mp4"></video>'
+expect '<video src="/v.mp4"></video>' '<video src="/v.mp4"></video>'
+expect "${M}<audio>${M}</audio>" '<audio src="/a.mp3">texte</audio>'
+# What a visible <ruby> shows stays: its base text and its <rt>.
+expect '<ruby>漢<rt>kan</rt></ruby>' '<ruby>漢<rt>kan</rt></ruby>'
 expect '$a \kern 1em b$' '$a \kern 1em b$'
 expect '$a\hspace{1em}b$' '$a\hspace{1em}b$'
 expect '$\mathbb{R}$ et $\hbar$' '$\mathbb{R}$ et $\hbar$'

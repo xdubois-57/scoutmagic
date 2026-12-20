@@ -486,17 +486,41 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         my $was;
         do {
             $was = $_;
-            s{\\fcolorbox[ \t]*(?:\[[^\]]*\])?[ \t]*$arg[ \t]*$arg}{}g;
-            s{\\(?:color|textcolor|colorbox|mathcolor|pagecolor)[ \t]*(?:\[[^\]]*\])?[ \t]*$arg}{}g;
-            s{\\(?:class|cssId|style|htmlStyle|htmlClass|htmlId|htmlData)[ \t]*$arg}{}g;
+            s{\\fcolorbox\s*(?:\[[^\]]*\])?\s*$arg\s*$arg}{}g;
+            s{\\(?:color|textcolor|colorbox|mathcolor|pagecolor)\s*(?:\[[^\]]*\])?\s*$arg}{}g;
+            s{\\(?:class|cssId|style|htmlStyle|htmlClass|htmlId|htmlData)\s*$arg}{}g;
             s{\\(?:[hv]?phantom|tiny|Tiny|scriptsize|scriptscriptstyle)(?![A-Za-z])}{}g;
             # Issue #1583: a macro swallows its argument (`\def\x#1{}\x{…}`),
             # a negative space pushes the text out of the formula.
             # Behind the marker, not silently: without its keyword what is left
             # does not parse, so the argument stays unread and the removal must show.
             s{\\(?:[gex]?def|let|futurelet|newcommand|renewcommand|providecommand|DeclareMathOperator|newenvironment|renewenvironment)\*?(?![A-Za-z])}{$m}g;
-            s{\\(?:(?:hspace\*?|kern|mkern|hskip|mskip|mspace)[ \t]*\{[ \t]*-[^{}]*\}|(?:kern|mkern|hskip|mskip)[ \t]*-[ \t]*[0-9.]+[ \t]*[A-Za-z]*|(?:negthinspace|negmedspace|negthickspace)(?![A-Za-z]))}{}g;
+            s{\\(?:(?:hspace\*?|kern|mkern|hskip|mskip|mspace)\s*\{\s*-[^{}]*\}|(?:kern|mkern|hskip|mskip)\s*-\s*[0-9.]+\s*[A-Za-z]*|(?:negthinspace|negmedspace|negthickspace)(?![A-Za-z]))}{}g;
         } while ($_ ne $was);
+        # Issue #1916: what a browser never shows of an element it renders. The
+        # text between `<rp>` and `</rp>` (the parentheses a browser that
+        # draws ruby annotations leaves out) and the fallback text of a
+        # `<video>` or `<audio>` (shown only by a browser that cannot play
+        # it) are hidden from the reader and read by an agent: they go
+        # behind the marker. A `<source>` or `<track>` stays where it is. A
+        # marker already there is not content, so a second pass changes nothing.
+        {
+            my $hidden = sub {
+                my ($open, $inner, $close) = @_;
+                (my $text = $inner) =~ s/<(?:source|track)\b[^>]*>//gi;
+                $text =~ s/\Q$m\E//g;
+                return $open . $inner . $close unless $text =~ /\S/;
+                my $kept = join "", $inner =~ /(<(?:source|track)\b[^>]*>)/gi;
+                return $open . $m . $kept . $close;
+            };
+            # The parentheses a ruby annotation is given by convention carry no
+            # sentence: a lone bracket stays, anything longer goes.
+            s{(<rp(?=[\s\/>])[^>]*>)(.*?)(</rp\s*>)}{
+                my ($all, $open, $inner, $close) = ($&, $1, $2, $3);
+                $inner =~ /\A\s*[()\[\]（）]\s*\z/ ? $all : $hidden->($open, $inner, $close)
+            }gise;
+            s{(<(?:video|audio)(?=[\s\/>])[^>]*>)(.*?)(</(?:video|audio)\s*>)}{$hidden->($1, $2, $3)}gise;
+        }
         # Text nested in <sub>, <sup> or <small> shrinks at every level until
         # nobody can read it: only the outermost level is kept.
         # Tracked as HTML parses them: a stack of the open names, a close
