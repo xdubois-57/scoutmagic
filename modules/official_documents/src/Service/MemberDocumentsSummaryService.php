@@ -35,7 +35,11 @@ final class MemberDocumentsSummaryService implements MemberOfficialDocumentsProv
     {
     }
 
-    public function summaryFor(int $memberYearId, int $memberId, bool $healthSheetOpen = true): OfficialDocumentsSummary
+    public function summaryFor(
+        int $memberYearId,
+        int $memberId,
+        bool $healthSheetOpen = true
+    ): OfficialDocumentsSummary
     {
         $links = [
             new DocumentLink(

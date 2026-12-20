@@ -41,5 +41,9 @@ interface MemberOfficialDocumentsProvider
      * health sheet is closed to that viewer, so the block neither links it
      * nor says anything about it (issue #1932).
      */
-    public function summaryFor(int $memberYearId, int $memberId, bool $healthSheetOpen = true): OfficialDocumentsSummary;
+    public function summaryFor(
+        int $memberYearId,
+        int $memberId,
+        bool $healthSheetOpen = true
+    ): OfficialDocumentsSummary;
 }

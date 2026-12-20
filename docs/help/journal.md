@@ -57,7 +57,8 @@ passage d'année et la bascule publique elle-même (y compris ses refus),
 les changements de rôle d'une fonction, les renommages de sections,
 les exports de membres, les accès temporaires « agir au nom de »
 (l'entrée, et chaque sortie avec sa cause : retrait, fin du mode
-configuration, déconnexion ou session révoquée).
+configuration, déconnexion, session révoquée, « Déconnecter partout »
+ou réinitialisation de mot de passe).
 
 S'y ajoutent les erreurs techniques : chaque page qui plante y laisse
 une entrée « Erreur » avec le type de l'erreur, le fichier et la ligne,

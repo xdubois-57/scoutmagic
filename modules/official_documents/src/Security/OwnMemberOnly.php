@@ -65,7 +65,8 @@ final class OwnMemberOnly
         try {
             return $this->memberService->getMemberProfile($memberYearId);
         } catch (MemberNotFoundException) {
-            // @catch-unreachable allows() answers true only after reading this member_years row; getMemberProfile() reads the same row next, in this request,
+            // @catch-unreachable allows() answers true only after reading this member_years row;
+            // getMemberProfile() reads the same row next, in this request,
             // so only a delete landing between the two reads ends here.
             return null;
         }

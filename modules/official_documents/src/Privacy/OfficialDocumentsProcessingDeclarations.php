@@ -50,7 +50,11 @@ final class OfficialDocumentsProcessingDeclarations implements ProcessingDeclara
                     'La date de votre accord et qui l\'a donné',
                 ],
                 'Vous-même, depuis la page du membre',
-                ['Personne depuis le site : la famille imprime la fiche, la signe et la remet à l\'animateur de la section ou au Staff d\'unité. Une copie n\'est remise qu\'en réponse à une demande d\'accès RGPD, par un superadministrateur'],
+                [
+                    'Personne depuis le site : la famille imprime la fiche, la signe et la remet à l\'animateur '
+                        . 'de la section ou au Staff d\'unité. Une copie n\'est remise qu\'en réponse à une demande '
+                        . 'd\'accès RGPD, par un superadministrateur',
+                ],
                 [LegalBasis::ExplicitConsent],
                 RetentionRule::fromSetting(
                     PurgeHealthSheetsHandler::RETENTION_SETTING,
