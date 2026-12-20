@@ -173,6 +173,8 @@ const APP_SHELL_BASE_URLS = [
     '/assets/js/welcome-dialog.js',
     '/assets/js/push-logout.js',
     '/assets/js/notification-badge.js',
+    '/assets/js/inbound-message-frame.js',
+    '/assets/css/inbound-message-frame.css',
     '/assets/js/offline-cache.js',
     '/assets/js/offline-nav.js',
     '/assets/js/offline-prefetch.js',

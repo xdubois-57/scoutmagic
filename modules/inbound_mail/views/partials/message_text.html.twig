@@ -1,9 +1,44 @@
 {#
   The text itself — HTML when there is one, the plain body otherwise, and
   a sentence when there is neither. Used only through message_body.html.twig.
+
+  The HTML is NEVER written into the page (issue #1917). It was sanitised
+  and stripped of remote images when it was stored (§8.58); it is shown in
+  an iframe whose `srcdoc` holds it, a third barrier that owes nothing to
+  the other two (the sanitiser's allow-list and the page's script nonce):
+
+  - `sandbox` without `allow-scripts`: nothing in the frame ever runs,
+    whatever slipped past the sanitiser — not a script, not a handler,
+    not a form.
+  - `allow-same-origin` is the maintainer's choice, and it is safe only
+    BECAUSE scripts are off (the pair is what would let a frame lift its
+    own sandbox): it is what lets inbound-message-frame.js read the
+    content's height and fit the frame to it, so a two-line reply is not
+    a box with its own scrollbar.
+  - `allow-popups` and `allow-popups-to-escape-sandbox`, with the
+    `<base target="_blank">` below: a link opens in a new tab, as a link
+    in a mail client does, and the page it opens is not sandboxed too.
+  - `no-referrer`: following a link does not tell its site which page of
+    the application the message was read on.
+
+  The document is captured with `set`, then escaped EXPLICITLY: a captured
+  block is already marked safe, and auto-escaping alone would leave it as
+  it is. The `html` strategy is enough inside a double-quoted attribute —
+  it escapes both quotes — and keeps a long message near its own size,
+  where `html_attr` would triple it.
 #}
 {% if message.bodyHtml is not empty %}
-    {{ message.bodyHtml|raw }}
+    {%- set frame_document -%}
+        <!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">
+        <meta name="referrer" content="no-referrer"><base target="_blank">
+        <link rel="stylesheet" href="{{ asset('/assets/css/inbound-message-frame.css') }}">
+        </head><body>{{ message.bodyHtml|raw }}</body></html>
+    {%- endset %}
+    <iframe class="inbound-message__frame"
+            sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+            referrerpolicy="no-referrer"
+            title="Contenu du message"
+            srcdoc="{{ frame_document|e('html') }}"></iframe>
 {% elseif message.bodyText|trim is not empty %}
     <div class="text-break" style="white-space: pre-line">{{ message.bodyText }}</div>
 {% else %}

@@ -1,0 +1,62 @@
+/*!
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+/* The inside of the frame a received e-mail is read in (issue #1917,
+   modules/inbound_mail/views/partials/message_text.html.twig). The frame
+   is a document of its own: none of the site's stylesheets reach it, so
+   this one draws the message as the page around it would — and nothing
+   more, since the sanitiser kept only structure (§8.58).
+
+   The colours and the face come from the page: inbound-message-frame.js
+   copies them into the four custom properties below when the frame loads
+   and again when the theme changes. The values here are what a reader
+   without that script sees. */
+:root {
+    color-scheme: light dark;
+    --frame-color: CanvasText;
+    --frame-link: LinkText;
+    --frame-font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --frame-size: 1rem;
+}
+
+html {
+    color: var(--frame-color);
+    font-family: var(--frame-font);
+    font-size: var(--frame-size);
+    line-height: 1.5;
+    background: transparent;
+}
+
+/* `flow-root` keeps the first and last paragraphs' margins inside the
+   body, so the height the script reads is the height the text takes. */
+body {
+    display: flow-root;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+body > :first-child { margin-top: 0; }
+body > :last-child { margin-bottom: 0; }
+
+a { color: var(--frame-link); }
+
+img { max-width: 100%; height: auto; }
+
+table { border-collapse: collapse; max-width: 100%; }
+
+th,
+td {
+    padding: .25rem .5rem;
+    border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+    text-align: left;
+    vertical-align: top;
+}
+
+blockquote {
+    margin: 0 0 1rem;
+    padding-left: .75rem;
+    border-left: 3px solid color-mix(in srgb, currentColor 30%, transparent);
+    opacity: .85;
+}
