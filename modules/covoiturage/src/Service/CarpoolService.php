@@ -344,7 +344,7 @@ class CarpoolService
      *    than updating half of them. The point goes with the text, or is
      *    removed when the carpool has none (the maintainer's decision).
      *
-     * @param array{address: string, summaries: list<EventSummary>, sync: bool} $data
+     * @param array{address: string, summaries: list<EventSummary>, sync: bool, sync_ids: list<int>} $data
      * @throws CarpoolException
      */
     private function settleEventPlaces(int $carpoolId, array $data, CarpoolViewer $viewer): void
@@ -367,13 +367,31 @@ class CarpoolService
             return;
         }
 
-        $diverging = CarpoolLocationCheck::diverging($saved->address, $saved->point, $data['summaries']);
+        // Read again inside the transaction: an event changed since the form
+        // was validated is judged on what it holds now.
+        $fresh = $this->resolveEvents(
+            array_map(static fn(EventSummary $e): int => $e->id, $data['summaries']),
+            $viewer
+        );
+        $diverging = CarpoolLocationCheck::diverging($saved->address, $saved->point, $fresh);
         if ($diverging === []) {
             return;
         }
         $blocked = $this->blockedTitles($diverging, $viewer);
         if ($blocked !== []) {
             throw new CarpoolException(self::syncRefusal($blocked));
+        }
+        $ids = array_map(static fn(EventSummary $e): int => $e->id, $diverging);
+        $confirmed = $data['sync_ids'];
+        sort($ids);
+        sort($confirmed);
+        // The organiser ticked the box for the events they were shown, and
+        // for nothing else: a list that moved since is theirs to check again.
+        if ($ids !== $confirmed) {
+            throw new CarpoolException(
+                'La localisation des évènements a changé depuis l\'affichage du formulaire : vérifiez la liste '
+                . 'et cochez de nouveau la mise à jour des évènements. Rien n\'a été enregistré.'
+            );
         }
         \assert($this->eventPlaceWriter !== null);
         foreach ($diverging as $event) {
@@ -555,7 +573,7 @@ class CarpoolService
      *
      * @return array{address: string, outbound: string, return: ?string,
      *               events: list<CarpoolEvent>, point: PointSubmission,
-     *               summaries: list<EventSummary>, sync: bool}
+     *               summaries: list<EventSummary>, sync: bool, sync_ids: list<int>}
      * @throws CarpoolException
      */
     private function validate(array $input, CarpoolViewer $viewer, ?Carpool $existing): array
@@ -651,6 +669,8 @@ class CarpoolService
             // Read again at the save, for the event points (#1894).
             'summaries' => $events,
             'sync' => ($input['sync_event_locations'] ?? '') === '1',
+            // The events the form listed when the box was ticked.
+            'sync_ids' => $this->intList($input['sync_event_ids'] ?? ''),
         ];
     }
 

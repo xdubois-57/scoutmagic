@@ -153,6 +153,7 @@ final class CarpoolEventPlaceTest extends TestCase
             'longitude' => '4.452134',
             'point_manual' => '1',
             'sync_event_locations' => '1',
+            'sync_event_ids' => '3,1',
         ]), H::viewer(7, Role::CHIEF));
 
         // Event 2 is the same text, its point 8 m away: left alone.
@@ -168,7 +169,7 @@ final class CarpoolEventPlaceTest extends TestCase
         $writer = new FakeEventLocationWriter();
         $service = $this->service([self::event(1, 'Local', new GeoPoint(50.0, 4.0))], $writer);
 
-        $service->create(self::input(['sync_event_locations' => '1']), H::viewer(1, Role::CHIEF));
+        $service->create(self::input(['sync_event_locations' => '1', 'sync_event_ids' => '1']), H::viewer(1, Role::CHIEF));
 
         $this->assertCount(1, $writer->relocated);
         $this->assertNull($writer->relocated[0]['point']);
@@ -199,7 +200,7 @@ final class CarpoolEventPlaceTest extends TestCase
         $service = $this->service([self::event(1, 'Local')], $writer);
 
         try {
-            $service->create(self::input(['sync_event_locations' => '1']), H::viewer(1, Role::CHIEF));
+            $service->create(self::input(['sync_event_locations' => '1', 'sync_event_ids' => '1']), H::viewer(1, Role::CHIEF));
             $this->fail('The refusal was swallowed.');
         } catch (CarpoolException $e) {
             $this->assertStringContainsString('Rien n\'a été enregistré', $e->getMessage());
@@ -221,7 +222,7 @@ final class CarpoolEventPlaceTest extends TestCase
         try {
             $this->service([self::event(1, 'Local')], $writer)->update(
                 $carpool,
-                self::input(['address' => 'Gîte de Han', 'sync_event_locations' => '1']),
+                self::input(['address' => 'Gîte de Han', 'sync_event_locations' => '1', 'sync_event_ids' => '1']),
                 H::viewer(1, Role::CHIEF)
             );
             $this->fail('The refusal was swallowed.');
@@ -300,5 +301,30 @@ final class CarpoolEventPlaceTest extends TestCase
 
         $this->assertTrue($adopted['has_point']);
         $this->assertFalse($none['has_point']);
+    }
+
+    /**
+     * The box confirms the events the organiser was shown: an event whose
+     * place changed since the form was drawn is not rewritten unseen.
+     */
+    public function testTheSaveRefusesAListOtherThanTheOneShown(): void
+    {
+        $writer = new FakeEventLocationWriter();
+        $service = $this->service([self::event(1, 'Local'), self::event(2, 'Gîte de Han')], $writer);
+
+        try {
+            $service->create(self::input([
+                'event_ids' => ['1', '2'],
+                'confirm_locations' => '1',
+                'sync_event_locations' => '1',
+                'sync_event_ids' => '1',
+            ]), H::viewer(1, Role::CHIEF));
+            $this->fail('An event the organiser was not shown was rewritten.');
+        } catch (CarpoolException $e) {
+            $this->assertStringContainsString('cochez de nouveau', $e->getMessage());
+        }
+
+        $this->assertSame([], $writer->relocated);
+        $this->assertSame(0, $this->countCarpools());
     }
 }

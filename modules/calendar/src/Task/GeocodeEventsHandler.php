@@ -110,12 +110,24 @@ class GeocodeEventsHandler implements TaskHandlerInterface
         // The answer is for the location READ above; an event saved with
         // another location while the lookup was in flight is left in the
         // queue, and the next pass looks up the one it holds now (#1701).
-        $recorded = $events->points()->recordGeocoding(
-            $event->id,
-            $result->point,
-            new \DateTimeImmutable(),
-            $event->updatedAt
-        );
+        // A point found is a new revision for the feeds, in the same
+        // transaction; « unknown » and a refused stale write change nothing.
+        $pdo->beginTransaction();
+        try {
+            $recorded = $events->points()->recordGeocoding(
+                $event->id,
+                $result->point,
+                new \DateTimeImmutable(),
+                $event->updatedAt
+            );
+            if ($recorded && $result->point !== null) {
+                $events->markRevised($event->id);
+            }
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
 
         // « Unknown » is stamped and never retried; without this line an
         // event that never gets a point would have no explanation anywhere.

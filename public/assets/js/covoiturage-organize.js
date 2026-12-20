@@ -81,6 +81,10 @@
             divergence.classList.toggle('d-none', !differs);
             divergence.classList.toggle('mt-3', differs && several);
             var names = part(divergence, '[data-carpool-divergent-events]');
+            var confirmed = /** @type {HTMLInputElement|null} */ (divergence.querySelector('[data-carpool-sync-ids]'));
+            if (confirmed) {
+                confirmed.value = state.diverging.map(function (event) { return String(event.id); }).join(',');
+            }
             if (names) {
                 names.textContent = state.diverging.map(function (event) {
                     return '« ' + event.title + ' » (' + (event.location || 'sans localisation') + ')';

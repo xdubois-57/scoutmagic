@@ -288,6 +288,19 @@ class CalendarEventRepository
     }
 
     /**
+     * A new revision of the event for the feeds — SEQUENCE and LAST-MODIFIED
+     * — when only its point changed behind the dialog's back (the background
+     * lookup, #1894): an agenda that caches by revision takes the new GEO.
+     */
+    public function markRevised(int $id): void
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE calendar_events SET sequence = sequence + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
+        );
+        $stmt->execute([$id]);
+    }
+
+    /**
      * The next event whose location still has to be looked up (#1894):
      * automatic, never tried, with a location, and not over yet — an
      * event already behind us is nobody's journey any more, and a site

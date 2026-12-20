@@ -155,6 +155,8 @@ final class GeocodeEventsHandlerTest extends TestCase
         $this->assertCount(1, $this->sent, 'one request per run');
         $this->assertSame('50.120000, 5.190000', $this->events->findById($first)?->point?->line());
         $this->assertFalse($this->events->findById($first)?->pointIsManual);
+        // A new revision, so a subscribed agenda takes the new GEO.
+        $this->assertSame(1, $this->events->findById($first)?->sequence);
         $this->assertSame(1, $this->events->countPendingGeocoding(self::today()));
         $stmt = $this->pdo->prepare("SELECT COUNT(*) FROM scheduled_actions WHERE task_key = ? AND status = 'pending'");
         $stmt->execute([GeocodeEventsHandler::TASK_KEY]);
@@ -170,6 +172,7 @@ final class GeocodeEventsHandlerTest extends TestCase
 
         $this->assertSame(0, $this->events->countPendingGeocoding(self::today()));
         $this->assertNull($this->events->findById($id)?->point);
+        $this->assertSame(0, $this->events->findById($id)?->sequence, 'nothing changed in the feeds');
         $entries = (new JournalRepository($this->pdo))->search();
         $this->assertSame('event_not_geocoded', $entries[0]['event_type']);
         $this->assertStringNotContainsString('Grottes', $entries[0]['description'] . (string) $entries[0]['context']);

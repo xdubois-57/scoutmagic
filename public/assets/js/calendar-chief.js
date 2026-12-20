@@ -185,6 +185,11 @@
      */
     function fillMap() {
         if (!mapSlot || !mapTemplate || !mapLocation) return;
+        // A fresh field at every opening: the previous picker listened on
+        // the old one, and would otherwise outlive its map (and keep it).
+        var freshLocation = /** @type {HTMLInputElement} */ (mapLocation.cloneNode(false));
+        mapLocation.replaceWith(freshLocation);
+        mapLocation = freshLocation;
         mapLocation.value = locationInput.value.trim();
         if (mapLocationText) {
             mapLocationText.textContent = mapLocation.value || '(vide : placez le point à la main)';

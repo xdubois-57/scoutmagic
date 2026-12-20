@@ -151,11 +151,14 @@
                 </div>
             </div>
             <div class="{{ divergence is empty ? 'd-none' : '' }} {{ location_mismatch is empty ? '' : 'mt-3' }}" data-carpool-divergence>
-                Le lieu du covoiturage n'est pas celui de <span data-carpool-divergent-events data-ids="{{ divergence|map(e => e.id)|join(',') }}">{{ divergence|map(e => '« ' ~ e.title ~ ' » (' ~ (e.location is empty ? 'sans localisation' : e.location) ~ ')')|join(', ') }}</span> dans le calendrier.
+                {% set divergent_ids = divergence|map(e => e.id)|join(',') %}
+                {# The events the box is ticked for: the save refuses another list. #}
+                <input type="hidden" name="sync_event_ids" value="{{ divergent_ids }}" data-carpool-sync-ids>
+                Le lieu du covoiturage n'est pas celui de <span data-carpool-divergent-events data-ids="{{ divergent_ids }}">{{ divergence|map(e => '« ' ~ e.title ~ ' » (' ~ (e.location is empty ? 'sans localisation' : e.location) ~ ')')|join(', ') }}</span> dans le calendrier.
                 <div class="form-check mt-2">
                     <input class="form-check-input" type="checkbox" name="sync_event_locations" value="1" id="carpool-sync-events"
                            aria-describedby="carpool-sync-consequence"
-                           {{ values.sync_event_locations|default('') == '1' and not sync_blocked ? 'checked' : '' }}
+                           {{ values.sync_event_locations|default('') == '1' and values.sync_event_ids|default('') == divergent_ids and not sync_blocked ? 'checked' : '' }}
                            {{ sync_blocked ? 'disabled' : '' }}>
                     <label class="form-check-label" for="carpool-sync-events">Mettre à jour la localisation des évènements associés avec celle du covoiturage.</label>
                 </div>

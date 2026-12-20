@@ -19,6 +19,7 @@ function buildForm({ lat = '', lng = '', manual = '0', address = '', locate = fa
                 <input type="checkbox" name="confirm_locations" value="1">
             </div>
             <div class="d-none" data-carpool-divergence>
+                <input type="hidden" name="sync_event_ids" value="${divergingIds}" data-carpool-sync-ids>
                 Diffère de <span data-carpool-divergent-events data-ids="${divergingIds}"></span>
                 <input type="checkbox" name="sync_event_locations" value="1" id="carpool-sync-events">
                 <span data-carpool-sync-consequence>Conséquence.</span>
@@ -281,6 +282,15 @@ describe('covoiturage-organize', () => {
             expect(sync().checked).toBe(false);
             // No point on the carpool: the events' will be removed, and the page says so.
             expect(document.querySelector('[data-carpool-sync-no-point]').classList.contains('d-none')).toBe(false);
+        });
+
+        it('posts the events it lists, so the save can refuse a list that moved', async () => {
+            buildForm({ address: 'Les Marnières (Ohain)' });
+            await load();
+
+            await answer({ ...DIVERGING, diverging: [{ id: 4, title: 'Fête', location: 'Local' }, { id: 9, title: 'Camp', location: '' }] }, chooseOne);
+
+            expect(document.querySelector('[data-carpool-sync-ids]').value).toBe('4,9');
         });
 
         it('keeps the « point retiré » sentence hidden when the save adopts an event\'s point', async () => {

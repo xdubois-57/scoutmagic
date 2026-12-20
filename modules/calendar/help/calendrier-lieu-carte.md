@@ -15,6 +15,9 @@ Le champ **« Localisation »** reste un texte libre. Un point sur la carte
 peut s'y ajouter : il est facultatif, et une activité sans point
 fonctionne comme avant.
 
+Le texte est cherché sur OpenStreetMap, depuis le serveur du site :
+indiquez un lieu d'activité, jamais l'adresse d'une famille.
+
 ## Placer le point
 
 Dans la fenêtre d'une activité, en création comme en modification,

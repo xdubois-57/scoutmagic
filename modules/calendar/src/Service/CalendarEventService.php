@@ -365,8 +365,10 @@ class CalendarEventService
             $existing->title,
             $existing->startDate,
             $existing->endDate,
-            $existing->startTime !== null ? substr($existing->startTime, 0, 5) : null,
-            $existing->endTime !== null ? substr($existing->endTime, 0, 5) : null,
+            // As stored, seconds included (validateEventFields() reads
+            // both forms): a place-only change must not move a time.
+            $existing->startTime,
+            $existing->endTime,
             trim($location),
             $existing->description,
             $existing->autoCreateRetro,

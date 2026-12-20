@@ -263,7 +263,8 @@ class CalendarEventPointTest extends TestCase
     public function testRelocatingChangesTheTextAndThePointAndNothingElse(): void
     {
         $id = $this->service->createEvent(
-            $this->calendarId, 'Grand jeu', self::day(), self::day(11), '14:00', '17:30', 'Local', 'Prévoir un pique-nique',
+            // Seconds, as an imported event carries them: kept as they are.
+            $this->calendarId, 'Grand jeu', self::day(), self::day(11), '14:00:30', '17:30:00', 'Local', 'Prévoir un pique-nique',
             null, true, Role::ADMIN
         )->id;
         $before = $this->events->findById($id);

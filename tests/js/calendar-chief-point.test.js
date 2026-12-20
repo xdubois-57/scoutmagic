@@ -153,6 +153,18 @@ describe('calendar-chief.js: the location point', () => {
         expect(boxField('[data-point-picker-address]').value).toBe('Les Marnières (Ohain)');
     });
 
+    it('gives every opening a fresh location field, so a closed picker keeps no listener', async () => {
+        await boot();
+        openEdit();
+        el('event-location-map').click();
+        const first = el('event-map-location');
+        el('eventMapModal').dispatchEvent(new Event('hidden.bs.modal'));
+        el('event-location-map').click();
+
+        expect(el('event-map-location')).not.toBe(first);
+        expect(first.isConnected).toBe(false);
+    });
+
     it('lets a point be placed by hand when the location is empty', async () => {
         await boot();
         openAdd();
