@@ -281,6 +281,20 @@ if [ -f package.json ]; then
   fi
 fi
 
+# --- Downloaded browser libraries (MuPDF.js, #1947) ------------------------
+#
+# Not in the repository: scripts/fetch-vendored-assets.sh downloads them
+# into public/assets/vendor/, checked against package-lock.json, and does
+# nothing when the pinned version is already there. Without them the
+# rental countersignature's browser fallback cannot load in a local run.
+if [ -x scripts/fetch-vendored-assets.sh ]; then
+  if scripts/fetch-vendored-assets.sh >/dev/null 2>&1; then
+    log "downloaded browser libraries present (public/assets/vendor/)"
+  else
+    warn "scripts/fetch-vendored-assets.sh failed — the browser fallback of the rental countersignature cannot load"
+  fi
+fi
+
 # --- MySQL for `phpunit --group=database` -----------------------------
 #
 # Everything outside this group runs on an in-memory SQLite database and

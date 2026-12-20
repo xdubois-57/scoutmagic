@@ -34,6 +34,10 @@
        issue #926): the pad, then the dialog that wires it. #}
     <script src="{{ asset('/assets/js/signature-pad.js') }}" defer></script>
     <script src="{{ asset('/assets/js/signature-dialog.js') }}" defer></script>
+    {# Prepares a PDF copy for its countersignature, in the browser when the
+       server cannot (_review_copy.html.twig, #1947). MuPDF.js is loaded by
+       its worker only then, never with the page. #}
+    <script src="{{ asset('/assets/js/rental-review-copy.js') }}" defer></script>
     {# No `form-submit-lock.js`: the one form these panels show is sent by
        `rental-booking.js` with `fetch`, so it deliberately does not carry
        `data-submit-lock` (the reason is written above that form in

@@ -1,0 +1,408 @@
+/*!
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+// Prepares a renter's signed PDF for its countersignature (#1947), on the
+// two pages that countersign one: the dashboard's « Contrat contresigné »
+// step and the replacement contract on Documents
+// (modules/rental/views/management/_review_copy.html.twig).
+//
+// « Ouvrir la copie reçue » asks the server first (/mes-locations/
+// copie-preparer). It answers `ready` with the review copy Ghostscript
+// made — opened at once, in the tab the click opened — or `browser` when
+// Ghostscript is absent from the host or failed on this file. The renter's
+// PDF is then flattened here, in a Web Worker (pdf-flatten-worker.js) that
+// loads MuPDF.js and its WebAssembly only now, and the result is posted to
+// /mes-locations/copie-aplatie, which checks it, re-imports it and keeps
+// it as the review copy. The manager opens it beside the original before
+// countersigning.
+//
+// When the browser fails too, the area says so plainly and offers
+// « Réessayer » and, as a last resort, « Contresigner sans les annotations »
+// (the same endpoint, `sans_annotations=1`): the signature dialog then
+// shows the confirmation the template rendered hidden and disabled, which
+// the server checks again. Refusing the copy stays where it always was.
+//
+// Every review copy prepared here is written into the dialog's hidden
+// `review_file_id`: the server refuses a countersignature of a copy
+// prepared again since the manager opened theirs.
+//
+// The panels are re-rendered in place (rental-booking.js), so everything
+// is found through the document on each click, never kept from load.
+// Without JavaScript the link still opens RentalManagementController::
+// signedCopyForReview(), which does all of this but the browser's part.
+(function () {
+    /** What the worker says it is doing, in the manager's words. */
+    var STAGES = {
+        loading: 'Chargement de l\'outil de préparation…',
+        flattening: 'Dessin des annotations et des champs remplis dans les pages…',
+        saving: 'Enregistrement de la copie préparée…',
+        checking: 'Vérification de la copie préparée…',
+    };
+
+    /** How long the browser may take before it is told to stop, in milliseconds. */
+    var WORKER_TIMEOUT_MS = 180000;
+
+    var GENERIC_FAILURE = 'Votre navigateur n\'a pas pu dessiner les annotations et les champs remplis de cette '
+        + 'copie.';
+
+    /**
+     * The area of one copy, or null.
+     *
+     * @param {string} documentId
+     * @returns {HTMLElement|null}
+     */
+    function areaOf(documentId) {
+        return /** @type {HTMLElement|null} */ (withDocument('[data-review-copy]', documentId)[0] || null);
+    }
+
+    /**
+     * The elements matching `selector` that belong to one copy.
+     *
+     * @param {string} selector
+     * @param {string} documentId
+     * @returns {HTMLElement[]}
+     */
+    function withDocument(selector, documentId) {
+        return Array.prototype.filter.call(document.querySelectorAll(selector), function (/** @type {Element} */ el) {
+            return el.getAttribute('data-document-id') === documentId;
+        });
+    }
+
+    /**
+     * @param {HTMLElement} area
+     * @param {string} name
+     * @returns {HTMLElement|null}
+     */
+    function part(area, name) {
+        return /** @type {HTMLElement|null} */ (area.querySelector('[' + name + ']'));
+    }
+
+    /**
+     * Says where the preparation is, or empties the line.
+     *
+     * @param {HTMLElement} area
+     * @param {string|Node|null} content
+     */
+    function say(area, content) {
+        var status = part(area, 'data-review-copy-status');
+        if (!status) return;
+        status.textContent = '';
+        if (content === null) {
+            status.hidden = true;
+            return;
+        }
+        if (typeof content === 'string') {
+            status.textContent = content;
+        } else {
+            status.appendChild(content);
+        }
+        status.hidden = false;
+    }
+
+    /**
+     * Shows the failure with what to do next, or hides it.
+     *
+     * @param {HTMLElement} area
+     * @param {string|null} message
+     */
+    function fail(area, message) {
+        var failed = part(area, 'data-review-copy-failed');
+        var error = part(area, 'data-review-copy-error');
+        if (!failed || !error) return;
+        error.textContent = message || '';
+        failed.hidden = message === null;
+        area.removeAttribute('data-review-copy-busy');
+        if (message !== null) {
+            say(area, null);
+        }
+    }
+
+    /**
+     * The body every POST of this area carries.
+     *
+     * @param {HTMLElement} area
+     * @returns {FormData}
+     */
+    function bodyOf(area) {
+        var body = new FormData();
+        var token = /** @type {HTMLInputElement|null} */ (area.querySelector('input[name="_csrf_token"]'));
+        body.append('_csrf_token', token ? token.value : '');
+        body.append('asset_id', area.getAttribute('data-asset-id') || '');
+        body.append('booking_id', area.getAttribute('data-booking-id') || '');
+        body.append('document_id', area.getAttribute('data-document-id') || '');
+        return body;
+    }
+
+    /**
+     * Posts to the booking's JSON endpoint and reads its answer; refuses
+     * with the server's message, or a network failure's.
+     *
+     * @param {string} url
+     * @param {FormData} body
+     * @returns {Promise<any>}
+     */
+    function post(url, body) {
+        return fetch(url, {
+            method: 'POST',
+            body: body,
+            credentials: 'same-origin',
+            headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' },
+        }).then(function (response) {
+            return response.json().catch(function () { return null; }).then(function (data) {
+                if (!response.ok || !data || data.success === false) {
+                    throw new Error((data && data.message) || 'La copie n\'a pas pu être préparée. Réessayez.');
+                }
+                return data;
+            });
+        }, function () {
+            throw new Error('Le serveur ne répond pas. Vérifiez votre connexion et réessayez.');
+        });
+    }
+
+    /**
+     * The renter's PDF flattened by the worker.
+     *
+     * @param {HTMLElement} area
+     * @param {ArrayBuffer} bytes
+     * @returns {Promise<ArrayBuffer>}
+     */
+    function flattenInWorker(area, bytes) {
+        return new Promise(function (resolve, reject) {
+            var worker;
+            try {
+                worker = new Worker(area.getAttribute('data-worker-url') || '', { type: 'module' });
+            } catch {
+                reject(new Error(GENERIC_FAILURE + ' Ce navigateur ne permet pas de la préparer.'));
+                return;
+            }
+            var timer = setTimeout(function () {
+                worker.terminate();
+                reject(new Error(GENERIC_FAILURE + ' La préparation a pris trop de temps.'));
+            }, WORKER_TIMEOUT_MS);
+            /** @param {Error|null} error @param {ArrayBuffer} [pdf] */
+            function finish(error, pdf) {
+                clearTimeout(timer);
+                worker.terminate();
+                if (error) {
+                    reject(error);
+                } else {
+                    resolve(pdf);
+                }
+            }
+            worker.addEventListener('message', function (/** @type {MessageEvent} */ event) {
+                var data = event.data || {};
+                if (data.type === 'progress') {
+                    say(area, STAGES[data.stage] || STAGES.loading);
+                } else if (data.type === 'done') {
+                    finish(null, data.pdf);
+                } else if (data.type === 'error') {
+                    finish(new Error(GENERIC_FAILURE + (data.message ? ' ' + data.message : '')));
+                }
+            });
+            worker.addEventListener('error', function (/** @type {Event} */ event) {
+                event.preventDefault();
+                finish(new Error(GENERIC_FAILURE + ' L\'outil de préparation n\'a pas pu être chargé.'));
+            });
+            var url = new URL(area.getAttribute('data-mupdf-url') || '', window.location.href).href;
+            worker.postMessage({ bytes: bytes, mupdfUrl: url }, [bytes]);
+        });
+    }
+
+    /**
+     * The renter's original PDF, as it was received.
+     *
+     * @param {string} url
+     * @returns {Promise<ArrayBuffer>}
+     */
+    function original(url) {
+        return fetch(url, { credentials: 'same-origin' }).then(function (response) {
+            if (!response.ok) {
+                throw new Error('La copie reçue n\'a pas pu être téléchargée. Réessayez.');
+            }
+            return response.arrayBuffer();
+        }, function () {
+            throw new Error('La copie reçue n\'a pas pu être téléchargée. Vérifiez votre connexion et '
+                + 'réessayez.');
+        });
+    }
+
+    /**
+     * A link opened in a new tab, its text the manager's.
+     *
+     * @param {string} href
+     * @param {string} text
+     * @returns {HTMLAnchorElement}
+     */
+    function link(href, text) {
+        var a = document.createElement('a');
+        a.href = href;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        a.textContent = text;
+        return a;
+    }
+
+    /**
+     * The copy is ready: the dialog posts its id, the page's links open it,
+     * and the confirmation appears when it is the pages without their
+     * annotations.
+     *
+     * @param {HTMLElement} area
+     * @param {any} prepared the server's answer
+     * @param {string} how what made it, said to the manager
+     */
+    function ready(area, prepared, how) {
+        var documentId = area.getAttribute('data-document-id') || '';
+        area.setAttribute('data-review-copy-ready', '');
+        area.removeAttribute('data-review-copy-busy');
+        fail(area, null);
+
+        var dialog = document.getElementById(area.getAttribute('data-dialog') || '');
+        if (dialog) {
+            var field = /** @type {HTMLInputElement|null} */ (dialog.querySelector('input[name="review_file_id"]'));
+            if (field) field.value = String(prepared.review_file_id);
+            var confirmation = /** @type {HTMLElement|null} */ (dialog.querySelector('[data-signature-confirmation]'));
+            if (confirmation) {
+                var box = /** @type {HTMLInputElement|null} */ (confirmation.querySelector('input[type="checkbox"]'));
+                confirmation.hidden = prepared.flattened !== false;
+                if (box) {
+                    box.disabled = prepared.flattened !== false;
+                    box.checked = false;
+                }
+            }
+        }
+        withDocument('[data-review-copy-open]', documentId).forEach(function (opener) {
+            /** @type {HTMLAnchorElement} */ (opener).href = prepared.review_url;
+        });
+
+        var line = document.createDocumentFragment();
+        line.appendChild(document.createTextNode(how + ' '));
+        line.appendChild(link(prepared.review_url, 'Ouvrir la copie à contresigner'));
+        if (prepared.original_url && prepared.original_url !== prepared.review_url) {
+            line.appendChild(document.createTextNode(' · '));
+            line.appendChild(link(prepared.original_url, 'Ouvrir la copie reçue telle quelle'));
+        }
+        say(area, line);
+    }
+
+    /**
+     * Prepares the copy, by the server or by this browser.
+     *
+     * @param {HTMLElement} area
+     * @param {Window|null} tab the tab the click opened, to show the copy in
+     */
+    function prepare(area, tab) {
+        if (area.hasAttribute('data-review-copy-busy')) return;
+        area.setAttribute('data-review-copy-busy', '');
+        fail(area, null);
+        say(area, 'Préparation de la copie à contresigner…');
+
+        post(area.getAttribute('data-prepare-url') || '', bodyOf(area))
+            .then(function (prepared) {
+                if (prepared.state === 'ready') {
+                    ready(area, prepared, 'La copie à contresigner est prête.');
+                    return null;
+                }
+                if (tab) {
+                    tab.close();
+                    tab = null;
+                }
+                say(area, 'Le serveur ne peut pas préparer cette copie : votre navigateur la prépare. '
+                    + 'Cela peut prendre une minute pour un long document.');
+                return original(prepared.original_url)
+                    .then(function (bytes) { return flattenInWorker(area, bytes); })
+                    .then(function (pdf) {
+                        say(area, STAGES.saving);
+                        var body = bodyOf(area);
+                        body.append('original_file_id', String(prepared.original_file_id));
+                        body.append('copie', new Blob([pdf], { type: 'application/pdf' }), 'copie-preparee.pdf');
+                        return post(area.getAttribute('data-flatten-url') || '', body);
+                    })
+                    .then(function (kept) {
+                        ready(area, kept, 'Votre navigateur a préparé la copie à contresigner : ouvrez-la et '
+                            + 'comparez-la à la copie reçue avant de contresigner.');
+                        return null;
+                    });
+            })
+            .then(function () {
+                if (tab) {
+                    var opener = areaOpener(area);
+                    if (opener) {
+                        tab.opener = null;
+                        tab.location.href = opener.href;
+                    } else {
+                        tab.close();
+                    }
+                }
+            }, function (/** @type {Error} */ error) {
+                if (tab) tab.close();
+                fail(area, error.message);
+            });
+    }
+
+    /**
+     * The page's link that opens this copy.
+     *
+     * @param {HTMLElement} area
+     * @returns {HTMLAnchorElement|null}
+     */
+    function areaOpener(area) {
+        var openers = withDocument('[data-review-copy-open]', area.getAttribute('data-document-id') || '');
+        return /** @type {HTMLAnchorElement|null} */ (openers[0] || null);
+    }
+
+    /**
+     * The last resort, once both failed: the pages as they are, which the
+     * dialog then asks the manager to confirm.
+     *
+     * @param {HTMLElement} area
+     */
+    function withoutAnnotations(area) {
+        if (area.hasAttribute('data-review-copy-busy')) return;
+        area.setAttribute('data-review-copy-busy', '');
+        say(area, 'Préparation des pages sans leurs annotations…');
+        var body = bodyOf(area);
+        body.append('sans_annotations', '1');
+        post(area.getAttribute('data-prepare-url') || '', body).then(function (prepared) {
+            ready(area, prepared, prepared.flattened === false
+                ? 'La copie sera contresignée sans ses annotations ni ses champs remplis. Ouvrez-la, puis '
+                    + 'confirmez-le dans la fenêtre de contresignature.'
+                : 'La copie à contresigner est prête.');
+        }, function (/** @type {Error} */ error) {
+            fail(area, error.message);
+        });
+    }
+
+    document.addEventListener('click', function (event) {
+        var target = /** @type {Element|null} */ (event.target instanceof Element ? event.target : null);
+        if (!target) return;
+
+        var opener = /** @type {HTMLAnchorElement|null} */ (target.closest('[data-review-copy-open]'));
+        if (opener) {
+            var area = areaOf(opener.getAttribute('data-document-id') || '');
+            if (!area || area.hasAttribute('data-review-copy-ready')) return;
+            // Opened now, while the click allows it, and pointed at the copy
+            // once it is ready: a tab opened after the answer is a pop-up
+            // the browser blocks.
+            event.preventDefault();
+            var tab = area.hasAttribute('data-review-copy-busy') ? null : window.open('', '_blank');
+            prepare(area, tab);
+            return;
+        }
+
+        var retry = target.closest('[data-review-copy-retry]');
+        if (retry) {
+            var retried = /** @type {HTMLElement|null} */ (retry.closest('[data-review-copy]'));
+            if (retried) prepare(retried, null);
+            return;
+        }
+
+        var without = target.closest('[data-review-copy-without]');
+        if (without) {
+            var chosen = /** @type {HTMLElement|null} */ (without.closest('[data-review-copy]'));
+            if (chosen) withoutAnnotations(chosen);
+        }
+    });
+})();

@@ -91,7 +91,8 @@
                                                     data-bs-toggle="modal" data-bs-target="#countersign-{{ copy.id }}">Contresigner</button>
                                             {# As it will be countersigned (#1532). #}
                                             <a href="{{ booking_url }}/copie-signee/{{ copy.id }}" target="_blank" rel="noopener"
-                                               class="btn btn-sm btn-outline-secondary">Ouvrir la copie</a>
+                                               class="btn btn-sm btn-outline-secondary"
+                                               data-review-copy-open data-document-id="{{ copy.id }}">Ouvrir la copie</a>
                                         {% elseif replacement %}
                                             <a href="{{ file_url(replacement.fileId) }}" target="_blank" rel="noopener"
                                                class="btn btn-sm btn-outline-secondary">Ouvrir</a>
@@ -106,6 +107,11 @@
             {% if progress and progress.stage.value == 'copy_received' %}
                 {% set copy = progress.pendingCopy %}
                 {% set m = progress.modification %}
+                {# Where the browser prepares the copy when the server cannot (#1947). #}
+                {% include '@rental/management/_review_copy.html.twig' with {
+                    copy: copy, review: review|default(null), asset: asset, booking: booking,
+                    dialog_id: 'countersign-' ~ copy.id,
+                } only %}
                 {#
                   The core's signature dialog (issue #926), outside the
                   table it is opened from: it is the confirmation, with the
@@ -117,7 +123,10 @@
                     id: 'countersign-' ~ copy.id,
                     title: 'Contresigner le contrat de remplacement',
                     action: '/mes-locations/contrat-contresigner',
-                    fields: { asset_id: asset.id, booking_id: booking.id, booking_page: 'documents', document_id: copy.id },
+                    fields: {
+                        asset_id: asset.id, booking_id: booking.id, booking_page: 'documents', document_id: copy.id,
+                        review_file_id: review|default(null) ? review.reviewFileId : '',
+                    },
                     consequence: "La modification s'applique aussitôt : la réservation passe au " ~ m.arrivalDate|date_fr ~ ' → ' ~ m.departureDate|date_fr
                         ~ (m.persons ? ', ' ~ m.persons ~ ' personnes' : '')
                         ~ (m.totalCents is not null ? ', ' ~ m.totalCents|money_cents : '')
@@ -125,8 +134,9 @@
                     has_stored_signature: has_signature,
                     manage_return: booking_url ~ '/documents',
                     form_attributes: { 'data-async': 'off' },
-                    confirmation: needs_review_confirmation|default(false) ? "J'ai ouvert la copie reçue et je la contresigne telle qu'elle s'affiche : ses annotations et ses champs remplis n'ont pas pu y être dessinés et n'y figurent pas." : '',
+                    confirmation: (review|default(null) and review.pdf) or needs_review_confirmation|default(false) ? "J'ai ouvert la copie à contresigner et je la contresigne telle qu'elle s'affiche : ni le serveur ni mon navigateur n'ont pu y dessiner les annotations et les champs remplis de la copie reçue, qui n'y figurent pas." : '',
                     confirmation_name: 'review_confirmed',
+                    confirmation_disabled: not needs_review_confirmation|default(false),
                 } only %}
                 <details class="mb-2">
                     <summary>Refuser la copie</summary>

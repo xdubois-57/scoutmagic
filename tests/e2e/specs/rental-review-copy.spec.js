@@ -1,0 +1,258 @@
+// End-to-end: a renter's PDF, signed on screen, flattened in the manager's
+// browser and countersigned (#1947).
+//
+// WHY THIS SCENARIO EXISTS
+// ----------------------------------------------------------------------------
+// Where Ghostscript is absent from the host or fails on a file, the review
+// copy is made by MuPDF.js in the manager's browser: a module Web Worker
+// (public/assets/js/pdf-flatten-worker.js) loads the library and its 10 MB
+// of WebAssembly from public/assets/vendor/mupdf/ — downloaded at build
+// time, never committed — and the page posts the result back. Each piece is
+// unit-tested on its own (tests/js/pdf-flatten-worker.test.js runs the real
+// MuPDF.js in Node; the controller and service tests the endpoints). What
+// only a real browser on a running install decides is whether they meet:
+// the worker starts as a module from the page's origin, the library and its
+// WebAssembly load under the headers the server sends, the bytes the
+// worker produces are a PDF the server re-imports with FPDI, and the
+// countersignature then goes through with the review copy the manager
+// opened.
+//
+// Ghostscript is installed where this suite runs, so the server would
+// prepare the copy itself. The one stand-in is therefore the server's FIRST
+// answer to « Ouvrir la copie reçue », rewritten to say the browser must do
+// it — the request itself still reaches the server, and everything after
+// it is real. The server keeps the copy Ghostscript made over the
+// browser's, both being flattened (RentalSignedContractService::
+// keepReview()), which is the server's rule, asserted by its own tests.
+//
+// What this does NOT cover: iPhone and Safari, where the issue says the
+// fallback matters most. Chromium only — the checks owed on a real device
+// are listed in docs/rental-browser-flattening-checks.md.
+import { expect, test } from '@playwright/test';
+import * as mupdf from 'mupdf';
+
+import { answerCookieBanner } from '../support/cookie-banner.js';
+import { autoConfirm } from '../support/confirm-dialog.js';
+import { loginAsAdmin } from '../support/admin-login.js';
+import { openModal } from '../support/modal.js';
+import { openSectionEditor } from '../support/section-editor.js';
+import { pngBuffer } from '../support/png.js';
+import { giveAssetAddress, giveRenterAddress } from '../support/rental-contract.js';
+import { scaled } from '../support/timeouts.js';
+import { waitOutHumanCheckDelay } from '../support/human-check.js';
+
+/** A date far enough out to clear any notice period the asset declares. */
+function isoDaysFromNow(days) {
+    const date = new Date();
+    date.setDate(date.getDate() + days);
+
+    return date.toISOString().slice(0, 10);
+}
+
+const ASSET_NAME = 'Ferme du Moulin';
+const ASSET_SLUG = 'ferme-du-moulin';
+
+// Far from the ranges the other rental specs use.
+const ARRIVAL = isoDaysFromNow(330);
+const DEPARTURE = isoDaysFromNow(332);
+
+const DONE = 'Fait :';
+
+test.describe('Rentals — a signed PDF flattened in the manager\'s browser', () => {
+    const title = 'the browser draws the renter\'s annotations into the copy, which is then countersigned';
+    test(title, async ({ page, browser }) => {
+        test.setTimeout(scaled(240_000));
+
+        /** @type {string[]} */
+        const pageErrors = [];
+        page.on('pageerror', (error) => pageErrors.push(error.message));
+        /** @type {string[]} */
+        const consoleErrors = [];
+        page.on('console', (message) => {
+            if (message.type() === 'error') consoleErrors.push(message.text());
+        });
+        /** @type {string[]} */
+        const serverErrors = [];
+        page.on('response', (response) => {
+            if (response.status() >= 500) {
+                serverErrors.push(`HTTP ${response.status()} on ${response.url()}`);
+            }
+        });
+        await autoConfirm(page);
+
+        // ── SETUP — the other rental specs' subject, without assertions ───
+        await loginAsAdmin(page);
+        await answerCookieBanner(page);
+
+        await page.goto('/admin/locations/nouveau', { waitUntil: 'load' });
+        const creation = page.locator('form[action="/admin/locations/create"]');
+        await creation.locator('input[name="name"]').fill(ASSET_NAME);
+        await creation.locator('select[name="asset_type"]').selectOption('Local');
+        await creation.locator('input[name="capacity"]').fill('40');
+        await creation.locator('input[name="is_public"]').check();
+        await creation.getByRole('button', { name: 'Créer le bien' }).click();
+        await expect(page).toHaveURL(/\/admin\/locations\/\d+$/);
+        await grantManagerBySearch(page);
+        await giveAssetAddress(page, ASSET_SLUG, 'Rue du Moulin 2, 6900 Marche');
+
+        const renter = await (await browser.newContext()).newPage();
+        const reference = await requestTheFarm(renter);
+        const trackingUrl = renter.url();
+
+        await page.goto(`/mes-locations/${ASSET_SLUG}/reservations`, { waitUntil: 'load' });
+        await page.getByRole('link', { name: new RegExp(reference) }).first().click();
+        await page.waitForURL(/\/reservations\/\d+$/, { waitUntil: 'load' });
+        const dashboard = page.url();
+        await page.getByRole('button', { name: 'Générer le contrat' }).first().click();
+        const send = page.getByRole('button', { name: 'Envoyer le contrat' }).first();
+        await expect(send).toBeVisible({ timeout: scaled(45_000) });
+        await send.click();
+        await expect(milestone(page, 'Contrat envoyé')).toContainText(DONE);
+
+        // The renter's copy: a PDF they signed on screen — an annotation
+        // over the page, which a page imported as it is would not show.
+        await renter.goto(trackingUrl, { waitUntil: 'load' });
+        await renter.locator('#signed-copy').setInputFiles({
+            name: 'contrat-signe.pdf',
+            mimeType: 'application/pdf',
+            buffer: Buffer.from(signedOnScreen()),
+        });
+        await renter.getByRole('button', { name: 'Envoyer ma copie signée' }).click();
+        await renter.waitForLoadState('load');
+        await expect(renter.locator('#contrat')).toContainText('Votre copie signée est bien reçue');
+        await renter.context().close();
+
+        // ── The server says the browser must prepare it ──────────────────
+        let rewritten = false;
+        await page.route('**/mes-locations/copie-preparer', async (route) => {
+            const response = await route.fetch();
+            const answer = await response.json();
+            if (!rewritten && answer.success) {
+                rewritten = true;
+                Object.assign(answer, { state: 'browser', review_file_id: null, review_url: null, flattened: false });
+            }
+            await route.fulfill({ response, json: answer });
+        });
+
+        await page.goto(dashboard, { waitUntil: 'load' });
+        await expect(milestone(page, 'Contrat signé reçu')).toContainText(DONE);
+        const flattened = page.waitForResponse((response) => response.url().endsWith('/mes-locations/copie-aplatie'));
+        const library = page.waitForResponse((response) => response.url().endsWith('/mupdf-wasm.wasm'));
+        await page.getByRole('link', { name: 'Ouvrir la copie reçue' }).click();
+
+        // The WebAssembly arrives as such, and the worker's work reaches the
+        // server, which accepts it as a PDF of this copy.
+        const wasm = await library;
+        expect(wasm.ok()).toBe(true);
+        expect(wasm.headers()['content-type']).toContain('application/wasm');
+        const kept = await flattened;
+        expect(kept.request().postData()?.length ?? kept.request().postDataBuffer()?.length).toBeGreaterThan(0);
+        expect(await kept.json()).toMatchObject({ success: true, state: 'ready', flattened: true });
+        expect(rewritten).toBe(true);
+
+        const area = page.locator('[data-review-copy]');
+        await expect(area.locator('[data-review-copy-status]'))
+            .toContainText('Votre navigateur a préparé la copie à contresigner', { timeout: scaled(60_000) });
+        await expect(area.locator('[data-review-copy-failed]')).toBeHidden();
+        const review = area.getByRole('link', { name: 'Ouvrir la copie à contresigner' });
+        const opened = await page.request.get(String(await review.getAttribute('href')));
+        expect(opened.ok()).toBe(true);
+        expect((await opened.body()).subarray(0, 5).toString('latin1')).toBe('%PDF-');
+        await expect(area.getByRole('link', { name: 'Ouvrir la copie reçue telle quelle' })).toBeVisible();
+
+        // ── Countersigned with the copy opened ──────────────
+        const trigger = page.getByRole('button', { name: 'Valider et contresigner' });
+        const target = String(await trigger.getAttribute('data-bs-target'));
+        const dialog = await openModal(page, target.slice(1), () => trigger.click());
+        expect(Number(await dialog.locator('input[name="review_file_id"]').inputValue())).toBeGreaterThan(0);
+        // Flattened: the confirmation for the pages without annotations stays out of the way.
+        await expect(dialog.locator('[data-signature-confirmation]')).toBeHidden();
+        await dialog.locator('input[name="signature_file"]').setInputFiles({
+            name: 'signature.png',
+            mimeType: 'image/png',
+            buffer: pngBuffer(600, 200),
+        });
+        await dialog.getByRole('button', { name: 'Signer le document' }).click();
+        await expect(milestone(page, 'Contrat contresigné')).toContainText(DONE);
+
+        expect(pageErrors, 'no uncaught error on the page').toEqual([]);
+        expect(consoleErrors.filter((text) => /Content Security Policy|wasm|Worker/i.test(text)),
+            'nothing refused the worker or its WebAssembly').toEqual([]);
+        expect(serverErrors, 'no server error').toEqual([]);
+    });
+});
+
+/**
+ * A one-page PDF whose signature is an annotation drawn over the page — the
+ * way a phone's PDF viewer signs one — built with the same MuPDF.js the
+ * browser flattens it with.
+ *
+ * @returns {Uint8Array}
+ */
+function signedOnScreen() {
+    const doc = new mupdf.PDFDocument();
+    const content = 'BT /F1 14 Tf 72 760 Td (Contrat de location - copie du locataire) Tj ET';
+    const font = doc.addSimpleFont(new mupdf.Font('Helvetica'));
+    const resources = doc.addObject({ Font: { F1: font } });
+    doc.insertPage(-1, doc.addPage([0, 0, 595, 842], 0, resources, content));
+    const page = doc.loadPage(0);
+    const signature = page.createAnnotation('Ink');
+    signature.setColor([0, 0, 0.6]);
+    signature.setBorderWidth(2);
+    signature.setInkList([[[120, 700], [160, 660], [200, 700], [240, 660]]]);
+    signature.update();
+
+    return doc.saveToBuffer('').asUint8Array().slice();
+}
+
+function milestone(page, label) {
+    return page.locator('[data-booking-panel="milestones"] li')
+        .filter({ has: page.getByText(label, { exact: true }) });
+}
+
+/**
+ * Ask for the farm as a stranger would, give the renter's address, and
+ * hand back the reference — the renter's tracking page left open.
+ *
+ * @param {import('@playwright/test').Page} renter
+ * @returns {Promise<string>}
+ */
+async function requestTheFarm(renter) {
+    await renter.goto(`/locations/${ASSET_SLUG}/demande`, { waitUntil: 'load' });
+    await answerCookieBanner(renter);
+    await renter.locator('input[name="arrival"]').fill(ARRIVAL);
+    await renter.locator('input[name="departure"]').fill(DEPARTURE);
+    await renter.locator('input[name="persons"]').fill('20');
+    await renter.locator('input[name="name"]').fill('Lucie Renard');
+    await renter.locator('input[name="email"]').fill('lucie.renard@example.be');
+    await renter.locator('input[name="phone"]').fill('0470 11 22 33');
+    await renter.locator('input[name="purpose"]').fill('Week-end de patrouille');
+    await renter.locator('input[name="accept_conditions"]').check();
+    await renter.locator('input[name="accept_privacy"]').check();
+    await waitOutHumanCheckDelay(renter);
+    await renter.getByRole('button', { name: 'Envoyer ma demande' }).click();
+
+    const heading = renter.getByRole('heading', { name: /Votre demande LOC-[2-9A-HJKMNP-Z]{6}/ });
+    await expect(heading).toBeVisible();
+    const reference = (await heading.textContent()).match(/LOC-[2-9A-HJKMNP-Z]{6}/)[0];
+    await giveRenterAddress(renter, 'Rue Haute 12, 1000 Bruxelles');
+
+    return reference;
+}
+
+/**
+ * Name the seeded member (Baden Powell) manager of the asset on screen —
+ * the same helper every rental spec carries, copied rather than shared so a
+ * change to the managers screen breaks the spec that asserts on it.
+ *
+ * @param {import('@playwright/test').Page} page
+ */
+async function grantManagerBySearch(page) {
+    const dialog = await openSectionEditor(page, 'gestionnaires-edit');
+    await page.locator('#rental-manager-search').fill('Powell');
+    const result = page.locator('#rental-manager-results button').first();
+    await expect(result).toBeVisible();
+    await result.click();
+    await dialog.getByRole('button', { name: 'Enregistrer les gestionnaires' }).click();
+    await expect(page.getByText('Les gestionnaires ont été enregistrés.')).toBeVisible();
+}

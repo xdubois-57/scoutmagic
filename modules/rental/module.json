@@ -370,6 +370,24 @@
       "label": ""
     },
     {
+      "path": "/mes-locations/copie-preparer",
+      "method": "POST",
+      "controller": "Modules\\Rental\\Controller\\RentalManagementController",
+      "action": "prepareSignedCopy",
+      "menu": "espace_animes",
+      "role_min": "identified",
+      "label": ""
+    },
+    {
+      "path": "/mes-locations/copie-aplatie",
+      "method": "POST",
+      "controller": "Modules\\Rental\\Controller\\RentalManagementController",
+      "action": "keepBrowserFlattenedCopy",
+      "menu": "espace_animes",
+      "role_min": "identified",
+      "label": ""
+    },
+    {
       "path": "/mes-locations/copie-refuser",
       "method": "POST",
       "controller": "Modules\\Rental\\Controller\\RentalManagementController",
