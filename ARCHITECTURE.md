@@ -6729,6 +6729,14 @@ that already carries renter-supplied values, and a sanitizer decides what
 markup is allowed, never whether a value should have been markup at all.
 Repairing after substitution would have nothing left to rescue.
 
+That order is the one for **substitution**: values are escaped as they are
+inserted, and the first sanitizing pass runs when the text is saved. The
+publipostage adds a second, separate pass that does not contradict it:
+`MergeRenderer::renderHtml()` ends with `Core\Security\HtmlSanitizer` on the
+**merged** text, because cutting a `{{#Colonne}}` section is an operation on
+the HTML string and can turn text into markup (#1929). That final pass runs
+after the escaped substitution, never instead of it, and must not be removed.
+
 **What stays with each module is its catalogue**, plus — for the
 publipostage only — the `{{#Colonne}} … {{/Colonne}}` sections, which mean
 nothing outside a mail merge and whose bodies vary in LENGTH per row rather
