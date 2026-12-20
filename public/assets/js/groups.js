@@ -2537,33 +2537,72 @@
         // What lights a button: every ballot the viewer's members hold,
         // the same union the server renders (`is_own`).
         var byMember = ownByMember;
-        /** @type {number[]} */
-        var lit = byMember
-            ? Object.keys(byMember).reduce(function (all, member) {
-                return all.concat(heldByVoter(byMember, member));
-            }, /** @type {number[]} */ ([]))
-            : next;
+        var lit = byMember ? allHeldAnswers(byMember) : next;
 
         var totalField = /** @type {HTMLElement|null} */ (poll.querySelector('.groups-poll-total'));
-        var total = totalField ? Number(totalField.dataset.total || 0) : Number.NaN;
-        total += (next.length > 0 ? 1 : 0) - (held.length > 0 ? 1 : 0);
+        var total = respondentsAfter(totalField, held, next);
 
         forms.forEach(function (pollForm) {
             var id = pollOptionOf(pollForm);
-            var button = pollForm.querySelector('button');
-            var isLit = lit.includes(id);
-            button?.classList.toggle('btn-primary', isLit);
-            button?.classList.toggle('btn-outline-secondary', !isLit);
-            button?.setAttribute('aria-pressed', isLit ? 'true' : 'false');
+            lightPollOption(pollForm, lit.includes(id));
             setPollOptionState(pollForm, id, byMember, next);
             redrawPollCount(pollForm, id, total, held, next);
         });
 
-        if (totalField && !Number.isNaN(total)) {
-            var noun = totalField.dataset.noun || 'personne';
-            totalField.dataset.total = String(total);
-            totalField.textContent = total + ' ' + noun + (total > 1 ? 's ont' : ' a') + ' répondu';
+        redrawPollTotal(totalField, total);
+    }
+
+    /**
+     * @param {Element} pollForm
+     * @param {boolean} isLit
+     */
+    function lightPollOption(pollForm, isLit) {
+        var button = pollForm.querySelector('button');
+        button?.classList.toggle('btn-primary', isLit);
+        button?.classList.toggle('btn-outline-secondary', !isLit);
+        button?.setAttribute('aria-pressed', isLit ? 'true' : 'false');
+    }
+
+    /**
+     * Every answer the viewer's members hold together.
+     *
+     * @param {Record<string, number[]>} ownByMember
+     * @returns {number[]}
+     */
+    function allHeldAnswers(ownByMember) {
+        return Object.keys(ownByMember).reduce(function (all, member) {
+            return all.concat(heldByVoter(ownByMember, member));
+        }, /** @type {number[]} */ ([]));
+    }
+
+    /**
+     * Respondents once this tap counts — voters, not ballots — or NaN
+     * when the block shows no total to count from.
+     *
+     * @param {HTMLElement|null} totalField
+     * @param {number[]} held
+     * @param {number[]} next
+     * @returns {number}
+     */
+    function respondentsAfter(totalField, held, next) {
+        if (!totalField) {
+            return Number.NaN;
         }
+        var total = Number(totalField.dataset.total || 0);
+        return total + (next.length > 0 ? 1 : 0) - (held.length > 0 ? 1 : 0);
+    }
+
+    /**
+     * @param {HTMLElement|null} totalField
+     * @param {number} total
+     */
+    function redrawPollTotal(totalField, total) {
+        if (!totalField || Number.isNaN(total)) {
+            return;
+        }
+        var noun = totalField.dataset.noun || 'personne';
+        totalField.dataset.total = String(total);
+        totalField.textContent = total + ' ' + noun + (total > 1 ? 's ont' : ' a') + ' répondu';
     }
 
     /**
