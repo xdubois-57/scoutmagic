@@ -205,7 +205,7 @@ class PostControllerTest extends TestCase
         $feedService = new GroupFeedService(
             $this->postRepo, $authorResolver, $postService, $postMediaService, $postLinkRepo,
             $stack['replyRepository'], $stack['replyPresenter'], $stack['reactionService'], $stack['reportService'],
-            $readStateService, $pollService
+            $access, $readStateService, $pollService
         );
 
         $twig = TestTwig::create([
@@ -1231,6 +1231,151 @@ class PostControllerTest extends TestCase
         $this->assertSame(['On vote pour le camp'], array_column($this->postNotifications(), 'body'));
     }
 
+    /**
+     * A retry of a publication whose answer was lost (issue #1896): the
+     * same request token comes back with the post already written — the
+     * same card, the same id — and nothing is written or sent twice.
+     */
+    public function testARetryWithTheSameRequestTokenAnswersWithThePostAlreadyPublished(): void
+    {
+        $answers = [];
+        foreach ([1, 2] as $attempt) {
+            $this->withCsrf(['body' => 'Rendez-vous samedi', 'request_token' => '0F8E3C4A-1B2D-4E5F-8A9B-0C1D2E3F4A5B']);
+            $answers[] = json_decode((string) $this->controller([$this->memberId], notificationService: $this->realNotifications())
+                ->create($this->ajaxRequest(), $this->params())->getBody(), true);
+        }
+
+        $posts = $this->postRepo->findPage($this->groupId, 10);
+        $this->assertCount(1, $posts);
+        $this->assertSame($posts[0]->id, $answers[0]['post_id']);
+        $this->assertSame($posts[0]->id, $answers[1]['post_id']);
+        $this->assertStringContainsString('Rendez-vous samedi', $answers[1]['html']);
+        $this->assertCount(1, $this->postNotifications(), 'notified once');
+    }
+
+    public function testEachAttemptWithItsOwnTokenIsItsOwnPost(): void
+    {
+        foreach (['0f8e3c4a-1b2d-4e5f-8a9b-0c1d2e3f4a5b', '1f8e3c4a-1b2d-4e5f-8a9b-0c1d2e3f4a5b'] as $token) {
+            $this->withCsrf(['body' => 'Encore', 'request_token' => $token]);
+            $this->controller([$this->memberId])->create($this->ajaxRequest(), $this->params());
+        }
+
+        $this->assertCount(2, $this->postRepo->findPage($this->groupId, 10));
+    }
+
+    /** A malformed token is no token: the post is published as usual. */
+    public function testAMalformedTokenIsIgnored(): void
+    {
+        foreach ([1, 2] as $attempt) {
+            $this->withCsrf(['body' => 'Encore', 'request_token' => 'pas-un-jeton']);
+            $this->controller([$this->memberId])->create($this->request(), $this->params());
+        }
+
+        $this->assertCount(2, $this->postRepo->findPage($this->groupId, 10));
+    }
+
+    /**
+     * A token only ever finds the caller's own message, and only in the
+     * group it was written in: reused for another group, it is refused
+     * rather than answered with a card from elsewhere.
+     */
+    public function testATokenAlreadyUsedInAnotherGroupIsRefused(): void
+    {
+        $token = '0f8e3c4a-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
+        $otherGroup = $this->groupRepo->create('Autre', null, null, 1);
+        $elsewhere = $this->postRepo->create($otherGroup, self::AUTHOR_ACCOUNT, $this->memberId, 'Ailleurs', '2026-01-01 10:00:00');
+        $this->postRepo->claimRequestToken($elsewhere, $token);
+        $this->withCsrf(['body' => 'Ici', 'request_token' => $token]);
+
+        $response = $this->controller([$this->memberId])->create($this->ajaxRequest(), $this->params());
+
+        $this->assertSame(409, $response->getStatusCode());
+        $this->assertSame([], $this->postRepo->findPage($this->groupId, 10));
+    }
+
+    /**
+     * A retry finds a post moderation has hidden since its first attempt:
+     * the token confirms that write, it does not hand back what
+     * canReachPost() keeps from its own author.
+     */
+    public function testARecoveredPostHiddenSinceIsNotHandedBack(): void
+    {
+        $token = '0f8e3c4a-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
+        $this->withCsrf(['body' => 'Rendez-vous samedi', 'request_token' => $token]);
+        $first = json_decode((string) $this->controller([$this->memberId])
+            ->create($this->ajaxRequest(), $this->params())->getBody(), true);
+        $this->postRepo->setHiddenAt($first['post_id'], '2026-01-01 12:00:00');
+
+        $this->withCsrf(['body' => 'Rendez-vous samedi', 'request_token' => $token]);
+        $retry = $this->controller([$this->memberId])->create($this->ajaxRequest(), $this->params());
+
+        $this->assertSame(404, $retry->getStatusCode());
+        $this->assertStringNotContainsString('Rendez-vous samedi', (string) $retry->getBody());
+    }
+
+    /**
+     * A retry answers with the post as it stands now — the replies and
+     * reactions it gathered since its first attempt included — not as a
+     * post nobody has answered yet.
+     */
+    public function testARecoveredPostCarriesTheRepliesAndReactionsItGatheredSince(): void
+    {
+        $token = '0f8e3c4a-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
+        $this->withCsrf(['body' => 'Rendez-vous samedi', 'request_token' => $token]);
+        $first = json_decode((string) $this->controller([$this->memberId])
+            ->create($this->ajaxRequest(), $this->params())->getBody(), true);
+        (new \Modules\Groups\Repository\ReplyRepository($this->pdo))
+            ->create($first['post_id'], self::AUTHOR_ACCOUNT, $this->memberId, 'Je serai là', null, '2026-01-01 12:00:00');
+        \Modules\Groups\Repository\ReactionRepository::forPosts($this->pdo)
+            ->set($first['post_id'], $this->otherMemberId, 'thumbs_up');
+        $this->assertStringNotContainsString('groups-reaction-count', $first['html'], 'the premise: no reaction at first');
+
+        $this->withCsrf(['body' => 'Rendez-vous samedi', 'request_token' => $token]);
+        $retry = json_decode((string) $this->controller([$this->memberId])
+            ->create($this->ajaxRequest(), $this->params())->getBody(), true);
+
+        $this->assertSame($first['post_id'], $retry['post_id']);
+        $this->assertStringContainsString('Je serai là', $retry['html']);
+        $this->assertMatchesRegularExpression('/groups-reaction-count[^>]*>\s*<span aria-hidden="true">👍<\/span>1/', $retry['html']);
+    }
+
+    /**
+     * Two copies of one attempt both past the lookup — the first still
+     * being written when the second arrived. The post takes its token only
+     * once finished, so the copy that finishes second finds it taken: it
+     * is discarded before anybody is notified, gives its rate-limit slot
+     * back, and answers with its twin.
+     */
+    public function testTheCopyThatFinishesSecondIsDiscardedAndAnswersWithItsTwin(): void
+    {
+        $token = '0f8e3c4a-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
+        $twin = $this->postRepo->create($this->groupId, self::AUTHOR_ACCOUNT, $this->memberId, 'Rendez-vous samedi', '2026-01-01 10:00:00');
+        $this->postRepo->claimRequestToken($twin, $token);
+        // The lookup ran before the twin finished: it found nothing.
+        $this->postRepo = new class ($this->pdo) extends PostRepository {
+            private bool $looked = false;
+
+            public function findByRequestToken(int $authorUserAccountId, string $requestToken): ?\Modules\Groups\Repository\Post
+            {
+                if (!$this->looked) {
+                    $this->looked = true;
+                    return null;
+                }
+
+                return parent::findByRequestToken($authorUserAccountId, $requestToken);
+            }
+        };
+        $this->withCsrf(['body' => 'Rendez-vous samedi', 'request_token' => $token]);
+
+        $answer = json_decode((string) $this->controller([$this->memberId], notificationService: $this->realNotifications())
+            ->create($this->ajaxRequest(), $this->params())->getBody(), true);
+
+        $this->assertSame($twin, $answer['post_id']);
+        $this->assertCount(1, $this->postRepo->findPage($this->groupId, 10));
+        $this->assertSame([], $this->postNotifications(), 'the discarded copy told nobody');
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM discussion_group_rate_limits')->fetchColumn());
+    }
+
     /** A half-filled poll is not a publication: nothing is stored, nobody is told. */
     public function testAnInvalidPollOnlyPostSendsNoNotification(): void
     {
@@ -1279,6 +1424,32 @@ class PostControllerTest extends TestCase
         $this->assertSame(200, $response->getStatusCode());
         $html = json_decode($response->getBody(), true)['html'];
         $this->assertStringContainsString('1 personne a répondu', $html);
+    }
+
+    /**
+     * The refreshed poll names, on each option, the state its button asks
+     * for (issue #1896): "off" on the answer just given, "on" on the other
+     * — and a second "on" for the same option changes nothing.
+     */
+    public function testTheRefreshedPollNamesTheStateEachOptionAsksFor(): void
+    {
+        $postId = $this->seedPostWithPoll();
+        $options = $this->pollOptionsOf($postId);
+
+        foreach ([1, 2] as $attempt) {
+            $this->withCsrf(['option_id' => (string) $options[0]['id'], 'state' => 'on']);
+            $html = json_decode($this->controller([$this->otherMemberId], self::OTHER_ACCOUNT)
+                ->vote($this->ajaxRequest(), $this->params($postId))->getBody(), true)['html'];
+            $this->assertStringContainsString('1 personne a répondu', $html, 'Attempt ' . $attempt);
+        }
+
+        $this->assertSame(1, substr_count($html, 'name="state" value="off"'));
+        $this->assertSame(1, substr_count($html, 'name="state" value="on"'));
+        $this->assertLessThan(
+            strpos($html, 'value="' . $options[1]['id'] . '"'),
+            strpos($html, 'name="state" value="off"'),
+            'The held option is the first one.'
+        );
     }
 
     public function testAPlainFormVoteRedirectsToTheAnchoredPost(): void
@@ -1561,6 +1732,81 @@ class PostControllerTest extends TestCase
 
         $this->assertStringContainsString('<option value="' . $second . '"', $body);
         $this->assertStringNotContainsString('<optgroup', $body);
+    }
+
+    /**
+     * A member-scoped poll renders what each of the viewer's own members
+     * holds (issue #1896), and each option's state for the default voter:
+     * "off" on the option the first member already picked, "on" on the
+     * other — groups.js re-reads it when the dialog picks someone else.
+     */
+    public function testAMemberScopedPollNamesEachOptionsStateForTheDefaultVoter(): void
+    {
+        $groupId = $this->invitationGroup();
+        $second = GroupsTestHelper::createMember($this->pdo, 'ALSO-INVITED');
+        (new GroupMemberRepository($this->pdo))->add($groupId, $second);
+        $postId = $this->seedPostWithMemberScopedPoll($groupId);
+        $options = $this->pollOptionsOf($postId);
+        $this->withCsrf(['option_id' => (string) $options[0]['id'], 'voter_member_id' => (string) $this->memberId, 'state' => 'on']);
+        $this->controller([$this->memberId, $second])->vote($this->request(), $this->params($postId, $groupId));
+
+        $body = $this->controller([$this->memberId, $second])
+            ->feed(new Request('GET', '/groups/1/feed', [], [], [], []), $this->params(null, $groupId))
+            ->getBody();
+
+        $this->assertStringContainsString(
+            'data-own-by-member="' . htmlspecialchars((string) json_encode([$this->memberId => [$options[0]['id']]]), ENT_QUOTES) . '"',
+            $body
+        );
+        preg_match_all('/name="state" value="(on|off)"\s+class="groups-poll-state-input"/', $body, $states);
+        $this->assertSame(['off', 'on'], $states[1]);
+    }
+
+    /**
+     * One member to answer as: no picker, no voter named — the option that
+     * member already holds still asks to be taken back ("off"), so a
+     * multiple-answer poll keeps its withdrawal (issue #1896).
+     */
+    public function testAMemberScopedPollWithASingleVoterNamesTheStateItHolds(): void
+    {
+        $groupId = $this->invitationGroup();
+        $postId = $this->seedPostWithMemberScopedPoll($groupId);
+        $options = $this->pollOptionsOf($postId);
+        $this->withCsrf(['option_id' => (string) $options[0]['id'], 'state' => 'on']);
+        $this->controller([$this->memberId])->vote($this->request(), $this->params($postId, $groupId));
+
+        $body = $this->controller([$this->memberId])
+            ->feed(new Request('GET', '/groups/1/feed', [], [], [], []), $this->params(null, $groupId))
+            ->getBody();
+
+        preg_match_all('/name="state" value="(on|off)"\s+class="groups-poll-state-input"/', $body, $states);
+        $this->assertSame(['off', 'on'], $states[1]);
+    }
+
+    /**
+     * A section group: the account's other child answered before moving to
+     * another section, so its ballot is still the account's own — but the
+     * one member this account may answer as here holds nothing, and each
+     * option must still ask to be put on, never off (issue #1896).
+     */
+    public function testAMemberScopedPollAsksForTheSoleAllowedVotersOwnState(): void
+    {
+        $sibling = $this->siblingInAnotherSection();
+        $postId = $this->seedPostWithMemberScopedPoll();
+        $options = $this->pollOptionsOf($postId);
+        $pollId = (new \Modules\Groups\Repository\PollRepository($this->pdo))->findByPostId($postId)['id'];
+        $this->pdo->prepare(
+            'INSERT INTO discussion_group_poll_ballots (poll_id, option_id, voter_key, voter_member_id, created_at) VALUES (?, ?, ?, ?, ?)'
+        )->execute([$pollId, $options[0]['id'], 'm:' . $sibling, $sibling, '2026-01-01 10:00:00']);
+
+        $body = $this->controller([$this->memberId, $sibling])
+            ->feed(new Request('GET', '/groups/1/feed', [], [], [], []), $this->params())
+            ->getBody();
+
+        $this->assertStringNotContainsString('<option value="' . $sibling . '"', $body, 'the premise: no picker');
+        preg_match_all('/name="state" value="(on|off)"\s+class="groups-poll-state-input"/', $body, $states);
+        $this->assertSame(['on', 'on'], $states[1]);
+        $this->assertStringContainsString('name="voter_member_id" value="' . $this->memberId . '"', $body);
     }
 
     /** @return int[] the option ids this member's ballots hold on the post's poll */

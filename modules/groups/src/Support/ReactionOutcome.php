@@ -26,4 +26,11 @@ enum ReactionOutcome
     case ADDED;
 
     case REMOVED;
+
+    /**
+     * The request named the state it wanted (`state=on|off`, issue #1896)
+     * and the item was already in it — a replayed or doubled submit, or a
+     * second tab. Nothing was written, nobody is notified.
+     */
+    case UNCHANGED;
 }

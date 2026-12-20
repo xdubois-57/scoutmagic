@@ -45,6 +45,33 @@ class PostRepository
         return (int) $this->pdo->lastInsertId();
     }
 
+    /**
+     * Stamps a finished post with the request token of the attempt that
+     * wrote it (Support\RequestToken, issue #1896). Throws the engine's
+     * '23000' when this login already holds the token on another post —
+     * the UNIQUE (author_user_account_id, request_token) index.
+     */
+    public function claimRequestToken(int $postId, string $requestToken): void
+    {
+        $stmt = $this->pdo->prepare('UPDATE discussion_group_posts SET request_token = ? WHERE id = ?');
+        $stmt->execute([$requestToken, $postId]);
+    }
+
+    /**
+     * The post this login already published with $requestToken
+     * (Support\RequestToken, issue #1896), or null.
+     */
+    public function findByRequestToken(int $authorUserAccountId, string $requestToken): ?Post
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT * FROM discussion_group_posts WHERE author_user_account_id = ? AND request_token = ?'
+        );
+        $stmt->execute([$authorUserAccountId, $requestToken]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        return is_array($row) ? $this->hydrate($row) : null;
+    }
+
     public function findById(int $id): ?Post
     {
         $stmt = $this->pdo->prepare('SELECT * FROM discussion_group_posts WHERE id = ?');

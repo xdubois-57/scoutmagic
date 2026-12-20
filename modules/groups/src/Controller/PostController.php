@@ -30,12 +30,14 @@ use Modules\Groups\Service\MentionService;
 use Modules\Groups\Service\PostLinkService;
 use Modules\Groups\Service\PollService;
 use Modules\Groups\Service\PostMediaService;
+use Modules\Groups\Service\PostPermission;
 use Modules\Groups\Service\PostService;
 use Modules\Groups\Service\ReplyService;
 use Modules\Groups\Service\ReportService;
 use Modules\Groups\Service\SeenByService;
 use Modules\Groups\Support\PollVoterOptions;
 use Modules\Groups\Support\RejectedDraft;
+use Modules\Groups\Support\RequestToken;
 use Twig\Environment;
 
 /**
@@ -104,6 +106,7 @@ class PostController extends AbstractController
             // — see GroupController::show().
             'participate_permission' => $this->accessService->canParticipate($group, $context),
             'vote_members' => $this->voteMemberOptions($group, $context),
+            'vote_sole_voter' => PollVoterOptions::soleVoterId($this->accessService, $group, $context),
             // Which message the pin confirmation says will lose its pin
             // — resolved only for a moderator, who is the only reader
             // ever offered the control (Service\PostService::pinnedLabel()).
@@ -283,6 +286,20 @@ class PostController extends AbstractController
             return $this->forbidden(GroupAccessService::NO_AUTHOR_MEMBER_MESSAGE, $request);
         }
 
+        // A retry of an attempt the server already published — its answer
+        // lost on the way back (issue #1896) — gets that post back, before
+        // anything else is written, checked or sent: no second post, no
+        // second notification, no rate-limit slot spent. Only a FINISHED
+        // post carries its token (claimed below), so what is found here is
+        // never one whose first attempt is still uploading.
+        $requestToken = RequestToken::from($request->getBody('request_token', ''));
+        if ($requestToken !== null) {
+            $already = $this->postRepository->findByRequestToken($context->userAccountId, $requestToken);
+            if ($already !== null) {
+                return $this->publishedResponse($request, $group, $already, $context, $permission, true);
+            }
+        }
+
         try {
             $postId = $this->postService->create($group, $context->userAccountId, $authorMemberId, $body);
         } catch (GroupsException $e) {
@@ -315,6 +332,28 @@ class PostController extends AbstractController
             $this->pollService->attachTo($postId, $poll);
         }
 
+        // The post is whole: only now does it take its attempt's token. A
+        // twin of this attempt that finished first already holds it — this
+        // copy goes, before anybody is told about it, and the twin is the
+        // answer.
+        if ($requestToken !== null) {
+            $twinId = $this->postService->claimRequestToken($postId, $context->userAccountId, $requestToken);
+            if ($twinId !== null) {
+                $this->postMediaService->deleteAllForPost($group, $postId);
+                $this->postLinkService->deleteForPost($postId);
+                $this->postRepository->delete($postId);
+
+                return $this->publishedResponse(
+                    $request,
+                    $group,
+                    $this->postRepository->findById($twinId),
+                    $context,
+                    $permission,
+                    true
+                );
+            }
+        }
+
         // Last, and only once the post is complete: notifying about a
         // post whose media upload then failed and rolled it back would
         // deep-link everyone to a 404. Never throws (see
@@ -331,6 +370,39 @@ class PostController extends AbstractController
             $this->notifyMentions($group, $created->id, $created->body, $created->isHidden(), $context);
         }
 
+        return $this->publishedResponse($request, $group, $created, $context, $permission);
+    }
+
+    /**
+     * What a publication answers — the card for groups.js, or the
+     * redirect for a plain form — whether the post was written by this
+     * request or found already written by an earlier attempt carrying the
+     * same request token (issue #1896, $recovered). A token naming a post
+     * of another group is refused rather than answered with a card that
+     * belongs somewhere else; a recovered post moderation has hidden since
+     * is not handed back either — the token confirms an earlier write, it
+     * does not let anybody read past canReachPost().
+     */
+    private function publishedResponse(
+        Request $request,
+        DiscussionGroup $group,
+        ?Post $created,
+        GroupSessionContext $context,
+        PostPermission $permission,
+        bool $recovered = false
+    ): Response {
+        if ($created !== null && $created->groupId !== $group->id) {
+            return $this->failure(
+                $request,
+                $group->id,
+                'Ce message n\'a pas pu être publié. Rechargez la page et réessayez.',
+                409
+            );
+        }
+        if ($recovered && $created !== null && !$this->accessService->canReachPost($group, $created, $context)) {
+            return $this->failure($request, $group->id, 'Ce message n\'est plus disponible.', 404);
+        }
+
         // groups.js inserts this fragment straight into the feed instead
         // of reloading the page — the composer's own submit is the whole
         // reason this endpoint gets an AJAX path at all (module spec: "no
@@ -339,7 +411,11 @@ class PostController extends AbstractController
         // it; falling back to the redirect is still correct either way.
         if ($this->wantsJson($request) && $created !== null) {
             $canModerate = $this->accessService->canModerate($group, $context);
-            $row = $this->feedService->rowForNewPost($group, $created, $context, $canModerate);
+            // A recovered post may have gathered replies, reactions and
+            // reports since: those are read, not assumed empty.
+            $row = $recovered
+                ? $this->feedService->rowForExistingPost($group, $created, $context, $canModerate)
+                : $this->feedService->rowForNewPost($group, $created, $context, $canModerate);
 
             return $this->json([
                 'html' => $this->twig->render('@groups/partials/post_card.html.twig', [
@@ -348,6 +424,7 @@ class PostController extends AbstractController
                     'post_permission' => $permission,
                     'participate_permission' => $this->accessService->canParticipate($group, $context),
                     'vote_members' => $this->voteMemberOptions($group, $context),
+                    'vote_sole_voter' => PollVoterOptions::soleVoterId($this->accessService, $group, $context),
                     'pinned_post_label' => $canModerate ? $this->postService->pinnedLabel($group->id) : '',
                 ]),
                 // What groups.js scrolls to once the card is in the feed
@@ -541,7 +618,12 @@ class PostController extends AbstractController
                 (int) $request->getBody('option_id', 0),
                 $context->userAccountId,
                 (int) $request->getBody('voter_member_id', 0),
-                $allowed
+                $allowed,
+                match ((string) $request->getBody('state', '')) {
+                    'on' => true,
+                    'off' => false,
+                    default => null,
+                }
             );
             if (!$recorded) {
                 return new Response('Ce choix n\'existe pas.', 400);
@@ -560,6 +642,7 @@ class PostController extends AbstractController
                         'post' => $post,
                         'can_vote' => true,
                         'vote_members' => $this->voteMemberOptions($group, $context),
+                        'vote_sole_voter' => PollVoterOptions::soleVoterId($this->accessService, $group, $context),
                     ]),
                 ]);
             }

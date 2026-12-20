@@ -49,10 +49,11 @@ class RateLimitService
     }
 
     /**
+     * @return int the slot just taken — what release() gives back
      * @throws GroupsException when this member has exceeded the limit for
      *         $actionType in the current window
      */
-    public function checkAndRecord(int $memberId, string $actionType): void
+    public function checkAndRecord(int $memberId, string $actionType): int
     {
         $limit = self::LIMITS[$actionType] ?? PHP_INT_MAX;
         // Through Support\Timestamps, exactly like the created_at
@@ -70,6 +71,17 @@ class RateLimitService
             );
         }
 
-        $this->repository->record($memberId, $actionType);
+        return $this->repository->record($memberId, $actionType);
+    }
+
+    /**
+     * Gives back a slot checkAndRecord() took, for an attempt that turned
+     * out to repeat one already counted — a retry that lost the race to its
+     * own first copy (issue #1896): one publication, one slot. The slot
+     * itself, by id: concurrent copies each give back their own.
+     */
+    public function release(int $slotId): void
+    {
+        $this->repository->delete($slotId);
     }
 }

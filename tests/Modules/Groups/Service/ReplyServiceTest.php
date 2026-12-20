@@ -67,6 +67,26 @@ class ReplyServiceTest extends TestCase
         );
     }
 
+    /**
+     * Two copies of one reply attempt (issue #1896): the second is stopped
+     * by the UNIQUE (account, token) index, names the first, and gives its
+     * rate-limit slot back.
+     */
+    public function testASecondReplyWithTheSameRequestTokenNamesTheFirstAndGivesItsSlotBack(): void
+    {
+        $token = '0f8e3c4a-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
+        $first = $this->service->create($this->group(), $this->postId, self::AUTHOR_ACCOUNT, 3, 'Oui', null, $token);
+
+        try {
+            $this->service->create($this->group(), $this->postId, self::AUTHOR_ACCOUNT, 3, 'Oui', null, $token);
+            $this->fail('A second reply with the same token was written.');
+        } catch (\Modules\Groups\Service\DuplicateRequestException $e) {
+            $this->assertSame($first, $e->existingId);
+        }
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM discussion_group_replies')->fetchColumn());
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM discussion_group_rate_limits')->fetchColumn());
+    }
+
     private function group(): DiscussionGroup
     {
         return $this->groupRepo->findById($this->groupId);

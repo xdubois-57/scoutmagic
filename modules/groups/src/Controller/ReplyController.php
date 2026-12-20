@@ -21,6 +21,7 @@ use Modules\Groups\Repository\Post;
 use Modules\Groups\Repository\PostRepository;
 use Modules\Groups\Repository\Reply;
 use Modules\Groups\Repository\ReplyRepository;
+use Modules\Groups\Service\DuplicateRequestException;
 use Modules\Groups\Service\GroupAccessService;
 use Modules\Groups\Service\GroupSessionContext;
 use Modules\Groups\Service\GroupNotificationService;
@@ -32,6 +33,7 @@ use Modules\Groups\Service\ReplyPresenter;
 use Modules\Groups\Service\ReplyService;
 use Modules\Groups\Service\ReportService;
 use Modules\Groups\Support\RejectedDraft;
+use Modules\Groups\Support\RequestToken;
 use Twig\Environment;
 
 /**
@@ -115,7 +117,8 @@ class ReplyController extends AbstractController
             $context,
             $canModerate,
             $group->scoutYearId ?? $context->effectiveScoutYearId,
-            $this->postMediaService->albumMediaById($group)
+            $this->postMediaService->albumMediaById($group),
+            $this->accessService->reactingMemberIdsFor($group, $context)
         );
 
         return $this->render('@groups/partials/reply_page.html.twig', [
@@ -186,6 +189,17 @@ class ReplyController extends AbstractController
             return $this->forbidden(GroupAccessService::NO_AUTHOR_MEMBER_MESSAGE, $request);
         }
 
+        // A retry of an attempt already published (issue #1896, same rule
+        // as Controller\PostController::create()): that reply back, before
+        // its image is uploaded a second time or anybody is notified again.
+        $requestToken = RequestToken::from($request->getBody('request_token', ''));
+        if ($requestToken !== null) {
+            $already = $this->replyRepository->findByRequestToken($context->userAccountId, $requestToken);
+            if ($already !== null) {
+                return $this->publishedReply($request, $group, $post, $already, $context, true);
+            }
+        }
+
         $mediaId = null;
         if ($files !== []) {
             try {
@@ -204,7 +218,23 @@ class ReplyController extends AbstractController
                 $context->userAccountId,
                 $authorMemberId,
                 $body,
-                $mediaId
+                $mediaId,
+                $requestToken
+            );
+        } catch (DuplicateRequestException $e) {
+            // Its twin won the race: this attempt's copy of the image goes,
+            // and the reply already written is the answer.
+            if ($mediaId !== null) {
+                $this->postMediaService->deleteOne($group, $mediaId);
+            }
+
+            return $this->publishedReply(
+                $request,
+                $group,
+                $post,
+                $this->replyRepository->findById($e->existingId),
+                $context,
+                true
             );
         } catch (GroupsException $e) {
             // The image was uploaded before the reply row existed, so a
@@ -235,6 +265,39 @@ class ReplyController extends AbstractController
         // reply") — same shape as a single reply already gets from
         // Service\ReplyPresenter for a whole page, just for the one just
         // created.
+        return $this->publishedReply($request, $group, $post, $reply, $context);
+    }
+
+    /**
+     * What a new reply answers — its card for groups.js, the redirect for
+     * a plain form — whether this request wrote it or found it already
+     * written by an earlier attempt with the same request token (issue
+     * #1896, $recovered). A token naming a reply under another post is
+     * refused rather than answered with a card that belongs somewhere
+     * else; a recovered reply moderation has hidden since is not handed
+     * back either — the token confirms an earlier write, it does not let
+     * anybody read past canReachReply().
+     */
+    private function publishedReply(
+        Request $request,
+        DiscussionGroup $group,
+        Post $post,
+        ?Reply $reply,
+        GroupSessionContext $context,
+        bool $recovered = false
+    ): Response {
+        if ($reply !== null && $reply->postId !== $post->id) {
+            return $this->failure(
+                $request,
+                $group->id,
+                'Cette réponse n\'a pas pu être publiée. Rechargez la page et réessayez.',
+                409
+            );
+        }
+        if ($recovered && $reply !== null && !$this->accessService->canReachReply($group, $post, $reply, $context)) {
+            return $this->failure($request, $group->id, 'Cette réponse n\'est plus disponible.', 404);
+        }
+
         if ($this->wantsJson($request) && $reply !== null) {
             return $this->json(['html' => $this->renderReplyCard($group, $reply, $context)]);
         }
@@ -259,7 +322,8 @@ class ReplyController extends AbstractController
             $context,
             $this->accessService->canModerate($group, $context),
             $group->scoutYearId ?? $context->effectiveScoutYearId,
-            $this->postMediaService->albumMediaById($group)
+            $this->postMediaService->albumMediaById($group),
+            $this->accessService->reactingMemberIdsFor($group, $context)
         );
 
         return $this->twig->render('@groups/partials/reply_card.html.twig', [

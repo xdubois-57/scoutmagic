@@ -43,6 +43,38 @@ class RateLimitServiceTest extends TestCase
         $this->assertSame(5, $this->repository->countSince(3, 'post', '2000-01-01 00:00:00'));
     }
 
+    /**
+     * A copy of an attempt already counted gives its slot back (issue
+     * #1896) — that slot, by the id checkAndRecord() returned, and only it.
+     */
+    public function testReleaseGivesBackExactlyTheSlotItIsGiven(): void
+    {
+        $first = $this->service->checkAndRecord(3, RateLimitService::ACTION_POST);
+        $second = $this->service->checkAndRecord(3, RateLimitService::ACTION_POST);
+        $third = $this->service->checkAndRecord(3, RateLimitService::ACTION_POST);
+        $this->service->checkAndRecord(3, RateLimitService::ACTION_REPLY);
+
+        $this->service->release($first);
+        $this->service->release($third);
+
+        $this->assertNotSame($first, $second);
+        $this->assertSame(1, $this->repository->countSince(3, 'post', '2000-01-01 00:00:00'));
+        $this->assertSame(1, $this->repository->countSince(3, 'reply', '2000-01-01 00:00:00'));
+        $this->assertSame(
+            [$second],
+            array_map('intval', $this->pdo->query("SELECT id FROM discussion_group_rate_limits WHERE action_type = 'post'")->fetchAll(\PDO::FETCH_COLUMN))
+        );
+    }
+
+    public function testReleasingASlotAlreadyGoneDoesNothing(): void
+    {
+        $slot = $this->service->checkAndRecord(3, RateLimitService::ACTION_POST);
+        $this->service->release($slot);
+        $this->service->release($slot);
+
+        $this->assertSame(0, $this->repository->countSince(3, 'post', '2000-01-01 00:00:00'));
+    }
+
     public function testPostingPastTheLimitIsRefusedWithATypedException(): void
     {
         $caught = null;

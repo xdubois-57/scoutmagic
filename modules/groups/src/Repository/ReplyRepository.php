@@ -31,16 +31,33 @@ class ReplyRepository
         int $authorMemberId,
         string $body,
         ?int $galleryMediaId,
-        string $now
+        string $now,
+        ?string $requestToken = null
     ): int {
         $stmt = $this->pdo->prepare(
             'INSERT INTO discussion_group_replies
-                (post_id, author_user_account_id, author_member_id, body, gallery_media_id, edited_at, created_at)
-             VALUES (?, ?, ?, ?, ?, NULL, ?)'
+                (post_id, author_user_account_id, author_member_id, body, gallery_media_id, edited_at, created_at,
+                 request_token)
+             VALUES (?, ?, ?, ?, ?, NULL, ?, ?)'
         );
-        $stmt->execute([$postId, $authorUserAccountId, $authorMemberId, $body, $galleryMediaId, $now]);
+        $stmt->execute([$postId, $authorUserAccountId, $authorMemberId, $body, $galleryMediaId, $now, $requestToken]);
 
         return (int) $this->pdo->lastInsertId();
+    }
+
+    /**
+     * The reply this login already published with $requestToken
+     * (Support\RequestToken, issue #1896), or null.
+     */
+    public function findByRequestToken(int $authorUserAccountId, string $requestToken): ?Reply
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT * FROM discussion_group_replies WHERE author_user_account_id = ? AND request_token = ?'
+        );
+        $stmt->execute([$authorUserAccountId, $requestToken]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        return is_array($row) ? $this->hydrate($row) : null;
     }
 
     public function findById(int $id): ?Reply

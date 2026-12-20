@@ -11709,6 +11709,7 @@ if ($isEnabled('groups')) {
         $groupsReplyPresenter,
         $groupsReactionService,
         $groupsReportService,
+        $groupsAccessService,
         $groupsReadStateService,
         $groupsPollService
     );

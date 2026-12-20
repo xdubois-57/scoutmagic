@@ -218,7 +218,7 @@ class GroupControllerTest extends TestCase
             $postRepo, $authorResolver, $postService, $postMediaService,
             new PostLinkRepository($this->pdo),
             $stack['replyRepository'], $stack['replyPresenter'], $stack['reactionService'], $stack['reportService'],
-            $this->readStateService
+            $access, $this->readStateService
         );
 
         return new GroupController(

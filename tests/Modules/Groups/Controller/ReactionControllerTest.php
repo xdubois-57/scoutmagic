@@ -166,6 +166,114 @@ class ReactionControllerTest extends GroupsControllerTestCase
         $this->assertNull($this->postReactionKey($this->memberId));
     }
 
+    /**
+     * A named state is idempotent (issue #1896): the same `state=on`
+     * submitted twice — a quick double tap, or a request replayed after
+     * its answer was lost — leaves the reaction on instead of taking it
+     * back, and the second one reports that it changed nothing.
+     */
+    public function testAStateOnSubmittedTwiceKeepsTheReaction(): void
+    {
+        $this->withCsrf(['reaction' => 'heart', 'state' => 'on']);
+        $first = json_decode($this->controller([$this->memberId])->react($this->ajaxRequest(), $this->params($this->postId))->getBody(), true);
+        $this->withCsrf(['reaction' => 'heart', 'state' => 'on']);
+        $second = json_decode($this->controller([$this->memberId])->react($this->ajaxRequest(), $this->params($this->postId))->getBody(), true);
+
+        $this->assertSame('added', $first['outcome']);
+        $this->assertSame('unchanged', $second['outcome']);
+        $this->assertSame('heart', $this->postReactionKey($this->memberId));
+    }
+
+    public function testAStateOffSubmittedTwiceLeavesNoReaction(): void
+    {
+        $this->withCsrf(['reaction' => 'heart']);
+        $this->controller([$this->memberId])->react($this->request(), $this->params($this->postId));
+
+        foreach (['removed', 'unchanged'] as $expected) {
+            $this->withCsrf(['reaction' => 'heart', 'state' => 'off']);
+            $body = json_decode($this->controller([$this->memberId])->react($this->ajaxRequest(), $this->params($this->postId))->getBody(), true);
+            $this->assertSame($expected, $body['outcome']);
+        }
+        $this->assertNull($this->postReactionKey($this->memberId));
+    }
+
+    /**
+     * `state=off` takes off the key it names and nothing else: a stale
+     * "off" for a reaction the member has since changed leaves the new
+     * one in place.
+     */
+    public function testAStateOffForAnotherKeyLeavesTheCurrentReaction(): void
+    {
+        $this->withCsrf(['reaction' => 'clap', 'state' => 'on']);
+        $this->controller([$this->memberId])->react($this->request(), $this->params($this->postId));
+        $this->withCsrf(['reaction' => 'heart', 'state' => 'off']);
+        $this->controller([$this->memberId])->react($this->request(), $this->params($this->postId));
+
+        $this->assertSame('clap', $this->postReactionKey($this->memberId));
+    }
+
+    public function testAStateOnReplacesAnotherReaction(): void
+    {
+        $this->withCsrf(['reaction' => 'clap', 'state' => 'on']);
+        $this->controller([$this->memberId])->react($this->request(), $this->params($this->postId));
+        $this->withCsrf(['reaction' => 'heart', 'state' => 'on']);
+        $this->controller([$this->memberId])->react($this->request(), $this->params($this->postId));
+
+        $this->assertSame('heart', $this->postReactionKey($this->memberId));
+    }
+
+    /**
+     * Each button of the fragment names the state it asks for: off on the
+     * one the viewer holds, on everywhere else.
+     */
+    public function testTheFragmentNamesTheStateEachButtonAsksFor(): void
+    {
+        $this->withCsrf(['reaction' => 'heart', 'state' => 'on']);
+        $body = json_decode($this->controller([$this->memberId])->react($this->ajaxRequest(), $this->params($this->postId))->getBody(), true);
+
+        $this->assertSame(1, preg_match_all('/name="state" value="off"/', $body['html']));
+        $this->assertMatchesRegularExpression('/value="heart">\s*(\{#.*?#\}\s*)?<input type="hidden" name="state" value="off">/s', $body['html']);
+        $this->assertGreaterThan(1, preg_match_all('/name="state" value="on"/', $body['html']));
+    }
+
+    /**
+     * An account linked to two children of the group reacts as one of
+     * them (GroupAccessService::authorMemberIdFor()), so the buttons must
+     * light from that child's reaction alone. Lit from the sibling's, the
+     * heart asked for "off" on a member holding nothing, came back
+     * unchanged, and stayed stuck on every click after (issue #1896).
+     */
+    public function testASiblingsReactionDoesNotLightTheButtonsOfTheMemberWhoActs(): void
+    {
+        $sibling = GroupsTestHelper::createMemberWithPeriod($this->pdo, 'SIBLING', $this->sectionId, $this->currentYearId);
+        ReactionRepository::forPosts($this->pdo)->set($this->postId, $sibling, 'heart');
+
+        $this->withCsrf(['reaction' => 'clap', 'state' => 'on']);
+        $this->controller([$this->memberId, $sibling])->react($this->request(), $this->params($this->postId));
+        $this->withCsrf(['reaction' => 'clap', 'state' => 'off']);
+        $body = json_decode(
+            $this->controller([$this->memberId, $sibling])
+                ->react($this->ajaxRequest(), $this->params($this->postId))
+                ->getBody(),
+            true
+        );
+
+        $this->assertSame('removed', $body['outcome']);
+        $this->assertSame(0, preg_match_all('/name="state" value="off"/', $body['html']));
+
+        $this->withCsrf(['reaction' => 'heart', 'state' => 'on']);
+        $body = json_decode(
+            $this->controller([$this->memberId, $sibling])
+                ->react($this->ajaxRequest(), $this->params($this->postId))
+                ->getBody(),
+            true
+        );
+
+        $this->assertSame('added', $body['outcome']);
+        $this->assertSame('heart', $this->postReactionKey($this->memberId));
+        $this->assertSame('heart', $this->postReactionKey($sibling));
+    }
+
     public function testAMemberMayReactOnAReply(): void
     {
         $this->withCsrf(['reaction' => 'clap']);

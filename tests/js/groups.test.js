@@ -489,7 +489,10 @@ describe('groups.js dynamic post submit and draft cache', () => {
         expect(textarea().value).toBe('Hors ligne');
     });
 
-    it('falls back to a real form submit when the response is not JSON at all', async () => {
+    // Issue #1896: an answer that is not the JSON this expects is said in
+    // the composer, the draft left where it is — never replayed as a plain
+    // form submit, which could publish the message a second time.
+    it('says so, keeping the draft and never resubmitting, when the response is not JSON at all', async () => {
         await loadGroups();
         const form = /** @type {HTMLFormElement} */ (document.getElementById('groups-post-form'));
         form.submit = vi.fn();
@@ -498,7 +501,122 @@ describe('groups.js dynamic post submit and draft cache', () => {
         textarea().value = 'Jeton périmé';
         submit(form);
 
-        await vi.waitFor(() => expect(form.submit).toHaveBeenCalled());
+        const errorBox = document.getElementById('groups-post-error');
+        await vi.waitFor(() => expect(errorBox.classList.contains('d-none')).toBe(false));
+        expect(errorBox.textContent).toContain('n\'a pas pu être enregistrée');
+        expect(form.submit).not.toHaveBeenCalled();
+        expect(textarea().value).toBe('Jeton périmé');
+    });
+
+    describe('the request token (issue #1896)', () => {
+        const token = (call) => fetch.mock.calls[call][1].body.get('request_token');
+        const published = () => Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ html: '<article id="post-5"></article>', post_id: 5 }),
+        });
+
+        it('sends the same token again when the same text is retried after a lost answer', async () => {
+            await loadGroups();
+            global.fetch = vi.fn()
+                .mockImplementationOnce(() => Promise.reject(new TypeError('Failed to fetch')))
+                .mockImplementationOnce(published);
+            const form = document.getElementById('groups-post-form');
+
+            textarea().value = 'Rendez-vous samedi';
+            submit(form);
+            await vi.waitFor(() => expect(document.getElementById('groups-post-error').textContent).toContain('Connexion perdue'));
+            submit(form);
+            await vi.waitFor(() => expect(document.getElementById('post-5')).not.toBeNull());
+
+            expect(token(0)).toMatch(/^[0-9a-f-]{36}$/);
+            expect(token(1)).toBe(token(0));
+        });
+
+        it('draws a new token once the server has confirmed, so the next message is its own', async () => {
+            await loadGroups();
+            global.fetch = vi.fn(published);
+            const form = document.getElementById('groups-post-form');
+
+            textarea().value = 'Premier';
+            submit(form);
+            await vi.waitFor(() => expect(textarea().value).toBe(''));
+            textarea().value = 'Premier';
+            submit(form);
+            await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+
+            expect(token(1)).not.toBe(token(0));
+        });
+
+        it('makes a changed text a new attempt', async () => {
+            await loadGroups();
+            global.fetch = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')));
+            const form = document.getElementById('groups-post-form');
+
+            textarea().value = 'Premier jet';
+            submit(form);
+            await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+            await vi.waitFor(() => expect(textarea().disabled).toBe(false));
+            textarea().value = 'Second jet';
+            submit(form);
+            await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+
+            expect(token(1)).not.toBe(token(0));
+        });
+
+        it('keeps the attempt across a reload of the unchanged draft', async () => {
+            await loadGroups();
+            global.fetch = vi.fn()
+                .mockImplementationOnce(() => Promise.reject(new TypeError('Failed to fetch')));
+            const form = document.getElementById('groups-post-form');
+
+            textarea().value = 'Rendez-vous samedi';
+            submit(form);
+            await vi.waitFor(() => expect(document.getElementById('groups-post-error').textContent).toContain('Connexion perdue'));
+            expect(JSON.parse(localStorage.getItem('groups-draft-1')).requestToken).toBe(token(0));
+
+            // A fresh page load: the form forgets everything, the draft
+            // cache brings back the text and the attempt it was sent as.
+            delete form.dataset.requestToken;
+            delete form.dataset.requestTokenText;
+            textarea().value = '';
+            await loadGroups();
+            // Read off the form rather than resubmitted: loading the script
+            // again over the same markup binds a second submit listener.
+            expect(textarea().value).toBe('Rendez-vous samedi');
+            expect(form.dataset.requestToken).toBe(token(0));
+        });
+
+        it('makes a different photo a new attempt, and the same photo the same one', async () => {
+            await loadGroups();
+            global.fetch = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')));
+            const form = document.getElementById('groups-post-form');
+            const photos = [
+                new File(['a'], 'a.jpg', { lastModified: 1 }),
+                new File(['a'], 'a.jpg', { lastModified: 1 }),
+                new File(['bb'], 'b.jpg', { lastModified: 2 }),
+            ];
+            const RealFormData = global.FormData;
+            let picked = 0;
+            global.FormData = class extends RealFormData {
+                constructor(source) {
+                    super(source);
+                    if (source === form) this.append('media[]', photos[picked++]);
+                }
+            };
+            try {
+                textarea().value = 'Les photos';
+                for (let attempt = 1; attempt <= 3; attempt++) {
+                    submit(form);
+                    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(attempt));
+                    await vi.waitFor(() => expect(textarea().disabled).toBe(false));
+                }
+            } finally {
+                global.FormData = RealFormData;
+            }
+
+            expect(token(1)).toBe(token(0));
+            expect(token(2)).not.toBe(token(1));
+        });
     });
 
     it('caches the draft after typing, and restores it on the next load', async () => {

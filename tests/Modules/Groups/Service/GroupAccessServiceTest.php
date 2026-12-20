@@ -634,6 +634,39 @@ class GroupAccessServiceTest extends TestCase
         $this->assertTrue($permission->allowed, 'canParticipate() is what gates voting, and a ballot needs no member');
     }
 
+    /**
+     * The reaction picker lights from the one member a reaction is
+     * written for, never from every child the account is linked to
+     * (issue #1896): the state a button sends is weighed against that
+     * member's row alone.
+     */
+    public function testTheReactingMemberIsTheOneMemberAReactionIsWrittenFor(): void
+    {
+        $groupId = $this->sectionGroup();
+        $first = GroupsTestHelper::createMemberWithPeriod($this->pdo, 'CHILD1', $this->louveteauxId, $this->currentYearId);
+        $second = GroupsTestHelper::createMemberWithPeriod($this->pdo, 'CHILD3', $this->louveteauxId, $this->currentYearId);
+        $group = $this->groupRepo->findById($groupId);
+        $context = $this->context([$first, $second]);
+
+        $this->assertSame([$this->access->authorMemberIdFor($group, $context)], $this->access->reactingMemberIdsFor($group, $context));
+        $this->assertCount(1, $this->access->reactingMemberIdsFor($group, $context));
+    }
+
+    /**
+     * Nothing to react as, so nothing to click either: the picker keeps
+     * showing whatever the account's members hold.
+     */
+    public function testAnAccountThatCannotReactKeepsEveryLinkedMemberForThePicker(): void
+    {
+        $groupId = $this->sectionGroup();
+        $otherSection = GroupsTestHelper::createMemberWithPeriod($this->pdo, 'CHILD2', $this->eclaireursId, $this->currentYearId);
+
+        $this->assertSame(
+            [$otherSection],
+            $this->access->reactingMemberIdsFor($this->groupRepo->findById($groupId), $this->context([$otherSection]))
+        );
+    }
+
     public function testAnOrdinaryMemberOfAnotherSectionGetsNoAdminFallback(): void
     {
         $groupId = $this->sectionGroup();

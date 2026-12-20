@@ -232,12 +232,20 @@ CREATE TABLE discussion_group_posts (
     -- report would immediately re-hide what a moderator just cleared,
     -- and the moderator's decision would silently mean nothing.
     moderation_cleared BOOLEAN NOT NULL DEFAULT FALSE,
+    -- The identifier groups.js gives one attempt at publishing
+    -- (Support\RequestToken, issue #1896): a retry of an attempt whose
+    -- answer was lost carries the same one, and the UNIQUE index below
+    -- turns it into the post already written rather than a second one.
+    -- NULL for a form sent without JavaScript, and for every post written
+    -- before it existed — NULLs never collide in a UNIQUE index.
+    request_token CHAR(36) NULL,
     -- The feed's exact ordering, so the keyset scan is index-only:
     -- pinned posts are fetched separately, the stream reads
     -- (group_id, last_activity_at DESC, id DESC).
     INDEX idx_dgp_feed (group_id, last_activity_at, id),
     INDEX idx_dgp_pinned (group_id, is_pinned, last_activity_at),
     INDEX idx_dgp_author_member (author_member_id),
+    UNIQUE INDEX uq_dgp_request_token (author_user_account_id, request_token),
     CONSTRAINT fk_dgp_group FOREIGN KEY (group_id) REFERENCES discussion_groups(id) ON DELETE CASCADE,
     CONSTRAINT fk_dgp_author_account FOREIGN KEY (author_user_account_id) REFERENCES user_accounts(id) ON DELETE CASCADE,
     CONSTRAINT fk_dgp_author_member FOREIGN KEY (author_member_id) REFERENCES members(id) ON DELETE CASCADE
@@ -345,8 +353,11 @@ CREATE TABLE discussion_group_replies (
     -- Same pair, same reasoning, as discussion_group_posts above.
     hidden_at DATETIME NULL,
     moderation_cleared BOOLEAN NOT NULL DEFAULT FALSE,
+    -- Same token, same reasoning, as discussion_group_posts above.
+    request_token CHAR(36) NULL,
     INDEX idx_dgr_post (post_id, id),
     INDEX idx_dgr_author_member (author_member_id),
+    UNIQUE INDEX uq_dgr_request_token (author_user_account_id, request_token),
     CONSTRAINT fk_dgr_post FOREIGN KEY (post_id) REFERENCES discussion_group_posts(id) ON DELETE CASCADE,
     CONSTRAINT fk_dgr_author_account FOREIGN KEY (author_user_account_id) REFERENCES user_accounts(id) ON DELETE CASCADE,
     CONSTRAINT fk_dgr_author_member FOREIGN KEY (author_member_id) REFERENCES members(id) ON DELETE CASCADE

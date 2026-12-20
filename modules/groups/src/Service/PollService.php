@@ -133,6 +133,13 @@ class PollService
      *
      * @param int[] $allowedMemberIds every member the caller may act for
      *        (Service\GroupAccessService::memberIdsAllowedToVoteAs())
+     * @param bool|null $wanted the state the button asked for (issue
+     *        #1896): true holds the option, false lets it go, null flips
+     *        it — the historical behaviour, kept for a form rendered
+     *        before the field existed. Named, a replayed or doubled submit
+     *        lands on the same state instead of undoing the first one.
+     *        A single-answer poll still cannot be left unanswered, so
+     *        false is a no-op there, as a second tap always was.
      * @return bool false when there was nothing legitimate to record
      */
     public function vote(
@@ -140,7 +147,8 @@ class PollService
         int $optionId,
         ?int $userAccountId,
         int $requestedMemberId,
-        array $allowedMemberIds
+        array $allowedMemberIds,
+        ?bool $wanted = null
     ): bool {
         $poll = $this->repository->findByPostId($postId);
         if ($poll === null || $optionId <= 0 || !$this->repository->optionBelongsToPoll($optionId, $poll['id'])) {
@@ -159,7 +167,13 @@ class PollService
         // gesture that picked it. A single-answer poll has no such move:
         // there, tapping your own answer again is a no-op rather than a
         // way to end up having answered nothing by accident.
-        if (in_array($optionId, $already, true)) {
+        $holds = in_array($optionId, $already, true);
+        $wanted ??= !$holds;
+        if ($holds === $wanted) {
+            return true;
+        }
+
+        if ($holds) {
             if ($poll['allow_multiple']) {
                 $this->repository->withdrawBallot($poll['id'], $optionId, $voter['key']);
             }

@@ -43,18 +43,30 @@ class PostService
     }
 
     /**
+     * The rate-limit slot create() took for each post it wrote during this
+     * request, so claimRequestToken() can give back exactly that one.
+     *
+     * @var array<int, int> post id => slot id
+     */
+    private array $slotByPost = [];
+
+    /**
      * @return int the new post id
      * @throws GroupsException TYPE_RATE_LIMITED when the member has posted
      *         too fast, TYPE_OFFENSIVE when the AI flagged the text — the
      *         latter carrying the suggested rewording, and nothing being
      *         written in either case
      */
-    public function create(DiscussionGroup $group, int $userAccountId, int $authorMemberId, string $body): int
-    {
+    public function create(
+        DiscussionGroup $group,
+        int $userAccountId,
+        int $authorMemberId,
+        string $body
+    ): int {
         // Before the moderation call, never after: an abusive burst is
         // stopped by the cheap check and never reaches the LLM (same
         // ordering as Modules\Retro\Service\CommentService).
-        $this->rateLimitService->checkAndRecord($authorMemberId, RateLimitService::ACTION_POST);
+        $slot = $this->rateLimitService->checkAndRecord($authorMemberId, RateLimitService::ACTION_POST);
 
         $this->assertAcceptable($body);
 
@@ -67,8 +79,47 @@ class PostService
             $now
         );
         $this->activityService->bump($group->id, $postId, $now);
+        $this->slotByPost[$postId] = $slot;
 
         return $postId;
+    }
+
+    /**
+     * Stamps a post with the request token of the attempt that wrote it
+     * (Support\RequestToken, issue #1896) — called once the post is
+     * finished, media, link and poll attached, never at its insert: a
+     * retry that finds the token finds a whole post, never one whose
+     * first attempt is still uploading its photos or is about to roll it
+     * back.
+     *
+     * @return int|null null once the token is this post's; otherwise the
+     *         id of the post this login already finished with it — this
+     *         attempt was a copy, its rate-limit slot is given back, and
+     *         the caller discards the copy
+     */
+    public function claimRequestToken(int $postId, int $userAccountId, string $requestToken): ?int
+    {
+        try {
+            $this->postRepository->claimRequestToken($postId, $requestToken);
+            return null;
+        } catch (\PDOException $e) {
+            // '23000': the UNIQUE (author_user_account_id, request_token)
+            // index — the same attempt, finished first by its twin.
+            $existing = $e->getCode() === '23000'
+                ? $this->postRepository->findByRequestToken($userAccountId, $requestToken)
+                : null;
+            if ($existing === null) {
+                throw $e;
+            }
+            // The very slot create() took for this copy, by id: two copies
+            // losing at the same instant never give back the same one.
+            if (isset($this->slotByPost[$postId])) {
+                $this->rateLimitService->release($this->slotByPost[$postId]);
+                unset($this->slotByPost[$postId]);
+            }
+
+            return $existing->id;
+        }
     }
 
     /**

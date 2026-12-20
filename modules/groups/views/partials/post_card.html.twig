@@ -199,7 +199,8 @@
             group: group,
             post: row.post,
             can_vote: participate_permission.allowed|default(false),
-            vote_members: vote_members|default([])
+            vote_members: vote_members|default([]),
+            vote_sole_voter: vote_sole_voter|default(null)
         } only %}
 
         {#

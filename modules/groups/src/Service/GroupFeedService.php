@@ -47,6 +47,9 @@ class GroupFeedService
         private ReplyPresenter $replyPresenter,
         private ReactionService $reactionService,
         private ReportService $reportService,
+        // Which member's reaction lights the picker (issue #1896,
+        // GroupAccessService::reactingMemberIdsFor()).
+        private GroupAccessService $accessService,
         // Nullable and last, like every other optional collaborator in
         // this module: a feed renders perfectly well with no read state
         // at all, it just shows no "vu par" line.
@@ -140,7 +143,8 @@ class GroupFeedService
         // in two queries (Repository\ReplyRepository::findLastForPosts()),
         // and the post reactions in two more.
         $replyData = $this->replyRepository->findLastForPosts($postIds, ReplyService::PAGE_SIZE, $canModerate);
-        $postReactions = $this->reactionService->forPosts($postIds, $context->linkedMemberIds);
+        $reactingMemberIds = $this->accessService->reactingMemberIdsFor($group, $context);
+        $postReactions = $this->reactionService->forPosts($postIds, $reactingMemberIds);
         $postReports = $this->reportService->forPosts($postIds, $context->linkedMemberIds);
         $seenCounts = $this->readStateService?->seenCountsForPosts($group, $posts) ?? [];
 
@@ -171,7 +175,8 @@ class GroupFeedService
                 $context,
                 $canModerate,
                 $scoutYearId,
-                $mediaById
+                $mediaById,
+                $reactingMemberIds
             );
         }
 
@@ -264,6 +269,28 @@ class GroupFeedService
         $decorated = $this->resolveFor($group, $posts, $context, true);
 
         return array_map(fn(Post $p) => $this->decorate($p, $decorated, $context, true), $posts);
+    }
+
+    /**
+     * One row for a post that already existed — the one a retried
+     * publication finds under its request token (issue #1896), which may
+     * have gathered replies, reactions and reports since its first
+     * attempt: everything is read, through the same resolveFor()/
+     * decorate() pair as the feed, nothing assumed empty as
+     * rowForNewPost() may.
+     *
+     * @return array<string, mixed>
+     */
+    public function rowForExistingPost(
+        DiscussionGroup $group,
+        Post $post,
+        GroupSessionContext $context,
+        bool $canModerate
+    ): array
+    {
+        $page = $this->resolveFor($group, [$post], $context, $canModerate);
+
+        return $this->decorate($post, $page, $context, $canModerate);
     }
 
     /**

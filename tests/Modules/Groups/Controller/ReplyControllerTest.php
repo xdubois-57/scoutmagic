@@ -366,6 +366,67 @@ class ReplyControllerTest extends GroupsControllerTestCase
         $this->assertSame(0, $this->replyRepo->countForPost($this->postId));
     }
 
+    /**
+     * A retry of a reply whose answer was lost (issue #1896): the same
+     * request token answers with the reply already written, and its image
+     * is not uploaded a second time.
+     */
+    public function testARetryWithTheSameRequestTokenAnswersWithTheReplyAlreadyPublished(): void
+    {
+        $album = $this->createMock(DelegatedAlbumManager::class);
+        $album->method('ensureAlbum')->willReturn(new DelegatedAlbum(55, 'Louveteaux', '2026-01-01'));
+        $album->expects($this->once())->method('addMedia')
+            ->willReturn(new DelegatedMedia(77, 'photo', 'pending', 0, 'photo0.jpg', '2026-01-01 10:00:00'));
+
+        $answers = [];
+        foreach ([1, 2] as $attempt) {
+            $this->withCsrf(['body' => 'Bien reçu', 'request_token' => '0f8e3c4a-1b2d-4e5f-8a9b-0c1d2e3f4a5b']);
+            $this->withImageFiles(1);
+            $answers[] = json_decode((string) $this->controller([$this->memberId], self::AUTHOR_ACCOUNT, 'identified', true, $album)
+                ->create($this->ajaxRequest(), $this->params($this->postId))->getBody(), true);
+        }
+
+        $this->assertSame(1, $this->replyRepo->countForPost($this->postId));
+        $this->assertStringContainsString('Bien reçu', $answers[1]['html']);
+        $replyId = $this->replyRepo->findPage($this->postId, 10)[0]->id;
+        $this->assertStringContainsString('/replies/' . $replyId . '/edit', $answers[0]['html']);
+        $this->assertStringContainsString('/replies/' . $replyId . '/edit', $answers[1]['html']);
+    }
+
+    /** Reused under another post, a token is refused rather than answered with a card from elsewhere. */
+    public function testATokenAlreadyUsedUnderAnotherPostIsRefused(): void
+    {
+        $token = '0f8e3c4a-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
+        $otherPost = (new \Modules\Groups\Repository\PostRepository($this->pdo))
+            ->create($this->groupId, self::AUTHOR_ACCOUNT, $this->memberId, 'Autre', '2026-01-01 10:00:00');
+        $this->replyRepo->create($otherPost, self::AUTHOR_ACCOUNT, $this->memberId, 'Ailleurs', null, '2026-01-01 10:00:00', $token);
+        $this->withCsrf(['body' => 'Ici', 'request_token' => $token]);
+
+        $response = $this->controller([$this->memberId])->create($this->ajaxRequest(), $this->params($this->postId));
+
+        $this->assertSame(409, $response->getStatusCode());
+        $this->assertSame(0, $this->replyRepo->countForPost($this->postId));
+    }
+
+    /**
+     * A retry finds a reply moderation has hidden since its first attempt:
+     * the token confirms that write, it does not hand back what
+     * canReachReply() keeps from its own author.
+     */
+    public function testARecoveredReplyHiddenSinceIsNotHandedBack(): void
+    {
+        $token = '0f8e3c4a-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
+        $replyId = $this->replyRepo->create($this->postId, self::AUTHOR_ACCOUNT, $this->memberId, 'Bien reçu', null, '2026-01-01 10:00:00', $token);
+        $this->replyRepo->setHiddenAt($replyId, '2026-01-01 12:00:00');
+        $this->withCsrf(['body' => 'Bien reçu', 'request_token' => $token]);
+
+        $response = $this->controller([$this->memberId])->create($this->ajaxRequest(), $this->params($this->postId));
+
+        $this->assertSame(404, $response->getStatusCode());
+        $this->assertStringNotContainsString('Bien reçu', (string) $response->getBody());
+        $this->assertSame(1, $this->replyRepo->countForPost($this->postId, true));
+    }
+
     public function testAnImageOnlyReplyIsValid(): void
     {
         $album = $this->createStub(DelegatedAlbumManager::class);

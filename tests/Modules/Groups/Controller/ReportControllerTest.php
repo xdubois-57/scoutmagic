@@ -752,7 +752,8 @@ class ReportControllerTest extends GroupsControllerTestCase
             $stack['replyRepository'],
             $stack['replyPresenter'],
             $stack['reactionService'],
-            $stack['reportService']
+            $stack['reportService'],
+            GroupsTestHelper::accessService($this->pdo)
         );
     }
 

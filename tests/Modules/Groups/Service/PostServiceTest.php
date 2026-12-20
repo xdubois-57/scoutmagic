@@ -56,6 +56,72 @@ class PostServiceTest extends TestCase
 
     // --- edit window ---------------------------------------------------
 
+    /**
+     * Two copies of one attempt racing past the controller's lookup (issue
+     * #1896): the one that finishes first takes the token, the second
+     * finds it taken by the UNIQUE (account, token) index, is told which
+     * post holds it, and gives its rate-limit slot back — one publication,
+     * one slot.
+     */
+    public function testTheCopyThatFinishesSecondNamesTheFirstAndGivesItsSlotBack(): void
+    {
+        $group = $this->groupRepo->findById($this->groupId);
+        $token = '0f8e3c4a-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
+        $first = $this->postService->create($group, 7, 3, 'Bonjour');
+        $second = $this->postService->create($group, 7, 3, 'Bonjour');
+        $this->assertSame(2, $this->rateLimitRows());
+
+        $this->assertNull($this->postService->claimRequestToken($first, 7, $token));
+        $this->assertSame($first, $this->postService->claimRequestToken($second, 7, $token));
+
+        $this->assertSame(1, $this->rateLimitRows());
+        $this->assertSame($first, $this->postRepo->findByRequestToken(7, $token)?->id);
+    }
+
+    /**
+     * Two copies losing to the same first attempt — three requests with one
+     * token — each give back the slot THEY took, by id, never the same one
+     * twice and never a slot another publication took since.
+     */
+    public function testEachLosingCopyGivesBackItsOwnSlot(): void
+    {
+        $group = $this->groupRepo->findById($this->groupId);
+        $token = '0f8e3c4a-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
+        $winner = $this->postService->create($group, 7, 3, 'Bonjour');
+        $copyA = $this->postService->create($group, 7, 3, 'Bonjour');
+        $copyB = $this->postService->create($group, 7, 3, 'Bonjour');
+        $unrelated = $this->postService->create($group, 7, 3, 'Autre chose');
+        $slots = $this->slotIds();
+
+        $this->postService->claimRequestToken($winner, 7, $token);
+        $this->postService->claimRequestToken($copyA, 7, $token);
+        $this->postService->claimRequestToken($copyB, 7, $token);
+
+        $this->assertSame([$slots[0], $slots[3]], $this->slotIds(), 'the winner\'s slot and the unrelated post\'s stay');
+        $this->assertNotNull($unrelated);
+    }
+
+    /** @return int[] */
+    private function slotIds(): array
+    {
+        return array_map('intval', $this->pdo->query('SELECT id FROM discussion_group_rate_limits ORDER BY id')->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    /** The same token from another login is that login's own attempt. */
+    public function testAnotherLoginsTokenNeverCollides(): void
+    {
+        $group = $this->groupRepo->findById($this->groupId);
+        $token = '0f8e3c4a-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
+
+        $this->assertNull($this->postService->claimRequestToken($this->postService->create($group, 7, 3, 'Bonjour'), 7, $token));
+        $this->assertNull($this->postService->claimRequestToken($this->postService->create($group, 8, 3, 'Salut'), 8, $token));
+    }
+
+    private function rateLimitRows(): int
+    {
+        return (int) $this->pdo->query('SELECT COUNT(*) FROM discussion_group_rate_limits')->fetchColumn();
+    }
+
     public function testAPostIsEditableByItsAuthorInsideTheFifteenMinuteWindow(): void
     {
         $postId = GroupsTestHelper::createPostAt($this->pdo, $this->groupId, 'Bonjour', $this->minutesAgo(14), 7, 3);

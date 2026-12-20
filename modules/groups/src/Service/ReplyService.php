@@ -66,6 +66,12 @@ class ReplyService
      * @throws GroupsException TYPE_RATE_LIMITED or TYPE_OFFENSIVE — same
      *         contract as Service\PostService::create(), and nothing is
      *         written in either case
+     * @throws DuplicateRequestException when $requestToken (Support\
+     *         RequestToken) was already used by this login — a retry that
+     *         raced its own first attempt past the controller's lookup; its
+     *         rate-limit slot is given back. A reply is whole at its insert
+     *         (its image is uploaded first), so the token goes in with it,
+     *         unlike Service\PostService::claimRequestToken()
      */
     public function create(
         DiscussionGroup $group,
@@ -73,22 +79,37 @@ class ReplyService
         int $userAccountId,
         int $authorMemberId,
         string $body,
-        ?int $galleryMediaId = null
+        ?int $galleryMediaId = null,
+        ?string $requestToken = null
     ): int {
         // Cheap check first, so a burst never reaches the LLM.
-        $this->rateLimitService->checkAndRecord($authorMemberId, RateLimitService::ACTION_REPLY);
+        $slot = $this->rateLimitService->checkAndRecord($authorMemberId, RateLimitService::ACTION_REPLY);
 
         $this->assertAcceptable($body);
 
         $now = Timestamps::now();
-        $replyId = $this->replyRepository->create(
-            $postId,
-            $userAccountId,
-            $authorMemberId,
-            $this->normalize($body),
-            $galleryMediaId,
-            $now
-        );
+        try {
+            $replyId = $this->replyRepository->create(
+                $postId,
+                $userAccountId,
+                $authorMemberId,
+                $this->normalize($body),
+                $galleryMediaId,
+                $now,
+                $requestToken
+            );
+        } catch (\PDOException $e) {
+            // Same index, same twin, as Service\PostService::create().
+            $existing = $requestToken !== null && $e->getCode() === '23000'
+                ? $this->replyRepository->findByRequestToken($userAccountId, $requestToken)
+                : null;
+            if ($existing === null) {
+                throw $e;
+            }
+            // One reply, one slot: the copy gives back what it just took.
+            $this->rateLimitService->release($slot);
+            throw new DuplicateRequestException($existing->id);
+        }
         $this->activityService->bump($group->id, $postId, $now);
 
         return $replyId;

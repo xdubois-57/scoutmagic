@@ -22,12 +22,28 @@ class RateLimitRepository
     {
     }
 
-    public function record(int $memberId, string $actionType): void
+    /**
+     * @return int the slot's id — what delete() takes back
+     */
+    public function record(int $memberId, string $actionType): int
     {
         $stmt = $this->pdo->prepare(
             'INSERT INTO discussion_group_rate_limits (member_id, action_type, created_at) VALUES (?, ?, ?)'
         );
         $stmt->execute([$memberId, $actionType, Timestamps::now()]);
+
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    /**
+     * Takes back one slot record() wrote — the slot of an attempt that
+     * turned out to be a copy of one already counted (issue #1896). By its
+     * own id, so two copies giving theirs back at the same instant each
+     * remove their own row, never the same one twice.
+     */
+    public function delete(int $id): void
+    {
+        $this->pdo->prepare('DELETE FROM discussion_group_rate_limits WHERE id = ?')->execute([$id]);
     }
 
     /**

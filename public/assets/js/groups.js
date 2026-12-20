@@ -23,12 +23,128 @@
      * step after it reads one value instead of nesting a promise in a promise.
      *
      * @param {Response} response
-     * @returns {Promise<{ok: boolean, data: any}>}
+     * @returns {Promise<{ok: boolean, data: any, redirected: boolean}>}
      */
     function readResult(response) {
         return response.json().catch(function () { return null; }).then(function (data) {
-            return { ok: response.ok, data: data };
+            return { ok: response.ok, data: data, redirected: response.redirected === true };
         });
+    }
+
+    // What an action that could not be confirmed tells the member (issue
+    // #1896). These used to fall back to the plain form submit — which
+    // replayed the POST after a lost answer, when the server may already
+    // have done it: a reaction or a vote taken back, a deletion sent
+    // twice. Nothing here is ever sent again on its own any more.
+    var SESSION_EXPIRED_MESSAGE = 'Votre session a expiré. Rechargez la page et réessayez.';
+    var NOT_RECORDED_MESSAGE = 'L\'action n\'a pas pu être enregistrée. Rechargez la page et réessayez.';
+    var CONNECTION_LOST_MESSAGE = 'Connexion perdue : l\'action n\'a peut-être pas été enregistrée. Rechargez la page pour vérifier.';
+
+    /**
+     * The sentence for a failed action: the server's own refusal when it
+     * sent one; an expired session when the answer was the redirect a
+     * stale CSRF token gets (fetch() follows it, and lands on a page
+     * rather than on JSON); "not recorded" for any other answer; and,
+     * with no answer at all (`result` null), a lost connection — which
+     * says it MAY have been recorded, because it may.
+     *
+     * @param {{ok: boolean, data: any, redirected: boolean}|null} result
+     * @returns {string}
+     */
+    function failureMessage(result) {
+        if (!result) {
+            return CONNECTION_LOST_MESSAGE;
+        }
+        if (result.data && typeof result.data.error === 'string') {
+            return result.data.error;
+        }
+        return result.redirected ? SESSION_EXPIRED_MESSAGE : NOT_RECORDED_MESSAGE;
+    }
+
+    /**
+     * @param {{ok: boolean, data: any, redirected: boolean}|null} result
+     */
+    function showFailure(result) {
+        window.ScoutMagicToast?.show(failureMessage(result), { variant: 'error' });
+    }
+
+    /**
+     * The identifier of one attempt at publishing (issue #1896,
+     * Modules\Groups\Support\RequestToken): drawn for the first attempt,
+     * sent again with a retry of the SAME text — so a retry whose first
+     * answer was lost gets back the message already published rather than
+     * a second copy — and dropped once the server has confirmed. Changing
+     * any text, or the photos, after a failed attempt makes it a new
+     * attempt. The draft caches below keep it beside the text they keep,
+     * so a reload in between does not turn the retry into a new attempt.
+     * A browser without crypto.randomUUID() sends none and publishes as
+     * before.
+     *
+     * @param {HTMLFormElement} form
+     * @param {FormData} payload
+     */
+    function attachRequestToken(form, payload) {
+        if (typeof crypto === 'undefined' || typeof crypto.randomUUID !== 'function') {
+            return;
+        }
+        // Every field, not only the message: a poll question corrected,
+        // or a photo swapped, after a failed attempt makes it a new
+        // attempt too — the server skips the attachments of an attempt it
+        // already published. A file counts by what identifies it rather
+        // than its bytes, so re-picking the same photo is the same post.
+        var parts = [];
+        payload.forEach(function (value, name) {
+            // An empty file input still sends a nameless File, stamped
+            // with the current time — it says nothing about the attempt.
+            if (name === '_csrf_token' || name === 'request_token' || (typeof value !== 'string' && value.name === '')) {
+                return;
+            }
+            parts.push(typeof value === 'string'
+                ? name + '=' + value
+                : name + '=file:' + value.name + ':' + value.size + ':' + value.lastModified);
+        });
+        var text = parts.join('\n');
+        if (!form.dataset.requestToken || form.dataset.requestTokenText !== text) {
+            form.dataset.requestToken = crypto.randomUUID();
+            form.dataset.requestTokenText = text;
+        }
+        payload.set('request_token', form.dataset.requestToken);
+    }
+
+    /**
+     * @param {HTMLFormElement} form
+     */
+    function forgetRequestToken(form) {
+        delete form.dataset.requestToken;
+        delete form.dataset.requestTokenText;
+    }
+
+    /**
+     * The form's current attempt, as a draft cache stores it beside the
+     * text — nothing when no attempt has been sent yet.
+     *
+     * @param {HTMLFormElement} form
+     * @returns {{requestToken?: string, requestTokenText?: string}}
+     */
+    function savedRequestToken(form) {
+        return form.dataset.requestToken && form.dataset.requestTokenText !== undefined
+            ? { requestToken: form.dataset.requestToken, requestTokenText: form.dataset.requestTokenText }
+            : {};
+    }
+
+    /**
+     * Puts back the attempt a restored draft was sent with, so resending
+     * it unchanged after a reload is still the same attempt.
+     * attachRequestToken() draws a new one the moment anything differs.
+     *
+     * @param {HTMLFormElement} form
+     * @param {any} draft
+     */
+    function restoreRequestToken(form, draft) {
+        if (typeof draft?.requestToken === 'string' && typeof draft?.requestTokenText === 'string') {
+            form.dataset.requestToken = draft.requestToken;
+            form.dataset.requestTokenText = draft.requestTokenText;
+        }
     }
 
     /**
@@ -408,7 +524,10 @@
                 return;
             }
             try {
-                localStorage.setItem(draftKey, JSON.stringify({ body: body, savedAt: Date.now() }));
+                localStorage.setItem(
+                    draftKey,
+                    JSON.stringify({ body: body, savedAt: Date.now(), ...savedRequestToken(form) })
+                );
             } catch (e) {
                 // Storage full, disabled, or private browsing — the draft
                 // is simply not cached; nothing else here depends on it.
@@ -459,6 +578,7 @@
             // locally-cached draft.
             if (textarea.value.trim() === '') {
                 textarea.value = draft.body;
+                restoreRequestToken(form, draft);
                 fetchLinkPreview();
             }
         }
@@ -767,6 +887,11 @@
             // (or, for a post that also carried a photo, published it
             // with the text silently dropped).
             var payload = new FormData(form);
+            attachRequestToken(form, payload);
+            // At once, not on the typing debounce: the attempt has to be
+            // in the cache before its answer can be lost.
+            clearTimeout(draftSaveTimer);
+            saveDraft();
 
             setBusy(true);
 
@@ -799,6 +924,7 @@
                     }
                     resetComposer();
                     clearDraft();
+                    forgetRequestToken(form);
                 } else if (result.data && typeof result.data.error === 'string') {
                     // A refusal the server actually returned (moderation,
                     // rate limit, media ceiling, an empty draft slipping
@@ -809,11 +935,11 @@
                     // panel the reload path has always had.
                     showModerationSuggestion(form, textarea, result.data.suggestion);
                 } else {
-                    // Not JSON at all (a stale CSRF token's plain-text
-                    // 403, or anything else unexpected) — fall back to
-                    // the real form submit exactly like the reaction form
-                    // does, rather than leaving the member stuck.
-                    form.submit();
+                    // Not the JSON this expects — the redirect a stale
+                    // CSRF token gets, an error page. Said where the
+                    // member is looking, with the draft left in place;
+                    // never sent again behind their back (issue #1896).
+                    showComposerError(failureMessage(result));
                 }
             }).catch(function () {
                 // A genuine network failure or lost connection: the
@@ -821,8 +947,10 @@
                 // this only has to tell the member to retry, never to
                 // reload — a reload here would be the one thing that
                 // could actually lose what they typed if they are
-                // offline.
-                showComposerError('Connexion perdue : le message n\'a pas pu être envoyé. Il reste dans le formulaire, réessayez.');
+                // offline. A retry is safe even if this one was in fact
+                // published: it carries the same request token, and the
+                // server answers with the message it already has.
+                showComposerError('Connexion perdue : impossible de savoir si le message est parti. Il reste dans le formulaire ; réessayer ne le publiera pas deux fois.');
             }).finally(function () {
                 setBusy(false);
             });
@@ -1379,7 +1507,10 @@
             if (input.value.trim() === '') {
                 localStorage.removeItem(key);
             } else {
-                localStorage.setItem(key, JSON.stringify({ body: input.value, savedAt: Date.now() }));
+                localStorage.setItem(
+                    key,
+                    JSON.stringify({ body: input.value, savedAt: Date.now(), ...savedRequestToken(form) })
+                );
             }
         } catch (e) {
             // Storage full, disabled, or private browsing — the draft is
@@ -1447,6 +1578,7 @@
             }
 
             input.value = draft.body;
+            restoreRequestToken(form, draft);
             // A thread with something waiting to be sent in it is opened,
             // for the same reason one with a new comment is: a draft
             // nobody is shown is a draft nobody finishes.
@@ -1582,9 +1714,15 @@
             method: 'POST',
             body: new FormData(form),
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
-        }).then(function (response) {
-            if (response.ok && container) {
-                container.remove();
+        }).then(readResult).then(function (result) {
+            // The server's own word, not merely a 2xx: the redirect a
+            // stale CSRF token gets is a 200 once fetch() has followed
+            // it, and used to take the card off for a deletion that never
+            // happened.
+            if (result.ok && result.data?.deleted === true) {
+                if (container) {
+                    container.remove();
+                }
                 // Only a reply changes a thread's count — deleting the
                 // post takes the whole thread with it, and may have just
                 // emptied the group.
@@ -1594,10 +1732,10 @@
                     refreshFeedEmptyState();
                 }
             } else {
-                form.submit();
+                showFailure(result);
             }
         }).catch(function () {
-            form.submit();
+            showFailure(null);
         });
     }
 
@@ -1609,6 +1747,8 @@
     // form itself, so closing it is implicit in the swap).
     function submitInlineEdit(form, target, closeFormAfter) {
         if (!target) {
+            // Nothing on the page to swap: the plain form does the whole
+            // job, as it does without JavaScript. Nothing was sent yet.
             form.submit();
             return;
         }
@@ -1624,16 +1764,16 @@
                     form.classList.add('d-none');
                 }
                 kickOffMediaPolling();
-            } else if (result.data && typeof result.data.error === 'string') {
-                // A refusal the server actually returned (the moderation
-                // layer, most often) — the edit form stays open with the
-                // member's text in it so they can revise and resend.
-                window.ScoutMagicToast.show(result.data.error, { variant: 'error' });
             } else {
-                form.submit();
+                // A refusal the server actually returned (the moderation
+                // layer, most often), or no usable answer at all — the
+                // edit form stays open with the member's text in it so
+                // they can revise and resend. Resending an edit is safe:
+                // it sets the text, whatever happened the first time.
+                showFailure(result);
             }
         }).catch(function () {
-            form.submit();
+            showFailure(null);
         });
     }
 
@@ -1660,7 +1800,7 @@
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
         }).then(readResult).then(function (result) {
             if (!result.ok || result.data?.reported !== true) {
-                form.submit();
+                showFailure(result);
                 return;
             }
             var note = /** @type {HTMLElement} */ (
@@ -1674,7 +1814,7 @@
                 entry.remove();
             }
         }).catch(function () {
-            form.submit();
+            showFailure(null);
         });
     }
 
@@ -1705,16 +1845,14 @@
                         dimmed.classList.remove('groups-post-hidden');
                     });
                 }
-            } else if (result.data && typeof result.data.error === 'string') {
+            } else {
                 // A moderator trying to restore their own reported content
                 // — the one refusal this endpoint has, and one the member
-                // has to actually read.
-                window.ScoutMagicToast.show(result.data.error, { variant: 'error' });
-            } else {
-                form.submit();
+                // has to actually read — or no usable answer at all.
+                showFailure(result);
             }
         }).catch(function () {
-            form.submit();
+            showFailure(null);
         });
     }
 
@@ -1813,6 +1951,9 @@
         // disabled control contributes nothing to a form's data set (see
         // initComposer()'s submit handler).
         var replyPayload = new FormData(form);
+        attachRequestToken(form, replyPayload);
+        clearTimeout(replyDraftTimers.get(form));
+        saveReplyDraft(form);
         if (replySubmitBtn) replySubmitBtn.disabled = true;
 
         void fetch(form.action, {
@@ -1842,18 +1983,22 @@
                 form.reset();
                 clearReplyDraft(form);
                 clearReplyImagePreview(form);
+                forgetRequestToken(form);
             } else if (result.data && typeof result.data.error === 'string' && replyError) {
                 replyError.textContent = result.data.error === 'empty' ? 'Une réponse ne peut pas être vide.' : result.data.error;
                 replyError.classList.remove('d-none');
                 // Same rewording panel as the composer's, under this
                 // reply's own error line.
                 showModerationSuggestion(form, /** @type {HTMLInputElement} */ (form.querySelector('input[name="body"]')), result.data.suggestion);
-            } else if (!result.data) {
-                form.submit();
+            } else if (replyError) {
+                // Not the JSON this expects (issue #1896): said under the
+                // reply, its text left in place, never sent again on its own.
+                replyError.textContent = failureMessage(result);
+                replyError.classList.remove('d-none');
             }
         }).catch(function () {
             if (replyError) {
-                replyError.textContent = 'Connexion perdue : la réponse n\'a pas pu être envoyée. Réessayez.';
+                replyError.textContent = 'Connexion perdue : impossible de savoir si la réponse est partie. Réessayer ne la publiera pas deux fois.';
                 replyError.classList.remove('d-none');
             }
         }).finally(function () {
@@ -1888,9 +2033,42 @@
     function submitPollVote(form) {
         void askPollVoter(form).then(function (proceed) {
             if (proceed) {
+                syncPollStateField(form);
                 swapFragmentOnSubmit(form, '.groups-poll');
             }
         });
+    }
+
+    /**
+     * The state a poll option's form asks for (issue #1896) depends on
+     * WHOSE answer it is in a member-scoped poll: the server rendered it
+     * for the default voter, and the dialog above may have chosen
+     * another. Re-read from what that member already holds
+     * (data-own-by-member, partials/poll.html.twig), so the request says
+     * "hold this option" or "let it go" rather than "flip it" — which a
+     * doubled or replayed submit would undo. An account-scoped poll has
+     * one voter and its rendered state is already right.
+     *
+     * @param {HTMLFormElement} form
+     */
+    function syncPollStateField(form) {
+        var poll = /** @type {HTMLElement|null} */ (form.closest('.groups-poll'));
+        var stateField = /** @type {HTMLInputElement|null} */ (form.querySelector('.groups-poll-state-input'));
+        var voterField = /** @type {HTMLInputElement|null} */ (form.querySelector('.groups-poll-voter-input'));
+        var optionField = /** @type {HTMLInputElement|null} */ (form.querySelector('input[name="option_id"]'));
+        // No voter named (one member to answer as, so no picker): the
+        // state the template rendered already belongs to that member.
+        if (!poll || !stateField || !voterField?.value || !optionField || poll.dataset.ownByMember === undefined) {
+            return;
+        }
+        var ownByMember;
+        try {
+            ownByMember = JSON.parse(poll.dataset.ownByMember || '{}');
+        } catch {
+            return;
+        }
+        var held = ownByMember?.[voterField.value];
+        stateField.value = Array.isArray(held) && held.map(String).includes(optionField.value) ? 'off' : 'on';
     }
 
     document.addEventListener('submit', function (event) {
@@ -2001,29 +2179,27 @@
     // replace the block it lives in with the server's freshly rendered
     // answer. The `X-Requested-With` header is what tells the controller
     // to return that fragment (JSON: {html}) instead of its usual
-    // redirect; ANY failure — network, non-2xx, a malformed body — falls
-    // through to the plain form submit, so a stale CSRF token or a
-    // dropped connection degrades to a page reload rather than to
-    // nothing happening at all.
+    // redirect.
+    //
+    // A failure is SAID, never replayed (issue #1896): this used to fall
+    // through to the plain form submit, which after a lost answer sent the
+    // same toggle a second time — taking back the reaction or the vote the
+    // first one had just recorded. Both forms now name the state they ask
+    // for (`state=on|off`), so the member's own second tap is safe too.
     function swapFragmentOnSubmit(form, containerSelector) {
         var container = form.closest(containerSelector);
         fetch(form.action, {
             method: 'POST',
             body: new FormData(form),
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
-        }).then(function (response) {
-            if (!response.ok) {
-                throw new Error('request failed');
-            }
-            return response.json();
-        }).then(function (data) {
-            if (container && typeof data.html === 'string') {
-                container.outerHTML = data.html;
+        }).then(readResult).then(function (result) {
+            if (result.ok && container && typeof result.data?.html === 'string') {
+                container.outerHTML = result.data.html;
             } else {
-                form.submit();
+                showFailure(result);
             }
         }).catch(function () {
-            form.submit();
+            showFailure(null);
         });
     }
 
