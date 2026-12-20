@@ -545,6 +545,20 @@ final class CarpoolServiceTest extends TestCase
         $this->assertFalse($this->carpools->findById($id)?->pointIsManual, 'An unchanged point is not a human decision.');
     }
 
+    /** fold() reads both as empty; placeKey() keeps their letters (#1894). */
+    public function testANonLatinAddressChangedSendsTheAutomaticPointBackToTheQueue(): void
+    {
+        $id = $this->service->create($this->input(['address' => 'Αθήνα']), H::viewer(1, Role::CHIEF));
+        $this->carpools->points()->recordGeocoding($id, new \Core\Geo\GeoPoint(37.98, 23.72), new \DateTimeImmutable());
+        $this->assertNull($this->carpools->findNextToGeocode());
+
+        $carpool = $this->carpools->findById($id);
+        $this->assertNotNull($carpool);
+        $this->service->update($carpool, $this->input(['address' => 'Σπάρτη']), H::viewer(1, Role::CHIEF));
+
+        $this->assertSame($id, $this->carpools->findNextToGeocode()?->id);
+    }
+
     public function testAPinTheAddressLookupPlacedAndNobodyTouchedIsNotAHumansPoint(): void
     {
         // #642: the form found the address and left the pin on it.

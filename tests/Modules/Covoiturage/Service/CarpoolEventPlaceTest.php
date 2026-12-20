@@ -95,6 +95,14 @@ final class CarpoolEventPlaceTest extends TestCase
         $this->assertSame(0, $this->carpools->countPendingGeocoding(), 'found already: nothing to look up');
     }
 
+    /** Two non-Latin places are two places, not one empty key (#1894). */
+    public function testTheEventsLocationsKeepTwoNonLatinPlacesApart(): void
+    {
+        $service = $this->service([self::event(1, 'Αθήνα'), self::event(2, 'Σπάρτη'), self::event(3, 'ΑΘΗΝΑ')], null);
+
+        $this->assertSame(['Αθήνα', 'Σπάρτη'], $service->eventLocations([1, 2, 3], H::viewer(1, Role::CHIEF)));
+    }
+
     public function testAHumansEventPointStaysAHumans(): void
     {
         $service = $this->service([self::event(1, self::OHAIN, new GeoPoint(50.704128, 4.452134), true)], null);

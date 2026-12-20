@@ -200,7 +200,7 @@ class CarpoolService
         $locations = [];
         foreach ($this->resolveEvents($eventIds, $viewer) as $event) {
             if ($event->location !== null) {
-                $locations[TextNormalizerService::fold($event->location)] ??= $event->location;
+                $locations[TextNormalizerService::placeKey($event->location)] ??= $event->location;
             }
         }
 
@@ -518,8 +518,8 @@ class CarpoolService
     private function savePointOf(Carpool $carpool, array $data): void
     {
         $points = $this->carpools->points();
-        $addressChanged = TextNormalizerService::fold($carpool->address)
-            !== TextNormalizerService::fold($data['address']);
+        $addressChanged = TextNormalizerService::placeKey($carpool->address)
+            !== TextNormalizerService::placeKey($data['address']);
         if ($addressChanged) {
             // A different address is a different place on the map; a point
             // a chief placed by hand stays where it is (the core's lock).
