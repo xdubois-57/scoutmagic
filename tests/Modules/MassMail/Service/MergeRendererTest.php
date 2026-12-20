@@ -327,7 +327,10 @@ class MergeRendererTest extends TestCase
      *
      * The bodies are what an author types; the test stores them the way the
      * save does — through the real sanitizer — so each one is a body the
-     * application would really hold.
+     * application would really hold. Each shape puts its payload in a TEXT
+     * node (where the quotes are not escaped): a payload inside an attribute
+     * value is stored entity-escaped and stays inert whatever the cut does,
+     * so it would not exercise the fix. Each case fails without it.
      *
      * @return iterable<string, array{string}>
      */
@@ -336,13 +339,11 @@ class MergeRendererTest extends TestCase
         yield 'marker in a link, closing marker in the text after it' => [
             '<p><a href="{{#c}}">x</a>{{/c}}" onmouseover=alert(1) data-x="a">fin</p>',
         ];
-        yield 'marker in a title, closing marker in the text before the next tag' => [
-            '<p>Bonjour {{#c}}</p><a title="{{/c}}&quot; onmouseover=&quot;alert(1)&quot; x=&quot;" '
-            . 'href="https://example.org">x</a><p>fin</p>',
+        yield 'marker in an image source, closing marker in the text after it' => [
+            '<p><img src="{{#c}}" alt="a">{{/c}}" onerror=alert(1) data-x="b">fin</p>',
         ];
-        yield 'two attributes, the second one is cut' => [
-            '<p><a title="{{#c}}">x</a><a title="{{/c}}" href="https://example.org">y</a>'
-            . ' <img src=x onerror=alert(1)></p>',
+        yield 'marker in a title, closing marker in the text after the link' => [
+            '<p><a title="{{#c}}" href="https://example.org">l</a>{{/c}}" onfocus=alert(1) data-y="b">z</p>',
         ];
     }
 
