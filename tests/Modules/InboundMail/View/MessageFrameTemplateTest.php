@@ -48,6 +48,7 @@ final class MessageFrameTemplateTest extends TestCase
         $srcdoc = $this->frame($this->render('<p>x</p>'))->getAttribute('srcdoc');
 
         $this->assertStringContainsString('<base target="_blank">', $srcdoc);
+        $this->assertStringContainsString('<title>Contenu du message</title>', $srcdoc);
         $this->assertStringContainsString('<meta name="referrer" content="no-referrer">', $srcdoc);
         $this->assertMatchesRegularExpression(
             '#<link rel="stylesheet" href="/assets/css/inbound-message-frame\.css(\?v=[^"]*)?">#',

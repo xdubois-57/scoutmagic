@@ -40,7 +40,7 @@
     /** @param {HTMLIFrameElement} frame */
     function dress(frame) {
         var doc = frameDocument(frame);
-        if (!doc || !doc.documentElement) {
+        if (!doc?.documentElement) {
             return;
         }
         var outside = window.getComputedStyle(frame);
@@ -63,7 +63,7 @@
     /** @param {HTMLIFrameElement} frame */
     function fit(frame) {
         var doc = frameDocument(frame);
-        if (!doc || !doc.body) {
+        if (!doc?.body) {
             return;
         }
         var height = Math.ceil(doc.body.getBoundingClientRect().height);
@@ -77,7 +77,7 @@
     /** @param {HTMLIFrameElement} frame */
     function prepare(frame) {
         var doc = frameDocument(frame);
-        if (!doc || !doc.body) {
+        if (!doc?.body) {
             return;
         }
         dress(frame);

@@ -29,7 +29,7 @@
 #}
 {% if message.bodyHtml is not empty %}
     {%- set frame_document -%}
-        <!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">
+        <!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Contenu du message</title>
         <meta name="referrer" content="no-referrer"><base target="_blank">
         <link rel="stylesheet" href="{{ asset('/assets/css/inbound-message-frame.css') }}">
         </head><body>{{ message.bodyHtml|raw }}</body></html>
