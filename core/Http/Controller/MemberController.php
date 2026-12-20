@@ -77,7 +77,8 @@ class MemberController extends AbstractController
             $scoutYearId,
             $isSelf,
             $isChiefOrAbove,
-            Role::fromString($userRole)
+            Role::fromString($userRole),
+            $this->memberService->isOwnAddressOfMemberYear($userEmail, $memberYearId)
         );
 
         return $this->render(

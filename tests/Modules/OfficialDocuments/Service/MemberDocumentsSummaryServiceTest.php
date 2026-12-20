@@ -50,6 +50,22 @@ final class MemberDocumentsSummaryServiceTest extends TestCase
     }
 
     /**
+     * Issue #1932: for a viewer acting as the member without being them,
+     * the health sheet is neither linked nor mentioned; the rest stays.
+     */
+    public function testTheHealthSheetIsAbsentWhenItIsClosedToTheViewer(): void
+    {
+        $sheets = $this->createStub(HealthSheetService::class);
+        $sheets->method('lastUsedAt')->willReturn(new \DateTimeImmutable('2026-03-12'));
+
+        $summary = (new MemberDocumentsSummaryService($sheets))->summaryFor(7, 42, false);
+
+        $this->assertCount(1, $summary->links);
+        $this->assertSame('/members/7/autorisation-parentale', $summary->links[0]->url);
+        $this->assertSame(['Autorisation parentale'], array_map(static fn($l) => $l->label, $summary->links));
+    }
+
+    /**
      * The note under the health sheet link says whether there is anything
      * on file and when — and NOTHING about what is in it. The date comes
      * from `lastUsedAt()`, which reads it without decrypting a thing.

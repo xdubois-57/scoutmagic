@@ -158,6 +158,52 @@ final class MemberAccessFollowsCurrentAddressesTest extends TestCase
         return (int) $this->pdo->lastInsertId();
     }
 
+    /**
+     * Issue #1932: what only the family may open asks "is this really one
+     * of the member's addresses", with no chief, no admin and no temporary
+     * member in the answer. canAccess() lets the last one through on
+     * purpose; this question must not.
+     */
+    public function testTheStrictQuestionIgnoresATemporaryMember(): void
+    {
+        $this->record($this->lastYear, 'ancien@example.be');
+        $new = $this->record($this->thisYear, 'famille@example.be');
+        $admin = 'admin@example.be';
+
+        $provider = new class ($new, $admin) implements \Core\Member\TemporaryMemberProviderInterface {
+            public function __construct(private int $memberYearId, private string $forEmail)
+            {
+            }
+
+            public function resolveMemberYearId(string $email): ?int
+            {
+                return $email === $this->forEmail ? $this->memberYearId : null;
+            }
+        };
+        $service = new MemberService(
+            new MemberYearRepository($this->pdo),
+            new MemberProfileRepository(\Core\Database\Connection::withPdo($this->pdo), $this->encryption),
+            $provider,
+            new MemberEmailRepository($this->pdo, $this->encryption)
+        );
+
+        $this->assertTrue($service->canAccess($admin, $new, 'identified'), 'the override opens the page, as designed');
+        $this->assertFalse($service->isOwnAddressOfMemberYear($admin, $new), 'but it is not the family');
+        $this->assertTrue($service->isOwnAddressOfMemberYear('famille@example.be', $new));
+    }
+
+    /** Past years' record and a replaced Desk address follow the same rule as canAccess(). */
+    public function testTheStrictQuestionFollowsTheCurrentAddresses(): void
+    {
+        $old = $this->record($this->lastYear, 'ancien@example.be');
+        $new = $this->record($this->thisYear, 'nouveau@example.be');
+
+        $this->assertTrue($this->service->isOwnAddressOfMemberYear('nouveau@example.be', $old));
+        $this->assertTrue($this->service->isOwnAddressOfMemberYear('Nouveau@Example.be', $new));
+        $this->assertFalse($this->service->isOwnAddressOfMemberYear('ancien@example.be', $new));
+        $this->assertFalse($this->service->isOwnAddressOfMemberYear('nouveau@example.be', 999999));
+    }
+
     private function record(int $scoutYearId, ?string $email): int
     {
         $this->pdo->prepare(

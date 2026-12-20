@@ -40,6 +40,8 @@ class SessionRevalidator
 {
     private ?JournalService $journalService = null;
 
+    private ?\Core\Member\TemporaryMemberExitJournal $temporaryMemberExitJournal = null;
+
     public function __construct(
         private UserAccountRepository $userAccountRepo,
         private RoleResolver $roleResolver,
@@ -50,6 +52,7 @@ class SessionRevalidator
     public function setJournalService(JournalService $journalService): void
     {
         $this->journalService = $journalService;
+        $this->temporaryMemberExitJournal = new \Core\Member\TemporaryMemberExitJournal($journalService);
     }
 
     /**
@@ -196,6 +199,10 @@ class SessionRevalidator
             $userAccountId
         );
 
+        $this->temporaryMemberExitJournal?->record(
+            \Core\Member\TemporaryMemberExitJournal::CAUSE_SESSION_REVOKED,
+            $userAccountId
+        );
         AuthSession::logout();
         PendingMagicLink::forget();
         LoginReturn::forget();

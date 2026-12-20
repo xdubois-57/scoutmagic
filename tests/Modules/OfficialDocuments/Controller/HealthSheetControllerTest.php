@@ -131,7 +131,7 @@ final class HealthSheetControllerTest extends TestCase
     public function testAnIdentifiedAccountThatIsNotThisMembersIsRefusedEverywhere(): void
     {
         $token = $this->signIn('quelquun@example.be');
-        $this->memberService->method('canAccess')->willReturn(false);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(false);
         $this->memberService->expects($this->never())->method('getMemberProfile');
         $this->repository->expects($this->never())->method('save');
         $this->repository->expects($this->never())->method('delete');
@@ -160,29 +160,36 @@ final class HealthSheetControllerTest extends TestCase
     }
 
     /**
-     * The literal `'identified'` is what makes it strict: passing the
-     * caller's own role would let `canAccess()`'s chief/admin branch answer
-     * true for somebody else's child. A chief signed in as a chief must be
-     * asked the same question as anybody else — on the health sheet more
-     * than anywhere.
+     * The question is the strict one — "is this address one of this
+     * member's own" — and it carries no role at all. A chief signed in as
+     * a chief, an admin acting as a temporary member (§8.42), anybody: all
+     * are asked the same thing, and `canAccess()`, whose chief/admin branch
+     * and temporary-member rule would each let somebody else's child
+     * through, is never consulted (issue #1932).
      */
-    public function testTheAccessQuestionIsAskedAsIdentifiedWhateverTheCallersRole(): void
+    public function testTheAccessQuestionIsTheStrictOwnAddressOneWhateverTheCallersRole(): void
     {
         $this->signIn();
         AuthSession::setRole('admin');
 
         $this->memberService->expects($this->once())
-            ->method('canAccess')
-            ->with('parent@example.be', 7, 'identified')
+            ->method('isOwnAddressOfMemberYear')
+            ->with('parent@example.be', 7)
             ->willReturn(false);
+        $this->memberService->expects($this->never())->method('canAccess');
 
-        $this->controller->show(new Request('GET', '/members/7/fiche-sante', [], [], [], []), ['id' => '7']);
+        $response = $this->controller->show(
+            new Request('GET', '/members/7/fiche-sante', [], [], [], []),
+            ['id' => '7']
+        );
+
+        $this->assertSame(403, $response->getStatusCode());
     }
 
     public function testTheMembersOwnHouseholdReachesTheScreen(): void
     {
         $this->signIn();
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
 
         $response = $this->controller->show(
@@ -198,7 +205,7 @@ final class HealthSheetControllerTest extends TestCase
     public function testAPostWithoutAValidTokenSavesNothing(): void
     {
         $this->signIn();
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
         $this->repository->expects($this->never())->method('save');
 
@@ -211,7 +218,7 @@ final class HealthSheetControllerTest extends TestCase
     public function testAPostWithoutAValidTokenDeletesNothing(): void
     {
         $this->signIn();
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
         $this->repository->expects($this->never())->method('delete');
 
@@ -232,7 +239,7 @@ final class HealthSheetControllerTest extends TestCase
     public function testTheSheetIsStoredAgainstThePersistentMemberId(): void
     {
         $token = $this->signIn();
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
 
         $this->repository->expects($this->once())
@@ -263,7 +270,7 @@ final class HealthSheetControllerTest extends TestCase
     public function testAnEmptyFormIsSavedRatherThanRefused(): void
     {
         $token = $this->signIn();
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
 
         // A sheet that exists is replaced without the box: the consent was
@@ -287,7 +294,7 @@ final class HealthSheetControllerTest extends TestCase
     public function testClearingRemovesTheSheetAndComesBackToTheScreen(): void
     {
         $token = $this->signIn();
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
 
         $this->repository->expects($this->once())->method('delete')->with(42)->willReturn(true);
@@ -308,7 +315,7 @@ final class HealthSheetControllerTest extends TestCase
      */
     public function testClearingSaysTheSameThingWhetherThereWasASheetOrNot(): void
     {
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
 
         $token = $this->signIn();
@@ -331,7 +338,7 @@ final class HealthSheetControllerTest extends TestCase
     public function testTheMembersOwnHouseholdGetsTheDocument(): void
     {
         $token = $this->signIn();
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
         $this->repository->method('findForMember')->willReturn(HealthSheet::fromArray(['allergies' => 'Arachides']));
 
@@ -358,7 +365,7 @@ final class HealthSheetControllerTest extends TestCase
     public function testAPostWithoutAValidTokenProducesNoDocument(): void
     {
         $this->signIn();
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
 
         $response = $this->controller->download(
@@ -379,7 +386,7 @@ final class HealthSheetControllerTest extends TestCase
     public function testDownloadingPostponesTheRetentionClock(): void
     {
         $token = $this->signIn();
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
         $this->repository->method('findForMember')->willReturn(HealthSheet::empty());
 
@@ -400,7 +407,7 @@ final class HealthSheetControllerTest extends TestCase
     public function testDownloadingSavesNothing(): void
     {
         $token = $this->signIn();
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
         $this->repository->method('findForMember')->willReturn(HealthSheet::empty());
 
@@ -421,7 +428,7 @@ final class HealthSheetControllerTest extends TestCase
     public function testAMemberWithNoSheetStillGetsTheBlankForm(): void
     {
         $token = $this->signIn();
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
         $this->repository->method('findForMember')->willReturn(null);
 
@@ -446,7 +453,7 @@ final class HealthSheetControllerTest extends TestCase
     public function testTheOverflowWarningIsFrenchAndNeverAFieldName(): void
     {
         $this->signIn();
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
         $this->repository->method('findForMember')->willReturn(HealthSheet::fromArray([
             'contact1_note' => 'Joignable uniquement en journée, de préférence après quatorze heures, '
@@ -480,7 +487,7 @@ final class HealthSheetControllerTest extends TestCase
     public function testTheScreenSaysSoWhenTheOfficialFormIsMissing(): void
     {
         $this->signIn();
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
         $this->repository->method('findForMember')->willReturn(HealthSheet::empty());
         [$controller, $context] = $this->controllerWithoutTheForm();
@@ -500,7 +507,7 @@ final class HealthSheetControllerTest extends TestCase
     public function testADownloadWithoutTheOfficialFormComesBackToTheScreen(): void
     {
         $token = $this->signIn();
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
         $this->repository->method('findForMember')->willReturn(HealthSheet::empty());
         $this->repository->expects($this->never())->method('touch');
@@ -553,7 +560,7 @@ final class HealthSheetControllerTest extends TestCase
     public function testAShortAnswerRaisesNoWarning(): void
     {
         $this->signIn();
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
         $this->repository->method('findForMember')->willReturn(HealthSheet::fromArray([
             'contact1_note' => 'Après 17h',
@@ -581,7 +588,7 @@ final class HealthSheetControllerTest extends TestCase
     public function testTheScreenIsHandedTheIdentityTheDocumentPrints(): void
     {
         $this->signIn();
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $profile = self::profile();
         $this->memberService->method('getMemberProfile')->willReturn($profile);
         $this->repository->method('findForMember')->willReturn(HealthSheet::empty());
@@ -609,7 +616,7 @@ final class HealthSheetControllerTest extends TestCase
     public function testTheThreeChoicesAreSavedWithTheirTexts(): void
     {
         $token = $this->signIn();
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
         $this->repository->expects($this->once())->method('replace')->with(
             42,
@@ -638,7 +645,7 @@ final class HealthSheetControllerTest extends TestCase
     public function testAFirstSaveWithoutTheBoxIsRefusedAndWritesNothing(): void
     {
         $token = $this->signIn();
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
         $this->repository->method('replace')->willReturn(false);
         $this->repository->method('exists')->willReturn(false);
@@ -676,7 +683,7 @@ final class HealthSheetControllerTest extends TestCase
     public function testTheBoxStaysWhenARefusedSaveRacesASheetCreatedMeanwhile(): void
     {
         $token = $this->signIn();
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
         $this->repository->method('replace')->willReturn(false);
         $this->repository->method('exists')->willReturn(true);
@@ -703,7 +710,7 @@ final class HealthSheetControllerTest extends TestCase
     public function testOnlyTheBoxItselfCountsAsTheConsent(): void
     {
         $token = $this->signIn();
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
         $this->repository->method('replace')->willReturn(false);
         $this->repository->expects($this->never())->method('save');
@@ -726,7 +733,7 @@ final class HealthSheetControllerTest extends TestCase
     {
         $token = $this->signIn();
         $accountId = AuthSession::getUserAccountId();
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
         $this->repository->expects($this->once())
             ->method('save')
@@ -745,7 +752,7 @@ final class HealthSheetControllerTest extends TestCase
     public function testTheBoxIsAskedForOnlyWhileThereIsNoSheet(): void
     {
         $this->signIn();
-        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
         $this->repository->method('findForMember')->willReturn(null);
         $exists = false;

@@ -17,6 +17,7 @@ use Core\Import\MemberYearRepository;
 use Core\Journal\JournalService;
 use Core\Member\Service\MemberSearchResult;
 use Core\Member\Service\MemberSearchService;
+use Core\Member\TemporaryMemberExitJournal;
 use Core\Member\TemporaryMemberSession;
 use Core\ScoutYear\ScoutYearResolver;
 use Core\Security\AuthSession;
@@ -186,7 +187,7 @@ class TemporaryMemberController extends AbstractController
                 'temporary_member_removed',
                 'security',
                 'Retrait du membre temporaire de la liste d\'animés d\'une session',
-                ['member_year_id' => $memberYearId],
+                ['member_year_id' => $memberYearId, 'cause' => TemporaryMemberExitJournal::CAUSE_REMOVED],
                 AuthSession::getUserAccountId()
             );
         }

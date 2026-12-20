@@ -7655,6 +7655,7 @@ $authController = new AuthController(
     $authorizationYearService
 );
 $authController->setPasswordAuth($passwordAuthMethod);
+$authController->setTemporaryMemberExitJournal(new \Core\Member\TemporaryMemberExitJournal($journalService));
 $authController->setWebAuthnService($webAuthnService);
 $authController->setHumanCheck($humanCheckService);
 // The hourly ceiling on the passkey verification route (issue #1610), kept
@@ -8118,7 +8119,10 @@ $frontController->registerController(
         $journalService
     )
 );
-$frontController->registerController(ConfigModeController::class, new ConfigModeController($twig));
+$temporaryMemberExitJournal = new \Core\Member\TemporaryMemberExitJournal($journalService);
+$configModeController = new ConfigModeController($twig);
+$configModeController->setTemporaryMemberExitJournal($temporaryMemberExitJournal);
+$frontController->registerController(ConfigModeController::class, $configModeController);
 $frontController->registerController(
     \Core\Http\Controller\SandboxLossController::class,
     new \Core\Http\Controller\SandboxLossController($twig, $sandboxLossState, $journalService)

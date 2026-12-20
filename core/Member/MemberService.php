@@ -540,6 +540,26 @@ class MemberService
     }
 
     /**
+     * Whether $userEmail is, really, one of the addresses of the member this
+     * record belongs to — their Desk address or a confirmed secondary one,
+     * as they are now (issue #1101).
+     *
+     * Unlike canAccess(), no chief or admin outranks it and no temporary
+     * member (ARCHITECTURE.md §8.42) passes it: an admin acting as the
+     * member is not the member. It is the question for what the family
+     * alone may open — the health sheet above all (issue #1932).
+     */
+    public function isOwnAddressOfMemberYear(string $userEmail, int $memberYearId): bool
+    {
+        $row = $this->memberYearRepo->findById($memberYearId);
+        if ($row === null) {
+            return false;
+        }
+
+        return $this->isCurrentAddressOf((int) $row['member_id'], $this->profiles->emailBlindIndex($userEmail));
+    }
+
+    /**
      * Whether $email is linked (one of the member's current addresses, the
      * same rule as canAccess(); $scoutYearId only scopes the temporary
      * override) to the persistent member $memberId —
