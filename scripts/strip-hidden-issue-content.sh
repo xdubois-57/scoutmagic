@@ -518,12 +518,13 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # The parentheses a ruby annotation is given by convention carry no
             # sentence: a lone bracket stays, anything longer goes. HTML lets
             # `</rp>` go when an `<rt>`, another `<rp>` or `</ruby>` follows: the
-            # text then stops there, so the annotation after it is kept.
-            s{(<rp(?=[\s\/>])$attrs>)((?:(?!<rt[\s\/>]|<rp[\s\/>]|</ruby\s*>).)*?)(</rp\s*>|(?=<rt[\s\/>]|<rp[\s\/>]|</ruby\s*>))}{
+            # text then stops there, so the annotation after it is kept. A closing
+            # tag may carry a trailing solidus (`</video/>`), which browsers accept.
+            s{(<rp(?=[\s\/>])$attrs>)((?:(?!<rt[\s\/>]|<rp[\s\/>]|</ruby[\s\/]*>).)*?)(</rp[\s\/]*>|(?=<rt[\s\/>]|<rp[\s\/>]|</ruby[\s\/]*>))}{
                 my ($all, $open, $inner, $close) = ($&, $1, $2, $3);
                 $inner =~ /\A\s*[()\[\]\x{FF08}\x{FF09}]\s*\z/ ? $all : $hidden->($open, $inner, $close)
             }gise;
-            s{(<(?:video|audio)(?=[\s\/>])$attrs>)(.*?)(</(?:video|audio)\s*>)}{$hidden->($1, $2, $3)}gise;
+            s{(<(?:video|audio)(?=[\s\/>])$attrs>)(.*?)(</(?:video|audio)[\s\/]*>)}{$hidden->($1, $2, $3)}gise;
         }
         # Text nested in <sub>, <sup> or <small> shrinks at every level until
         # nobody can read it: only the outermost level is kept.

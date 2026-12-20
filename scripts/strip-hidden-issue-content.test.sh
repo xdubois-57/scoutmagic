@@ -682,6 +682,11 @@ sur deux lignes</video>'
 expect "<video controls>${M}<source></video>" '<video controls><source src="/a.mp4">texte</video>'
 expect "<video controls>${M}<source></video>" '<video controls><source src="/a.mp4"></video>'
 expect '<video src="/v.mp4"></video>' '<video src="/v.mp4"></video>'
+# A closing tag with a trailing solidus still closes the element.
+expect "<video src=\"/v.mp4\">${M}</video/>" '<video src="/v.mp4">texte</video/>'
+expect "<audio>${M}</audio />" '<audio>texte</audio />'
+expect "<ruby>x<rp>${M}</rp/><rt>y</rt></ruby>" '<ruby>x<rp>texte</rp/><rt>y</rt></ruby>'
+expect "<ruby>x<rp>${M}<rt>y</rt></ruby/>" '<ruby>x<rp>texte<rt>y</rt></ruby/>'
 # A <track> is not a tag GitHub renders: its attributes go like any other's.
 expect "<video controls>${M}${M}<track></video>" '<video controls><track src="/a.vtt">texte</video>'
 expect "${M}<audio>${M}</audio>" '<audio src="/a.mp3">texte</audio>'
