@@ -49,8 +49,8 @@ heure et par personne.
 
 ## Rapprocher
 
-« Rapprocher », puis confirmez. Le virement compte **en entier** comme un
-paiement de la réservation. Le restant dû et les étapes de la réservation
+« Rapprocher », puis confirmez. Le virement compte comme un paiement de la
+réservation, à hauteur de ce qu'elle attend encore. Le restant dû et les étapes de la réservation
 suivent. Aucun e-mail n'est envoyé.
 
 Dans « Mouvements du compte », le virement porte « Rapproché à la main

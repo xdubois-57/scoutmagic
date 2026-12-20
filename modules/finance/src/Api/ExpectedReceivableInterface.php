@@ -272,16 +272,17 @@ interface ExpectedReceivableInterface
     ): array;
 
     /**
-     * Records one candidate credit as a payment of this receivable — **its
-     * whole amount**, which may exceed what the receivable still expects
-     * by a euro at most (issue #1930): the few cents read as an
-     * overpayment. This is the one written exception to « a receivable
-     * never absorbs more than it is owed » (ARCHITECTURE.md §8.81, rule
-     * 1); it is a person's decision, which the automatic matching never
-     * revises. A transfer beyond that, or on a receivable that expects
-     * nothing more, is refused — unless $treasurerRole is the role of a
+     * Records one candidate credit as a payment of this receivable, as a
+     * person's decision the automatic matching never revises. **What the
+     * receivable still expects and no more** (issue #1930): a credit up to a
+     * euro above it is accepted, but only the expected part is attached.
+     * A transfer beyond that, or on a receivable that expects nothing more,
+     * is refused — unless $treasurerRole is the role of a
      * treasurer or an administrator (an intendant at least, who sees the
-     * receivable's account in the Finances): the explicit gesture the
+     * receivable's account in the Finances), whose attachment is the credit's
+     * **whole amount**, the one written exception to « a receivable never
+     * absorbs more than it is owed » (ARCHITECTURE.md §8.81, rule 1): the
+     * explicit gesture the
      * insurer's payment of a damage not charged yet needs. The role comes
      * from the session of the module that calls; a property manager's
      * never qualifies.

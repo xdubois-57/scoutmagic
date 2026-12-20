@@ -224,11 +224,11 @@ final class ReceivablePaymentTest extends TestCase
     // ── attaching ───────────────────────────────────────────────────────
 
     /**
-     * The whole credit, as a person's decision: the few cents beyond what is
-     * due, within the tolerance of a euro, read as an overpayment (Q1, the
-     * exception to rule 1, bounded by issue #1930).
+     * A credit a euro above what is expected is accepted, but only what is
+     * expected is attached: the few cents stay on the movement and nothing
+     * becomes a surplus (issue #1930).
      */
-    public function testReconcilingAttachesTheWholeCreditWithinTheToleranceBeyondWhatIsDue(): void
+    public function testReconcilingWithinTheToleranceAttachesOnlyWhatIsExpected(): void
     {
         $id = $this->receivable(62200, '0909337554');
         $credit = $this->movement('2027-03-14', 622.50, 'Pour la location', 'J. LAMBERT');
@@ -236,12 +236,12 @@ final class ReceivablePaymentTest extends TestCase
         $this->api->reconcilePayment('rental', $id, $credit, 62250, $this->since, 7);
 
         $pair = $this->allocations->findPair($credit, $id);
-        $this->assertSame(62250, $pair?->amountCents);
+        $this->assertSame(62200, $pair?->amountCents);
         $this->assertSame(ReceivableAllocation::SOURCE_MANUAL, $pair?->source);
         $this->assertSame(7, $pair?->createdBy);
         $standing = $this->api->getReceivableStanding('rental', $id);
-        $this->assertSame(62250, $standing?->amountReceivedCents);
-        $this->assertSame(50, $standing?->amountOverpaidCents);
+        $this->assertSame(62200, $standing?->amountReceivedCents);
+        $this->assertSame(0, $standing?->amountOverpaidCents);
         $this->assertSame(0, $standing?->amountRemainingCents);
         $this->assertSame('paid', $standing?->status);
         $this->assertSame($this->categoryId, $this->transactions->findById($credit)?->categoryId);
@@ -377,18 +377,17 @@ final class ReceivablePaymentTest extends TestCase
     }
 
     /**
-     * Issue #1930: what a person attached beyond the amount due is not a
-     * surplus a manager may « refund » from the account's debits — the
-     * gesture that created it never opens the list.
+     * Issue #1930: attaching a transfer never creates a surplus, so it never
+     * opens the account's debits to « refund » from.
      */
-    public function testWhatWasAttachedBeyondTheDueOpensNoRefundCandidates(): void
+    public function testAttachingATransferOpensNoRefundCandidates(): void
     {
         $id = $this->receivable(62200, '0909337554');
         $credit = $this->movement('2027-03-14', 622.50, 'Pour la location', 'J. LAMBERT');
         $this->api->reconcilePayment('rental', $id, $credit, 62250, $this->since, 7);
         $debit = $this->movement('2027-03-15', -0.40, 'Colruyt', 'COLRUYT NAMUR');
 
-        $this->assertSame(50, $this->api->getReceivableStanding('rental', $id)?->amountOverpaidCents);
+        $this->assertSame(0, $this->api->getReceivableStanding('rental', $id)?->amountOverpaidCents);
         $this->assertSame([], $this->api->findRefundCandidates('rental', $id, $this->since, 'colruyt'));
         try {
             $this->api->reconcileRefund('rental', $id, $debit, $this->since, 7);
@@ -396,6 +395,26 @@ final class ReceivablePaymentTest extends TestCase
         } catch (FinanceException $e) {
             $this->assertStringContainsString('aucun trop-perçu', $e->getMessage());
         }
+    }
+
+    /**
+     * The deposit is refundable after a settlement lowers the amount due,
+     * even when the renter's payment was attached by hand whole: nothing was
+     * recorded beyond what was due at the time, so the later drop of the due
+     * amount does not read as « attached beyond due ».
+     */
+    public function testTheDepositOfAHandAttachedPaymentStaysRefundableWhenTheDueDrops(): void
+    {
+        $id = $this->receivable(50000, '0909337554');
+        $credit = $this->movement('2027-03-14', 500.00, 'Pour la location', 'J. LAMBERT');
+        $this->api->reconcilePayment('rental', $id, $credit, 50000, $this->since, 7);
+        $this->api->updateReceivableAmount($id, 30000, true);
+        $debit = $this->movement('2027-03-20', -200.00, 'Caution', 'J. LAMBERT');
+
+        $this->assertSame(20000, $this->api->getReceivableStanding('rental', $id)?->amountOverpaidCents);
+        $found = $this->api->findRefundCandidates('rental', $id, $this->since, 'lambert');
+        $this->assertCount(1, $found);
+        $this->assertSame($debit, $found[0]->transactionId);
     }
 
     /** On a receivable still waiting for its money, the credit simply pays it. */

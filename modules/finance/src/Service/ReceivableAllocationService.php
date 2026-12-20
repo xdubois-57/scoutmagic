@@ -69,10 +69,10 @@ class ReceivableAllocationService
      * the monthly purge of a fiscal year out of retention (issue #1442).
      */
     /**
-     * What a person who is not a treasurer may attach beyond what a
-     * receivable still expects: a few cents of rounding, a euro at most
-     * (issue #1930). Anything more is a treasurer's or an administrator's
-     * decision (mayExceedWhatIsDue()).
+     * What a transfer may exceed what a receivable still expects by, for
+     * someone who is not a treasurer: a few cents of rounding, a euro at
+     * most (issue #1930); only the expected part is attached. Anything more
+     * is a treasurer's or an administrator's decision (mayExceedWhatIsDue()).
      */
     public const MANUAL_PAYMENT_TOLERANCE_CENTS = 100;
 
@@ -1092,7 +1092,7 @@ class ReceivableAllocationService
      */
     public function refundCandidatesFor(ExpectedReceivable $receivable, string $sinceDate): array
     {
-        $surplus = self::refundableSurplusCents($this->refreshAndSettle([$receivable])[$receivable->id]);
+        $surplus = $this->refreshAndSettle([$receivable])[$receivable->id]->amountOverpaidCents;
         if ($surplus <= 0) {
             return [];
         }
@@ -1148,7 +1148,7 @@ class ReceivableAllocationService
                 if ($current === null) {
                     throw new FinanceException("Cette créance n'existe pas.");
                 }
-                $surplus = self::refundableSurplusCents($this->refreshAndSettle([$current])[$current->id]);
+                $surplus = $this->refreshAndSettle([$current])[$current->id]->amountOverpaidCents;
 
                 $debit = $this->transactionRepository->findById($transactionId);
                 if ($debit === null || $debit->accountId !== $current->accountId) {
@@ -1212,19 +1212,16 @@ class ReceivableAllocationService
     }
 
     /**
-     * What of a receivable's surplus the module that raised it may refund
-     * from a debit it points at: the surplus less what a person attached
-     * beyond what was due (issue #1930). An automatic share never exceeds
-     * the amount due (rule 1), so every cent allocated above it was put
-     * there by hand — and a manager who attached a transfer must not be
-     * handed, by that very gesture, the account's debits to pick a
-     * « refund » from. Giving that money back is a treasurer's decision.
+     * What a receivable still expects, read against what the payer holds NET
+     * of the refunds, exactly as getReceivableStanding() does: a refund given
+     * and the amount raised again is money expected once more. Nothing for a
+     * waived receivable.
      */
-    private static function refundableSurplusCents(ReceivableSettlement $settlement): int
+    private static function expectedCents(ReceivableSettlement $settlement): int
     {
-        $attachedBeyondDue = max(0, $settlement->amountAllocatedCents - $settlement->amountDueCents);
+        $netReceived = $settlement->amountDesignatedCents - $settlement->amountRefundedCents;
 
-        return max(0, $settlement->amountOverpaidCents - $attachedBeyondDue);
+        return $settlement->isWaived() ? 0 : max(0, $settlement->amountDueCents - $netReceived);
     }
 
     /**
@@ -1239,11 +1236,7 @@ class ReceivableAllocationService
      */
     private static function owedRefusal(ReceivableSettlement $settlement, int $amountCents): ?string
     {
-        // Read against what the payer holds NET of the refunds, exactly as
-        // getReceivableStanding() does: a refund given and the amount raised
-        // again is money expected once more.
-        $netReceived = $settlement->amountDesignatedCents - $settlement->amountRefundedCents;
-        $remaining = $settlement->isWaived() ? 0 : max(0, $settlement->amountDueCents - $netReceived);
+        $remaining = self::expectedCents($settlement);
         if ($remaining <= 0) {
             return "Cette réservation n'attend plus d'argent : un virement ne peut plus lui être rapproché d'ici. "
                 . 'Pour un virement qui doit tout de même lui être attribué, adressez-vous à un trésorier.';
@@ -1384,20 +1377,20 @@ class ReceivableAllocationService
     }
 
     /**
-     * Records a candidate credit as a payment of this receivable — **its
-     * whole amount, even beyond what is still due**, as a person's
-     * decision the automatic pass never revises.
+     * Records a candidate credit as a payment of this receivable, as a
+     * person's decision the automatic pass never revises.
      *
-     * The exception to rule 1 of this class, and the only one (maintainer's
-     * decision, chantier #980 §2.6): the transfer a manager points at is
-     * whole, so the few cents it may exceed what is still expected by
-     * (MANUAL_PAYMENT_TOLERANCE_CENTS) read as this receivable's
-     * overpayment. **Not beyond** (issue #1930): what the receivable no
-     * longer expects, or expects far less of, is attached by a treasurer
-     * from the Finances — the renter's insurer paying a damage the final
-     * settlement has not charged yet is theirs to attach. The automatic
-     * pass keeps rule 1 around it: this row counts as absorbed, so an
-     * automatic share of the same receivable makes room and takes it back
+     * **Whole, even beyond what is still due, for a treasurer or an
+     * administrator only** (maintainer's decision, chantier #980 §2.6, the
+     * one exception to rule 1 of this class: the renter's insurer paying a
+     * damage the final settlement has not charged yet). Anyone else (a
+     * property manager, issue #1930) attaches **what the receivable still
+     * expects and no more**: a credit a few cents above it
+     * (MANUAL_PAYMENT_TOLERANCE_CENTS) is accepted but only the expected
+     * part is written, the cents stay on the movement — so a manager never
+     * records a surplus, and no later refund search is opened by it. The
+     * automatic pass keeps rule 1 around the row: it counts as absorbed, so
+     * an automatic share of the same receivable makes room and takes it back
      * when the amount due rises.
      *
      * **Everything paymentCandidatesFor() filtered on is checked again,
@@ -1442,11 +1435,18 @@ class ReceivableAllocationService
                 }
                 // Settled first, so a credit the communication matched in the
                 // meantime counts, and what is still expected is the current one.
-                $owedRefusal = $mayExceed
-                    ? null
-                    : self::owedRefusal($this->refreshAndSettle([$current])[$current->id], $amountCents);
-                if ($owedRefusal !== null) {
-                    throw new FinanceException($owedRefusal);
+                // A person who is no treasurer attaches what the receivable
+                // expects and no more: the few cents within the tolerance stay
+                // on the movement, so nothing is ever recorded as a surplus
+                // that a later refund search could be opened by.
+                $attached = $amountCents;
+                if (!$mayExceed) {
+                    $settlement = $this->refreshAndSettle([$current])[$current->id];
+                    $owedRefusal = self::owedRefusal($settlement, $amountCents);
+                    if ($owedRefusal !== null) {
+                        throw new FinanceException($owedRefusal);
+                    }
+                    $attached = min($amountCents, self::expectedCents($settlement));
                 }
                 $refusal = $this->paymentRefusal(
                     $credit,
@@ -1462,7 +1462,7 @@ class ReceivableAllocationService
                 $this->allocationRepository->create(
                     $credit->id,
                     $current->id,
-                    $amountCents,
+                    $attached,
                     ReceivableAllocation::SOURCE_MANUAL,
                     $actorUserAccountId
                 );
@@ -1471,7 +1471,7 @@ class ReceivableAllocationService
                 // the next read (rule 1 counts this row as absorbed).
                 $this->reconcileReceivable($current);
 
-                return $amountCents;
+                return $attached;
             }
         );
     }
