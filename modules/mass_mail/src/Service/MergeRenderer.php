@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\MassMail\Service;
 
+use Core\Security\HtmlSanitizer;
 use Core\Template\TokenEngine;
 use Core\Template\TokenSyntax;
 
@@ -40,6 +41,18 @@ use Core\Template\TokenSyntax;
  * preview shows it and findUnknownTokens() reports it, rather than the
  * block disappearing without a word.
  *
+ * **The merged body is sanitized AGAIN, once the row is merged** (issue
+ * #1929). The save-time pass cleaned a body that still held its sections,
+ * and resolving a section is a cut between two positions of the HTML
+ * STRING: a marker placed inside an attribute — `<a title="{{#c}}">` …
+ * `{{/c}}"` — removed one quote out of two and turned what the sanitizer
+ * had read as inert text into live markup, shown unescaped on the family's
+ * page, in the editor's preview and in the e-mail itself. A cut made on a
+ * string can produce anything, so the only text that is ever trusted is the
+ * one the sanitizer has read AFTER the cut: renderHtml() ends with it,
+ * which also checks the scheme of a value substituted into a link
+ * (`javascript:` in a cell) that the save-time pass could not know.
+ *
  * **The token machinery itself is Core\Template\TokenEngine** — the
  * pattern, the percent-encoded rescue, the unknown-token report and the
  * escaping at substitution, all of it shared with the rental module's
@@ -51,8 +64,11 @@ class MergeRenderer
 {
     private readonly TokenEngine $engine;
 
-    public function __construct()
+    private readonly HtmlSanitizer $sanitizer;
+
+    public function __construct(?HtmlSanitizer $sanitizer = null)
     {
+        $this->sanitizer = $sanitizer ?? new HtmlSanitizer();
         // Free text: a token names a column header — « Prénom 1 »,
         // « Référence du billet » — with spaces and accents, chosen by
         // whoever built the file.
@@ -79,7 +95,8 @@ class MergeRenderer
      */
     public function renderHtml(string $template, array $data): string
     {
-        return $this->render($this->resolveSections($template, $data), $data, true);
+        // Last, and on the final text: see the class docblock (issue #1929).
+        return $this->sanitizer->sanitize($this->render($this->resolveSections($template, $data), $data, true));
     }
 
     /**

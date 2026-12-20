@@ -3371,7 +3371,7 @@ per-message in `Task\SendBatchHandler`, at actual send time, via
 `Service\MergeRenderer`: `{{tokens}}` matched case-insensitively against
 headers, every substituted body value **always HTML-escaped** (file cells
 are arbitrary input landing inside the sanitized body), subject rendered
-as plain text, unknown tokens left visible rather than silently swallowed.
+as plain text, unknown tokens left visible rather than silently swallowed. `renderHtml()` ends with `Core\Security\HtmlSanitizer` on the **merged** text (#1929): a section is a cut on the HTML string, so what the save-time pass cleaned is no longer what is output once the cut is made — the preview, the family's "as sent" page and the e-mail all go through that one method.
 Test mode gains a per-recipient preview (`GET
 /mass-mail/{id}/merge-preview?offset=N`, `getMergePreview()`) that pages
 through rows with real substituted values and surfaces unknown tokens and

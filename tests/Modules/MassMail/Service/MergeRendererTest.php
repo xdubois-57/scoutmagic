@@ -187,7 +187,8 @@ class MergeRendererTest extends TestCase
         yield 'stray opener before an empty section' => [
             '{{#Remarque}} texte {{#Note}}corps{{/Note}}',
             ['Remarque' => 'oui', 'Note' => ''],
-            '{{#Remarque}} texte ',
+            // The merged body goes through the sanitizer last (#1929), which trims it.
+            '{{#Remarque}} texte',
         ];
         yield 'nested markers remain literal inside a filled outer section' => [
             '{{#Remarque}}avant {{#Note}}interne{{/Note}} après{{/Remarque}}',
@@ -314,6 +315,104 @@ class MergeRendererTest extends TestCase
         $this->assertStringNotContainsString('<script>', $rendered);
     }
 
+    // ── a section cut must not make markup out of text (issue #1929) ────
+
+    /**
+     * Resolving a section cuts the HTML STRING between two positions. With
+     * the opening marker inside an attribute and the closing one after it,
+     * the cut removes the end of the attribute and its tag, and the text the
+     * save-time sanitizer had read as text (quotes and `onmouseover=` in a
+     * paragraph) lands inside a tag. The merged body is sanitized again, so
+     * whatever the cut produces is read as HTML before it is trusted.
+     *
+     * The bodies are what an author types; the test stores them the way the
+     * save does — through the real sanitizer — so each one is a body the
+     * application would really hold.
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function bodiesWhoseSectionsCutAcrossAnAttribute(): iterable
+    {
+        yield 'marker in a link, closing marker in the text after it' => [
+            '<p><a href="{{#c}}">x</a>{{/c}}" onmouseover=alert(1) data-x="a">fin</p>',
+        ];
+        yield 'marker in a title, closing marker in the text before the next tag' => [
+            '<p>Bonjour {{#c}}</p><a title="{{/c}}&quot; onmouseover=&quot;alert(1)&quot; x=&quot;" '
+            . 'href="https://example.org">x</a><p>fin</p>',
+        ];
+        yield 'two attributes, the second one is cut' => [
+            '<p><a title="{{#c}}">x</a><a title="{{/c}}" href="https://example.org">y</a>'
+            . ' <img src=x onerror=alert(1)></p>',
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('bodiesWhoseSectionsCutAcrossAnAttribute')]
+    public function testASectionCutAcrossAnAttributeNeverYieldsLiveMarkup(string $authorText): void
+    {
+        $stored = (new \Core\Security\HtmlSanitizer())->sanitize($authorText);
+
+        foreach ([['c' => ''], ['c' => 'rempli']] as $row) {
+            $this->assertNoLiveMarkupBeyondTheSanitizersAllowlist($this->renderer->renderHtml($stored, $row));
+        }
+    }
+
+    /** A value placed in a link is read for its scheme too: the cell is a stranger's. */
+    public function testAValueWithAScriptSchemeNeverReachesALink(): void
+    {
+        $values = ['javascript:alert(1)', 'JaVa' . "\t" . 'Script:alert(1)', 'vbscript:x', 'data:text/html,<b>x</b>'];
+        foreach ($values as $value) {
+            $rendered = $this->renderer->renderHtml('<p><a href="{{Lien}}">ici</a></p>', ['Lien' => $value]);
+
+            $this->assertStringNotContainsStringIgnoringCase('script:', $rendered, $value);
+            $this->assertStringNotContainsString('data:', $rendered, $value);
+            $this->assertStringContainsString('ici', $rendered);
+        }
+    }
+
+    public function testAnOrdinaryLinkValueIsKept(): void
+    {
+        $rendered = $this->renderer->renderHtml(
+            '<p><a href="{{Lien}}">ici</a></p>',
+            ['Lien' => 'https://example.org/page?a=1&b=2']
+        );
+
+        $this->assertSame('<p><a href="https://example.org/page?a=1&amp;b=2">ici</a></p>', $rendered);
+    }
+
+    /** A body that was already clean comes out of the merge as it went in. */
+    public function testACleanBodyIsLeftAsItIsByTheFinalSanitization(): void
+    {
+        $body = '<p>Bonjour <strong>{{Nom}}</strong>,</p><ul><li>un</li><li>deux</li></ul>'
+            . '<p><a href="https://example.org" title="Site">lien</a> &amp; <em>fin</em></p>'
+            . '{{#Solde}}<p>Solde : {{Solde}}</p>{{/Solde}}';
+
+        $this->assertSame(
+            '<p>Bonjour <strong>Élise</strong>,</p><ul><li>un</li><li>deux</li></ul>'
+            . '<p><a href="https://example.org" title="Site">lien</a> &amp; <em>fin</em></p><p>Solde : 12 EUR</p>',
+            $this->renderer->renderHtml($body, ['Nom' => 'Élise', 'Solde' => '12 EUR'])
+        );
+    }
+
+    private function assertNoLiveMarkupBeyondTheSanitizersAllowlist(string $html): void
+    {
+        $doc = \Dom\HTMLDocument::createFromString('<body>' . $html . '</body>', LIBXML_NOERROR, 'UTF-8');
+        $allowedAttributes = ['href', 'title', 'target', 'rel', 'src', 'alt', 'width', 'height'];
+        foreach ($doc->querySelectorAll('*') as $element) {
+            $this->assertNotContains(
+                strtolower($element->localName),
+                ['form', 'meta', 'input', 'script', 'iframe'],
+                'an element the text never carried: ' . $html
+            );
+            foreach ($element->attributes as $attribute) {
+                $this->assertContains(
+                    strtolower($attribute->name),
+                    $allowedAttributes,
+                    'an attribute the sanitizer would never keep: ' . $html
+                );
+            }
+        }
+    }
+
     // ── tokens that went through a URL attribute ────────────────────────
 
     /**
@@ -356,7 +455,7 @@ class MergeRendererTest extends TestCase
 
         $this->assertSame([
             'filled' => '{{Autre}} <p>Élise &lt;&amp;&gt;</p>',
-            'empty' => '{{Autre}} ',
+            'empty' => '{{Autre}}',
             'missing' => [],
         ], [
             'filled' => $this->renderer->renderHtml($template, ['Prénom 1' => 'Camille', 'Nom' => 'Élise <&>']),
