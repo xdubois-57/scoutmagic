@@ -571,12 +571,12 @@ class CalendarPublicControllerTest extends TestCase
             $calendar->id,
             'Réunion du staff',
             '2099-01-01',
-            null,
-            null,
-            'Chez Alex',
-            'Ordre du jour confidentiel',
-            null,
-            null
+            endDate: null,
+            startTime: null,
+            endTime: null,
+            location: 'Chez Alex',
+            description: 'Ordre du jour confidentiel',
+            createdBy: null
         );
 
         return [$sectionId, $calendar->id];
@@ -616,15 +616,29 @@ class CalendarPublicControllerTest extends TestCase
         }
     }
 
-    /** The witness: the same calendar is read by the role it is reserved to. */
-    public function testAnAnimateurReadsAChiefsCalendarBySectionParamAndAChefDUniteAnAdminOne(): void
+    /**
+     * The witness: the same calendar is read by the role it is reserved to,
+     * place and description included.
+     *
+     * @return array<string, array{string, string}> [visibility, role of the reader]
+     */
+    public static function reservedCalendarAndItsReader(): array
     {
-        [$sectionId] = $this->sectionCalendarWithAnEvent('chief');
+        return [
+            'animateur reads a calendar reserved to the animateurs' => ['chief', 'chief'],
+            'chef d\'unité reads a calendar reserved to the chefs d\'unité' => ['admin', 'admin'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('reservedCalendarAndItsReader')]
+    public function testTheRoleACalendarIsReservedToReadsItBySectionParam(string $visibility, string $role): void
+    {
+        [$sectionId] = $this->sectionCalendarWithAnEvent($visibility);
 
         if (session_status() === PHP_SESSION_NONE) {
             session_start();
         }
-        AuthSession::login(1, 'chief@test.be', 'chief');
+        AuthSession::login(1, $role . '@test.be', $role);
         try {
             $body = $this->controller->index(
                 new Request('GET', '/calendar', ['section' => (string) $sectionId], [], [], []),
@@ -635,6 +649,7 @@ class CalendarPublicControllerTest extends TestCase
         }
 
         $this->assertStringContainsString('Réunion du staff', $body);
+        $this->assertStringContainsString('Chez Alex', $body, 'the place is rendered: its absence above means something');
     }
 
     public function testAVisitorStillReadsAPublicSectionCalendarBySectionParam(): void
