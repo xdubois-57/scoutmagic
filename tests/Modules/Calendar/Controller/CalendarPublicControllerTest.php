@@ -649,7 +649,7 @@ class CalendarPublicControllerTest extends TestCase
         }
 
         $this->assertStringContainsString('Réunion du staff', $body);
-        $this->assertStringContainsString('Chez Alex', $body, 'the place is rendered: its absence above means something');
+        $this->assertStringContainsString('Chez Alex', $body, 'the place is rendered, so its absence means something');
     }
 
     public function testAVisitorStillReadsAPublicSectionCalendarBySectionParam(): void
