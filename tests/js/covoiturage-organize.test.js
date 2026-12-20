@@ -380,6 +380,41 @@ describe('covoiturage-organize', () => {
             }
         });
 
+        it('unchecks the box at once when the pin moves, before the server answers', async () => {
+            vi.useFakeTimers();
+            try {
+                buildForm({ address: 'Les Marnières (Ohain)', divergingIds: '1', lat: '50.7', lng: '4.45' });
+                document.getElementById('carpool-events').dataset.selected = JSON.stringify([{ id: 1, label: 'Fête' }]);
+                await load();
+                window.ScoutMagicApi.getJson = vi.fn(() => new Promise(() => {}));
+                sync().checked = true;
+
+                const latitude = /** @type {HTMLInputElement} */ (document.querySelector('[data-point-picker-latitude]'));
+                latitude.value = '50.9';
+                document.dispatchEvent(new CustomEvent('point-picker:change'));
+
+                // A save sent now, the timer and the answer still pending.
+                expect(sync().checked).toBe(false);
+                expect(window.ScoutMagicApi.getJson).not.toHaveBeenCalled();
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it('unchecks the box at once when an event joins the selection, even one that agrees', async () => {
+            buildForm({ address: 'Les Marnières (Ohain)', divergingIds: '1' });
+            document.getElementById('carpool-events').dataset.selected = JSON.stringify([{ id: 1, label: 'Fête' }]);
+            await load();
+            window.ScoutMagicApi.getJson = vi.fn(() => new Promise(() => {}));
+            sync().checked = true;
+
+            document.getElementById('carpool-events').dispatchEvent(new CustomEvent('search-picker:change', {
+                detail: { selected: [{ id: 1, label: 'Fête' }, { id: 2, label: 'Camp' }] },
+            }));
+
+            expect(sync().checked).toBe(false);
+        });
+
         it('still fills the address from the events when a point change overtakes their answer', async () => {
             vi.useFakeTimers();
             try {

@@ -162,9 +162,31 @@
 
         /** @type {string[]} the events chosen now — those the page opened with, until the picker says otherwise */
         var ids = openingIds(picker);
+        /** The destination as it stands: the address and the point. */
+        function place() {
+            return folded(addressField.value)
+                + '|' + (lat ? lat.value.trim() : '') + ',' + (lng ? lng.value.trim() : '');
+        }
         var shownIds = part(zone, '[data-carpool-divergent-events]')?.dataset.ids || '';
-        var shown = shownIds + '|' + folded(addressField.value)
-            + '|' + (lat ? lat.value.trim() : '') + ',' + (lng ? lng.value.trim() : '');
+        var shown = shownIds + '|' + ids.join(',') + '|' + place();
+        /** The destination and the selection the box was last shown for. */
+        var shownPlace = place();
+        var shownSelection = ids.join(',');
+
+        /**
+         * Unchecks the box as soon as the destination or the selection it
+         * was shown for changes, without waiting for the server: a form
+         * sent in between must not carry an earlier consent (#1894).
+         */
+        function withdraw() {
+            if (place() === shownPlace && ids.join(',') === shownSelection) {
+                return;
+            }
+            var box = /** @type {HTMLInputElement|null} */ (zone.querySelector('#carpool-sync-events'));
+            if (box) {
+                box.checked = false;
+            }
+        }
 
         var asked = 0;
         /** An events' fill not applied yet — a later refresh carries it on. */
@@ -212,10 +234,11 @@
             // Everything the box would copy: the events, the address and
             // the point — a pin moved is a new destination to confirm.
             var key = state.diverging.map(function (event) { return String(event.id); }).join(',')
-                + '|' + folded(addressField.value)
-                + '|' + (lat ? lat.value.trim() : '') + ',' + (lng ? lng.value.trim() : '');
+                + '|' + ids.join(',') + '|' + place();
             var changed = key !== shown;
             shown = key;
+            shownPlace = place();
+            shownSelection = ids.join(',');
             // The server's answer counts the point the save adopts from an
             // event; the field covers an answer that did not come.
             showPlace(zone, state, state.has_point || (!!lat && lat.value.trim() !== ''), changed);
@@ -224,6 +247,7 @@
         var pending = 0;
         /** A change of address or point, asked once it settles. */
         function later() {
+            withdraw();
             clearTimeout(pending);
             pending = window.setTimeout(function () { void refresh(false); }, 300);
         }
@@ -233,6 +257,7 @@
             ids = (detail.selected || []).map(function (/** @type {{id: number}} */ row) {
                 return String(row.id);
             });
+            withdraw();
             void refresh(true);
         });
         addressField.addEventListener('change', later);
