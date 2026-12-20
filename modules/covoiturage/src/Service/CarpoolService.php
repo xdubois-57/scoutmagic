@@ -440,7 +440,8 @@ class CarpoolService
      *     locations: list<string>,
      *     diverging: list<array{id: int, title: string, location: string}>,
      *     blocked: list<string>,
-     *     points: list<array{location: string, latitude: float, longitude: float, manual: bool}>
+     *     points: list<array{location: string, latitude: float, longitude: float, manual: bool}>,
+     *     has_point: bool
      * }
      */
     public function locationState(array $eventIds, string $address, ?GeoPoint $point, CarpoolViewer $viewer): array
@@ -479,6 +480,10 @@ class CarpoolService
             ], $diverging),
             'blocked' => $diverging === [] ? [] : $this->blockedTitles($diverging, $viewer),
             'points' => $points,
+            // Whether the save will hold a point — the form's, or the one it
+            // adopts from an event — which is what the box's sentence about
+            // removing the events' point depends on.
+            'has_point' => $point !== null,
         ];
     }
 

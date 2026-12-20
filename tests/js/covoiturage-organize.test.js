@@ -283,6 +283,16 @@ describe('covoiturage-organize', () => {
             expect(document.querySelector('[data-carpool-sync-no-point]').classList.contains('d-none')).toBe(false);
         });
 
+        it('keeps the « point retiré » sentence hidden when the save adopts an event\'s point', async () => {
+            buildForm({ address: 'Les Marnières (Ohain)' });
+            await load();
+
+            await answer({ ...DIVERGING, has_point: true }, chooseOne);
+
+            expect(divergence().classList.contains('d-none')).toBe(false);
+            expect(document.querySelector('[data-carpool-sync-no-point]').classList.contains('d-none')).toBe(true);
+        });
+
         it('names an event without a location', async () => {
             buildForm({ address: 'Les Marnières (Ohain)' });
             await load();

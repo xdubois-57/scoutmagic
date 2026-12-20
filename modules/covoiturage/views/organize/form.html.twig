@@ -161,7 +161,7 @@
                 </div>
                 <p class="mb-0 mt-1" id="carpool-sync-consequence">
                     <span data-carpool-sync-consequence>À l'enregistrement, l'adresse et le point du covoiturage remplaceront la localisation de ces évènements dans le calendrier ; aucun autre champ ne change, et les familles abonnées en sont averties comme pour toute modification du lieu.</span>
-                    <span class="{{ values.latitude|default('') is empty ? '' : 'd-none' }}" data-carpool-sync-no-point>Le covoiturage n'a pas de point sur la carte : celui de ces évènements sera retiré, puis recherché à partir de la nouvelle adresse.</span>
+                    <span class="{{ location_state.has_point|default(false) ? 'd-none' : '' }}" data-carpool-sync-no-point>Le covoiturage n'a pas de point sur la carte : celui de ces évènements sera retiré, puis recherché à partir de la nouvelle adresse.</span>
                     <span class="{{ sync_blocked ? '' : 'd-none' }}" data-carpool-sync-blocked>{{ location_state.blocked_message|default('') }}</span>
                 </p>
             </div>

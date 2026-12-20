@@ -660,6 +660,7 @@ final class CovoiturageRbacTest extends TestCase
                 'blocked' => [],
                 'blocked_message' => '',
                 'points' => [],
+                'has_point' => false,
                 'dates' => ['outbound' => '2027-10-09', 'return' => '2027-10-12'],
             ],
             json_decode($response->getBody(), true)

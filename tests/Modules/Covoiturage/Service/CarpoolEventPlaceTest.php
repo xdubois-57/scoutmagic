@@ -283,4 +283,22 @@ final class CarpoolEventPlaceTest extends TestCase
 
         $this->assertSame([2], array_column($state['diverging'], 'id'));
     }
+
+    /**
+     * The sentence « celui de ces évènements sera retiré » holds only when the
+     * save keeps no point: one adopted from an event of the same text counts.
+     */
+    public function testTheFormStateCountsThePointTheSaveWillAdopt(): void
+    {
+        $service = $this->service([
+            self::event(1, self::OHAIN, new GeoPoint(50.7, 4.45), true),
+            self::event(2, 'Local'),
+        ], new FakeEventLocationWriter([1, 2]));
+
+        $adopted = $service->locationState([1, 2], self::OHAIN, null, H::viewer(1, Role::CHIEF));
+        $none = $service->locationState([1, 2], 'Ailleurs', null, H::viewer(1, Role::CHIEF));
+
+        $this->assertTrue($adopted['has_point']);
+        $this->assertFalse($none['has_point']);
+    }
 }

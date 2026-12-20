@@ -53,6 +53,7 @@ class CalendarChiefControllerTest extends TestCase
 {
     private \PDO $pdo;
     private CalendarChiefController $controller;
+    private \Twig\Environment $twig;
     private CalendarService $calendarService;
     private CalendarEventRepository $eventRepository;
     private CalendarRepository $calendarRepository;
@@ -134,6 +135,7 @@ class CalendarChiefControllerTest extends TestCase
         $twig->addGlobal('current_path', '/chefs/calendar');
         $twig->addGlobal('route_breadcrumb', ['label' => 'Calendrier', 'parents' => ['Espace animateurs']]);
         $twig->addGlobal('csp_nonce', 'test-nonce');
+        $this->twig = $twig;
 
         $calendarPickerService = new CalendarPickerService($this->calendarService, $personalFeedService);
 
@@ -811,14 +813,47 @@ class CalendarChiefControllerTest extends TestCase
         $this->assertFalse($this->eventRepository->calendarHasEvents($calendar->id));
     }
 
+    /**
+     * Through the router, at the route's own role_min (module.json): a chief
+     * is answered, an intendant — one level below — is refused.
+     */
     public function testTheAddressLookupWithoutGeocodingSaysItIsUnavailable(): void
     {
-        $response = $this->controller->locateAddress(new Request('GET', '/chefs/calendar/adresse', ['q' => 'Ohain'], [], [], []), []);
+        AuthSession::login(1, 'chief@test.be', 'chief');
 
+        $response = $this->addressFrontController()->handle(new Request('GET', '/chefs/calendar/adresse', ['q' => 'Ohain'], [], [], []));
+
+        $this->assertSame(200, $response->getStatusCode());
         $this->assertSame(
             ['success' => true, 'found' => false, 'reason' => \Core\Geo\AddressLookup::UNAVAILABLE],
             json_decode($response->getBody(), true)
         );
+    }
+
+    public function testTheAddressLookupIsRefusedBelowChief(): void
+    {
+        AuthSession::login(1, 'intendant@test.be', 'intendant');
+
+        $response = $this->addressFrontController()->handle(new Request('GET', '/chefs/calendar/adresse', ['q' => 'Ohain'], [], [], []));
+
+        $this->assertSame(403, $response->getStatusCode());
+    }
+
+    private function addressFrontController(): \Core\Http\FrontController
+    {
+        $manifest = json_decode((string) file_get_contents(dirname(__DIR__, 4) . '/modules/calendar/module.json'), true);
+        $route = array_values(array_filter(
+            $manifest['routes'],
+            static fn(array $r): bool => $r['path'] === '/chefs/calendar/adresse'
+        ))[0];
+        $router = new \Core\Http\Router();
+        $router->addRoute('GET', $route['path'], CalendarChiefController::class, 'locateAddress', $route['role_min']);
+        $configFile = sys_get_temp_dir() . '/test_calendar_chief_' . uniqid() . '.php';
+        file_put_contents($configFile, "<?php\nreturn ['site_name' => 'Test', 'debug' => false];");
+        $frontController = new \Core\Http\FrontController($router, $this->twig, new \Core\Config\AppConfig($configFile));
+        $frontController->registerController(CalendarChiefController::class, $this->controller);
+
+        return $frontController;
     }
 
     private function dialogCalendarSelect(string $body): string

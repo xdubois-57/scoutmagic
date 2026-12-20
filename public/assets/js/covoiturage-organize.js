@@ -36,7 +36,7 @@
      * @typedef {{id: number, title: string, location: string}} DivergingEvent
      * @typedef {{location: string, latitude: number, longitude: number, manual: boolean}} EventPoint
      * @typedef {{locations: string[], diverging: DivergingEvent[], blocked: string[],
-     *   blocked_message: string, points: EventPoint[]}} PlaceState
+     *   blocked_message: string, points: EventPoint[], has_point: boolean}} PlaceState
      */
 
     /**
@@ -119,6 +119,7 @@
             blocked: ok && Array.isArray(data.blocked) ? data.blocked : [],
             blocked_message: ok && typeof data.blocked_message === 'string' ? data.blocked_message : '',
             points: ok && Array.isArray(data.points) ? data.points : [],
+            has_point: ok && data.has_point === true,
         };
     }
 
@@ -203,7 +204,9 @@
                 + '|' + folded(addressField.value);
             var changed = key !== shown;
             shown = key;
-            showPlace(zone, state, !!lat && lat.value.trim() !== '', changed);
+            // The server's answer counts the point the save adopts from an
+            // event; the field covers an answer that did not come.
+            showPlace(zone, state, state.has_point || (!!lat && lat.value.trim() !== ''), changed);
         }
 
         var pending = 0;

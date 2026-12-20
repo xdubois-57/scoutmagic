@@ -219,6 +219,7 @@ class CarpoolOrganizerController extends AbstractController
             'blocked' => $state['blocked'],
             'blocked_message' => $state['blocked'] !== [] ? CarpoolService::syncRefusal($state['blocked']) : '',
             'points' => $state['points'],
+            'has_point' => $state['has_point'],
             // The earliest start and the latest end, which the form puts
             // into dates still empty — never over one typed by hand (#692).
             'dates' => $this->service->eventDates($ids, $viewer),
@@ -340,12 +341,12 @@ class CarpoolOrganizerController extends AbstractController
      * @param array<string, mixed> $values
      * @param list<int> $eventIds
      * @return array{diverging: list<array{id: int, title: string, location: string}>, blocked: list<string>,
-     *     blocked_message: string}
+     *     blocked_message: string, has_point: bool}
      */
     private function locationStateOf(array $values, array $eventIds): array
     {
         if ($eventIds === []) {
-            return ['diverging' => [], 'blocked' => [], 'blocked_message' => ''];
+            return ['diverging' => [], 'blocked' => [], 'blocked_message' => '', 'has_point' => false];
         }
         $state = $this->service->locationState(
             array_map('intval', $eventIds),
@@ -358,6 +359,7 @@ class CarpoolOrganizerController extends AbstractController
             'diverging' => $state['diverging'],
             'blocked' => $state['blocked'],
             'blocked_message' => $state['blocked'] !== [] ? CarpoolService::syncRefusal($state['blocked']) : '',
+            'has_point' => $state['has_point'],
         ];
     }
 
