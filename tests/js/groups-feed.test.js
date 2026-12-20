@@ -14,7 +14,7 @@
 // document-level listener on top of every earlier one in the same file, so
 // a single click fires N handlers and the Nth tries to remove a wrapper an
 // earlier one already detached.
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 describe('groups.js dynamic reactions, in-place pagination and inline edit toggles', () => {
     // Imported ONCE for this whole block, deliberately — not per test.
@@ -1363,6 +1363,431 @@ describe('groups.js dynamic reactions, in-place pagination and inline edit toggl
     // (components.css). The fold is CSS gated on `.groups-js`, so a page
     // whose JavaScript never loaded keeps the picker visible and this
     // button hidden — the toggle is never the only way to react.
+    // Issue #1896: a reaction or a vote shows its new state at once, the
+    // server's fragment has the last word once every request on the block
+    // is answered, and a failure brings back the last confirmed state.
+    describe('optimistic reactions and votes', () => {
+        const EMOJI = { heart: '❤️', thumbs_up: '👍', laugh: '😂' };
+
+        /** A reactions block shaped like partials/reactions.html.twig renders it. */
+        function reactionsBlock(postId, own, counts) {
+            const tally = Object.keys(EMOJI).filter((key) => (counts[key] || 0) > 0).map((key) => `
+                <span class="groups-reaction-count${key === own ? ' groups-reaction-own' : ''}" title="${counts[key]}" data-reaction-key="${key}">
+                    <span aria-hidden="true">${EMOJI[key]}</span>${counts[key]}
+                </span>`).join('');
+            const forms = Object.keys(EMOJI).map((key) => `
+                <form method="post" action="/groups/1/posts/${postId}/react" class="d-inline groups-reaction-form">
+                    <input type="hidden" name="reaction" value="${key}">
+                    <input type="hidden" name="state" value="${key === own ? 'off' : 'on'}">
+                    <button type="submit" class="btn btn-sm groups-reaction-btn${key === own ? ' groups-reaction-btn-own' : ''}"
+                            aria-label="Réagir : ${key}" aria-pressed="${key === own ? 'true' : 'false'}">
+                        <span aria-hidden="true">${EMOJI[key]}</span>
+                    </button>
+                </form>`).join('');
+
+            return `
+                <div class="groups-reactions groups-post-action-line d-flex align-items-center gap-1" id="reactions-${postId}"
+                     data-reactors-url="/groups/1/posts/${postId}/reactions">
+                    ${tally ? `<button type="button" class="groups-reaction-tally" data-reactors-url="/groups/1/posts/${postId}/reactions">${tally}</button>` : ''}
+                    <div class="groups-reaction-picker">${forms}</div>
+                </div>`;
+        }
+
+        /** Every request a test left unanswered, settled after it. */
+        let unanswered = [];
+
+        // groups.js is imported once for this whole file, so a queue a test
+        // leaves waiting would hold the next test's taps on the same item.
+        afterEach(async () => {
+            unanswered.forEach((call) => call.reject(new TypeError('test over')));
+            unanswered = [];
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+
+        /** Each answer is held until the test releases it, in any order. */
+        function deferredFetch() {
+            const calls = [];
+            global.fetch = vi.fn((url, options) => new Promise((resolve, reject) => {
+                const call = { url, body: options.body, resolve, reject };
+                calls.push(call);
+                unanswered.push(call);
+            }));
+            return calls;
+        }
+
+        /** A vote is sent once the "whose answer?" question has resolved. */
+        function nextTick() {
+            return new Promise((resolve) => setTimeout(resolve, 0));
+        }
+
+        function answer(html) {
+            return { ok: true, json: () => Promise.resolve({ outcome: 'added', html }) };
+        }
+
+        function tallyOf(root) {
+            return [...root.querySelectorAll('.groups-reaction-count')].map((entry) => [
+                entry.dataset.reactionKey,
+                entry.textContent.trim(),
+                entry.classList.contains('groups-reaction-own'),
+            ]);
+        }
+
+        function button(postId, key) {
+            return document.querySelector(`#reactions-${postId} .groups-reaction-form input[value="${key}"]`).closest('form').querySelector('button');
+        }
+
+        it('lights the reaction and counts it before the server has answered, then takes the server\'s fragment', async () => {
+            document.body.innerHTML = reactionsBlock(9, null, { heart: 2 });
+            const calls = deferredFetch();
+
+            button(9, 'thumbs_up').click();
+
+            const block = document.getElementById('reactions-9');
+            expect(button(9, 'thumbs_up').getAttribute('aria-pressed')).toBe('true');
+            expect(button(9, 'thumbs_up').classList.contains('groups-reaction-btn-own')).toBe(true);
+            expect(tallyOf(block)).toEqual([['heart', '❤️2', false], ['thumbs_up', '👍1', true]]);
+            // The next tap on it asks to take it off.
+            expect(button(9, 'thumbs_up').closest('form').querySelector('input[name="state"]').value).toBe('off');
+            expect(block.getAttribute('aria-busy')).toBe('true');
+            // The request asks for the state the member saw before tapping.
+            expect(calls[0].body.get('state')).toBe('on');
+
+            calls[0].resolve(answer('<div class="groups-reactions" id="server-fragment"></div>'));
+            await vi.waitFor(() => expect(document.getElementById('server-fragment')).not.toBeNull());
+            expect(document.getElementById('reactions-9')).toBeNull();
+        });
+
+        it('moves the member\'s count from the reaction given up to the one taken, and draws a tally that was not there', async () => {
+            document.body.innerHTML = reactionsBlock(9, 'heart', { heart: 1 });
+            deferredFetch();
+
+            button(9, 'laugh').click();
+
+            expect(tallyOf(document.getElementById('reactions-9'))).toEqual([['laugh', '😂1', true]]);
+            expect(button(9, 'heart').getAttribute('aria-pressed')).toBe('false');
+
+            document.body.innerHTML = reactionsBlock(10, null, {});
+            deferredFetch();
+            button(10, 'heart').click();
+
+            const tally = document.querySelector('#reactions-10 .groups-reaction-tally');
+            expect(tally).not.toBeNull();
+            expect(tally.dataset.reactorsUrl).toBe('/groups/1/posts/10/reactions');
+            expect(tallyOf(document.getElementById('reactions-10'))).toEqual([['heart', '❤️1', true]]);
+        });
+
+        it('removes the tally when the last reaction is taken back', () => {
+            document.body.innerHTML = reactionsBlock(9, 'heart', { heart: 1 });
+            deferredFetch();
+
+            button(9, 'heart').click();
+
+            expect(document.querySelector('#reactions-9 .groups-reaction-tally')).toBeNull();
+            expect(button(9, 'heart').getAttribute('aria-pressed')).toBe('false');
+        });
+
+        it('brings the confirmed state back when the server refuses, and says why', async () => {
+            document.body.innerHTML = reactionsBlock(9, null, { heart: 2 });
+            const calls = deferredFetch();
+
+            button(9, 'heart').click();
+            expect(tallyOf(document.getElementById('reactions-9'))).toEqual([['heart', '❤️3', true]]);
+
+            calls[0].resolve({ ok: false, json: () => Promise.resolve({ error: 'Ce groupe est fermé.' }) });
+            await vi.waitFor(() => expect(lastToastText()).toBe('Ce groupe est fermé.'));
+
+            expect(tallyOf(document.getElementById('reactions-9'))).toEqual([['heart', '❤️2', false]]);
+            expect(button(9, 'heart').getAttribute('aria-pressed')).toBe('false');
+            expect(document.getElementById('reactions-9').hasAttribute('aria-busy')).toBe(false);
+        });
+
+        it('sends quick taps on one item one at a time, in order, and draws only the last answer', async () => {
+            document.body.innerHTML = reactionsBlock(9, null, {});
+            const calls = deferredFetch();
+
+            button(9, 'heart').click();
+            button(9, 'heart').click();
+
+            // The second tap is drawn at once, but waits for the first answer.
+            expect(button(9, 'heart').getAttribute('aria-pressed')).toBe('false');
+            expect(calls).toHaveLength(1);
+
+            calls[0].resolve(answer('<div class="groups-reactions" id="first-answer"></div>'));
+            await vi.waitFor(() => expect(calls).toHaveLength(2));
+            expect(calls[0].body.get('state')).toBe('on');
+            expect(calls[1].body.get('state')).toBe('off');
+            // An earlier answer never overwrites the later intent.
+            expect(document.getElementById('first-answer')).toBeNull();
+
+            calls[1].resolve(answer('<div class="groups-reactions" id="second-answer"></div>'));
+            await vi.waitFor(() => expect(document.getElementById('second-answer')).not.toBeNull());
+        });
+
+        it('drops the taps queued behind a lost answer and goes back to the last confirmed state', async () => {
+            document.body.innerHTML = reactionsBlock(9, null, {});
+            const calls = deferredFetch();
+
+            button(9, 'heart').click();
+            button(9, 'laugh').click();
+            button(9, 'laugh').click();
+
+            calls[0].resolve(answer(reactionsBlock(9, 'heart', { heart: 1 })));
+            await vi.waitFor(() => expect(calls).toHaveLength(2));
+            calls[1].reject(new TypeError('Failed to fetch'));
+
+            await vi.waitFor(() => expect(lastToastText()).toContain('Connexion perdue'));
+            // The first tap is the last one the server confirmed; the
+            // third was never sent.
+            expect(calls).toHaveLength(2);
+            expect(tallyOf(document.getElementById('reactions-9'))).toEqual([['heart', '❤️1', true]]);
+        });
+
+        it('never holds up another item while one is waiting', () => {
+            document.body.innerHTML = reactionsBlock(9, null, {}) + reactionsBlock(10, null, {});
+            const calls = deferredFetch();
+
+            button(9, 'heart').click();
+            button(10, 'heart').click();
+
+            expect(calls.map((call) => call.url)).toEqual([
+                expect.stringContaining('/groups/1/posts/9/react'),
+                expect.stringContaining('/groups/1/posts/10/react'),
+            ]);
+        });
+
+        /**
+         * A poll shaped like partials/poll.html.twig renders it.
+         *
+         * @param {{multiple?: boolean, total: number, options: Array<[number, number, boolean, string?]>, ownByMember?: object, voter?: string}} poll
+         *        options: [id, votes, lit, state?]
+         */
+        function pollBlock(poll) {
+            const memberScope = poll.ownByMember !== undefined;
+            const picker = poll.picker ? `
+                <div class="groups-poll-voter"><select id="poll-voter-9">${poll.picker.map((id) => `<option value="${id}">Membre ${id}</option>`).join('')}</select></div>` : '';
+            const rows = poll.options.map(([id, votes, lit, state]) => {
+                const percent = poll.total > 0 ? Math.min(100, Math.round(votes * 100 / poll.total)) : 0;
+                return `
+                    <div class="mb-1">
+                        <form method="post" action="/groups/1/posts/9/vote" class="groups-poll-form m-0">
+                            <input type="hidden" name="option_id" value="${id}">
+                            ${memberScope ? `<input type="hidden" name="voter_member_id" value="${poll.voter ?? ''}" class="groups-poll-voter-input">` : ''}
+                            <input type="hidden" name="state" value="${state ?? (lit ? 'off' : 'on')}" class="groups-poll-state-input">
+                            <button type="submit" class="btn btn-sm ${lit ? 'btn-primary' : 'btn-outline-secondary'}" aria-pressed="${lit ? 'true' : 'false'}">
+                                <span>Option ${id}</span>
+                                <span class="small ms-2 groups-poll-count">${votes} · ${percent} %</span>
+                            </button>
+                        </form>
+                        <div class="progress mt-1" aria-hidden="true"><div class="progress-bar" style="width: ${percent}%;"></div></div>
+                    </div>`;
+            }).join('');
+            const noun = memberScope ? 'membre' : 'personne';
+
+            return `
+                <div class="groups-poll" data-post-id="9" data-multiple="${poll.multiple ? '1' : '0'}"
+                     ${memberScope ? `data-own-by-member='${JSON.stringify(poll.ownByMember)}'` : ''}>
+                    ${picker}
+                    ${rows}
+                    <p><span class="groups-poll-total" data-total="${poll.total}" data-noun="${noun}">${poll.total} ${noun}${poll.total > 1 ? 's' : ''} ${poll.total > 1 ? 'ont' : 'a'} répondu</span> · plusieurs choix possibles</p>
+                </div>`;
+        }
+
+        function optionButton(id) {
+            return document.querySelector(`.groups-poll-form input[name="option_id"][value="${id}"]`).closest('form').querySelector('button');
+        }
+
+        function shownCounts() {
+            return [...document.querySelectorAll('.groups-poll-count')].map((count) => count.textContent);
+        }
+
+        it('moves a single answer at once: the pressed option, the votes and the percentages', async () => {
+            document.body.innerHTML = pollBlock({ total: 4, options: [[1, 3, true], [2, 1, false]] });
+            const calls = deferredFetch();
+
+            optionButton(2).click();
+
+            await nextTick();
+
+            expect(optionButton(1).getAttribute('aria-pressed')).toBe('false');
+            expect(optionButton(2).getAttribute('aria-pressed')).toBe('true');
+            expect(optionButton(2).classList.contains('btn-primary')).toBe(true);
+            expect(shownCounts()).toEqual(['2 · 50 %', '2 · 50 %']);
+            expect(document.querySelector('.groups-poll-total').textContent).toBe('4 personnes ont répondu');
+            expect(document.querySelectorAll('.progress-bar')[1].style.width).toBe('50%');
+            expect(calls[0].body.get('state')).toBe('on');
+        });
+
+        it('counts a first answer as one more respondent, and taking the last one back as one fewer', async () => {
+            document.body.innerHTML = pollBlock({ multiple: true, total: 1, options: [[1, 1, false], [2, 0, false]] });
+            deferredFetch();
+
+            optionButton(1).click();
+
+            await nextTick();
+            expect(shownCounts()).toEqual(['2 · 100 %', '0 · 0 %']);
+            expect(document.querySelector('.groups-poll-total').textContent).toBe('2 personnes ont répondu');
+
+            optionButton(2).click();
+
+            await nextTick();
+            // Out of respondents, not ballots: a multiple-answer poll may
+            // add up past 100.
+            expect(shownCounts()).toEqual(['2 · 100 %', '1 · 50 %']);
+
+            optionButton(1).click();
+
+            await nextTick();
+            optionButton(2).click();
+            await nextTick();
+            expect(shownCounts()).toEqual(['1 · 100 %', '0 · 0 %']);
+            expect(document.querySelector('.groups-poll-total').textContent).toBe('1 personne a répondu');
+        });
+
+        it('leaves a single answer alone when it is tapped again', async () => {
+            document.body.innerHTML = pollBlock({ total: 1, options: [[1, 1, true], [2, 0, false]] });
+            deferredFetch();
+
+            optionButton(1).click();
+
+            await nextTick();
+
+            expect(optionButton(1).getAttribute('aria-pressed')).toBe('true');
+            expect(shownCounts()).toEqual(['1 · 100 %', '0 · 0 %']);
+        });
+
+        it('answers for the member chosen, keeping a sibling\'s ballot lit', async () => {
+            // Member 3 holds option 1; the account now answers for member 5.
+            document.body.innerHTML = pollBlock({
+                total: 1,
+                ownByMember: { 3: [1] },
+                voter: '5',
+                options: [[1, 1, true, 'on'], [2, 0, false]],
+            });
+            deferredFetch();
+
+            optionButton(2).click();
+
+            await nextTick();
+
+            expect(optionButton(1).getAttribute('aria-pressed')).toBe('true');
+            expect(optionButton(2).getAttribute('aria-pressed')).toBe('true');
+            expect(JSON.parse(document.querySelector('.groups-poll').dataset.ownByMember)).toEqual({ 3: [1], 5: [2] });
+            expect(shownCounts()).toEqual(['1 · 50 %', '1 · 50 %']);
+            expect(document.querySelector('.groups-poll-total').textContent).toBe('2 membres ont répondu');
+        });
+
+        // A vote waits in the "whose answer?" dialog while an earlier one
+        // on the same poll is refused and the block redrawn: the vote goes
+        // to the live block, and its failure never brings back the refused
+        // one's provisional state as if confirmed.
+        it('casts a vote chosen in an open dialog on the poll as it is now, not the one it was opened on', async () => {
+            document.body.innerHTML = pollBlock({
+                total: 0,
+                ownByMember: {},
+                picker: ['3', '5'],
+                voter: '3',
+                options: [[1, 0, false], [2, 0, false]],
+            }) + `
+                <div class="modal" id="groups-detail-modal"></div>
+                <h2 id="groups-detail-modal-title"></h2>
+                <div id="groups-detail-modal-body"></div>`;
+            // The confirmed state: nothing held, no busy mark.
+            const confirmed = () => {
+                expect(document.querySelectorAll('.groups-poll')).toHaveLength(1);
+                expect(document.querySelector('.groups-poll').hasAttribute('aria-busy')).toBe(false);
+                expect(optionButton(1).getAttribute('aria-pressed')).toBe('false');
+                expect(optionButton(2).getAttribute('aria-pressed')).toBe('false');
+                expect(document.querySelector('.groups-poll').dataset.ownByMember).toBe('{}');
+            };
+            const modalEl = () => document.getElementById('groups-detail-modal');
+            global.bootstrap = {
+                Modal: {
+                    getOrCreateInstance: vi.fn(() => ({
+                        show: vi.fn(),
+                        hide: vi.fn(() => modalEl().dispatchEvent(new Event('hidden.bs.modal'))),
+                    })),
+                },
+            };
+            const calls = deferredFetch();
+
+            // A: option 1 for member 3, held.
+            optionButton(1).click();
+            await vi.waitFor(() => expect(document.querySelectorAll('[data-member-id]').length).toBe(2));
+            document.querySelector('[data-member-id="3"]').click();
+            await vi.waitFor(() => expect(calls).toHaveLength(1));
+
+            // B: option 2, its dialog left open while A is refused.
+            optionButton(2).click();
+            await vi.waitFor(() => expect(document.querySelectorAll('[data-member-id]').length).toBe(2));
+            calls[0].resolve({ ok: false, json: () => Promise.resolve({ error: 'Refusé.' }) });
+            await vi.waitFor(() => expect(lastToastText()).toBe('Refusé.'));
+            confirmed();
+
+            document.querySelector('[data-member-id="5"]').click();
+            await vi.waitFor(() => expect(calls).toHaveLength(2));
+            expect(calls[1].body.get('voter_member_id')).toBe('5');
+            expect(calls[1].body.get('option_id')).toBe('2');
+            // Drawn on the live block: option 2 lit, option 1 (A's refused
+            // vote) not.
+            expect(optionButton(2).getAttribute('aria-pressed')).toBe('true');
+            expect(optionButton(1).getAttribute('aria-pressed')).toBe('false');
+
+            calls[1].reject(new TypeError('Failed to fetch'));
+            await vi.waitFor(() => expect(lastToastText()).toContain('Connexion perdue'));
+            confirmed();
+        });
+
+        // An edited reply swaps its whole card, reactions included, while a
+        // reaction on it is out: that render is newer than the checkpoint
+        // taken before the tap, and a failed reaction must not replace it.
+        it('keeps a block something else redrew meanwhile when the reaction then fails', async () => {
+            document.body.innerHTML = `<div class="groups-reply" id="reply-card">${reactionsBlock(9, null, {})}</div>`;
+            const calls = deferredFetch();
+
+            button(9, 'heart').click();
+            document.getElementById('reply-card').outerHTML
+                = `<div class="groups-reply" id="reply-card">${reactionsBlock(9, 'laugh', { laugh: 1 })}</div>`;
+            calls[0].reject(new TypeError('Failed to fetch'));
+
+            await vi.waitFor(() => expect(lastToastText()).toContain('Connexion perdue'));
+            expect(tallyOf(document.getElementById('reactions-9'))).toEqual([['laugh', '😂1', true]]);
+            expect(document.getElementById('reactions-9').hasAttribute('aria-busy')).toBe(false);
+        });
+
+        it('takes a block something else redrew as the checkpoint for the taps made on it', async () => {
+            document.body.innerHTML = `<div class="groups-reply" id="reply-card">${reactionsBlock(9, null, {})}</div>`;
+            const calls = deferredFetch();
+
+            button(9, 'heart').click();
+            document.getElementById('reply-card').outerHTML
+                = `<div class="groups-reply" id="reply-card">${reactionsBlock(9, 'laugh', { laugh: 1 })}</div>`;
+            button(9, 'thumbs_up').click();
+            expect(tallyOf(document.getElementById('reactions-9'))).toEqual([['thumbs_up', '👍1', true]]);
+
+            calls[0].reject(new TypeError('Failed to fetch'));
+
+            await vi.waitFor(() => expect(lastToastText()).toContain('Connexion perdue'));
+            // Back to the redrawn block — never left showing the tap the
+            // server was never asked about.
+            expect(calls).toHaveLength(1);
+            expect(tallyOf(document.getElementById('reactions-9'))).toEqual([['laugh', '😂1', true]]);
+            expect(document.getElementById('reactions-9').hasAttribute('aria-busy')).toBe(false);
+        });
+
+        it('draws nothing for a member-scoped poll that names no voter, and still sends the vote', async () => {
+            document.body.innerHTML = pollBlock({ total: 0, ownByMember: [], options: [[1, 0, false], [2, 0, false]] });
+            const calls = deferredFetch();
+
+            optionButton(1).click();
+
+            await nextTick();
+
+            expect(optionButton(1).getAttribute('aria-pressed')).toBe('false');
+            expect(shownCounts()).toEqual(['0 · 0 %', '0 · 0 %']);
+            expect(calls).toHaveLength(1);
+        });
+    });
+
     describe('the reaction picker toggle', () => {
         it('marks the document as able to fold the picker away', async () => {
             expect(document.documentElement.classList.contains('groups-js')).toBe(true);
