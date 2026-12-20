@@ -111,6 +111,32 @@ const INVENTORY_VENDORED_LIBRARIES = [
 ];
 
 /**
+ * The vendored front-end libraries that are DOWNLOADED at build time rather
+ * than committed, keyed by their directory under public/assets/vendor/.
+ *
+ * scripts/fetch-vendored-assets.sh writes them, at the version and tarball
+ * integrity package-lock.json pins (issue #1947: MuPDF.js, a 10 MB
+ * WebAssembly engine the maintainer chose to keep out of git history). So
+ * their version is read from that lock — what every artifact ships — and
+ * not from a banner in a working tree that may never have fetched them;
+ * scripts/release.sh's freshness gate checks the same pin against the npm
+ * registry with check_fetched_asset_freshness. They are listed with the
+ * vendored libraries, not with the development tooling, because they reach
+ * a visitor's browser; package.json declares them under `dependencies`.
+ * Keep this map and FETCHED_ASSETS in scripts/fetch-vendored-assets.sh in
+ * step — DependencyInventoryTest compares them.
+ *
+ * @var array<string, array{name: string, licence: string, npm: string}>
+ */
+const INVENTORY_FETCHED_LIBRARIES = [
+    'mupdf' => [
+        'name' => 'MuPDF.js',
+        'licence' => 'AGPL-3.0-or-later',
+        'npm' => 'mupdf',
+    ],
+];
+
+/**
  * Why each licence may be combined with this project's AGPL-3.0-or-later.
  *
  * Keyed by SPDX identifier exactly as composer.lock and package-lock.json
@@ -258,7 +284,7 @@ function inventoryRender(string $root, ?array $released = null, ?DateTimeImmutab
     $php = inventoryComposerPackages($composerLock, 'packages');
     $phpDev = inventoryComposerPackages($composerLock, 'packages-dev');
     $node = inventoryNpmPackages($packageJson, $packageLock);
-    $vendored = inventoryVendoredLibraries($root . '/public/assets/vendor');
+    $vendored = inventoryVendoredLibraries($root . '/public/assets/vendor', $packageJson, $packageLock);
 
     $phpRequirement = (string) ($composerLock['platform']['php'] ?? 'voir composer.json');
     $nodeRequirement = (string) ($packageJson['engines']['node'] ?? 'voir package.json');
@@ -290,9 +316,10 @@ function inventoryRender(string $root, ?array $released = null, ?DateTimeImmutab
     $out .= inventoryTable($node, '_Aucune._', $released, $now);
 
     $out .= "\n### Bibliothèques front-end vendorisées (" . count($vendored) . ")\n\n";
-    $out .= "Dans aucun fichier de verrouillage : des fichiers minifiés commités sous `public/assets/vendor/`, "
-        . "version lue dans leur bannière. Ce sont les seules dépendances tierces que le navigateur d'un "
-        . "visiteur exécute réellement.\n\n";
+    $out .= "Des fichiers minifiés commités sous `public/assets/vendor/`, version lue dans leur bannière, et "
+        . "ceux que `scripts/fetch-vendored-assets.sh` télécharge à la construction de l'archive (MuPDF.js), "
+        . "version et empreinte figées dans `package-lock.json`. Ce sont les seules dépendances tierces que "
+        . "le navigateur d'un visiteur exécute réellement.\n\n";
     $out .= inventoryTable(
         $vendored,
         '_Aucune trouvée — vérifier le balayage dans `scripts/dependency-inventory.php`._',
@@ -442,7 +469,13 @@ function inventoryNpmPackages(array $manifest, array $lock): array
 {
     $dependencies = is_array($manifest['dependencies'] ?? null) ? $manifest['dependencies'] : [];
     $devDependencies = is_array($manifest['devDependencies'] ?? null) ? $manifest['devDependencies'] : [];
-    $wanted = array_merge(array_keys($dependencies), array_keys($devDependencies));
+    // A downloaded vendored library is declared under `dependencies` for its
+    // pin, but it is a browser library, not tooling: it is listed with the
+    // vendored ones (inventoryVendoredEntries), once.
+    $wanted = array_diff(
+        array_merge(array_keys($dependencies), array_keys($devDependencies)),
+        array_column(INVENTORY_FETCHED_LIBRARIES, 'npm')
+    );
     $packages = is_array($lock['packages'] ?? null) ? $lock['packages'] : [];
 
     $rows = [];
@@ -461,47 +494,95 @@ function inventoryNpmPackages(array $manifest, array $lock): array
 }
 
 /**
- * The vendored front-end libraries, version read from each file's banner.
+ * The vendored front-end libraries, version read from each file's banner —
+ * or, for one downloaded at build time, from package-lock.json.
  *
  * Driven by the DIRECTORIES actually present, not by the map alone: a
  * library vendored without an entry in INVENTORY_VENDORED_LIBRARIES is
  * listed with "à déclarer" in every column, which is what turns a
  * forgotten update to this file into something a reader of the release
  * notes sees. A mapped library whose file or banner is missing is reported
- * the same way rather than skipped.
+ * the same way rather than skipped. A downloaded one is listed whether or
+ * not this tree fetched it — every artifact ships it — as soon as
+ * package.json declares it, which DependencyInventoryTest requires of the
+ * real repository.
  *
+ * @param array<string, mixed> $packageJson
+ * @param array<string, mixed> $packageLock
  * @return array<string, array{version: string, licence: string}>
  */
-function inventoryVendoredLibraries(string $vendorDir): array
+function inventoryVendoredLibraries(string $vendorDir, array $packageJson = [], array $packageLock = []): array
 {
     $rows = [];
+    foreach (inventoryVendoredEntries($vendorDir, $packageJson, $packageLock) as $entry) {
+        $rows[$entry['name']] = ['version' => $entry['version'], 'licence' => $entry['licence']];
+    }
+    ksort($rows, SORT_FLAG_CASE | SORT_STRING);
+
+    return $rows;
+}
+
+/**
+ * One entry per vendored library, with the npm package that dates it — null
+ * for a directory nobody declared, which has no upstream to ask.
+ *
+ * Shared by the inventory and scripts/check-dependency-age.php, so the list
+ * the age gate dates is exactly the one the notes publish.
+ *
+ * @param array<string, mixed> $packageJson
+ * @param array<string, mixed> $packageLock
+ * @return list<array{name: string, version: string, licence: string, npm: ?string}>
+ */
+function inventoryVendoredEntries(string $vendorDir, array $packageJson, array $packageLock): array
+{
+    $entries = [];
     $directories = is_dir($vendorDir) ? array_filter(
         scandir($vendorDir) ?: [],
         static fn (string $entry): bool => $entry !== '.' && $entry !== '..' && is_dir($vendorDir . '/' . $entry)
+            && !isset(INVENTORY_FETCHED_LIBRARIES[$entry])
     ) : [];
 
     foreach ($directories as $directory) {
         $library = INVENTORY_VENDORED_LIBRARIES[$directory] ?? null;
         if ($library === null) {
-            $rows[$directory] = [
+            $entries[] = [
+                'name' => $directory,
                 'version' => '**à déclarer dans `scripts/dependency-inventory.php`**',
                 'licence' => '**à déclarer**',
+                'npm' => null,
             ];
             continue;
         }
 
-        $rows[$library['name']] = [
+        $entries[] = [
+            'name' => $library['name'],
             'version' => inventoryBannerVersion($vendorDir . '/' . $library['file'], $library['pattern']),
             'licence' => $library['licence'],
+            'npm' => $library['npm'],
         ];
     }
-
     // Libraries in the map whose directory is gone are not listed: nothing
     // shipped. The freshness gate in scripts/release.sh is what fails on a
     // missing file, and it does so before any release exists.
-    ksort($rows, SORT_FLAG_CASE | SORT_STRING);
 
-    return $rows;
+    $declared = is_array($packageJson['dependencies'] ?? null) ? $packageJson['dependencies'] : [];
+    $packages = is_array($packageLock['packages'] ?? null) ? $packageLock['packages'] : [];
+    foreach (INVENTORY_FETCHED_LIBRARIES as $library) {
+        if (!array_key_exists($library['npm'], $declared)) {
+            continue;
+        }
+        $locked = $packages['node_modules/' . $library['npm']] ?? null;
+        $entries[] = [
+            'name' => $library['name'],
+            'version' => is_array($locked) && is_string($locked['version'] ?? null)
+                ? $locked['version']
+                : '**absente du lock**',
+            'licence' => $library['licence'],
+            'npm' => $library['npm'],
+        ];
+    }
+
+    return $entries;
 }
 
 /**

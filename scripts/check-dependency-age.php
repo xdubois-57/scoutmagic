@@ -102,36 +102,24 @@ function dependencyAgeCollect(string $root): array
         ];
     }
 
-    // Driven by the DIRECTORIES present, as inventoryVendoredLibraries() is,
-    // not by the map alone: a library vendored without an entry in
+    // The inventory's own list (inventoryVendoredEntries), so what is dated
+    // is exactly what the notes publish: driven by the DIRECTORIES present,
+    // not by the map alone. A library vendored without an entry in
     // INVENTORY_VENDORED_LIBRARIES has no upstream to ask, so it is listed
     // as undated — « non datée » in the notes and named in the report —
     // rather than left out of a table that would then read as complete.
     // A mapped library whose directory is gone shipped nothing, so it is
-    // not dated either (the inventory's rule).
-    $vendorDir = $root . '/public/assets/vendor';
-    $directories = is_dir($vendorDir) ? array_values(array_filter(
-        scandir($vendorDir) ?: [],
-        static fn (string $entry): bool => $entry !== '.' && $entry !== '..' && is_dir($vendorDir . '/' . $entry)
-    )) : [];
-    foreach ($directories as $directory) {
-        $library = INVENTORY_VENDORED_LIBRARIES[$directory] ?? null;
-        if ($library === null) {
-            $rows[] = [
-                'surface' => 'Front-end vendorisé',
-                'name' => $directory,
-                'version' => 'à déclarer dans `scripts/dependency-inventory.php`',
-                'source' => 'undeclared',
-                'key' => $directory,
-            ];
-            continue;
-        }
+    // not dated either; a downloaded one (INVENTORY_FETCHED_LIBRARIES) is
+    // dated whenever package.json declares it, since every artifact ships it.
+    foreach (inventoryVendoredEntries($root . '/public/assets/vendor', $packageJson, $packageLock) as $entry) {
         $rows[] = [
             'surface' => 'Front-end vendorisé',
-            'name' => $library['name'],
-            'version' => inventoryBannerVersion($vendorDir . '/' . $library['file'], $library['pattern']),
-            'source' => 'npm',
-            'key' => $library['npm'],
+            'name' => $entry['name'],
+            'version' => $entry['npm'] === null
+                ? 'à déclarer dans `scripts/dependency-inventory.php`'
+                : $entry['version'],
+            'source' => $entry['npm'] === null ? 'undeclared' : 'npm',
+            'key' => $entry['npm'] ?? $entry['name'],
         ];
     }
 

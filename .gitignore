@@ -1,6 +1,11 @@
 # Dependencies
 vendor/
 !public/assets/vendor/
+# Downloaded, never committed: scripts/fetch-vendored-assets.sh writes it from
+# the version and integrity package-lock.json pins (issue #1947 — a 10 MB
+# WebAssembly engine kept out of git history).
+public/assets/vendor/mupdf/
+public/assets/vendor/*.fetching/
 node_modules/
 
 # Environment and secrets

@@ -1252,7 +1252,7 @@ meeting for what makes that safe:
 | **Deployment** | production is on the previous release and answers `GET /api/version` |
 | **Continuous integration** | `All checks` is green on the commit being released — or on its first parent when the commit differs from it by `VERSION` alone — and the working tree is clean |
 | **Security** | `composer audit`, `npm audit`, open CodeQL findings, open Dependabot alerts |
-| **Dependency freshness** | `composer outdated --direct`, and every vendored front-end library against its upstream release; a newer version released less than 24 hours ago (`DEPENDENCY_GRACE_HOURS`) does not refuse and is named in the notes |
+| **Dependency freshness** | `composer outdated --direct`, and every vendored front-end library against its upstream release — GitHub releases for the committed ones, the npm registry for MuPDF.js, which is downloaded at build time and whose `package-lock.json` pin must match the registry's own tarball integrity; a newer version released less than 24 hours ago (`DEPENDENCY_GRACE_HOURS`) does not refuse and is named in the notes |
 | **Dependency age** | `scripts/check-dependency-age.php` — the date of each dependency's most recent release, a column of the notes' inventory with a one-sentence assessment for any silent over a year; a warning for any that has published nothing for more than a year. Never refuses |
 | **Deprecated browser API** | `scripts/check-deprecated-api.php` — whether any engine has removed `document.execCommand`, generic entry and per-command entries alike. Does not fail closed (with Dependency age, which only warns) |
 | **SonarQube Cloud** | `scripts/check-sonar-release.sh` — see below; in pull request mode it also ends the `sonarqube` job of every pull request |
@@ -1306,8 +1306,8 @@ of those cases but the merge.
 less than `DEPENDENCY_GRACE_HOURS` (24) ago does not refuse and is written
 into the notes as not yet installed; an older one, one whose release date is
 missing or unreadable, and any known advisory do. It holds only when every
-release above the installed one is that young (read from Packagist or the
-GitHub releases), so a package several releases behind is refused; a vendored
+release above the installed one is that young (read from Packagist, the
+GitHub releases or, for MuPDF.js, the npm registry), so a package several releases behind is refused; a vendored
 file, which no manifest audit sees, is also refused when a published
 advisory affects its version. The preparation installs only versions
 released more than six hours ago (AGENTS.md § Leaving the release gates

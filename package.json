@@ -2,7 +2,7 @@
   "name": "scoutmagic-js-tests",
   "private": true,
   "version": "0.0.0",
-  "description": "Development-only Node/npm tooling for ScoutMagic's first-party browser JavaScript: static analysis (TypeScript's checkJs, no emit), unit tests (Vitest + jsdom), and end-to-end browser tests (Playwright + Chromium). Not required to run, build, or deploy ScoutMagic itself — production JavaScript stays plain, unbundled, and Node-free. See AGENTS.md and ARCHITECTURE.md.",
+  "description": "Development-only Node/npm tooling for ScoutMagic's first-party browser JavaScript: static analysis (TypeScript's checkJs, no emit), unit tests (Vitest + jsdom), and end-to-end browser tests (Playwright + Chromium). Not required to run or deploy ScoutMagic itself — production JavaScript stays plain, unbundled, and Node-free. The one entry under dependencies is different: a browser library whose files scripts/fetch-vendored-assets.sh downloads from the npm registry, at exactly the version and integrity this lock records, into public/assets/vendor/ — with curl, not npm. See AGENTS.md and ARCHITECTURE.md.",
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "scripts": {
@@ -23,5 +23,8 @@
     "jsdom": "^30.1.2",
     "typescript": "^7.0.2",
     "vitest": "^5.0.3"
+  },
+  "dependencies": {
+    "mupdf": "1.28.6"
   }
 }

@@ -781,6 +781,13 @@ github_release_versions() {
         --jq '.[] | select(.draft == false and .prerelease == false) | [.tag_name, .published_at] | @tsv'
 }
 
+# The npm registry's document for one package: every version with its
+# tarball integrity, and the publication date of each (`time`).
+npm_registry_document() {
+    local package="$1"
+    curl -fsS --max-time 30 "https://registry.npmjs.org/${package/\//%2F}"
+}
+
 # How many published advisories affect one npm package at one version.
 vendored_advisory_count() {
     local package="$1" version="$2"
@@ -857,6 +864,99 @@ check_vendored_asset_freshness() {
     return 0
 }
 
+# Checks one vendored front-end library that is DOWNLOADED at build time
+# rather than committed (scripts/fetch-vendored-assets.sh — MuPDF.js, issue
+# #1947) against its latest release on the npm registry.
+#
+# Its pin is package-lock.json's entry, not a banner: the version, the
+# tarball URL and the tarball's sha512 that fetch-vendored-assets.sh
+# verifies the download against. So the source of truth for "what ships"
+# is the lock, and the upstream asked is the npm registry — where Artifex
+# actually publishes MuPDF.js (it has no GitHub releases to read). Before
+# the version is compared, the pin itself is checked against that same
+# registry document, so the release cannot ship a tarball the registry did
+# not publish under that name and version: package.json must ask for
+# exactly the locked version (no range), `resolved` must be the registry's
+# tarball URL, and `integrity` must be the one the registry lists for that
+# version. Any of those failing is a hard error (exit), like an unreadable
+# banner for check_vendored_asset_freshness: the check could not establish
+# what ships.
+#
+# The tolerance is the same as every other dependency's — newer releases
+# all under DEPENDENCY_GRACE_HOURS old, read from the registry's `time`, and
+# no published advisory against the shipped version — with no exception
+# for this library. Returns 1 when outdated, as check_vendored_asset_freshness.
+check_fetched_asset_freshness() {
+    local label="$1" package="$2"
+    local document pin current latest published age advisories
+
+    [[ -f package.json && -f package-lock.json ]] \
+        || { echo "ERROR: package.json or package-lock.json not found — cannot read the ${label} pin." >&2; exit 1; }
+    document="$(npm_registry_document "${package}" 2>/dev/null)" \
+        || { echo "ERROR: cannot read ${package} on the npm registry." >&2; exit 1; }
+
+    # "pinned<TAB>latest<TAB>published-latest", or a reason on stderr.
+    pin="$(php -r '
+        [$package, $doc] = [$argv[1], json_decode(stream_get_contents(STDIN), true)];
+        $manifest = json_decode((string) file_get_contents("package.json"), true);
+        $lock = json_decode((string) file_get_contents("package-lock.json"), true);
+        $entry = $lock["packages"]["node_modules/" . $package] ?? null;
+        if (!is_array($doc) || !is_array($entry) || !isset($entry["version"], $entry["resolved"], $entry["integrity"])) {
+            fwrite(STDERR, "package-lock.json or the registry document does not describe " . $package . "\n");
+            exit(1);
+        }
+        $version = (string) $entry["version"];
+        if (($manifest["dependencies"][$package] ?? null) !== $version) {
+            fwrite(STDERR, "package.json does not ask for exactly " . $package . " " . $version . " under dependencies\n");
+            exit(1);
+        }
+        $tarball = "https://registry.npmjs.org/" . $package . "/-/" . basename($package) . "-" . $version . ".tgz";
+        if ($entry["resolved"] !== $tarball) {
+            fwrite(STDERR, "package-lock.json resolves " . $package . " to " . $entry["resolved"] . ", not " . $tarball . "\n");
+            exit(1);
+        }
+        if (($doc["versions"][$version]["dist"]["integrity"] ?? null) !== $entry["integrity"]) {
+            fwrite(STDERR, "the integrity package-lock.json pins for " . $package . " " . $version
+                . " is not the one the npm registry publishes\n");
+            exit(1);
+        }
+        $latest = (string) ($doc["dist-tags"]["latest"] ?? "");
+        if ($latest === "") {
+            fwrite(STDERR, "the npm registry names no latest version of " . $package . "\n");
+            exit(1);
+        }
+        echo $version, "\t", $latest, "\t", (string) ($doc["time"][$latest] ?? ""), "\n";
+    ' "${package}" <<< "${document}")" || { echo "ERROR: the ${label} pin cannot be verified (see above)." >&2; exit 1; }
+
+    IFS=$'\t' read -r current latest published <<< "${pin}"
+    if [[ "${current}" != "${latest}" ]]; then
+        if release_is_within_grace "${published}" \
+            && npm_document_versions <<< "${document}" | only_young_versions_above "${current}" \
+            && advisories="$(vendored_advisory_count "${package}" "${current}" 2>/dev/null)" \
+            && [[ "${advisories}" == "0" ]]; then
+            age="$(release_age_label "${published}")"
+            echo "Newer vendored dependency tolerated: ${label} ${current} → ${latest} (published ${age}, under ${DEPENDENCY_GRACE_HOURS} h)." >&2
+            TOLERATED_UPDATES+=("${label} ${current} → ${latest} (publiée ${age})")
+            return 0
+        fi
+        echo "Outdated vendored dependency: ${label} ${current} → ${latest} available (https://www.npmjs.com/package/${package}/v/${latest})." >&2
+        return 1
+    fi
+    return 0
+}
+
+# "version<TAB>ISO date" for every version an npm registry document (stdin)
+# records — `created` and `modified` are bookkeeping, not releases.
+npm_document_versions() {
+    php -r '
+        $doc = json_decode(stream_get_contents(STDIN), true);
+        if (!is_array($doc["time"] ?? null)) { exit(1); }
+        foreach ($doc["time"] as $v => $date) {
+            if ($v === "created" || $v === "modified") { continue; }
+            echo $v, "\t", $date, "\n";
+        }'
+}
+
 # ---------------------------------------------------------------
 # Dependency freshness gate — checks direct Composer dependencies
 # (require + require-dev) against their latest available version, and
@@ -864,7 +964,9 @@ check_vendored_asset_freshness() {
 # Bootstrap Icons, Chart.js, Leaflet, html5-qrcode as of this writing;
 # add a new
 # check_vendored_asset_freshness call here whenever another one is
-# vendored) against its latest upstream GitHub release. This is about
+# vendored) against its latest upstream GitHub release, and every one
+# downloaded at build time (MuPDF.js — check_fetched_asset_freshness)
+# against the npm registry. This is about
 # staying current with upstream COTS releases, distinct from
 # check_security_gate (which is about CVEs/Dependabot alerts already
 # reported against the exact versions currently installed). Runs BEFORE
@@ -950,6 +1052,10 @@ check_dependency_freshness_gate() {
     # the old version as current.
     check_vendored_asset_freshness "html5-qrcode" "public/assets/vendor/html5-qrcode/html5-qrcode.min.js" 'html5-qrcode v[0-9]+\.[0-9]+\.[0-9]+' "mebjas/html5-qrcode" "html5-qrcode" \
         || found_outdated=1
+    # Downloaded at build time, not committed (issue #1947): its pin is
+    # package-lock.json and its upstream the npm registry — see the function.
+    check_fetched_asset_freshness "MuPDF.js" "mupdf" \
+        || found_outdated=1
 
     if [[ "${found_outdated}" -eq 1 ]]; then
         echo "ERROR: release blocked by the dependency freshness gate — outdated dependencies found (see above)." >&2
@@ -960,13 +1066,13 @@ check_dependency_freshness_gate() {
     if [[ "${#TOLERATED_UPDATES[@]}" -gt 0 ]]; then
         local tolerated_list
         tolerated_list="$(printf '%s ; ' "${TOLERATED_UPDATES[@]}")"
-        echo "vérifié — dépendances Composer directes, Bootstrap, Bootstrap Icons et Chart.js vendorisés à jour, sauf des versions parues depuis moins de ${DEPENDENCY_GRACE_HOURS} h et pas encore installées : ${tolerated_list% ; }." > "${GATE_REPORT_FILE}"
+        echo "vérifié — dépendances Composer directes et bibliothèques front-end vendorisées (Bootstrap, Bootstrap Icons, Chart.js, Leaflet, html5-qrcode, MuPDF.js) à jour, sauf des versions parues depuis moins de ${DEPENDENCY_GRACE_HOURS} h et pas encore installées : ${tolerated_list% ; }." > "${GATE_REPORT_FILE}"
         echo "Dependency freshness gate OK: everything is up to date except ${#TOLERATED_UPDATES[@]} version(s) published less than ${DEPENDENCY_GRACE_HOURS} h ago (listed above and in the notes)."
         return 0
     fi
 
-    echo "vérifié — dépendances Composer directes, Bootstrap, Bootstrap Icons et Chart.js vendorisés à jour." > "${GATE_REPORT_FILE}"
-    echo "Dependency freshness gate OK: direct Composer dependencies and vendored front-end libraries (Bootstrap, Bootstrap Icons, Chart.js) are up to date."
+    echo "vérifié — dépendances Composer directes et bibliothèques front-end vendorisées (Bootstrap, Bootstrap Icons, Chart.js, Leaflet, html5-qrcode, MuPDF.js) à jour." > "${GATE_REPORT_FILE}"
+    echo "Dependency freshness gate OK: direct Composer dependencies and vendored front-end libraries (Bootstrap, Bootstrap Icons, Chart.js, Leaflet, html5-qrcode, MuPDF.js) are up to date."
 }
 
 # ---------------------------------------------------------------
