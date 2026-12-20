@@ -189,6 +189,22 @@ class ShellExecutorTest extends TestCase
         ];
     }
 
+    /**
+     * Issue #1901: a caller whose command runs as long as its input makes it
+     * asks whether the limit is real before running it.
+     */
+    public function testTheLimitIsReportedWhereATimeoutUtilityWorksAndNotWhereItDoesNot(): void
+    {
+        ShellExecutor::forceTimeoutUtility(true);
+        $this->assertTrue(ShellExecutor::isBounded());
+
+        ShellExecutor::forceTimeoutUtility(false);
+        $this->assertFalse(ShellExecutor::isBounded());
+
+        ShellExecutor::forceTimeoutUtility(null);
+        $this->assertTrue(ShellExecutor::isBounded(), 'measured on this host, which has timeout');
+    }
+
     public function testAHostWithoutTheTimeoutUtilityKeepsTheUnboundedBehaviour(): void
     {
         ShellExecutor::forceTimeoutUtility(false);

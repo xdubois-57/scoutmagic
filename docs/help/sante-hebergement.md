@@ -45,6 +45,11 @@ hébergeur.
   sont pas compressés, sans rien refuser.
 - **Lecture isolée des PDF reçus** — sans elle, un PDF piégé reçu par
   e-mail peut arrêter un passage du cron.
+- **Lecture des PDF scannés** — vérifiée par le cron : il faut la
+  commande `timeout`, Ghostscript et l'extension Imagick. Sans eux, un
+  PDF reçu sans texte (un scan) n'est pas transformé en image, donc pas
+  lu par l'IA, et son justificatif se classe à la main. C'est voulu : un
+  rendu qu'on ne peut pas arrêter pourrait retenir tout le cron.
 - **Ghostscript (PHP du site)** — sans lui, la copie PDF d'un contrat
   de location est contresignée sans ses annotations, après confirmation.
 - **Chiffrement des archives** — sans lui, la sauvegarde complète et la

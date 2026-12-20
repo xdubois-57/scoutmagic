@@ -163,6 +163,7 @@ final class HostHealth
             self::video($facts),
             self::pdfCompression($facts),
             self::pdfTextIsolation($facts),
+            self::pdfRasterization($facts),
             self::siteGhostscript($facts->siteGhostscript),
             self::archiveEncryption($facts->zipEncryption),
             self::sodium($facts->sodium),
@@ -552,6 +553,58 @@ final class HostHealth
             'Lecture isolée des PDF reçus',
             HostCheck::STATE_OK,
             'Chaque PDF reçu est lu dans un processus séparé' . $when,
+            $consequence,
+            $ask
+        );
+    }
+
+    /**
+     * Whether the cron draws the first page of a PDF that has no text — a
+     * scan — under a time limit (issue #1901, `PdfRasterizer::isBounded()`).
+     * The PDF arrives by e-mail, from anybody, and a page built to keep
+     * Ghostscript drawing for hours would hold the scheduler pass, and the
+     * lock every other task waits behind. **Not blocking**: without a way to
+     * stop the drawing nothing is drawn, so such a PDF is not read by the AI
+     * and its receipt is filed by hand, as when no model is set up.
+     */
+    public static function pdfRasterization(HostFacts $facts): HostCheck
+    {
+        $consequence = 'Sans la commande timeout, sans Ghostscript ou sans l\'extension Imagick, un PDF reçu sans '
+            . 'texte (un scan) n\'est pas transformé en image : il n\'est pas lu par l\'IA, et son justificatif se '
+            . 'classe à la main. C\'est voulu : un rendu qu\'on ne peut pas arrêter pourrait retenir le cron.';
+        $ask = 'Vérifier que le serveur fournit la commande timeout, Ghostscript (gs) et l\'extension PHP Imagick '
+            . 'pour le PHP du cron.';
+        $cron = $facts->cronExecution;
+
+        if ($cron === null || $cron->pdfRasterBounded === null) {
+            return new HostCheck(
+                'pdf_rasterization',
+                'Lecture des PDF scannés',
+                HostCheck::STATE_DEGRADED,
+                'Pas encore vérifiée : la tâche planifiée ne l\'a jamais mesurée',
+                $consequence,
+                'Attendre le prochain passage du cron (ligne « Tâche cron » ci-dessus).'
+            );
+        }
+
+        $when = ' — vérifiée ' . self::ago($cron->probedAt, $facts->measuredAt);
+        if ($cron->pdfRasterBounded === false) {
+            return new HostCheck(
+                'pdf_rasterization',
+                'Lecture des PDF scannés',
+                HostCheck::STATE_DEGRADED,
+                'Les PDF sans texte ne sont pas transformés en image : timeout, Ghostscript ou Imagick manque '
+                    . 'pour le PHP du cron' . $when,
+                $consequence,
+                $ask
+            );
+        }
+
+        return new HostCheck(
+            'pdf_rasterization',
+            'Lecture des PDF scannés',
+            HostCheck::STATE_OK,
+            'Chaque PDF sans texte est dessiné sous une limite de temps' . $when,
             $consequence,
             $ask
         );

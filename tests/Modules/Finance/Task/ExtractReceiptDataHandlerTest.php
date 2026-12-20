@@ -422,7 +422,7 @@ class ExtractReceiptDataHandlerTest extends TestCase
         );
         $rasterizer = new class extends \Core\File\PdfRasterizer {
             public int $calls = 0;
-            public function firstPageToJpeg(string $pdfContent): ?string
+            public function firstPageToJpeg(string $pdfContent, array $context = []): ?string
             {
                 $this->calls++;
                 return 'jpeg-bytes';
@@ -437,6 +437,69 @@ class ExtractReceiptDataHandlerTest extends TestCase
         )->fetchAll(\PDO::FETCH_COLUMN);
 
         self::assertSame([0, [], []], [$rasterizer->calls, $requests, $failures]);
+    }
+
+    /**
+     * The PDF of issue #1901 reaches the handler through a receipt: the
+     * render is abandoned at its limit, no image reaches the model, and the
+     * handler returns — the tasks due after it in the pass still run.
+     */
+    public function testAPdfThatKeepsGhostscriptBusyIsAbandonedWithoutCallingTheModel(): void
+    {
+        $rasterizer = new \Core\File\PdfRasterizer(null, 2);
+        if (!$rasterizer->isBounded()) {
+            $this->markTestSkipped('imagick, Ghostscript and a working timeout are required.');
+        }
+        $id = $this->createPdfAttachment(\Tests\Support\FanOutPdf::build(40));
+        $requests = [];
+        $llm = $this->createStub(LlmConnectorInterface::class);
+        $llm->method('isAvailable')->willReturn(true);
+        $llm->method('isTierAvailable')->willReturnCallback(
+            static fn (LlmTier $tier): bool => $tier === LlmTier::OCR
+        );
+        $llm->method('complete')->willReturnCallback(
+            static function (LlmRequest $request) use (&$requests): LlmResponse {
+                $requests[] = $request->tier->value;
+                return new LlmResponse('', ['amount' => 1.0], 0, 0);
+            }
+        );
+
+        $started = microtime(true);
+        (new ExtractReceiptDataHandler($rasterizer))->handle(
+            ['attachment_id' => $id],
+            $this->createTaskContext(connector: $llm)
+        );
+
+        self::assertSame([], $requests, 'no image, so no call to the model');
+        self::assertLessThan(10, microtime(true) - $started);
+    }
+
+    /** The refusal names the receipt's attachment, so the journal line says which file it was. */
+    public function testTheRasterizerIsToldWhichAttachmentItIsReading(): void
+    {
+        $id = $this->createPdfAttachment('no embedded text');
+        $llm = $this->createStub(LlmConnectorInterface::class);
+        $llm->method('isAvailable')->willReturn(true);
+        $llm->method('isTierAvailable')->willReturnCallback(
+            static fn (LlmTier $tier): bool => $tier === LlmTier::OCR
+        );
+        $llm->method('complete')->willReturn(new LlmResponse('', ['amount' => 1.0], 0, 0));
+        $rasterizer = new class extends \Core\File\PdfRasterizer {
+            /** @var array<string, int|string> */
+            public array $received = [];
+            public function firstPageToJpeg(string $pdfContent, array $context = []): ?string
+            {
+                $this->received = $context;
+                return null;
+            }
+        };
+
+        (new ExtractReceiptDataHandler($rasterizer))->handle(
+            ['attachment_id' => $id],
+            $this->createTaskContext(connector: $llm)
+        );
+
+        self::assertSame(['finance_attachment_id' => $id], $rasterizer->received);
     }
 
     public static function textTierAvailability(): iterable

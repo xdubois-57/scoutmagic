@@ -90,6 +90,19 @@ final class ShellExecutor
     }
 
     /**
+     * Whether a command run here really has its time limit: a working
+     * `timeout` was found. run() on a host without one keeps the old,
+     * unbounded behaviour (see the class note), which is fine for a
+     * `--version` and not for a program fed a document that came by e-mail:
+     * a caller whose command can run for as long as its input makes it
+     * asks this first, and does not run it where the answer is no (#1901).
+     */
+    public static function isBounded(): bool
+    {
+        return self::pickFunction() !== null && self::timeoutBinary() !== '';
+    }
+
+    /**
      * Whether shell execution DEMONSTRABLY works, by running a command
      * and checking what came back.
      *

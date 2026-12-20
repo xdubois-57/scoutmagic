@@ -292,7 +292,10 @@ class AttachmentTextReader
         foreach (array_slice($pending, 0, self::MAX_OCR_CALLS) as $entry) {
             $image = self::isPicture($entry['attachment'])
                 ? $entry['bytes']
-                : ($this->rasterizer ?? new PdfRasterizer())->firstPageToJpeg($entry['bytes']);
+                : ($this->rasterizer ?? new PdfRasterizer())->firstPageToJpeg(
+                    $entry['bytes'],
+                    ['message_id' => $entry['attachment']->messageId, 'attachment_id' => $entry['attachment']->id]
+                );
             if ($image === null) {
                 // Ghostscript or Imagick could not turn the first page
                 // into a picture. That is an installation having a bad

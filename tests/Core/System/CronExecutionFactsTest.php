@@ -150,6 +150,34 @@ class CronExecutionFactsTest extends TestCase
         );
     }
 
+    /**
+     * Issue #1901: whether the cron's PHP can draw a PDF page under a time
+     * limit is what the rasterizer itself says, stored and read back; a row
+     * stored before it existed reads as not measured.
+     */
+    public function testWhetherPdfPagesAreDrawnUnderALimitIsStoredAndReadBack(): void
+    {
+        CronExecutionFacts::recordIfDue(
+            $this->repository,
+            1_800_000_000,
+            static fn(int $now): CronExecutionFacts => new CronExecutionFacts(
+                $now, 'cli', true, true, 'exec', 'code 0', null, null, true, 'none', null, true, false
+            )
+        );
+
+        $this->assertFalse($this->read()?->pdfRasterBounded);
+        $this->assertContains(
+            'PDF sans texte transformés en image sous limite de temps (PHP du cron) : NON',
+            $this->read()?->report() ?? []
+        );
+        $this->assertNull(self::facts(1_800_000_000)->pdfRasterBounded, 'an older measurement has none');
+        $this->assertSame(
+            (new \Core\File\PdfRasterizer())->isBounded(),
+            CronExecutionFacts::probe(1_800_000_000)->pdfRasterBounded,
+            'the probe asks the rasterizer itself'
+        );
+    }
+
     /** The probe measures this very process: the cron's PHP_VERSION, exactly. */
     public function testTheProbeRecordsThisProcesssExactPhpVersion(): void
     {

@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace Tests\Core\File;
 
 use Core\File\PdfRasterizer;
+use Core\Journal\JournalService;
+use Core\System\ShellExecutor;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\FanOutPdf;
 
 class PdfRasterizerTest extends TestCase
 {
@@ -13,14 +16,18 @@ class PdfRasterizerTest extends TestCase
 
     protected function setUp(): void
     {
-        // The PHP extension can be present without a working PDF
-        // delegate (Ghostscript) behind it — queryFormats() is the only
-        // reliable way to tell, and a CI runner may have one but not
-        // the other.
-        if (!class_exists(\Imagick::class) || !in_array('PDF', \Imagick::queryFormats('PDF'), true)) {
-            $this->markTestSkipped('imagick with PDF (Ghostscript) support not available.');
-        }
+        // The page is drawn by Ghostscript run on its own under `timeout`
+        // (issue #1901): a CI runner may have imagick without Ghostscript,
+        // or the other way round.
         $this->rasterizer = new PdfRasterizer();
+        if (!$this->rasterizer->isBounded()) {
+            $this->markTestSkipped('imagick, Ghostscript and a working timeout are required.');
+        }
+    }
+
+    protected function tearDown(): void
+    {
+        ShellExecutor::forceTimeoutUtility(null);
     }
 
     private function fixture(string $name): string
@@ -148,5 +155,136 @@ class PdfRasterizerTest extends TestCase
 
         $after = count(glob(sys_get_temp_dir() . '/pdf_rasterize_*') ?: []);
         $this->assertSame($before, $after);
+    }
+
+    /**
+     * **The PDF of issue #1901**: a page with no text whose objects draw
+     * each other twice over forty levels. Drawn by ImageMagick's delegate
+     * it never came back; now it is refused within its limit — null, no
+     * image to hand to the AI — and the refusal is journalled with the
+     * caller's identifiers, never the content.
+     */
+    public function testAPdfThatDrawsForeverIsRefusedWithinItsLimitAndJournalled(): void
+    {
+        $pdf = FanOutPdf::build(40);
+        $journal = $this->createMock(JournalService::class);
+        $journal->expects($this->once())->method('log')->with(
+            'core',
+            'pdf_rasterization_refused',
+            'warning',
+            $this->anything(),
+            $this->callback(static fn(array $context): bool => $context['seconds'] === 2
+                && $context['bytes'] === strlen($pdf)
+                && $context['message_id'] === 7
+                && $context['attachment_id'] === 9
+                && !array_key_exists('content', $context))
+        );
+
+        $started = microtime(true);
+        $jpeg = (new PdfRasterizer($journal, 2))->firstPageToJpeg(
+            $pdf,
+            ['message_id' => 7, 'attachment_id' => 9]
+        );
+        $elapsed = microtime(true) - $started;
+
+        $this->assertNull($jpeg);
+        // The limit and the kill delay of `timeout`, with room for a slow runner.
+        $this->assertLessThan(8, $elapsed, 'the render was stopped at its limit, not waited for');
+    }
+
+    /**
+     * What the issue's reproduction measured: the process, not only the
+     * call, ends. `timeout` stops the whole group, so no Ghostscript is
+     * left drawing after the abandon (the `PdfCompressor` shell it was
+     * told not to copy stopped the shell and left Ghostscript running).
+     */
+    public function testNoGhostscriptIsLeftRunningAfterAnAbandonedRender(): void
+    {
+        $before = self::liveGhostscripts();
+
+        (new PdfRasterizer(null, 2))->firstPageToJpeg(FanOutPdf::build(40));
+        usleep(300000);
+
+        $this->assertSame($before, self::liveGhostscripts());
+        $this->assertSame([], self::liveGhostscripts(), 'no Ghostscript of this renderer is alive');
+    }
+
+    public function testAnAbandonedRenderLeavesNoTemporaryFileBehind(): void
+    {
+        $before = count(glob(sys_get_temp_dir() . '/pdf_rasterize_*') ?: []);
+
+        (new PdfRasterizer(null, 1))->firstPageToJpeg(FanOutPdf::build(40));
+
+        $this->assertSame($before, count(glob(sys_get_temp_dir() . '/pdf_rasterize_*') ?: []));
+    }
+
+    /** An ordinary page is not mistaken for a trap: a few levels is drawn, whole. */
+    public function testAModeratelyComplexPageIsStillDrawn(): void
+    {
+        $page = $this->decoded($this->rasterizer->firstPageToJpeg(FanOutPdf::build(8)));
+
+        $this->assertLessThan(60, $this->grey($page, 0.2, 0.8), 'the filled square is there');
+    }
+
+    /** A malformed file is not a refusal for taking too long: nothing is journalled. */
+    public function testAMalformedPdfIsNullAndNotJournalled(): void
+    {
+        $journal = $this->createMock(JournalService::class);
+        $journal->expects($this->never())->method('log');
+
+        $this->assertNull((new PdfRasterizer($journal))->firstPageToJpeg('not a pdf at all'));
+    }
+
+    /**
+     * A page declared far larger than the ceilings is refused, and quickly:
+     * 14 400 points at 150 dpi is 30 000 pixels a side.
+     */
+    public function testAPageDeclaredHugeIsRefused(): void
+    {
+        $started = microtime(true);
+
+        $this->assertNull($this->rasterizer->firstPageToJpeg(FanOutPdf::build(0, 14400)));
+        $this->assertLessThan(15, microtime(true) - $started);
+    }
+
+    /**
+     * **No limit, no render.** Where the host has no working `timeout`, a
+     * render could not be stopped: nothing is rasterized, and the question
+     * Santé de l'hébergement asks says no.
+     */
+    public function testWithoutAWorkingTimeoutNothingIsRasterized(): void
+    {
+        ShellExecutor::forceTimeoutUtility(false);
+
+        $this->assertFalse($this->rasterizer->isBounded());
+        $this->assertNull($this->rasterizer->firstPageToJpeg($this->fixture('text_receipt.pdf')));
+    }
+
+    public function testAHostWithTheLimitReportsItself(): void
+    {
+        $this->assertTrue($this->rasterizer->isBounded());
+    }
+
+    /**
+     * The Ghostscript processes alive right now that this renderer started
+     * (its output file is one of ours), zombies excluded.
+     *
+     * @return list<string>
+     */
+    private static function liveGhostscripts(): array
+    {
+        $lines = [];
+        exec('ps -eo stat=,args= 2>/dev/null', $lines);
+        $alive = [];
+        foreach ($lines as $line) {
+            if (str_starts_with(ltrim($line), 'Z')) {
+                continue;
+            }
+            if (str_contains($line, ' -sOutputFile=' . sys_get_temp_dir() . '/pdf_rasterize_')) {
+                $alive[] = $line;
+            }
+        }
+
+        return $alive;
     }
 }

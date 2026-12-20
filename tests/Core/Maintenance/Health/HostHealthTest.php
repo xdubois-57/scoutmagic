@@ -30,8 +30,8 @@ final class HostHealthTest extends TestCase
         $this->assertSame(
             [
                 'cron', 'secure_connection', 'installer_files', 'shell_web', 'shell_cron', 'ffmpeg',
-                'pdf_compression', 'pdf_text_isolation', 'site_ghostscript', 'archive_encryption', 'sodium', 'gd',
-                'mail', 'php', 'database', 'storage',
+                'pdf_compression', 'pdf_text_isolation', 'pdf_rasterization', 'site_ghostscript', 'archive_encryption',
+                'sodium', 'gd', 'mail', 'php', 'database', 'storage',
             ],
             array_map(static fn(HostCheck $c): string => $c->key, $checks)
         );
@@ -49,7 +49,12 @@ final class HostHealthTest extends TestCase
         $checks = HostHealth::checks($this->facts(
             cron: new CronStatus(CronStatus::STATE_NEVER, null, null, null, self::NOW),
             shellWorks: false,
-            cronExecution: self::cron(works: false, pdfProcOpen: false, pdfTextIsolated: false),
+            cronExecution: self::cron(
+                works: false,
+                pdfProcOpen: false,
+                pdfTextIsolated: false,
+                pdfRasterBounded: false
+            ),
             zipEncryption: false,
             sodium: false,
             gd: false,
@@ -321,6 +326,32 @@ final class HostHealthTest extends TestCase
      * pass, bounded: degraded, never missing, and the line says what stays
      * uncontained.
      */
+    /**
+     * Issue #1901: a PDF with no text is drawn only where the drawing can be
+     * stopped. Not measured is degraded, never a verdict; where it cannot be
+     * had the line says nothing is drawn and why that is deliberate.
+     */
+    public function testThePdfRasterizationLineSaysWhetherAScanCanBeDrawnUnderALimit(): void
+    {
+        $bounded = $this->line('pdf_rasterization', $this->facts(cronExecution: self::cron()));
+        $unbounded = $this->line('pdf_rasterization', $this->facts(
+            cronExecution: self::cron(pdfRasterBounded: false)
+        ));
+        $never = $this->line('pdf_rasterization', $this->facts(defaultCron: false));
+        $legacy = $this->line('pdf_rasterization', $this->facts(cronExecution: self::cron(pdfRasterBounded: null)));
+
+        $this->assertSame(HostCheck::STATE_OK, $bounded->state);
+        $this->assertStringContainsString('sous une limite de temps', $bounded->status);
+        $this->assertSame(HostCheck::STATE_DEGRADED, $unbounded->state);
+        $this->assertStringContainsString('ne sont pas transformés en image', $unbounded->status);
+        $this->assertStringContainsString('C\'est voulu', $unbounded->consequence);
+        $this->assertStringContainsString('timeout', $unbounded->ask);
+        $this->assertSame(HostCheck::STATE_DEGRADED, $never->state);
+        $this->assertStringContainsString('Pas encore vérifiée', $never->status);
+        $this->assertSame(HostCheck::STATE_DEGRADED, $legacy->state);
+        $this->assertStringContainsString('Pas encore vérifiée', $legacy->status);
+    }
+
     public function testThePdfTextIsolationLineFollowsTheCronsProcOpen(): void
     {
         $isolated = $this->line('pdf_text_isolation', $this->facts(cronExecution: self::cron(pdfProcOpen: true)));
@@ -521,7 +552,8 @@ final class HostHealthTest extends TestCase
         int $probedAt = self::NOW - 30,
         ?bool $pdfProcOpen = true,
         ?string $pdfBackend = 'ghostscript',
-        ?bool $pdfTextIsolated = true
+        ?bool $pdfTextIsolated = true,
+        ?bool $pdfRasterBounded = true
     ): CronExecutionFacts {
         return new CronExecutionFacts(
             $probedAt,
@@ -535,7 +567,8 @@ final class HostHealthTest extends TestCase
             $pdfProcOpen,
             $pdfBackend,
             null,
-            $pdfTextIsolated
+            $pdfTextIsolated,
+            $pdfRasterBounded
         );
     }
 
