@@ -598,6 +598,36 @@
 .groups-post-body {
     overflow-wrap: anywhere;
 }
+/* Issue #1896: a text shown before the server has answered is plain text
+   (groups.js sets it with textContent), so its line breaks are kept by
+   the box rather than by the <br> the server's rendering puts in. */
+.groups-provisional-text {
+    white-space: pre-line;
+}
+/* An item whose deletion is on its way: gone for the reader, kept in the
+   page so a refusal can put it back. Owned here, `!important`, because
+   the cards carry Bootstrap's `d-flex`, itself `!important`. */
+.groups-pending-delete {
+    display: none !important;
+}
+/* A message or a comment shown to its author before the server has
+   answered: the same card, a shade lighter, so it reads as "on its way"
+   without a banner. */
+.groups-provisional {
+    opacity: .75;
+}
+.groups-provisional-media {
+    width: 72px;
+    height: 72px;
+    border-radius: .375rem;
+    overflow: hidden;
+    background: var(--bs-secondary-bg);
+}
+.groups-provisional-media img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
 
 /* Owned here rather than by Bootstrap's `d-inline-flex` utility, which is
    `display: inline-flex !important` and would make both of these
@@ -737,7 +767,8 @@
     padding-left: 0.75rem;
     border-left: 2px solid var(--bs-border-color);
 }
-.groups-reply-bubble {
+.groups-reply-bubble,
+.groups-provisional-bubble {
     background-color: var(--bs-tertiary-bg);
     border-radius: 0.75rem;
     padding: 0.5rem 0.75rem;

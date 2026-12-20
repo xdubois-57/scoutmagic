@@ -2075,9 +2075,10 @@ describe('groups.js dynamic reactions, in-place pagination and inline edit toggl
         }));
 
         document.querySelector('.groups-reply-edit-form button').click();
-        await vi.waitFor(() => expect(document.getElementById('reply-body-3').textContent).toBe('Nouveau'));
+        // The server's card replaces the whole reply, its edit form with it.
+        await vi.waitFor(() => expect(document.getElementById('reply-edit-3')).toBeNull());
 
-        expect(document.getElementById('reply-edit-3')).toBeNull();
+        expect(document.getElementById('reply-body-3').textContent).toBe('Nouveau');
     });
 
     it('shows a refused edit without closing the form, so the text can be revised', async () => {
