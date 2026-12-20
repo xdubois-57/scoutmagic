@@ -281,6 +281,10 @@
     <script src="{{ asset('/assets/js/cookie-consent.js') }}" defer></script>
     {% if is_authenticated %}
     <script src="{{ asset('/assets/js/notification-badge.js') }}" defer></script>
+    {# The isolated frame a received e-mail is read in (assets/js/
+       inbound-message-frame.js, #1917): fits it to the message. Five
+       screens show one, some inside a dialog opened later. #}
+    <script src="{{ asset('/assets/js/inbound-message-frame.js') }}" defer></script>
     {% endif %}
     {# Installable PWA (Lot 1) — appVersion (Core\Maintenance\VersionFile)
        is the entire update mechanism: the query string changes on every

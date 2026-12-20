@@ -1509,3 +1509,18 @@ div:has(> #image:focus-visible) .editable-image:not(.news-invalid-target) {
     background-color: var(--bs-warning-bg-subtle);
     border-color: var(--bs-warning-border-subtle);
 }
+
+/* The frame a received e-mail is read in (issue #1917,
+   @inbound_mail/partials/message_text.html.twig). inbound-message-frame.js
+   sets its height to the message's once the frame has loaded; the height
+   here is what a reader without that script sees, the message scrolling
+   inside it. Transparent, so the card shows through as it did when the
+   message was part of the page. In app.css, not components.css: five
+   screens include the partial, and not all of them load the latter. */
+.inbound-message__frame {
+    display: block;
+    width: 100%;
+    height: 16rem;
+    border: 0;
+    background: transparent;
+}

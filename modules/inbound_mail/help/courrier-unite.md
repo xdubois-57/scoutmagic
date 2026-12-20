@@ -16,6 +16,9 @@ l'unité, y compris les messages qu'aucun module n'a su rattacher. Le
 Staff d'U est seul à la voir : un gestionnaire de bien ou un chef de
 camp ne voit que le courrier des dossiers dont il a la charge.
 
+Un message mis en forme s'affiche dans un cadre isolé : rien de ce qu'il
+contient ne peut s'exécuter, et un lien s'ouvre dans un nouvel onglet.
+
 ## Le seul endroit des propositions du courrier général
 
 Sur l'adresse générale de l'unité, quand un module pense reconnaître un
