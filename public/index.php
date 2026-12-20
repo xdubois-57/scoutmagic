@@ -7713,24 +7713,23 @@ $memberEmailService->setSecurityAlerts(
 );
 $securityAlertSlots = new \Core\Security\SecurityAlertSlotRepository($pdo);
 $superAdminService->setSecurityAlerts($accountSecurityAlertService, $securityAlertSlots);
-$frontController->registerController(
-    AccountController::class,
-    new AccountController(
-        $twig,
-        $userAccountRepo,
-        $webAuthnCredentialRepo,
-        $webAuthnService,
-        $accountPhotoService,
-        $seenHelpTopicRepository,
-        $personalSignatureService,
-        $accountSecurityAlertService,
-        $accountAccessRevoker,
-        $accountSecondaryEmailService,
-        $notificationService,
-        $gettingStartedRepository,
-        $passwordAuthMethod
-    )
+$accountController = new AccountController(
+    $twig,
+    $userAccountRepo,
+    $webAuthnCredentialRepo,
+    $webAuthnService,
+    $accountPhotoService,
+    $seenHelpTopicRepository,
+    $personalSignatureService,
+    $accountSecurityAlertService,
+    $accountAccessRevoker,
+    $accountSecondaryEmailService,
+    $notificationService,
+    $gettingStartedRepository,
+    $passwordAuthMethod
 );
+$accountController->setTemporaryMemberExitJournal(new \Core\Member\TemporaryMemberExitJournal($journalService));
+$frontController->registerController(AccountController::class, $accountController);
 $frontController->registerController(
     \Core\Signature\Controller\AccountSignatureController::class,
     new \Core\Signature\Controller\AccountSignatureController($twig, $personalSignatureService)
@@ -8024,6 +8023,7 @@ $frontController->registerController(
 );
 $passwordResetController = new PasswordResetController($twig, $passwordResetService);
 $passwordResetController->setHumanCheck($humanCheckService);
+$passwordResetController->setTemporaryMemberExitJournal(new \Core\Member\TemporaryMemberExitJournal($journalService));
 $frontController->registerController(PasswordResetController::class, $passwordResetController);
 // Unknown codes are limited per source and the refusal journaled once an
 // hour (issue #1586), in the counters the passkey ceiling already uses.

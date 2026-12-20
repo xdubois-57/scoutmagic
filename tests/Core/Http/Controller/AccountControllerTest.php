@@ -1290,6 +1290,31 @@ class AccountControllerTest extends TestCase
         $this->assertFalse($this->userRepo->hasPassword($this->userId));
     }
 
+    /**
+     * Issue #1932: « Déconnecter partout » ends the session, so it ends the
+     * temporary member with it — journaled with its cause, and not left in
+     * the session for the next sign-in to find again.
+     */
+    public function testSignOutEverywhereJournalsAndDropsTheTemporaryMember(): void
+    {
+        $this->controller->setTemporaryMemberExitJournal(
+            new \Core\Member\TemporaryMemberExitJournal(
+                new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo))
+            )
+        );
+        \Core\Member\TemporaryMemberSession::set(42);
+
+        $this->controller->signOutEverywhere($this->signOutRequest(), []);
+
+        $this->assertNull(\Core\Member\TemporaryMemberSession::get());
+        $rows = $this->pdo->query("SELECT context FROM event_log WHERE event_type = 'temporary_member_removed'")
+            ->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertCount(1, $rows);
+        $context = json_decode((string) $rows[0], true);
+        $this->assertSame(42, $context['member_year_id']);
+        $this->assertSame('sign_out_everywhere', $context['cause']);
+    }
+
     public function testSignOutEverywhereOnAnAccountWithoutPasswordSaysNothingWasRemoved(): void
     {
         $this->controllerWithRevoker(new \Core\Contact\Device\DeviceCredentialRepository($this->pdo))

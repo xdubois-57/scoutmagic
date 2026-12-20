@@ -14,12 +14,14 @@ use Core\Journal\JournalService;
  * Leaves the journal line a temporary member (ARCHITECTURE.md §8.42) is
  * owed on the way out, whichever way the session leaves it.
  *
- * The mode ends four ways: the banner's « Retirer » button, leaving
- * configuration mode, signing out, and the revalidation that revokes a
- * session. Only the first used to write `temporary_member_removed`, so the
- * journal bounded the time an admin acted as the member only when they
- * chose the one way that said so (issue #1932). Each of the four now calls
- * this before it clears the session, with the cause that tells them apart.
+ * The mode ends whenever the session does, and by the banner's « Retirer »
+ * button or by leaving configuration mode. Only the button used to write
+ * `temporary_member_removed`, so the journal bounded the time an admin
+ * acted as the member only when they chose the one way that said so (issue
+ * #1932). Every place that ends the session or the mode now calls this
+ * before it clears the override, with the cause that tells them apart:
+ * the sign-out, the revoked session, « Déconnecter partout », the
+ * session closed under a password change, the password reset.
  */
 final class TemporaryMemberExitJournal
 {
@@ -27,6 +29,8 @@ final class TemporaryMemberExitJournal
     public const CAUSE_CONFIG_MODE_LEFT = 'config_mode_left';
     public const CAUSE_LOGOUT = 'logout';
     public const CAUSE_SESSION_REVOKED = 'session_revoked';
+    public const CAUSE_SIGN_OUT_EVERYWHERE = 'sign_out_everywhere';
+    public const CAUSE_PASSWORD_RESET = 'password_reset';
 
     public function __construct(private readonly JournalService $journalService)
     {
