@@ -386,9 +386,11 @@ class CarpoolService
                     $saved->pointIsManual
                 );
             } catch (\RuntimeException $e) {
+                // A fixed sentence: the calendar's message may be a
+                // technical one (AGENTS.md, exception messages); $e keeps it.
                 throw new CarpoolException(
-                    'La localisation de « ' . $event->title . ' » n\'a pas pu être mise à jour : '
-                    . $e->getMessage() . ' Rien n\'a été enregistré.',
+                    'La localisation de « ' . $event->title . ' » n\'a pas pu être mise à jour dans le '
+                    . 'calendrier. Rien n\'a été enregistré : réessayez, ou décochez la mise à jour des évènements.',
                     0,
                     $e
                 );
@@ -462,6 +464,10 @@ class CarpoolService
         }
         // An empty address takes the first event's place at the save.
         $address = trim($address) !== '' ? $address : (string) (array_values($locations)[0] ?? '');
+        // The save adopts an event's point when the carpool has none
+        // (settleEventPlaces()): the warning compares with that same point,
+        // or it would hide an event the save then rewrites.
+        $point ??= CarpoolLocationCheck::eventPointFor($address, $events)['point'] ?? null;
         $diverging = CarpoolLocationCheck::diverging($address, $point, $events);
 
         return [

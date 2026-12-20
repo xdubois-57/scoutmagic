@@ -194,7 +194,8 @@ final class CarpoolEventPlaceTest extends TestCase
 
     public function testACalendarThatRefusesTheWriteLeavesNothingSaved(): void
     {
-        $writer = new FakeEventLocationWriter(null, new \RuntimeException('Calendrier introuvable.'));
+        $technical = new \RuntimeException('SQLSTATE[HY000]: General error');
+        $writer = new FakeEventLocationWriter(null, $technical);
         $service = $this->service([self::event(1, 'Local')], $writer);
 
         try {
@@ -202,6 +203,9 @@ final class CarpoolEventPlaceTest extends TestCase
             $this->fail('The refusal was swallowed.');
         } catch (CarpoolException $e) {
             $this->assertStringContainsString('Rien n\'a été enregistré', $e->getMessage());
+            // A sentence of our own: the calendar's message stays in $previous.
+            $this->assertStringNotContainsString('SQLSTATE', $e->getMessage());
+            $this->assertSame($technical, $e->getPrevious());
         }
 
         $this->assertSame(0, $this->countCarpools());
@@ -261,5 +265,22 @@ final class CarpoolEventPlaceTest extends TestCase
         $this->assertSame([1, 2], array_column($state['diverging'], 'id'));
         $this->assertSame(['Sortie 2'], $state['blocked']);
         $this->assertSame([['location' => self::OHAIN, 'latitude' => 50.7, 'longitude' => 4.45, 'manual' => true]], $state['points']);
+    }
+
+    /**
+     * The warning compares with the point the save will adopt: an event of
+     * the same text whose point is far from another event's is named before
+     * the save, not only rewritten by it.
+     */
+    public function testTheFormStateComparesWithThePointTheSaveWillAdopt(): void
+    {
+        $service = $this->service([
+            self::event(1, self::OHAIN, new GeoPoint(50.7, 4.45)),
+            self::event(2, self::OHAIN, new GeoPoint(50.8, 4.45)),
+        ], new FakeEventLocationWriter([1, 2]));
+
+        $state = $service->locationState([1, 2], self::OHAIN, null, H::viewer(1, Role::CHIEF));
+
+        $this->assertSame([2], array_column($state['diverging'], 'id'));
     }
 }
