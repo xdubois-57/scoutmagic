@@ -2239,10 +2239,9 @@
      * @returns {Element|null}
      */
     function mutationContainer(key, entry) {
-        var forms = document.querySelectorAll(entry.formSelector);
-        for (var i = 0; i < forms.length; i++) {
-            if (forms[i].getAttribute('action') === key) {
-                return forms[i].closest(entry.containerSelector);
+        for (var form of document.querySelectorAll(entry.formSelector)) {
+            if (form.getAttribute('action') === key) {
+                return form.closest(entry.containerSelector);
             }
         }
         return null;
@@ -2415,7 +2414,11 @@
                 own = formKey;
             }
         });
-        var next = state === 'on' ? key : (own === key ? null : own);
+        /** @type {string|null} */
+        var next = key;
+        if (state === 'off') {
+            next = own === key ? null : own;
+        }
         if (next === own) {
             return;
         }
@@ -2454,7 +2457,7 @@
         var counts = {};
         tally?.querySelectorAll('.groups-reaction-count[data-reaction-key]').forEach(function (entry) {
             var entryKey = /** @type {HTMLElement} */ (entry).dataset.reactionKey || '';
-            counts[entryKey] = parseInt(entry.getAttribute('title') || '0', 10) || 0;
+            counts[entryKey] = Number.parseInt(entry.getAttribute('title') || '0', 10) || 0;
         });
         if (own) {
             counts[own] = Math.max(0, (counts[own] || 0) - 1);
@@ -2506,100 +2509,163 @@
      */
     function applyPollVote(container, form) {
         var poll = /** @type {HTMLElement} */ (container);
-        var optionOf = function (/** @type {Element} */ pollForm) {
-            return Number(fieldValue(pollForm, 'input[name="option_id"]') || 0);
-        };
-        var optionId = optionOf(form);
+        var optionId = pollOptionOf(form);
         var state = fieldValue(form, '.groups-poll-state-input');
         if (!optionId || (state !== 'on' && state !== 'off')) {
             return;
         }
-        var multiple = poll.dataset.multiple === '1';
         var memberScope = poll.dataset.ownByMember !== undefined;
         var forms = [...poll.querySelectorAll('.groups-poll-form')];
 
-        /** @type {Record<string, number[]>} */
-        var ownByMember = {};
-        var voter = '';
-        if (memberScope) {
-            voter = fieldValue(form, '.groups-poll-voter-input');
-            if (!voter) {
-                return;
-            }
-            try {
-                var parsed = JSON.parse(poll.dataset.ownByMember || '{}');
-                // json_encode() writes an empty PHP array as [].
-                ownByMember = parsed && !Array.isArray(parsed) ? parsed : {};
-            } catch {
-                return;
-            }
+        var voter = memberScope ? fieldValue(form, '.groups-poll-voter-input') : '';
+        var ownByMember = memberScope && voter ? pollOwnByMember(poll) : null;
+        if (memberScope && !ownByMember) {
+            return;
         }
-        var pressed = function (/** @type {Element} */ pollForm) {
-            return pollForm.querySelector('button')?.getAttribute('aria-pressed') === 'true';
-        };
-        var held = memberScope
-            ? (Array.isArray(ownByMember[voter]) ? ownByMember[voter].map(Number) : [])
-            : forms.filter(pressed).map(optionOf);
-        var next = held;
-        if (state === 'on' && !held.includes(optionId)) {
-            next = multiple ? held.concat([optionId]) : [optionId];
-        } else if (state === 'off' && multiple) {
-            next = held.filter(function (id) { return id !== optionId; });
-        }
+        var held = ownByMember
+            ? heldByVoter(ownByMember, voter)
+            : forms.filter(isPollOptionPressed).map(pollOptionOf);
+        var next = nextPollAnswer(held, optionId, state, poll.dataset.multiple === '1');
         if (next === held) {
             return;
         }
 
-        if (memberScope) {
+        if (ownByMember) {
             ownByMember[voter] = next;
             poll.dataset.ownByMember = JSON.stringify(ownByMember);
         }
         // What lights a button: every ballot the viewer's members hold,
         // the same union the server renders (`is_own`).
+        var byMember = ownByMember;
         /** @type {number[]} */
-        var lit = memberScope
-            ? Object.keys(ownByMember).reduce(function (all, member) {
-                return all.concat((ownByMember[member] || []).map(Number));
+        var lit = byMember
+            ? Object.keys(byMember).reduce(function (all, member) {
+                return all.concat(heldByVoter(byMember, member));
             }, /** @type {number[]} */ ([]))
             : next;
 
         var totalField = /** @type {HTMLElement|null} */ (poll.querySelector('.groups-poll-total'));
-        var total = totalField ? Number(totalField.dataset.total || 0) : NaN;
+        var total = totalField ? Number(totalField.dataset.total || 0) : Number.NaN;
         total += (next.length > 0 ? 1 : 0) - (held.length > 0 ? 1 : 0);
 
         forms.forEach(function (pollForm) {
-            var id = optionOf(pollForm);
+            var id = pollOptionOf(pollForm);
             var button = pollForm.querySelector('button');
             var isLit = lit.includes(id);
             button?.classList.toggle('btn-primary', isLit);
             button?.classList.toggle('btn-outline-secondary', !isLit);
             button?.setAttribute('aria-pressed', isLit ? 'true' : 'false');
-
-            var stateField = /** @type {HTMLInputElement|null} */ (pollForm.querySelector('.groups-poll-state-input'));
-            var formVoter = fieldValue(pollForm, '.groups-poll-voter-input');
-            if (stateField && (!memberScope || formVoter)) {
-                var holds = memberScope ? (ownByMember[formVoter] || []).map(Number).includes(id) : next.includes(id);
-                stateField.value = holds ? 'off' : 'on';
-            }
-
-            var count = pollForm.querySelector('.groups-poll-count');
-            if (!count || Number.isNaN(total)) {
-                return;
-            }
-            var votes = (parseInt(count.textContent || '0', 10) || 0)
-                + (next.includes(id) ? 1 : 0) - (held.includes(id) ? 1 : 0);
-            var percent = total > 0 ? Math.min(100, Math.round(votes * 100 / total)) : 0;
-            count.textContent = votes + ' · ' + percent + ' %';
-            var bar = /** @type {HTMLElement|null} */ (pollForm.parentElement?.querySelector('.progress-bar') ?? null);
-            if (bar) {
-                bar.style.width = percent + '%';
-            }
+            setPollOptionState(pollForm, id, byMember, next);
+            redrawPollCount(pollForm, id, total, held, next);
         });
 
         if (totalField && !Number.isNaN(total)) {
             var noun = totalField.dataset.noun || 'personne';
             totalField.dataset.total = String(total);
             totalField.textContent = total + ' ' + noun + (total > 1 ? 's ont' : ' a') + ' répondu';
+        }
+    }
+
+    /**
+     * @param {Element} pollForm
+     * @returns {number}
+     */
+    function pollOptionOf(pollForm) {
+        return Number(fieldValue(pollForm, 'input[name="option_id"]') || 0);
+    }
+
+    /**
+     * @param {Element} pollForm
+     * @returns {boolean}
+     */
+    function isPollOptionPressed(pollForm) {
+        return pollForm.querySelector('button')?.getAttribute('aria-pressed') === 'true';
+    }
+
+    /**
+     * Each member's answers on a member-scoped poll, or null when the
+     * block's copy of them cannot be read.
+     *
+     * @param {HTMLElement} poll
+     * @returns {Record<string, number[]>|null}
+     */
+    function pollOwnByMember(poll) {
+        try {
+            var parsed = JSON.parse(poll.dataset.ownByMember || '{}');
+            // json_encode() writes an empty PHP array as [].
+            return parsed && !Array.isArray(parsed) ? parsed : {};
+        } catch {
+            return null;
+        }
+    }
+
+    /**
+     * @param {Record<string, number[]>} ownByMember
+     * @param {string} voter
+     * @returns {number[]}
+     */
+    function heldByVoter(ownByMember, voter) {
+        var answers = ownByMember[voter];
+        return Array.isArray(answers) ? answers.map(Number) : [];
+    }
+
+    /**
+     * The voter's answers after this tap; `held` itself when nothing
+     * changes.
+     *
+     * @param {number[]} held
+     * @param {number} optionId
+     * @param {string} state
+     * @param {boolean} multiple
+     * @returns {number[]}
+     */
+    function nextPollAnswer(held, optionId, state, multiple) {
+        if (state === 'on' && !held.includes(optionId)) {
+            return multiple ? held.concat([optionId]) : [optionId];
+        }
+        if (state === 'off' && multiple) {
+            return held.filter(function (id) { return id !== optionId; });
+        }
+        return held;
+    }
+
+    /**
+     * The state this option's form asks for next, for the voter it names.
+     *
+     * @param {Element} pollForm
+     * @param {number} id
+     * @param {Record<string, number[]>|null} ownByMember
+     * @param {number[]} next
+     */
+    function setPollOptionState(pollForm, id, ownByMember, next) {
+        var stateField = /** @type {HTMLInputElement|null} */ (pollForm.querySelector('.groups-poll-state-input'));
+        var formVoter = fieldValue(pollForm, '.groups-poll-voter-input');
+        if (!stateField || (ownByMember && !formVoter)) {
+            return;
+        }
+        var holds = ownByMember ? heldByVoter(ownByMember, formVoter).includes(id) : next.includes(id);
+        stateField.value = holds ? 'off' : 'on';
+    }
+
+    /**
+     * @param {Element} pollForm
+     * @param {number} id
+     * @param {number} total
+     * @param {number[]} held
+     * @param {number[]} next
+     */
+    function redrawPollCount(pollForm, id, total, held, next) {
+        var count = pollForm.querySelector('.groups-poll-count');
+        if (!count || Number.isNaN(total)) {
+            return;
+        }
+        var votes = (Number.parseInt(count.textContent || '0', 10) || 0)
+            + (next.includes(id) ? 1 : 0) - (held.includes(id) ? 1 : 0);
+        var percent = total > 0 ? Math.min(100, Math.round(votes * 100 / total)) : 0;
+        count.textContent = votes + ' · ' + percent + ' %';
+        var bar = /** @type {HTMLElement|null} */ (pollForm.parentElement?.querySelector('.progress-bar') ?? null);
+        if (bar) {
+            bar.style.width = percent + '%';
         }
     }
 
