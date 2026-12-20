@@ -394,24 +394,19 @@ class MergeRendererTest extends TestCase
         );
     }
 
+    /**
+     * What the sanitizer itself would leave alone: running it over the
+     * merged body changes nothing. Derived from HtmlSanitizer rather than
+     * from a list of this test's own — every element, attribute and URL
+     * scheme it refuses (`javascript:` in a href included) fails here.
+     */
     private function assertNoLiveMarkupBeyondTheSanitizersAllowlist(string $html): void
     {
-        $doc = \Dom\HTMLDocument::createFromString('<body>' . $html . '</body>', LIBXML_NOERROR, 'UTF-8');
-        $allowedAttributes = ['href', 'title', 'target', 'rel', 'src', 'alt', 'width', 'height'];
-        foreach ($doc->querySelectorAll('*') as $element) {
-            $this->assertNotContains(
-                strtolower($element->localName),
-                ['form', 'meta', 'input', 'script', 'iframe'],
-                'an element the text never carried: ' . $html
-            );
-            foreach ($element->attributes as $attribute) {
-                $this->assertContains(
-                    strtolower($attribute->name),
-                    $allowedAttributes,
-                    'an attribute the sanitizer would never keep: ' . $html
-                );
-            }
-        }
+        $this->assertSame(
+            $html,
+            (new \Core\Security\HtmlSanitizer())->sanitize($html),
+            'the merged body is not what the sanitizer lets through: ' . $html
+        );
     }
 
     // ── tokens that went through a URL attribute ────────────────────────
