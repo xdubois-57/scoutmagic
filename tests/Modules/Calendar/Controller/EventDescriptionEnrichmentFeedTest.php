@@ -184,6 +184,23 @@ final class EventDescriptionEnrichmentFeedTest extends TestCase
         $this->assertSame('parent@test.be', $this->calls[0]['viewer']->email);
     }
 
+    /**
+     * The enriched copy of the event is rebuilt field by field: the point
+     * (#1894) must travel with it, or the personal feed — the one most
+     * parents subscribe to — would lose the pin the calendar's feed has.
+     */
+    public function testThePersonalFeedKeepsTheLocationsPointUnderTheLine(): void
+    {
+        $this->pdo->exec('UPDATE calendar_events SET latitude = 50.12, longitude = 5.19');
+        $token = $this->personalToken('parent@test.be');
+
+        $ics = self::unfolded(
+            $this->controller->personalFeed(new Request('GET', '/x', [], [], [], []), ['token' => $token])->getBody()
+        );
+
+        $this->assertStringContainsString("\r\nGEO:50.120000;5.190000\r\n", $ics);
+    }
+
     public function testACalendarsOwnFeedNeverCarriesIt(): void
     {
         $ics = self::unfolded(
