@@ -97,7 +97,7 @@ import { openModal } from '../support/modal.js';
 import { openSectionEditor } from '../support/section-editor.js';
 import { pngBuffer } from '../support/png.js';
 import { signInventory } from '../support/inventory-signing.js';
-import { giveAssetAddress, giveRenterAddress } from '../support/rental-contract.js';
+import { fillRenterAddress, giveAssetAddress, giveOnSiteContact } from '../support/rental-contract.js';
 import { scaled } from '../support/timeouts.js';
 import { waitOutHumanCheckDelay } from '../support/human-check.js';
 import { waitForServerResponse } from '../support/response.js';
@@ -301,7 +301,7 @@ test.describe('Rentals — one booking from the request to the deposit back', ()
         // The renter's page asks nothing of them and offers no change: they
         // contact the unit (#927, chantier §2.2).
         await expectNoRenterChangeAction(renter);
-        await giveRenterAddress(renter, 'Rue Haute 12, 1000 Bruxelles');
+        await giveOnSiteContact(renter, 'Rue Haute 12, 1000 Bruxelles');
 
         // ── 2. The contract, which prints the communication ───────────────
         await page.goto(`/mes-locations/${ASSET_SLUG}/reservations`, { waitUntil: 'load' });
@@ -830,6 +830,8 @@ async function openRequestForm(browser, name, email) {
     await page.locator('input[name="email"]').fill(email);
     await page.locator('input[name="phone"]').fill('0470 12 34 56');
     await page.locator('input[name="purpose"]').fill('Week-end de section');
+    // The address the contract needs, asked with the request (#1944).
+    await fillRenterAddress(page, 'Rue Haute 12, 1000 Bruxelles');
     await page.locator('input[name="accept_conditions"]').check();
     await page.locator('input[name="accept_privacy"]').check();
 

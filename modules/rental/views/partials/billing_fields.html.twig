@@ -1,0 +1,82 @@
+{#
+  The billing coordinates' fields as the renter writes them (§22.6, #1944):
+  one markup for the public request and the tracking page that corrects
+  it. The manager's « Facture » page keeps its own, all optional. The
+  rules behind them are Modules\Rental\Booking\BillingIdentity's, and they
+  are the server's: what this marks required is a convenience.
+
+  Laid out as the maintainer validated it on #1944: the address on the
+  whole width, the country and the company name side by side when there is
+  room, the billing email on the whole width, the VAT and enterprise
+  numbers side by side, then the reference. A phone stacks them all.
+
+  The name on the invoice is the renter's own (« Nom » of the request) and
+  is never asked twice: « Raison sociale » is only for an association or a
+  company, and stays optional so a family does not invent one.
+
+  Parameters:
+    prefix    -- the id prefix, unique on the page ('request-billing', …)
+    billing   -- the values: address, country, name, email, vat_number,
+                 enterprise_number, reference (strings or null)
+    size      -- optional, 'sm' for the compact controls of the follow-up
+                 pages
+    wrapper_class -- optional, each field's wrapper (default mb-0)
+#}
+{% set size = size|default(null) %}
+{% set wrapper = wrapper_class|default('mb-0') %}
+<div class="col-12">
+    {% include 'partials/form_field.html.twig' with {
+        field_id: prefix ~ '-address', field_name: 'billing_address',
+        label: 'Adresse de facturation', required: true,
+        autocomplete: 'street-address', maxlength: 500,
+        help: 'Rue, numéro, code postal et localité.',
+        value: billing.address, size: size, wrapper_class: wrapper,
+    } only %}
+</div>
+<div class="col-12 col-md-6">
+    {% include 'partials/form_field.html.twig' with {
+        field_id: prefix ~ '-country', field_name: 'billing_country',
+        label: 'Pays', required: true,
+        autocomplete: 'country', maxlength: 2, pattern: '[A-Za-z]{2}',
+        placeholder: 'BE', help: 'Deux lettres, par exemple BE.',
+        value: billing.country, size: size, wrapper_class: wrapper,
+    } only %}
+</div>
+<div class="col-12 col-md-6">
+    {% include 'partials/form_field.html.twig' with {
+        field_id: prefix ~ '-name', field_name: 'billing_name',
+        label: 'Raison sociale', autocomplete: 'organization', maxlength: 200,
+        help: 'Facultatif. Pour une facture au nom d\'une association ou d\'une société.',
+        value: billing.name, size: size, wrapper_class: wrapper,
+    } only %}
+</div>
+<div class="col-12">
+    {% include 'partials/form_field.html.twig' with {
+        field_id: prefix ~ '-email', field_name: 'billing_email', type: 'email',
+        label: 'Email de facturation', maxlength: 254,
+        help: 'Facultatif. Seulement s\'il diffère de votre email de contact.',
+        value: billing.email, size: size, wrapper_class: wrapper,
+    } only %}
+</div>
+<div class="col-12 col-md-6">
+    {% include 'partials/form_field.html.twig' with {
+        field_id: prefix ~ '-vat', field_name: 'billing_vat_number',
+        label: 'Numéro de TVA', maxlength: 32, help: 'Facultatif.',
+        value: billing.vat_number, size: size, wrapper_class: wrapper,
+    } only %}
+</div>
+<div class="col-12 col-md-6">
+    {% include 'partials/form_field.html.twig' with {
+        field_id: prefix ~ '-enterprise', field_name: 'billing_enterprise_number',
+        label: 'Numéro d\'entreprise', maxlength: 32, help: 'Facultatif.',
+        value: billing.enterprise_number, size: size, wrapper_class: wrapper,
+    } only %}
+</div>
+<div class="col-12">
+    {% include 'partials/form_field.html.twig' with {
+        field_id: prefix ~ '-reference', field_name: 'billing_reference',
+        label: 'Votre référence', maxlength: 100,
+        help: 'Facultatif. Un numéro de bon de commande, si votre comptabilité en demande un.',
+        value: billing.reference, size: size, wrapper_class: wrapper,
+    } only %}
+</div>

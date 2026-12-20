@@ -5,9 +5,10 @@
 // and the site refuses to generate one without them (issue #977). Every
 // rental spec that presses « Générer le contrat » therefore gives both
 // first, the way a unit and a renter give them — never by weakening the
-// guard.
+// guard. The renter's comes with the request since #1944.
 import { expect } from '@playwright/test';
 
+import { openCard } from './collapsible-card.js';
 import { openSectionEditor } from './section-editor.js';
 
 /**
@@ -26,18 +27,34 @@ export async function giveAssetAddress(page, slug, address) {
 }
 
 /**
- * Gives the renter's address — and the group's responsible person on site —
- * from their own tracking page, in « Vos coordonnées de facturation »,
- * which arrives open while it is empty.
+ * Gives the renter's address on the public request form, in « Coordonnées
+ * de facturation » — required there since #1944, in the browser as well
+ * as on the server, so a spec that leaves it out never submits. The
+ * country arrives as BE and is left so.
  *
- * @param {import('@playwright/test').Page} renter the renter's tracking page
+ * @param {import('@playwright/test').Page} page the request form
  * @param {string} address
  */
-export async function giveRenterAddress(renter, address) {
-    const card = renter.locator('#facturation');
-    await card.locator('input[name="billing_address"]').fill(address);
-    await card.locator('input[name="on_site_contact_name"]').fill('Paul Lemaire');
-    await card.locator('input[name="on_site_contact_phone"]').fill('0470 98 76 54');
-    await card.getByRole('button', { name: 'Enregistrer' }).click();
+export async function fillRenterAddress(page, address) {
+    await page.locator('input[name="billing_address"]').fill(address);
+    await expect(page.locator('input[name="billing_country"]')).toHaveValue('BE');
+}
+
+/**
+ * Names the group's responsible person on site from the renter's own
+ * tracking page, in « Vos coordonnées de facturation ». The address came
+ * with the request (`fillRenterAddress()`), so the box arrives folded as
+ * « Enregistrées » and shows it back.
+ *
+ * @param {import('@playwright/test').Page} renter the renter's tracking page
+ * @param {string} address the address the request gave
+ */
+export async function giveOnSiteContact(renter, address) {
+    await expect(renter.locator('#facturation')).toContainText('Enregistrées');
+    const panel = await openCard(renter, 'facturation');
+    await expect(panel.locator('input[name="billing_address"]')).toHaveValue(address);
+    await panel.locator('input[name="on_site_contact_name"]').fill('Paul Lemaire');
+    await panel.locator('input[name="on_site_contact_phone"]').fill('0470 98 76 54');
+    await panel.getByRole('button', { name: 'Enregistrer' }).click();
     await expect(renter.locator('#facturation')).toContainText('Enregistrées');
 }

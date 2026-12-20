@@ -49,6 +49,7 @@ import { openSectionEditor } from '../support/section-editor.js';
 import { waitOutHumanCheckDelay } from '../support/human-check.js';
 import { closeModal, openModal } from '../support/modal.js';
 import { signAsManager } from '../support/inventory-signing.js';
+import { fillRenterAddress } from '../support/rental-contract.js';
 
 /** A date far enough out to clear any notice period the asset declares. */
 function isoDaysFromNow(days) {
@@ -289,6 +290,8 @@ test.describe('Rentals — running an asset', () => {
         // Required since §22.5, in the browser as well as on the server.
         await page.locator('input[name="phone"]').fill('0470 12 34 56');
         await page.locator('input[name="purpose"]').fill('Week-end de section');
+        // The address the contract needs, asked with the request (#1944).
+        await fillRenterAddress(page, 'Rue Haute 12, 1000 Bruxelles');
         await page.locator('input[name="accept_conditions"]').check();
         await page.locator('input[name="accept_privacy"]').check();
 

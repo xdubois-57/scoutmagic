@@ -4,8 +4,9 @@
   The public request form (§6.13).
 
   Protected by Core\Security\HumanCheck (never an external captcha) and by
-  CSRF. Billing details are NOT asked for here — they are collected later in
-  the workflow, when they are actually relevant.
+  CSRF. The billing address and its country are asked here since #1944 —
+  the contract cannot be drawn up without them —, the other billing fields
+  offered as optional (Booking\BillingIdentity holds the rules).
 
   Phone and purpose are required, in the browser AND in
   Service\RentalBookingService (§22.5): a `required` attribute is a
@@ -131,6 +132,28 @@
                             value: submitted.comment,
                         } only %}
                     </div>
+                </div>
+            </fieldset>
+
+            {#
+              The billing coordinates, asked here since #1944: the contract
+              cannot be drawn up without the renter's address, and asking it
+              only on the tracking page left most bookings stuck at the
+              contract step. The name is the « Nom » above, never asked twice;
+              everything but the address and the country is optional and says
+              so. The tracking page corrects them later.
+            #}
+            <fieldset class="mb-4" aria-describedby="request-billing-intro">
+                <legend class="h5">Coordonnées de facturation</legend>
+                <p class="text-body-secondary small" id="request-billing-intro">
+                    Votre adresse est nécessaire pour établir le contrat de location.
+                    Vous pourrez modifier ces coordonnées depuis votre page de suivi.
+                </p>
+                <div class="row g-3">
+                    {% include '@rental/partials/billing_fields.html.twig' with {
+                        prefix: 'request-billing',
+                        billing: submitted.billing|default({country: 'BE'}),
+                    } only %}
                 </div>
             </fieldset>
 

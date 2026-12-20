@@ -8,6 +8,7 @@ discovery: off
 question: Comment réserver le local d'une unité scoute ?
 question: Que se passe-t-il après l'envoi de ma demande de location ?
 question: Où relire les conditions de location que j'ai acceptées ?
+question: Pourquoi le formulaire de location demande-t-il mon adresse ?
 paths: /locations/*/demande, /locations/*/conditions, /locations/*/conditions/*
 related: locations, locations-suivi
 ---
@@ -17,14 +18,12 @@ vous répondra. Rien n'est réservé tant qu'elle ne l'a pas confirmé.
 
 ## Ce qu'on vous demande
 
-Vos dates d'arrivée et de départ, le nombre de participants attendu, et
-de quoi vous joindre : un nom, une adresse email, un téléphone. Le
-téléphone est obligatoire — c'est par là qu'on vous joint le jour où
-quelque chose se décide vite.
+Vos dates, le nombre de participants, et de quoi vous joindre : un nom,
+une adresse email et un téléphone, obligatoire pour les décisions
+rapides.
 
-L'**objet de la location** est obligatoire lui aussi, et une ligne
-suffit : « Week-end de section ». C'est ce qui permet à l'unité de
-répondre sans commencer par vous demander à quoi sert le local.
+L'**objet de la location** est obligatoire lui aussi ; une ligne suffit :
+« Week-end de section ».
 
 L'**organisation** reste facultative. Si vous venez d'une association ou
 d'un mouvement, dites-le — beaucoup d'unités appliquent un tarif
@@ -34,6 +33,13 @@ vide plutôt que d'inventer une réponse.
 Le champ libre est le plus utile de tous : dites avec quel groupe vous
 venez, et ce dont vous auriez besoin sur place.
 
+## Vos coordonnées de facturation
+
+Votre **adresse** et votre **pays** sont obligatoires : sans eux, le
+contrat de location ne peut pas être établi. Le reste ne sert qu'à une
+facture au nom d'une association ou d'une société. Tout se corrige
+ensuite depuis votre page de suivi.
+
 ## Ce que le formulaire vérifie
 
 Que les dates sont libres, qu'elles respectent la durée minimum et le
@@ -42,12 +48,10 @@ Si l'une de ces règles ne passe pas, la page vous le dit et vous rend ce
 que vous aviez tapé.
 
 Deux cases sont à cocher : les conditions de location, et l'information
-sur l'usage de vos données. Chacune renvoie à son texte, dans un nouvel
-onglet — ou, dans l'application installée, dans une fenêtre par-dessus le
-formulaire, que « Fermer et revenir » vous rend intact. Lire ne coche pas
-la case. Une
-unité qui n'a pas écrit ses propres conditions présente un jeu standard,
-complet, fourni avec le site.
+sur l'usage de vos données. Chacune ouvre son texte dans un nouvel onglet
+— ou, dans l'application installée, dans une fenêtre que « Fermer et
+revenir » referme sur le formulaire intact. Une unité sans conditions
+propres présente un jeu standard, complet.
 
 ## Les conditions que vous acceptez
 
@@ -57,9 +61,8 @@ affichée au moment où vous remplissez le formulaire, et c'est exactement
 celle-là que le site enregistre avec votre demande, avec sa date.
 
 Quand l'unité modifie ses conditions, l'ancienne version reste lisible à
-son adresse, avec une mention indiquant qu'elle n'est plus en vigueur et
-un lien vers la nouvelle. Ce que vous avez accepté ne peut donc pas être
-remplacé en silence par autre chose.
+son adresse, marquée comme remplacée, avec un lien vers la nouvelle : ce
+que vous avez accepté ne change pas en silence.
 
 Si l'unité modifie ses conditions **pendant** que vous remplissez le
 formulaire, l'envoi est refusé avec un message. Tout ce que vous avez
@@ -75,5 +78,4 @@ Envoyé sans être connecté, il vous salue par « Madame, Monsieur » :
 il ne reprend rien de ce que vous avez tapé.
 
 Si cet email n'arrive pas, regardez dans les indésirables avant de
-renvoyer une seconde demande : deux demandes pour les mêmes dates se
-gênent l'une l'autre.
+renvoyer une demande : deux demandes pour les mêmes dates se gênent.

@@ -493,6 +493,10 @@ class RentalRequestControllerTest extends TestCase
             'organisation' => 'Les Scouts de Nulle Part',
             'purpose' => 'Week-end de section',
             'comment' => 'Nous arriverons vers 18h.',
+            // Asked on the form since #1944: the address and the country
+            // are required, the rest optional and left blank here.
+            'billing_address' => 'Rue des Tilleuls 12, 1300 Wavre',
+            'billing_country' => 'BE',
             'accept_conditions' => '1',
             'accept_privacy' => '1',
         ];
@@ -1061,6 +1065,124 @@ class RentalRequestControllerTest extends TestCase
         );
     }
 
+    // ── The billing coordinates (#1944) ─────────────────────────────────
+
+    public function testTheFormAsksTheBillingAddressAndCountryAsRequiredAndTheRestAsOptional(): void
+    {
+        $this->createAsset();
+
+        $form = (string) preg_replace('/\s+/', ' ', $this->renderForm());
+
+        $this->assertStringContainsString('Coordonnées de facturation', $form);
+        $this->assertStringContainsString('Votre adresse est nécessaire pour établir le contrat de location.', $form);
+        $this->assertStringContainsString('Vous pourrez modifier ces coordonnées depuis votre page de suivi.', $form);
+        foreach (['billing_address', 'billing_country'] as $required) {
+            $this->assertMatchesRegularExpression('/<input[^>]*name="' . $required . '"[^>]*required/', $form);
+        }
+        foreach (['billing_name', 'billing_email', 'billing_vat_number', 'billing_enterprise_number', 'billing_reference'] as $optional) {
+            $this->assertMatchesRegularExpression('/<input[^>]*name="' . $optional . '"/', $form);
+            $this->assertDoesNotMatchRegularExpression('/<input[^>]*name="' . $optional . '"[^>]*required/', $form);
+        }
+        $this->assertMatchesRegularExpression('/<input[^>]*name="billing_country"[^>]*value="BE"/', $form);
+        // The on-site contact stays on the tracking page: the request does
+        // not ask it.
+        $this->assertStringNotContainsString('on_site_contact_name', $form);
+        // And the name is the contact's, never asked twice.
+        $this->assertSame(1, substr_count($form, 'name="name"'));
+    }
+
+    public function testAnIndividualRequestStoresTheAddressWithTheBooking(): void
+    {
+        $this->createAsset();
+
+        $this->submit($this->validBody(['organisation' => '']));
+
+        $this->assertSame(1, $this->bookingCount());
+        $billing = $this->bookingRepository->findBillingIdentity(1);
+        $this->assertSame('Rue des Tilleuls 12, 1300 Wavre', $billing['address']);
+        $this->assertSame('BE', $billing['country']);
+        $this->assertNull($billing['name']);
+        $this->assertNull($billing['vat_number']);
+    }
+
+    public function testAnOrganisationRequestStoresEveryBillingField(): void
+    {
+        $this->createAsset();
+
+        $this->submit($this->validBody([
+            'billing_name' => 'ASBL Les Scouts de Nulle Part',
+            'billing_address' => '  Place Communale 1, 4000 Liège ',
+            'billing_country' => 'be',
+            'billing_email' => 'tresorerie@example.be',
+            'billing_vat_number' => 'BE0123456789',
+            'billing_enterprise_number' => '0123.456.789',
+            'billing_reference' => 'BC-2026-14',
+        ]));
+
+        $this->assertSame([
+            'name' => 'ASBL Les Scouts de Nulle Part',
+            'address' => 'Place Communale 1, 4000 Liège',
+            'country' => 'BE',
+            'vat_number' => 'BE0123456789',
+            'enterprise_number' => '0123.456.789',
+            'email' => 'tresorerie@example.be',
+            'reference' => 'BC-2026-14',
+        ], $this->bookingRepository->findBillingIdentity(1));
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>, string}>
+     */
+    public static function refusedBilling(): iterable
+    {
+        yield 'no address' => [['billing_address' => ''], "adresse de facturation est obligatoire"];
+        yield 'a blank address' => [['billing_address' => "  \t "], "adresse de facturation est obligatoire"];
+        yield 'no country' => [['billing_country' => ''], 'pays de facturation est obligatoire'];
+        yield 'a blank country' => [['billing_country' => '   '], 'pays de facturation est obligatoire'];
+        yield 'a country of three letters' => [['billing_country' => 'BEL'], 'deux lettres'];
+        yield 'a country in digits' => [['billing_country' => '32'], 'deux lettres'];
+        yield 'an address over the limit' => [['billing_address' => str_repeat('a', 501)], 'dépasse 500'];
+        yield 'a company name over the limit' => [['billing_name' => str_repeat('a', 201)], 'dépasse 200'];
+        yield 'a VAT number over the limit' => [['billing_vat_number' => str_repeat('1', 33)], 'dépasse 32'];
+        yield 'a reference over the limit' => [['billing_reference' => str_repeat('r', 101)], 'dépasse 100'];
+        yield 'an invalid billing email' => [['billing_email' => 'pas-une-adresse'], "n'est pas une adresse valide"];
+    }
+
+    /**
+     * @param array<string, string> $overrides
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('refusedBilling')]
+    public function testRefusedBillingStoresNothingNotifiesNobodyAndKeepsTheInput(array $overrides, string $message): void
+    {
+        $this->addManager($this->createAsset(), 'gestion@example.be');
+
+        $response = (string) $this->submit($this->validBody($overrides + ['billing_reference' => 'BC-77']))->getBody();
+
+        $this->assertStringContainsString($message, html_entity_decode($response, ENT_QUOTES));
+        $this->assertSame(0, $this->bookingCount());
+        $this->assertSame([], $this->notifications);
+        $this->assertSame([], $this->sentMail);
+        $this->assertStringContainsString('Jeanne Martin', $response);
+        if (!isset($overrides['billing_reference'])) {
+            $this->assertStringContainsString('value="BC-77"', $response);
+        }
+    }
+
+    public function testAContractCanBeGeneratedFromWhatTheRequestGaveWithoutAskingAgain(): void
+    {
+        $assetId = $this->createAsset();
+        $this->assetRepository->saveContractDetails($assetId, 'Rue du Local 1, 1300 Wavre', 14);
+
+        $this->submit($this->validBody());
+
+        $booking = $this->bookingRepository->findById(1);
+        $asset = $this->assetRepository->findById($assetId);
+        $this->assertNotNull($booking);
+        $this->assertNotNull($asset);
+        $this->documentService->assertContractCanBeGenerated($booking, $asset);
+        $this->addToAssertionCount(1);
+    }
+
     public function testTheQuotedPriceIsSnapshottedOntoTheBooking(): void
     {
         // Three nights at 120,00 €: what the renter was shown is what is
@@ -1191,7 +1313,7 @@ class RentalRequestControllerTest extends TestCase
             $this->pdo->query('SELECT * FROM rental_bookings')->fetch(\PDO::FETCH_ASSOC)
         );
 
-        foreach (['Jeanne Martin', 'jeanne.martin@example.be', '+32 495 11 22 33', 'Les Scouts de Nulle Part', 'Week-end de section', 'Nous arriverons vers 18h.'] as $secret) {
+        foreach (['Jeanne Martin', 'jeanne.martin@example.be', '+32 495 11 22 33', 'Les Scouts de Nulle Part', 'Week-end de section', 'Nous arriverons vers 18h.', 'Rue des Tilleuls'] as $secret) {
             $this->assertStringNotContainsString($secret, $raw);
         }
     }
@@ -1204,7 +1326,7 @@ class RentalRequestControllerTest extends TestCase
         $journal = (string) json_encode($this->pdo->query('SELECT * FROM event_log')->fetchAll(\PDO::FETCH_ASSOC));
 
         $this->assertStringContainsString('LOC-', $journal);
-        foreach (['Jeanne Martin', 'jeanne.martin@example.be', '+32 495 11 22 33', 'Nous arriverons vers 18h.'] as $secret) {
+        foreach (['Jeanne Martin', 'jeanne.martin@example.be', '+32 495 11 22 33', 'Nous arriverons vers 18h.', 'Rue des Tilleuls'] as $secret) {
             $this->assertStringNotContainsString($secret, $journal);
         }
     }
@@ -1647,6 +1769,73 @@ class RentalRequestControllerTest extends TestCase
         return [1, $this->tokenFromRedirect($location)];
     }
 
+    /** #1944: the tracking page shows what the request gave, in the same fields. */
+    public function testTheTrackingPageShowsTheBillingTheRequestGave(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+
+        $page = (string) preg_replace('/\s+/', ' ', (string) $this->track($bookingId, $token)->getBody());
+
+        $this->assertMatchesRegularExpression(
+            '/<input[^>]*name="billing_address"[^>]*value="Rue des Tilleuls 12, 1300 Wavre"/',
+            $page
+        );
+        $this->assertMatchesRegularExpression('/<input[^>]*name="billing_address"[^>]*required/', $page);
+        $this->assertMatchesRegularExpression('/<input[^>]*name="billing_country"[^>]*required/', $page);
+        $this->assertStringContainsString('on_site_contact_name', $page);
+    }
+
+    public function testTheRenterCorrectsTheBillingFromTheTrackingPage(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+
+        $response = $this->postToTracking('saveBillingIdentity', $bookingId, $token, [
+            'billing_address' => 'Rue Neuve 3, 1000 Bruxelles',
+            'billing_country' => 'fr',
+            'billing_name' => 'ASBL Les Tilleuls',
+        ]);
+
+        $this->assertSame(302, $response->getStatusCode());
+        $billing = $this->bookingRepository->findBillingIdentity($bookingId);
+        $this->assertSame('Rue Neuve 3, 1000 Bruxelles', $billing['address']);
+        $this->assertSame('FR', $billing['country']);
+        $this->assertSame('ASBL Les Tilleuls', $billing['name']);
+    }
+
+    /**
+     * The renter cannot empty what the contract needs from their side
+     * either (#1944): the same rule as the request form.
+     *
+     * @return iterable<string, array{array<string, string>, string}>
+     */
+    public static function refusedTrackedBilling(): iterable
+    {
+        yield 'the address emptied' => [['billing_address' => ' ', 'billing_country' => 'BE'], 'adresse de facturation est obligatoire'];
+        yield 'the country emptied' => [['billing_address' => 'Rue Neuve 3', 'billing_country' => ''], 'pays de facturation est obligatoire'];
+        yield 'a country in full' => [['billing_address' => 'Rue Neuve 3', 'billing_country' => 'Belgique'], 'deux lettres'];
+    }
+
+    /**
+     * @param array<string, string> $fields
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('refusedTrackedBilling')]
+    public function testTheTrackingPageRefusesBillingTheContractCannotUse(array $fields, string $message): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+
+        $this->postToTracking('saveBillingIdentity', $bookingId, $token, $fields);
+
+        $this->assertStringContainsString($message, (string) (\Core\Http\FlashMessage::get()['message'] ?? ''));
+        $this->assertSame(
+            'Rue des Tilleuls 12, 1300 Wavre',
+            $this->bookingRepository->findBillingIdentity($bookingId)['address'],
+            'nothing was written'
+        );
+    }
+
     public function testAValidTokenOpensTheRentersOwnPage(): void
     {
         $this->createAsset();
@@ -2008,13 +2197,22 @@ class RentalRequestControllerTest extends TestCase
     {
         $this->createAsset();
         [$bookingId, $token] = $this->submitAndTrack();
+        // A booking made before #1944, when the request form asked none:
+        // the tracking page is where it is completed.
+        $this->bookingRepository->saveBillingIdentity($bookingId, []);
 
         $body = (string) $this->track($bookingId, $token)->getBody();
         $this->assertStringContainsString('Vos coordonnées de facturation', $body);
         $this->assertStringContainsString('À compléter', $body);
+        // The country is offered as BE, as on the request form.
+        $this->assertMatchesRegularExpression(
+            '/<input[^>]*name="billing_country"[^>]*value="BE"/',
+            (string) preg_replace('/\s+/', ' ', $body)
+        );
 
         $this->postToTracking('saveBillingIdentity', $bookingId, $token, [
             'billing_name' => 'Les Amis du Sart ASBL',
+            'billing_address' => 'Rue du Sart 4, 5000 Namur',
             'billing_vat_number' => 'BE0123456789',
             'billing_country' => 'be',
         ]);
@@ -2120,6 +2318,8 @@ class RentalRequestControllerTest extends TestCase
 
         $this->postToTracking('saveBillingIdentity', $bookingId, $token, [
             'billing_name' => 'Les Amis du Sart ASBL',
+            'billing_address' => 'Rue du Sart 4, 5000 Namur',
+            'billing_country' => 'BE',
         ]);
 
         $this->assertSame(
@@ -2153,6 +2353,8 @@ class RentalRequestControllerTest extends TestCase
 
         $this->postToTracking('saveBillingIdentity', $bookingId, $token, [
             'billing_name' => 'Les Amis du Sart ASBL',
+            'billing_address' => 'Rue du Sart 4, 5000 Namur',
+            'billing_country' => 'BE',
         ]);
 
         $stmt = $this->pdo->prepare('SELECT billing_name_encrypted FROM rental_bookings WHERE id = ?');
@@ -2179,6 +2381,7 @@ class RentalRequestControllerTest extends TestCase
 
         $this->postToTracking('saveBillingIdentity', $bookingId, $token, [
             'billing_address' => 'Rue Haute 12, 1000 Bruxelles',
+            'billing_country' => 'BE',
             'on_site_contact_name' => 'Paul Lemaire',
             'on_site_contact_phone' => '0470 98 76 54',
         ]);
@@ -2188,7 +2391,11 @@ class RentalRequestControllerTest extends TestCase
         );
         $this->assertStringContainsString('Paul Lemaire', (string) $this->track($bookingId, $token)->getBody());
 
-        $this->postToTracking('saveBillingIdentity', $bookingId, $token, ['billing_name' => 'ASBL']);
+        $this->postToTracking('saveBillingIdentity', $bookingId, $token, [
+            'billing_name' => 'ASBL',
+            'billing_address' => 'Rue Haute 12, 1000 Bruxelles',
+            'billing_country' => 'BE',
+        ]);
         $this->assertSame('Paul Lemaire', $this->bookingRepository->findOnSiteContact($bookingId)['name']);
     }
 
@@ -2204,6 +2411,7 @@ class RentalRequestControllerTest extends TestCase
         $this->postToTracking('saveBillingIdentity', $bookingId, $token, [
             'billing_name' => 'Les Amis du Sart ASBL',
             'billing_address' => 'Rue Haute 12, 1000 Bruxelles',
+            'billing_country' => 'BE',
             'on_site_contact_name' => str_repeat('a', 201),
             'on_site_contact_phone' => '0470 98 76 54',
         ]);
@@ -2213,7 +2421,8 @@ class RentalRequestControllerTest extends TestCase
         $this->assertStringContainsString('Responsable du groupe sur place', (string) ($flash['message'] ?? ''));
         $identity = $this->bookingRepository->findBillingIdentity($bookingId);
         $this->assertNull($identity['name']);
-        $this->assertNull($identity['address']);
+        // Still the address the request gave, not the one posted.
+        $this->assertSame('Rue des Tilleuls 12, 1300 Wavre', $identity['address']);
         $this->assertSame(['name' => null, 'phone' => null], $this->bookingRepository->findOnSiteContact($bookingId));
     }
 

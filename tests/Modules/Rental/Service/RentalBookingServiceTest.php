@@ -123,8 +123,72 @@ class RentalBookingServiceTest extends TestCase
             $overrides['hold_days'] ?? 2,
             null,
             $overrides['account'] ?? null,
-            $overrides['source'] ?? null
+            $overrides['source'] ?? null,
+            $overrides['billing'] ?? null
         );
+    }
+
+    // ── The billing coordinates, with the request (#1944) ───────────────
+
+    /** @return array<string, ?string> */
+    private static function billing(array $overrides = []): array
+    {
+        return array_merge([
+            'address' => 'Rue Haute 12, 1000 Bruxelles', 'country' => 'BE', 'name' => null,
+            'email' => null, 'vat_number' => null, 'enterprise_number' => null, 'reference' => null,
+        ], $overrides);
+    }
+
+    private function bookingCount(): int
+    {
+        return (int) $this->pdo->query('SELECT COUNT(*) FROM rental_bookings')->fetchColumn();
+    }
+
+    public function testTheBillingCoordinatesAreWrittenWithTheBooking(): void
+    {
+        $created = $this->submit(['billing' => self::billing(['name' => 'ASBL Saint-Michel'])]);
+
+        $stored = $this->repository->findBillingIdentity($created['booking']->id);
+        $this->assertSame('Rue Haute 12, 1000 Bruxelles', $stored['address']);
+        $this->assertSame('BE', $stored['country']);
+        $this->assertSame('ASBL Saint-Michel', $stored['name']);
+    }
+
+    public function testIncompleteBillingIsRefusedBeforeAnythingIsWrittenOrJournalled(): void
+    {
+        try {
+            $this->submit(['billing' => self::billing(['address' => null])]);
+            $this->fail('a request without the address is refused');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString('adresse de facturation est obligatoire', $e->getMessage());
+        }
+
+        $this->assertSame(0, $this->bookingCount());
+        $this->assertSame([], $this->journalEntries);
+    }
+
+    /**
+     * The booking and its coordinates are one write: when the second fails,
+     * the first is rolled back, and the visitor reads the same French
+     * sentence as for any failed write — never a PDO message.
+     */
+    public function testABillingWriteThatFailsLeavesNoBookingBehind(): void
+    {
+        $this->pdo->exec(
+            "CREATE TRIGGER refuse_billing BEFORE UPDATE OF billing_address_encrypted ON rental_bookings
+             BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        );
+
+        try {
+            $this->submit(['billing' => self::billing()]);
+            $this->fail('the failed billing write fails the request');
+        } catch (RentalException $e) {
+            $this->assertStringNotContainsString('refused', $e->getMessage());
+            $this->assertStringNotContainsString('SQLSTATE', $e->getMessage());
+        }
+
+        $this->assertSame(0, $this->bookingCount());
+        $this->assertSame([], $this->journalEntries);
     }
 
     // ── Reference allocation ────────────────────────────────────────────

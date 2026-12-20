@@ -38,10 +38,10 @@ en-tête nomme le bailleur, réglé dans la section « Bailleur » des réglages
 du bien ou dans Paramètres › Locations.
 
 **Il ne se génère pas** sans le nom et l'adresse du locataire ni l'adresse
-du bien ; le message dit quoi compléter. Le locataire les donne dans « Vos
-coordonnées de facturation » sur sa page de suivi, vous dans
-« Coordonnées de facturation » sur la page « Facture », avec le responsable
-du groupe sur place. La section « Contrat » des réglages du bien règle son
+du bien ; le message dit quoi compléter. Le locataire donne son adresse
+avec sa demande ; à défaut, complétez-la dans « Coordonnées de
+facturation » sur la page « Facture », avec le responsable du groupe sur
+place. La section « Contrat » des réglages du bien règle son
 adresse et la « Date limite de désistement sans indemnité ».
 
 Le compte imprimé est celui du bien dans Finances ; sans compte, le contrat

@@ -22,6 +22,7 @@ use Core\Service\DateInput;
 use Core\Service\IntegerInput;
 use Modules\Calendar\Api\IcsFeedBuilderInterface;
 use Modules\Rental\Availability\BookingConstraints;
+use Modules\Rental\Booking\BillingIdentity;
 use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Calendar\RenterFeedBuilder;
 use Modules\Rental\Pricing\PricingRequest;
@@ -445,6 +446,15 @@ class RentalRequestController extends AbstractController
                 . 'Relisez-les avant d\'envoyer votre demande.';
         }
 
+        // The coordinates the contract is drawn up from (#1944), listed with
+        // every other reason; the booking service asks again before writing.
+        $billing = BillingIdentity::fromPosted(static fn(string $field): mixed => $request->getBody($field));
+        try {
+            BillingIdentity::assertComplete($billing);
+        } catch (RentalException $e) {
+            $errors[] = $e->getMessage();
+        }
+
         if (!$this->acceptedBox($request, 'accept_privacy')) {
             $errors[] = 'Vous devez confirmer avoir pris connaissance de la politique de confidentialité.';
         }
@@ -534,7 +544,8 @@ class RentalRequestController extends AbstractController
                 ),
                 $validate,
                 AuthSession::getUserAccountId(),
-                $sourceAddress
+                $sourceAddress,
+                $billing
             );
         } catch (RentalException $e) {
             return $this->renderForm($asset, $request, [$e->getMessage()]);
@@ -675,10 +686,11 @@ class RentalRequestController extends AbstractController
      * POST /locations/suivi/{id}/{token}/facturation — the renter's own
      * billing coordinates (§22.6).
      *
-     * **Asked here rather than on the public request form**, and the
-     * chantier is explicit about why: a visitor enquiring about a weekend
-     * has no reason to type a VAT number, and most never need one at all.
-     * The block only becomes a task once there is a booking to invoice.
+     * **Asked first on the public request form** since #1944 — the
+     * address and the country, which the contract cannot be drawn up
+     * without, the rest optional — and corrected here. The renter may not
+     * empty either (BillingIdentity::assertComplete()): a correction never
+     * takes the booking back to one its contract cannot be drawn up for.
      *
      * Written to the same encrypted columns a manager fills in by hand, by
      * the same repository method — one write path, and a manager keeps the
@@ -732,21 +744,16 @@ class RentalRequestController extends AbstractController
         try {
             $this->operationsService->saveRenterCoordinates(
                 $booking->id,
-                [
-                    'name' => Support::optionalString($request->getBody('billing_name')),
-                    'address' => Support::optionalString($request->getBody('billing_address')),
-                    'country' => Support::optionalString($request->getBody('billing_country')),
-                    'vat_number' => Support::optionalString($request->getBody('billing_vat_number')),
-                    'enterprise_number' => Support::optionalString($request->getBody('billing_enterprise_number')),
-                    'email' => Support::optionalString($request->getBody('billing_email')),
-                    'reference' => Support::optionalString($request->getBody('billing_reference')),
-                ],
+                BillingIdentity::fromPosted(static fn(string $field): mixed => $request->getBody($field)),
                 // The same form names the group's responsible person on site
                 // (issue #977); a post without the fields leaves it as it was.
                 $request->getBody('on_site_contact_name') === null ? null : [
                     'name' => Support::optionalString($request->getBody('on_site_contact_name')),
                     'phone' => Support::optionalString($request->getBody('on_site_contact_phone')),
-                ]
+                ],
+                // The renter writing (#1944): the address and the country
+                // stay required, as on the request form.
+                renterIsWriting: true
             );
         } catch (RentalException $e) {
             FlashMessage::set('error', $e->getMessage());
@@ -801,6 +808,26 @@ class RentalRequestController extends AbstractController
     }
 
     /**
+     * The billing fields as the form shows them: what was posted, or Belgium
+     * and nothing else on a form drawn for the first time.
+     *
+     * @return array<string, string>
+     */
+    private static function postedBilling(Request $request): array
+    {
+        $posted = $request->getBody('billing_address') !== null;
+        $billing = [];
+        foreach (BillingIdentity::FIELDS as $field) {
+            $billing[$field] = (string) ($request->getBody('billing_' . $field) ?? '');
+        }
+        if (!$posted) {
+            $billing['country'] = BillingIdentity::DEFAULT_COUNTRY;
+        }
+
+        return $billing;
+    }
+
+    /**
      * @param string[] $errors
      */
     private function renderForm(RentalAsset $asset, Request $request, array $errors): Response
@@ -844,6 +871,10 @@ class RentalRequestController extends AbstractController
                 'organisation' => (string) ($request->getBody('organisation') ?? ''),
                 'purpose' => (string) ($request->getBody('purpose') ?? ''),
                 'comment' => (string) ($request->getBody('comment') ?? ''),
+                // The billing coordinates (#1944). The country starts at
+                // Belgium on a fresh form, and a refused one keeps what was
+                // typed, a blank included.
+                'billing' => self::postedBilling($request),
             ],
         ]);
     }

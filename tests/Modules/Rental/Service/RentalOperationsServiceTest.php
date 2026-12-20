@@ -795,6 +795,36 @@ class RentalOperationsServiceTest extends TestCase
         $this->assertSame('Paul Lemaire', $this->service->onSiteContact($booking->id)['name']);
     }
 
+    /**
+     * #1944: the renter's side requires the address and a two-letter
+     * country; the manager's stays all optional, as the maintainer decided,
+     * so an older booking can be completed one field at a time.
+     */
+    public function testTheRenterMustGiveTheAddressAndTheCountryButNotTheManager(): void
+    {
+        $booking = $this->createBooking();
+
+        try {
+            $this->service->saveRenterCoordinates($booking->id, ['name' => 'ASBL', 'country' => 'BE'], null, true);
+            $this->fail('the renter cannot leave the address out');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString('adresse de facturation est obligatoire', $e->getMessage());
+        }
+        try {
+            $this->service->saveRenterCoordinates($booking->id, ['address' => 'Rue Haute 1', 'country' => 'BEL'], null, true);
+            $this->fail('nor write a country of three letters');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString('deux lettres', $e->getMessage());
+        }
+        $this->assertNull($this->service->billingIdentity($booking->id)['name'], 'nothing was written');
+
+        $this->service->saveRenterCoordinates($booking->id, ['name' => 'ASBL'], null);
+        $this->assertSame('ASBL', $this->service->billingIdentity($booking->id)['name']);
+
+        $this->service->saveRenterCoordinates($booking->id, ['address' => 'Rue Haute 1', 'country' => 'BE'], null, true);
+        $this->assertSame('Rue Haute 1', $this->service->billingIdentity($booking->id)['address']);
+    }
+
     // ── Manual blocks (§6.18) ───────────────────────────────────────────
 
     public function testABlockOverAnAlreadyBookedPeriodIsAcceptedAndBothCoexist(): void

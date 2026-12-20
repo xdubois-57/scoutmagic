@@ -11,6 +11,7 @@ namespace Modules\Rental\Service;
 use Core\Journal\JournalService;
 use Core\Service\DateInput;
 use Modules\Rental\Audit\BookingAudit;
+use Modules\Rental\Booking\BillingIdentity;
 use Modules\Rental\Booking\BookingStatus;
 use Modules\Rental\Booking\BookingTransition;
 use Modules\Rental\Booking\HoldOrigin;
@@ -49,32 +50,6 @@ class RentalOperationsService
      * out (#708, IT-13) — the `contract_hold_min_days` setting's default.
      */
     public const DEFAULT_CONTRACT_HOLD_MIN_DAYS = 15;
-
-    /**
-     * How long each billing field may be, in characters.
-     *
-     * Generous on purpose: a Belgian invoice address fits in a fraction of
-     * this, and the number exists to stop a paste from reaching a `BLOB`
-     * that cannot hold it — not to tell anybody how to write an address.
-     */
-    private const BILLING_LIMITS = [
-        'name' => 200,
-        'address' => 500,
-        'vat_number' => 32,
-        'enterprise_number' => 32,
-        'email' => 254,
-        'reference' => 100,
-    ];
-
-    /** The French name of each, for the refusal. */
-    private const BILLING_LABELS = [
-        'name' => 'Nom ou raison sociale',
-        'address' => 'Adresse',
-        'vat_number' => 'Numéro de TVA',
-        'enterprise_number' => "Numéro d'entreprise",
-        'email' => 'Adresse email de facturation',
-        'reference' => 'Référence à rappeler',
-    ];
 
     /** The lock and the check every writer of an occupation shares (#927, chantier §2.1). */
     private RentalOccupancyGuard $occupancy;
@@ -783,7 +758,7 @@ class RentalOperationsService
      */
     public function saveBillingIdentity(int $bookingId, array $identity): void
     {
-        $this->assertBillingIdentityFits($identity);
+        BillingIdentity::assertFits($identity);
 
         $this->bookingRepository->saveBillingIdentity($bookingId, $identity);
     }
@@ -799,13 +774,28 @@ class RentalOperationsService
      * one saved under a flash saying nothing was, and skipped the contract
      * recheck its caller runs on success.
      *
+     * **The renter may not leave it incomplete** (#1944): from their
+     * tracking page the address and the country are required, as on the
+     * request form that now asks for them, so a correction never takes a
+     * booking back to one its contract cannot be drawn up for. The manager's
+     * page keeps the right to correct or clear anything on any file
+     * (`$renterIsWriting` false) — the maintainer's decision.
+     *
      * @param array<string, ?string> $identity
      * @param array{name: ?string, phone: ?string}|null $onSiteContact null leaves the contact as it was
      * @throws RentalException
      */
-    public function saveRenterCoordinates(int $bookingId, array $identity, ?array $onSiteContact): void
-    {
-        $this->assertBillingIdentityFits($identity);
+    public function saveRenterCoordinates(
+        int $bookingId,
+        array $identity,
+        ?array $onSiteContact,
+        bool $renterIsWriting = false
+    ): void {
+        if ($renterIsWriting) {
+            BillingIdentity::assertComplete($identity);
+        } else {
+            BillingIdentity::assertFits($identity);
+        }
         if ($onSiteContact !== null) {
             self::assertOnSiteContactFits($onSiteContact['name'], $onSiteContact['phone']);
         }
@@ -813,24 +803,6 @@ class RentalOperationsService
         $this->bookingRepository->saveBillingIdentity($bookingId, $identity);
         if ($onSiteContact !== null) {
             $this->bookingRepository->saveOnSiteContact($bookingId, $onSiteContact['name'], $onSiteContact['phone']);
-        }
-    }
-
-    /**
-     * @param array<string, ?string> $identity
-     * @throws RentalException
-     */
-    private function assertBillingIdentityFits(array $identity): void
-    {
-        foreach (self::BILLING_LIMITS as $field => $limit) {
-            $value = $identity[$field] ?? null;
-            if (is_string($value) && mb_strlen($value) > $limit) {
-                throw new RentalException(sprintf(
-                    'Le champ « %s » dépasse %d caractères.',
-                    self::BILLING_LABELS[$field],
-                    $limit
-                ));
-            }
         }
     }
 

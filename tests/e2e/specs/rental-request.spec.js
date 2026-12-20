@@ -64,6 +64,7 @@ import { openCard } from '../support/collapsible-card.js';
 import { openModal } from '../support/modal.js';
 import { openSectionEditor } from '../support/section-editor.js';
 import { waitOutHumanCheckDelay } from '../support/human-check.js';
+import { fillRenterAddress } from '../support/rental-contract.js';
 
 /** A date far enough out to clear any notice period the asset declares. */
 function isoDaysFromNow(days) {
@@ -193,6 +194,8 @@ test.describe('Rentals', () => {
         // Both are required, and both are an acknowledgement rather than a
         // consent: the unit cannot handle the request without the data,
         // and the box attests that the visitor was told (§6.13).
+        // The address the contract needs, asked with the request (#1944).
+        await fillRenterAddress(renter, 'Rue Haute 12, 1000 Bruxelles');
         await renter.locator('input[name="accept_conditions"]').check();
         await renter.locator('input[name="accept_privacy"]').check();
 

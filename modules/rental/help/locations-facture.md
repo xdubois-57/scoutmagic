@@ -53,8 +53,9 @@ complémentaire).
 
 Raison sociale, e-mail, adresse, numéros de TVA et d'entreprise,
 référence de commande, et le responsable du groupe sur place. Le locataire
-les remplit depuis sa page de suivi ; vous pouvez les compléter ici. Sans
-le nom et l'adresse, le contrat ne se génère pas. Tout est chiffré au
+les donne avec sa demande et les corrige depuis sa page de suivi ; ici,
+rien n'est obligatoire. Sans le nom et l'adresse, le contrat ne se génère
+pas. Tout est chiffré au
 repos. Une fois ceux-ci connus, le bloc se replie : « Modifier » le
 rouvre.
 
