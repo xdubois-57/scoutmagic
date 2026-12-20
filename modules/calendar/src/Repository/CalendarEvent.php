@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Modules\Calendar\Repository;
 
+use Core\Geo\GeoPoint;
+
 class CalendarEvent
 {
     public function __construct(
@@ -23,7 +25,11 @@ class CalendarEvent
         public readonly int $sequence,
         public readonly bool $autoCreateRetro,
         public readonly ?int $createdBy,
-        public readonly string $updatedAt
+        public readonly string $updatedAt,
+        /** The location's point (#1894), or null: the text alone then. */
+        public readonly ?GeoPoint $point = null,
+        /** A human placed it: the geocoding task never moves it. */
+        public readonly bool $pointIsManual = false
     ) {
     }
 

@@ -8588,6 +8588,19 @@ if ($isEnabled('calendar')) {
         \Core\Module\GettingStartedCalendarProvider::class,
         new \Modules\Calendar\Service\GettingStartedCalendarStep($calendarPersonalTokenRepo)
     );
+
+    // An event location's point (#1894) is looked up like a carpool's: NOT
+    // periodic, seeded only while an event to come is waiting
+    // (Tests\Modules\Camps\Task\GeocodeSeedWiringTest explains the spin
+    // the unconditional version caused).
+    if ($calendarEventRepo->countPendingGeocoding((new DateTimeImmutable())->format('Y-m-d')) > 0) {
+        $schedulerService->seed(
+            'calendar',
+            \Modules\Calendar\Task\GeocodeEventsHandler::TASK_KEY,
+            \Modules\Calendar\Task\GeocodeEventsHandler::REFERENCE,
+            '+1 minute'
+        );
+    }
 }
 
 // Documents officiels (specifications.md §44) — the federation's own forms,

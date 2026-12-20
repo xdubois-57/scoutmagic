@@ -2,7 +2,7 @@
   "id": "calendar",
   "name": "Calendrier",
   "description": "Un calendrier par section, abonnable depuis un téléphone.",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "privacy": {
     "declarations": "Modules\\Calendar\\Privacy\\CalendarProcessingDeclarations",
     "data_provider": "Modules\\Calendar\\Privacy\\CalendarPersonalDataProvider"
@@ -240,6 +240,13 @@
       "type": "text",
       "label": "Délai avant l'évènement (jours)",
       "description": "Nombre de jours avant le début de l'évènement auquel le rappel est envoyé."
+    },
+    {
+      "key": "calendar_geocoding_enabled",
+      "default_value": "1",
+      "type": "boolean",
+      "label": "Retrouver le point depuis la localisation",
+      "description": "Cherche automatiquement le point sur la carte correspondant à la localisation d'un évènement à venir (service Nominatim d'OpenStreetMap) : depuis la carte du formulaire, puis en tâche de fond pour ce qui n'a pas été trouvé. Sans point, le lien de cartes et les agendas abonnés reçoivent simplement le texte du lieu ; un point placé à la main n'est plus modifié, sauf si quelqu'un appuie sur « Réinitialiser »."
     }
   ],
   "cookies": [],
@@ -255,6 +262,10 @@
     {
       "key": "event_reminder",
       "handler": "Modules\\Calendar\\Task\\EventReminderHandler"
+    },
+    {
+      "key": "geocode_events",
+      "handler": "Modules\\Calendar\\Task\\GeocodeEventsHandler"
     }
   ],
   "storage": {},

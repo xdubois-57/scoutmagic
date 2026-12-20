@@ -1,0 +1,258 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Modules\Calendar\Service;
+
+use Core\Badge\MemberBadgeRepository;
+use Core\Config\SettingRepository;
+use Core\Config\SettingService;
+use Core\Database\Connection;
+use Core\Geo\PointSubmission;
+use Core\Member\SectionService;
+use Core\Security\Role;
+use Core\Scheduler\SchedulerRepository;
+use Core\Scheduler\SchedulerService;
+use Core\Security\EncryptionService;
+use Modules\Calendar\Repository\Calendar;
+use Modules\Calendar\Repository\CalendarEventRepository;
+use Modules\Calendar\Repository\CalendarRepository;
+use Modules\Calendar\Repository\CalendarUnitFeedTokenRepository;
+use Modules\Calendar\Service\CalendarEventService;
+use Modules\Calendar\Service\CalendarNotificationService;
+use Modules\Calendar\Service\CalendarService;
+use PHPUnit\Framework\TestCase;
+use Tests\DatabaseTestHelper;
+use Tests\Modules\Calendar\CalendarTestHelper;
+use Core\Member\Repository\MemberProfileRepository;
+use Core\Member\Repository\SectionRepository;
+
+/**
+ * An event's point (#1894): the dialog's six picker fields, under the same
+ * rules as the carpool's (Core\Geo\PointSubmission), and the location's
+ * own rule — another text is another place.
+ */
+#[\PHPUnit\Framework\Attributes\Group('database')]
+class CalendarEventPointTest extends TestCase
+{
+    private const PLACE = 'Rue des Grottes 12, Han-sur-Lesse';
+
+    private \PDO $pdo;
+    private CalendarEventService $service;
+    private CalendarService $calendarService;
+    private CalendarNotificationService $notificationService;
+    private CalendarEventRepository $events;
+    private int $calendarId;
+
+    protected function setUp(): void
+    {
+        $this->pdo = DatabaseTestHelper::createTestDatabase();
+        CalendarTestHelper::createTables($this->pdo);
+
+        $calendarRepository = new CalendarRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
+        $eventRepository = new CalendarEventRepository($this->pdo);
+        $this->events = $eventRepository;
+        $sectionService = new SectionService(
+    new SectionRepository(Connection::withPdo($this->pdo)),
+    new MemberProfileRepository(Connection::withPdo($this->pdo), new EncryptionService(str_repeat('a', 32), str_repeat('b', 32)), new MemberBadgeRepository($this->pdo))
+);
+        $this->calendarService = new CalendarService($calendarRepository, $eventRepository, $sectionService, new CalendarUnitFeedTokenRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32))));
+        $settingService = new SettingService(new SettingRepository($this->pdo));
+        $settingService->register('notify_multiday_events_enabled', '0', 'boolean', 'Rappels', 'desc', 'calendar');
+        $settingService->register('notify_multiday_events_days_before', '14', 'text', 'Délai', 'desc', 'calendar');
+        $notificationService = new CalendarNotificationService(
+            new SchedulerService(new SchedulerRepository($this->pdo)),
+            $settingService,
+            $this->calendarService,
+            $eventRepository
+        );
+        $this->notificationService = $notificationService;
+        $this->service = new CalendarEventService($eventRepository, $this->calendarService, $notificationService);
+
+        $this->calendarId = $calendarRepository->createSupplementaryCalendar('Animateurs', true, Calendar::VISIBILITY_PUBLIC, 'tok');
+    }
+
+    private static function day(int $inDays = 10): string
+    {
+        return (new \DateTimeImmutable($inDays . ' days'))->format('Y-m-d');
+    }
+
+    private static function today(): string
+    {
+        return (new \DateTimeImmutable())->format('Y-m-d');
+    }
+
+    /**
+     * @param array<string, string> $fields
+     */
+    private function create(array $fields, ?string $location = self::PLACE): int
+    {
+        return $this->service->createEvent(
+            $this->calendarId,
+            'Sortie',
+            self::day(),
+            null,
+            null,
+            null,
+            $location,
+            null,
+            null,
+            false,
+            Role::ADMIN,
+            [],
+            PointSubmission::fromInput($fields, (string) $location)
+        )->id;
+    }
+
+    /**
+     * @param array<string, string>|null $fields null: a save that carries no point at all
+     */
+    private function update(int $id, ?string $location, ?array $fields): void
+    {
+        $this->service->updateEvent(
+            $id,
+            $this->calendarId,
+            'Sortie',
+            self::day(),
+            null,
+            null,
+            null,
+            $location,
+            null,
+            false,
+            null,
+            Role::ADMIN,
+            [],
+            $fields === null ? null : PointSubmission::fromInput($fields, (string) $location)
+        );
+    }
+
+    /** @return array<string, string> */
+    private static function automatic(string $lat, string $lng, string $for = self::PLACE): array
+    {
+        return ['latitude' => $lat, 'longitude' => $lng, 'point_automatic' => '1', 'point_address' => $for];
+    }
+
+    /** @return array<string, string> */
+    private static function manual(string $lat, string $lng): array
+    {
+        return ['latitude' => $lat, 'longitude' => $lng, 'point_manual' => '1'];
+    }
+
+    public function testAPointPlacedOnTheMapIsAHumansAndLeavesTheQueue(): void
+    {
+        $id = $this->create(self::manual('50.12', '5.19'));
+
+        $event = $this->events->findById($id);
+        $this->assertSame('50.120000, 5.190000', $event?->point?->line());
+        $this->assertTrue($event?->pointIsManual);
+        $this->assertSame(0, $this->events->countPendingGeocoding(self::today()));
+    }
+
+    public function testThePointTheLookupFoundIsAutomaticAndStamped(): void
+    {
+        $id = $this->create(self::automatic('50.12', '5.19'));
+
+        $event = $this->events->findById($id);
+        $this->assertSame('50.120000, 5.190000', $event?->point?->line());
+        $this->assertFalse($event?->pointIsManual);
+        $this->assertSame(0, $this->events->countPendingGeocoding(self::today()));
+    }
+
+    public function testWithoutAPointTheLocationWaitsForTheTask(): void
+    {
+        $id = $this->create([]);
+
+        $this->assertNull($this->events->findById($id)?->point);
+        $this->assertSame($id, $this->events->findNextToGeocode(self::today())?->id);
+    }
+
+    public function testAPinFoundForAnotherTextIsNotThisLocationsPoint(): void
+    {
+        $id = $this->create(self::automatic('50.12', '5.19', 'Domaine de Mozet'));
+
+        $this->assertNull($this->events->findById($id)?->point);
+        $this->assertSame(1, $this->events->countPendingGeocoding(self::today()));
+    }
+
+    public function testAnotherLocationForgetsTheAutomaticPointAndQueuesTheEventAgain(): void
+    {
+        $id = $this->create(self::automatic('50.12', '5.19'));
+
+        $this->update($id, 'Domaine de Mozet', null);
+
+        $this->assertNull($this->events->findById($id)?->point);
+        $this->assertSame($id, $this->events->findNextToGeocode(self::today())?->id);
+    }
+
+    public function testAnotherLocationKeepsAPointPlacedByHand(): void
+    {
+        $id = $this->create(self::manual('50.12', '5.19'));
+
+        $this->update($id, 'Domaine de Mozet', null);
+
+        $this->assertSame('50.120000, 5.190000', $this->events->findById($id)?->point?->line());
+        $this->assertTrue($this->events->findById($id)?->pointIsManual);
+    }
+
+    public function testTheSameTextSpelledDifferentlyIsTheSamePlace(): void
+    {
+        $id = $this->create(self::automatic('50.12', '5.19'));
+
+        $this->update($id, '  rue des grottes 12,  HAN-SUR-LESSE ', null);
+
+        $this->assertSame('50.120000, 5.190000', $this->events->findById($id)?->point?->line());
+    }
+
+    public function testASaveWithoutPointFieldsLeavesThePointAlone(): void
+    {
+        $id = $this->create(self::manual('50.12', '5.19'));
+
+        $this->update($id, self::PLACE, []);
+
+        $this->assertSame('50.120000, 5.190000', $this->events->findById($id)?->point?->line());
+    }
+
+    public function testResetGivesThePointBackToTheLocation(): void
+    {
+        $id = $this->create(self::manual('50.12', '5.19'));
+
+        $this->update($id, self::PLACE, ['latitude' => '', 'longitude' => '', 'point_reset' => '1']);
+
+        $event = $this->events->findById($id);
+        $this->assertNull($event?->point);
+        $this->assertFalse($event?->pointIsManual);
+        $this->assertSame($id, $this->events->findNextToGeocode(self::today())?->id);
+    }
+
+    /**
+     * A point moved on its own is not news for the families (the
+     * notification compares the fields they read), but subscribed agendas
+     * must take it: the ICS SEQUENCE goes up.
+     */
+    public function testMovingOnlyThePointNotifiesNobodyButBumpsTheSequence(): void
+    {
+        $id = $this->create(self::manual('50.12', '5.19'));
+        $before = $this->events->findById($id);
+        \assert($before !== null);
+
+        $this->update($id, self::PLACE, self::manual('50.2', '5.3'));
+
+        $after = $this->events->findById($id);
+        \assert($after !== null);
+        $this->assertSame('50.200000, 5.300000', $after->point?->line());
+        $this->assertGreaterThan($before->sequence, $after->sequence);
+        $this->assertFalse($this->notificationService->isVisibleChange($before, $after));
+    }
+
+    public function testTheGeocodingQueueIgnoresAHumansEmptyLock(): void
+    {
+        // Defensive: a row locked without a point (the old « Retirer »)
+        // is never handed to the task.
+        $id = $this->create([]);
+        $this->events->points()->setManual($id, null, new \DateTimeImmutable());
+
+        $this->assertSame(0, $this->events->countPendingGeocoding(self::today()));
+        $this->assertNull($this->events->findById($id)?->point);
+    }
+}

@@ -137,6 +137,41 @@ final class PointSubmission
     }
 
     /**
+     * Writes this submission into a row the module has just saved, once
+     * changes() said it is worth it — the store call each case means:
+     * « Réinitialiser » lifts the lock (`release()`, the address's point
+     * or none, and the geocoding task looks again); an automatic pin is
+     * recorded as the task would (`recordGeocoding()`, which a human's lock
+     * refuses), and no point at all is left for the task to find — never a
+     * human's « no point » locked for ever; anything else is a human's
+     * point (`setManual()`).
+     *
+     * `point_automatic` is the form's own word, and trusting it costs
+     * nothing: at worst a human's point is stored as automatic, which the
+     * next change of address may replace — and the store never lets it
+     * overwrite a row a human already locked. The carpool's rules first
+     * (#642, #1678), shared with the calendar's events since #1894.
+     */
+    public function writeTo(GeoPointStore $points, int $id, \DateTimeImmutable $at): void
+    {
+        if ($this->reset) {
+            $points->release($id, $this->point, $at);
+
+            return;
+        }
+        if ($this->automatic) {
+            if ($this->point !== null) {
+                $points->recordGeocoding($id, $this->point, $at);
+            }
+
+            return;
+        }
+        if ($this->point !== null) {
+            $points->setManual($id, $this->point, $at);
+        }
+    }
+
+    /**
      * Whether a form shown again shows a human's pin — the picker's
      * `data-manual`. A form shown after a refusal carries the answer
      * itself: the script posts `point_manual`, a reset says the point is

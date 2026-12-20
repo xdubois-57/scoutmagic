@@ -281,7 +281,7 @@ class CarpoolService
             // a new carpool has no lock for « Réinitialiser » to lift (#1678).
             $point = $data['point'];
             if ($point->point !== null) {
-                $this->savePoint($id, $point);
+                $point->writeTo($this->carpools->points(), $id, new \DateTimeImmutable());
             }
 
             return $id;
@@ -339,40 +339,7 @@ class CarpoolService
         // the form meant are the core's (Core\Geo\PointSubmission).
         $point = $data['point'];
         if ($point->changes($carpool->point, $carpool->pointIsManual, $addressChanged)) {
-            $this->savePoint($carpool->id, $point);
-        }
-    }
-
-    /**
-     * `point_automatic` is the form's word that the pin sits where the
-     * address lookup put it (the core's public/assets/js/point-picker.js).
-     * Trusting it costs nothing: at worst a chief's point is stored as
-     * automatic, which the next change of address may replace — and
-     * GeoPointStore never lets it overwrite a row a human already locked.
-     */
-    private function savePoint(int $carpoolId, PointSubmission $submission): void
-    {
-        $points = $this->carpools->points();
-        $point = $submission->point;
-        if ($submission->reset) {
-            // « Réinitialiser »: the one way back from a human's point. The
-            // address's point when the form found one, else none — and the
-            // geocoding task looks the address up again.
-            $points->release($carpoolId, $point, new \DateTimeImmutable());
-
-            return;
-        }
-        if ($submission->automatic) {
-            // No point at all is the background task's to find, never a
-            // human's « no point » locked for ever.
-            if ($point !== null) {
-                $points->recordGeocoding($carpoolId, $point, new \DateTimeImmutable());
-            }
-
-            return;
-        }
-        if ($point !== null) {
-            $points->setManual($carpoolId, $point, new \DateTimeImmutable());
+            $point->writeTo($points, $carpool->id, new \DateTimeImmutable());
         }
     }
 

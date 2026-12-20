@@ -9,6 +9,8 @@ declare(strict_types=1);
 namespace Modules\Calendar\Controller;
 
 use Core\Config\SettingService;
+use Core\Geo\GeoPointException;
+use Core\Geo\PointSubmission;
 use Core\Http\Controller\AbstractController;
 use Core\Http\Request;
 use Core\Http\Response;
@@ -240,9 +242,10 @@ class CalendarChiefController extends AbstractController
                 AuthSession::getUserAccountId(),
                 ($data['auto_create_retro'] ?? false) === true,
                 $role,
-                $this->staffedSectionIds($role)
+                $this->staffedSectionIds($role),
+                $this->pointOf($data)
             );
-        } catch (CalendarException $e) {
+        } catch (CalendarException | GeoPointException $e) {
             return $this->json(['success' => false, 'error' => $e->getMessage()], 400);
         }
 
@@ -292,9 +295,10 @@ class CalendarChiefController extends AbstractController
                 ($data['auto_create_retro'] ?? false) === true,
                 AuthSession::getUserAccountId(),
                 $role,
-                $this->staffedSectionIds($role)
+                $this->staffedSectionIds($role),
+                $this->pointOf($data)
             );
-        } catch (CalendarException $e) {
+        } catch (CalendarException | GeoPointException $e) {
             return $this->json(['success' => false, 'error' => $e->getMessage()], 400);
         }
 
@@ -308,6 +312,28 @@ class CalendarChiefController extends AbstractController
         );
 
         return $this->json(['success' => true]);
+    }
+
+    /**
+     * The dialog's point (#1894): the six fields of the core's point
+     * picker, posted beside the event's own. A dialog that sends none —
+     * a script older than the map, a drag on the grid — carries no point,
+     * and the saved one stays as it was.
+     *
+     * @param array<string, mixed> $data
+     * @throws GeoPointException when the coordinates are not a point
+     */
+    private function pointOf(array $data): PointSubmission
+    {
+        $fields = [];
+        foreach (['latitude', 'longitude', 'point_automatic', 'point_address', 'point_manual', 'point_reset'] as $key) {
+            $value = $data[$key] ?? null;
+            if (is_string($value) || is_int($value) || is_float($value)) {
+                $fields[$key] = (string) $value;
+            }
+        }
+
+        return PointSubmission::fromInput($fields, (string) ($data['location'] ?? ''));
     }
 
     /**
