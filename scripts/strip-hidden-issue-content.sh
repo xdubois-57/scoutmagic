@@ -520,11 +520,16 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # `</rp>` go when an `<rt>`, another `<rp>` or `</ruby>` follows: the
             # text then stops there, so the annotation after it is kept. A closing
             # tag may carry a trailing solidus (`</video/>`), which browsers accept.
-            s{(<rp(?=[\s\/>])$attrs>)((?:(?!<rt[\s\/>]|<rp[\s\/>]|</ruby[\s\/]*>).)*?)(</rp[\s\/]*>|(?=<rt[\s\/>]|<rp[\s\/>]|</ruby[\s\/]*>))}{
+            # The text is read tag by tag: a nested tag is taken whole, quoted
+            # values included, so a `<rt ` inside a title is not a boundary.
+            my $stop = qr/<rt[\s\/>]|<rp[\s\/>]|<\/ruby[\s\/]*>/i;
+            s{(<rp(?=[\s\/>])$attrs>)((?:(?!$stop)(?:<[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>|.))*?)(<\/rp[\s\/]*>|(?=$stop))}{
                 my ($all, $open, $inner, $close) = ($&, $1, $2, $3);
                 $inner =~ /\A\s*[()\[\]\x{FF08}\x{FF09}]\s*\z/ ? $all : $hidden->($open, $inner, $close)
             }gise;
-            s{(<(?:video|audio)(?=[\s\/>])$attrs>)(.*?)(</(?:video|audio)[\s\/]*>)}{$hidden->($1, $2, $3)}gise;
+            # The closing tag has the name of the opening tag: another end tag is
+            # ignored by the parser, and the text goes on to the real one.
+            s{(<(video|audio)(?=[\s\/>])$attrs>)(.*?)(<\/\2[\s\/]*>)}{$hidden->($1, $3, $4)}gise;
         }
         # Text nested in <sub>, <sup> or <small> shrinks at every level until
         # nobody can read it: only the outermost level is kept.
