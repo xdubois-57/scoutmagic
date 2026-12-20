@@ -1786,6 +1786,32 @@ class RentalRequestControllerTest extends TestCase
         $this->assertStringContainsString('on_site_contact_name', $page);
     }
 
+    /**
+     * The request brings the address, never the responsible person on site:
+     * the box stays open as a task until they are named (#1944 review), so
+     * the one thing still to give is not folded behind « Enregistrées ».
+     */
+    public function testTheBoxStaysATaskUntilTheResponsiblePersonOnSiteIsNamed(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+
+        $fresh = (string) $this->track($bookingId, $token)->getBody();
+        $this->assertStringContainsString('À compléter', $fresh);
+        $this->assertStringContainsString('class="collapse show" id="facturation-body"', $fresh);
+
+        $this->postToTracking('saveBillingIdentity', $bookingId, $token, [
+            'billing_address' => 'Rue des Tilleuls 12, 1300 Wavre',
+            'billing_country' => 'BE',
+            'on_site_contact_name' => 'Paul Lemaire',
+            'on_site_contact_phone' => '0470 98 76 54',
+        ]);
+
+        $done = (string) $this->track($bookingId, $token)->getBody();
+        $this->assertStringContainsString('Enregistrées', $done);
+        $this->assertStringContainsString('class="collapse" id="facturation-body"', $done);
+    }
+
     public function testTheRenterCorrectsTheBillingFromTheTrackingPage(): void
     {
         $this->createAsset();
@@ -2214,6 +2240,8 @@ class RentalRequestControllerTest extends TestCase
             'billing_name' => 'Les Amis du Sart ASBL',
             'billing_address' => 'Rue du Sart 4, 5000 Namur',
             'billing_vat_number' => 'BE0123456789',
+            'on_site_contact_name' => 'Paul Lemaire',
+            'on_site_contact_phone' => '0470 98 76 54',
             'billing_country' => 'be',
         ]);
 

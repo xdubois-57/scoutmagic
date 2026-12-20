@@ -43,14 +43,15 @@ export async function fillRenterAddress(page, address) {
 /**
  * Names the group's responsible person on site from the renter's own
  * tracking page, in « Vos coordonnées de facturation ». The address came
- * with the request (`fillRenterAddress()`), so the box arrives folded as
- * « Enregistrées » and shows it back.
+ * with the request (`fillRenterAddress()`) and the box shows it back; it
+ * arrives open, « À compléter », because the request never asks who is
+ * responsible on site, and folds as « Enregistrées » once they are named.
  *
  * @param {import('@playwright/test').Page} renter the renter's tracking page
  * @param {string} address the address the request gave
  */
 export async function giveOnSiteContact(renter, address) {
-    await expect(renter.locator('#facturation')).toContainText('Enregistrées');
+    await expect(renter.locator('#facturation')).toContainText('À compléter');
     const panel = await openCard(renter, 'facturation');
     await expect(panel.locator('input[name="billing_address"]')).toHaveValue(address);
     await panel.locator('input[name="on_site_contact_name"]').fill('Paul Lemaire');

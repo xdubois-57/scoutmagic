@@ -266,30 +266,34 @@
           completes it here. The same fields, from the same partial, and the
           same rule: the address and the country are required.
 
-          It presents itself as a task while it is empty, and folds away
-          once filled: an open form over data somebody already gave reads
-          as data that was not saved. A manager keeps the right to correct
+          It presents itself as a task while something is still to give,
+          and folds away once done: an open form over data somebody already
+          gave reads as data that was not saved. Since the request brings
+          the address, what is usually left is the responsible person on
+          site, which only this form asks — so the box stays open, « À
+          compléter », until they are named too (#1944 review). A manager keeps the right to correct
           it from their side; this writes the same encrypted columns.
         #}
         {% if not booking.status.isFinal or booking.status.value == 'closed' %}
             {% set billing_is_empty = not (billing.name or billing.address or billing.vat_number
                 or billing.enterprise_number or billing.email or billing.reference
                 or billing.country) %}
-            <div class="card mb-4{{ billing_is_empty ? ' border-primary' }}" id="facturation">
+            {% set billing_to_complete = billing_is_empty or not (on_site_contact.name ?? null) %}
+            <div class="card mb-4{{ billing_to_complete ? ' border-primary' }}" id="facturation">
                 <h2 class="mb-0">
                     <button type="button"
-                            class="btn w-100 d-flex align-items-center gap-2 p-3 text-start{{ billing_is_empty ? '' : ' collapsed' }}"
+                            class="btn w-100 d-flex align-items-center gap-2 p-3 text-start{{ billing_to_complete ? '' : ' collapsed' }}"
                             data-bs-toggle="collapse" data-bs-target="#facturation-body"
-                            aria-expanded="{{ billing_is_empty ? 'true' : 'false' }}"
+                            aria-expanded="{{ billing_to_complete ? 'true' : 'false' }}"
                             aria-controls="facturation-body">
                         <span class="h5 mb-0 flex-grow-1">Vos coordonnées de facturation</span>
                         <span class="text-body-secondary small">
-                            {{ billing_is_empty ? 'À compléter' : 'Enregistrées' }}
+                            {{ billing_to_complete ? 'À compléter' : 'Enregistrées' }}
                         </span>
                         <i class="bi bi-chevron-down text-body-tertiary" aria-hidden="true"></i>
                     </button>
                 </h2>
-                <div class="collapse{{ billing_is_empty ? ' show' }}" id="facturation-body">
+                <div class="collapse{{ billing_to_complete ? ' show' }}" id="facturation-body">
                     <div class="card-body pt-0">
                         <p class="text-body-secondary small">
                             Votre adresse et le responsable du groupe sur place figurent dans le
