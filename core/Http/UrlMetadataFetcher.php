@@ -226,6 +226,14 @@ class UrlMetadataFetcher
      * substitute a different address between the validation above and the
      * actual connection (DNS rebinding).
      *
+     * **The pin only holds when cURL reads $host exactly as PHP did**
+     * (issue #1900): cURL decodes a host (`%61` is `a`, `ⓐ` is `a`) and
+     * applies a CONNECT_TO entry only to an equal one, so a host that is
+     * not in the plain form ({@see SsrfUrlValidator::isCanonicalHost()},
+     * checked before this is reached) would be resolved by cURL itself,
+     * unchecked. As a second line, the answer is dropped unless the address
+     * cURL really connected to is the validated one.
+     *
      * **$timeoutSeconds bounds the whole transfer** (issue #1529):
      * connecting, the TLS handshake, the status line, every header and
      * every byte of the body. PHP's stream wrapper, which this used
@@ -317,9 +325,23 @@ class UrlMetadataFetcher
 
         $completed = curl_exec($handle) !== false;
         $stoppedAtTheCap = $capped && curl_errno($handle) === CURLE_WRITE_ERROR;
+        // Where cURL actually connected, read before the handle goes.
+        $connectedTo = (string) curl_getinfo($handle, CURLINFO_PRIMARY_IP);
         unset($handle);
 
         if ((!$completed && !$stoppedAtTheCap) || $rawHeaders === []) {
+            return $failure;
+        }
+
+        // The belt to the host-spelling check above (issue #1900): the
+        // answer is kept only when it came from the address that was
+        // validated. A pin cURL did not honour — it read the host another
+        // way — sends the connection to an address nobody checked, and
+        // what came back from there is thrown away, not looked at.
+        if (
+            $connectedTo === ''
+            || SsrfUrlValidator::canonicalIp($connectedTo) !== SsrfUrlValidator::canonicalIp($ip)
+        ) {
             return $failure;
         }
 
@@ -448,6 +470,15 @@ class UrlMetadataFetcher
 
         $host = $parts['host'] ?? null;
         if (!is_string($host) || $host === '') {
+            return null;
+        }
+
+        // Only a host in the one spelling cURL reads as PHP does (issue
+        // #1900): `%61.evil.test` and `ⓐ.evil.test` are `a.evil.test` to
+        // cURL, which then ignores the pin written for the name as PHP
+        // read it and resolves its own. Applies to every hop — a redirect
+        // target and an og:image address are the page's author's words.
+        if (!SsrfUrlValidator::isCanonicalHost($host)) {
             return null;
         }
 

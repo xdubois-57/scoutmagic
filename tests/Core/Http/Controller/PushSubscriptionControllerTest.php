@@ -233,6 +233,10 @@ class PushSubscriptionControllerTest extends TestCase
             'metadata' => ['https://169.254.169.254/latest'],
             'private' => ['https://10.0.0.1/device'],
             'http not https' => ['http://93.184.216.34/device'],
+            // Issue #1900: spellings cURL would decode into another name.
+            'percent-escaped host' => ['https://%61.push-evil.example/device'],
+            'circled letter host' => ['https://ⓐ.push-evil.example/device'],
+            'ideographic full stop host' => ['https://a。push-evil.example/device'],
         ];
     }
 

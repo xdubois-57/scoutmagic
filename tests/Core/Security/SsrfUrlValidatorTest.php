@@ -456,4 +456,155 @@ class SsrfUrlValidatorTest extends TestCase
             );
         }
     }
+
+    /**
+     * Issue #1900: hosts cURL reads differently from PHP. The two readings
+     * apart, the address pinned for the name PHP validated matches nothing
+     * and cURL resolves its own — so none of these is judged at all.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function hostsWrittenAnotherWayThanTheClientReadsThem(): array
+    {
+        return [
+            'percent-escaped letter' => ['%61.evil.test'],
+            'escaped dot' => ['a%2eevil.test'],
+            'circled letter' => ['ⓐ.evil.test'],
+            'full-width letter' => ['ａ.evil.test'],
+            'ideographic full stop' => ['a。evil.test'],
+            'accented name' => ['société.be'],
+            'a space' => ['a b.evil.test'],
+            'a control character' => ["a\x01.evil.test"],
+            'a NUL byte' => ["a\0.evil.test"],
+            'trailing dot' => ['evil.test.'],
+            'leading dot' => ['.evil.test'],
+            'empty label' => ['a..evil.test'],
+            'hyphen first' => ['-a.evil.test'],
+            'hyphen last' => ['a-.evil.test'],
+            'underscore' => ['a_b.evil.test'],
+            'label of 64 characters' => [str_repeat('a', 64) . '.evil.test'],
+            'name of 254 characters' => [str_repeat('abcdefghi.', 25) . 'abcd'],
+            'unbracketed zone id' => ['fe80::1%eth0'],
+            'bracketed non-address' => ['[a.evil.test]'],
+            'unclosed bracket' => ['[::1'],
+            'empty host' => [''],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('hostsWrittenAnotherWayThanTheClientReadsThem')]
+    public function testAHostWrittenAnotherWayThanTheClientReadsItIsNotCanonical(string $host): void
+    {
+        $this->assertFalse(SsrfUrlValidator::isCanonicalHost($host));
+    }
+
+    /** @return array<string, array{string}> */
+    public static function plainHosts(): array
+    {
+        return [
+            'a name' => ['example.org'],
+            'mixed case, which cURL and DNS read alike' => ['Api.Example.ORG'],
+            'a Punycode name' => ['xn--socit-esa.be'],
+            'a name with digits and hyphens' => ['s3-eu-west-1.example.org'],
+            'a single label' => ['localhost'],
+            'an IPv4 literal' => ['93.184.216.34'],
+            'a bracketed IPv6 literal' => ['[2606:2800:220:1::1]'],
+            'the longest label' => [str_repeat('a', 63) . '.example.org'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('plainHosts')]
+    public function testAHostInThePlainFormIsCanonical(string $host): void
+    {
+        $this->assertTrue(SsrfUrlValidator::isCanonicalHost($host));
+    }
+
+    /**
+     * The three spellings of the issue, on every check that can be asked,
+     * whatever the name resolves to: the refusal comes before any lookup.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('hostsWrittenAnotherWayThanTheClientReadsThem')]
+    public function testNoCheckVouchesForAHostWrittenAnotherWay(string $host): void
+    {
+        SsrfUrlValidator::overrideLookups(
+            static fn(string $name): array => ['93.184.216.34'],
+            static fn(string $name): array => ['93.184.216.34']
+        );
+        try {
+            $url = 'https://' . $host . '/push';
+            $this->assertFalse(SsrfUrlValidator::isPublicHttpsUrl($url), 'save-time check');
+            $this->assertNull(SsrfUrlValidator::resolveHostToPublicIp($host), 'the address to pin');
+            $this->assertTrue(SsrfUrlValidator::resolvesOutsideThePublicInternet($host));
+            $this->assertNotSame(StoredTargetVerdict::Safe, SsrfUrlValidator::storedHttpsTargetVerdict($url));
+        } finally {
+            SsrfUrlValidator::overrideLookups(null, null);
+        }
+    }
+
+    /** The stored check calls it unsafe, which is what lets a stored subscription of the kind be dropped. */
+    public function testAStoredAddressWithAHostWrittenAnotherWayIsKnownUnsafe(): void
+    {
+        $this->assertTrue(SsrfUrlValidator::isStoredHttpsTargetKnownUnsafe('https://%61.evil.test/push'));
+        $this->assertFalse(SsrfUrlValidator::isStoredHttpsTargetStillSafe('https://ⓐ.evil.test/push'));
+    }
+
+    /** What was accepted before is still accepted: a plain public name that resolves. */
+    public function testAPlainPublicNameThatTheClientResolvesIsStillAccepted(): void
+    {
+        SsrfUrlValidator::overrideLookups(
+            static fn(string $name): array => $name === 'Push.Example.org' ? ['93.184.216.34'] : [],
+            static fn(string $name): array => []
+        );
+        try {
+            $this->assertSame('93.184.216.34', SsrfUrlValidator::resolveHostToPublicIp('Push.Example.org'));
+            $this->assertTrue(SsrfUrlValidator::isPublicHttpsUrl('https://Push.Example.org/device'));
+            $this->assertSame(
+                StoredTargetVerdict::Safe,
+                SsrfUrlValidator::storedHttpsTargetVerdict('https://Push.Example.org/device')
+            );
+        } finally {
+            SsrfUrlValidator::overrideLookups(null, null);
+        }
+    }
+
+    /**
+     * **Only `getaddrinfo()` vouches for a name** (issue #1900): the client
+     * connects through it, so an address only `dns_get_record()` returned
+     * is not an answer — and it is still looked at when it is private.
+     */
+    public function testAnAddressOnlyTheDnsQueryReturnedDoesNotMakeAHostAcceptable(): void
+    {
+        SsrfUrlValidator::overrideLookups(
+            static fn(string $name): array => [],
+            static fn(string $name): array => ['93.184.216.34']
+        );
+        try {
+            $this->assertNull(SsrfUrlValidator::resolveHostToPublicIp('only-dns.example.org'));
+            $this->assertFalse(SsrfUrlValidator::isPublicHttpsUrl('https://only-dns.example.org/push'));
+        } finally {
+            SsrfUrlValidator::overrideLookups(null, null);
+        }
+    }
+
+    /** The other lookups still only ever add addresses to refuse. */
+    public function testAPrivateAddressOnlyTheDnsQueryReturnedIsStillRefused(): void
+    {
+        SsrfUrlValidator::overrideLookups(
+            static fn(string $name): array => ['93.184.216.34'],
+            static fn(string $name): array => ['10.0.0.5']
+        );
+        try {
+            $this->assertTrue(SsrfUrlValidator::resolvesOutsideThePublicInternet('mixed.example.org'));
+            $this->assertSame(
+                StoredTargetVerdict::Unsafe,
+                SsrfUrlValidator::storedHttpsTargetVerdict('https://mixed.example.org/push')
+            );
+        } finally {
+            SsrfUrlValidator::overrideLookups(null, null);
+        }
+    }
+
+    protected function tearDown(): void
+    {
+        SsrfUrlValidator::overrideLookups(null, null);
+    }
 }
