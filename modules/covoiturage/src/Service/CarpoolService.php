@@ -344,7 +344,13 @@ class CarpoolService
      *    than updating half of them. The point goes with the text, or is
      *    removed when the carpool has none (the maintainer's decision).
      *
-     * @param array{address: string, point: PointSubmission, summaries: list<EventSummary>, sync: bool, sync_ids: list<int>} $data
+     * @param array{
+     *     address: string,
+     *     point: PointSubmission,
+     *     summaries: list<EventSummary>,
+     *     sync: bool,
+     *     sync_ids: list<int>
+     * } $data
      * @throws CarpoolException
      */
     private function settleEventPlaces(int $carpoolId, array $data, CarpoolViewer $viewer): void
