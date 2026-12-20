@@ -27,9 +27,78 @@ namespace Core\Security;
  * does NOT, on its own, close a DNS-rebinding window for a client that
  * re-resolves at connection time; that is why endpoints are re-validated on
  * use, not only when saved.
+ *
+ * **A host is judged only in the one spelling every client reads the same
+ * way** (issue #1900, {@see isCanonicalHost()}). `parse_url()` hands back
+ * the host as written, and cURL decodes it before using it — `%61.evil.test`
+ * and `ⓐ.evil.test` are `a.evil.test` to cURL — so a name validated in one
+ * reading and connected to in the other defeats both the check and the
+ * address pinned on it. A host that is not already in the plain form is
+ * refused here, for every caller, rather than converted: a link to a
+ * domain written with accents has no preview (and an endpoint on one is
+ * not accepted) until its writer gives the Punycode form.
  */
 final class SsrfUrlValidator
 {
+    /**
+     * Tests only: stand in for the two lookups, `getaddrinfo()` (what the
+     * client connects through) and the DNS record queries. Null goes back
+     * to asking the system.
+     *
+     * @internal
+     * @var \Closure(string): list<string>|null
+     */
+    private static ?\Closure $clientLookupOverride = null;
+
+    /** @var \Closure(string): list<string>|null */
+    private static ?\Closure $dnsLookupOverride = null;
+
+    /**
+     * @internal tests only
+     * @param \Closure(string): list<string>|null $client what `getaddrinfo()` answers for a name
+     * @param \Closure(string): list<string>|null $dns what the DNS record queries answer
+     */
+    public static function overrideLookups(?\Closure $client, ?\Closure $dns): void
+    {
+        self::$clientLookupOverride = $client;
+        self::$dnsLookupOverride = $dns;
+    }
+
+    /**
+     * Whether $host is already in the form the client connects with, so
+     * that the name validated here is the name it dials (issue #1900).
+     *
+     * Accepted: an IP literal (an IPv6 one in brackets, as `parse_url()`
+     * returns it), or a name of ASCII letters, digits and hyphens in
+     * dot-separated labels of 1 to 63 characters, 253 in all. Refused:
+     * `%` escapes, anything that is not ASCII (accents, full-width and
+     * circled letters, the ideographic full stop — cURL folds each of them
+     * into something else), spaces and control characters, a label that
+     * starts or ends with a hyphen, an empty label, and the trailing dot.
+     * Letter case is accepted: DNS is case-blind and cURL compares names
+     * the same way, so it can never make the two readings differ.
+     */
+    public static function isCanonicalHost(string $host): bool
+    {
+        if ($host === '') {
+            return false;
+        }
+
+        if ($host[0] === '[') {
+            return str_ends_with($host, ']')
+                && filter_var(substr($host, 1, -1), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false;
+        }
+
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            return true;
+        }
+
+        $label = '[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?';
+
+        return strlen($host) <= 253
+            && preg_match('/^' . $label . '(?:\.' . $label . ')*$/D', $host) === 1;
+    }
+
     public static function isPublicHttpsUrl(string $url, bool $allowCustomPort = false): bool
     {
         try {
@@ -65,6 +134,10 @@ final class SsrfUrlValidator
             throw new SsrfValidationException('Hôte manquant.');
         }
 
+        if (!self::isCanonicalHost($host)) {
+            throw new SsrfValidationException('Le nom d\'hôte de l\'adresse n\'est pas écrit sous sa forme simple.');
+        }
+
         $port = $parts['port'] ?? 443;
         if (!$allowCustomPort && $port !== 443) {
             throw new SsrfValidationException('Seul le port https par défaut est autorisé.');
@@ -85,7 +158,17 @@ final class SsrfUrlValidator
      */
     public static function resolveHostToPublicIp(string $host): ?string
     {
-        $ips = self::addressesOf($host);
+        // Before any lookup: a host cURL would read differently is not one
+        // whose answer says anything about where the client connects.
+        if (!self::isCanonicalHost($host)) {
+            return null;
+        }
+
+        // **Only what the client itself resolves counts as an answer**
+        // (#1900): `dns_get_record()` accepts names `getaddrinfo()` refuses,
+        // and an address only the first returned made a host look reachable
+        // that the connection would never have been made to.
+        $ips = self::addressesOf($host, true);
         if ($ips === []) {
             return null;
         }
@@ -119,6 +202,11 @@ final class SsrfUrlValidator
      */
     public static function resolvesOutsideThePublicInternet(string $host): bool
     {
+        // A host the client may read as another one cannot be vouched for.
+        if (!self::isCanonicalHost($host)) {
+            return true;
+        }
+
         foreach (self::addressesOf($host) as $ip) {
             if (!self::isPublicIp($ip)) {
                 return true;
@@ -168,7 +256,7 @@ final class SsrfUrlValidator
      *
      * @return list<string>
      */
-    private static function addressesOf(string $host): array
+    private static function addressesOf(string $host, bool $clientOnly = false): array
     {
         $host = self::unbracketed($host);
 
@@ -189,14 +277,15 @@ final class SsrfUrlValidator
             }
         }
 
-        $records = array_merge(
-            @dns_get_record($host, DNS_A) ?: [],
-            @dns_get_record($host, DNS_AAAA) ?: []
-        );
+        // `$clientOnly`: where `getaddrinfo()` can be asked, it is the only
+        // lookup that vouches for a name (#1900) — the others only ever
+        // add addresses to refuse, in the callers that look for those.
+        if ($clientOnly && self::canSeeWhatTheClientSees()) {
+            return $ips;
+        }
 
-        foreach ($records as $record) {
-            $ip = ($record['type'] ?? null) === 'AAAA' ? ($record['ipv6'] ?? null) : ($record['ip'] ?? null);
-            if (is_string($ip) && $ip !== '' && !in_array($ip, $ips, true)) {
+        foreach (self::dnsAddresses($host) as $ip) {
+            if (!in_array($ip, $ips, true)) {
                 $ips[] = $ip;
             }
         }
@@ -213,6 +302,32 @@ final class SsrfUrlValidator
         }
 
         return $ips;
+    }
+
+    /**
+     * The A and AAAA records DNS itself holds for $host.
+     *
+     * @return list<string>
+     */
+    private static function dnsAddresses(string $host): array
+    {
+        if (self::$dnsLookupOverride !== null) {
+            return (self::$dnsLookupOverride)($host);
+        }
+
+        $addresses = [];
+        $records = array_merge(
+            @dns_get_record($host, DNS_A) ?: [],
+            @dns_get_record($host, DNS_AAAA) ?: []
+        );
+        foreach ($records as $record) {
+            $ip = ($record['type'] ?? null) === 'AAAA' ? ($record['ipv6'] ?? null) : ($record['ip'] ?? null);
+            if (is_string($ip) && $ip !== '') {
+                $addresses[] = $ip;
+            }
+        }
+
+        return $addresses;
     }
 
     /**
@@ -235,8 +350,8 @@ final class SsrfUrlValidator
      */
     private static function canSeeWhatTheClientSees(): bool
     {
-        return function_exists('socket_addrinfo_lookup')
-            && function_exists('socket_addrinfo_explain');
+        return self::$clientLookupOverride !== null
+            || (function_exists('socket_addrinfo_lookup') && function_exists('socket_addrinfo_explain'));
     }
 
     /**
@@ -252,6 +367,10 @@ final class SsrfUrlValidator
      */
     private static function throughGetaddrinfo(string $host): array
     {
+        if (self::$clientLookupOverride !== null) {
+            return (self::$clientLookupOverride)($host);
+        }
+
         if (!self::canSeeWhatTheClientSees()) {
             return [];
         }
@@ -340,6 +459,9 @@ final class SsrfUrlValidator
 
         $host = $parts['host'] ?? null;
         if (!is_string($host) || $host === '') {
+            return StoredTargetVerdict::Unsafe;
+        }
+        if (!self::isCanonicalHost($host)) {
             return StoredTargetVerdict::Unsafe;
         }
         if (!$allowCustomPort && ($parts['port'] ?? 443) !== 443) {
