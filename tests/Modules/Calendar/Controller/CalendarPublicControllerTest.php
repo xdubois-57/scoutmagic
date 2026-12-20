@@ -551,6 +551,104 @@ class CalendarPublicControllerTest extends TestCase
         );
     }
 
+    /**
+     * @return array{0: int, 1: int} [section id, its calendar id], the calendar holding one
+     *                               event, « Réunion du staff », and set to $visibility
+     */
+    private function sectionCalendarWithAnEvent(string $visibility): array
+    {
+        $stmt = $this->pdo->prepare('INSERT INTO age_branches (desk_code, label, sort_order) VALUES (?, ?, ?)');
+        $stmt->execute(['STF', 'Staff', 10]);
+        $branchId = (int) $this->pdo->lastInsertId();
+        $stmt = $this->pdo->prepare('INSERT INTO sections (desk_code, age_branch_id, name) VALUES (?, ?, ?)');
+        $stmt->execute(['STF01', $branchId, 'Staff']);
+        $sectionId = (int) $this->pdo->lastInsertId();
+
+        $this->calendarService->ensureSectionCalendars();
+        $calendar = $this->calendarRepository->findAll()[0];
+        $this->calendarService->updateVisibility($calendar->id, $visibility);
+        $this->eventRepository->create(
+            $calendar->id,
+            'Réunion du staff',
+            '2099-01-01',
+            null,
+            null,
+            'Chez Alex',
+            'Ordre du jour confidentiel',
+            null,
+            null
+        );
+
+        return [$sectionId, $calendar->id];
+    }
+
+    /**
+     * Issue #1928: ?section= was resolved among every section calendar, so
+     * an anonymous visitor read a calendar reserved to the animateurs —
+     * title, place and description — by trying small section ids.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function reservedVisibilities(): array
+    {
+        return [
+            'reserved to the animateurs' => ['chief'],
+            'reserved to the chefs d\'unité' => ['admin'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('reservedVisibilities')]
+    public function testAnAnonymousVisitorGetsNothingOfAReservedSectionCalendarBySectionParam(string $visibility): void
+    {
+        [$sectionId, $calendarId] = $this->sectionCalendarWithAnEvent($visibility);
+
+        $queries = [
+            ['section' => (string) $sectionId],
+            ['section' => (string) $sectionId, 'month' => '2099-01'],
+        ];
+        foreach ($queries as $query) {
+            $body = $this->controller->index(new Request('GET', '/calendar', $query, [], [], []), [])->getBody();
+
+            $this->assertStringNotContainsString('Réunion du staff', $body);
+            $this->assertStringNotContainsString('Chez Alex', $body);
+            $this->assertStringNotContainsString('Ordre du jour confidentiel', $body);
+            $this->assertStringNotContainsString('calendar=' . $calendarId, $body, 'not even offered in the picker');
+        }
+    }
+
+    /** The witness: the same calendar is read by the role it is reserved to. */
+    public function testAnAnimateurReadsAChiefsCalendarBySectionParamAndAChefDUniteAnAdminOne(): void
+    {
+        [$sectionId] = $this->sectionCalendarWithAnEvent('chief');
+
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+        AuthSession::login(1, 'chief@test.be', 'chief');
+        try {
+            $body = $this->controller->index(
+                new Request('GET', '/calendar', ['section' => (string) $sectionId], [], [], []),
+                []
+            )->getBody();
+        } finally {
+            AuthSession::logout();
+        }
+
+        $this->assertStringContainsString('Réunion du staff', $body);
+    }
+
+    public function testAVisitorStillReadsAPublicSectionCalendarBySectionParam(): void
+    {
+        [$sectionId] = $this->sectionCalendarWithAnEvent('public');
+
+        $body = $this->controller->index(
+            new Request('GET', '/calendar', ['section' => (string) $sectionId], [], [], []),
+            []
+        )->getBody();
+
+        $this->assertStringContainsString('Réunion du staff', $body);
+    }
+
     public function testIndexBreadcrumbReflectsTheSelectedCalendar(): void
     {
         // The calendar picker changes what this page shows without changing

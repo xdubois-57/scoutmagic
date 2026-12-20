@@ -94,13 +94,15 @@ class CalendarPublicController extends AbstractController
 
         // Member page "Link to Calendrier filtered on that section"
         // (§3) — a ?section= query param pre-selects that section's own
-        // calendar, server-validated against the real section calendars
-        // (a bogus/unknown id is silently ignored, same as an unknown
-        // ?calendar= id above) rather than trusted as-is.
+        // calendar. It is resolved among the calendars this visitor may
+        // SEE, exactly like ?calendar= above: a bogus id, or the id of a
+        // section whose calendar is reserved to a higher role, is silently
+        // ignored (issue #1928 — resolving it among every section calendar
+        // handed an anonymous visitor a chiefs-only calendar).
         $sectionParam = $request->getQuery('section');
         if ($sectionParam !== null && $sectionParam !== '') {
             $requestedSectionId = (int) $sectionParam;
-            foreach ($this->calendarService->getSectionCalendars() as $sectionCalendar) {
+            foreach ($eligibleCalendars as $sectionCalendar) {
                 if ($sectionCalendar->sectionId === $requestedSectionId) {
                     $selectedCalendarId = $sectionCalendar->id;
                     break;
