@@ -392,7 +392,12 @@ class PostController extends AbstractController
         bool $recovered = false
     ): Response {
         if ($created !== null && $created->groupId !== $group->id) {
-            return $this->failure($request, $group->id, 'Ce message n\'a pas pu être publié. Rechargez la page et réessayez.', 409);
+            return $this->failure(
+                $request,
+                $group->id,
+                'Ce message n\'a pas pu être publié. Rechargez la page et réessayez.',
+                409
+            );
         }
         if ($recovered && $created !== null && !$this->accessService->canReachPost($group, $created, $context)) {
             return $this->failure($request, $group->id, 'Ce message n\'est plus disponible.', 404);

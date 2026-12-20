@@ -2058,8 +2058,7 @@
         var optionField = /** @type {HTMLInputElement|null} */ (form.querySelector('input[name="option_id"]'));
         // No voter named (one member to answer as, so no picker): the
         // state the template rendered already belongs to that member.
-        if (!poll || !stateField || !voterField || !voterField.value || !optionField
-            || poll.dataset.ownByMember === undefined) {
+        if (!poll || !stateField || !voterField?.value || !optionField || poll.dataset.ownByMember === undefined) {
             return;
         }
         var ownByMember;

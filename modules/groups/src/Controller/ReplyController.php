@@ -286,7 +286,12 @@ class ReplyController extends AbstractController
         bool $recovered = false
     ): Response {
         if ($reply !== null && $reply->postId !== $post->id) {
-            return $this->failure($request, $group->id, 'Cette réponse n\'a pas pu être publiée. Rechargez la page et réessayez.', 409);
+            return $this->failure(
+                $request,
+                $group->id,
+                'Cette réponse n\'a pas pu être publiée. Rechargez la page et réessayez.',
+                409
+            );
         }
         if ($recovered && $reply !== null && !$this->accessService->canReachReply($group, $post, $reply, $context)) {
             return $this->failure($request, $group->id, 'Cette réponse n\'est plus disponible.', 404);

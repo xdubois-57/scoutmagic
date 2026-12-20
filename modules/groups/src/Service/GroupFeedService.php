@@ -283,7 +283,9 @@ class GroupFeedService
         bool $canModerate
     ): array
     {
-        return $this->decorate($post, $this->resolveFor($group, [$post], $context, $canModerate), $context, $canModerate);
+        $page = $this->resolveFor($group, [$post], $context, $canModerate);
+
+        return $this->decorate($post, $page, $context, $canModerate);
     }
 
     /**

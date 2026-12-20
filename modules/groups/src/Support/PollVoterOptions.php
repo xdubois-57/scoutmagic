@@ -102,8 +102,11 @@ final class PollVoterOptions
      * may hold ballots of their own (a child who voted before moving to
      * another section), and those say nothing about what this one holds.
      */
-    public static function soleVoterId(GroupAccessService $access, DiscussionGroup $group, GroupSessionContext $context): ?int
-    {
+    public static function soleVoterId(
+        GroupAccessService $access,
+        DiscussionGroup $group,
+        GroupSessionContext $context
+    ): ?int {
         $memberIds = $access->memberIdsAllowedToVoteAs($group, $context);
 
         return count($memberIds) === 1 ? (int) reset($memberIds) : null;
