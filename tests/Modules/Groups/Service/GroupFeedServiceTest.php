@@ -97,6 +97,7 @@ class GroupFeedServiceTest extends TestCase
             $stack['replyPresenter'],
             $stack['reactionService'],
             $stack['reportService'],
+            GroupsTestHelper::accessService($this->pdo),
             $readStateService
         );
     }

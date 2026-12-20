@@ -102,7 +102,8 @@ class HiddenVisibilityTest extends TestCase
             $this->replyRepo,
             $stack['replyPresenter'],
             $stack['reactionService'],
-            $this->reportService
+            $this->reportService,
+            GroupsTestHelper::accessService($this->pdo)
         );
     }
 

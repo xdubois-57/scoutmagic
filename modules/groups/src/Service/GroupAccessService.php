@@ -332,6 +332,25 @@ class GroupAccessService
     }
 
     /**
+     * The members whose reaction this account's picker shows as its own in
+     * this group (issue #1896): exactly the one member a reaction is
+     * written for, authorMemberIdFor(), never the union of every linked
+     * member. The picker sends the state it wants, and the server weighs
+     * that against the acting member's row alone; a button lit by a
+     * sibling's reaction would ask for "off" on a member holding nothing
+     * and come back unchanged on every click. An account that cannot
+     * react here keeps the union: nothing it sees can be clicked.
+     *
+     * @return int[]
+     */
+    public function reactingMemberIdsFor(DiscussionGroup $group, GroupSessionContext $context): array
+    {
+        $memberId = $this->authorMemberIdFor($group, $context);
+
+        return $memberId !== null ? [$memberId] : $context->linkedMemberIds;
+    }
+
+    /**
      * Which members this account may answer a member-scoped poll for.
      *
      * The rule is the group's own reach, not the account's: a voter is

@@ -100,7 +100,7 @@ class ReactionController extends AbstractController
                 $outcome,
                 $outcome === ReactionOutcome::INVALID
                     ? null
-                    : $this->reactionService->summaryForPost($post->id, $context->linkedMemberIds),
+                    : $this->reactionService->summaryForPost($post->id, [$memberId]),
                 '/groups/' . $group->id . '/posts/' . $post->id . '/react',
                 '/groups/' . $group->id . '/posts/' . $post->id . '/reactions',
             ];
@@ -150,7 +150,7 @@ class ReactionController extends AbstractController
                 $outcome,
                 $outcome === ReactionOutcome::INVALID
                     ? null
-                    : $this->reactionService->summaryForReply($reply->id, $context->linkedMemberIds),
+                    : $this->reactionService->summaryForReply($reply->id, [$memberId]),
                 '/groups/' . $group->id . '/replies/' . $reply->id . '/react',
                 '/groups/' . $group->id . '/replies/' . $reply->id . '/reactions',
             ];

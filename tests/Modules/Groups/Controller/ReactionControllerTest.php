@@ -236,6 +236,44 @@ class ReactionControllerTest extends GroupsControllerTestCase
         $this->assertGreaterThan(1, preg_match_all('/name="state" value="on"/', $body['html']));
     }
 
+    /**
+     * An account linked to two children of the group reacts as one of
+     * them (GroupAccessService::authorMemberIdFor()), so the buttons must
+     * light from that child's reaction alone. Lit from the sibling's, the
+     * heart asked for "off" on a member holding nothing, came back
+     * unchanged, and stayed stuck on every click after (issue #1896).
+     */
+    public function testASiblingsReactionDoesNotLightTheButtonsOfTheMemberWhoActs(): void
+    {
+        $sibling = GroupsTestHelper::createMemberWithPeriod($this->pdo, 'SIBLING', $this->sectionId, $this->currentYearId);
+        ReactionRepository::forPosts($this->pdo)->set($this->postId, $sibling, 'heart');
+
+        $this->withCsrf(['reaction' => 'clap', 'state' => 'on']);
+        $this->controller([$this->memberId, $sibling])->react($this->request(), $this->params($this->postId));
+        $this->withCsrf(['reaction' => 'clap', 'state' => 'off']);
+        $body = json_decode(
+            $this->controller([$this->memberId, $sibling])
+                ->react($this->ajaxRequest(), $this->params($this->postId))
+                ->getBody(),
+            true
+        );
+
+        $this->assertSame('removed', $body['outcome']);
+        $this->assertSame(0, preg_match_all('/name="state" value="off"/', $body['html']));
+
+        $this->withCsrf(['reaction' => 'heart', 'state' => 'on']);
+        $body = json_decode(
+            $this->controller([$this->memberId, $sibling])
+                ->react($this->ajaxRequest(), $this->params($this->postId))
+                ->getBody(),
+            true
+        );
+
+        $this->assertSame('added', $body['outcome']);
+        $this->assertSame('heart', $this->postReactionKey($this->memberId));
+        $this->assertSame('heart', $this->postReactionKey($sibling));
+    }
+
     public function testAMemberMayReactOnAReply(): void
     {
         $this->withCsrf(['reaction' => 'clap']);

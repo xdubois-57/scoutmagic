@@ -41,6 +41,8 @@ class ReplyPresenter
      * @param array<int, DelegatedMedia> $mediaById the group album's media,
      *        already fetched once by the caller (Service\PostMediaService::
      *        albumMediaById()) — never re-fetched per reply
+     * @param int[] $reactingMemberIds whose reaction lights the picker
+     *        (Service\GroupAccessService::reactingMemberIdsFor())
      * @return array<int, array<string, mixed>>
      */
     public function decorate(
@@ -48,7 +50,8 @@ class ReplyPresenter
         GroupSessionContext $context,
         bool $canModerate,
         int $scoutYearId,
-        array $mediaById
+        array $mediaById,
+        array $reactingMemberIds
     ): array {
         if ($replies === []) {
             return [];
@@ -59,7 +62,10 @@ class ReplyPresenter
         // feed's own author labels.
         $labels = $this->authorResolver->resolve($replies, $scoutYearId);
         $replyIds = array_map(fn(Reply $r) => $r->id, $replies);
-        $reactions = $this->reactionService->forReplies($replyIds, $context->linkedMemberIds);
+        $reactions = $this->reactionService->forReplies(
+            $replyIds,
+            $reactingMemberIds
+        );
         $reports = $this->reportService->forReplies($replyIds, $context->linkedMemberIds);
 
         return array_map(

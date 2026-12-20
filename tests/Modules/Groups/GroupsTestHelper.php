@@ -738,6 +738,21 @@ class GroupsTestHelper
      * The real archive rule over this database's years and its public
      * year (see setPublicYear()).
      */
+    /**
+     * The access service as public/index.php builds it, on the test
+     * database — for a collaborator that only needs it to resolve which
+     * member acts (GroupFeedService's reaction picker, issue #1896).
+     */
+    public static function accessService(\PDO $pdo): \Modules\Groups\Service\GroupAccessService
+    {
+        return new \Modules\Groups\Service\GroupAccessService(
+            new \Modules\Groups\Repository\GroupMemberRepository($pdo),
+            new \Modules\Groups\Repository\GroupSectionRepository($pdo),
+            new \Core\Member\SectionMembershipRepository($pdo),
+            self::archiveRule($pdo)
+        );
+    }
+
     public static function archiveRule(\PDO $pdo): \Modules\Groups\Service\GroupArchiveRule
     {
         $scoutYearService = new \Core\Config\ScoutYearService($pdo);

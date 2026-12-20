@@ -205,7 +205,7 @@ class PostControllerTest extends TestCase
         $feedService = new GroupFeedService(
             $this->postRepo, $authorResolver, $postService, $postMediaService, $postLinkRepo,
             $stack['replyRepository'], $stack['replyPresenter'], $stack['reactionService'], $stack['reportService'],
-            $readStateService, $pollService
+            $access, $readStateService, $pollService
         );
 
         $twig = TestTwig::create([

@@ -117,7 +117,8 @@ class ReplyController extends AbstractController
             $context,
             $canModerate,
             $group->scoutYearId ?? $context->effectiveScoutYearId,
-            $this->postMediaService->albumMediaById($group)
+            $this->postMediaService->albumMediaById($group),
+            $this->accessService->reactingMemberIdsFor($group, $context)
         );
 
         return $this->render('@groups/partials/reply_page.html.twig', [
@@ -321,7 +322,8 @@ class ReplyController extends AbstractController
             $context,
             $this->accessService->canModerate($group, $context),
             $group->scoutYearId ?? $context->effectiveScoutYearId,
-            $this->postMediaService->albumMediaById($group)
+            $this->postMediaService->albumMediaById($group),
+            $this->accessService->reactingMemberIdsFor($group, $context)
         );
 
         return $this->twig->render('@groups/partials/reply_card.html.twig', [
