@@ -950,7 +950,37 @@
         // publishes in the background (module spec: "no reload to
         // publish a post"), instead of the plain form POST + redirect
         // this degrades to on any failure below.
+        // Every control of the composer, not only the text: the request
+        // token stands for the form's exact content (issue #1896), so a
+        // photo removed or a poll answer typed while a send is on its way
+        // would turn the retry of a lost answer into a second message.
+        // The ones already disabled before (a poll's remove buttons at
+        // three rows) stay as they were.
+        /** @type {HTMLElement[]} */
+        var lockedControls = [];
+
         function setBusy(busy) {
+            if (busy) {
+                lockedControls = /** @type {HTMLElement[]} */ (
+                    [...form.querySelectorAll('input, textarea, select, button')]
+                ).filter(function (control) {
+                    return !(/** @type {HTMLInputElement} */ (control).disabled);
+                });
+                lockedControls.forEach(function (control) {
+                    /** @type {HTMLInputElement} */ (control).disabled = true;
+                });
+                previews.querySelectorAll('button').forEach(function (button) {
+                    /** @type {HTMLButtonElement} */ (button).disabled = true;
+                });
+            } else {
+                lockedControls.forEach(function (control) {
+                    /** @type {HTMLInputElement} */ (control).disabled = false;
+                });
+                lockedControls = [];
+                previews.querySelectorAll('button').forEach(function (button) {
+                    /** @type {HTMLButtonElement} */ (button).disabled = false;
+                });
+            }
             textarea.disabled = busy;
             if (submitBtn) submitBtn.disabled = busy;
             form.classList.toggle('groups-composer-busy', busy);
@@ -1033,6 +1063,7 @@
             var provisional = feed ? buildProvisionalItem('post', payload) : null;
             if (feed && provisional) {
                 feed.prepend(provisional);
+                refreshFeedEmptyState();
                 // Where the real card will land, and for the same reason
                 // as scrollToPost(): on a phone it is below the composer.
                 centreInView(provisional);
@@ -1044,6 +1075,7 @@
                 headers: { 'X-Requested-With': 'XMLHttpRequest' }
             }).then(readResult).then(function (result) {
                 removeProvisionalItem(provisional);
+                refreshFeedEmptyState();
                 if (result.ok && result.data && typeof result.data.html === 'string') {
                     if (feed) {
                         // The post just published is the newest thing in
@@ -1086,6 +1118,7 @@
                 }
             }).catch(function () {
                 removeProvisionalItem(provisional);
+                refreshFeedEmptyState();
                 // A genuine network failure or lost connection: the
                 // draft is already cached (the debounced save above), so
                 // this only has to tell the member to retry, never to
@@ -1760,7 +1793,10 @@
         if (line) {
             // A message waiting on its deletion is gone as far as the
             // reader is concerned (submitDeleteInPlace()).
-            var shown = document.querySelectorAll('article[id^="post-"]:not(.groups-pending-delete)').length;
+            // One on its way counts: it is on screen (buildProvisionalItem()).
+            var shown = document.querySelectorAll(
+                'article[id^="post-"]:not(.groups-pending-delete), article.groups-provisional-post'
+            ).length;
             line.classList.toggle('d-none', shown > 0);
         }
     }
@@ -1961,30 +1997,66 @@
      * plain text, set with textContent: the server's rendering (links,
      * mentions) replaces it once it answers. The item is marked busy and
      * says « Enregistrement en cours », and the form closes the way a
-     * successful edit closes it. A text left empty (a reply that keeps
-     * only its photo) is not drawn: the server says what remains.
+     * successful edit closes it — always, whatever the text. A text left
+     * empty (a reply that keeps only its photo) empties the body; a reply
+     * that had none gets one when a newer edit gives it text again.
      *
      * @param {string} prefix
      * @param {string} id
      * @param {string} text
      */
     function showProvisionalEdit(prefix, id, text) {
-        var body = document.getElementById(prefix + '-body-' + id);
-        if (!body || text.trim() === '') {
+        toggleEditForm(prefix, id, false);
+        var body = document.getElementById(prefix + '-body-' + id) ?? createReplyBody(prefix, id, text);
+        var anchor = body ?? document.getElementById(prefix + '-edit-' + id);
+        if (!anchor) {
             return;
         }
-        body.textContent = text;
-        body.classList.add('groups-provisional-text');
-        body.closest(editItemSelector(prefix))?.setAttribute('aria-busy', 'true');
+        if (body) {
+            body.textContent = text.trim() === '' ? '' : text;
+            body.classList.add('groups-provisional-text');
+        }
+        anchor.closest(editItemSelector(prefix))?.setAttribute('aria-busy', 'true');
         if (!document.getElementById(prefix + '-pending-' + id)) {
             var status = document.createElement('small');
             status.id = prefix + '-pending-' + id;
             status.className = 'd-block text-body-secondary groups-pending-status';
             status.setAttribute('role', 'status');
             status.textContent = 'Enregistrement en cours…';
-            body.after(status);
+            if (body) {
+                body.after(status);
+            } else {
+                anchor.before(status);
+            }
         }
-        toggleEditForm(prefix, id, false);
+    }
+
+    /**
+     * The body a reply with only a photo did not have, for a pending edit
+     * that gives it text — placed where the server renders it, above the
+     * photo.
+     *
+     * @param {string} prefix
+     * @param {string} id
+     * @param {string} text
+     * @returns {HTMLElement|null}
+     */
+    function createReplyBody(prefix, id, text) {
+        var card = prefix === 'reply' ? document.getElementById('reply-edit-' + id)?.closest('.groups-reply') : null;
+        var bubble = card?.querySelector('.groups-reply-bubble');
+        if (!bubble || text.trim() === '') {
+            return null;
+        }
+        var body = document.createElement('p');
+        body.id = 'reply-body-' + id;
+        body.className = 'mb-0 groups-post-body';
+        var image = bubble.querySelector('.groups-reply-image-link');
+        if (image) {
+            image.before(body);
+        } else {
+            bubble.append(body);
+        }
+        return body;
     }
 
     /**
@@ -1992,7 +2064,9 @@
      * @param {string} id
      */
     function clearProvisionalEdit(prefix, id) {
-        document.getElementById(prefix + '-pending-' + id)?.remove();
+        var status = document.getElementById(prefix + '-pending-' + id);
+        status?.closest(editItemSelector(prefix))?.removeAttribute('aria-busy');
+        status?.remove();
         var body = document.getElementById(prefix + '-body-' + id);
         body?.classList.remove('groups-provisional-text');
         body?.closest(editItemSelector(prefix))?.removeAttribute('aria-busy');
@@ -2091,6 +2165,9 @@
             var body = document.getElementById(prefix + '-body-' + id);
             if (body && entry.confirmed) {
                 body.replaceWith(entry.confirmed.cloneNode(true));
+            } else {
+                // A body only this page drew (a photo-only reply).
+                body?.remove();
             }
             var field = /** @type {HTMLTextAreaElement|null} */ (
                 document.getElementById(prefix + '-edit-body-' + id)
@@ -2294,6 +2371,10 @@
         if (replySubmitBtn) replySubmitBtn.disabled = true;
         if (replyInput) replyInput.readOnly = true;
         if (replyImage) replyImage.disabled = true;
+        // Its photo can be taken off by a button of its own, which would
+        // change the attempt under its request token.
+        var replyImageRemove = /** @type {HTMLButtonElement|null} */ (form.querySelector('.groups-reply-image-remove'));
+        if (replyImageRemove) replyImageRemove.disabled = true;
         var provisional = repliesContainer ? buildProvisionalItem('reply', replyPayload) : null;
         if (repliesContainer && provisional) {
             repliesContainer.append(provisional);
@@ -2364,6 +2445,7 @@
             if (replySubmitBtn) replySubmitBtn.disabled = false;
             if (replyInput) replyInput.readOnly = false;
             if (replyImage) replyImage.disabled = false;
+            if (replyImageRemove) replyImageRemove.disabled = false;
         });
     }
 

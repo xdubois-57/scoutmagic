@@ -75,7 +75,12 @@ beforeEach(() => {
     };
 });
 
-afterEach(() => {
+afterEach(async () => {
+    // A request a test left unanswered would keep its item's queue busy
+    // for the next test, whose module instance shares the document's
+    // listeners: every one is settled here.
+    held.calls.forEach((call) => call.reject(new Error('test over')));
+    await new Promise((resolve) => { realSetTimeout(resolve, 0); });
     for (const id of pendingTimers) clearTimeout(id);
     pendingTimers.clear();
     vi.unstubAllGlobals();
@@ -134,6 +139,37 @@ describe('a message, shown before the server answers (issue #1896)', () => {
         expect(card.id).toBe('');
         expect(textarea().value).toBe('<img src=x onerror=alert(1)> Rendez-vous\nà 14 h');
         expect(textarea().disabled).toBe(true);
+    });
+
+    it('hides « Aucun message » while the first message is on its way, and shows it again if it is refused', async () => {
+        document.getElementById('post-7').remove();
+        document.body.insertAdjacentHTML('afterbegin', '<p id="groups-feed-empty">Aucun message dans ce groupe pour le moment.</p>');
+        await send('Le tout premier');
+        expect(document.getElementById('groups-feed-empty').classList.contains('d-none')).toBe(true);
+
+        held.calls[0].resolve(json({ error: 'Ce message a été refusé.' }, false));
+        await vi.waitFor(() => expect(provisional()).toBeNull());
+        expect(document.getElementById('groups-feed-empty').classList.contains('d-none')).toBe(false);
+    });
+
+    it('locks the whole composer while sending — the poll too — and gives it back as it was', async () => {
+        await loadGroups();
+        const form = document.getElementById('groups-post-form');
+        const question = form.querySelector('[name="poll_question"]');
+        const photos = document.getElementById('groups-media-hidden');
+        photos.disabled = true;
+        textarea().value = 'Avec un sondage';
+        question.value = 'Quel jour ?';
+        submit(form);
+
+        expect(question.disabled).toBe(true);
+        expect(form.querySelector('[name="poll_options[]"]').disabled).toBe(true);
+        held.calls[0].resolve(json({ error: 'Ce message a été refusé.' }, false));
+        await vi.waitFor(() => expect(question.disabled).toBe(false));
+        expect(form.querySelector('[name="poll_options[]"]').disabled).toBe(false);
+        expect(question.value).toBe('Quel jour ?');
+        // What was disabled before the send stays so.
+        expect(photos.disabled).toBe(true);
     });
 
     it('shows the poll it carries, and its photos from the files themselves', async () => {
@@ -376,6 +412,17 @@ describe('an edit, shown before the server answers (issue #1896)', () => {
         expect(document.getElementById('post-9').hasAttribute('aria-busy')).toBe(false);
     });
 
+    it('closes the form for a text of blanks too, which the server leaves as it was', async () => {
+        await loadGroups();
+        await edit('   ');
+
+        expect(form().classList.contains('d-none')).toBe(true);
+        held.calls[0].resolve(json({ html: '<p id="post-body-9" class="groups-post-body">Ancien</p>' }));
+        await vi.waitFor(() => expect(body().textContent).toBe('Ancien'));
+        expect(form().classList.contains('d-none')).toBe(true);
+        expect(document.getElementById('post-pending-9')).toBeNull();
+    });
+
     it('puts the confirmed text back on a refusal and reopens the form with the member\'s text', async () => {
         await loadGroups();
         await edit('Grossier');
@@ -418,5 +465,55 @@ describe('an edit, shown before the server answers (issue #1896)', () => {
         await vi.waitFor(() => expect(toastText()).toContain('Connexion perdue'));
         expect(body().textContent).toBe('Premier');
         expect(document.getElementById('post-edit-body-9').value).toBe('Second');
+    });
+});
+
+describe('an edit of a comment that has a photo (issue #1896)', () => {
+    function card(withBody) {
+        document.body.innerHTML = `
+            <div class="groups-reply" id="reply-3">
+                <div class="groups-reply-bubble">
+                    ${withBody ? '<p id="reply-body-3" class="groups-post-body">Légende</p>' : ''}
+                    <a class="groups-reply-image-link" href="/gallery/media/5/large"><img alt=""></a>
+                </div>
+                <form class="groups-reply-edit-form" id="reply-edit-3" action="/groups/1/replies/3/edit">
+                    <textarea id="reply-edit-body-3" name="body"></textarea>
+                    <button type="submit">Enregistrer</button>
+                </form>
+            </div>
+        `;
+    }
+
+    async function edit(text) {
+        document.getElementById('reply-edit-body-3').value = text;
+        submit(document.getElementById('reply-edit-3'));
+    }
+
+    it('empties the text at once when it is taken away, the photo staying', async () => {
+        card(true);
+        await loadGroups();
+        await edit('');
+
+        expect(document.getElementById('reply-body-3').textContent).toBe('');
+        expect(document.getElementById('reply-pending-3').textContent).toBe('Enregistrement en cours…');
+        expect(document.getElementById('reply-edit-3').classList.contains('d-none')).toBe(true);
+        expect(document.querySelector('.groups-reply-image-link')).not.toBeNull();
+    });
+
+    it('gives a photo-only comment its new text at once, above the photo, and takes it off again on a refusal', async () => {
+        card(false);
+        await loadGroups();
+        await edit('Une légende');
+
+        const drawn = document.getElementById('reply-body-3');
+        expect(drawn.textContent).toBe('Une légende');
+        expect(drawn.nextElementSibling.id).toBe('reply-pending-3');
+        expect(document.querySelector('.groups-reply-image-link').previousElementSibling).toBe(drawn.nextElementSibling);
+
+        held.calls[0].resolve(json({ error: 'Cette réponse a été refusée.' }, false));
+        await vi.waitFor(() => expect(toastText()).toBe('Cette réponse a été refusée.'));
+        expect(document.getElementById('reply-body-3')).toBeNull();
+        expect(document.getElementById('reply-pending-3')).toBeNull();
+        expect(document.getElementById('reply-edit-3').classList.contains('d-none')).toBe(false);
     });
 });
