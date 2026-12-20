@@ -33,26 +33,31 @@ class CalendarEventService
     }
 
     /**
-     * Calendars a chief-role viewer may create/edit events into: every
-     * section calendar plus supplementary calendars whose visibility they
-     * qualify to view.
+     * Calendars a chief-role viewer may see, and so create/edit events
+     * into: every section calendar and every supplementary calendar whose
+     * visibility they qualify to view.
      *
-     * This is the SEEING set, and it is deliberately not narrowed by which
-     * sections the account staffs: the whole point of the chief calendar is
-     * that an animateur of the Baladins sees what the rest of the unit is
-     * doing. getEditableCalendars() below is the writing set.
+     * This is the SEEING set. `visibility` is the unit's own answer to « who
+     * may SEE this calendar », for a section calendar as for any other (the
+     * maintainer's decision on #1928): a section calendar set to « Les chefs
+     * d'unité » is hidden from the animateurs of every section, its own
+     * included, and the chiefs' page, its picker and the add/edit dialog all
+     * start from this set. It is deliberately not narrowed by which sections
+     * the account staffs: the point of the chief calendar is that an
+     * animateur of the Baladins sees what the rest of the unit is doing.
+     * getEditableCalendars() below is the writing set.
      *
      * @return Calendar[]
      */
     public function getViewableCalendars(Role $viewerRole): array
     {
-        $sectionCalendars = $this->calendarService->getSectionCalendars();
-        $supplementary = array_filter(
-            $this->calendarService->getSupplementaryCalendars(),
+        return array_values(array_filter(
+            [
+                ...$this->calendarService->getSectionCalendars(),
+                ...$this->calendarService->getSupplementaryCalendars(),
+            ],
             fn(Calendar $c) => $this->calendarService->isVisibleToRole($c, $viewerRole)
-        );
-
-        return array_values([...$sectionCalendars, ...$supplementary]);
+        ));
     }
 
     /**

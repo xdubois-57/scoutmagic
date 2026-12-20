@@ -457,6 +457,49 @@ class CalendarEventServiceTest extends TestCase
         $this->assertContains($theirsCalendar, $viewable, 'narrowing the WRITE must never narrow the READ');
     }
 
+    /**
+     * Maintainer's decision on #1928: a section calendar set to « Les chefs
+     * d'unité » is hidden from the animateurs, its own section's included;
+     * the chefs d'unité keep it. The write set follows, since it starts
+     * from the viewable one.
+     */
+    public function testASectionCalendarReservedToTheChefsDUniteIsHiddenFromTheAnimateurs(): void
+    {
+        [$sectionId, $calendarId] = $this->createSectionWithCalendar('BAL01', 'Baladins', 10);
+        [, $openCalendarId] = $this->createSectionWithCalendar('ECL01', 'Éclaireurs', 30);
+        $this->calendarService->updateVisibility($calendarId, Calendar::VISIBILITY_ADMIN);
+
+        $ids = static fn(array $calendars): array => array_map(static fn(Calendar $c) => $c->id, $calendars);
+
+        $this->assertNotContains($calendarId, $ids($this->service->getViewableCalendars(Role::CHIEF)));
+        $this->assertContains($openCalendarId, $ids($this->service->getViewableCalendars(Role::CHIEF)));
+        $this->assertNotContains($calendarId, $ids($this->service->getEditableCalendars(Role::CHIEF, [$sectionId])));
+        $this->assertContains($calendarId, $ids($this->service->getViewableCalendars(Role::ADMIN)));
+        $this->assertContains($calendarId, $ids($this->service->getEditableCalendars(Role::ADMIN, [$sectionId])));
+    }
+
+    public function testAnAnimateurCannotWriteInAHiddenSectionCalendarEvenOfTheirOwnSection(): void
+    {
+        [$sectionId, $calendarId] = $this->createSectionWithCalendar('BAL01', 'Baladins', 10);
+        $this->calendarService->updateVisibility($calendarId, Calendar::VISIBILITY_ADMIN);
+
+        $this->expectException(CalendarException::class);
+        $this->service->createEvent(
+            $calendarId,
+            'Intrus',
+            '2026-03-15',
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            false,
+            Role::CHIEF,
+            [$sectionId]
+        );
+    }
+
     public function testASupplementaryCalendarNeedsNoSectionAtAll(): void
     {
         // $this->calendarId is the 'Animateurs' supplementary calendar the
