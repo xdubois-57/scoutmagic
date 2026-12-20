@@ -183,7 +183,7 @@
         status.append(spinner, 'Envoi en cours…');
         inner.append(status);
 
-        var text = String(payload.get('body') ?? '').trim();
+        var text = formText(payload, 'body').trim();
         if (text !== '') {
             var body = document.createElement('p');
             body.className = 'mb-0 mt-1 groups-post-body groups-provisional-text';
@@ -196,11 +196,24 @@
     }
 
     /**
+     * A text field of a form's data, '' when absent (or, for a name that
+     * is a file field, not text).
+     *
+     * @param {FormData} payload
+     * @param {string} name
+     * @returns {string}
+     */
+    function formText(payload, name) {
+        var value = payload.get(name);
+        return typeof value === 'string' ? value : '';
+    }
+
+    /**
      * @param {HTMLElement} inner
      * @param {FormData} payload
      */
     function appendProvisionalPoll(inner, payload) {
-        var question = String(payload.get('poll_question') ?? '').trim();
+        var question = formText(payload, 'poll_question').trim();
         if (question === '') {
             return;
         }
@@ -210,7 +223,7 @@
         var list = document.createElement('ul');
         list.className = 'list-unstyled small mb-0';
         payload.getAll('poll_options[]').forEach(function (option) {
-            var label = String(option).trim();
+            var label = typeof option === 'string' ? option.trim() : '';
             if (label !== '') {
                 var entry = document.createElement('li');
                 entry.textContent = label;
@@ -239,7 +252,7 @@
             var cell = document.createElement('div');
             cell.className = 'd-flex align-items-center justify-content-center text-body-secondary'
                 + ' groups-provisional-media';
-            if (file.type.indexOf('image/') === 0 && typeof URL.createObjectURL === 'function') {
+            if (file.type.startsWith('image/') && typeof URL.createObjectURL === 'function') {
                 var img = document.createElement('img');
                 img.alt = '';
                 img.src = URL.createObjectURL(file);
@@ -267,7 +280,7 @@
         }
         item.querySelectorAll('.groups-provisional-media img').forEach(function (img) {
             var src = /** @type {HTMLImageElement} */ (img).src;
-            if (src.indexOf('blob:') === 0 && typeof URL.revokeObjectURL === 'function') {
+            if (src.startsWith('blob:') && typeof URL.revokeObjectURL === 'function') {
                 URL.revokeObjectURL(src);
             }
         });
@@ -2121,7 +2134,7 @@
             return;
         }
         var payload = new FormData(form);
-        var text = String(payload.get('body') ?? '');
+        var text = formText(payload, 'body');
         var action = form.action;
         var key = form.getAttribute('action') || action;
         var queue = editQueues.get(key);
@@ -2140,15 +2153,15 @@
                 method: 'POST',
                 body: payload,
                 headers: { 'X-Requested-With': 'XMLHttpRequest' }
-            }).then(readResult).then(function (result) {
-                if (result.ok && result.data && typeof result.data.html === 'string') {
-                    confirmEdit(prefix, id, entry, result.data.html);
-                } else {
-                    failEdit(prefix, id, entry, text, result);
-                }
-            }, function () {
-                failEdit(prefix, id, entry, text, null);
             });
+        }).then(readResult).then(function (result) {
+            if (result.ok && result.data && typeof result.data.html === 'string') {
+                confirmEdit(prefix, id, entry, result.data.html);
+            } else {
+                failEdit(prefix, id, entry, text, result);
+            }
+        }).catch(function () {
+            failEdit(prefix, id, entry, text, null);
         }).finally(function () {
             entry.pending--;
             if (entry.pending === 0 && editQueues.get(key) === entry) {
