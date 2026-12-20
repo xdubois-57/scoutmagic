@@ -502,7 +502,8 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # draws ruby annotations leaves out) and the fallback text of a
         # `<video>` or `<audio>` (shown only by a browser that cannot play
         # it) are hidden from the reader and read by an agent: they go
-        # behind the marker. A `<source>` or `<track>` stays where it is. A
+        # behind the marker. A `<source>` stays where it is; a `<track>`, which GitHub does not render,
+        # is read by the rule for such tags, as anywhere else. A
         # marker already there is not content, so a second pass changes nothing.
         {
             my $media = qr/<(?:source|track)(?=[\s\/>])$attrs>/i;

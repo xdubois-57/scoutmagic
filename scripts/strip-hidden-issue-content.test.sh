@@ -682,6 +682,8 @@ sur deux lignes</video>'
 expect "<video controls>${M}<source></video>" '<video controls><source src="/a.mp4">texte</video>'
 expect "<video controls>${M}<source></video>" '<video controls><source src="/a.mp4"></video>'
 expect '<video src="/v.mp4"></video>' '<video src="/v.mp4"></video>'
+# A <track> is not a tag GitHub renders: its attributes go like any other's.
+expect "<video controls>${M}${M}<track></video>" '<video controls><track src="/a.vtt">texte</video>'
 expect "${M}<audio>${M}</audio>" '<audio src="/a.mp3">texte</audio>'
 # An omitted </rp> ends at the <rt>, the next <rp> or </ruby>: the annotation stays.
 expect '<ruby>漢<rp>(<rt>kan</rt><rp>)</rp></ruby>' '<ruby>漢<rp>(<rt>kan</rt><rp>)</rp></ruby>'
