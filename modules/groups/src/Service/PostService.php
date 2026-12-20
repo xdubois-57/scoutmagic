@@ -43,6 +43,14 @@ class PostService
     }
 
     /**
+     * The rate-limit slot create() took for each post it wrote during this
+     * request, so claimRequestToken() can give back exactly that one.
+     *
+     * @var array<int, int> post id => slot id
+     */
+    private array $slotByPost = [];
+
+    /**
      * @return int the new post id
      * @throws GroupsException TYPE_RATE_LIMITED when the member has posted
      *         too fast, TYPE_OFFENSIVE when the AI flagged the text — the
@@ -58,7 +66,7 @@ class PostService
         // Before the moderation call, never after: an abusive burst is
         // stopped by the cheap check and never reaches the LLM (same
         // ordering as Modules\Retro\Service\CommentService).
-        $this->rateLimitService->checkAndRecord($authorMemberId, RateLimitService::ACTION_POST);
+        $slot = $this->rateLimitService->checkAndRecord($authorMemberId, RateLimitService::ACTION_POST);
 
         $this->assertAcceptable($body);
 
@@ -71,6 +79,7 @@ class PostService
             $now
         );
         $this->activityService->bump($group->id, $postId, $now);
+        $this->slotByPost[$postId] = $slot;
 
         return $postId;
     }
@@ -88,7 +97,7 @@ class PostService
      *         attempt was a copy, its rate-limit slot is given back, and
      *         the caller discards the copy
      */
-    public function claimRequestToken(int $postId, int $userAccountId, int $authorMemberId, string $requestToken): ?int
+    public function claimRequestToken(int $postId, int $userAccountId, string $requestToken): ?int
     {
         try {
             $this->postRepository->claimRequestToken($postId, $requestToken);
@@ -102,7 +111,12 @@ class PostService
             if ($existing === null) {
                 throw $e;
             }
-            $this->rateLimitService->release($authorMemberId, RateLimitService::ACTION_POST);
+            // The very slot create() took for this copy, by id: two copies
+            // losing at the same instant never give back the same one.
+            if (isset($this->slotByPost[$postId])) {
+                $this->rateLimitService->release($this->slotByPost[$postId]);
+                unset($this->slotByPost[$postId]);
+            }
 
             return $existing->id;
         }

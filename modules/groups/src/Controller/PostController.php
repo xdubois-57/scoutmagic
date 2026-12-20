@@ -336,7 +336,7 @@ class PostController extends AbstractController
         // copy goes, before anybody is told about it, and the twin is the
         // answer.
         if ($requestToken !== null) {
-            $twinId = $this->postService->claimRequestToken($postId, $context->userAccountId, $authorMemberId, $requestToken);
+            $twinId = $this->postService->claimRequestToken($postId, $context->userAccountId, $requestToken);
             if ($twinId !== null) {
                 $this->postMediaService->deleteAllForPost($group, $postId);
                 $this->postLinkService->deleteForPost($postId);

@@ -22,33 +22,28 @@ class RateLimitRepository
     {
     }
 
-    public function record(int $memberId, string $actionType): void
+    /**
+     * @return int the slot's id — what delete() takes back
+     */
+    public function record(int $memberId, string $actionType): int
     {
         $stmt = $this->pdo->prepare(
             'INSERT INTO discussion_group_rate_limits (member_id, action_type, created_at) VALUES (?, ?, ?)'
         );
         $stmt->execute([$memberId, $actionType, Timestamps::now()]);
+
+        return (int) $this->pdo->lastInsertId();
     }
 
     /**
-     * Takes back this member's latest $actionType row — the slot of an
-     * attempt that turned out to be a copy of one already counted (issue
-     * #1896). Two statements rather than a DELETE … ORDER BY … LIMIT,
-     * which SQLite does not accept, nor MySQL a subquery on the same table.
+     * Takes back one slot record() wrote — the slot of an attempt that
+     * turned out to be a copy of one already counted (issue #1896). By its
+     * own id, so two copies giving theirs back at the same instant each
+     * remove their own row, never the same one twice.
      */
-    public function deleteLatest(int $memberId, string $actionType): void
+    public function delete(int $id): void
     {
-        $stmt = $this->pdo->prepare(
-            'SELECT id FROM discussion_group_rate_limits
-             WHERE member_id = ? AND action_type = ? ORDER BY id DESC LIMIT 1'
-        );
-        $stmt->execute([$memberId, $actionType]);
-        $id = $stmt->fetchColumn();
-        if ($id === false) {
-            return;
-        }
-
-        $this->pdo->prepare('DELETE FROM discussion_group_rate_limits WHERE id = ?')->execute([(int) $id]);
+        $this->pdo->prepare('DELETE FROM discussion_group_rate_limits WHERE id = ?')->execute([$id]);
     }
 
     /**

@@ -83,7 +83,7 @@ class ReplyService
         ?string $requestToken = null
     ): int {
         // Cheap check first, so a burst never reaches the LLM.
-        $this->rateLimitService->checkAndRecord($authorMemberId, RateLimitService::ACTION_REPLY);
+        $slot = $this->rateLimitService->checkAndRecord($authorMemberId, RateLimitService::ACTION_REPLY);
 
         $this->assertAcceptable($body);
 
@@ -107,7 +107,7 @@ class ReplyService
                 throw $e;
             }
             // One reply, one slot: the copy gives back what it just took.
-            $this->rateLimitService->release($authorMemberId, RateLimitService::ACTION_REPLY);
+            $this->rateLimitService->release($slot);
             throw new DuplicateRequestException($existing->id);
         }
         $this->activityService->bump($group->id, $postId, $now);

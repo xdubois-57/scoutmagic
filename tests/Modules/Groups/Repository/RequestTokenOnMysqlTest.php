@@ -96,20 +96,20 @@ final class RequestTokenOnMysqlTest extends TestCase
         $this->assertSame(3, $replies->countForPost($post));
     }
 
-    public function testGivingASlotBackRemovesOnlyTheLatestOfThatMemberAndAction(): void
+    public function testGivingASlotBackRemovesExactlyThatSlot(): void
     {
-        $other = $this->member('B1');
         $limits = new RateLimitRepository($this->pdo);
-        $limits->record($this->member, 'post');
-        $limits->record($this->member, 'post');
-        $limits->record($this->member, 'reply');
-        $limits->record($other, 'post');
+        $first = $limits->record($this->member, 'post');
+        $second = $limits->record($this->member, 'post');
+        $reply = $limits->record($this->member, 'reply');
 
-        $limits->deleteLatest($this->member, 'post');
+        $limits->delete($first);
+        $limits->delete($first);
 
+        $this->assertNotSame($first, $second);
+        $this->assertNotSame($second, $reply);
         $this->assertSame(1, $limits->countSince($this->member, 'post', '2000-01-01 00:00:00'));
         $this->assertSame(1, $limits->countSince($this->member, 'reply', '2000-01-01 00:00:00'));
-        $this->assertSame(1, $limits->countSince($other, 'post', '2000-01-01 00:00:00'));
     }
 
     private function account(string $email): int
