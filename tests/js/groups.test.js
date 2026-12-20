@@ -240,10 +240,14 @@ describe('groups.js dynamic post submit and draft cache', () => {
 
         textarea().value = 'Bonjour';
         submit(document.getElementById('groups-post-form'));
-        await vi.waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+        // The provisional card is brought into view first (issue #1896),
+        // then the server's own, in the same place.
+        await vi.waitFor(() => expect(scrollIntoView.mock.instances.map((card) => card.id)).toContain('post-42'));
 
-        expect(scrollIntoView.mock.instances[0].id).toBe('post-42');
-        expect(scrollIntoView.mock.calls[0][0]).toMatchObject({ block: 'center' });
+        const last = scrollIntoView.mock.instances.length - 1;
+        expect(scrollIntoView.mock.instances[last].id).toBe('post-42');
+        expect(scrollIntoView.mock.calls[last][0]).toMatchObject({ block: 'center' });
+        expect(scrollIntoView.mock.instances[0].classList.contains('groups-provisional')).toBe(true);
     });
 
     // Controller\PostController::create()'s own comment has always assumed

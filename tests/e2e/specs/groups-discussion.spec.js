@@ -186,8 +186,22 @@ test('a member writes in a discussion group: a message, a link, a poll, a reply 
     // for the round trip, and the message must still arrive. An inline
     // error here IS the bug — asserted explicitly, because the feed
     // assertion alone would time out with a much less useful message.
+    //
+    // And it shows at once (issue #1896): held back at the network, the
+    // message is already in the feed — to its author, as « Envoi en
+    // cours » — while the composer keeps what was sent until the server
+    // has answered.
+    const heldPost = await holdRequests(page, '**/groups/*/posts');
     await page.getByLabel('Écrire un message').fill(MESSAGE);
     await composer.getByRole('button', { name: 'Publier' }).click();
+    const provisionalPost = feed.locator('.groups-provisional');
+    await expect(provisionalPost).toContainText(MESSAGE);
+    await expect(provisionalPost.getByRole('status')).toHaveText('Envoi en cours…');
+    await expect(provisionalPost).toHaveAttribute('aria-busy', 'true');
+    await expect(page.getByLabel('Écrire un message')).toHaveValue(MESSAGE);
+    await expect(page.getByLabel('Écrire un message')).toBeDisabled();
+    await heldPost.release();
+    await expect(provisionalPost).toHaveCount(0);
 
     await expect(feed.getByRole('article')).toHaveCount(1);
     await expect(composerError).toBeHidden();
@@ -357,8 +371,18 @@ test('a member writes in a discussion group: a message, a link, a poll, a reply 
     await thread.locator('summary').click();
     await expect(replyBox).toBeVisible();
 
+    // Shown and counted at once (issue #1896), the box keeping the text
+    // until the server has answered.
+    const heldReply = await holdRequests(page, '**/posts/*/replies');
     await replyBox.fill('Parfait, je serai là.');
     await firstPost.getByRole('button', { name: 'Envoyer la réponse' }).click();
+    const provisionalReply = firstPost.locator('.groups-provisional');
+    await expect(provisionalReply).toContainText('Parfait, je serai là.');
+    await expect(provisionalReply.getByRole('status')).toHaveText('Envoi en cours…');
+    await expect(threadCount).toHaveText('1 commentaire');
+    await expect(replyBox).toHaveAttribute('readonly', '');
+    await heldReply.release();
+    await expect(provisionalReply).toHaveCount(0);
 
     await expect(firstPost.locator('.groups-reply')).toHaveCount(1);
     await expect(firstPost.locator('.groups-reply-bubble')).toContainText('Parfait, je serai là.');
@@ -463,11 +487,34 @@ test('a member writes in a discussion group: a message, a link, a poll, a reply 
     const emptyLine = page.getByText('Aucun message dans ce groupe pour le moment.');
     await expect(emptyLine).toBeHidden();
 
+    // An edit first, held back: the new text shows at once, the form
+    // closes, and the server's rendering replaces it (issue #1896).
+    const editedCard = feed.getByRole('article').first();
+    await editedCard.getByRole('button', { name: 'Actions sur ce message' }).click();
+    await editedCard.getByRole('button', { name: 'Modifier' }).click();
+    const heldEdit = await holdRequests(page, '**/posts/*/edit');
+    await editedCard.getByLabel('Modifier le message').fill('Texte corrigé avant la réponse du serveur');
+    await editedCard.getByRole('button', { name: 'Enregistrer' }).click();
+    await expect(editedCard.locator(POST_BODY)).toHaveText('Texte corrigé avant la réponse du serveur');
+    await expect(editedCard.getByRole('status')).toHaveText('Enregistrement en cours…');
+    await expect(editedCard.getByLabel('Modifier le message')).toBeHidden();
+    await heldEdit.release();
+    await expect(editedCard.getByRole('status')).toHaveCount(0);
+    await expect(editedCard.locator(POST_BODY)).toHaveText('Texte corrigé avant la réponse du serveur');
+
     for (let remaining = 3; remaining > 0; remaining -= 1) {
         const card = feed.getByRole('article').first();
         await card.getByRole('button', { name: 'Actions sur ce message' }).click();
+        // The first deletion is held back: the message is gone at once,
+        // and only the server's confirmation takes it out of the page.
+        const heldDelete = remaining === 3 ? await holdRequests(page, '**/posts/*/delete') : null;
         await card.getByRole('button', { name: 'Supprimer' }).click();
         await expect(feed.getByRole('article')).toHaveCount(remaining - 1);
+        if (heldDelete) {
+            await expect(feed.locator('article.groups-pending-delete')).toHaveCount(1);
+            await heldDelete.release();
+            await expect(feed.locator('article.groups-pending-delete')).toHaveCount(0);
+        }
     }
 
     await expect(emptyLine).toBeVisible();

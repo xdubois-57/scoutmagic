@@ -148,6 +148,133 @@
     }
 
     /**
+     * What a message or a comment will look like, drawn the moment it is
+     * sent (issue #1896) and shown to its author only, on this device:
+     * nothing of it leaves the page, it is never announced to anybody,
+     * and it carries no action — no reply, reaction, edit or link — since
+     * none can exist before the server has given the message its id.
+     * Everything the member typed is set with textContent; their photos
+     * are shown from the files themselves (object URLs, never an upload),
+     * a video as its icon. The server's own card replaces it once it
+     * answers, and a refusal takes it away again.
+     *
+     * @param {'post'|'reply'} kind
+     * @param {FormData} payload what is being sent
+     * @returns {HTMLElement}
+     */
+    function buildProvisionalItem(kind, payload) {
+        var item = document.createElement(kind === 'post' ? 'article' : 'div');
+        item.className = kind === 'post'
+            ? 'card mb-2 groups-provisional groups-provisional-post'
+            : 'd-flex gap-2 mt-2 groups-provisional groups-provisional-reply';
+        item.setAttribute('aria-busy', 'true');
+        var inner = document.createElement('div');
+        // Its own class, not the server card's `groups-reply-bubble`: nothing
+        // looking for a published comment may find this one.
+        inner.className = kind === 'post' ? 'card-body py-3' : 'flex-grow-1 min-width-0 groups-provisional-bubble';
+        item.append(inner);
+
+        var status = document.createElement('small');
+        status.className = 'd-flex align-items-center gap-1 text-body-secondary groups-pending-status';
+        status.setAttribute('role', 'status');
+        var spinner = document.createElement('span');
+        spinner.className = 'spinner-border spinner-border-sm';
+        spinner.setAttribute('aria-hidden', 'true');
+        status.append(spinner, 'Envoi en cours…');
+        inner.append(status);
+
+        var text = String(payload.get('body') ?? '').trim();
+        if (text !== '') {
+            var body = document.createElement('p');
+            body.className = 'mb-0 mt-1 groups-post-body groups-provisional-text';
+            body.textContent = text;
+            inner.append(body);
+        }
+        appendProvisionalPoll(inner, payload);
+        appendProvisionalMedia(inner, payload, kind === 'post' ? 'media[]' : 'image[]');
+        return item;
+    }
+
+    /**
+     * @param {HTMLElement} inner
+     * @param {FormData} payload
+     */
+    function appendProvisionalPoll(inner, payload) {
+        var question = String(payload.get('poll_question') ?? '').trim();
+        if (question === '') {
+            return;
+        }
+        var title = document.createElement('p');
+        title.className = 'fw-semibold mt-2 mb-1';
+        title.textContent = question;
+        var list = document.createElement('ul');
+        list.className = 'list-unstyled small mb-0';
+        payload.getAll('poll_options[]').forEach(function (option) {
+            var label = String(option).trim();
+            if (label !== '') {
+                var entry = document.createElement('li');
+                entry.textContent = label;
+                list.append(entry);
+            }
+        });
+        inner.append(title, list);
+    }
+
+    /**
+     * @param {HTMLElement} inner
+     * @param {FormData} payload
+     * @param {string} field
+     */
+    function appendProvisionalMedia(inner, payload, field) {
+        var files = payload.getAll(field).filter(function (value) {
+            return typeof value !== 'string' && value.name !== '';
+        });
+        if (files.length === 0) {
+            return;
+        }
+        var grid = document.createElement('div');
+        grid.className = 'd-flex flex-wrap gap-2 mt-2';
+        files.forEach(function (value) {
+            var file = /** @type {File} */ (value);
+            var cell = document.createElement('div');
+            cell.className = 'd-flex align-items-center justify-content-center text-body-secondary'
+                + ' groups-provisional-media';
+            if (file.type.indexOf('image/') === 0 && typeof URL.createObjectURL === 'function') {
+                var img = document.createElement('img');
+                img.alt = '';
+                img.src = URL.createObjectURL(file);
+                cell.append(img);
+            } else {
+                var icon = document.createElement('i');
+                icon.className = 'bi bi-camera-video fs-4';
+                icon.setAttribute('aria-hidden', 'true');
+                cell.append(icon);
+            }
+            grid.append(cell);
+        });
+        inner.append(grid);
+    }
+
+    /**
+     * Takes a provisional item off the page, with the object URLs its
+     * photos were shown from.
+     *
+     * @param {HTMLElement|null} item
+     */
+    function removeProvisionalItem(item) {
+        if (!item) {
+            return;
+        }
+        item.querySelectorAll('.groups-provisional-media img').forEach(function (img) {
+            var src = /** @type {HTMLImageElement} */ (img).src;
+            if (src.indexOf('blob:') === 0 && typeof URL.revokeObjectURL === 'function') {
+                URL.revokeObjectURL(src);
+            }
+        });
+        item.remove();
+    }
+
+    /**
      * Functional cookie consent, read from the client-readable
      * `cookie_consent` cookie (httponly:false on purpose — see
      * Core\Cookie\CookieConsentService::writeCookie()). No cookie, or
@@ -893,15 +1020,31 @@
             clearTimeout(draftSaveTimer);
             saveDraft();
 
+            // The composer keeps everything it holds until the server has
+            // answered — greyed out, so nothing new is typed into an
+            // attempt already sent — and the message shows in the feed at
+            // once meanwhile, to its author alone (issue #1896). A
+            // refusal or a lost answer takes the provisional card away
+            // and leaves the composer exactly as it was sent: the text,
+            // the photos, the poll, ready to revise or to retry under the
+            // same request token.
             setBusy(true);
+            var feed = document.getElementById('groups-feed');
+            var provisional = feed ? buildProvisionalItem('post', payload) : null;
+            if (feed && provisional) {
+                feed.prepend(provisional);
+                // Where the real card will land, and for the same reason
+                // as scrollToPost(): on a phone it is below the composer.
+                centreInView(provisional);
+            }
 
             void fetch(form.action, {
                 method: 'POST',
                 body: payload,
                 headers: { 'X-Requested-With': 'XMLHttpRequest' }
             }).then(readResult).then(function (result) {
+                removeProvisionalItem(provisional);
                 if (result.ok && result.data && typeof result.data.html === 'string') {
-                    var feed = document.getElementById('groups-feed');
                     if (feed) {
                         // The post just published is the newest thing in
                         // the group — goes at the very top of the
@@ -942,6 +1085,7 @@
                     showComposerError(failureMessage(result));
                 }
             }).catch(function () {
+                removeProvisionalItem(provisional);
                 // A genuine network failure or lost connection: the
                 // draft is already cached (the debounced save above), so
                 // this only has to tell the member to retry, never to
@@ -1614,7 +1758,10 @@
     function refreshFeedEmptyState() {
         var line = document.getElementById('groups-feed-empty');
         if (line) {
-            line.classList.toggle('d-none', document.querySelectorAll('article[id^="post-"]').length > 0);
+            // A message waiting on its deletion is gone as far as the
+            // reader is concerned (submitDeleteInPlace()).
+            var shown = document.querySelectorAll('article[id^="post-"]:not(.groups-pending-delete)').length;
+            line.classList.toggle('d-none', shown > 0);
         }
     }
 
@@ -1638,7 +1785,13 @@
         if (!postId) {
             return;
         }
-        var card = document.getElementById('post-' + postId);
+        centreInView(document.getElementById('post-' + postId));
+    }
+
+    /**
+     * @param {Element|null} card
+     */
+    function centreInView(card) {
         if (!card || typeof card.scrollIntoView !== 'function') {
             return;
         }
@@ -1702,79 +1855,254 @@
     }
 
     /**
+     * A deletion, already confirmed by the member (base.html.twig's
+     * data-confirm), takes the item off at once (issue #1896): hidden
+     * rather than removed, and the thread's count or the feed's "no
+     * message" line updated with it, so a refusal or a lost answer can
+     * put everything back exactly as it was. Only the server's
+     * `{deleted: true}` removes it for good — never merely a 2xx: the
+     * redirect a stale CSRF token gets is a 200 once fetch() has
+     * followed it.
+     *
      * @param {HTMLFormElement} form
      */
     function submitDeleteInPlace(form) {
         var removeSelector = replyOrPostSelector(form);
+        var isReply = removeSelector === '.groups-reply';
         var container = form.closest(removeSelector);
-        // Resolved BEFORE the fetch: once container.remove() has run, the
-        // form is detached and can no longer find the thread it was in.
+        // Resolved BEFORE the fetch: once the card is gone, the form is
+        // detached and can no longer find the thread it was in.
         var thread = /** @type {HTMLElement} */ (form.closest('.groups-thread'));
-        fetch(form.action, {
+        var payload = new FormData(form);
+
+        // Only a reply changes a thread's count — deleting the post takes
+        // the whole thread with it, and may empty the group.
+        /** @param {number} delta */
+        function countAs(delta) {
+            if (isReply) {
+                adjustThreadCount(thread, delta);
+            } else {
+                refreshFeedEmptyState();
+            }
+        }
+
+        function restore() {
+            container?.classList.remove('groups-pending-delete');
+            container?.removeAttribute('aria-hidden');
+            countAs(1);
+        }
+
+        container?.classList.add('groups-pending-delete');
+        container?.setAttribute('aria-hidden', 'true');
+        countAs(-1);
+
+        void fetch(form.action, {
             method: 'POST',
-            body: new FormData(form),
+            body: payload,
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
         }).then(readResult).then(function (result) {
-            // The server's own word, not merely a 2xx: the redirect a
-            // stale CSRF token gets is a 200 once fetch() has followed
-            // it, and used to take the card off for a deletion that never
-            // happened.
             if (result.ok && result.data?.deleted === true) {
-                if (container) {
-                    container.remove();
-                }
-                // Only a reply changes a thread's count — deleting the
-                // post takes the whole thread with it, and may have just
-                // emptied the group.
-                if (removeSelector === '.groups-reply') {
-                    adjustThreadCount(thread, -1);
-                } else {
-                    refreshFeedEmptyState();
-                }
-            } else {
-                showFailure(result);
+                container?.remove();
+                countAs(0);
+                return;
             }
+            restore();
+            showFailure(result);
         }).catch(function () {
+            restore();
             showFailure(null);
         });
     }
 
-    // An inline edit: the server answers with the re-rendered fragment,
-    // which replaces `target`. What `target` is differs by item on
-    // purpose — a post's is only its own <p> body, so the reply thread
-    // expanded underneath survives the edit; a reply's is its whole card,
-    // which has no thread of its own to preserve (and carries the edit
-    // form itself, so closing it is implicit in the swap).
-    function submitInlineEdit(form, target, closeFormAfter) {
-        if (!target) {
+    // In-flight inline edits, one queue per item (keyed by the edit
+    // form's action): what the server last confirmed, how many requests
+    // are still to answer, and the text the member asked for last.
+    /** @type {Map<string, EditQueue>} */
+    var editQueues = new Map();
+
+    /**
+     * @typedef {object} EditQueue
+     * @property {Node|null} confirmed the body as the server last rendered it
+     * @property {Promise<void>} chain
+     * @property {number} pending
+     * @property {string} latest
+     */
+
+    /**
+     * What an edit's answer replaces: a post's own <p> body, so the reply
+     * thread expanded underneath survives the edit; a reply's whole card,
+     * which has no thread of its own (and carries the edit form itself,
+     * so closing it is implicit in the swap). Looked up afresh each time:
+     * an earlier answer may have replaced it.
+     *
+     * @param {string} prefix 'post' or 'reply'
+     * @param {string} id
+     * @returns {Element|null}
+     */
+    function editTarget(prefix, id) {
+        if (prefix === 'post') {
+            return document.getElementById('post-body-' + id);
+        }
+        return document.getElementById('reply-edit-' + id)?.closest('.groups-reply')
+            ?? document.getElementById('reply-body-' + id)?.closest('.groups-reply')
+            ?? null;
+    }
+
+    /**
+     * @param {string} prefix
+     * @returns {string}
+     */
+    function editItemSelector(prefix) {
+        return prefix === 'post' ? 'article' : '.groups-reply';
+    }
+
+    /**
+     * The new text, shown at once in place of the old (issue #1896) — as
+     * plain text, set with textContent: the server's rendering (links,
+     * mentions) replaces it once it answers. The item is marked busy and
+     * says « Enregistrement en cours », and the form closes the way a
+     * successful edit closes it. A text left empty (a reply that keeps
+     * only its photo) is not drawn: the server says what remains.
+     *
+     * @param {string} prefix
+     * @param {string} id
+     * @param {string} text
+     */
+    function showProvisionalEdit(prefix, id, text) {
+        var body = document.getElementById(prefix + '-body-' + id);
+        if (!body || text.trim() === '') {
+            return;
+        }
+        body.textContent = text;
+        body.classList.add('groups-provisional-text');
+        body.closest(editItemSelector(prefix))?.setAttribute('aria-busy', 'true');
+        if (!document.getElementById(prefix + '-pending-' + id)) {
+            var status = document.createElement('small');
+            status.id = prefix + '-pending-' + id;
+            status.className = 'd-block text-body-secondary groups-pending-status';
+            status.setAttribute('role', 'status');
+            status.textContent = 'Enregistrement en cours…';
+            body.after(status);
+        }
+        toggleEditForm(prefix, id, false);
+    }
+
+    /**
+     * @param {string} prefix
+     * @param {string} id
+     */
+    function clearProvisionalEdit(prefix, id) {
+        document.getElementById(prefix + '-pending-' + id)?.remove();
+        var body = document.getElementById(prefix + '-body-' + id);
+        body?.classList.remove('groups-provisional-text');
+        body?.closest(editItemSelector(prefix))?.removeAttribute('aria-busy');
+    }
+
+    /**
+     * An inline edit, shown at once and sent in the background (issue
+     * #1896). Edits of one item go out one at a time, in order; each
+     * answer is swapped in as it comes — an edit SETS the text, so the
+     * newest one answered is the truth — and while a newer one is still
+     * on its way, its text is drawn again over the older answer. A
+     * failure of the last one puts back what the server last confirmed
+     * and reopens the form with the member's text in it, so they can
+     * revise and resend; resending an edit is safe, whatever happened
+     * the first time.
+     *
+     * @param {HTMLFormElement} form
+     * @param {string} prefix 'post' or 'reply'
+     * @param {string} id
+     */
+    function submitInlineEdit(form, prefix, id) {
+        if (!editTarget(prefix, id)) {
             // Nothing on the page to swap: the plain form does the whole
             // job, as it does without JavaScript. Nothing was sent yet.
             form.submit();
             return;
         }
+        var payload = new FormData(form);
+        var text = String(payload.get('body') ?? '');
+        var action = form.action;
+        var key = form.getAttribute('action') || action;
+        var queue = editQueues.get(key);
+        if (!queue) {
+            var body = document.getElementById(prefix + '-body-' + id);
+            queue = { confirmed: body ? body.cloneNode(true) : null, chain: Promise.resolve(), pending: 0, latest: '' };
+            editQueues.set(key, queue);
+        }
+        var entry = queue;
+        entry.pending++;
+        entry.latest = text;
+        showProvisionalEdit(prefix, id, text);
 
-        fetch(form.action, {
-            method: 'POST',
-            body: new FormData(form),
-            headers: { 'X-Requested-With': 'XMLHttpRequest' }
-        }).then(readResult).then(function (result) {
-            if (result.ok && result.data && typeof result.data.html === 'string') {
-                target.outerHTML = result.data.html;
-                if (closeFormAfter) {
-                    form.classList.add('d-none');
+        entry.chain = entry.chain.then(function () {
+            return fetch(action, {
+                method: 'POST',
+                body: payload,
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            }).then(readResult).then(function (result) {
+                if (result.ok && result.data && typeof result.data.html === 'string') {
+                    confirmEdit(prefix, id, entry, result.data.html);
+                } else {
+                    failEdit(prefix, id, entry, text, result);
                 }
-                kickOffMediaPolling();
-            } else {
-                // A refusal the server actually returned (the moderation
-                // layer, most often), or no usable answer at all — the
-                // edit form stays open with the member's text in it so
-                // they can revise and resend. Resending an edit is safe:
-                // it sets the text, whatever happened the first time.
-                showFailure(result);
+            }, function () {
+                failEdit(prefix, id, entry, text, null);
+            });
+        }).finally(function () {
+            entry.pending--;
+            if (entry.pending === 0 && editQueues.get(key) === entry) {
+                editQueues.delete(key);
             }
-        }).catch(function () {
-            showFailure(null);
         });
+    }
+
+    /**
+     * @param {string} prefix
+     * @param {string} id
+     * @param {EditQueue} entry
+     * @param {string} html
+     */
+    function confirmEdit(prefix, id, entry, html) {
+        clearProvisionalEdit(prefix, id);
+        var target = editTarget(prefix, id);
+        if (target) {
+            target.outerHTML = html;
+        }
+        var body = document.getElementById(prefix + '-body-' + id);
+        entry.confirmed = body ? body.cloneNode(true) : null;
+        kickOffMediaPolling();
+        if (entry.pending > 1) {
+            showProvisionalEdit(prefix, id, entry.latest);
+        }
+    }
+
+    /**
+     * @param {string} prefix
+     * @param {string} id
+     * @param {EditQueue} entry
+     * @param {string} text the text this request carried
+     * @param {{ok: boolean, data: any, redirected: boolean}|null} result
+     */
+    function failEdit(prefix, id, entry, text, result) {
+        // A newer edit is still on its way: it decides what shows.
+        if (entry.pending === 1) {
+            clearProvisionalEdit(prefix, id);
+            var body = document.getElementById(prefix + '-body-' + id);
+            if (body && entry.confirmed) {
+                body.replaceWith(entry.confirmed.cloneNode(true));
+            }
+            var field = /** @type {HTMLTextAreaElement|null} */ (
+                document.getElementById(prefix + '-edit-body-' + id)
+            );
+            if (field) {
+                field.value = text;
+            }
+            toggleEditForm(prefix, id, true);
+        }
+        // A refusal the server returned (the moderation layer, most
+        // often), or no usable answer at all.
+        showFailure(result);
     }
 
     // "Signaler", on a message or on a reply — its data-confirm answered
@@ -1954,7 +2282,34 @@
         attachRequestToken(form, replyPayload);
         clearTimeout(replyDraftTimers.get(form));
         saveReplyDraft(form);
+        // Shown at once to its author, the box keeping what was sent
+        // until the server answers (issue #1896) — read-only meanwhile,
+        // so nothing typed after the send can be lost when the box is
+        // emptied on success. A refusal or a lost answer takes the
+        // provisional comment away and gives the count back; the box
+        // still holds the text and the photo, ready to revise or retry
+        // under the same request token.
+        var replyInput = /** @type {HTMLInputElement|null} */ (form.querySelector('input[name="body"]'));
+        var replyImage = /** @type {HTMLInputElement|null} */ (form.querySelector('input[type="file"]'));
         if (replySubmitBtn) replySubmitBtn.disabled = true;
+        if (replyInput) replyInput.readOnly = true;
+        if (replyImage) replyImage.disabled = true;
+        var provisional = repliesContainer ? buildProvisionalItem('reply', replyPayload) : null;
+        if (repliesContainer && provisional) {
+            repliesContainer.append(provisional);
+            if (typeof provisional.scrollIntoView === 'function') {
+                provisional.scrollIntoView({ block: 'nearest' });
+            }
+        }
+        adjustThreadCount(form, 1);
+        var counted = true;
+        var giveCountBack = function () {
+            removeProvisionalItem(provisional);
+            if (counted) {
+                adjustThreadCount(form, -1);
+                counted = false;
+            }
+        };
 
         void fetch(form.action, {
             method: 'POST',
@@ -1962,6 +2317,7 @@
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
         }).then(readResult).then(function (result) {
             if (result.ok && result.data && typeof result.data.html === 'string') {
+                removeProvisionalItem(provisional);
                 if (repliesContainer) {
                     // At the very end, after the "Voir plus de réponses"
                     // button when there is one — and that is deliberate,
@@ -1979,12 +2335,14 @@
                     }
                     kickOffMediaPolling();
                 }
-                adjustThreadCount(form, 1);
                 form.reset();
                 clearReplyDraft(form);
                 clearReplyImagePreview(form);
                 forgetRequestToken(form);
-            } else if (result.data && typeof result.data.error === 'string' && replyError) {
+                return;
+            }
+            giveCountBack();
+            if (result.data && typeof result.data.error === 'string' && replyError) {
                 replyError.textContent = result.data.error === 'empty' ? 'Une réponse ne peut pas être vide.' : result.data.error;
                 replyError.classList.remove('d-none');
                 // Same rewording panel as the composer's, under this
@@ -1997,12 +2355,15 @@
                 replyError.classList.remove('d-none');
             }
         }).catch(function () {
+            giveCountBack();
             if (replyError) {
                 replyError.textContent = 'Connexion perdue : impossible de savoir si la réponse est partie. Réessayer ne la publiera pas deux fois.';
                 replyError.classList.remove('d-none');
             }
         }).finally(function () {
             if (replySubmitBtn) replySubmitBtn.disabled = false;
+            if (replyInput) replyInput.readOnly = false;
+            if (replyImage) replyImage.disabled = false;
         });
     }
 
@@ -2169,11 +2530,7 @@
         var postEditForm = /** @type {HTMLFormElement} */ (target.closest('.groups-edit-form'));
         if (postEditForm) {
             event.preventDefault();
-            submitInlineEdit(
-                postEditForm,
-                document.getElementById('post-body-' + postEditForm.id.replace('post-edit-', '')),
-                true
-            );
+            submitInlineEdit(postEditForm, 'post', postEditForm.id.replace('post-edit-', ''));
             return;
         }
 
@@ -2182,7 +2539,7 @@
         var replyEditForm = /** @type {HTMLFormElement} */ (target.closest('.groups-reply-edit-form'));
         if (replyEditForm) {
             event.preventDefault();
-            submitInlineEdit(replyEditForm, replyEditForm.closest('.groups-reply'), false);
+            submitInlineEdit(replyEditForm, 'reply', replyEditForm.id.replace('reply-edit-', ''));
             return;
         }
 
