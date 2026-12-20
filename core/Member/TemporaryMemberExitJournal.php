@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Core\Member;
 
 use Core\Journal\JournalService;
+use Core\Security\SessionStore;
 
 /**
  * Leaves the journal line a temporary member (ARCHITECTURE.md §8.42) is
@@ -40,21 +41,35 @@ final class TemporaryMemberExitJournal
      * Writes the line when this session holds a temporary member, and
      * nothing when it does not — a sign-out is not an exit from a mode that
      * was never entered. Does not clear the session: the caller does, after.
+     *
+     * **It never stands in the way of the exit.** A journal that cannot be
+     * written costs this one line, not the sign-out or the end of the mode
+     * the caller is about to carry out: keeping an admin signed in as a
+     * member because the log was unavailable would be worse than the gap.
      */
     public function record(string $cause, ?int $userAccountId): void
     {
+        // The value read here is the one the caller clears next: the request's
+        // copy of the session can be older than the stored one (another tab
+        // may have replaced the member since), and the stored one is what
+        // ensureWritable() brings back.
+        SessionStore::ensureWritable();
         $memberYearId = TemporaryMemberSession::get();
         if ($memberYearId === null) {
             return;
         }
 
-        $this->journalService->log(
-            'core',
-            'temporary_member_removed',
-            'security',
-            'Retrait du membre temporaire de la liste d\'animés d\'une session',
-            ['member_year_id' => $memberYearId, 'cause' => $cause],
-            $userAccountId
-        );
+        try {
+            $this->journalService->log(
+                'core',
+                'temporary_member_removed',
+                'security',
+                'Retrait du membre temporaire de la liste d\'animés d\'une session',
+                ['member_year_id' => $memberYearId, 'cause' => $cause],
+                $userAccountId
+            );
+        } catch (\Throwable) {
+            // See above: the exit goes on, the line is lost.
+        }
     }
 }

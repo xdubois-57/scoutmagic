@@ -76,6 +76,38 @@ final class TemporaryMemberExitJournalTest extends TestCase
         $this->assertSame([], $this->lines());
     }
 
+    /**
+     * A journal that cannot be written must not keep an admin signed in as
+     * the member: the exit goes on and only the line is lost.
+     */
+    public function testAFailingJournalNeverStopsTheExit(): void
+    {
+        $failing = new class (new JournalRepository($this->pdo)) extends JournalService {
+            public function log(
+                string $category,
+                string $type,
+                string $level,
+                string $description,
+                array $context = [],
+                ?int $userId = null
+            ): void {
+                throw new \RuntimeException('event_log unavailable');
+            }
+        };
+        $controller = new ConfigModeController(new Environment(new ArrayLoader([]), ['cache' => false]));
+        $controller->setTemporaryMemberExitJournal(new TemporaryMemberExitJournal($failing));
+        TemporaryMemberSession::set(42);
+        $token = CsrfGuard::generateToken();
+
+        $response = $controller->deactivate(
+            new Request('POST', '/config-mode/deactivate', [], ['_csrf_token' => $token], [], []),
+            []
+        );
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertNull(TemporaryMemberSession::get(), 'the mode ends although its line could not be written');
+    }
+
     public function testLeavingConfigurationModeJournalsTheExit(): void
     {
         $controller = new ConfigModeController(new Environment(new ArrayLoader([]), ['cache' => false]));
