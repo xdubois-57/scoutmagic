@@ -106,7 +106,7 @@
     var point = noPoint();
 
     /**
-     * Close enough to the server's TextNormalizerService::fold() for a
+     * Close enough to the server's TextNormalizerService::placeKey() for a
      * sentence: the server decides, this only announces.
      *
      * @param {string} text

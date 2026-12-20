@@ -63,6 +63,32 @@ final class PointSubmissionTest extends TestCase
     }
 
     /**
+     * Two non-Latin places are two places (#1894): fold() reduces both to
+     * an empty string, placeKey() keeps their letters.
+     */
+    public function testAnAutomaticPinFoundForANonLatinPlaceIsDroppedForAnother(): void
+    {
+        $submission = PointSubmission::fromInput([
+            'latitude' => '37.98', 'longitude' => '23.72',
+            'point_automatic' => '1', 'point_address' => 'Αθήνα',
+        ], 'Σπάρτη');
+
+        $this->assertNull($submission->point);
+        $this->assertFalse($submission->given);
+    }
+
+    /** Case, accents and punctuation do not make another place. */
+    public function testAnAutomaticPinKeptDespiteCaseAndAccents(): void
+    {
+        $submission = PointSubmission::fromInput([
+            'latitude' => '37.98', 'longitude' => '23.72',
+            'point_automatic' => '1', 'point_address' => 'ΑΘΗΝΑ',
+        ], 'Αθήνα');
+
+        $this->assertNotNull($submission->point);
+    }
+
+    /**
      * « Réinitialiser » after the lookup found this address (#1678): the
      * lock is lifted and the address's point is the one written.
      */

@@ -91,8 +91,8 @@ final class PointSubmission
             && ($point === null || $automatic);
         $reset = $asked || (!$manual && $given && $point === null && !$automatic);
         if ($point !== null && $automatic && (
-            TextNormalizerService::fold((string) ($input['point_address'] ?? ''))
-                !== TextNormalizerService::fold($address)
+            TextNormalizerService::placeKey((string) ($input['point_address'] ?? ''))
+                !== TextNormalizerService::placeKey($address)
         )) {
             $given = $reset;
             $point = null;
