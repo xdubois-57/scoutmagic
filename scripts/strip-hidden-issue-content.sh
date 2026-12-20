@@ -495,7 +495,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # Behind the marker, not silently: without its keyword what is left
             # does not parse, so the argument stays unread and the removal must show.
             s{\\(?:[gex]?def|let|futurelet|newcommand|renewcommand|providecommand|DeclareMathOperator|newenvironment|renewenvironment)\*?(?![A-Za-z])}{$m}g;
-            s{\\(?:(?:hspace\*?|kern|mkern|hskip|mskip|mspace)\s*\{\s*-[^{}]*\}|(?:kern|mkern|hskip|mskip)\s*-\s*[0-9.]+\s*[A-Za-z]*|(?:negthinspace|negmedspace|negthickspace)(?![A-Za-z]))}{}g;
+            s{\\(?:(?:hspace\*?|kern|mkern|hskip|mskip|mspace)\s*\{\s*-[^{}]*\}|(?:kern|mkern|hskip|mskip)\s*-\s*[0-9.]+(?:\s*(?:true\s*)?(?:em|ex|pt|mu|cm|mm|in|pc|bp|dd|cc|sp)(?![A-Za-z]))?|(?:negthinspace|negmedspace|negthickspace)(?![A-Za-z]))}{}g;
         } while ($_ ne $was);
         # Issue #1916: what a browser never shows of an element it renders. The
         # text between `<rp>` and `</rp>` (the parentheses a browser that
@@ -505,21 +505,24 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # behind the marker. A `<source>` or `<track>` stays where it is. A
         # marker already there is not content, so a second pass changes nothing.
         {
+            my $media = qr/<(?:source|track)(?=[\s\/>])$attrs>/i;
             my $hidden = sub {
                 my ($open, $inner, $close) = @_;
-                (my $text = $inner) =~ s/<(?:source|track)\b[^>]*>//gi;
+                (my $text = $inner) =~ s/$media//g;
                 $text =~ s/\Q$m\E//g;
                 return $open . $inner . $close unless $text =~ /\S/;
-                my $kept = join "", $inner =~ /(<(?:source|track)\b[^>]*>)/gi;
+                my $kept = join "", $inner =~ /($media)/g;
                 return $open . $m . $kept . $close;
             };
             # The parentheses a ruby annotation is given by convention carry no
-            # sentence: a lone bracket stays, anything longer goes.
-            s{(<rp(?=[\s\/>])[^>]*>)(.*?)(</rp\s*>)}{
+            # sentence: a lone bracket stays, anything longer goes. HTML lets
+            # `</rp>` go when an `<rt>`, another `<rp>` or `</ruby>` follows: the
+            # text then stops there, so the annotation after it is kept.
+            s{(<rp(?=[\s\/>])$attrs>)((?:(?!<rt[\s\/>]|<rp[\s\/>]|</ruby\s*>).)*?)(</rp\s*>|(?=<rt[\s\/>]|<rp[\s\/>]|</ruby\s*>))}{
                 my ($all, $open, $inner, $close) = ($&, $1, $2, $3);
                 $inner =~ /\A\s*[()\[\]（）]\s*\z/ ? $all : $hidden->($open, $inner, $close)
             }gise;
-            s{(<(?:video|audio)(?=[\s\/>])[^>]*>)(.*?)(</(?:video|audio)\s*>)}{$hidden->($1, $2, $3)}gise;
+            s{(<(?:video|audio)(?=[\s\/>])$attrs>)(.*?)(</(?:video|audio)\s*>)}{$hidden->($1, $2, $3)}gise;
         }
         # Text nested in <sub>, <sup> or <small> shrinks at every level until
         # nobody can read it: only the outermost level is kept.

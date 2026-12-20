@@ -667,7 +667,7 @@ expect '$a \kern
 1em b$'
 # The text between <rp> and </rp>, and the fallback text of a <video> or an
 # <audio>, shown by no browser that renders the element, go behind the marker.
-# Checked against GitHub's own rendering by the maintainer, not by this test.
+# Not checked against GitHub's own rendering (SECURITY.md § 18quater says so).
 expect "<ruby>x<rp>${M}</rp><rt>y</rt></ruby>" '<ruby>x<rp>texte</rp><rt>y</rt></ruby>'
 expect "<ruby>x<RP>${M}</RP><rt>y</rt></ruby>" '<ruby>x<RP>texte
 sur deux lignes</RP><rt>y</rt></ruby>'
@@ -680,6 +680,18 @@ expect "<video controls>${M}<source></video>" '<video controls><source src="/a.m
 expect "<video controls>${M}<source></video>" '<video controls><source src="/a.mp4"></video>'
 expect '<video src="/v.mp4"></video>' '<video src="/v.mp4"></video>'
 expect "${M}<audio>${M}</audio>" '<audio src="/a.mp3">texte</audio>'
+# An omitted </rp> ends at the <rt>, the next <rp> or </ruby>: the annotation stays.
+expect '<ruby>漢<rp>(<rt>kan</rt><rp>)</rp></ruby>' '<ruby>漢<rp>(<rt>kan</rt><rp>)</rp></ruby>'
+expect "<ruby>漢<rp>${M}<rt>kan</rt></ruby>" '<ruby>漢<rp>texte<rt>kan</rt></ruby>'
+# A `>` inside a quoted value is not the end of the tag.
+expect '<video src="/a>b.mp4"></video>' '<video src="/a>b.mp4"></video>'
+expect "<video src=\"/a>b.mp4\">${M}</video>" '<video src="/a>b.mp4">texte</video>'
+# A negative kern with no unit leaves the word on the next line alone.
+expect '$x
+Bonjour y$' '$x\kern-3
+Bonjour y$'
+expect '$x y$' '$x\kern-3
+em y$'
 # What a visible <ruby> shows stays: its base text and its <rt>.
 expect '<ruby>漢<rt>kan</rt></ruby>' '<ruby>漢<rt>kan</rt></ruby>'
 expect '$a \kern 1em b$' '$a \kern 1em b$'
