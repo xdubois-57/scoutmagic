@@ -69,7 +69,9 @@ final class TemporaryMemberExitJournal
                 $userAccountId
             );
         } catch (\Throwable) {
-            // See above: the exit goes on, the line is lost.
+            // See above: the exit goes on, the line is lost. Said once, in words
+            // that name no member, no account and no exception text.
+            error_log('ScoutMagic: the temporary member exit could not be journaled.');
         }
     }
 }
