@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Finance\Service;
 
+use Core\Security\Role;
 use Modules\Finance\Api\ExpectedReceivableInterface;
 use Modules\Finance\Api\FinanceException;
 use Modules\Finance\Api\PaymentCandidate;
@@ -278,7 +279,8 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
         int $receivableId,
         int $amountCents,
         ?string $payerName,
-        \DateTimeImmutable $since
+        \DateTimeImmutable $since,
+        ?Role $treasurerRole = null
     ): array {
         $receivable = $this->ownedBy($sourceModule, $receivableId);
         if ($receivable === null) {
@@ -289,7 +291,8 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
         $credits = $this->allocations->paymentCandidatesFor(
             $receivable,
             $amountCents,
-            $since->format('Y-m-d')
+            $since->format('Y-m-d'),
+            $treasurerRole
         );
         foreach ($credits as $credit) {
             $candidates[] = new PaymentCandidate(
@@ -312,7 +315,8 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
         int $transactionId,
         int $amountCents,
         \DateTimeImmutable $since,
-        ?int $actorUserAccountId
+        ?int $actorUserAccountId,
+        ?Role $treasurerRole = null
     ): void {
         $receivable = $this->ownedBy($sourceModule, $receivableId);
         if ($receivable === null) {
@@ -324,7 +328,8 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
             $transactionId,
             $amountCents,
             $since->format('Y-m-d'),
-            $actorUserAccountId
+            $actorUserAccountId,
+            $treasurerRole
         );
         // A person attaching a credit by hand, from another module (rental's
         // « Rapprocher ») — the gesture detachPayment() undoes (issue #1455).

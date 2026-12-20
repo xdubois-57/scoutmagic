@@ -327,6 +327,42 @@ final class ReceivablePaymentTest extends TestCase
         $this->assertSame('paid', $this->api->getReceivableStanding('rental', $id)?->status);
     }
 
+    /**
+     * Issue #1930: what exceeds the amount due stays possible — the renter's
+     * insurer paying a damage the settlement has not charged yet — behind an
+     * explicit gesture of someone who reads the account in the Finances,
+     * never of a mere member.
+     */
+    public function testAnAdministratorMayAttachBeyondWhatIsDueAndAMemberMayNot(): void
+    {
+        $id = $this->receivable(62200, '0909337554');
+        $this->movement('2027-03-08', 622.00, 'Virement ' . $this->comm('0909337554'), 'J. LAMBERT');
+        $insurer = $this->movement('2027-03-14', 250.00, 'Sinistre 2027/118', 'ETHIAS SA');
+
+        foreach ([null, Role::IDENTIFIED] as $role) {
+            try {
+                $this->api->findPaymentCandidates('rental', $id, 25000, null, $this->since, $role);
+                $this->fail('a member searched a booking that expects nothing more');
+            } catch (FinanceException $e) {
+                $this->assertStringContainsString("n'attend plus d'argent", $e->getMessage());
+            }
+        }
+        try {
+            $this->api->reconcilePayment('rental', $id, $insurer, 25000, $this->since, 7, Role::IDENTIFIED);
+            $this->fail('a member attached beyond what is due');
+        } catch (FinanceException $e) {
+            $this->assertStringContainsString("n'attend plus d'argent", $e->getMessage());
+        }
+        $this->assertNull($this->allocations->findPair($insurer, $id));
+
+        $found = $this->api->findPaymentCandidates('rental', $id, 25000, 'ethias', $this->since, Role::ADMIN);
+        $this->assertCount(1, $found);
+        $this->assertSame('ETHIAS SA', $found[0]->counterpartyName);
+
+        $this->api->reconcilePayment('rental', $id, $insurer, 25000, $this->since, 7, Role::ADMIN);
+        $this->assertSame(25000, $this->allocations->findPair($insurer, $id)?->amountCents);
+    }
+
     /** Attaching again once the cents are in finds nothing more to expect: the surplus cannot be grown. */
     public function testTheToleranceCannotBeUsedTwice(): void
     {

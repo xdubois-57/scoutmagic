@@ -267,7 +267,8 @@ interface ExpectedReceivableInterface
         int $receivableId,
         int $amountCents,
         ?string $payerName,
-        \DateTimeImmutable $since
+        \DateTimeImmutable $since,
+        ?\Core\Security\Role $treasurerRole = null
     ): array;
 
     /**
@@ -278,8 +279,12 @@ interface ExpectedReceivableInterface
      * never absorbs more than it is owed » (ARCHITECTURE.md §8.81, rule
      * 1); it is a person's decision, which the automatic matching never
      * revises. A transfer beyond that, or on a receivable that expects
-     * nothing more, is refused: a treasurer attaches it from the
-     * Finances.
+     * nothing more, is refused — unless $treasurerRole is the role of a
+     * treasurer or an administrator (an intendant at least, who sees the
+     * receivable's account in the Finances): the explicit gesture the
+     * insurer's payment of a damage not charged yet needs. The role comes
+     * from the session of the module that calls; a property manager's
+     * never qualifies.
      *
      * **Everything findPaymentCandidates() filters on is checked again**,
      * under a lock on the receivable and then on the movement: the credit
@@ -301,7 +306,8 @@ interface ExpectedReceivableInterface
         int $transactionId,
         int $amountCents,
         \DateTimeImmutable $since,
-        ?int $actorUserAccountId
+        ?int $actorUserAccountId,
+        ?\Core\Security\Role $treasurerRole = null
     ): void;
 
     /**

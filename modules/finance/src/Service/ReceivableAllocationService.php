@@ -71,8 +71,8 @@ class ReceivableAllocationService
     /**
      * What a person who is not a treasurer may attach beyond what a
      * receivable still expects: a few cents of rounding, a euro at most
-     * (issue #1930). Anything more is a treasurer's decision, made from
-     * the Finances.
+     * (issue #1930). Anything more is a treasurer's or an administrator's
+     * decision (mayExceedWhatIsDue()).
      */
     public const MANUAL_PAYMENT_TOLERANCE_CENTS = 100;
 
@@ -1260,6 +1260,26 @@ class ReceivableAllocationService
     }
 
     /**
+     * Whether the person behind a manual attachment is the explicit gesture
+     * the issue #1930 keeps for what exceeds the amount due (the renter's
+     * insurer paying a damage the settlement has not charged yet): a
+     * treasurer or an administrator — someone who is no mere member and for
+     * whom the receivable's account is visible in the Finances, section
+     * partition included. A property manager is neither, by design.
+     */
+    private function mayExceedWhatIsDue(ExpectedReceivable $receivable, ?Role $role): bool
+    {
+        if ($role === null || !$role->hasAccess(Role::INTENDANT)) {
+            return false;
+        }
+
+        return $this->accountVisibility->isVisibleTo(
+            $this->accountRepository->findById($receivable->accountId),
+            $role
+        );
+    }
+
+    /**
      * Whether a counterparty's name concords with the one a person typed
      * (issue #1930, the maintainer's decision): the case, the accents and
      * the punctuation of both are ignored, and **every word of the typed
@@ -1326,7 +1346,8 @@ class ReceivableAllocationService
     public function paymentCandidatesFor(
         ExpectedReceivable $receivable,
         int $amountCents,
-        string $sinceDate
+        string $sinceDate,
+        ?Role $treasurerRole = null
     ): array {
         if ($amountCents <= 0) {
             throw new FinanceException('Indiquez le montant reçu : il doit être positif.');
@@ -1334,7 +1355,9 @@ class ReceivableAllocationService
 
         // Reconciled first, like refundCandidatesFor(): what the communication
         // already matched counts, so what is still expected is the current one.
-        $owedRefusal = self::owedRefusal($this->refreshAndSettle([$receivable])[$receivable->id], $amountCents);
+        $owedRefusal = $this->mayExceedWhatIsDue($receivable, $treasurerRole)
+            ? null
+            : self::owedRefusal($this->refreshAndSettle([$receivable])[$receivable->id], $amountCents);
         if ($owedRefusal !== null) {
             throw new FinanceException($owedRefusal);
         }
@@ -1390,11 +1413,21 @@ class ReceivableAllocationService
         int $transactionId,
         int $amountCents,
         string $sinceDate,
-        ?int $actorUserAccountId
+        ?int $actorUserAccountId,
+        ?Role $treasurerRole = null
     ): int {
+        $mayExceed = $this->mayExceedWhatIsDue($receivable, $treasurerRole);
+
         return $this->receivableRepository->withReceivableLocked(
             $receivable->id,
-            function () use ($receivable, $transactionId, $amountCents, $sinceDate, $actorUserAccountId): int {
+            function () use (
+                $receivable,
+                $transactionId,
+                $amountCents,
+                $sinceDate,
+                $actorUserAccountId,
+                $mayExceed
+            ): int {
                 if (!$this->transactionRepository->lockForUpdate($transactionId)) {
                     throw new FinanceException(self::MOVEMENT_GONE);
                 }
@@ -1409,7 +1442,9 @@ class ReceivableAllocationService
                 }
                 // Settled first, so a credit the communication matched in the
                 // meantime counts, and what is still expected is the current one.
-                $owedRefusal = self::owedRefusal($this->refreshAndSettle([$current])[$current->id], $amountCents);
+                $owedRefusal = $mayExceed
+                    ? null
+                    : self::owedRefusal($this->refreshAndSettle([$current])[$current->id], $amountCents);
                 if ($owedRefusal !== null) {
                     throw new FinanceException($owedRefusal);
                 }

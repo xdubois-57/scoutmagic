@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Rental\Service;
 
+use Core\Security\Role;
 use Core\Exception\UserFacingMessage;
 use Core\Service\DateInput;
 use Modules\Rental\Support;
@@ -1095,7 +1096,8 @@ class RentalPaymentService
         int $amountCents,
         ?string $payerName,
         \DateTimeImmutable $since,
-        ?int $actorUserAccountId = null
+        ?int $actorUserAccountId = null,
+        ?Role $actorRole = null
     ): array {
         $receivableId = $this->receivableIdOf($booking);
         if ($receivableId === null || $this->receivables === null) {
@@ -1118,7 +1120,8 @@ class RentalPaymentService
                 $receivableId,
                 $amountCents,
                 $payerName,
-                $since
+                $since,
+                $actorRole
             );
         } catch (\Throwable $e) {
             throw new RentalException(
@@ -1188,7 +1191,8 @@ class RentalPaymentService
         int $amountCents,
         \DateTimeImmutable $since,
         ?int $actorUserAccountId,
-        ?int $actorMemberId = null
+        ?int $actorMemberId = null,
+        ?Role $actorRole = null
     ): void {
         $receivableId = $this->receivableIdOf($booking);
         if ($receivableId === null || $this->receivables === null) {
@@ -1202,7 +1206,8 @@ class RentalPaymentService
                 $transactionId,
                 $amountCents,
                 $since,
-                $actorUserAccountId
+                $actorUserAccountId,
+                $actorRole
             );
         } catch (\Throwable $e) {
             throw new RentalException(

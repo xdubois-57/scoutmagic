@@ -263,9 +263,8 @@ jamais affiché. La recherche est refusée quand la réservation n'attend
 plus d'argent, ou pour un montant qui dépasse le restant dû de plus d'un
 euro, et limitée à vingt recherches par heure et par personne ; un virement
 qui doit tout de même être attribué (l'assurance du locataire qui paie un
-dégât) est rapproché par un trésorier depuis les Finances, une fois le dégât
-facturé dans le décompte final : le trésorier ne peut rapprocher que
-jusqu'au montant encore dû. Comme le
+dégât) est rapproché, depuis la même fenêtre, par un trésorier ou un
+administrateur, pour qui ni le restant dû ni le plafond ne comptent. Comme le
 gestionnaire d'un bien n'est pas trésorier, **associez de préférence un
 bien loué à un compte dédié** : sur le compte de l'unité, qui reçoit aussi
 cotisations et subsides, chaque recherche fait passer sous ses yeux des

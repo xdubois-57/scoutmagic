@@ -19,6 +19,7 @@ use Core\Http\Request;
 use Core\Http\Response;
 use Core\Member\MemberService;
 use Core\Security\AuthSession;
+use Core\Security\Role;
 use Core\Security\UserAccountRepository;
 use Core\Security\CsrfGuard;
 use Core\View\EditableContentService;
@@ -2708,7 +2709,8 @@ class RentalManagementController extends AbstractController
                 $amountCents,
                 Support::optionalString($request->getBody('payer_name')),
                 $since,
-                AuthSession::getUserAccountId()
+                AuthSession::getUserAccountId(),
+                Role::fromString(AuthSession::getRole())
             );
 
             return ['html' => $this->renderToString('@rental/management/_finance_transfer_candidates.html.twig', [
@@ -2752,7 +2754,8 @@ class RentalManagementController extends AbstractController
                 $amountCents,
                 $this->paymentService->transferSince($booking),
                 AuthSession::getUserAccountId(),
-                $this->actorMemberId()
+                $this->actorMemberId(),
+                Role::fromString(AuthSession::getRole())
             );
 
             FlashMessage::set('success', 'Virement rapproché.');
