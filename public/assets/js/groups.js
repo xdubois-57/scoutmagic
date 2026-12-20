@@ -1930,7 +1930,7 @@
 
     // Replying to a post still posts and redirects with no JS at all —
     // this upgrades it to a fetch() exactly like a reaction's own form
-    // (see swapFragmentOnSubmit()), appending the new reply under the
+    // (see mutateOptimistically()), appending the new reply under the
     // post instead of reloading. Same X-Requested-With signal, same
     // fallback to a real form submit on anything the JSON path does not
     // recognise.
@@ -2021,7 +2021,7 @@
     }
 
     // A poll option, upgraded the same way a reaction's own form is (see
-    // swapFragmentOnSubmit() below): its form posts and redirects
+    // mutateOptimistically() below): its form posts and redirects
     // perfectly well with no JS (partials/poll.html.twig's own docblock
     // promise). A member-scoped poll asks WHOSE answer this is before
     // recording it — the small dialog below, in place of the select the
@@ -2034,7 +2034,7 @@
         void askPollVoter(form).then(function (proceed) {
             if (proceed) {
                 syncPollStateField(form);
-                swapFragmentOnSubmit(form, '.groups-poll');
+                mutateOptimistically(form, '.groups-poll-form', '.groups-poll', applyPollVote);
             }
         });
     }
@@ -2159,7 +2159,7 @@
         // A reaction button's form still posts and redirects with no JS
         // at all (partials/reactions.html.twig's own docblock promise) —
         // this only upgrades that same POST to a fetch() so the page
-        // never reloads. See swapFragmentOnSubmit() below.
+        // never reloads. See mutateOptimistically() below.
         var pollForm = /** @type {HTMLFormElement} */ (target.closest('.groups-poll-form'));
         if (pollForm) {
             event.preventDefault();
@@ -2172,35 +2172,379 @@
             return;
         }
         event.preventDefault();
-        swapFragmentOnSubmit(form, '.groups-reactions');
+        mutateOptimistically(form, '.groups-reaction-form', '.groups-reactions', applyReaction);
     });
 
-    // Shared by a reaction button and a poll option: POST the form, then
-    // replace the block it lives in with the server's freshly rendered
-    // answer. The `X-Requested-With` header is what tells the controller
-    // to return that fragment (JSON: {html}) instead of its usual
-    // redirect.
-    //
-    // A failure is SAID, never replayed (issue #1896): this used to fall
-    // through to the plain form submit, which after a lost answer sent the
-    // same toggle a second time — taking back the reaction or the vote the
-    // first one had just recorded. Both forms now name the state they ask
-    // for (`state=on|off`), so the member's own second tap is safe too.
-    function swapFragmentOnSubmit(form, containerSelector) {
+    // In-flight optimistic mutations, one queue per target (issue #1896):
+    // the reactions of one post or reply, the poll of one post — keyed by
+    // the form's own action, which names exactly that target.
+    /**
+     * @typedef {{ url: string, body: FormData }} PendingMutation
+     * @typedef {{
+     *     confirmedHtml: string,
+     *     queue: PendingMutation[],
+     *     running: boolean,
+     *     formSelector: string,
+     *     containerSelector: string
+     * }} MutationQueue
+     */
+    /** @type {Map<string, MutationQueue>} */
+    var mutationQueues = new Map();
+
+    /**
+     * The block a target currently renders as — looked up again rather
+     * than held, because something else may have redrawn it since (an
+     * edited reply swaps its whole card, reactions included).
+     *
+     * @param {string} key
+     * @param {MutationQueue} entry
+     * @returns {Element|null}
+     */
+    function mutationContainer(key, entry) {
+        var forms = document.querySelectorAll(entry.formSelector);
+        for (var i = 0; i < forms.length; i++) {
+            if (forms[i].getAttribute('action') === key) {
+                return forms[i].closest(entry.containerSelector);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Shared by a reaction button and a poll option (issue #1896): show
+     * the new state at once, then POST the form and let the server's
+     * freshly rendered fragment have the last word. The `X-Requested-With`
+     * header is what tells the controller to return that fragment (JSON:
+     * {html}) instead of its usual redirect.
+     *
+     * - `apply` draws the new state on the block straight away, from what
+     *   it already shows; the request carries the form as it stood BEFORE
+     *   that, i.e. the state it asks for.
+     * - Requests on one target go out one at a time, in the order they
+     *   were made: each form names the state it asks for (`state=on|off`)
+     *   against the state the previous one left, so the server walks the
+     *   same steps the screen did, and an older answer can never land on
+     *   top of a newer intent. Other targets are never held up.
+     * - The block is swapped for the server's fragment once the last
+     *   request on it has been answered — not after each one, which would
+     *   flicker a later tap back to an earlier state.
+     * - A failure is SAID, never replayed: the queued requests behind it
+     *   are dropped and the block goes back to the last state the server
+     *   confirmed. This used to fall through to the plain form submit,
+     *   which after a lost answer sent the same toggle a second time —
+     *   taking back the reaction or the vote the first one had just
+     *   recorded. With no answer at all the toast says it MAY have been
+     *   recorded, because it may.
+     *
+     * @param {HTMLFormElement} form
+     * @param {string} formSelector
+     * @param {string} containerSelector
+     * @param {(container: Element, form: HTMLFormElement) => void} apply
+     */
+    function mutateOptimistically(form, formSelector, containerSelector, apply) {
+        var key = form.getAttribute('action') || '';
         var container = form.closest(containerSelector);
-        fetch(form.action, {
+        if (!container) {
+            return;
+        }
+        var entry = mutationQueues.get(key);
+        if (!entry) {
+            entry = {
+                confirmedHtml: container.outerHTML,
+                queue: [],
+                running: false,
+                formSelector: formSelector,
+                containerSelector: containerSelector
+            };
+            mutationQueues.set(key, entry);
+        }
+        entry.queue.push({ url: form.action, body: new FormData(form) });
+        apply(container, form);
+        container.setAttribute('aria-busy', 'true');
+        runMutationQueue(key, entry);
+    }
+
+    /**
+     * @param {string} key
+     * @param {MutationQueue} entry
+     */
+    function runMutationQueue(key, entry) {
+        if (entry.running) {
+            return;
+        }
+        var next = entry.queue.shift();
+        if (!next) {
+            settleMutationQueue(key, entry);
+            return;
+        }
+        entry.running = true;
+        // Both rejections — no answer, an unreadable one — are turned
+        // into an outcome below, so nothing is left to reject.
+        void fetch(next.url, {
             method: 'POST',
-            body: new FormData(form),
+            body: next.body,
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
         }).then(readResult).then(function (result) {
-            if (result.ok && container && typeof result.data?.html === 'string') {
-                container.outerHTML = result.data.html;
-            } else {
-                showFailure(result);
+            return result.ok && typeof result.data?.html === 'string'
+                ? { html: /** @type {string} */ (result.data.html), failure: null }
+                : { html: null, failure: result };
+        }, function () {
+            return { html: null, failure: null };
+        }).then(function (outcome) {
+            entry.running = false;
+            if (outcome.html !== null) {
+                entry.confirmedHtml = outcome.html;
+                runMutationQueue(key, entry);
+                return;
             }
-        }).catch(function () {
-            showFailure(null);
+            entry.queue.length = 0;
+            settleMutationQueue(key, entry);
+            showFailure(outcome.failure);
         });
+    }
+
+    /**
+     * @param {string} key
+     * @param {MutationQueue} entry
+     */
+    function settleMutationQueue(key, entry) {
+        mutationQueues.delete(key);
+        var container = mutationContainer(key, entry);
+        if (container) {
+            container.outerHTML = entry.confirmedHtml;
+        }
+    }
+
+    /**
+     * The value of the first field under `root` matching `selector`, or ''.
+     *
+     * @param {ParentNode} root
+     * @param {string} selector
+     * @returns {string}
+     */
+    function fieldValue(root, selector) {
+        return /** @type {HTMLInputElement|null} */ (root.querySelector(selector))?.value || '';
+    }
+
+    /**
+     * A reaction's new state, drawn at once (issue #1896): the pressed
+     * button, the state every button asks for next, and the tally — one
+     * more on the key now held, one fewer on the key given up. Built with
+     * textContent only; nothing the member typed is ever involved. A form
+     * that names no state (a page served before it existed) is left to the
+     * server: a plain toggle's outcome is not this side's to guess.
+     *
+     * @param {Element} container
+     * @param {HTMLFormElement} form
+     */
+    function applyReaction(container, form) {
+        var key = fieldValue(form, 'input[name="reaction"]');
+        var state = fieldValue(form, 'input[name="state"]');
+        if (!key || (state !== 'on' && state !== 'off')) {
+            return;
+        }
+        var forms = /** @type {HTMLFormElement[]} */ ([...container.querySelectorAll('.groups-reaction-form')]);
+        /** @type {string|null} */
+        var own = null;
+        /** @type {string[]} */
+        var keys = [];
+        /** @type {Record<string, string>} */
+        var emojis = {};
+        forms.forEach(function (reactionForm) {
+            var formKey = fieldValue(reactionForm, 'input[name="reaction"]');
+            var button = reactionForm.querySelector('.groups-reaction-btn');
+            keys.push(formKey);
+            emojis[formKey] = button?.querySelector('span')?.textContent || '';
+            if (button?.getAttribute('aria-pressed') === 'true') {
+                own = formKey;
+            }
+        });
+        var next = state === 'on' ? key : (own === key ? null : own);
+        if (next === own) {
+            return;
+        }
+
+        forms.forEach(function (reactionForm) {
+            var formKey = fieldValue(reactionForm, 'input[name="reaction"]');
+            var held = formKey === next;
+            var button = reactionForm.querySelector('.groups-reaction-btn');
+            var stateField = /** @type {HTMLInputElement|null} */ (reactionForm.querySelector('input[name="state"]'));
+            button?.classList.toggle('groups-reaction-btn-own', held);
+            button?.setAttribute('aria-pressed', held ? 'true' : 'false');
+            if (stateField) {
+                stateField.value = held ? 'off' : 'on';
+            }
+        });
+
+        redrawReactionTally(container, keys, emojis, own, next);
+    }
+
+    /**
+     * @param {Element} container
+     * @param {string[]} keys the picker's own order, the tally's too
+     * @param {Record<string, string>} emojis
+     * @param {string|null} own the key held before
+     * @param {string|null} next the key held now
+     */
+    function redrawReactionTally(container, keys, emojis, own, next) {
+        var reactorsUrl = /** @type {HTMLElement} */ (container).dataset.reactorsUrl;
+        var tally = container.querySelector('.groups-reaction-tally');
+        // A block rendered before the tally carried its keys: nothing to
+        // count from, so the counts wait for the server.
+        if (reactorsUrl === undefined || (tally && !tally.querySelector('[data-reaction-key]'))) {
+            return;
+        }
+        /** @type {Record<string, number>} */
+        var counts = {};
+        tally?.querySelectorAll('.groups-reaction-count[data-reaction-key]').forEach(function (entry) {
+            var entryKey = /** @type {HTMLElement} */ (entry).dataset.reactionKey || '';
+            counts[entryKey] = parseInt(entry.getAttribute('title') || '0', 10) || 0;
+        });
+        if (own) {
+            counts[own] = Math.max(0, (counts[own] || 0) - 1);
+        }
+        if (next) {
+            counts[next] = (counts[next] || 0) + 1;
+        }
+
+        var entries = keys.filter(function (key) { return (counts[key] || 0) > 0; }).map(function (key) {
+            var entry = document.createElement('span');
+            entry.className = 'groups-reaction-count' + (key === next ? ' groups-reaction-own' : '');
+            entry.title = String(counts[key]);
+            entry.dataset.reactionKey = key;
+            var emoji = document.createElement('span');
+            emoji.setAttribute('aria-hidden', 'true');
+            emoji.textContent = emojis[key] || '';
+            entry.append(emoji, String(counts[key]));
+            return entry;
+        });
+        if (entries.length === 0) {
+            tally?.remove();
+            return;
+        }
+        if (!tally) {
+            tally = document.createElement('button');
+            tally.setAttribute('type', 'button');
+            tally.className = 'groups-reaction-tally btn btn-link p-0 border-0 d-inline-flex align-items-center'
+                + ' gap-1 text-decoration-none';
+            /** @type {HTMLElement} */ (tally).dataset.reactorsUrl = reactorsUrl;
+            tally.setAttribute('aria-haspopup', 'dialog');
+            container.prepend(tally);
+        }
+        tally.replaceChildren(...entries);
+    }
+
+    /**
+     * A vote's new state, drawn at once (issue #1896), by the rules
+     * Service\PollService::vote() and forPosts() apply: on a single-answer
+     * poll "on" replaces the voter's answer and "off" changes nothing; on
+     * a multiple-answer one each option is held or let go on its own. The
+     * counts follow — votes per option, respondents (voters, not ballots)
+     * and each percentage out of respondents, rounded and capped at 100 —
+     * from the numbers the block already shows. When whose answer it is
+     * cannot be told (a member-scoped poll with no voter named) nothing is
+     * drawn: the server's answer will say.
+     *
+     * @param {Element} container
+     * @param {HTMLFormElement} form
+     */
+    function applyPollVote(container, form) {
+        var poll = /** @type {HTMLElement} */ (container);
+        var optionOf = function (/** @type {Element} */ pollForm) {
+            return Number(fieldValue(pollForm, 'input[name="option_id"]') || 0);
+        };
+        var optionId = optionOf(form);
+        var state = fieldValue(form, '.groups-poll-state-input');
+        if (!optionId || (state !== 'on' && state !== 'off')) {
+            return;
+        }
+        var multiple = poll.dataset.multiple === '1';
+        var memberScope = poll.dataset.ownByMember !== undefined;
+        var forms = [...poll.querySelectorAll('.groups-poll-form')];
+
+        /** @type {Record<string, number[]>} */
+        var ownByMember = {};
+        var voter = '';
+        if (memberScope) {
+            voter = fieldValue(form, '.groups-poll-voter-input');
+            if (!voter) {
+                return;
+            }
+            try {
+                var parsed = JSON.parse(poll.dataset.ownByMember || '{}');
+                // json_encode() writes an empty PHP array as [].
+                ownByMember = parsed && !Array.isArray(parsed) ? parsed : {};
+            } catch {
+                return;
+            }
+        }
+        var pressed = function (/** @type {Element} */ pollForm) {
+            return pollForm.querySelector('button')?.getAttribute('aria-pressed') === 'true';
+        };
+        var held = memberScope
+            ? (Array.isArray(ownByMember[voter]) ? ownByMember[voter].map(Number) : [])
+            : forms.filter(pressed).map(optionOf);
+        var next = held;
+        if (state === 'on' && !held.includes(optionId)) {
+            next = multiple ? held.concat([optionId]) : [optionId];
+        } else if (state === 'off' && multiple) {
+            next = held.filter(function (id) { return id !== optionId; });
+        }
+        if (next === held) {
+            return;
+        }
+
+        if (memberScope) {
+            ownByMember[voter] = next;
+            poll.dataset.ownByMember = JSON.stringify(ownByMember);
+        }
+        // What lights a button: every ballot the viewer's members hold,
+        // the same union the server renders (`is_own`).
+        /** @type {number[]} */
+        var lit = memberScope
+            ? Object.keys(ownByMember).reduce(function (all, member) {
+                return all.concat((ownByMember[member] || []).map(Number));
+            }, /** @type {number[]} */ ([]))
+            : next;
+
+        var totalField = /** @type {HTMLElement|null} */ (poll.querySelector('.groups-poll-total'));
+        var total = totalField ? Number(totalField.dataset.total || 0) : NaN;
+        total += (next.length > 0 ? 1 : 0) - (held.length > 0 ? 1 : 0);
+
+        forms.forEach(function (pollForm) {
+            var id = optionOf(pollForm);
+            var button = pollForm.querySelector('button');
+            var isLit = lit.includes(id);
+            button?.classList.toggle('btn-primary', isLit);
+            button?.classList.toggle('btn-outline-secondary', !isLit);
+            button?.setAttribute('aria-pressed', isLit ? 'true' : 'false');
+
+            var stateField = /** @type {HTMLInputElement|null} */ (pollForm.querySelector('.groups-poll-state-input'));
+            var formVoter = fieldValue(pollForm, '.groups-poll-voter-input');
+            if (stateField && (!memberScope || formVoter)) {
+                var holds = memberScope ? (ownByMember[formVoter] || []).map(Number).includes(id) : next.includes(id);
+                stateField.value = holds ? 'off' : 'on';
+            }
+
+            var count = pollForm.querySelector('.groups-poll-count');
+            if (!count || Number.isNaN(total)) {
+                return;
+            }
+            var votes = (parseInt(count.textContent || '0', 10) || 0)
+                + (next.includes(id) ? 1 : 0) - (held.includes(id) ? 1 : 0);
+            var percent = total > 0 ? Math.min(100, Math.round(votes * 100 / total)) : 0;
+            count.textContent = votes + ' · ' + percent + ' %';
+            var bar = /** @type {HTMLElement|null} */ (pollForm.parentElement?.querySelector('.progress-bar') ?? null);
+            if (bar) {
+                bar.style.width = percent + '%';
+            }
+        });
+
+        if (totalField && !Number.isNaN(total)) {
+            var noun = totalField.dataset.noun || 'personne';
+            totalField.dataset.total = String(total);
+            totalField.textContent = total + ' ' + noun + (total > 1 ? 's ont' : ' a') + ' répondu';
+        }
     }
 
     // The shared "who…?" dialog: a reaction tally's "who reacted, and

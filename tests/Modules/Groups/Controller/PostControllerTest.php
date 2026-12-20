@@ -1427,6 +1427,28 @@ class PostControllerTest extends TestCase
     }
 
     /**
+     * What groups.js recomputes a vote from before the server has answered
+     * (issue #1896): the respondents behind the sentence, the noun it uses,
+     * and each option's own count — all as the server rendered them.
+     */
+    public function testThePollCarriesTheNumbersAVoteIsRedrawnFrom(): void
+    {
+        $postId = $this->seedPostWithPoll();
+        $options = $this->pollOptionsOf($postId);
+        $this->withCsrf(['option_id' => (string) $options[0]['id'], 'state' => 'on']);
+
+        $html = json_decode($this->controller([$this->otherMemberId], self::OTHER_ACCOUNT)
+            ->vote($this->ajaxRequest(), $this->params($postId))->getBody(), true)['html'];
+
+        $this->assertStringContainsString(
+            '<span class="groups-poll-total" data-total="1" data-noun="personne">1 personne a répondu</span>',
+            $html
+        );
+        $this->assertSame(1, substr_count($html, '<span class="small ms-2 groups-poll-count">1 · 100 %</span>'));
+        $this->assertSame(1, substr_count($html, '<span class="small ms-2 groups-poll-count">0 · 0 %</span>'));
+    }
+
+    /**
      * The refreshed poll names, on each option, the state its button asks
      * for (issue #1896): "off" on the answer just given, "on" on the other
      * — and a second "on" for the same option changes nothing.

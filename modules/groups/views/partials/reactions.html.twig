@@ -9,10 +9,12 @@
   variant used under a reply.
 
   Every button is a real form POST, so this works with no JavaScript at
-  all; groups.js upgrades the same POST to a fetch() and swaps this whole
-  div with the server's freshly rendered response (Controller\
-  ReactionController), so a reaction never reloads the page but still
-  waits for the server's answer before showing anything new. The tally
+  all; groups.js upgrades the same POST to a fetch(), shows the new
+  state at once (issue #1896: the tally redrawn from data-reaction-key
+  and the buttons' own emoji, data-reactors-url for a tally that did not
+  exist yet), and swaps this whole div with the server's freshly
+  rendered response (Controller\ReactionController) once every request
+  on it has been answered, so a reaction never reloads the page. The tally
   itself is a plain, unstyled <button> with no JS at all: nothing here
   breaks if groups.js never loads, it just stops being clickable.
 #}
@@ -23,13 +25,14 @@
   everywhere else is owned by `.groups-reactions` in that same file, the
   same ownership `display` already moved there for the two blocks below.
 #}
-<div class="groups-reactions{{ compact ? ' groups-reactions-compact' : ' groups-post-action-line' }} d-flex align-items-center gap-1">
+<div class="groups-reactions{{ compact ? ' groups-reactions-compact' : ' groups-post-action-line' }} d-flex align-items-center gap-1"
+     data-reactors-url="{{ reactors_url }}">
     {% if summary.entries is not empty %}
         <button type="button" class="groups-reaction-tally btn btn-link p-0 border-0 d-inline-flex align-items-center gap-1 text-decoration-none"
                 data-reactors-url="{{ reactors_url }}" aria-haspopup="dialog">
             {% for entry in summary.entries %}
                 <span class="groups-reaction-count{{ entry.is_own ? ' groups-reaction-own' : '' }}"
-                      title="{{ entry.count }}">
+                      title="{{ entry.count }}" data-reaction-key="{{ entry.key }}">
                     <span aria-hidden="true">{{ entry.emoji }}</span>{{ entry.count }}
                 </span>
             {% endfor %}

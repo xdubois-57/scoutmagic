@@ -92,6 +92,40 @@ const UNSENT_DRAFT = 'Brouillon jamais publié, à retrouver au retour.';
 const POST_BODY = '[id^="post-body-"]';
 
 
+/**
+ * Holds every request matching `pattern` until release() — the "slow
+ * connection" an optimistic screen has to be ahead of (issue #1896).
+ * release() lets the held ones through and stops holding.
+ *
+ * @param {import('@playwright/test').Page} page
+ * @param {string} pattern
+ */
+async function holdRequests(page, pattern) {
+    /** @type {() => void} */
+    let open = () => {};
+    const opened = new Promise((resolve) => { open = () => resolve(undefined); });
+    /** @type {Promise<void>[]} */
+    const held = [];
+    /** @param {import('@playwright/test').Route} route */
+    const handler = (route) => {
+        const passed = opened.then(() => route.continue());
+        held.push(passed);
+        return passed;
+    };
+    await page.route(pattern, handler);
+
+    return {
+        // Let them through, and only then stop holding: a route removed
+        // while one of its requests still waits hands that request on by
+        // itself, and the continue() above then finds it already handled.
+        release: async () => {
+            open();
+            await Promise.all(held);
+            await page.unroute(pattern, handler);
+        },
+    };
+}
+
 test('a member writes in a discussion group: a message, a link, a poll, a reply and a reaction', async ({ page }) => {
     /** @type {string[]} */
     const serverErrors = [];
@@ -286,10 +320,19 @@ test('a member writes in a discussion group: a message, a link, a poll, a reply 
     await expect(poll).toContainText(POLL_QUESTION);
     await expect(poll).toContainText('0 personne a répondu');
 
+    // The answer shows at once (issue #1896): the vote is held back at
+    // the network until the screen already says it — the pressed option,
+    // the count and the respondents — then let through.
+    const heldVote = await holdRequests(page, '**/posts/*/vote');
     await poll.getByRole('button', { name: /Oui, je viens/ }).click();
-    // The whole poll block is swapped for the server's freshly tallied
-    // one, so the count is the server's answer and not an optimistic
-    // client-side guess.
+    await expect(poll.getByRole('button', { name: /Oui, je viens/ })).toHaveAttribute('aria-pressed', 'true');
+    await expect(poll).toContainText('1 personne a répondu');
+    await expect(poll).toHaveAttribute('aria-busy', 'true');
+    await heldVote.release();
+    // Then the whole poll block is swapped for the server's freshly
+    // tallied one, which carries no busy mark: from here on the count is
+    // the server's answer.
+    await expect(pollPost.locator('.groups-poll')).not.toHaveAttribute('aria-busy', 'true');
     await expect(pollPost.locator('.groups-poll')).toContainText('1 personne a répondu');
     await expect(pollPost.locator('.groups-poll')).toContainText('100 %');
 
@@ -363,9 +406,15 @@ test('a member writes in a discussion group: a message, a link, a poll, a reply 
     // server first served. It rendered empty once, and `fetch('')` fetched
     // the current page and left the dialog spinning; nothing outside a
     // browser could see that.
+    // Drawn at once too, while the request is held back (issue #1896).
+    const heldReaction = await holdRequests(page, '**/posts/*/react');
     await firstPost.locator('.groups-reactions').first().getByRole('button', { name: 'Réagir : thumbs_up' })
         .click();
     const tally = firstPost.locator('.groups-reaction-tally').first();
+    await expect(tally).toContainText('1');
+    await expect(firstPost.locator('.groups-reactions').first()).toHaveAttribute('aria-busy', 'true');
+    await heldReaction.release();
+    await expect(firstPost.locator('.groups-reactions').first()).not.toHaveAttribute('aria-busy', 'true');
     await expect(tally).toContainText('1');
 
     const dialog = await openModal(page, 'groups-detail-modal', () => tally.click());

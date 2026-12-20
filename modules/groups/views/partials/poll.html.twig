@@ -7,9 +7,14 @@
   nothing at all.
 
   Every option is a real form POST, so voting works with no JavaScript;
-  groups.js upgrades the same POST to a fetch() and swaps this whole
-  block with the server's freshly rendered response, exactly as it does
-  for a reaction. `can_vote` is the group's own canPost() answer — a
+  groups.js upgrades the same POST to a fetch(), shows the answer at
+  once — the pressed buttons, each option's count and percentage, and
+  the number of respondents, recomputed from what this block already
+  shows (`groups-poll-count`, `groups-poll-total` and its data-total) by
+  the same rule as Service\PollService::forPosts() — and swaps this whole
+  block with the server's freshly rendered response once every request
+  on it has been answered, exactly as it does for a reaction (issue
+  #1896). `can_vote` is the group's own canPost() answer — a
   closed group or a past scout year shows the results and no buttons.
 
   Two things the poll's own settings change here (schema.sql):
@@ -133,7 +138,7 @@
                                 class="btn btn-sm w-100 text-start d-flex align-items-center justify-content-between {{ option.is_own ? 'btn-primary' : 'btn-outline-secondary' }}"
                                 aria-pressed="{{ option.is_own ? 'true' : 'false' }}">
                             <span>{{ option.label }}</span>
-                            <span class="small ms-2">{{ option.votes }} · {{ option.percent }} %</span>
+                            <span class="small ms-2 groups-poll-count">{{ option.votes }} · {{ option.percent }} %</span>
                         </button>
                     </form>
                 {% else %}
@@ -161,6 +166,6 @@
           output, not three (a test reads it, and so does a screen
           reader).
         #}
-        <p class="text-body-tertiary mb-0 mt-2" style="font-size:0.75rem;">{{ poll.total }} {{ is_member_scope ? 'membre' : 'personne' }}{{ poll.total > 1 ? 's' : '' }} {{ poll.total > 1 ? 'ont' : 'a' }} répondu{% if can_vote %} · {{ poll.allow_multiple ? 'plusieurs choix possibles' : 'un seul choix, modifiable' }}{% endif %}</p>
+        <p class="text-body-tertiary mb-0 mt-2" style="font-size:0.75rem;"><span class="groups-poll-total" data-total="{{ poll.total }}" data-noun="{{ is_member_scope ? 'membre' : 'personne' }}">{{ poll.total }} {{ is_member_scope ? 'membre' : 'personne' }}{{ poll.total > 1 ? 's' : '' }} {{ poll.total > 1 ? 'ont' : 'a' }} répondu</span>{% if can_vote %} · {{ poll.allow_multiple ? 'plusieurs choix possibles' : 'un seul choix, modifiable' }}{% endif %}</p>
     </div>
 {% endif %}

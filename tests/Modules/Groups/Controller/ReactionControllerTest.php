@@ -274,6 +274,24 @@ class ReactionControllerTest extends GroupsControllerTestCase
         $this->assertSame('heart', $this->postReactionKey($sibling));
     }
 
+    /**
+     * What groups.js redraws a tally from before the server has answered
+     * (issue #1896): each entry's key, and the "who reacted" URL on the
+     * block itself, for a tally that does not exist yet.
+     */
+    public function testTheFragmentCarriesWhatATallyIsRedrawnFrom(): void
+    {
+        $this->withCsrf(['reaction' => 'heart', 'state' => 'on']);
+        $body = json_decode($this->controller([$this->memberId])->react($this->ajaxRequest(), $this->params($this->postId))->getBody(), true);
+
+        $this->assertMatchesRegularExpression(
+            '/<div class="groups-reactions[^"]*"\s+data-reactors-url="\/groups\/' . $this->groupId
+                . '\/posts\/' . $this->postId . '\/reactions">/',
+            $body['html']
+        );
+        $this->assertMatchesRegularExpression('/title="1" data-reaction-key="heart">/', $body['html']);
+    }
+
     public function testAMemberMayReactOnAReply(): void
     {
         $this->withCsrf(['reaction' => 'clap']);
