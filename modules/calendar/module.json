@@ -99,6 +99,15 @@
       "label": ""
     },
     {
+      "path": "/chefs/calendar/adresse",
+      "method": "GET",
+      "controller": "Modules\\Calendar\\Controller\\CalendarChiefController",
+      "action": "locateAddress",
+      "menu": "espace_chefs",
+      "role_min": "chief",
+      "label": ""
+    },
+    {
       "path": "/chefs/calendar/event-delete",
       "method": "POST",
       "controller": "Modules\\Calendar\\Controller\\CalendarChiefController",

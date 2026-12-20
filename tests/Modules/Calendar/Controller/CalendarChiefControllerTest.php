@@ -716,6 +716,111 @@ class CalendarChiefControllerTest extends TestCase
      * The add/edit dialog's own calendar <select>, isolated from the page's
      * calendar picker — two different lists with two different rules.
      */
+    /**
+     * #1894: the map button right of « Localisation », and the map dialog it
+     * opens — a <template> the script clones at each opening. No lookup
+     * route without geocoding: the map still takes a point by hand.
+     */
+    public function testTheDialogOffersTheMapNextToTheLocation(): void
+    {
+        $body = $this->controller->index(new Request('GET', '/chefs/calendar', [], [], [], []), [])->getBody();
+
+        $this->assertStringContainsString('id="event-location-map"', $body);
+        $this->assertStringContainsString('aria-label="Placer la localisation sur la carte"', $body);
+        $this->assertStringContainsString('id="eventMapModal"', $body);
+        $this->assertMatchesRegularExpression('/<template id="event-map-template">\s*<fieldset[^>]*data-point-picker/', $body);
+        $this->assertStringContainsString('data-address-field="event-map-location"', $body);
+        $this->assertStringNotContainsString('data-locate-url', $body);
+        $this->assertStringContainsString('/assets/js/point-picker.js', $body);
+        $this->assertStringContainsString('/assets/vendor/leaflet/leaflet.js', $body);
+    }
+
+    public function testTheEditDialogReopensOnTheSavedPoint(): void
+    {
+        $sectionId = $this->createSection('BAL01', 'Renards');
+        $this->makeAnimateurOf($sectionId);
+        $this->calendarService->ensureSectionCalendars();
+        $calendar = $this->calendarRepository->findBySectionId($sectionId);
+        $eventId = $this->eventRepository->create($calendar->id, 'Sortie', '2099-01-10', null, null, null, 'Ohain', null, null);
+        $this->eventRepository->points()->setManual($eventId, new \Core\Geo\GeoPoint(50.704128, 4.452134), new \DateTimeImmutable());
+
+        $body = $this->controller->index(
+            new Request('GET', '/chefs/calendar', ['calendar' => (string) $calendar->id, 'month' => '2099-01'], [], [], []),
+            []
+        )->getBody();
+
+        $this->assertStringContainsString('data-latitude="50.704128"', $body);
+        $this->assertStringContainsString('data-longitude="4.452134"', $body);
+        $this->assertStringContainsString('data-point-manual="1"', $body);
+    }
+
+    public function testCreateEventSavesThePointPlacedOnTheMap(): void
+    {
+        $sectionId = $this->createSection('BAL01', 'Renards');
+        $this->makeAnimateurOf($sectionId);
+        $this->calendarService->ensureSectionCalendars();
+        $calendar = $this->calendarRepository->findBySectionId($sectionId);
+        $token = bin2hex(random_bytes(32));
+        $_SESSION['_csrf_token'] = $token;
+
+        $response = $this->controller->createEvent($this->createJsonRequest([
+            'calendar_id' => $calendar->id,
+            'title' => 'Sortie',
+            'start_date' => '2099-03-15',
+            'location' => 'Ohain',
+            'latitude' => '50.704128',
+            'longitude' => '4,452134',
+            'point_automatic' => '0',
+            'point_address' => '',
+            'point_manual' => '1',
+            'point_reset' => '0',
+            '_csrf_token' => $token,
+        ]), []);
+
+        $decoded = json_decode($response->getBody(), true);
+        $this->assertTrue($decoded['success']);
+        $event = $this->eventRepository->findById((int) $decoded['event_id']);
+        $this->assertSame('50.704128, 4.452134', $event?->point?->line());
+        $this->assertTrue($event?->pointIsManual);
+    }
+
+    /** Coordinates are checked on the server: bounds, and both or neither. */
+    public function testCoordinatesThatAreNotAPointAreRefusedAndNothingIsCreated(): void
+    {
+        $sectionId = $this->createSection('BAL01', 'Renards');
+        $this->makeAnimateurOf($sectionId);
+        $this->calendarService->ensureSectionCalendars();
+        $calendar = $this->calendarRepository->findBySectionId($sectionId);
+        $token = bin2hex(random_bytes(32));
+        $_SESSION['_csrf_token'] = $token;
+
+        foreach ([['95', '4.4'], ['50.7', ''], ['nord', '4.4']] as [$latitude, $longitude]) {
+            $response = $this->controller->createEvent($this->createJsonRequest([
+                'calendar_id' => $calendar->id,
+                'title' => 'Sortie',
+                'start_date' => '2099-03-15',
+                'latitude' => $latitude,
+                'longitude' => $longitude,
+                'point_manual' => '1',
+                '_csrf_token' => $token,
+            ]), []);
+
+            $this->assertSame(400, $response->getStatusCode(), $latitude . ';' . $longitude);
+            $this->assertNotSame('', (string) json_decode($response->getBody(), true)['error']);
+        }
+        $this->assertFalse($this->eventRepository->calendarHasEvents($calendar->id));
+    }
+
+    public function testTheAddressLookupWithoutGeocodingSaysItIsUnavailable(): void
+    {
+        $response = $this->controller->locateAddress(new Request('GET', '/chefs/calendar/adresse', ['q' => 'Ohain'], [], [], []), []);
+
+        $this->assertSame(
+            ['success' => true, 'found' => false, 'reason' => \Core\Geo\AddressLookup::UNAVAILABLE],
+            json_decode($response->getBody(), true)
+        );
+    }
+
     private function dialogCalendarSelect(string $body): string
     {
         $start = strpos($body, 'id="event-calendar"');

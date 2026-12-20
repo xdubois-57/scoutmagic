@@ -802,6 +802,13 @@ class CalendarService implements
                 'location' => $event->location ?? '',
                 'description' => $event->description ?? '',
             ];
+            if ($forEditor) {
+                // The edit dialog's map (#1894) reopens on the saved point,
+                // and knows whether a human placed it.
+                $data['latitude'] = $event->point !== null ? sprintf('%.6F', $event->point->latitude) : '';
+                $data['longitude'] = $event->point !== null ? sprintf('%.6F', $event->point->longitude) : '';
+                $data['point-manual'] = $event->pointIsManual ? '1' : '0';
+            }
 
             if ($viewerRole !== null && $this->retroEventLinkLookup !== null) {
                 if ($forEditor) {

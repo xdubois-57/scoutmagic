@@ -228,6 +228,13 @@ describe('calendar-chief.js: adding an event', () => {
             end_time: '17:00',
             location: 'Local',
             description: '',
+            // No point chosen: the six picker fields, empty (#1894).
+            latitude: '',
+            longitude: '',
+            point_automatic: '0',
+            point_address: '',
+            point_manual: '0',
+            point_reset: '0',
             auto_create_retro: false,
             _csrf_token: 'tok',
         }]);

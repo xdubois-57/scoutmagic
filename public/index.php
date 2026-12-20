@@ -8566,7 +8566,15 @@ if ($isEnabled('calendar')) {
             $journalService,
             $settingService,
             $moduleManager,
-            $sectionStaffAuthorizationService
+            $sectionStaffAuthorizationService,
+            // The event dialog's live lookup (#1894), under the same switch
+            // as the background geocoding: off means neither ever asks.
+            (string) $settingService->get('calendar_geocoding_enabled', 'calendar', '1') === '1'
+                ? new \Core\Geo\AddressLocator(
+                    $pdo,
+                    new \Core\Geo\GeocodingService((string) ($settingService->get('base_url') ?? ''))
+                )
+                : null
         )
     );
     $frontController->registerController(

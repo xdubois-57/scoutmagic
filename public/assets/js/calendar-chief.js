@@ -52,6 +52,20 @@
     var retroLinkWrap = document.getElementById('event-retro-link-wrap');
     var retroLinkAnchor = /** @type {HTMLAnchorElement} */ (document.getElementById('event-retro-link'));
 
+    // The location's point (#1894): a map button right of the field opens
+    // #eventMapModal. The choice lives in `point` until the event is saved —
+    // confirming the map changes this form only, cancelling it keeps the
+    // previous choice, and cancelling the event dialog saves nothing.
+    var mapButton = document.getElementById('event-location-map');
+    var pointStatus = document.getElementById('event-point-status');
+    var mapModalEl = document.getElementById('eventMapModal');
+    var mapTemplate = /** @type {HTMLTemplateElement|null} */ (document.getElementById('event-map-template'));
+    var mapSlot = document.getElementById('event-map-slot');
+    var mapLocation = /** @type {HTMLInputElement|null} */ (document.getElementById('event-map-location'));
+    var mapLocationText = document.getElementById('event-map-location-text');
+    var mapStatus = document.getElementById('event-map-status');
+    var mapConfirm = document.getElementById('event-map-confirm');
+
     var pageData = window.ScoutMagicApi.pageData('calendar-chief-data') || {};
     var defaultTitle = pageData.defaultTitle || '';
     var defaultStartTime = pageData.defaultStartTime || '';
@@ -73,6 +87,201 @@
     }
 
     var modal = window.bootstrap ? new window.bootstrap.Modal(eventModalEl) : null;
+    var mapModal = window.bootstrap && mapModalEl ? new window.bootstrap.Modal(mapModalEl) : null;
+
+    /**
+     * The six fields of the core's point picker, as the event form will post
+     * them (Core\Geo\PointSubmission reads them back).
+     *
+     * @typedef {{latitude: string, longitude: string, automatic: string,
+     *   address: string, manual: string, reset: string}} EventPoint
+     */
+
+    /** @returns {EventPoint} */
+    function noPoint() {
+        return { latitude: '', longitude: '', automatic: '0', address: '', manual: '0', reset: '0' };
+    }
+
+    /** @type {EventPoint} */
+    var point = noPoint();
+
+    /**
+     * Close enough to the server's TextNormalizerService::fold() for a
+     * sentence: the server decides, this only announces.
+     *
+     * @param {string} text
+     * @returns {string}
+     */
+    function fold(text) {
+        return String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+            .trim().replace(/\s+/g, ' ').toLowerCase();
+    }
+
+    /**
+     * The sentence under the location field: whether the event has a point,
+     * where it comes from — and that a point found for ANOTHER text will not
+     * be kept, rather than letting it be saved in silence.
+     *
+     * @returns {void}
+     */
+    function describePoint() {
+        if (!pointStatus) return;
+        var text;
+        if (point.latitude === '' || point.longitude === '') {
+            text = 'Aucun point sur la carte.';
+        } else if (point.automatic === '1' && fold(point.address) !== fold(locationInput.value)) {
+            text = 'Le point trouvé correspondait à une autre localisation : il ne sera pas gardé. '
+                + 'Rouvrez la carte pour en placer un.';
+        } else {
+            var where = ' (' + point.latitude + ', ' + point.longitude + ').';
+            text = point.automatic === '1'
+                ? 'Point trouvé depuis la localisation' + where
+                : 'Point placé sur la carte' + where;
+        }
+        pointStatus.textContent = text;
+    }
+
+    /**
+     * @param {DOMStringMap} dataset a grid bar's data-* attributes
+     * @returns {EventPoint}
+     */
+    function savedPoint(dataset) {
+        var latitude = dataset.latitude || '';
+        var longitude = dataset.longitude || '';
+        if (latitude === '' || longitude === '') return noPoint();
+        var manual = dataset.pointManual === '1';
+        return {
+            latitude: latitude,
+            longitude: longitude,
+            automatic: manual ? '0' : '1',
+            // An automatic point is the saved text's: the dialog compares it
+            // with the text as it is now.
+            address: manual ? '' : (dataset.location || ''),
+            manual: manual ? '1' : '0',
+            reset: '0'
+        };
+    }
+
+    /**
+     * @param {Element} box
+     * @param {string} selector
+     * @returns {HTMLInputElement|null}
+     */
+    function field(box, selector) {
+        return /** @type {HTMLInputElement|null} */ (box.querySelector(selector));
+    }
+
+    /** @returns {HTMLElement|null} the picker of the map dialog now open */
+    function mapBox() {
+        return mapSlot ? /** @type {HTMLElement|null} */ (mapSlot.querySelector('[data-point-picker]')) : null;
+    }
+
+    /**
+     * A fresh picker at every opening — the core wires each box once —
+     * holding the event form's current choice, and looking up the location
+     * text as it stands in the form, saved or not.
+     *
+     * @returns {void}
+     */
+    function fillMap() {
+        if (!mapSlot || !mapTemplate || !mapLocation) return;
+        mapLocation.value = locationInput.value.trim();
+        if (mapLocationText) {
+            mapLocationText.textContent = mapLocation.value || '(vide : placez le point à la main)';
+        }
+        if (mapStatus) {
+            mapStatus.textContent = '';
+            mapStatus.classList.add('d-none');
+        }
+        mapSlot.replaceChildren(mapTemplate.content.cloneNode(true));
+        var box = mapBox();
+        if (!box) return;
+        box.dataset.manual = point.manual;
+        /** @type {Array<[string, string]>} */ ([
+            ['[data-point-picker-latitude]', point.latitude],
+            ['[data-point-picker-longitude]', point.longitude],
+            ['[data-point-picker-automatic]', point.automatic],
+            ['[data-point-picker-address]', point.address],
+            ['[data-point-picker-manual]', point.manual],
+            ['[data-point-picker-reset]', point.reset]
+        ]).forEach(function (pair) {
+            var input = field(box, pair[0]);
+            if (input) input.value = pair[1];
+        });
+    }
+
+    /** @returns {void} */
+    function wireMap() {
+        var handle = window.ScoutMagicPointPicker ? window.ScoutMagicPointPicker.wire(mapBox()) : null;
+        if (handle) handle.refresh();
+    }
+
+    /**
+     * « Utiliser ce point »: the picker's state becomes the event form's.
+     *
+     * @returns {void}
+     */
+    function confirmMap() {
+        var box = mapBox();
+        if (box) {
+            point = {
+                latitude: (field(box, '[data-point-picker-latitude]')?.value || '').trim(),
+                longitude: (field(box, '[data-point-picker-longitude]')?.value || '').trim(),
+                automatic: field(box, '[data-point-picker-automatic]')?.value || '0',
+                address: field(box, '[data-point-picker-address]')?.value || '',
+                manual: field(box, '[data-point-picker-manual]')?.value || '0',
+                reset: field(box, '[data-point-picker-reset]')?.value || '0'
+            };
+            describePoint();
+        }
+        closeMap();
+    }
+
+    /**
+     * The event dialog gives way to the map's — Bootstrap does not stack
+     * modals — and comes back when the map closes, its fields untouched.
+     *
+     * @returns {void}
+     */
+    function openMap() {
+        if (!mapModalEl) return;
+        fillMap();
+        if (modal && mapModal) {
+            eventModalEl.addEventListener('hidden.bs.modal', function () {
+                mapModal.show();
+            }, { once: true });
+            modal.hide();
+        } else {
+            eventModalEl.classList.remove('show');
+            mapModalEl.classList.add('show');
+            wireMap();
+        }
+    }
+
+    /** @returns {void} */
+    function closeMap() {
+        if (mapModal) {
+            mapModal.hide();
+        } else if (mapModalEl) {
+            mapModalEl.classList.remove('show');
+            mapClosed();
+        }
+    }
+
+    /** @returns {void} */
+    function mapClosed() {
+        if (mapSlot) mapSlot.replaceChildren();
+        showModal();
+    }
+
+    if (mapButton && mapModalEl) {
+        mapButton.addEventListener('click', openMap);
+        mapModalEl.addEventListener('shown.bs.modal', wireMap);
+        // Confirmed or cancelled, the event dialog comes back.
+        mapModalEl.addEventListener('hidden.bs.modal', mapClosed);
+        if (mapConfirm) mapConfirm.addEventListener('click', confirmMap);
+    }
+    locationInput.addEventListener('input', describePoint);
 
     function showModal() {
         // Without the Bootstrap bundle (a stripped page, or jsdom) the
@@ -125,6 +334,8 @@
         endTimeInput.value = defaultEndTime;
         locationInput.value = defaultLocation;
         descriptionInput.value = '';
+        point = noPoint();
+        describePoint();
         modalTitle.textContent = 'Ajouter un évènement';
         submitBtn.textContent = 'Ajouter';
         deleteBtn.classList.add('d-none');
@@ -154,6 +365,8 @@
         endTimeInput.value = dataset.endTime || '';
         locationInput.value = dataset.location;
         descriptionInput.value = dataset.description;
+        point = savedPoint(dataset);
+        describePoint();
         modalTitle.textContent = "Modifier l'évènement";
         submitBtn.textContent = 'Enregistrer';
         deleteBtn.classList.remove('d-none');
@@ -220,7 +433,13 @@
             start_time: startTimeInput.value,
             end_time: endTimeInput.value,
             location: locationInput.value,
-            description: descriptionInput.value
+            description: descriptionInput.value,
+            latitude: point.latitude,
+            longitude: point.longitude,
+            point_automatic: point.automatic,
+            point_address: point.address,
+            point_manual: point.manual,
+            point_reset: point.reset
         });
         if (retroAutoCreateWrap && !retroAutoCreateWrap.classList.contains('d-none')) {
             payload.auto_create_retro = retroAutoCreateInput.checked;

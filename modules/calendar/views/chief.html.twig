@@ -3,6 +3,8 @@
 {% block title %}Calendrier — {{ site_name }}{% endblock %}
 
 {% block stylesheets %}
+<link rel="stylesheet" href="{{ asset('/assets/vendor/leaflet/leaflet.css') }}">
+{# components.css also gives the map dialog its height (.point-picker-map). #}
 <link rel="stylesheet" href="{{ asset('/assets/css/components.css') }}">
 {% endblock %}
 
@@ -102,11 +104,25 @@
                                 </div>
                             {% endfor %}
                         </div>
-                        {% include 'partials/form_field.html.twig' with {
-                            field_id: 'event-location', label: 'Localisation',
-                            size: 'sm', wrapper_class: 'mb-2',
-                            maxlength: constant('Modules\\Calendar\\Service\\CalendarEventService::MAX_LOCATION_LENGTH'),
-                        } only %}
+                        {# The map button sits right of the field (#1894):
+                           it opens #eventMapModal on the text as typed, and
+                           confirming there only changes this form — the
+                           point is saved with the event, never before. #}
+                        <div class="d-flex align-items-end gap-2">
+                            <div class="flex-grow-1">
+                                {% include 'partials/form_field.html.twig' with {
+                                    field_id: 'event-location', label: 'Localisation',
+                                    size: 'sm', wrapper_class: '',
+                                    maxlength: constant('Modules\\Calendar\\Service\\CalendarEventService::MAX_LOCATION_LENGTH'),
+                                    describedby_extra: 'event-point-status',
+                                } only %}
+                            </div>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="event-location-map"
+                                    aria-label="Placer la localisation sur la carte" title="Placer sur la carte">
+                                <i class="bi bi-geo-alt" aria-hidden="true"></i>
+                            </button>
+                        </div>
+                        <p class="form-text small mt-1 mb-2" id="event-point-status" aria-live="polite">Aucun point sur la carte.</p>
                         {% include 'partials/form_field.html.twig' with {
                             field_id: 'event-description', label: 'Description',
                             type: 'textarea', rows: 2, size: 'sm', wrapper_class: 'mb-2',
@@ -136,6 +152,47 @@
                 <button type="submit" class="btn btn-primary" form="event-form" id="event-form-submit">Ajouter</button>
         {% endblock %}
     {% endembed %}
+
+    {# The map dialog (#1894). Shown INSTEAD of the event dialog, never on
+       top of it — Bootstrap does not stack modals — and the event dialog
+       comes back when it closes, its fields as they were. The picker is a
+       <template>: calendar-chief.js clones a fresh one at every opening,
+       filled with the event form's current choice, because the core's
+       point-picker.js wires each box once. Its address field is the hidden
+       #event-map-location, which the script fills with the location text
+       as it stands in the form, saved or not. #}
+    {% embed 'partials/modal.html.twig' with {
+        id: 'eventMapModal',
+        title: 'Placer la localisation sur la carte',
+        size: 'lg',
+        address_lookup: address_lookup,
+    } only %}
+        {% block body %}
+                <p class="small mb-2">
+                    Localisation saisie :
+                    <strong id="event-map-location-text"></strong>
+                </p>
+                <input type="hidden" id="event-map-location" value="">
+                <p class="small text-body-secondary d-none" id="event-map-status" aria-live="polite"></p>
+                <div id="event-map-slot"></div>
+                <template id="event-map-template">
+                    {% include 'partials/point_picker.html.twig' with {
+                        id_prefix: 'event-map',
+                        address_field: 'event-map-location',
+                        address_status: 'event-map-status',
+                        locate_url: address_lookup ? '/chefs/calendar/adresse' : '',
+                        legend: 'Point sur la carte (facultatif)',
+                        pin_label: "Lieu de l'évènement",
+                        address_label: 'Localisation saisie',
+                        help: "Touchez la carte pour placer le point, déplacez-le pour l'ajuster. Le texte de la localisation ne change pas ; le point est enregistré avec l'évènement.",
+                    } only %}
+                </template>
+        {% endblock %}
+        {% block footer %}
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Annuler</button>
+                <button type="button" class="btn btn-primary" id="event-map-confirm">Utiliser ce point</button>
+        {% endblock %}
+    {% endembed %}
 {% endblock %}
 
 {% block scripts %}
@@ -160,5 +217,8 @@
     defaultCalendarId: default_calendar_id
 }|json_encode(json_flags)|raw }}
 </script>
+<script src="{{ asset('/assets/vendor/leaflet/leaflet.js') }}" defer></script>
+<script src="{{ asset('/assets/js/map.js') }}" defer></script>
+<script src="{{ asset('/assets/js/point-picker.js') }}" defer></script>
 <script src="{{ asset('/assets/js/calendar-chief.js') }}" defer></script>
 {% endblock %}
