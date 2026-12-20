@@ -2032,11 +2032,48 @@
      */
     function submitPollVote(form) {
         void askPollVoter(form).then(function (proceed) {
-            if (proceed) {
-                syncPollStateField(form);
-                mutateOptimistically(form, '.groups-poll-form', '.groups-poll', applyPollVote);
+            var live = proceed ? livePollForm(form) : null;
+            if (live) {
+                syncPollStateField(live);
+                mutateOptimistically(live, '.groups-poll-form', '.groups-poll', applyPollVote);
             }
         });
+    }
+
+    /**
+     * The form a vote is cast with once the "whose answer?" dialog has
+     * closed (issue #1896): while it was open, an earlier vote on the same
+     * poll may have been answered and the whole block redrawn, leaving
+     * `form` in a block that is no longer on the page — and that block's
+     * markup must never become a checkpoint again. The same option's form
+     * in the live block takes the voter chosen; null when the option is
+     * not on the page any more, and nothing is sent.
+     *
+     * @param {HTMLFormElement} form
+     * @returns {HTMLFormElement|null}
+     */
+    function livePollForm(form) {
+        if (form.isConnected) {
+            return form;
+        }
+        var action = form.getAttribute('action');
+        var optionId = fieldValue(form, 'input[name="option_id"]');
+        var live = /** @type {HTMLFormElement[]} */ ([...document.querySelectorAll('.groups-poll-form')]).find(
+            function (candidate) {
+                return candidate.getAttribute('action') === action
+                    && fieldValue(candidate, 'input[name="option_id"]') === optionId;
+            }
+        );
+        if (!live) {
+            return null;
+        }
+        var voter = /** @type {HTMLInputElement|null} */ (form.querySelector('.groups-poll-voter-input'));
+        var liveVoter = /** @type {HTMLInputElement|null} */ (live.querySelector('.groups-poll-voter-input'));
+        if (voter && liveVoter) {
+            liveVoter.value = voter.value;
+        }
+
+        return live;
     }
 
     /**
@@ -2185,7 +2222,8 @@
      *     queue: PendingMutation[],
      *     running: boolean,
      *     formSelector: string,
-     *     containerSelector: string
+     *     containerSelector: string,
+     *     container: Element
      * }} MutationQueue
      */
     /** @type {Map<string, MutationQueue>} */
@@ -2254,9 +2292,16 @@
                 queue: [],
                 running: false,
                 formSelector: formSelector,
-                containerSelector: containerSelector
+                containerSelector: containerSelector,
+                container: container
             };
             mutationQueues.set(key, entry);
+        } else if (entry.container !== container) {
+            // Redrawn by something else while requests were out (an edited
+            // reply swaps its whole card, reactions included): that render
+            // is the server's newer word, and the checkpoint from now on.
+            entry.confirmedHtml = container.outerHTML;
+            entry.container = container;
         }
         entry.queue.push({ url: form.action, body: new FormData(form) });
         apply(container, form);
@@ -2298,21 +2343,32 @@
                 return;
             }
             entry.queue.length = 0;
-            settleMutationQueue(key, entry);
+            settleMutationQueue(key, entry, true);
             showFailure(outcome.failure);
         });
     }
 
     /**
+     * The server's answer to the last request replaces the block; after a
+     * failure, the last confirmed state does — unless something else has
+     * redrawn the block since the last tap (an edited reply), which is a
+     * newer server render than any checkpoint held here, and stays.
+     *
      * @param {string} key
      * @param {MutationQueue} entry
+     * @param {boolean} [failed]
      */
-    function settleMutationQueue(key, entry) {
+    function settleMutationQueue(key, entry, failed) {
         mutationQueues.delete(key);
         var container = mutationContainer(key, entry);
-        if (container) {
-            container.outerHTML = entry.confirmedHtml;
+        if (!container) {
+            return;
         }
+        if (failed && container !== entry.container) {
+            container.removeAttribute('aria-busy');
+            return;
+        }
+        container.outerHTML = entry.confirmedHtml;
     }
 
     /**
