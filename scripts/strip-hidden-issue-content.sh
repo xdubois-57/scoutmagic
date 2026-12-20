@@ -520,7 +520,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # text then stops there, so the annotation after it is kept.
             s{(<rp(?=[\s\/>])$attrs>)((?:(?!<rt[\s\/>]|<rp[\s\/>]|</ruby\s*>).)*?)(</rp\s*>|(?=<rt[\s\/>]|<rp[\s\/>]|</ruby\s*>))}{
                 my ($all, $open, $inner, $close) = ($&, $1, $2, $3);
-                $inner =~ /\A\s*[()\[\]（）]\s*\z/ ? $all : $hidden->($open, $inner, $close)
+                $inner =~ /\A\s*[()\[\]\x{FF08}\x{FF09}]\s*\z/ ? $all : $hidden->($open, $inner, $close)
             }gise;
             s{(<(?:video|audio)(?=[\s\/>])$attrs>)(.*?)(</(?:video|audio)\s*>)}{$hidden->($1, $2, $3)}gise;
         }

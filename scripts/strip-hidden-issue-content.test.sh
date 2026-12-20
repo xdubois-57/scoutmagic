@@ -673,6 +673,9 @@ expect "<ruby>x<RP>${M}</RP><rt>y</rt></ruby>" '<ruby>x<RP>texte
 sur deux lignes</RP><rt>y</rt></ruby>'
 expect '<ruby>x<rp>(</rp><rt>y</rt><rp>)</rp></ruby>' '<ruby>x<rp>(</rp><rt>y</rt><rp>)</rp></ruby>'
 expect '<ruby>x<rp></rp><rt>y</rt></ruby>' '<ruby>x<rp></rp><rt>y</rt></ruby>'
+# The fullwidth brackets of Japanese ruby, built from their code points.
+FW_OPEN="$(codepoints ff08)"; FW_CLOSE="$(codepoints ff09)"
+expect "<ruby>漢<rp>${FW_OPEN}</rp><rt>kan</rt><rp>${FW_CLOSE}</rp></ruby>" "<ruby>漢<rp>${FW_OPEN}</rp><rt>kan</rt><rp>${FW_CLOSE}</rp></ruby>"
 expect "<video src=\"/v.mp4\">${M}</video>" '<video src="/v.mp4">texte</video>'
 expect "<video src=\"/v.mp4\" controls>${M}</video>" '<video src="/v.mp4" controls>texte
 sur deux lignes</video>'
