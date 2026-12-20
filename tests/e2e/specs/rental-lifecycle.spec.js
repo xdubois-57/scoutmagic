@@ -88,7 +88,7 @@ import { loginAsAdmin } from '../support/admin-login.js';
 import { openCard } from '../support/collapsible-card.js';
 import { openSectionEditor } from '../support/section-editor.js';
 import { pngBuffer } from '../support/png.js';
-import { giveAssetAddress, giveRenterAddress } from '../support/rental-contract.js';
+import { fillRenterAddress, giveAssetAddress, giveOnSiteContact } from '../support/rental-contract.js';
 import { scaled } from '../support/timeouts.js';
 import { signInventory, signInventoryOnPaper } from '../support/inventory-signing.js';
 import { waitOutHumanCheckDelay } from '../support/human-check.js';
@@ -633,6 +633,8 @@ async function requestTheHall(browser) {
         // without them the form simply does not submit.
         await page.locator('input[name="phone"]').fill('0470 12 34 56');
         await page.locator('input[name="purpose"]').fill('Week-end de section');
+        // The address the contract needs, asked with the request (#1944).
+        await fillRenterAddress(page, 'Rue Haute 12, 1000 Bruxelles');
         await page.locator('input[name="accept_conditions"]').check();
         await page.locator('input[name="accept_privacy"]').check();
 
@@ -648,7 +650,7 @@ async function requestTheHall(browser) {
         const reference = (await heading.textContent()).match(/LOC-[2-9A-HJKMNP-Z]{6}/)[0];
 
         // The contract states the renter's address (issue #977).
-        await giveRenterAddress(page, 'Rue Haute 12, 1000 Bruxelles');
+        await giveOnSiteContact(page, 'Rue Haute 12, 1000 Bruxelles');
 
         return reference;
     } finally {

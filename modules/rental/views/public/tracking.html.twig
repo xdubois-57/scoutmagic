@@ -259,36 +259,41 @@
         {% endif %}
 
         {#
-          **The billing coordinates, asked here and nowhere earlier**
-          (§22.6). A visitor enquiring about a weekend has no reason to
-          type a VAT number, and most renters never need one — so the
-          public request form does not ask, and this block only appears
-          once there is a booking to invoice.
+          **The billing coordinates, corrected here** (§22.6). The public
+          request form asks them since #1944 — the contract needs the
+          address —, so this block mostly shows what the renter gave and lets
+          them fix it; a booking made before then still finds it empty and
+          completes it here. The same fields, from the same partial, and the
+          same rule: the address and the country are required.
 
-          It presents itself as a task while it is empty, and folds away
-          once filled: an open form over data somebody already gave reads
-          as data that was not saved. A manager keeps the right to correct
+          It presents itself as a task while something is still to give,
+          and folds away once done: an open form over data somebody already
+          gave reads as data that was not saved. Since the request brings
+          the address, what is usually left is the responsible person on
+          site, which only this form asks — so the box stays open, « À
+          compléter », until they are named too (#1944 review). A manager keeps the right to correct
           it from their side; this writes the same encrypted columns.
         #}
         {% if not booking.status.isFinal or booking.status.value == 'closed' %}
             {% set billing_is_empty = not (billing.name or billing.address or billing.vat_number
                 or billing.enterprise_number or billing.email or billing.reference
                 or billing.country) %}
-            <div class="card mb-4{{ billing_is_empty ? ' border-primary' }}" id="facturation">
+            {% set billing_to_complete = billing_is_empty or not (on_site_contact.name ?? null) %}
+            <div class="card mb-4{{ billing_to_complete ? ' border-primary' }}" id="facturation">
                 <h2 class="mb-0">
                     <button type="button"
-                            class="btn w-100 d-flex align-items-center gap-2 p-3 text-start{{ billing_is_empty ? '' : ' collapsed' }}"
+                            class="btn w-100 d-flex align-items-center gap-2 p-3 text-start{{ billing_to_complete ? '' : ' collapsed' }}"
                             data-bs-toggle="collapse" data-bs-target="#facturation-body"
-                            aria-expanded="{{ billing_is_empty ? 'true' : 'false' }}"
+                            aria-expanded="{{ billing_to_complete ? 'true' : 'false' }}"
                             aria-controls="facturation-body">
                         <span class="h5 mb-0 flex-grow-1">Vos coordonnées de facturation</span>
                         <span class="text-body-secondary small">
-                            {{ billing_is_empty ? 'À compléter' : 'Enregistrées' }}
+                            {{ billing_to_complete ? 'À compléter' : 'Enregistrées' }}
                         </span>
                         <i class="bi bi-chevron-down text-body-tertiary" aria-hidden="true"></i>
                     </button>
                 </h2>
-                <div class="collapse{{ billing_is_empty ? ' show' }}" id="facturation-body">
+                <div class="collapse{{ billing_to_complete ? ' show' }}" id="facturation-body">
                     <div class="card-body pt-0">
                         <p class="text-body-secondary small">
                             Votre adresse et le responsable du groupe sur place figurent dans le
@@ -300,87 +305,10 @@
                         <form method="post" action="/locations/suivi/{{ booking.id }}/{{ tracking_token }}/facturation"
                               class="row g-2">
                             {{ csrf_field()|raw }}
-                            <div class="col-12 col-md-6">
-                                {% include 'partials/form_field.html.twig' with {
-                                    field_id: 'renter-billing-name',
-                                    field_name: 'billing_name',
-                                    label: 'Raison sociale',
-                                    value: billing.name,
-                                    maxlength: 200,
-                                    size: 'sm',
-                                    wrapper_class: 'mb-0',
-                                } only %}
-                            </div>
-                            <div class="col-12 col-md-6">
-                                {% include 'partials/form_field.html.twig' with {
-                                    field_id: 'renter-billing-email',
-                                    field_name: 'billing_email',
-                                    label: 'Email de facturation',
-                                    type: 'email',
-                                    value: billing.email,
-                                    maxlength: 254,
-                                    size: 'sm',
-                                    wrapper_class: 'mb-0',
-                                } only %}
-                            </div>
-                            <div class="col-12 col-md-8">
-                                {% include 'partials/form_field.html.twig' with {
-                                    field_id: 'renter-billing-address',
-                                    field_name: 'billing_address',
-                                    label: 'Adresse',
-                                    value: billing.address,
-                                    maxlength: 500,
-                                    size: 'sm',
-                                    wrapper_class: 'mb-0',
-                                } only %}
-                            </div>
-                            <div class="col-6 col-md-4">
-                                {% include 'partials/form_field.html.twig' with {
-                                    field_id: 'renter-billing-country',
-                                    field_name: 'billing_country',
-                                    label: 'Pays',
-                                    value: billing.country,
-                                    maxlength: 2,
-                                    help: 'Deux lettres, par exemple BE.',
-                                    placeholder: 'BE',
-                                    size: 'sm',
-                                    wrapper_class: 'mb-0',
-                                } only %}
-                            </div>
-                            <div class="col-6 col-md-4">
-                                {% include 'partials/form_field.html.twig' with {
-                                    field_id: 'renter-billing-vat',
-                                    field_name: 'billing_vat_number',
-                                    label: 'Numéro de TVA',
-                                    value: billing.vat_number,
-                                    maxlength: 32,
-                                    size: 'sm',
-                                    wrapper_class: 'mb-0',
-                                } only %}
-                            </div>
-                            <div class="col-6 col-md-4">
-                                {% include 'partials/form_field.html.twig' with {
-                                    field_id: 'renter-billing-enterprise',
-                                    field_name: 'billing_enterprise_number',
-                                    label: 'Numéro d\'entreprise',
-                                    value: billing.enterprise_number,
-                                    maxlength: 32,
-                                    size: 'sm',
-                                    wrapper_class: 'mb-0',
-                                } only %}
-                            </div>
-                            <div class="col-12 col-md-4">
-                                {% include 'partials/form_field.html.twig' with {
-                                    field_id: 'renter-billing-reference',
-                                    field_name: 'billing_reference',
-                                    label: 'Votre référence',
-                                    value: billing.reference,
-                                    maxlength: 100,
-                                    help: 'Un numéro de bon de commande, si votre comptabilité en demande un.',
-                                    size: 'sm',
-                                    wrapper_class: 'mb-0',
-                                } only %}
-                            </div>
+                            {% include '@rental/partials/billing_fields.html.twig' with {
+                                prefix: 'renter-billing', size: 'sm',
+                                billing: billing|merge({country: billing.country ?: 'BE'}),
+                            } only %}
                             <div class="col-12 col-md-6">
                                 {% include 'partials/form_field.html.twig' with {
                                     field_id: 'renter-on-site-contact-name',

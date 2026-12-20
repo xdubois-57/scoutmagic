@@ -65,11 +65,9 @@ après vous avoir envoyé ce contrat, un e-mail vous le dit.
 
 ## Vos coordonnées de facturation
 
-Votre adresse est indispensable : sans elle, le contrat de location ne
-peut pas être établi. Indiquez aussi le « Responsable du groupe sur
-place », une personne majeure présente pendant tout le séjour. La raison
-sociale et les numéros ne servent que pour une facture au nom d'une
-association ou d'une société.
+Celles de votre demande, à corriger ici au besoin ; l'adresse et le pays
+restent obligatoires pour le contrat. Indiquez aussi le « Responsable du
+groupe sur place », une personne majeure présente pendant tout le séjour.
 
 ## Le lien
 

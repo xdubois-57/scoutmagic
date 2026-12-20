@@ -14,6 +14,7 @@ use Core\Service\DateInput;
 use Modules\Rental\Audit\BookingAudit;
 use Modules\Rental\Availability\Occupancy;
 use Modules\Rental\Availability\OccupancyProvider;
+use Modules\Rental\Booking\BillingIdentity;
 use Modules\Rental\Booking\BookingReference;
 use Modules\Rental\Booking\BookingStatus;
 use Modules\Rental\Booking\HoldOrigin;
@@ -148,6 +149,11 @@ class RentalBookingService implements OccupancyProvider
      * } $acceptances
      * @param (callable(): string[])|null $availableUnderLock The French reasons the range cannot be had, asked
      *     under the asset's lock; empty means free.
+     * @param array<string, ?string>|null $billing What the contract and the invoice are made out to (#1944),
+     *     as `BillingIdentity::fromPosted()` reads it: the address and the country are required and refused
+     *     here when missing or malformed, BEFORE anything is locked or written. Written in the same
+     *     transaction as the booking, so a refusal of either leaves neither — no request, no occupation,
+     *     no notification. The public form always passes it; only fixtures building data omit it.
      * @return array{booking: RentalBooking, tracking_token: string}
      * @throws RentalException
      */
@@ -165,7 +171,8 @@ class RentalBookingService implements OccupancyProvider
         int $automaticHoldDays = self::DEFAULT_AUTOMATIC_HOLD_DAYS,
         ?callable $availableUnderLock = null,
         ?int $requesterAccountId = null,
-        ?string $sourceAddress = null
+        ?string $sourceAddress = null,
+        ?array $billing = null
     ): array {
         $name = trim($renter['name']);
         $email = trim($renter['email']);
@@ -214,6 +221,12 @@ class RentalBookingService implements OccupancyProvider
             throw new RentalException("L'objet de la location est obligatoire.");
         }
 
+        // The billing coordinates the contract needs (#1944), refused here
+        // like the phone above: the form's `required` is a convenience.
+        if ($billing !== null) {
+            BillingIdentity::assertComplete($billing);
+        }
+
         // Both boxes are required, and the second is deliberately NOT framed
         // as consent: the processing is necessary to the booking, and calling
         // it consent would misrepresent the legal basis (§6.13).
@@ -233,7 +246,7 @@ class RentalBookingService implements OccupancyProvider
         $hold = new \ArrayObject(['until' => self::automaticHoldUntil($now, $arrivalDate, $automaticHoldDays)]);
 
         /** @return array{id: int, tracking_token: string} */
-        $write = fn(string $reference): array => $this->bookingRepository->create(
+        $create = fn(string $reference): array => $this->bookingRepository->create(
             $assetId,
             $reference,
             $arrivalDate,
@@ -260,6 +273,20 @@ class RentalBookingService implements OccupancyProvider
             $requesterAccountId,
             $sourceAddress
         );
+
+        // The booking and its billing coordinates as one write (#1944): this
+        // runs inside the asset's lock, whose transaction rolls both back if
+        // either fails — a request is never recorded without the address it
+        // was sent with.
+        /** @return array{id: int, tracking_token: string} */
+        $write = function (string $reference) use ($create, $billing): array {
+            $created = $create($reference);
+            if ($billing !== null) {
+                $this->bookingRepository->saveBillingIdentity($created['id'], $billing);
+            }
+
+            return $created;
+        };
 
         // The source's own lock, before the asset's and never waited for
         // (issue #1399): the source's ceiling crosses the assets, which the

@@ -5072,6 +5072,31 @@ class RentalManagementControllerTest extends TestCase
         $this->assertSame('BE', $identity['country']);
     }
 
+    /**
+     * #1944: the renter's side requires the address and the country, the
+     * manager's does not, as the maintainer decided: a manager completing an
+     * older booking one field at a time is not stopped by the others.
+     */
+    public function testTheManagerMayStillSaveTheBillingWithoutAnAddressOrACountry(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+
+        $this->post('/mes-locations/facturation', 'saveBillingIdentity', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'billing_name' => 'ASBL Les Scouts',
+            'billing_address' => '',
+            'billing_country' => '',
+        ]);
+
+        $this->assertNotSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $identity = $this->bookingRepository->findBillingIdentity($booking->id);
+        $this->assertSame('ASBL Les Scouts', $identity['name']);
+        $this->assertNull($identity['address']);
+        $this->assertNull($identity['country']);
+    }
+
     /** The same form names the group's responsible person on site (issue #977). */
     public function testTheResponsiblePersonOnSiteIsSavedFromTheInvoicePage(): void
     {

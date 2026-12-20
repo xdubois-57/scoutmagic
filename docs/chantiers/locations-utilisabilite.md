@@ -17,9 +17,13 @@ des pages et les libellés français.
 
 Recopié ici pour que ça ne revienne pas par accident.
 
-- **Demander les coordonnées de facturation au formulaire public.** Un
-  visiteur qui se renseigne sur un week-end n'a aucune raison de taper un
-  numéro de TVA, et `specifications.md` §22.6 le posait déjà.
+- ~~**Demander les coordonnées de facturation au formulaire public.**~~
+  Revenu par décision du mainteneur (#1944) : sans l'adresse, le contrat ne
+  s'établit pas, et la plupart des dossiers arrivaient à l'étape du contrat
+  sans elle. L'adresse et le pays sont obligatoires au formulaire public et
+  sur la page de suivi ; la raison sociale, l'email de facturation, les
+  numéros de TVA et d'entreprise et la référence restent facultatifs, et la
+  page « Facture » du gestionnaire laisse tout facultatif.
 - **Un email dédié pour réclamer les coordonnées de facturation**, et toute
   relance à ce sujet.
 - **Les mots-clés rendus en jetons non éditables** dans l'éditeur de texte

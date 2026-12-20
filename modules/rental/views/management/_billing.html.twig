@@ -11,6 +11,11 @@
   box arrives open, as the task it is. collapse-label.js swaps « Modifier »
   and « Replier » with the fold, from the two attributes on the trigger.
 
+  **Asked on the public request since #1944**, address and country
+  required there and on the tracking page. Here everything stays optional,
+  as the maintainer decided: a manager correcting one field of an older
+  booking is not made to type the rest.
+
   **The contract needs the name and the address** (issue #977, annex 8.1
   of the Walloon tourism code): no contract is generated without them, so
   the paragraph under the title says so. The same form names the group's
@@ -44,8 +49,8 @@
     <div class="collapse{{ billing_known ? '' : ' show' }}" id="coordonnees-facturation-body">
         <div class="card-body pt-0">
             <p class="text-body-secondary small">
-                Demandées au moment utile, pas au formulaire public : un visiteur qui se renseigne sur un
-                week-end n'a aucune raison de taper un numéro de TVA. Tout est chiffré au repos.
+                Le locataire les donne dans sa demande et peut les corriger depuis sa page de suivi ;
+                une réservation plus ancienne peut ne pas les avoir. Tout est chiffré au repos.
                 L'adresse est indispensable au contrat de location : sans elle, il ne se génère pas.
             </p>
             <form method="post" action="/mes-locations/facturation" class="row g-2">
