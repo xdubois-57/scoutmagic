@@ -80,6 +80,14 @@ final class CronExecutionFacts
          * existed, is all there is.
          */
         public readonly ?bool $pdfTextIsolated = null,
+        /**
+         * Whether the cron's PHP can draw a PDF page under a time limit
+         * ({@see \Core\File\PdfRasterizer::isBounded()}, issue #1901):
+         * imagick, a working `timeout` and Ghostscript. Without it a PDF
+         * with no text layer is not rasterized at all. Null while an older
+         * measurement, taken before this field existed, is all there is.
+         */
+        public readonly ?bool $pdfRasterBounded = null,
     ) {
     }
 
@@ -104,6 +112,7 @@ final class CronExecutionFacts
             $pdf->detectBackend(),
             RuntimeVersions::measure(),
             (new \Core\File\PdfTextExtractor())->isolates(),
+            (new \Core\File\PdfRasterizer())->isBounded(),
         );
     }
 
@@ -165,6 +174,8 @@ final class CronExecutionFacts
             'proc_open disponible (PHP du cron) : ' . $yesNo($this->pdfProcOpen),
             'Outil de compression PDF (PHP du cron) : ' . $tool,
             'PDF reçus lus dans un processus séparé (PHP du cron) : ' . $yesNo($this->pdfTextIsolated),
+            'PDF sans texte transformés en image sous limite de temps (PHP du cron) : '
+                . $yesNo($this->pdfRasterBounded),
             'Version de PHP (PHP du cron) : ' . ($this->runtime !== null ? $this->runtime->php : 'pas encore mesurée'),
         ];
     }
@@ -247,6 +258,7 @@ final class CronExecutionFacts
             'pdf_backend' => $this->pdfBackend,
             'runtime' => $this->runtime?->toArray(),
             'pdf_text_isolated' => $this->pdfTextIsolated,
+            'pdf_raster_bounded' => $this->pdfRasterBounded,
         ];
     }
 
@@ -277,6 +289,8 @@ final class CronExecutionFacts
             RuntimeVersions::fromArray($data['runtime'] ?? null),
             // Absent from what was stored before #1528: « not measured yet ».
             is_bool($data['pdf_text_isolated'] ?? null) ? $data['pdf_text_isolated'] : null,
+            // Absent from what was stored before #1901: « not measured yet ».
+            is_bool($data['pdf_raster_bounded'] ?? null) ? $data['pdf_raster_bounded'] : null,
         );
     }
 }

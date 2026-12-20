@@ -12,6 +12,7 @@ use Core\File\EncryptedFileStorageService;
 use Core\File\FileRepository;
 use Core\File\PdfRasterizer;
 use Core\File\PdfTextExtractor;
+use Core\Journal\JournalService;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
@@ -165,7 +166,8 @@ class ExtractReceiptDataHandler implements TaskHandlerInterface
                     $attachment->originalFilename,
                     $ocrAvailable,
                     new PdfTextExtractor($context->journal),
-                    $attachmentId
+                    $attachmentId,
+                    $context->journal
                 )
                 : $this->buildImageRequest($content, $attachment->mimeType, $attachment->originalFilename);
         }
@@ -301,7 +303,8 @@ class ExtractReceiptDataHandler implements TaskHandlerInterface
         string $originalFilename,
         bool $ocrAvailable,
         PdfTextExtractor $extractor,
-        int $attachmentId
+        int $attachmentId,
+        ?JournalService $journal = null
     ): ?LlmRequest {
         // Read in a child process where one can be started (issue #1528):
         // a PDF that kills the parser costs that child, not the pass.
@@ -319,7 +322,10 @@ class ExtractReceiptDataHandler implements TaskHandlerInterface
         if (!$ocrAvailable) {
             return null;
         }
-        $image = ($this->rasterizer ?? new PdfRasterizer())->firstPageToJpeg($content);
+        // Drawn under a time limit (issue #1901): a PDF built to keep
+        // Ghostscript busy costs a refusal, journalled, not the pass.
+        $image = ($this->rasterizer ?? new PdfRasterizer($journal))
+            ->firstPageToJpeg($content, ['finance_attachment_id' => $attachmentId]);
         if ($image === null) {
             return null;
         }

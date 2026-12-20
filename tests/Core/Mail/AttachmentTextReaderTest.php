@@ -330,7 +330,7 @@ class AttachmentTextReaderTest extends TestCase
         });
         $rasterizer = new class extends \Core\File\PdfRasterizer {
             public int $calls = 0;
-            public function firstPageToJpeg(string $pdfContent): ?string
+            public function firstPageToJpeg(string $pdfContent, array $context = []): ?string
             {
                 $this->calls++;
                 return 'jpeg-bytes';
@@ -344,6 +344,60 @@ class AttachmentTextReaderTest extends TestCase
             array_map(static fn (LlmRequest $request): string => $request->tier->value, $this->asked),
             $reader->readingFailed(),
         ]);
+    }
+
+    /**
+     * **The mail of issue #1901.** A PDF with no text whose page draws
+     * without end: the render is abandoned at its limit, the model is never
+     * asked, the reading is reported as failed (an installation having a bad
+     * moment, not a document saying nothing) — and the call returns, which
+     * is what lets the pass go on to the tasks behind it.
+     */
+    public function testAPdfThatKeepsGhostscriptBusyEndsTheReadingWithoutCallingTheModel(): void
+    {
+        $rasterizer = new \Core\File\PdfRasterizer(null, 2);
+        if (!$rasterizer->isBounded()) {
+            $this->markTestSkipped('imagick, Ghostscript and a working timeout are required.');
+        }
+        $attachment = $this->store('piege.pdf', 'application/pdf', \Tests\Support\FanOutPdf::build(40));
+        $llm = $this->createStub(LlmConnectorInterface::class);
+        $llm->method('isTierAvailable')->willReturn(true);
+        $llm->method('complete')->willReturnCallback(function (LlmRequest $request): LlmResponse {
+            $this->asked[] = $request;
+            return new LlmResponse('texte', null, 100, 10);
+        });
+        $reader = $this->readerWith($llm, $rasterizer);
+
+        $started = microtime(true);
+        $texts = $reader->readEach([$attachment]);
+
+        self::assertSame([[], [], true], [$texts, $this->asked, $reader->readingFailed()]);
+        self::assertLessThan(10, microtime(true) - $started);
+    }
+
+    /** The journal line of a refused PDF names the message and the attachment, not the file. */
+    public function testTheRasterizerIsToldWhichMessageAndAttachmentItIsReading(): void
+    {
+        $attachment = $this->store('scan.pdf', 'application/pdf', 'no text layer');
+        $llm = $this->createStub(LlmConnectorInterface::class);
+        $llm->method('isTierAvailable')->willReturn(true);
+        $llm->method('complete')->willReturn(new LlmResponse('texte', null, 100, 10));
+        $rasterizer = new class extends \Core\File\PdfRasterizer {
+            /** @var array<string, int|string> */
+            public array $received = [];
+            public function firstPageToJpeg(string $pdfContent, array $context = []): ?string
+            {
+                $this->received = $context;
+                return 'jpeg-bytes';
+            }
+        };
+
+        $this->readerWith($llm, $rasterizer)->readEach([$attachment]);
+
+        self::assertSame(
+            ['message_id' => $attachment->messageId, 'attachment_id' => $attachment->id],
+            $rasterizer->received
+        );
     }
 
     public function testATranscriptionIsBounded(): void
@@ -513,7 +567,7 @@ class AttachmentTextReaderTest extends TestCase
             // the decision to transcribe rather than about Ghostscript
             // being installed.
             $rasterizer ?? new class extends \Core\File\PdfRasterizer {
-                public function firstPageToJpeg(string $pdfContent): ?string
+                public function firstPageToJpeg(string $pdfContent, array $context = []): ?string
                 {
                     return 'jpeg-bytes';
                 }

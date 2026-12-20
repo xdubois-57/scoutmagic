@@ -443,6 +443,35 @@ class FileControllerTest extends TestCase
         $this->assertSame($first->getBody(), $second->getBody());
     }
 
+    /**
+     * Issue #1901: the thumbnail of a PDF is drawn in a web request, so a PDF
+     * built to keep Ghostscript busy used to hold a PHP worker for as long as
+     * the drawing lasted. It is now a 404 within the rasterizer's limit, and
+     * nothing is cached for it.
+     */
+    public function testThumbnailOfAPdfThatKeepsGhostscriptBusyIsA404WithinTheLimit(): void
+    {
+        if (!(new \Core\File\PdfRasterizer())->isBounded()) {
+            $this->markTestSkipped('imagick, Ghostscript and a working timeout are required.');
+        }
+
+        $pdf = \Tests\Support\FanOutPdf::build(40);
+        mkdir($this->storagePath, 0755, true);
+        file_put_contents($this->storagePath . '/piege.pdf', $pdf);
+        $id = $this->fileRepository->create('piege.pdf', 'piege.pdf', 'application/pdf', strlen($pdf), 'public', null, null);
+
+        $started = microtime(true);
+        $response = $this->controller->thumbnail($this->fileRequest(), ['file' => $this->segmentOf($id)]);
+
+        $this->assertSame(404, $response->getStatusCode());
+        $this->assertLessThan(
+            \Core\File\PdfRasterizer::TIMEOUT_SECONDS + 8,
+            microtime(true) - $started,
+            'abandoned at the rasterizer\'s limit, not waited for'
+        );
+        $this->assertFileDoesNotExist(\Core\File\PdfThumbnailCache::pathFor($this->storagePath, $id));
+    }
+
     public function testThumbnailDoesNotCacheAnEncryptedFileAsPlaintext(): void
     {
         if (!class_exists(\Imagick::class)) {

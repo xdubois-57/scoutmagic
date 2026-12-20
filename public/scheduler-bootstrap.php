@@ -884,7 +884,9 @@ function scoutmagicBootstrapScheduler(
                         new \Core\Mail\AttachmentTextReader(
                             $financeStoredFileReader,
                             new \Core\File\PdfTextExtractor($journalService),
-                            $context->getOptional(\Modules\LlmConnector\Api\LlmConnectorInterface::class)
+                            $context->getOptional(\Modules\LlmConnector\Api\LlmConnectorInterface::class),
+                            // Drawn under a time limit (issue #1901).
+                            new \Core\File\PdfRasterizer($journalService)
                         ),
                         // Whether the stored message's box is the treasury's
                         // own — the question the arrival pass is told.
@@ -972,7 +974,9 @@ function scoutmagicBootstrapScheduler(
                                 // The last resort: a scanned contract,
                                 // transcribed at the OCR tier. A PDF that
                                 // carries its own text never costs a call.
-                                $llm
+                                $llm,
+                                // Drawn under a time limit (issue #1901).
+                                new \Core\File\PdfRasterizer($journalService)
                             ),
                             // Every refusal of this path lands in the
                             // journal, named. It is the module's most

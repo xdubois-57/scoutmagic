@@ -10,8 +10,8 @@ paths: /config/maintenance
 related: securite-hebergement, mises-a-jour, actions-planifiees, installation-serveur
 ---
 
-La maintenance du site est rangée en six pages, reliées par les onglets
-en haut de l'écran. Celle-ci est la première.
+Première des six pages de maintenance, reliées par les onglets en
+haut de l'écran.
 
 Au-dessus, une boîte contrôle chaque semaine les versions et les failles
 de sécurité connues : voir l'aide « Mises à jour et sécurité de
@@ -25,7 +25,7 @@ hébergeur.
 
 - **Tâche cron** — le site a besoin que l'hébergeur le réveille
   régulièrement. Sans elle, rien ne se passe en dehors des visites : ni
-  sauvegarde automatique, ni mise à jour, ni rappel, ni notification, et
+  sauvegarde, ni mise à jour, ni rappel, ni notification, et
   aucune erreur ne le signale. Si elle n'a jamais été détectée, ou plus
   depuis un moment, la page affiche la ligne exacte à ajouter dans la
   rubrique « Tâches planifiées » ou « Cron ». Le mot `php` au début de la
@@ -43,16 +43,17 @@ hébergeur.
   les vidéos. La ligne recopie l'erreur exacte à transmettre.
 - **Compression des PDF** — vérifiée par le cron ; sans outil, les PDF ne
   sont pas compressés, sans rien refuser.
-- **Lecture isolée des PDF reçus** — sans elle, un PDF piégé reçu par
-  e-mail peut arrêter un passage du cron.
+- **Lecture des PDF reçus** — sans processus séparé, un PDF piégé peut
+  arrêter un passage du cron ; sans timeout, Ghostscript ou Imagick, un
+  scan reçu n'est pas lu par l'IA (classement à la main).
 - **Ghostscript (PHP du site)** — sans lui, la copie PDF d'un contrat
   de location est contresignée sans ses annotations, après confirmation.
 - **Chiffrement des archives** — sans lui, la sauvegarde complète et la
   sauvegarde portable sont indisponibles.
 - **libsodium** — sans elle, les sauvegardes portables se chiffrent
   moins solidement (ligne orange).
-- **GD** — sans elle, aucune image n'est transformée (vignettes, icônes
-  de l'application, photos de section).
+- **GD** — sans elle, aucune image n'est transformée (vignettes, icônes,
+  photos de section).
 - **Courrier entrant (IMAP)** — les extensions de la relève du courrier.
 - **PHP, base de données, écriture dans `storage/`** — la version de PHP,
   le moteur et la version de la base, et la possibilité d'enregistrer

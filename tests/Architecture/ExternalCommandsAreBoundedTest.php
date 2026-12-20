@@ -22,6 +22,12 @@ use PHPUnit\Framework\TestCase;
  * or through one of the two classes that bound it themselves with
  * `proc_open()` and their own deadline.
  *
+ * **A library that starts a program counts too** (issue #1901).
+ * `Imagick::readImage()` on a PDF started Ghostscript inside the PHP process
+ * that asked, with no limit, and none of the above saw it: it is not an
+ * execution function. Reading a file through ImageMagick is therefore kept to
+ * the two classes that guard their input — see {@see IMAGICK_READERS}.
+ *
  * Read from the tokens, so a mention in a comment is not a call; a method
  * that happens to be named `exec` (`PDO::exec()`, `InstrumentedPdo::exec()`)
  * is not one either. Developer tooling under `scripts/` is out of scope: it
@@ -61,6 +67,78 @@ final class ExternalCommandsAreBoundedTest extends TestCase
             $found,
             'Run an external command through Core\System\ShellExecutor::run() so that it has a time limit '
             . '(issues #791 and #1584), or add the class to ALLOWED with the reason it bounds itself.'
+        );
+    }
+
+    /**
+     * Method names that make ImageMagick read a file or bytes, and so may
+     * consult a delegate (Ghostscript for PDF, PS, EPS; others for SVG).
+     */
+    private const IMAGICK_READ_METHODS = [
+        'readimage', 'readimageblob', 'readimagefile', 'pingimage', 'pingimageblob', 'pingimagefile',
+    ];
+
+    /** The classes that read through ImageMagick, and why that is safe there. */
+    private const IMAGICK_READERS = [
+        // Reads back the PNG Ghostscript just wrote, under an explicit `png:` prefix.
+        'core/File/PdfRasterizer.php',
+        // Reads only bytes `finfo` identified as HEIC, which ImageMagick also sniffs by signature.
+        'core/Image/PhotoNormalizer.php',
+    ];
+
+    public function testImageMagickReadsAFileOnlyWhereTheInputIsGuarded(): void
+    {
+        $root = dirname(__DIR__, 2);
+        $found = [];
+        foreach ($this->phpFiles($root) as $relative) {
+            if (in_array($relative, self::IMAGICK_READERS, true)) {
+                continue;
+            }
+            foreach ($this->imagickReads((string) file_get_contents($root . '/' . $relative)) as $read) {
+                $found[] = $relative . ':' . $read;
+            }
+        }
+
+        $this->assertSame(
+            [],
+            $found,
+            'ImageMagick starts Ghostscript (or another delegate) in the calling process, with no time limit, '
+            . 'for a PDF, PS, EPS or SVG it is handed (issue #1901). Read the file in a class that guards its '
+            . 'input, or add the class to IMAGICK_READERS with the reason it is safe.'
+        );
+    }
+
+    public function testThePdfRasterizerDrawsThePageThroughTheBoundedExecutorAndReadsOnlyAPng(): void
+    {
+        $source = (string) file_get_contents(dirname(__DIR__, 2) . '/core/File/PdfRasterizer.php');
+
+        $this->assertStringContainsString('ShellExecutor::run(', $source);
+        $this->assertSame([], $this->calls($source), 'no execution function of its own');
+        $this->assertSame(1, preg_match_all('/->readImage\(/', $source), 'one read');
+        $this->assertStringContainsString("readImage('png:' . ", $source, 'the format is forced, no delegate');
+        $this->assertStringNotContainsString('setResolution', $source, 'ImageMagick does not draw the PDF');
+    }
+
+    public function testThePhotoNormalizerReadsOnlyWhatFileinfoCalledHeic(): void
+    {
+        $source = (string) file_get_contents(dirname(__DIR__, 2) . '/core/Image/PhotoNormalizer.php');
+
+        $this->assertLessThan(
+            strpos($source, '($this->heicToJpeg)($bytes)'),
+            strpos($source, 'in_array($mimeType, self::HEIC_MIMES, true)'),
+            'the type is established from the bytes before ImageMagick is handed them'
+        );
+        $this->assertStringContainsString('FILEINFO_MIME_TYPE', $source);
+    }
+
+    public function testTheImagickScanSeesAReadAndIgnoresAnEmptyConstructor(): void
+    {
+        $code = '<?php $a = new \\Imagick(); $a->readImage($x); $b->pingImageBlob($y); '
+            . '$c = new \\Imagick($path); $d->setResolution(1, 1); // $e->readImage($z);';
+
+        $this->assertSame(
+            ['readImage', 'pingImageBlob', 'new Imagick(…)'],
+            array_map(static fn(string $read): string => preg_replace('/^\d+ /', '', $read), $this->imagickReads($code))
         );
     }
 
@@ -127,6 +205,44 @@ final class ExternalCommandsAreBoundedTest extends TestCase
         }
 
         return $calls;
+    }
+
+    /**
+     * @return list<string> « line name » of every method that makes ImageMagick read, and of every
+     *         `new Imagick(<something>)` — the constructor reads the file it is given
+     */
+    private function imagickReads(string $source): array
+    {
+        $ignored = [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT];
+        $tokens = array_values(array_filter(
+            token_get_all($source),
+            static fn($token): bool => !is_array($token) || !in_array($token[0], $ignored, true)
+        ));
+        $reads = [];
+        foreach ($tokens as $index => $token) {
+            if (!is_array($token) || !in_array($token[0], [T_STRING, T_NAME_FULLY_QUALIFIED], true)) {
+                continue;
+            }
+            $previous = $tokens[$index - 1] ?? null;
+            $following = $tokens[$index + 1] ?? null;
+            $name = strtolower(ltrim($token[1], '\\'));
+            if (
+                is_array($previous) && in_array($previous[0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR], true)
+                && $following === '(' && in_array($name, self::IMAGICK_READ_METHODS, true)
+            ) {
+                $reads[] = $token[2] . ' ' . $token[1];
+                continue;
+            }
+            // `new Imagick($file)`: the constructor reads what it is given.
+            if (
+                $name === 'imagick' && $following === '(' && ($tokens[$index + 2] ?? null) !== ')'
+                && is_array($previous) && $previous[0] === T_NEW
+            ) {
+                $reads[] = $token[2] . ' new Imagick(…)';
+            }
+        }
+
+        return $reads;
     }
 
     /**

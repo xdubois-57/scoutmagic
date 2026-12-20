@@ -43,8 +43,9 @@ final class PdfThumbnailCache
      * (FileController sends `max-age=604800`).
      *
      * 2 — #1342: a transparent page came out black.
+     * 3 — #1901: the page is drawn by Ghostscript on its own, under a time limit.
      */
-    public const RENDER_VERSION = 2;
+    public const RENDER_VERSION = 3;
 
     /** Where the thumbnail of $fileId, in the current rendering, is cached. */
     public static function pathFor(string $storagePath, int $fileId): string

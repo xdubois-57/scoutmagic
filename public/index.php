@@ -12430,7 +12430,9 @@ if ($isEnabled('camps')) {
         new \Core\Mail\AttachmentTextReader(
             $storedFileReader,
             new \Core\File\PdfTextExtractor($journalService),
-            $llmConnectorForOthers ?? null
+            $llmConnectorForOthers ?? null,
+            // Drawn under a time limit (issue #1901).
+            new \Core\File\PdfRasterizer($journalService)
         ),
         // Why no stay came out of a message. On the web path it only ever
         // fires through « Créer un camp depuis ce message », which is a

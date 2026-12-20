@@ -340,7 +340,9 @@ class FileController extends AbstractController
             }
         }
 
-        $thumbnail = (new PdfRasterizer())->firstPageToJpeg($content);
+        // Drawn under a time limit (issue #1901): a PDF built to keep Ghostscript
+        // busy ends as a 404 within seconds, and does not hold a worker.
+        $thumbnail = (new PdfRasterizer($this->journalService))->firstPageToJpeg($content, ['file_id' => $file->id]);
         if ($thumbnail === null) {
             return (new Response('Not Found', 404));
         }
