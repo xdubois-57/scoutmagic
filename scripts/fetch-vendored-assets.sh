@@ -112,7 +112,8 @@ manifest_version_of() {
 
 # The SRI sha512 of a file, as package-lock.json spells integrity.
 sri_sha512() {
-    php -r 'echo "sha512-", base64_encode(hash_file("sha512", $argv[1], true));' "$1"
+    local file="$1"
+    php -r 'echo "sha512-", base64_encode(hash_file("sha512", $argv[1], true));' "${file}"
 }
 
 SCRATCH="$(mktemp -d)"

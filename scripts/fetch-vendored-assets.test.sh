@@ -41,7 +41,8 @@ make_tarball() {
 }
 
 integrity_of() {
-    php -r 'echo "sha512-", base64_encode(hash_file("sha512", $argv[1], true));' "$1"
+    local file="$1"
+    php -r 'echo "sha512-", base64_encode(hash_file("sha512", $argv[1], true));' "${file}"
 }
 
 # A repository root with the script and the two npm files. $1 = name,

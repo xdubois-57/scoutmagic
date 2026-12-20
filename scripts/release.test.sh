@@ -509,10 +509,13 @@ write_mupdf_pin() {
 write_mupdf_pin 1.28.6 "https://registry.npmjs.org/mupdf/-/mupdf-1.28.6.tgz" "${MUPDF_INTEGRITY}"
 # $1 = latest, $2 = its date, $3 = the integrity the registry lists for 1.28.6,
 # $4 = an extra "version": "date" pair or nothing.
+# The publication date of a version old enough for every grace period.
+MUPDF_LONG_AGO="2020-01-01T00:00:00Z"
+
 mupdf_registry() {
-    NPM_DOCUMENT_MUPDF="{\"dist-tags\":{\"latest\":\"$1\"},\"versions\":{\"1.28.6\":{\"dist\":{\"integrity\":\"$3\"}}},\"time\":{\"created\":\"2020-01-01T00:00:00Z\",\"modified\":\"$2\",\"1.28.6\":\"2020-01-01T00:00:00Z\",${4:+$4,}\"$1\":\"$2\"}}"
+    NPM_DOCUMENT_MUPDF="{\"dist-tags\":{\"latest\":\"$1\"},\"versions\":{\"1.28.6\":{\"dist\":{\"integrity\":\"$3\"}}},\"time\":{\"created\":\"${MUPDF_LONG_AGO}\",\"modified\":\"$2\",\"1.28.6\":\"${MUPDF_LONG_AGO}\",${4:+$4,}\"$1\":\"$2\"}}"
 }
-mupdf_registry 1.28.6 "2020-01-01T00:00:00Z" "${MUPDF_INTEGRITY}"
+mupdf_registry 1.28.6 "${MUPDF_LONG_AGO}" "${MUPDF_INTEGRITY}"
 ADVISORIES_MUPDF="0"
 
 COMPOSER_ANSWER='{"installed":[]}'
@@ -725,14 +728,14 @@ if [[ "${status}" -ne 0 ]] && grep -q "Outdated vendored dependency: MuPDF.js" <
 else
     fail "a 40-hour-old MuPDF.js release did not refuse (exit ${status}): ${output}"
 fi
-mupdf_registry 1.28.6 "2020-01-01T00:00:00Z" "sha512-something-else"
+mupdf_registry 1.28.6 "${MUPDF_LONG_AGO}" "sha512-something-else"
 output="$(freshness)"; status=$?
 if [[ "${status}" -ne 0 ]] && grep -q "is not the one the npm registry publishes" <<< "${output}"; then
     ok "a pinned integrity the registry does not publish is a hard error — JS and WASM come from that one tarball"
 else
     fail "a pin with a foreign integrity passed (exit ${status}): ${output}"
 fi
-mupdf_registry 1.28.6 "2020-01-01T00:00:00Z" "${MUPDF_INTEGRITY}"
+mupdf_registry 1.28.6 "${MUPDF_LONG_AGO}" "${MUPDF_INTEGRITY}"
 write_mupdf_pin "^1.28.6" "https://registry.npmjs.org/mupdf/-/mupdf-1.28.6.tgz" "${MUPDF_INTEGRITY}"
 output="$(freshness)"; status=$?
 if [[ "${status}" -ne 0 ]] && grep -q "does not ask for exactly" <<< "${output}"; then
@@ -755,7 +758,7 @@ if [[ "${status}" -ne 0 ]]; then
 else
     fail "an empty registry answer passed: ${output}"
 fi
-mupdf_registry 1.28.6 "2020-01-01T00:00:00Z" "${MUPDF_INTEGRITY}"
+mupdf_registry 1.28.6 "${MUPDF_LONG_AGO}" "${MUPDF_INTEGRITY}"
 unset -f composer gh packagist_versions github_release_versions vendored_advisory_count npm_registry_document
 
 # (b) CI gate on a scratch repository: commit A changes code, B changes
