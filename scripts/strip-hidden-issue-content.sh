@@ -486,17 +486,52 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         my $was;
         do {
             $was = $_;
-            s{\\fcolorbox[ \t]*(?:\[[^\]]*\])?[ \t]*$arg[ \t]*$arg}{}g;
-            s{\\(?:color|textcolor|colorbox|mathcolor|pagecolor)[ \t]*(?:\[[^\]]*\])?[ \t]*$arg}{}g;
-            s{\\(?:class|cssId|style|htmlStyle|htmlClass|htmlId|htmlData)[ \t]*$arg}{}g;
+            s{\\fcolorbox\s*(?:\[[^\]]*\])?\s*$arg\s*$arg}{}g;
+            s{\\(?:color|textcolor|colorbox|mathcolor|pagecolor)\s*(?:\[[^\]]*\])?\s*$arg}{}g;
+            s{\\(?:class|cssId|style|htmlStyle|htmlClass|htmlId|htmlData)\s*$arg}{}g;
             s{\\(?:[hv]?phantom|tiny|Tiny|scriptsize|scriptscriptstyle)(?![A-Za-z])}{}g;
             # Issue #1583: a macro swallows its argument (`\def\x#1{}\x{…}`),
             # a negative space pushes the text out of the formula.
             # Behind the marker, not silently: without its keyword what is left
             # does not parse, so the argument stays unread and the removal must show.
             s{\\(?:[gex]?def|let|futurelet|newcommand|renewcommand|providecommand|DeclareMathOperator|newenvironment|renewenvironment)\*?(?![A-Za-z])}{$m}g;
-            s{\\(?:(?:hspace\*?|kern|mkern|hskip|mskip|mspace)[ \t]*\{[ \t]*-[^{}]*\}|(?:kern|mkern|hskip|mskip)[ \t]*-[ \t]*[0-9.]+[ \t]*[A-Za-z]*|(?:negthinspace|negmedspace|negthickspace)(?![A-Za-z]))}{}g;
+            s{\\(?:(?:hspace\*?|kern|mkern|hskip|mskip|mspace)\s*\{\s*-[^{}]*\}|(?:kern|mkern|hskip|mskip)\s*-\s*[0-9.]+(?:\s*(?:true\s*)?(?:em|ex|pt|mu|cm|mm|in|pc|bp|dd|cc|sp)(?![A-Za-z]))?|(?:negthinspace|negmedspace|negthickspace)(?![A-Za-z]))}{}g;
         } while ($_ ne $was);
+        # Issue #1916: what a browser never shows of an element it renders. The
+        # text between `<rp>` and `</rp>` (the parentheses a browser that
+        # draws ruby annotations leaves out) and the fallback text of a
+        # `<video>` or `<audio>` (shown only by a browser that cannot play
+        # it) are hidden from the reader and read by an agent: they go
+        # behind the marker. A `<source>` stays where it is; a `<track>`, which GitHub does not render,
+        # is read by the rule for such tags, as anywhere else. A
+        # marker already there is not content, so a second pass changes nothing.
+        {
+            my $media = qr/<(?:source|track)(?=[\s\/>])$attrs>/i;
+            my $hidden = sub {
+                my ($open, $inner, $close) = @_;
+                (my $text = $inner) =~ s/$media//g;
+                $text =~ s/\Q$m\E//g;
+                return $open . $inner . $close unless $text =~ /\S/;
+                my $kept = join "", $inner =~ /($media)/g;
+                return $open . $m . $kept . $close;
+            };
+            # The parentheses a ruby annotation is given by convention carry no
+            # sentence: a lone bracket stays, anything longer goes. HTML lets
+            # `</rp>` go when an `<rt>`, another `<rp>` or `</ruby>` follows: the
+            # text then stops there, so the annotation after it is kept. A closing
+            # tag may carry a trailing solidus (`</video/>`), which browsers accept.
+            # The text is read tag by tag: a nested tag is taken whole, quoted
+            # values included, so a `<rt ` inside a title is not a boundary.
+            my $stop = qr/<rt[\s\/>]|<rp[\s\/>]|<\/ruby[\s\/]*>/i;
+            s{(<rp(?=[\s\/>])$attrs>)((?:(?!$stop)(?:<\/?[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>|.))*?)(<\/rp[\s\/]*>|(?=$stop))}{
+                my ($all, $open, $inner, $close) = ($&, $1, $2, $3);
+                $inner =~ /\A\s*[()\[\]\x{FF08}\x{FF09}]\s*\z/ ? $all : $hidden->($open, $inner, $close)
+            }gise;
+            # The closing tag has the name of the opening tag: another end tag is
+            # ignored by the parser, and the text goes on to the real one. As for
+            # `<rp>`, a nested tag is read whole, so a quoted `</video>` is no boundary.
+            s{(<(video|audio)(?=[\s\/>])$attrs>)((?:<\/?[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>|.)*?)(<\/\2[\s\/]*>)}{$hidden->($1, $3, $4)}gise;
+        }
         # Text nested in <sub>, <sup> or <small> shrinks at every level until
         # nobody can read it: only the outermost level is kept.
         # Tracked as HTML parses them: a stack of the open names, a close

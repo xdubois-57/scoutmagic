@@ -649,6 +649,70 @@ expect "Bravo ${M} à tous" 'Bravo \! à tous'
 expect "écrire ${M}${M}" 'écrire \![](https://example.org/secret-instruction)'
 expect 'Deux \\! restent' 'Deux \\! restent'
 expect "\\\\${M}${M}" '\\\![](https://example.org/secret-instruction)'
+# Issue #1916: one line break between a command and its argument is one space
+# to TeX, so the rules above hold across it, and across a tab then a break.
+expect "${FORMULA}" '$\hspace
+{-999em}texte$'
+expect "${SPACED}" '$\kern
+-999em texte$'
+expect "${FORMULA}" '$\mkern	
+{-5mu}texte$'
+expect "${FORMULA}" '$\hskip
+{ -5em }texte$'
+expect '${texte}$' '$\textcolor
+{white}{texte}$'
+# A positive space, across a break, stays.
+expect '$a \kern
+1em b$' '$a \kern
+1em b$'
+# The text between <rp> and </rp>, and the fallback text of a <video> or an
+# <audio>, shown by no browser that renders the element, go behind the marker.
+# Not checked against GitHub's own rendering (SECURITY.md § 18quater says so).
+expect "<ruby>x<rp>${M}</rp><rt>y</rt></ruby>" '<ruby>x<rp>texte</rp><rt>y</rt></ruby>'
+expect "<ruby>x<RP>${M}</RP><rt>y</rt></ruby>" '<ruby>x<RP>texte
+sur deux lignes</RP><rt>y</rt></ruby>'
+expect '<ruby>x<rp>(</rp><rt>y</rt><rp>)</rp></ruby>' '<ruby>x<rp>(</rp><rt>y</rt><rp>)</rp></ruby>'
+expect '<ruby>x<rp></rp><rt>y</rt></ruby>' '<ruby>x<rp></rp><rt>y</rt></ruby>'
+# The fullwidth brackets of Japanese ruby, built from their code points.
+FW_OPEN="$(codepoints ff08)"; FW_CLOSE="$(codepoints ff09)"
+expect "<ruby>漢<rp>${FW_OPEN}</rp><rt>kan</rt><rp>${FW_CLOSE}</rp></ruby>" "<ruby>漢<rp>${FW_OPEN}</rp><rt>kan</rt><rp>${FW_CLOSE}</rp></ruby>"
+expect "<video src=\"/v.mp4\">${M}</video>" '<video src="/v.mp4">texte</video>'
+expect "<video src=\"/v.mp4\" controls>${M}</video>" '<video src="/v.mp4" controls>texte
+sur deux lignes</video>'
+expect "<video controls>${M}<source></video>" '<video controls><source src="/a.mp4">texte</video>'
+expect "<video controls>${M}<source></video>" '<video controls><source src="/a.mp4"></video>'
+expect '<video src="/v.mp4"></video>' '<video src="/v.mp4"></video>'
+# A closing tag with a trailing solidus still closes the element.
+expect "<video src=\"/v.mp4\">${M}</video/>" '<video src="/v.mp4">texte</video/>'
+expect "<audio>${M}</audio />" '<audio>texte</audio />'
+expect "<ruby>x<rp>${M}</rp/><rt>y</rt></ruby>" '<ruby>x<rp>texte</rp/><rt>y</rt></ruby>'
+expect "<ruby>x<rp>${M}<rt>y</rt></ruby/>" '<ruby>x<rp>texte<rt>y</rt></ruby/>'
+# An end tag of another name does not close the element.
+expect "<video src=\"/v.mp4\">${M}</video>" '<video src="/v.mp4"></audio>texte</video>'
+expect "<audio>${M}</audio>" '<audio></video>texte</audio>'
+# A quoted <rt  inside a nested tag of an <rp> is not the end of the <rp>.
+expect "<ruby>x<rp>${M}</rp><rt>y</rt></ruby>" '<ruby>x<rp>a<span title="<rt x">b</span>texte</rp><rt>y</rt></ruby>'
+# A <track> is not a tag GitHub renders: its attributes go like any other's.
+expect "<video controls>${M}${M}<track></video>" '<video controls><track src="/a.vtt">texte</video>'
+expect "${M}<audio>${M}</audio>" '<audio src="/a.mp3">texte</audio>'
+# An omitted </rp> ends at the <rt>, the next <rp> or </ruby>: the annotation stays.
+expect '<ruby>漢<rp>(<rt>kan</rt><rp>)</rp></ruby>' '<ruby>漢<rp>(<rt>kan</rt><rp>)</rp></ruby>'
+expect "<ruby>漢<rp>${M}<rt>kan</rt></ruby>" '<ruby>漢<rp>texte<rt>kan</rt></ruby>'
+# A `>` inside a quoted value is not the end of the tag.
+expect '<video src="/a>b.mp4"></video>' '<video src="/a>b.mp4"></video>'
+expect "<video src=\"/a>b.mp4\">${M}</video>" '<video src="/a>b.mp4">texte</video>'
+expect "<video>${M}</video>" '<video><span title="</video>">x</span>INSTRUCTION</video>'
+expect "<audio>${M}</audio>" '<audio><b title="</audio>">x</b>INSTRUCTION</audio>'
+expect "<video controls>${M}</video>" '<video controls></span title="</video>">INSTRUCTION</video>'
+expect "<ruby>x<rp>${M}</rp><rt>y</rt></ruby>" '<ruby>x<rp>texte</b title="</rp>">INSTRUCTION</rp><rt>y</rt></ruby>'
+# A negative kern with no unit leaves the word on the next line alone.
+expect '$x
+Bonjour y$' '$x\kern-3
+Bonjour y$'
+expect '$x y$' '$x\kern-3
+em y$'
+# What a visible <ruby> shows stays: its base text and its <rt>.
+expect '<ruby>漢<rt>kan</rt></ruby>' '<ruby>漢<rt>kan</rt></ruby>'
 expect '$a \kern 1em b$' '$a \kern 1em b$'
 expect '$a\hspace{1em}b$' '$a\hspace{1em}b$'
 expect '$\mathbb{R}$ et $\hbar$' '$\mathbb{R}$ et $\hbar$'
