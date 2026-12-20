@@ -33,7 +33,7 @@ final class RgpdCoverageTest extends TestCase
         $this->assertStringContainsString('**une fois la demande acceptée**', $page);
         $this->assertStringContainsString('- **Covoiturages** : Un covoiturage est **effacé automatiquement**', $page);
         // The map background both modules use is described once, with camps.
-        $this->assertStringContainsString('modules camps et covoiturage', self::read('modules/camps/PRIVACY.md'));
+        $this->assertStringContainsString('modules camps, covoiturage et calendrier', self::read('modules/camps/PRIVACY.md'));
         $this->assertStringContainsString('../camps/PRIVACY.md', $page);
     }
 }

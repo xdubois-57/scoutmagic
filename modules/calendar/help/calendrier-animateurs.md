@@ -8,7 +8,7 @@ question: Comment ajouter une réunion au calendrier de ma section ?
 question: Comment annoncer un week-end de section aux parents ?
 question: Comment corriger la date d'une activité déjà encodée ?
 paths: /chefs/calendar
-related: staffs
+related: staffs, calendrier-lieu-carte
 ---
 
 Le calendrier des animateurs sert à encoder les activités : réunions,

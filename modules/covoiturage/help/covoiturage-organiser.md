@@ -8,7 +8,7 @@ question: Comment ouvrir un covoiturage pour une sortie ?
 question: Une fête d'unité est dans quatre calendriers, faut-il quatre covoiturages ?
 question: Pourquoi je ne vois pas les passagers d'un covoiturage ?
 paths: /covoiturage/organiser, /covoiturage/organiser/nouveau, /covoiturage/organiser/*/modifier
-related: covoiturage, covoiturage-visibilite
+related: covoiturage, covoiturage-visibilite, covoiturage-lieu
 ---
 
 Un covoiturage se crée **une fois par sortie**, par un animateur. Il fixe le

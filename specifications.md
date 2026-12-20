@@ -1571,6 +1571,14 @@ That page configures **one** notification, the reminder before a multi-day event
 
 The data migration module's ICS import (§49.8) writes events through `Api\CalendarImportWriterInterface` with exactly this rule: the importing site administrator's role and sections, resolved again at every write, against the calendar they chose — the sections in that account's own effective year, never the year of whoever is driving the import (issue #1165). An imported event is an ordinary event afterwards — editable, deletable, in the feeds — but its creation announces nothing: no « Nouvelle activité », no automatic retrospective, and no reminder when it is already past.
 
+### 27.5ter An event's place on the map (issue #1894)
+
+The location stays free text. An event may also carry a point, optional: the map button next to « Localisation » opens the shared point picker on the text as typed, saved or not. A point found from the text follows the text — the text changes and the point is dropped, then searched again in the background; a point placed or dragged by hand stays until « Réinitialiser ». Moving the pin never rewrites the text, and moving only the point notifies nobody. The background search (one event per run, events not yet over) and the dialog's lookup share one switch, « Retrouver le point depuis la localisation ».
+
+In every feed, `LOCATION` stays the text; an event with a point adds `GEO` and `X-APPLE-STRUCTURED-LOCATION`. `DESCRIPTION` is unchanged, and the ICS import does not read either property. Which application uses which property is documented in `docs/calendrier-ics-point.md`, with the checks still to be made on real devices: the site promises the point to no application.
+
+A carpool linked to events uses their point, and may write its own destination back to them — under the calendar's write rule above, never the carpool's (§45.3).
+
 ### 27.6 Out of scope
 
 Per-event permissions, per-person exceptions, a write role finer than *animateurs* / *chefs d'unité*, and any change to the ICS feeds (which are read-only by nature).
@@ -3633,6 +3641,16 @@ adresse personnelle.
 - **Création** : un évènement déjà relié à un covoiturage ne peut pas en
   recevoir un second — la page propose de rejoindre l'existant ; des
   évènements qui n'indiquent pas le même lieu demandent une confirmation.
+- **Lieu des évènements** (#1894) : l'adresse reprend la localisation des
+  évènements retenus et leur point sur la carte, sans nouvelle recherche.
+  Un évènement dont la localisation diffère — autre texte, aucune, ou point
+  absent ou à plus de 100 m de celui du covoiturage — est nommé dans
+  l'avertissement. Une case, décochée par défaut et décochée de nouveau dès
+  que les évènements ou l'adresse changent, met à jour leur localisation et
+  leur point dans le calendrier ; sans point au covoiturage, celui des
+  évènements est retiré, et une phrase le dit. Il faut pouvoir modifier
+  chacun de ces évènements dans le calendrier : sinon la case est grisée,
+  et rien n'est enregistré si l'un d'eux est refusé.
 - **Places** : comptées en personnes ; seule l'acceptation les retient ;
   une demande s'accepte entière ; le nombre de places d'une voiture ne
   descend jamais sous celui déjà accordé ; retirer une place accordée est
