@@ -309,7 +309,8 @@ class CalendarEventRepository
     public function findNextToGeocode(string $today): ?CalendarEvent
     {
         $stmt = $this->pdo->prepare(
-            'SELECT * FROM calendar_events WHERE ' . self::PENDING_GEOCODING . ' ORDER BY start_date ASC, id ASC LIMIT 1'
+            'SELECT * FROM calendar_events WHERE ' . self::PENDING_GEOCODING
+            . ' ORDER BY start_date ASC, id ASC LIMIT 1'
         );
         $stmt->execute([$today]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);

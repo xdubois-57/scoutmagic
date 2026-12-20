@@ -493,11 +493,14 @@ class CarpoolService
 
         return [
             'locations' => array_values($locations),
-            'diverging' => array_map(static fn(EventSummary $e): array => [
-                'id' => $e->id,
-                'title' => $e->title,
-                'location' => $e->location ?? '',
-            ], $diverging),
+            'diverging' => array_map(
+                static fn(EventSummary $e): array => [
+                    'id' => $e->id,
+                    'title' => $e->title,
+                    'location' => $e->location ?? '',
+                ],
+                $diverging
+            ),
             'blocked' => $diverging === [] ? [] : $this->blockedTitles($diverging, $viewer),
             'points' => $points,
             // Whether the save will hold a point — the form's, or the one it

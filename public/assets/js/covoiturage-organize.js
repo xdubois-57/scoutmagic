@@ -58,6 +58,47 @@
     }
 
     /**
+     * The events whose place differs, and the box that would update them.
+     *
+     * @param {HTMLElement} divergence
+     * @param {PlaceState} state
+     * @param {boolean} hasPoint
+     * @param {boolean} changed
+     */
+    function showDivergence(divergence, state, hasPoint, changed) {
+        var differs = state.diverging.length > 0;
+        var several = state.locations.length > 1;
+        divergence.classList.toggle('d-none', !differs);
+        divergence.classList.toggle('mt-3', differs && several);
+        var names = part(divergence, '[data-carpool-divergent-events]');
+        var confirmed = /** @type {HTMLInputElement|null} */ (divergence.querySelector('[data-carpool-sync-ids]'));
+        if (confirmed) {
+            confirmed.value = state.diverging.map(function (event) { return String(event.id); }).join(',');
+        }
+        if (names) {
+            names.textContent = state.diverging.map(function (event) {
+                return '« ' + event.title + ' » (' + (event.location || 'sans localisation') + ')';
+            }).join(', ');
+        }
+        var box = /** @type {HTMLInputElement|null} */ (divergence.querySelector('#carpool-sync-events'));
+        var blocked = state.blocked.length > 0;
+        if (box) {
+            // Unchecked again whenever what it would copy changed: the
+            // organiser confirms the destination they now see.
+            if (changed || blocked || !differs) {
+                box.checked = false;
+            }
+            box.disabled = blocked;
+        }
+        var refusal = part(divergence, '[data-carpool-sync-blocked]');
+        if (refusal) {
+            refusal.textContent = state.blocked_message || '';
+            refusal.classList.toggle('d-none', !blocked);
+        }
+        part(divergence, '[data-carpool-sync-no-point]')?.classList.toggle('d-none', hasPoint);
+    }
+
+    /**
      * @param {HTMLElement} warning
      * @param {PlaceState} state
      * @param {boolean} hasPoint whether the carpool has a point right now
@@ -75,37 +116,10 @@
             mismatch.classList.toggle('d-none', !several);
         }
 
-        var divergence = part(warning, '[data-carpool-divergence]');
         var differs = state.diverging.length > 0;
+        var divergence = part(warning, '[data-carpool-divergence]');
         if (divergence) {
-            divergence.classList.toggle('d-none', !differs);
-            divergence.classList.toggle('mt-3', differs && several);
-            var names = part(divergence, '[data-carpool-divergent-events]');
-            var confirmed = /** @type {HTMLInputElement|null} */ (divergence.querySelector('[data-carpool-sync-ids]'));
-            if (confirmed) {
-                confirmed.value = state.diverging.map(function (event) { return String(event.id); }).join(',');
-            }
-            if (names) {
-                names.textContent = state.diverging.map(function (event) {
-                    return '« ' + event.title + ' » (' + (event.location || 'sans localisation') + ')';
-                }).join(', ');
-            }
-            var box = /** @type {HTMLInputElement|null} */ (divergence.querySelector('#carpool-sync-events'));
-            var blocked = state.blocked.length > 0;
-            if (box) {
-                // Unchecked again whenever what it would copy changed: the
-                // organiser confirms the destination they now see.
-                if (changed || blocked || !differs) {
-                    box.checked = false;
-                }
-                box.disabled = blocked;
-            }
-            var refusal = part(divergence, '[data-carpool-sync-blocked]');
-            if (refusal) {
-                refusal.textContent = state.blocked_message || '';
-                refusal.classList.toggle('d-none', !blocked);
-            }
-            part(divergence, '[data-carpool-sync-no-point]')?.classList.toggle('d-none', hasPoint);
+            showDivergence(divergence, state, hasPoint, changed);
         }
 
         warning.classList.toggle('d-none', !several && !differs);
@@ -138,7 +152,10 @@
         try {
             var rows = JSON.parse(picker.dataset.selected || '[]');
             return Array.isArray(rows)
-                ? rows.map(function (/** @type {{id: unknown}} */ row) { return String(row.id); })
+                ? rows.map(function (/** @type {{id: unknown}} */ row) {
+                    var id = row?.id;
+                    return typeof id === 'number' || typeof id === 'string' ? String(id) : '';
+                }).filter(function (id) { return id !== ''; })
                 : [];
         } catch {
             return [];
@@ -188,6 +205,30 @@
             }
         }
 
+        /**
+         * The events' first place into an empty address, with the point an
+         * event already has for that text rather than asking the map
+         * service for it again (#1894).
+         *
+         * @param {PlaceState} state
+         * @returns {boolean} whether the address was filled
+         */
+        function fillAddress(state) {
+            if (addressField.value.trim() !== '' || state.locations.length === 0) {
+                return false;
+            }
+            addressField.value = state.locations[0];
+            var known = state.points.find(function (point) {
+                return folded(point.location) === folded(addressField.value);
+            });
+            if (handle && known) {
+                handle.place(known.latitude, known.longitude, known.manual === true);
+            } else if (handle) {
+                handle.locate();
+            }
+            return true;
+        }
+
         var asked = 0;
         /** An events' fill not applied yet — a later refresh carries it on. */
         var fillPending = false;
@@ -214,18 +255,7 @@
             if (fillPending) {
                 fillPending = false;
                 fillDates(res.data?.success ? res.data.dates : null);
-                if (addressField.value.trim() === '' && state.locations.length > 0) {
-                    addressField.value = state.locations[0];
-                    // The point an event already has for this text, rather
-                    // than asking the map service for it again (#1894).
-                    var known = state.points.find(function (point) {
-                        return folded(point.location) === folded(addressField.value);
-                    });
-                    if (handle && known) {
-                        handle.place(known.latitude, known.longitude, known.manual === true);
-                    } else if (handle) {
-                        handle.locate();
-                    }
+                if (fillAddress(state)) {
                     // The answer was for the empty address: ask again.
                     void refresh(false);
                     return;

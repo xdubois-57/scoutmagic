@@ -205,7 +205,10 @@ class CarpoolOrganizerController extends AbstractController
         $state = $this->service->locationState(
             $ids,
             (string) $request->getQuery('address', ''),
-            self::pointOrNull((string) $request->getQuery('latitude', ''), (string) $request->getQuery('longitude', '')),
+            self::pointOrNull(
+                (string) $request->getQuery('latitude', ''),
+                (string) $request->getQuery('longitude', '')
+            ),
             $viewer
         );
 
