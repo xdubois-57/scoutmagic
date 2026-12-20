@@ -17,6 +17,7 @@ use Modules\Covoiturage\Service\CarpoolViewer;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 use Tests\Modules\Covoiturage\CovoiturageTestHelper as H;
+use Tests\Modules\Covoiturage\FakeEventAudience;
 use Tests\NothingInClear;
 
 /**
@@ -53,7 +54,10 @@ final class CarpoolVisibilityTest extends TestCase
             new OfferRepository($this->pdo, H::encryption()),
             new SeatRequestRepository($this->pdo, H::encryption()),
             new SettingService(new SettingRepository($this->pdo)),
-            H::sections($this->pdo)
+            H::sections($this->pdo),
+            null,
+            null,
+            FakeEventAudience::openAudience()
         );
 
         // A Louveteaux weekend: one car, the driver's; the rider's family

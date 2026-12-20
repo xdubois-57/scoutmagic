@@ -32,9 +32,13 @@ use Modules\Covoiturage\Repository\SeatRequest;
  * sections — and a carpool with no event is managed by its creator's
  * section instead of by one chosen from a list that no longer exists.
  *
- * Everybody identified sees the carpools and the offers themselves — the
- * driver's name, the meeting point, the time, the seats left: that is what
- * the page is for. What is gated is WHO RIDES, and the phone numbers.
+ * **Who opens a carpool at all comes first ({@see mayConsult()}, #1893).**
+ * A trip without an event is open to everybody identified; a carpool linked
+ * to events is open to the accounts those events concern (CarpoolAudience),
+ * to those who manage it, and to those already taking part in it. Whoever
+ * opens it sees the carpool and the offers themselves — the driver's name,
+ * the meeting point, the time, the seats left: that is what the page is
+ * for. What is gated inside is WHO RIDES, and the phone numbers.
  *
  * **The staff view is additive (D1).** A chief who drives is a driver here
  * like anybody else; being staff adds visibility and takes nothing away.
@@ -76,6 +80,30 @@ final class CarpoolViewer
         }
 
         return array_intersect($carpool->sectionIds(), $this->staffedSectionIds) !== [];
+    }
+
+    /**
+     * Whether this reader may open the carpool at all — see it listed, read
+     * its page, offer or ask for a seat (issue #1893).
+     *
+     * $state is CarpoolAudience's answer for this reader. On top of it:
+     *
+     *  - whoever manages the carpool (the Staff d'U, its creator, the staff
+     *    of its sections, #650) keeps it, so a carpool hidden by a mixed or
+     *    lost event can still be repaired. Managing it is a chief's right:
+     *    the families of the creator's section gain nothing from it;
+     *  - whoever already has a car or an active request in it keeps it, as
+     *    before — the maintainer's decision on #1893: a family whose child
+     *    moved section, or whose event was moved, deleted or reserved to the
+     *    animateurs, still sees the trip it is on and can still withdraw.
+     */
+    public function mayConsult(Carpool $carpool, string $state, bool $participates): bool
+    {
+        return $state === CarpoolAudience::FREE
+            || $state === CarpoolAudience::CONCERNED
+            || $participates
+            || $this->seesEverything()
+            || $this->mayOrganize($carpool);
     }
 
     /** Whether this reader sees every passenger of a carpool. */

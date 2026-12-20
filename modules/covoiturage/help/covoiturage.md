@@ -8,12 +8,14 @@ question: Comment trouver une place en voiture pour la sortie de mon enfant ?
 question: Qui voit mon numéro de téléphone quand je demande une place ?
 question: Pourquoi ma demande est-elle toujours en attente ?
 paths: /covoiturage, /covoiturage/*
-related: covoiturage-proposer, covoiturage-participation
+related: covoiturage-proposer, covoiturage-participation, covoiturage-visibilite
 ---
 
 Pour une sortie ou un camp, les animateurs ouvrent **un covoiturage** : il
 fixe le lieu et les dates. À l'intérieur, chaque famille propose les places
-libres de sa voiture, et les autres en demandent une.
+libres de sa voiture, et les autres en demandent une. Vous voyez les
+covoiturages des sorties qui vous concernent : voir « Qui voit un
+covoiturage ».
 
 ## Trouver une place
 

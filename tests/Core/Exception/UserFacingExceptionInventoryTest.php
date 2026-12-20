@@ -84,6 +84,7 @@ final class UserFacingExceptionInventoryTest extends TestCase
         \Modules\Finance\Service\CampaignImportException::class,
         \Modules\Finance\Api\FinanceException::class,
         \Modules\Camps\Service\CampsException::class,
+        \Modules\Covoiturage\Service\AudienceWideningException::class,
         \Modules\Covoiturage\Service\CarpoolException::class,
         \Modules\Covoiturage\Service\DuplicateCarpoolException::class,
         \Modules\Covoiturage\Service\LocationMismatchException::class,

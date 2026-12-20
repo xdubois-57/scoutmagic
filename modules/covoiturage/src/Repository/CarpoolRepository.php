@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Covoiturage\Repository;
 
+use Core\Database\TransactionScope;
 use Core\Geo\GeoPoint;
 use Core\Geo\GeoPointStore;
 
@@ -99,7 +100,24 @@ class CarpoolRepository
     }
 
     /**
-     * Replaces the set of events a carpool serves.
+     * Runs $work in one transaction (#1893): a carpool and its events are
+     * written together or not at all. The events decide who sees the
+     * carpool, and a save that failed between the DELETE and the INSERTs
+     * of replaceEvents() would otherwise leave it with none — open to the
+     * whole unit.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public function transactionally(callable $work): mixed
+    {
+        return TransactionScope::run($this->pdo, $work);
+    }
+
+    /**
+     * Replaces the set of events a carpool serves. Called inside
+     * transactionally(), with the write of the carpool itself.
      *
      * @param list<CarpoolEvent> $events
      */

@@ -33,6 +33,9 @@ use Modules\Covoiturage\Repository\SeatRequestRepository;
  * - **The status is in the line**: a seat obtained is not a request waiting.
  *   A refused or revoked request has no line, and since the feed is built
  *   at every fetch, it disappears at the client's next refresh.
+ * - **Only to those taking part**, who keep the carpool whatever its
+ *   audience (#1893, CarpoolViewer::mayConsult()): the line never reveals a
+ *   carpool to a reader the page itself would refuse.
  * - **Never a phone number (D12).** An ICS file lands in clear at Google or
  *   iCloud. Place, time, status and the link — which asks for a session —
  *   and nothing else.

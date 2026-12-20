@@ -49,9 +49,30 @@ class CarpoolService
         private OfferRepository $offers,
         private SectionService $sections,
         private MemberService $members,
-        private ?CalendarEventLookupInterface $calendar = null
+        private ?CalendarEventLookupInterface $calendar = null,
+        /**
+         * Who each carpool is for (#1893). Left out, no event can be
+         * checked for its level, and a carpool linked to events is refused:
+         * the safe reading.
+         */
+        ?CarpoolAudience $audience = null
     ) {
+        $this->audience = $audience ?? new CarpoolAudience();
     }
+
+    private CarpoolAudience $audience;
+
+    public const MIXED_LEVELS_REFUSED = 'Ces évènements sont sur des calendriers de visibilités différentes '
+        . '(public, animateurs, Staff d\'U) : un covoiturage commun montrerait aux uns l\'activité réservée aux '
+        . 'autres. Organisez un covoiturage par niveau de visibilité.';
+
+    public const UNRESOLVED_EVENT_REFUSED = 'Le calendrier ne peut plus dire à qui s\'adresse un de ces évènements '
+        . '(sa section a été masquée ou désactivée) : le covoiturage ne serait visible d\'aucune famille. Retirez-le '
+        . 'ou choisissez un évènement d\'une section active.';
+
+    public const WIDENING_TO_FREE_TRIP = 'Sans évènement lié, ce covoiturage devient un trajet libre : tous les '
+        . 'membres identifiés le verront, et plus seulement les familles des évènements. Cochez la confirmation '
+        . 'pour l\'enregistrer ainsi, ou liez-lui à nouveau un évènement.';
 
     /**
      * The section a carpool created by this viewer is managed by, beside the
@@ -241,26 +262,30 @@ class CarpoolService
         }
         $data = $this->validate($input, $viewer, null);
 
-        $id = $this->carpools->create(
-            $data['address'],
-            $data['outbound'],
-            $data['return'],
-            // Taken HERE and nowhere else: the one write of this column
-            // (issue #650), which is what « figée à la création » means.
-            $this->creatorSectionId($viewer),
-            $viewer->accountId
-        );
-        $this->carpools->replaceEvents($id, $data['events']);
-        // A point placed before saving is a human's point — unless the form
-        // says it came from the address and nobody touched it (#642). None
-        // at all leaves the address to the geocoding task: a new carpool has
-        // no lock for « Réinitialiser » to lift (#1678).
-        $point = $data['point'];
-        if ($point->point !== null) {
-            $this->savePoint($id, $point);
-        }
+        // One transaction (#1893): never a carpool without the events that
+        // decide who sees it.
+        return $this->carpools->transactionally(function () use ($data, $viewer): int {
+            $id = $this->carpools->create(
+                $data['address'],
+                $data['outbound'],
+                $data['return'],
+                // Taken HERE and nowhere else: the one write of this column
+                // (issue #650), which is what « figée à la création » means.
+                $this->creatorSectionId($viewer),
+                $viewer->accountId
+            );
+            $this->carpools->replaceEvents($id, $data['events']);
+            // A point placed before saving is a human's point — unless the
+            // form says it came from the address and nobody touched it
+            // (#642). None at all leaves the address to the geocoding task:
+            // a new carpool has no lock for « Réinitialiser » to lift (#1678).
+            $point = $data['point'];
+            if ($point->point !== null) {
+                $this->savePoint($id, $point);
+            }
 
-        return $id;
+            return $id;
+        });
     }
 
     /**
@@ -279,14 +304,27 @@ class CarpoolService
             throw new CarpoolException(self::RETURN_REMOVAL_REFUSED);
         }
 
-        $this->carpools->update(
-            $carpool->id,
-            $data['address'],
-            $data['outbound'],
-            $data['return']
-        );
-        $this->carpools->replaceEvents($carpool->id, $data['events']);
+        // One transaction (#1893): a save that fails halfway keeps the
+        // events it had — and so the audience they give it.
+        $this->carpools->transactionally(function () use ($carpool, $data): void {
+            $this->carpools->update(
+                $carpool->id,
+                $data['address'],
+                $data['outbound'],
+                $data['return']
+            );
+            $this->carpools->replaceEvents($carpool->id, $data['events']);
+            $this->savePointOf($carpool, $data);
+        });
+    }
 
+    /**
+     * The point after an edit: the address's rules, then the form's.
+     *
+     * @param array{address: string, point: PointSubmission} $data
+     */
+    private function savePointOf(Carpool $carpool, array $data): void
+    {
         $points = $this->carpools->points();
         $addressChanged = TextNormalizerService::fold($carpool->address)
             !== TextNormalizerService::fold($data['address']);
@@ -389,6 +427,24 @@ class CarpoolService
         $events = $this->resolveEvents($eventIds, $viewer);
         if (count($events) !== count($eventIds)) {
             throw new CarpoolException('Un des évènements choisis n\'existe plus ou ne vous est pas visible.');
+        }
+        // The audience is the events' (#1893): never one built from levels
+        // that would show an animateurs' activity to the families.
+        $problem = $this->audience->selectionProblem($eventIds);
+        if ($problem !== null) {
+            throw new CarpoolException(
+                $problem === CarpoolAudience::MIXED ? self::MIXED_LEVELS_REFUSED : self::UNRESOLVED_EVENT_REFUSED
+            );
+        }
+        // Dropping every event opens the carpool to the whole unit: said,
+        // and confirmed, never done in passing.
+        if (
+            $existing !== null
+            && $existing->events !== []
+            && $eventIds === []
+            && ($input['confirm_free_trip'] ?? '') !== '1'
+        ) {
+            throw new AudienceWideningException(self::WIDENING_TO_FREE_TRIP);
         }
 
         // One event, one carpool: offer to join the one that exists.

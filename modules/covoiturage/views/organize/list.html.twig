@@ -37,6 +37,11 @@
                     </div>
                     <div class="small text-body-secondary">Lieu de l'activité : {{ carpool.address }}</div>
                     <div class="small text-body-secondary">{{ carpool.dates }}</div>
+                    {% if carpool.audience_problem %}
+                        <output class="alert alert-warning small mt-2 mb-0 d-block">
+                            <i class="bi bi-eye-slash" aria-hidden="true"></i> {{ carpool.audience_problem }}
+                        </output>
+                    {% endif %}
 
                     {% if carpool.visible %}
                         <div class="mt-2">

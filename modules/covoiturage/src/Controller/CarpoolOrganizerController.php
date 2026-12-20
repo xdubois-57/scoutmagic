@@ -21,6 +21,7 @@ use Core\Security\AuthSession;
 use Core\View\SearchPickerResult;
 use Modules\Covoiturage\Repository\Carpool;
 use Modules\Covoiturage\Repository\CarpoolRepository;
+use Modules\Covoiturage\Service\AudienceWideningException;
 use Modules\Covoiturage\Service\CarpoolBoard;
 use Modules\Covoiturage\Service\CarpoolException;
 use Modules\Covoiturage\Service\CarpoolService;
@@ -98,7 +99,7 @@ class CarpoolOrganizerController extends AbstractController
      */
     public function edit(Request $request, array $params): Response
     {
-        $carpool = $this->carpools->findById((int) ($params['id'] ?? 0));
+        $carpool = $this->consultableCarpool((int) ($params['id'] ?? 0));
         if ($carpool === null) {
             return $this->notFound();
         }
@@ -117,12 +118,22 @@ class CarpoolOrganizerController extends AbstractController
      */
     public function update(Request $request, array $params): Response
     {
-        $carpool = $this->carpools->findById((int) ($params['id'] ?? 0));
+        $carpool = $this->consultableCarpool((int) ($params['id'] ?? 0));
         if ($carpool === null) {
             return $this->notFound();
         }
         if (($guard = $this->guardCsrf($request, '/covoiturage/organiser/' . $carpool->id . '/modifier')) !== null) {
             return $guard;
+        }
+
+        if (!$this->viewer()->mayOrganize($carpool)) {
+            // Refused before the form is drawn again: a refused update must
+            // not hand back the carpool's own values to someone who may
+            // not change it.
+            return $this->forbidden(
+                'Ce covoiturage concerne une autre section : vous ne pouvez pas le modifier.',
+                $request
+            );
         }
 
         try {
@@ -141,7 +152,7 @@ class CarpoolOrganizerController extends AbstractController
      */
     public function delete(Request $request, array $params): Response
     {
-        $carpool = $this->carpools->findById((int) ($params['id'] ?? 0));
+        $carpool = $this->consultableCarpool((int) ($params['id'] ?? 0));
         if ($carpool === null) {
             return $this->notFound();
         }
@@ -260,6 +271,8 @@ class CarpoolOrganizerController extends AbstractController
             }
         }
 
+        $duplicateOf = $error instanceof DuplicateCarpoolException ? $error->existingCarpoolId : null;
+
         return $this->render('@covoiturage/organize/form.html.twig', [
             'carpool' => $carpool,
             'values' => $values,
@@ -277,8 +290,17 @@ class CarpoolOrganizerController extends AbstractController
             // is the one frozen at ITS creation — which is why this asks the
             // carpool first and the viewer only for a new one.
             'managing_section' => $this->managingSectionName($carpool),
-            'duplicate_of' => $error instanceof DuplicateCarpoolException ? $error->existingCarpoolId : null,
+            // The way to the carpool that already exists — only for a reader
+            // it would open for (#1893): to anyone else the link would lead
+            // to « introuvable », so the form says why there is none.
+            'duplicate_of' => $duplicateOf !== null && $this->consultableCarpool($duplicateOf) !== null
+                ? $duplicateOf : null,
+            'duplicate_closed' => $duplicateOf !== null && $this->consultableCarpool($duplicateOf) === null,
             'location_mismatch' => $error instanceof LocationMismatchException ? $error->locations : [],
+            // #1893: why the families no longer see it, for whoever can fix
+            // it — this form is only ever drawn for someone who may.
+            'audience_problem' => $carpool !== null ? $this->board->audienceProblem($carpool) : null,
+            'free_trip_confirm' => $error instanceof AudienceWideningException,
             'point' => $carpool?->point,
             // Placed by a human — or given back to the address with
             // « Réinitialiser » (Core\Geo\PointSubmission, #1678).
@@ -340,6 +362,21 @@ class CarpoolOrganizerController extends AbstractController
         $section = $this->sections->findByIds([$sectionId])[$sectionId] ?? null;
 
         return $section !== null ? ($section['name'] ?? $section['desk_code']) : null;
+    }
+
+    /**
+     * The carpool behind an id, or null when it does not exist OR the
+     * reader may not open it (#1893): an organiser route answers « introuvable »
+     * for a carpool its reader cannot see, as the members' routes do.
+     */
+    private function consultableCarpool(int $id): ?Carpool
+    {
+        $carpool = $this->carpools->findById($id);
+        if ($carpool === null || !$this->board->mayConsult($carpool, $this->viewer())) {
+            return null;
+        }
+
+        return $carpool;
     }
 
     /**

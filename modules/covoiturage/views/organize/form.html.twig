@@ -37,11 +37,19 @@
         subtitle: 'Un covoiturage par sortie. Il fixe le lieu et les dates ; chaque famille y ajoute ensuite les places libres de sa voiture.',
     } only %}
 
+    {% if audience_problem %}
+        <output class="alert alert-warning d-block">
+            <i class="bi bi-eye-slash" aria-hidden="true"></i> {{ audience_problem }}
+        </output>
+    {% endif %}
+
     {% if errors is not empty %}
         <div class="alert alert-danger" role="alert">
             {% for error in errors %}<div>{{ error }}</div>{% endfor %}
             {% if duplicate_of %}
                 <a href="/covoiturage/{{ duplicate_of }}" class="alert-link">Rejoindre le covoiturage existant</a>
+            {% elseif duplicate_closed %}
+                <div>Vous ne pouvez pas l'ouvrir : il est réservé aux personnes que ses évènements concernent. Adressez-vous aux animateurs de la section qui l'organise.</div>
             {% endif %}
         </div>
     {% endif %}
@@ -60,8 +68,22 @@
                 selected: selected_events,
                 placeholder: 'Chercher un évènement, un calendrier, une section…',
                 empty_label: 'Aucun évènement ne correspond.',
-                help: 'Cherchez par titre, par calendrier ou par section. Un évènement répliqué dans plusieurs calendriers — fête d\'unité, week-end de rentrée — se sélectionne autant de fois qu\'il apparaît : un seul covoiturage, une seule liste de voitures. Les animateurs de chacune des sections retenues voient les passagers.',
+                help: 'Cherchez par titre, par calendrier ou par section. Un évènement répliqué dans plusieurs calendriers — fête d\'unité, week-end de rentrée — se sélectionne autant de fois qu\'il apparaît : un seul covoiturage, une seule liste de voitures. Les animateurs de chacune des sections retenues voient les passagers. Le covoiturage n\'est visible que des personnes concernées par ces évènements, comme dans « Mes évènements » ; tous les évènements doivent donc avoir la même visibilité (public, animateurs ou Staff d\'U).',
             } only %}
+        {% endif %}
+
+        {# Dropping every event of a carpool opens it to the whole unit
+           (#1893): asked for once the server refused it, never ticked in
+           advance — and kept, ticked, when the same form is refused again
+           for another field. #}
+        {% set free_trip_confirmed = values.confirm_free_trip|default('') == '1' %}
+        {% if free_trip_confirm or free_trip_confirmed %}
+            <div class="alert alert-warning small">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="confirm_free_trip" value="1" id="carpool-confirm-free-trip"{% if free_trip_confirmed %} checked{% endif %}>
+                    <label class="form-check-label" for="carpool-confirm-free-trip">J'en fais un trajet libre, visible par tous les membres identifiés.</label>
+                </div>
+            </div>
         {% endif %}
 
         {# No « Section concernée » to choose any more (issue #650): the

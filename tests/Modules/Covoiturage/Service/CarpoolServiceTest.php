@@ -9,6 +9,7 @@ use Core\Geo\GeoPointException;
 use Core\Security\Role;
 use Modules\Calendar\Api\CalendarEventLookupInterface;
 use Modules\Calendar\Api\EventSummary;
+use Modules\Covoiturage\Repository\CarpoolEvent;
 use Modules\Covoiturage\Repository\CarpoolRepository;
 use Modules\Covoiturage\Repository\OfferRepository;
 use Modules\Covoiturage\Service\CarpoolException;
@@ -19,6 +20,7 @@ use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 use Tests\Modules\Covoiturage\CovoiturageTestHelper as H;
 use Tests\Modules\Covoiturage\FakeCalendar;
+use Tests\Modules\Covoiturage\FakeEventAudience;
 
 /**
  * Organising a carpool: who may, the two guards at creation, the place and
@@ -54,7 +56,8 @@ final class CarpoolServiceTest extends TestCase
                 new EventSummary(502, "Fête d'unité — Louveteaux", 'Louveteaux', H::day(20), H::day(20), null, 'Plaine de Basse-Wavre', 20, 'Louveteaux'),
                 new EventSummary(503, 'Week-end — Éclaireurs', 'Éclaireurs', H::day(30), H::day(31), null, 'Gîte de Han', 30, 'Éclaireurs'),
                 new EventSummary(504, 'Réunion', 'Animateurs', H::day(5), H::day(5), null, null, null, null),
-            ])
+            ]),
+            FakeEventAudience::openAudience()
         );
     }
 
@@ -109,6 +112,50 @@ final class CarpoolServiceTest extends TestCase
     }
 
     /**
+     * #1893: a carpool's events decide who sees it, so a save that fails
+     * while replacing them — after the DELETE, before the INSERTs — keeps
+     * the carpool as it was, events and address, instead of leaving it
+     * without events: open to the whole unit.
+     */
+    public function testASaveThatFailsHalfwayKeepsTheEventsAndTheAddress(): void
+    {
+        $id = $this->service->create(
+            $this->input(['event_ids' => ['502'], 'address' => 'Plaine de Basse-Wavre']),
+            H::viewer(1, Role::CHIEF)
+        );
+        $failing = new class ($this->pdo) extends CarpoolRepository {
+            public function replaceEvents(int $carpoolId, array $events): void
+            {
+                parent::replaceEvents($carpoolId, []);
+                throw new \RuntimeException('The database went away.');
+            }
+        };
+        $service = new CarpoolService(
+            $failing,
+            new OfferRepository($this->pdo, H::encryption()),
+            H::sections($this->pdo),
+            H::members($this->pdo),
+            new FakeCalendar([
+                new EventSummary(502, "Fête d'unité — Louveteaux", 'Louveteaux', H::day(20), H::day(20), null, 'Plaine de Basse-Wavre', 20, 'Louveteaux'),
+            ]),
+            FakeEventAudience::openAudience()
+        );
+        $carpool = $this->carpools->findById($id);
+        $this->assertNotNull($carpool);
+
+        try {
+            $service->update($carpool, $this->input(['event_ids' => ['502'], 'address' => 'Ailleurs']), H::viewer(1, Role::CHIEF));
+            $this->fail('The failing save went through.');
+        } catch (\RuntimeException) {
+        }
+
+        $after = $this->carpools->findById($id);
+        $this->assertSame('Plaine de Basse-Wavre', $after?->address);
+        $this->assertSame([502], array_map(static fn(CarpoolEvent $e): int => $e->eventId, $after->events));
+        $this->assertFalse($this->pdo->inTransaction());
+    }
+
+    /**
      * Issue #692: the form fills its dates from the chosen events — the
      * earliest start for the way there, the latest end for the way back.
      */
@@ -143,7 +190,8 @@ final class CarpoolServiceTest extends TestCase
             H::members($this->pdo),
             new FakeCalendar([
                 new EventSummary(601, 'Hike', 'Pionniers', H::day(9) . ' 08:30:00', H::day(10) . ' 17:00:00'),
-            ])
+            ]),
+            FakeEventAudience::openAudience()
         );
 
         $this->assertSame(

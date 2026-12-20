@@ -16,6 +16,7 @@ use Modules\Covoiturage\Service\CarpoolFormat;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 use Tests\Modules\Covoiturage\CovoiturageTestHelper as H;
+use Tests\Modules\Covoiturage\FakeEventAudience;
 
 /**
  * The members' list: to come by default, the past folded and bounded by
@@ -36,7 +37,10 @@ final class CarpoolListTest extends TestCase
             new OfferRepository($this->pdo, H::encryption()),
             new SeatRequestRepository($this->pdo, H::encryption()),
             new SettingService(new SettingRepository($this->pdo)),
-            H::sections($this->pdo)
+            H::sections($this->pdo),
+            null,
+            null,
+            FakeEventAudience::openAudience()
         );
     }
 

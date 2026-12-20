@@ -35,6 +35,7 @@ use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 use Tests\Modules\Covoiturage\CovoiturageTestHelper as H;
 use Tests\Modules\Covoiturage\FakeCalendar;
+use Tests\Modules\Covoiturage\FakeEventAudience;
 use Tests\TestTwig;
 use Twig\Environment;
 use Core\Member\Repository\MemberProfileRepository;
@@ -97,7 +98,7 @@ final class CovoiturageRbacTest extends TestCase
         $offers = new OfferRepository($this->pdo, $encryption);
         $requests = new SeatRequestRepository($this->pdo, $encryption);
         $sections = H::sections($this->pdo);
-        $board = new CarpoolBoard($carpools, $offers, $requests, $settings, $sections);
+        $board = new CarpoolBoard($carpools, $offers, $requests, $settings, $sections, null, null, FakeEventAudience::openAudience());
         $viewers = new CarpoolViewerResolver(new ScoutYearResolver(
             new ScoutYearService($this->pdo),
             $settings,
@@ -131,7 +132,7 @@ final class CovoiturageRbacTest extends TestCase
         $this->board = $board;
         $this->sections = $sections;
         $this->viewers = $viewers;
-        $this->service = new CarpoolService($carpools, $offers, $sections, H::members($this->pdo), new FakeCalendar([]));
+        $this->service = new CarpoolService($carpools, $offers, $sections, H::members($this->pdo), new FakeCalendar([]), FakeEventAudience::openAudience());
         $this->organizer = new CarpoolOrganizerController(
             $twig,
             $carpools,
@@ -547,6 +548,22 @@ final class CovoiturageRbacTest extends TestCase
             ->handle(new Request('GET', '/covoiturage/organiser/' . $this->carpoolId . '/modifier', [], [], [], []));
         $this->assertSame(403, $response->getStatusCode());
 
+        // The save is refused the same way (#1893): before, the service's
+        // refusal came back as the form, filled with the carpool's values.
+        $address = $this->pdo->prepare('SELECT address FROM carpools WHERE id = ?');
+        $address->execute([$this->carpoolId]);
+        $addressBefore = $address->fetchColumn();
+        $response = $this->frontController('POST', '/covoiturage/organiser/{id}/modifier', 'update', 'chief')
+            ->handle(new Request('POST', '/covoiturage/organiser/' . $this->carpoolId . '/modifier', [], [
+                '_csrf_token' => \Core\Security\CsrfGuard::generateToken(),
+                'address' => 'Ailleurs, rue du Détour 1',
+                'outbound_date' => (new \DateTimeImmutable('+10 days'))->format('Y-m-d'),
+            ], [], []));
+        $this->assertSame(403, $response->getStatusCode());
+        $this->assertStringNotContainsString('name="address"', $response->getBody());
+        $address->execute([$this->carpoolId]);
+        $this->assertSame($addressBefore, $address->fetchColumn());
+
         AuthSession::login($this->accountId, 'parent@test.be', Role::ADMIN->value);
         $response = $this->frontController('GET', '/covoiturage/organiser/{id}/modifier', 'edit', 'chief')
             ->handle(new Request('GET', '/covoiturage/organiser/' . $this->carpoolId . '/modifier', [], [], [], []));
@@ -754,7 +771,8 @@ final class CovoiturageRbacTest extends TestCase
                 new OfferRepository($this->pdo, H::encryption()),
                 $this->sections,
                 H::members($this->pdo),
-                new FakeCalendar(array_values($events))
+                new FakeCalendar(array_values($events)),
+                FakeEventAudience::openAudience()
             ),
             $this->board,
             $this->sections,

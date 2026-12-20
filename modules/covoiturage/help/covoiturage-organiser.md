@@ -8,7 +8,7 @@ question: Comment ouvrir un covoiturage pour une sortie ?
 question: Une fête d'unité est dans quatre calendriers, faut-il quatre covoiturages ?
 question: Pourquoi je ne vois pas les passagers d'un covoiturage ?
 paths: /covoiturage/organiser, /covoiturage/organiser/nouveau, /covoiturage/organiser/*/modifier
-related: covoiturage
+related: covoiturage, covoiturage-visibilite
 ---
 
 Un covoiturage se crée **une fois par sortie**, par un animateur. Il fixe le
@@ -20,8 +20,9 @@ libres de leur voiture. Cliquez sur « Nouveau covoiturage ».
 Cherchez l'évènement par son titre, son calendrier ou sa section. Une sortie
 répliquée dans plusieurs calendriers — une fête d'unité, un week-end de
 rentrée — se retient **autant de fois qu'elle apparaît** : un seul
-covoiturage, une seule liste de voitures. Les animateurs de chacune des
-sections retenues voient les passagers.
+covoiturage, une seule liste de voitures. Seules les personnes que ces
+évènements concernent voient le covoiturage : voir « Qui voit un
+covoiturage ».
 
 Si un covoiturage existe déjà pour un évènement, le site vous le signale et
 propose de le rejoindre plutôt que d'en créer un second. Si les évènements
@@ -68,8 +69,7 @@ d'un seul trajet.
 
 La liste montre, pour chaque covoiturage de vos sections, les voitures, les
 places prises et les demandes en attente ; « Voir les voitures » ouvre le
-détail. Un covoiturage qui ne concerne pas votre section reste visible, sans
-voitures ni passagers. Un animateur **ne reçoit aucune notification** au
+détail. Un covoiturage masqué aux familles y est signalé. Un animateur **ne reçoit aucune notification** au
 titre de son rôle : il consulte, il n'arbitre pas.
 
 > Un covoiturage ne peut plus être supprimé dès qu'une voiture y est

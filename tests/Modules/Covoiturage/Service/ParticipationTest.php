@@ -16,6 +16,7 @@ use Modules\Covoiturage\Service\Participation;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 use Tests\Modules\Covoiturage\CovoiturageTestHelper as H;
+use Tests\Modules\Covoiturage\FakeEventAudience;
 
 /**
  * « Ma participation » (#835): ONE rule that the list's badges, the day's
@@ -44,7 +45,10 @@ final class ParticipationTest extends TestCase
             new OfferRepository($this->pdo, H::encryption()),
             new SeatRequestRepository($this->pdo, H::encryption()),
             new SettingService(new SettingRepository($this->pdo)),
-            H::sections($this->pdo)
+            H::sections($this->pdo),
+            null,
+            null,
+            FakeEventAudience::openAudience()
         );
         // Outbound today, return tomorrow.
         $this->carpool = H::carpool($this->pdo, 0, 1);
