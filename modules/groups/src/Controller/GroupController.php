@@ -224,6 +224,7 @@ class GroupController extends AbstractController
             // empty when there is nothing to choose between (see
             // partials/poll.html.twig).
             'vote_members' => $this->voteMemberOptions($group, $context),
+            'vote_sole_voter' => PollVoterOptions::soleVoterId($this->accessService, $group, $context),
             // The moderator's own entry to what has been reported, with
             // its count. Resolved only for a moderator: nobody else is
             // shown the entry, and nobody else may open the page behind

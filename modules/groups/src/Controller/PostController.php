@@ -106,6 +106,7 @@ class PostController extends AbstractController
             // — see GroupController::show().
             'participate_permission' => $this->accessService->canParticipate($group, $context),
             'vote_members' => $this->voteMemberOptions($group, $context),
+            'vote_sole_voter' => PollVoterOptions::soleVoterId($this->accessService, $group, $context),
             // Which message the pin confirmation says will lose its pin
             // — resolved only for a moderator, who is the only reader
             // ever offered the control (Service\PostService::pinnedLabel()).
@@ -418,6 +419,7 @@ class PostController extends AbstractController
                     'post_permission' => $permission,
                     'participate_permission' => $this->accessService->canParticipate($group, $context),
                     'vote_members' => $this->voteMemberOptions($group, $context),
+                    'vote_sole_voter' => PollVoterOptions::soleVoterId($this->accessService, $group, $context),
                     'pinned_post_label' => $canModerate ? $this->postService->pinnedLabel($group->id) : '',
                 ]),
                 // What groups.js scrolls to once the card is in the feed
@@ -635,6 +637,7 @@ class PostController extends AbstractController
                         'post' => $post,
                         'can_vote' => true,
                         'vote_members' => $this->voteMemberOptions($group, $context),
+                        'vote_sole_voter' => PollVoterOptions::soleVoterId($this->accessService, $group, $context),
                     ]),
                 ]);
             }

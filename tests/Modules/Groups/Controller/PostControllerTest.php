@@ -1783,6 +1783,32 @@ class PostControllerTest extends TestCase
         $this->assertSame(['off', 'on'], $states[1]);
     }
 
+    /**
+     * A section group: the account's other child answered before moving to
+     * another section, so its ballot is still the account's own — but the
+     * one member this account may answer as here holds nothing, and each
+     * option must still ask to be put on, never off (issue #1896).
+     */
+    public function testAMemberScopedPollAsksForTheSoleAllowedVotersOwnState(): void
+    {
+        $sibling = $this->siblingInAnotherSection();
+        $postId = $this->seedPostWithMemberScopedPoll();
+        $options = $this->pollOptionsOf($postId);
+        $pollId = (new \Modules\Groups\Repository\PollRepository($this->pdo))->findByPostId($postId)['id'];
+        $this->pdo->prepare(
+            'INSERT INTO discussion_group_poll_ballots (poll_id, option_id, voter_key, voter_member_id, created_at) VALUES (?, ?, ?, ?, ?)'
+        )->execute([$pollId, $options[0]['id'], 'm:' . $sibling, $sibling, '2026-01-01 10:00:00']);
+
+        $body = $this->controller([$this->memberId, $sibling])
+            ->feed(new Request('GET', '/groups/1/feed', [], [], [], []), $this->params())
+            ->getBody();
+
+        $this->assertStringNotContainsString('<option value="' . $sibling . '"', $body, 'the premise: no picker');
+        preg_match_all('/name="state" value="(on|off)"\s+class="groups-poll-state-input"/', $body, $states);
+        $this->assertSame(['on', 'on'], $states[1]);
+        $this->assertStringContainsString('name="voter_member_id" value="' . $this->memberId . '"', $body);
+    }
+
     /** @return int[] the option ids this member's ballots hold on the post's poll */
     private function ballotsOf(int $postId, int $memberId): array
     {

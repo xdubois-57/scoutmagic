@@ -39,8 +39,10 @@
     {# The picker's own default, resolved once rather than as
        `members|first.id` inside the loop — that reads an attribute off a
        string when the list is empty, which is a template error rather
-       than an empty value. #}
-    {% set default_voter_id = members is not empty ? members|first.id : '' %}
+       than an empty value. With no picker, the one member this account
+       may answer as (Support\PollVoterOptions::soleVoterId()), when the
+       page resolved it. #}
+    {% set default_voter_id = members is not empty ? members|first.id : (vote_sole_voter|default('')) %}
     {# What each of the viewer's own members already holds, for a
        member-scoped poll: the state an option's button asks for depends
        on WHOSE answer it is (issue #1896), and groups.js re-reads it when
@@ -116,9 +118,11 @@
                           cannot take back the answer the first one gave.
                           Held by the voter the form names: the default
                           one here, the chosen one once groups.js asks.
-                          With no picker — one member to answer as, and
-                          no voter named — the viewer's own ballot is that
-                          member's, which is_own already says.
+                          With no picker, the one member this account may
+                          answer as (vote_sole_voter) — never is_own, which
+                          also counts the ballots of linked members who are
+                          not that one. is_own only when even that is
+                          unknown (a render that does not resolve voters).
                         #}
                         {% set held = is_member_scope and default_voter_id != ''
                             ? option.id in (own_by_member[default_voter_id] ?? [])

@@ -95,6 +95,21 @@ final class PollVoterOptions
     }
 
     /**
+     * The one member this account may answer a member-scoped poll as,
+     * when there is exactly one — the case forGroup() offers no picker
+     * for. The poll's buttons name the state they ask for from THAT
+     * member's ballots (issue #1896): the account's other linked members
+     * may hold ballots of their own (a child who voted before moving to
+     * another section), and those say nothing about what this one holds.
+     */
+    public static function soleVoterId(GroupAccessService $access, DiscussionGroup $group, GroupSessionContext $context): ?int
+    {
+        $memberIds = $access->memberIdsAllowedToVoteAs($group, $context);
+
+        return count($memberIds) === 1 ? (int) reset($memberIds) : null;
+    }
+
+    /**
      * @param array<int, string> $labels account-first labels, '' when none
      * @param array<int, string> $ownNames the membership's own display name
      */
