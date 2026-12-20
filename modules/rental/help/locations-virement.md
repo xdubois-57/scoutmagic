@@ -41,11 +41,10 @@ extrait importé depuis le … ».
 
 La recherche n'est possible que **tant que la réservation attend encore
 de l'argent**, et pour un montant qui ne dépasse pas le restant dû de plus
-d'un euro. Au-delà, ou pour une réservation payée en entier, la recherche
-est refusée : un virement qui doit tout de même lui être attribué — l'assurance
-du locataire qui paie un dégât, par exemple — se rapproche, depuis cette
-même fenêtre, par un trésorier ou un administrateur : pour eux, ni le restant
-dû ni le plafond ne comptent. Le nombre de recherches est limité à vingt par
+d'un euro. Sinon elle est refusée : un virement qui doit tout de même être
+attribué — l'assurance du locataire qui paie un dégât — se rapproche, depuis
+cette fenêtre, par un trésorier ou un administrateur qui gère aussi ce bien
+(le Staff d'U le peut toujours). Les recherches sont limitées à vingt par
 heure et par personne.
 
 ## Rapprocher
