@@ -18,7 +18,8 @@ namespace Modules\Finance\Api;
  * movements of the unit's account that belong to nobody yet — they may
  * just as well be a hardware shop's invoice — so the consuming module is
  * told only what a person needs to recognise their own transfer: when,
- * how much, to whom. Never the bank label, the counterparty's account
+ * how much, and to whom only when the name concords with the recipient's.
+ * Never the bank label, the counterparty's account
  * number, or anything about the rest of the account.
  */
 final class RefundCandidate
@@ -30,6 +31,7 @@ final class RefundCandidate
         public readonly string $date,
         /** The amount that left, as a positive number of cents. */
         public readonly int $amountCents,
+        /** The payee, when it concords with the recipient's name the caller gave; null otherwise (issue #1930). */
         public readonly ?string $counterpartyName
     ) {
     }

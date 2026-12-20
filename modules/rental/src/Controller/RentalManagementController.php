@@ -2707,7 +2707,8 @@ class RentalManagementController extends AbstractController
                 $booking,
                 $amountCents,
                 Support::optionalString($request->getBody('payer_name')),
-                $since
+                $since,
+                AuthSession::getUserAccountId()
             );
 
             return ['html' => $this->renderToString('@rental/management/_finance_transfer_candidates.html.twig', [

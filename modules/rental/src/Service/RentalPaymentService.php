@@ -940,8 +940,10 @@ class RentalPaymentService
     /**
      * The debits of the receivable's own account that could be the refund
      * a manager made without the communication: reconciled with nothing,
-     * booked on or after $since, of at most what is still owed back —
-     * when, how much and to whom, nothing else (Finance\Api\RefundCandidate).
+     * booked on or after $since, of at most what is still owed back — when
+     * and how much, and to whom only when the payee's name concords with the
+     * renter's, nothing else (Finance\Api\RefundCandidate). The surplus a
+     * manager attached by hand is not counted (issue #1930).
      *
      * @return list<RefundCandidate>
      */
@@ -952,7 +954,14 @@ class RentalPaymentService
             return [];
         }
 
-        return $this->receivables->findRefundCandidates(self::SOURCE_MODULE, $receivableId, $since);
+        // The payee's name is shown only when it concords with the renter's
+        // (issue #1930): the other debits of the account stay anonymous.
+        return $this->receivables->findRefundCandidates(
+            self::SOURCE_MODULE,
+            $receivableId,
+            $since,
+            $booking->renterName
+        );
     }
 
     /**
@@ -1024,6 +1033,17 @@ class RentalPaymentService
     public const PAYER_NAME_MAX_LENGTH = 100;
 
     /**
+     * How many searches one account may make in an hour (issue #1930). Each
+     * answers « is there a transfer of exactly this amount on the account? »,
+     * so a loop over amounts reads the account: a person looking for one
+     * renter's transfer needs a handful, never this many.
+     */
+    public const SEARCHES_PER_HOUR = 20;
+
+    /** The journal entry a search writes, and what refuseWhenSearchedTooOften() counts. */
+    public const SEARCH_JOURNAL_TYPE = 'rental_transfer_searched';
+
+    /**
      * Since when a credit can be this booking's payment (Q10): the day a
      * contract first went out — nobody pays a rental before being asked
      * to — and, before any, the day the request came in. Worked out from
@@ -1055,11 +1075,13 @@ class RentalPaymentService
      * The credits of the receivable's own account that could be a payment
      * made without the communication — a renter's insurer settling a
      * damage: reconciled with nothing, booked on or after $since, of
-     * exactly $amountCents, and, with a payer name, only those whose
-     * counterparty contains it (Finance compares it without case or
-     * accents). Each says when, how much, from whom and what the payer
-     * wrote, nothing else (Finance\Api\PaymentCandidate). Never the
-     * account's list: the amount is mandatory.
+     * exactly $amountCents. Each says when and how much, and from whom only
+     * when the payer's name concords with $payerName (Finance compares it
+     * without case or accents, whole words of three letters or more); the
+     * bank's free text is never given (Finance\Api\PaymentCandidate, issue
+     * #1930). Never the account's list: the amount is mandatory, and a
+     * booking that expects no more money is refused the search — as is an
+     * account that has searched SEARCHES_PER_HOUR times in the last hour.
      *
      * The journal records that a search happened, with the ids and the
      * number of credits found — never the name typed, never the amount
@@ -1072,7 +1094,8 @@ class RentalPaymentService
         RentalBooking $booking,
         int $amountCents,
         ?string $payerName,
-        \DateTimeImmutable $since
+        \DateTimeImmutable $since,
+        ?int $actorUserAccountId = null
     ): array {
         $receivableId = $this->receivableIdOf($booking);
         if ($receivableId === null || $this->receivables === null) {
@@ -1081,6 +1104,7 @@ class RentalPaymentService
         if ($amountCents <= 0) {
             throw new RentalException('Indiquez le montant reçu.');
         }
+        $this->refuseWhenSearchedTooOften($actorUserAccountId);
         $payerName = $payerName !== null && trim($payerName) !== '' ? trim($payerName) : null;
         if ($payerName !== null && mb_strlen($payerName) > self::PAYER_NAME_MAX_LENGTH) {
             throw new RentalException(
@@ -1106,13 +1130,41 @@ class RentalPaymentService
 
         $this->journal->log(
             'rental',
-            'rental_transfer_searched',
+            self::SEARCH_JOURNAL_TYPE,
             'info',
             'Recherche d\'un virement pour ' . $booking->reference,
-            ['booking_id' => $booking->id, 'candidates' => count($candidates)]
+            ['booking_id' => $booking->id, 'candidates' => count($candidates)],
+            $actorUserAccountId
         );
 
         return $candidates;
+    }
+
+    /**
+     * Counts the searches the journal already holds for this account — the
+     * journal is the counter, as for Core\Mail\Template\EmailTestSendThrottler:
+     * a second store would be a second truth. Nobody to attribute the search
+     * to is refused, as that throttler does: an unattributable search is the
+     * one the limit exists for.
+     *
+     * @throws RentalException
+     */
+    private function refuseWhenSearchedTooOften(?int $actorUserAccountId): void
+    {
+        $searches = $actorUserAccountId === null
+            ? self::SEARCHES_PER_HOUR
+            : $this->journal->countForAccountSince(
+                'rental',
+                self::SEARCH_JOURNAL_TYPE,
+                $actorUserAccountId,
+                (new \DateTimeImmutable('-1 hour'))->format('Y-m-d H:i:s')
+            );
+        if ($searches >= self::SEARCHES_PER_HOUR) {
+            throw new RentalException(
+                'Trop de recherches de virement pour le moment : patientez une heure, ou adressez-vous à un '
+                . 'trésorier.'
+            );
+        }
     }
 
     /**

@@ -226,8 +226,12 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
         return $receivable !== null ? $this->allocations->movementsFor($receivable) : [];
     }
 
-    public function findRefundCandidates(string $sourceModule, int $receivableId, \DateTimeImmutable $since): array
-    {
+    public function findRefundCandidates(
+        string $sourceModule,
+        int $receivableId,
+        \DateTimeImmutable $since,
+        ?string $recipientName = null
+    ): array {
         $receivable = $this->ownedBy($sourceModule, $receivableId);
         if ($receivable === null) {
             return [];
@@ -239,7 +243,10 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
                 transactionId: $debit->id,
                 date: $debit->transactionDate,
                 amountCents: (int) round(-$debit->amount * 100),
-                counterpartyName: $debit->counterpartyName
+                counterpartyName: ReceivableAllocationService::counterpartyConcords(
+                    $debit->counterpartyName,
+                    $recipientName
+                ) ? $debit->counterpartyName : null
             );
         }
 
@@ -270,7 +277,7 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
         string $sourceModule,
         int $receivableId,
         int $amountCents,
-        ?string $counterpartyContains,
+        ?string $payerName,
         \DateTimeImmutable $since
     ): array {
         $receivable = $this->ownedBy($sourceModule, $receivableId);
@@ -282,7 +289,6 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
         $credits = $this->allocations->paymentCandidatesFor(
             $receivable,
             $amountCents,
-            $counterpartyContains,
             $since->format('Y-m-d')
         );
         foreach ($credits as $credit) {
@@ -290,8 +296,10 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
                 transactionId: $credit->id,
                 date: $credit->transactionDate,
                 amountCents: (int) round($credit->amount * 100),
-                counterpartyName: $credit->counterpartyName,
-                label: $credit->label
+                counterpartyName: ReceivableAllocationService::counterpartyConcords(
+                    $credit->counterpartyName,
+                    $payerName
+                ) ? $credit->counterpartyName : null
             );
         }
 

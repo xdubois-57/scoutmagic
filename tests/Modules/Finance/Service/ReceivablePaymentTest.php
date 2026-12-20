@@ -76,7 +76,8 @@ final class ReceivablePaymentTest extends TestCase
     /**
      * Only the unreconciled credits of the receivable's account, of exactly
      * that amount, since the date, and carrying no receivable's
-     * communication — each with its date, amount, counterparty and text.
+     * communication — each with its date and amount, and no name when none
+     * was typed (issue #1930).
      */
     public function testTheCandidatesAreTheUnreconciledCreditsOfItsAccountOfThatAmountSinceTheDate(): void
     {
@@ -99,8 +100,8 @@ final class ReceivablePaymentTest extends TestCase
         $candidates = $this->api->findPaymentCandidates('rental', $id, 30000, null, $this->since);
 
         $this->assertEquals([
-            new PaymentCandidate($match, '2027-03-14', 30000, 'ETHIAS SA', 'Sinistre 2027/118'),
-            new PaymentCandidate($later, '2027-03-20', 30000, 'J. LAMBERT', 'Pour la location'),
+            new PaymentCandidate($match, '2027-03-14', 30000, null),
+            new PaymentCandidate($later, '2027-03-20', 30000, null),
         ], $candidates);
     }
 
@@ -126,39 +127,63 @@ final class ReceivablePaymentTest extends TestCase
     }
 
     /**
-     * The payer's name narrows the list as a substring, ignoring case and
-     * accents — compared after decryption, since it is encrypted at rest.
+     * The payer's name does not narrow the list (issue #1930): every credit
+     * stays, and the name of one is given only when it concords with the one
+     * typed — case, accents and punctuation ignored, every word of three
+     * letters or more a whole word of the counterparty's — compared after
+     * decryption, since it is encrypted at rest.
      *
-     * @return array<string, array{?string, list<string>}>
+     * @return array<string, array{?string, list<?string>}>
      */
     public static function counterpartyFilters(): array
     {
+        $none = [null, null, null];
+
         return [
-            'no name' => [null, ['ÉTHIAS SA', 'J. Lambert-Dupré']],
-            'blank' => ['   ', ['ÉTHIAS SA', 'J. Lambert-Dupré']],
-            'case and accents' => ['ethias', ['ÉTHIAS SA']],
-            'inside the name' => ['DUPRE', ['J. Lambert-Dupré']],
-            'punctuation ignored' => ['lambert dupre', ['J. Lambert-Dupré']],
-            'nobody' => ['AG Insurance', []],
+            'no name' => [null, $none],
+            'blank' => ['   ', $none],
+            'case and accents' => ['ethias', ['ÉTHIAS SA', null, null]],
+            'a whole word of the name' => ['DUPRE', [null, 'J. Lambert-Dupré', null]],
+            'every word, in any order' => ['dupre lambert', [null, 'J. Lambert-Dupré', null]],
+            'punctuation ignored' => ['lambert dupre', [null, 'J. Lambert-Dupré', null]],
+            'one word of two is not enough' => ['lambert martin', $none],
+            'a fragment of a word' => ['dup', $none],
+            'a letter or two names nobody' => ['SA', $none],
+            'short words are not looked for' => ['J SA', $none],
+            'nobody' => ['AG Insurance', $none],
         ];
     }
 
-    /** @param list<string> $expected */
+    /** @param list<?string> $expected */
     #[DataProvider('counterpartyFilters')]
-    public function testTheCounterpartyNameNarrowsTheCandidates(?string $contains, array $expected): void
-    {
+    public function testTheCounterpartyNameIsGivenOnlyWhenItConcordsWithTheNameTyped(
+        ?string $typed,
+        array $expected
+    ): void {
         $id = $this->receivable(62200, '0909337554');
         $this->movement('2027-03-14', 300.00, 'Sinistre', 'ÉTHIAS SA');
         $this->movement('2027-03-15', 300.00, 'Virement', 'J. Lambert-Dupré');
         $this->movement('2027-03-16', 300.00, 'Sans nom');
 
-        $candidates = $this->api->findPaymentCandidates('rental', $id, 30000, $contains, $this->since);
+        $candidates = $this->api->findPaymentCandidates('rental', $id, 30000, $typed, $this->since);
 
         $names = array_map(static fn (PaymentCandidate $c): ?string => $c->counterpartyName, $candidates);
-        if ($contains === null || trim($contains) === '') {
-            $expected[] = null;
-        }
         $this->assertSame($expected, $names);
+    }
+
+    /** What the bank wrote is never part of what a candidate carries. */
+    public function testACandidateNeverCarriesTheBankLabel(): void
+    {
+        $id = $this->receivable(62200, '0909337554');
+        $this->movement('2027-03-14', 300.00, 'Sinistre 2027/118 secret', 'ETHIAS SA');
+
+        $candidates = $this->api->findPaymentCandidates('rental', $id, 30000, 'ethias', $this->since);
+
+        $this->assertCount(1, $candidates);
+        $this->assertStringNotContainsString('secret', (string) json_encode($candidates));
+        $this->assertSame(['transactionId', 'date', 'amountCents', 'counterpartyName'], array_keys(
+            get_object_vars($candidates[0])
+        ));
     }
 
     public function testAnAmountThatIsNotPositiveIsRefused(): void
@@ -199,27 +224,118 @@ final class ReceivablePaymentTest extends TestCase
     // ── attaching ───────────────────────────────────────────────────────
 
     /**
-     * The whole credit, as a person's decision: the excess over what is
-     * due reads as an overpayment (Q1, the exception to rule 1).
+     * The whole credit, as a person's decision: the few cents beyond what is
+     * due, within the tolerance of a euro, read as an overpayment (Q1, the
+     * exception to rule 1, bounded by issue #1930).
      */
-    public function testReconcilingAttachesTheWholeCreditEvenBeyondWhatIsDue(): void
+    public function testReconcilingAttachesTheWholeCreditWithinTheToleranceBeyondWhatIsDue(): void
     {
         $id = $this->receivable(62200, '0909337554');
-        $this->movement('2027-03-08', 622.00, 'Virement ' . $this->comm('0909337554'), 'J. LAMBERT');
-        $credit = $this->movement('2027-03-14', 300.00, 'Sinistre 2027/118', 'ETHIAS SA');
+        $credit = $this->movement('2027-03-14', 622.50, 'Pour la location', 'J. LAMBERT');
 
-        $this->api->reconcilePayment('rental', $id, $credit, 30000, $this->since, 7);
+        $this->api->reconcilePayment('rental', $id, $credit, 62250, $this->since, 7);
 
         $pair = $this->allocations->findPair($credit, $id);
-        $this->assertSame(30000, $pair?->amountCents);
+        $this->assertSame(62250, $pair?->amountCents);
         $this->assertSame(ReceivableAllocation::SOURCE_MANUAL, $pair?->source);
         $this->assertSame(7, $pair?->createdBy);
         $standing = $this->api->getReceivableStanding('rental', $id);
-        $this->assertSame(92200, $standing?->amountReceivedCents);
-        $this->assertSame(30000, $standing?->amountOverpaidCents);
+        $this->assertSame(62250, $standing?->amountReceivedCents);
+        $this->assertSame(50, $standing?->amountOverpaidCents);
         $this->assertSame(0, $standing?->amountRemainingCents);
         $this->assertSame('paid', $standing?->status);
         $this->assertSame($this->categoryId, $this->transactions->findById($credit)?->categoryId);
+    }
+
+    /**
+     * Issue #1930: a transfer more than a euro above what the receivable
+     * still expects is a treasurer's — refused by the search and, under the
+     * lock, by the attachment, whatever the form says.
+     */
+    public function testATransferAboveWhatIsExpectedByMoreThanTheToleranceIsRefused(): void
+    {
+        $id = $this->receivable(62200, '0909337554');
+        $credit = $this->movement('2027-03-14', 623.01, 'Pour la location', 'J. LAMBERT');
+
+        foreach ([
+            fn () => $this->api->findPaymentCandidates('rental', $id, 62301, null, $this->since),
+            fn () => $this->api->reconcilePayment('rental', $id, $credit, 62301, $this->since, 7),
+        ] as $call) {
+            try {
+                $call();
+                $this->fail('a transfer beyond the tolerance was accepted');
+            } catch (FinanceException $e) {
+                $this->assertStringContainsString(
+                    'dépasse ce que cette réservation attend encore (622,00 €)',
+                    $e->getMessage()
+                );
+                $this->assertStringContainsString('trésorier', $e->getMessage());
+            }
+        }
+        $this->assertNull($this->allocations->findPair($credit, $id));
+        $this->assertSame(0, $this->allocationCount());
+    }
+
+    /**
+     * Issue #1930: a receivable that expects nothing more — paid in full by
+     * the matching — answers neither a search nor an attachment, so a
+     * manager cannot read the account by trying amounts, nor take other
+     * people's transfers for a paid booking.
+     */
+    public function testAReceivableThatExpectsNothingMoreRefusesTheSearchAndTheAttachment(): void
+    {
+        $id = $this->receivable(62200, '0909337554');
+        $this->movement('2027-03-08', 622.00, 'Virement ' . $this->comm('0909337554'), 'J. LAMBERT');
+        $other = $this->movement('2027-03-14', 95.00, 'Cotisation', 'MARTIN PAUL');
+
+        foreach ([
+            fn () => $this->api->findPaymentCandidates('rental', $id, 9500, null, $this->since),
+            fn () => $this->api->reconcilePayment('rental', $id, $other, 9500, $this->since, 7),
+        ] as $call) {
+            try {
+                $call();
+                $this->fail('a paid receivable was searched or attached to');
+            } catch (FinanceException $e) {
+                $this->assertStringContainsString("n'attend plus d'argent", $e->getMessage());
+                $this->assertStringContainsString('trésorier', $e->getMessage());
+            }
+        }
+        $this->assertNull($this->allocations->findPair($other, $id));
+    }
+
+    /** Attaching again once the cents are in finds nothing more to expect: the surplus cannot be grown. */
+    public function testTheToleranceCannotBeUsedTwice(): void
+    {
+        $id = $this->receivable(62200, '0909337554');
+        $first = $this->movement('2027-03-14', 622.50, 'Pour la location', 'J. LAMBERT');
+        $second = $this->movement('2027-03-15', 1.00, 'Un euro', 'UN AUTRE');
+        $this->api->reconcilePayment('rental', $id, $first, 62250, $this->since, 7);
+
+        $this->expectException(FinanceException::class);
+        $this->expectExceptionMessage("n'attend plus d'argent");
+        $this->api->reconcilePayment('rental', $id, $second, 100, $this->since, 7);
+    }
+
+    /**
+     * Issue #1930: what a person attached beyond the amount due is not a
+     * surplus a manager may « refund » from the account's debits — the
+     * gesture that created it never opens the list.
+     */
+    public function testWhatWasAttachedBeyondTheDueOpensNoRefundCandidates(): void
+    {
+        $id = $this->receivable(62200, '0909337554');
+        $credit = $this->movement('2027-03-14', 622.50, 'Pour la location', 'J. LAMBERT');
+        $this->api->reconcilePayment('rental', $id, $credit, 62250, $this->since, 7);
+        $debit = $this->movement('2027-03-15', -0.40, 'Colruyt', 'COLRUYT NAMUR');
+
+        $this->assertSame(50, $this->api->getReceivableStanding('rental', $id)?->amountOverpaidCents);
+        $this->assertSame([], $this->api->findRefundCandidates('rental', $id, $this->since, 'colruyt'));
+        try {
+            $this->api->reconcileRefund('rental', $id, $debit, $this->since, 7);
+            $this->fail('a debit became the refund of what a person attached');
+        } catch (FinanceException $e) {
+            $this->assertStringContainsString('aucun trop-perçu', $e->getMessage());
+        }
     }
 
     /** On a receivable still waiting for its money, the credit simply pays it. */
@@ -240,7 +356,7 @@ final class ReceivablePaymentTest extends TestCase
     public function testTheAttachedCreditIsAMovementSayingWhoReconciledItAndThatItIsDetachable(): void
     {
         $id = $this->receivable(62200, '0909337554');
-        $auto = $this->movement('2027-03-08', 622.00, 'Virement ' . $this->comm('0909337554'), 'J. LAMBERT');
+        $auto = $this->movement('2027-03-08', 322.00, 'Virement ' . $this->comm('0909337554'), 'J. LAMBERT');
         $credit = $this->movement('2027-03-14', 300.00, 'Sinistre 2027/118', 'ETHIAS SA');
         $this->api->reconcilePayment('rental', $id, $credit, 30000, $this->since, 7);
 
@@ -262,24 +378,24 @@ final class ReceivablePaymentTest extends TestCase
     /**
      * Rule 1 is kept around the exception: the automatic share of the same
      * receivable makes room for the person's row, and takes it back when
-     * the amount due rises to take the excess in (a validated settlement
-     * charging the damage the insurer paid).
+     * the amount due rises to take the excess in. The person's row came
+     * first here — a booking that expects nothing more takes none (issue
+     * #1930) — and the renter's own transfer arrived after.
      */
     public function testTheAutomaticShareMakesRoomAndTakesItBackWhenTheAmountRises(): void
     {
         $id = $this->receivable(62200, '0909337554');
-        $auto = $this->movement('2027-03-08', 622.00, 'Virement ' . $this->comm('0909337554'), 'J. LAMBERT');
-        $credit = $this->movement('2027-03-14', 300.00, 'Sinistre 2027/118', 'ETHIAS SA');
+        $credit = $this->movement('2027-03-14', 300.50, 'Sinistre 2027/118', 'ETHIAS SA');
+        $this->api->reconcilePayment('rental', $id, $credit, 30050, $this->since, 7);
+        $auto = $this->movement('2027-03-18', 622.00, 'Virement ' . $this->comm('0909337554'), 'J. LAMBERT');
         $this->api->getReceivableStanding('rental', $id);
 
-        $this->api->reconcilePayment('rental', $id, $credit, 30000, $this->since, 7);
+        $this->assertSame(32150, $this->allocations->findPair($auto, $id)?->amountCents);
 
-        $this->assertSame(32200, $this->allocations->findPair($auto, $id)?->amountCents);
-
-        $this->api->updateReceivableAmount($id, 92200);
+        $this->api->updateReceivableAmount($id, 92250);
 
         $this->assertSame(62200, $this->allocations->findPair($auto, $id)?->amountCents);
-        $this->assertSame(30000, $this->allocations->findPair($credit, $id)?->amountCents);
+        $this->assertSame(30050, $this->allocations->findPair($credit, $id)?->amountCents);
         $standing = $this->api->getReceivableStanding('rental', $id);
         $this->assertSame(0, $standing?->amountOverpaidCents);
         $this->assertSame(0, $standing?->amountRemainingCents);
@@ -289,9 +405,9 @@ final class ReceivablePaymentTest extends TestCase
     public function testTheAutomaticPassNeverRevisesThePersonsRow(): void
     {
         $id = $this->receivable(62200, '0909337554');
-        $this->movement('2027-03-08', 622.00, 'Virement ' . $this->comm('0909337554'));
         $credit = $this->movement('2027-03-14', 300.00, 'Sinistre', 'ETHIAS SA');
         $this->api->reconcilePayment('rental', $id, $credit, 30000, $this->since, 7);
+        $this->movement('2027-03-18', 622.00, 'Virement ' . $this->comm('0909337554'));
 
         $this->allocationService->reconcileAccount($this->accountId);
         $this->api->updateReceivableAmount($id, 10000, true);
@@ -404,9 +520,12 @@ final class ReceivablePaymentTest extends TestCase
     public function testDetachingPutsEverythingBackAsItWas(): void
     {
         $id = $this->receivable(62200, '0909337554');
-        $auto = $this->movement('2027-03-08', 622.00, 'Virement ' . $this->comm('0909337554'));
+        $other = $this->receivable(62200, '1230000001');
         $credit = $this->movement('2027-03-14', 300.00, 'Sinistre', 'ETHIAS SA');
         $this->api->reconcilePayment('rental', $id, $credit, 30000, $this->since, 7);
+        $auto = $this->movement('2027-03-18', 622.00, 'Virement ' . $this->comm('0909337554'));
+        $this->api->getReceivableStanding('rental', $id);
+        $this->assertSame(32200, $this->allocations->findPair($auto, $id)?->amountCents);
 
         $this->api->detachPayment('rental', $id, $credit);
 
@@ -418,7 +537,7 @@ final class ReceivablePaymentTest extends TestCase
             [$credit],
             array_map(
                 static fn (PaymentCandidate $c): int => $c->transactionId,
-                $this->api->findPaymentCandidates('rental', $id, 30000, null, $this->since)
+                $this->api->findPaymentCandidates('rental', $other, 30000, null, $this->since)
             )
         );
     }

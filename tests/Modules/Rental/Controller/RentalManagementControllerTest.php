@@ -7620,7 +7620,9 @@ class RentalManagementControllerTest extends TestCase
 
         $body = $this->financesPage($booking);
         $this->assertStringContainsString('value="' . $debitId . '"', $body);
-        $this->assertStringContainsString('J. LAMBERT', $body);
+        // The payee's name is shown only when it concords with the renter's
+        // (issue #1930): « J. LAMBERT » is not Jeanne Martin.
+        $this->assertStringNotContainsString('J. LAMBERT', $body);
         $this->assertSame(1, substr_count($body, 'name="transaction_id"'));
         $this->assertStringContainsString('Aucun e-mail n\'est envoyé', $body);
 
@@ -7805,11 +7807,16 @@ class RentalManagementControllerTest extends TestCase
 
         $this->assertTrue($data['success']);
         $html = (string) preg_replace('/\s+/', ' ', (string) $data['html']);
-        $this->assertSame(1, substr_count($html, 'data-transfer-candidate>'));
+        // Both credits of that amount are offered (issue #1930): the name
+        // typed does not narrow the list, it decides whose name is shown.
+        $this->assertSame(2, substr_count($html, 'data-transfer-candidate>'));
         $this->assertStringContainsString('value="' . $insurer . '"', $html);
         $this->assertStringContainsString('name="amount_cents" value="61750"', $html);
-        $this->assertStringContainsString('Sinistre 2030/118', $html);
+        $this->assertStringContainsString('ETHIAS SA', $html);
+        $this->assertStringContainsString('Nom non affiché', $html);
         $this->assertStringNotContainsString('J. LAMBERT', $html);
+        // Never what the bank wrote.
+        $this->assertStringNotContainsString('Sinistre 2030/118', $html);
         $this->assertStringContainsString(
             'data-confirm="Rapprocher ce virement de 617,50 € (ETHIAS SA, 05/10/2030) de LOC-A2B3C4 ?',
             $html
@@ -7820,7 +7827,12 @@ class RentalManagementControllerTest extends TestCase
             'SELECT context FROM event_log WHERE event_type = ? ORDER BY id DESC LIMIT 1',
             ['rental_transfer_searched']
         );
-        $this->assertSame(['booking_id' => $booking->id, 'candidates' => 1], json_decode($context, true));
+        $this->assertSame(['booking_id' => $booking->id, 'candidates' => 2], json_decode($context, true));
+        // The search is the manager's: it is what the hourly limit counts.
+        $this->assertGreaterThan(0, (int) $this->fetchScalar(
+            'SELECT user_account_id FROM event_log WHERE event_type = ? ORDER BY id DESC LIMIT 1',
+            ['rental_transfer_searched']
+        ));
     }
 
     public function testASearchWithNothingFoundSaysSoAndAMissingAmountIsRefused(): void
@@ -7828,7 +7840,7 @@ class RentalManagementControllerTest extends TestCase
         $this->loginAsManager();
         $booking = $this->bookingOwedFor(46750, 15000);
 
-        $empty = $this->searchTransfer($booking, '1000');
+        $empty = $this->searchTransfer($booking, '617,50');
         $this->assertTrue($empty['success']);
         $this->assertStringContainsString('data-transfer-candidates-empty', (string) $empty['html']);
         $this->assertStringContainsString('Aucun extrait importé depuis le', (string) $empty['html']);
@@ -7893,23 +7905,60 @@ class RentalManagementControllerTest extends TestCase
         $this->assertStringNotContainsString('Rapproché à la main', $this->financesPage($booking));
     }
 
-    public function testATransferIsAttachedWholeEvenBeyondWhatIsDue(): void
+    /**
+     * Issue #1930: a booking paid in full takes no transfer from the
+     * account, and answers no search either — whatever the form posts.
+     */
+    public function testABookingPaidInFullTakesNoTransferAndAnswersNoSearch(): void
     {
         $this->loginAsManager();
         $booking = $this->bookingOwedFor(46750, 15000);
         $this->payOnReceivable($booking, 617.50);
-        $insurer = $this->creditWithoutCommunication(1000.00);
+        $other = $this->creditWithoutCommunication(1000.00);
 
         $this->transferPost('/mes-locations/virement-rapprocher', 'reconcileTransfer', $booking, [
-            'transaction_id' => (string) $insurer,
+            'transaction_id' => (string) $other,
             'amount_cents' => '100000',
         ]);
 
-        $this->assertSame('Virement rapproché.', \Core\Http\FlashMessage::get()['message'] ?? null);
-        $this->assertSame(100000, (int) $this->paymentService->statusFor(
+        $flash = \Core\Http\FlashMessage::get();
+        $this->assertSame('error', $flash['type'] ?? null);
+        $this->assertStringContainsString("n'attend plus d'argent", (string) ($flash['message'] ?? ''));
+        $this->assertSame(0, (int) $this->paymentService->statusFor(
             $booking,
             $this->paymentService->settingsFor($this->assetId)
         )['overpaid_cents']);
+
+        $refused = $this->searchTransfer($booking, '1000');
+        $this->assertFalse($refused['success']);
+        $this->assertStringContainsString("n'attend plus d'argent", (string) $refused['message']);
+        $this->assertArrayNotHasKey('html', $refused);
+    }
+
+    /** A transfer a manager attaches may exceed what is expected by a euro at most. */
+    public function testATransferMoreThanAEuroAboveWhatIsExpectedIsRefused(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->bookingOwedFor(46750, 15000);
+        $this->payOnReceivable($booking, 250.00);
+        $tooMuch = $this->creditWithoutCommunication(368.51);
+
+        $this->transferPost('/mes-locations/virement-rapprocher', 'reconcileTransfer', $booking, [
+            'transaction_id' => (string) $tooMuch,
+            'amount_cents' => '36851',
+        ]);
+
+        $flash = \Core\Http\FlashMessage::get();
+        $this->assertSame('error', $flash['type'] ?? null);
+        $this->assertStringContainsString(
+            'dépasse ce que cette réservation attend encore (367,50 €)',
+            (string) ($flash['message'] ?? '')
+        );
+        $this->assertSame(36750, $this->remainingCents($booking));
+
+        $refused = $this->searchTransfer($booking, '368,51');
+        $this->assertFalse($refused['success']);
+        $this->assertStringContainsString('trésorier', (string) $refused['message']);
     }
 
     public function testATransferOfAnotherAmountIsRefusedWithFinancesOwnReason(): void
