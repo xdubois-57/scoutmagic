@@ -27,8 +27,8 @@ le « Nom du payeur », puis « Chercher ».
 Le site ne propose que les virements entrants du compte du bien qui ne
 sont rapprochés de rien, reçus depuis le premier contrat envoyé (à
 défaut, depuis la demande), **de ce montant exact**. Jamais la liste
-complète du compte : vous ne voyez pas les paiements des autres familles.
-Un virement qui porte la communication d'une autre créance n'est jamais
+complète du compte — mais la liste peut contenir le virement d'une autre
+famille de ce même montant : vérifiez la date. Un virement qui porte la communication d'une autre créance n'est jamais
 proposé.
 
 Pour chacun : la date et le montant. Le nom du payeur n'apparaît que s'il
@@ -44,7 +44,7 @@ de l'argent**, et pour un montant qui ne dépasse pas le restant dû de plus
 d'un euro. Au-delà, ou pour une réservation payée en entier, la recherche
 est refusée : un virement qui doit tout de même lui être attribué — l'assurance
 du locataire qui paie un dégât, par exemple — se rapproche par un
-trésorier, depuis les Finances. Le nombre de recherches est limité à
+trésorier, depuis les Finances, une fois le dégât facturé au décompte final. Le nombre de recherches est limité à
 vingt par heure et par personne.
 
 ## Rapprocher

@@ -303,6 +303,30 @@ final class ReceivablePaymentTest extends TestCase
         $this->assertNull($this->allocations->findPair($other, $id));
     }
 
+    /**
+     * A refund given, then the amount raised back: the money that went back
+     * is expected again, so the search and the attachment of the replacement
+     * payment are allowed — the guard reads the balance net of the refunds,
+     * as the standing does.
+     */
+    public function testARefundedThenRaisedReceivableStillExpectsTheMoneyThatWentBack(): void
+    {
+        $id = $this->receivable(62200, '0909337554');
+        $this->movement('2027-03-08', 818.00, 'Virement ' . $this->comm('0909337554'), 'J. LAMBERT');
+        $this->movement('2027-03-09', -196.00, 'Remboursement ' . $this->comm('0909337554'));
+        $this->allocationService->reconcileAccount($this->accountId);
+        $this->api->updateReceivableAmount($id, 81800);
+        $this->assertSame(19600, $this->api->getReceivableStanding('rental', $id)?->amountRemainingCents);
+
+        $replacement = $this->movement('2027-03-14', 196.00, 'Complément', 'J. LAMBERT');
+
+        $found = $this->api->findPaymentCandidates('rental', $id, 19600, null, $this->since);
+        $this->assertCount(1, $found);
+        $this->assertSame($replacement, $found[0]->transactionId);
+        $this->api->reconcilePayment('rental', $id, $replacement, 19600, $this->since, 7);
+        $this->assertSame('paid', $this->api->getReceivableStanding('rental', $id)?->status);
+    }
+
     /** Attaching again once the cents are in finds nothing more to expect: the surplus cannot be grown. */
     public function testTheToleranceCannotBeUsedTwice(): void
     {

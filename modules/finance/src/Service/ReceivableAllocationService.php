@@ -1239,7 +1239,11 @@ class ReceivableAllocationService
      */
     private static function owedRefusal(ReceivableSettlement $settlement, int $amountCents): ?string
     {
-        $remaining = $settlement->isWaived() ? 0 : $settlement->amountRemainingCents();
+        // Read against what the payer holds NET of the refunds, exactly as
+        // getReceivableStanding() does: a refund given and the amount raised
+        // again is money expected once more.
+        $netReceived = $settlement->amountDesignatedCents - $settlement->amountRefundedCents;
+        $remaining = $settlement->isWaived() ? 0 : max(0, $settlement->amountDueCents - $netReceived);
         if ($remaining <= 0) {
             return "Cette réservation n'attend plus d'argent : un virement ne peut plus lui être rapproché d'ici. "
                 . 'Pour un virement qui doit tout de même lui être attribué, adressez-vous à un trésorier.';

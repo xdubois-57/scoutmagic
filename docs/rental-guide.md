@@ -256,13 +256,16 @@ se saisit à la main — ScoutMagic ne rapproche pas les virements sortants.
 **Rapprocher un virement arrivé sans communication** (page « Finances » de
 la réservation) : le gestionnaire du bien saisit le montant exact reçu et
 retrouve le virement parmi ceux du compte qui ne sont rapprochés de rien.
-Il ne voit que la date et le montant ; le nom du payeur n'apparaît que
+Il ne voit que la date et le montant (la liste peut donc contenir le
+virement d'une autre famille de ce même montant) ; le nom du payeur n'apparaît que
 s'il correspond à celui qu'il a saisi, et le libellé de la banque n'est
 jamais affiché. La recherche est refusée quand la réservation n'attend
 plus d'argent, ou pour un montant qui dépasse le restant dû de plus d'un
 euro, et limitée à vingt recherches par heure et par personne ; un virement
 qui doit tout de même être attribué (l'assurance du locataire qui paie un
-dégât) est rapproché par un trésorier depuis les Finances. Comme le
+dégât) est rapproché par un trésorier depuis les Finances, une fois le dégât
+facturé dans le décompte final : le trésorier ne peut rapprocher que
+jusqu'au montant encore dû. Comme le
 gestionnaire d'un bien n'est pas trésorier, **associez de préférence un
 bien loué à un compte dédié** : sur le compte de l'unité, qui reçoit aussi
 cotisations et subsides, chaque recherche fait passer sous ses yeux des
