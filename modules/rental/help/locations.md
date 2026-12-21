@@ -59,5 +59,7 @@ déposer votre copie signée —, ce qu'il reste à payer avec un QR code,
 le détail du prix et, une fois la réservation confirmée, vos contacts
 dans l'unité (avant, répondez à l'un de ses e-mails). Pour changer vos dates
 ou vos participants, ou pour annuler, contactez l'unité : la page ne
-modifie rien. Le contrat et la facture vous parviennent par e-mail, et
+modifie rien. Le contrat et la facture vous parviennent par e-mail — le
+contrat à signer et le contrat signé se téléchargent aussi depuis la
+page —, et
 un bouton ajoute votre séjour à votre agenda.
