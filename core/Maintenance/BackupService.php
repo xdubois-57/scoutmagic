@@ -744,12 +744,24 @@ class BackupService implements BackupServiceInterface
         // it wrote before failing, so a failed extraction can have left a
         // file in storage/temp/twig_cache — PHP the next page runs — and
         // must not skip the step that removes it.
+        // The manifest of the version being left, read before the archive
+        // replaces it: what it lists and the restored version's does not is
+        // what the version being left added (issue #1938).
+        $leaving = FileManifest::read($this->basePath);
+
         try {
             $extracted = $zip->extractTo($this->basePath);
             $zip->close();
 
             if (!$extracted) {
                 throw new BackupException('L\'extraction de l\'archive a échoué (mot de passe incorrect ?).');
+            }
+
+            // A restored copy with no manifest (taken before the first
+            // version that ships one) deletes nothing.
+            $restored = FileManifest::read($this->basePath);
+            if ($leaving !== null && $restored !== null) {
+                FileManifest::prune($this->basePath, FileManifest::removedFiles($leaving, $restored));
             }
         } finally {
             CompiledTemplateCache::clear($this->basePath);

@@ -1563,6 +1563,8 @@ extension, and `release.sh` counts the zips before publishing.
 
 ### Finishing the draft
 
+The published archive carries `core/files.manifest` (issue #1938): the sha256 of every code file it ships, written by `scripts/build-file-manifest.php` from `scripts/build-artifact.sh` — the one build behind the release and the development channel — and required by that script and by `Tests\Architecture\ReleasePipelineIsWiredTest`. The updater verifies the archive against it and deletes what the new version no longer ships. The first update from a version without one deletes nothing, and the release notes of the first version that ships it say so.
+
 `release.sh` does not create a Release of its own — two would target the
 same tag, the workflow lands last, and it would quietly turn a published
 Release back into a draft. While the runners work it builds the

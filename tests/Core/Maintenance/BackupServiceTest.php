@@ -489,6 +489,50 @@ class BackupServiceTest extends TestCase
     }
 
     /**
+     * Issue #1938: a rollback keeps no file the failed version added, and
+     * still never touches what no manifest lists.
+     */
+    public function testARollbackRemovesTheFilesTheFailedVersionAddedAndKeepsTheOperatorsOwn(): void
+    {
+        $this->writeManifestOfTheTree();
+        $zipPath = $this->service->createFileBackup();
+
+        // The failed update: a new code file and a new module land, the
+        // manifest is replaced by the new version's; the operator adds a file.
+        $this->makeFile('public/added-by-failed-version.php', '<?php');
+        $this->makeFile('modules/newmod/module.json', '{}');
+        $this->writeManifestOfTheTree();
+        $this->makeFile('public/operator.txt', 'mine');
+
+        $this->service->restoreFiles($zipPath);
+
+        $this->assertFileDoesNotExist($this->basePath . '/public/added-by-failed-version.php');
+        $this->assertDirectoryDoesNotExist($this->basePath . '/modules/newmod');
+        $this->assertFileExists($this->basePath . '/public/operator.txt');
+        $this->assertFileExists($this->basePath . '/core/App.php');
+        $this->assertFileExists($this->basePath . '/storage/keys/master.key');
+    }
+
+    public function testARestoreWhoseArchiveHasNoManifestDeletesNothing(): void
+    {
+        $zipPath = $this->service->createFileBackup();
+        $this->makeFile('public/added-later.php', '<?php');
+        $this->writeManifestOfTheTree();
+
+        $this->service->restoreFiles($zipPath);
+
+        $this->assertFileExists($this->basePath . '/public/added-later.php');
+    }
+
+    private function writeManifestOfTheTree(): void
+    {
+        \Core\Maintenance\FileManifest::write(
+            $this->basePath,
+            \Core\Maintenance\FileManifest::serialize(\Core\Maintenance\FileManifest::build($this->basePath))
+        );
+    }
+
+    /**
      * The one thing that had to be true before an update's safety copy
      * could stop carrying the gallery (issue #298).
      *

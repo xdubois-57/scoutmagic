@@ -21,6 +21,7 @@ use Core\Maintenance\BackupPasswords;
 use Core\Maintenance\BackupRepository;
 use Core\Maintenance\BackupService;
 use Core\Maintenance\BackupServiceInterface;
+use Core\Maintenance\FileManifest;
 use Core\Maintenance\GitHubWebhookService;
 use Core\Maintenance\InstallLock;
 use Core\Maintenance\OpcodeCache;
@@ -373,7 +374,9 @@ class InstallUpdateHandler implements TaskHandlerInterface
                 // #1440). The database is still the one the pass claimed
                 // its rows from, so they go back to the queue.
                 $context->endPass(PassEnd::ReleaseRemaining);
+                $obsoleteFiles = $this->prepareFileManifest($sourceRoot, $basePath, $sourceType, $history, $context);
                 $this->installFiles($sourceRoot, $basePath);
+                FileManifest::prune($basePath, $obsoleteFiles);
                 $this->clearCompiledTemplateCache($context->storagePath);
                 $this->dropStaleCompiledCode();
 
@@ -1883,6 +1886,61 @@ class InstallUpdateHandler implements TaskHandlerInterface
             }
             $this->copyRecursive($sourceDir . '/' . $entry, $destDir . '/' . $entry, $destDir);
         }
+    }
+
+    /**
+     * Issue #1938 — which files of the version being left the new one no
+     * longer ships, verified against the archive first.
+     *
+     * A release archive carries its own manifest (core/files.manifest): every
+     * file is checked against it BEFORE anything is copied, and an archive
+     * that does not match is refused. A branch zipball has none, so one is
+     * generated from it (nothing to verify). Without a manifest on either
+     * side — the first update to a version that has one — nothing is
+     * deleted.
+     *
+     * @return list<string>
+     */
+    private function prepareFileManifest(
+        string $sourceRoot,
+        string $basePath,
+        string $sourceType,
+        UpdateHistory $history,
+        TaskContext $context
+    ): array {
+        if ($sourceType === 'branch') {
+            FileManifest::write($sourceRoot, FileManifest::serialize(FileManifest::build($sourceRoot)));
+        }
+
+        $new = FileManifest::read($sourceRoot);
+        if ($new === null) {
+            return [];
+        }
+
+        $problems = FileManifest::problems($sourceRoot, $new);
+        if ($problems !== []) {
+            $context->journal->log(
+                'core',
+                'update_failed',
+                'security',
+                'Installation de mise à jour refusée : l\'archive ne correspond pas à sa liste de fichiers',
+                [
+                    'history_id' => $history->id,
+                    'version_to' => $history->versionTo,
+                    'mismatches' => count($problems),
+                    'first' => array_slice($problems, 0, 5),
+                ],
+                $history->requestedBy
+            );
+
+            throw new \Core\Maintenance\UpdateRefusedException(
+                'L\'archive téléchargée est incomplète ou altérée : aucune mise à jour n\'a été installée.'
+            );
+        }
+
+        $old = FileManifest::read($basePath);
+
+        return $old === null ? [] : FileManifest::removedFiles($old, $new);
     }
 
     /**

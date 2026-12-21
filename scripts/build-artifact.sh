@@ -150,6 +150,17 @@ zip -r "${ARTIFACT}" . \
        "dast-report" "dast-report/*" "coverage*.xml" \
        "*/.git" "*/.git/*"
 
+# core/files.manifest (issue #1938): the sha256 of every code file the archive
+# ships, so an update can delete what a version removed and verify what it
+# unpacked. Computed from the archive's own content (extracted to a scratch
+# directory), never from the working tree, whose exclusions are the -x list
+# above — the manifest must describe exactly what the zip holds.
+MANIFEST_DIR="$(mktemp -d)"
+unzip -q "${ARTIFACT}" -d "${MANIFEST_DIR}"
+php "${REPO_ROOT}/scripts/build-file-manifest.php" "${MANIFEST_DIR}"
+(cd "${MANIFEST_DIR}" && zip -q "${ARTIFACT}" core/files.manifest)
+rm -rf "${MANIFEST_DIR}"
+
 # Listed to a real file rather than piped live into grep -q: with
 # `set -o pipefail` (line 2), a `grep -q` that matches early closes its
 # read end, SIGPIPE-killing whatever wrote to that pipe — pipefail then
@@ -177,6 +188,12 @@ fi
 
 if ! grep -q 'vendor/autoload.php' "${LISTING_FILE}"; then
     echo "ERROR: artifact is missing vendor/autoload.php — aborting." >&2
+    rm -f "${ARTIFACT}"
+    exit 1
+fi
+
+if ! grep -q 'core/files.manifest' "${LISTING_FILE}"; then
+    echo "ERROR: artifact is missing core/files.manifest — aborting." >&2
     rm -f "${ARTIFACT}"
     exit 1
 fi
