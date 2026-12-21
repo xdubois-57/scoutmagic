@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Core\Mail;
 
 use Core\Mail\MailAuthenticationResults;
+use Core\Mail\SenderAuthentication;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -325,5 +326,143 @@ class MailAuthenticationResultsTest extends TestCase
             . " smtp.mailfrom=\"a\"@attaquant.be smtp.helo=exemple.be\r\n";
 
         $this->assertFalse(MailAuthenticationResults::senderVerified($headers, 'locataire@exemple.be'));
+    }
+    // --- senderAuthentication(): why a sender is not verified (issue #1964) ---
+
+    private const FROM = 'locataire@exemple.be';
+
+    /** The LWS probe of the ticket: the SMTP login passed, and nothing says anything about SPF/DKIM/DMARC. */
+    public function testASmtpLoginAloneIsNoVerdictAboutTheSender(): void
+    {
+        $headers = "Authentication-Results: mx.lws.fr; auth=pass smtp.auth=sonde@exemple.be\r\n"
+            . "DKIM-Signature: v=1; a=rsa-sha256; d=exemple.be; s=default\r\n";
+
+        $this->assertSame(SenderAuthentication::Unreported, MailAuthenticationResults::senderAuthentication(
+            $headers,
+            self::FROM
+        ));
+        $this->assertFalse(MailAuthenticationResults::senderVerified($headers, self::FROM));
+    }
+
+    public function testNoHeaderAtAllIsNoVerdict(): void
+    {
+        $this->assertSame(
+            SenderAuthentication::Unreported,
+            MailAuthenticationResults::senderAuthentication(null, self::FROM)
+        );
+        $this->assertSame(
+            SenderAuthentication::Unreported,
+            MailAuthenticationResults::senderAuthentication("Subject: x\r\n", self::FROM)
+        );
+    }
+
+    public function testAnExplicitFailureIsAFailure(): void
+    {
+        foreach (['spf=fail smtp.mailfrom=x@exemple.be', 'dkim=fail header.d=exemple.be',
+            'spf=softfail smtp.mailfrom=x@exemple.be', 'dmarc=fail header.from=exemple.be',
+            'spf=permerror smtp.mailfrom=x@exemple.be'] as $result) {
+            $this->assertSame(
+                SenderAuthentication::Failed,
+                MailAuthenticationResults::senderAuthentication(
+                    'Authentication-Results: mx.ovh.net; ' . $result . "\r\n",
+                    self::FROM
+                ),
+                $result
+            );
+        }
+    }
+
+    public function testResultsThatProveNothingAreInconclusiveAndNotAFailure(): void
+    {
+        $cases = [
+            'dmarc=none header.from=exemple.be',
+            'spf=neutral smtp.mailfrom=x@exemple.be',
+            'spf=temperror smtp.mailfrom=x@exemple.be',
+            'spf=none; dkim=none',
+            // A pass that is not aligned with the From: domain is no proof.
+            'spf=pass smtp.mailfrom=x@attaquant.be; dkim=pass header.d=attaquant.be',
+            'dmarc=pass header.from=attaquant.be',
+        ];
+        foreach ($cases as $result) {
+            $this->assertSame(
+                SenderAuthentication::Inconclusive,
+                MailAuthenticationResults::senderAuthentication(
+                    'Authentication-Results: mx.ovh.net; ' . $result . "\r\n",
+                    self::FROM
+                ),
+                $result
+            );
+        }
+    }
+
+    public function testAValidAlignedProofIsNotSpoiledByASecondarySignatureThatFails(): void
+    {
+        $headers = "Authentication-Results: mx.google.com; dkim=fail header.d=relais.net;"
+            . " dkim=pass header.d=exemple.be; spf=softfail smtp.mailfrom=x@relais.net\r\n";
+
+        $this->assertSame(
+            SenderAuthentication::Verified,
+            MailAuthenticationResults::senderAuthentication($headers, self::FROM)
+        );
+    }
+
+    public function testAnAlignedPassDoesNotRescueAnExplicitDmarcFailure(): void
+    {
+        $headers = "Authentication-Results: mx.google.com; spf=pass smtp.mailfrom=bounce@exemple.be;"
+            . " dmarc=fail header.from=exemple.be\r\n";
+
+        $this->assertSame(
+            SenderAuthentication::Failed,
+            MailAuthenticationResults::senderAuthentication($headers, self::FROM)
+        );
+    }
+
+    /** Only the topmost header is read, here as for the trust decision: a forged pass below it counts for nothing. */
+    public function testAForgedPassBelowTheReceivingServersHeaderChangesNothing(): void
+    {
+        $headers = "Authentication-Results: mx.ovh.net; spf=fail smtp.mailfrom=x@exemple.be\r\n"
+            . "Authentication-Results: mx.attaquant.be; dmarc=pass header.from=exemple.be\r\n";
+
+        $this->assertSame(
+            SenderAuthentication::Failed,
+            MailAuthenticationResults::senderAuthentication($headers, self::FROM)
+        );
+    }
+
+    public function testAHeaderThatCannotBeReadIsInconclusive(): void
+    {
+        $headers = "Authentication-Results: mx.ovh.net; spf=pass (comment never closed smtp.mailfrom=x@exemple.be\r\n";
+
+        $this->assertSame(
+            SenderAuthentication::Inconclusive,
+            MailAuthenticationResults::senderAuthentication($headers, self::FROM)
+        );
+    }
+
+    /**
+     * The reading never disagrees with the trust decision: it is Verified
+     * exactly when senderVerified() is true, whatever the header says.
+     */
+    public function testTheReadingIsVerifiedExactlyWhenTheSenderIs(): void
+    {
+        $headers = [
+            null,
+            "Subject: x\r\n",
+            "Authentication-Results: mx; auth=pass\r\n",
+            "Authentication-Results: mx; dmarc=pass header.from=exemple.be\r\n",
+            "Authentication-Results: mx; dmarc=fail header.from=exemple.be\r\n",
+            "Authentication-Results: mx; spf=pass smtp.mailfrom=a@exemple.be\r\n",
+            "Authentication-Results: mx; spf=pass smtp.mailfrom=a@attaquant.be\r\n",
+            "Authentication-Results: mx; dkim=pass header.d=exemple.be; spf=fail\r\n",
+            "Authentication-Results: mx; dmarc=none\r\n",
+            "Authentication-Results: mx; spf=pass (open smtp.mailfrom=a@exemple.be\r\n",
+        ];
+        foreach ($headers as $block) {
+            $this->assertSame(
+                MailAuthenticationResults::senderVerified($block, self::FROM),
+                MailAuthenticationResults::senderAuthentication($block, self::FROM) === SenderAuthentication::Verified,
+                (string) $block
+            );
+        }
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Modules\InboundMail\View;
 
+use Core\Mail\SenderAuthentication;
 use Modules\InboundMail\Api\InboundMessage;
 use Modules\InboundMail\Api\LinkOrigin;
 use Modules\InboundMail\Api\MessageDirection;
@@ -33,8 +34,56 @@ final class SenderBadgeTemplateTest extends TestCase
         $this->assertSame('', trim($this->render(senderVerified: false, direction: MessageDirection::SENT)));
     }
 
-    private function render(bool $senderVerified, MessageDirection $direction = MessageDirection::RECEIVED): string
+    /** Issue #1964: no verdict, a verdict that proves nothing, and a failure do not read the same. */
+    public function testEachStateOfAnUnverifiedSenderSaysItsOwnThingInItsOwnColour(): void
     {
+        $unreported = $this->render(false, reading: SenderAuthentication::Unreported);
+        $this->assertStringContainsString('Authentification non renseignée', $unreported);
+        $this->assertStringContainsString('text-bg-warning', $unreported);
+        $this->assertStringNotContainsString('Échec', $unreported);
+
+        $inconclusive = $this->render(false, reading: SenderAuthentication::Inconclusive);
+        $this->assertStringContainsString('Authentification non concluante', $inconclusive);
+        $this->assertStringContainsString('text-bg-warning', $inconclusive);
+
+        $failed = $this->render(false, reading: SenderAuthentication::Failed);
+        $this->assertStringContainsString('Échec d&#039;authentification', $failed);
+        $this->assertStringContainsString('text-bg-danger', $failed);
+    }
+
+    public function testEveryStateCarriesItsExplanationInTheTooltip(): void
+    {
+        $html = $this->render(false, reading: SenderAuthentication::Unreported);
+
+        $this->assertStringContainsString('title="Le serveur de réception n&#039;a fourni aucun verdict', $html);
+    }
+
+    /** A message stored before the cause was kept keeps the generic wording: nothing is deduced from the old flag. */
+    public function testAHistoricalMessageKeepsTheGenericWording(): void
+    {
+        $html = $this->render(false);
+
+        $this->assertStringContainsString('Expéditeur non vérifié', $html);
+        $this->assertStringContainsString('text-bg-warning', $html);
+        $this->assertStringNotContainsString('Échec', $html);
+    }
+
+    /** A reading that says « failed » on a verified or sent message shows nothing: the flag decides. */
+    public function testTheReadingNeverShowsOnAVerifiedOrSentMessage(): void
+    {
+        $this->assertSame('', trim($this->render(true, reading: SenderAuthentication::Failed)));
+        $this->assertSame('', trim($this->render(
+            false,
+            MessageDirection::SENT,
+            SenderAuthentication::Failed
+        )));
+    }
+
+    private function render(
+        bool $senderVerified,
+        MessageDirection $direction = MessageDirection::RECEIVED,
+        SenderAuthentication $reading = SenderAuthentication::Unknown
+    ): string {
         $message = new InboundMessage(
             id: 1,
             mailboxId: 1,
@@ -50,7 +99,8 @@ final class SenderBadgeTemplateTest extends TestCase
             bodyText: 'Bonjour,',
             bodyHtml: '',
             direction: $direction,
-            senderVerified: $senderVerified
+            senderVerified: $senderVerified,
+            senderAuthentication: $reading
         );
 
         return TestTwig::create(['inbound_mail'])

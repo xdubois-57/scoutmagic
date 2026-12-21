@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Tests\Modules\InboundMail\Repository;
 
 use Core\File\FileRepository;
+use Core\Mail\SenderAuthentication;
 use Core\Security\EncryptionService;
 use Modules\InboundMail\Api\LinkOrigin;
 use Modules\InboundMail\Api\MessageCandidate;
+use Modules\InboundMail\Api\MessageDirection;
 use Modules\InboundMail\Mailbox\ProviderType;
 use Modules\InboundMail\Repository\InboundMailboxRepository;
 use Modules\InboundMail\Repository\InboundMessageRepository;
@@ -837,6 +839,77 @@ class InboundMessageLinkTest extends TestCase
         $stmt = $this->pdo->prepare('SELECT received_at FROM inbound_messages WHERE id = ?');
         $stmt->execute([$id]);
         $this->assertSame('2027-10-03 08:15:00', $stmt->fetchColumn());
+    }
+
+    /**
+     * Issue #1964: a sent copy that turns out to have been received as well
+     * takes the reading of the copy the box received — « verified » was only
+     * the box vouching for itself.
+     */
+    public function testAReceivedCopyTakesItsOwnReadingNotTheSentOnes(): void
+    {
+        $id = $this->messages->create(
+            mailboxId: $this->mailboxId,
+            folder: 'Sent',
+            uidValidity: 1,
+            imapUid: 700,
+            messageId: 'aller-retour@example.be',
+            inReplyTo: null,
+            subject: 'Facture',
+            fromEmail: 'jeanne@example.be',
+            fromName: null,
+            bodyText: 'Bonjour',
+            bodyHtml: '<p>Bonjour</p>',
+            sentAt: new \DateTimeImmutable('2027-07-12 09:30:00'),
+            direction: MessageDirection::SENT,
+            senderVerified: true,
+            senderAuthentication: SenderAuthentication::Verified
+        );
+
+        $this->messages->markReceived($id, false, SenderAuthentication::Failed);
+
+        $message = $this->messages->findAnyForAnalysis($id);
+        $this->assertNotNull($message);
+        $this->assertSame(SenderAuthentication::Failed, $message->senderAuthentication);
+        $this->assertTrue($message->senderUnverified());
+    }
+
+    /** The flag decides trust: a reading cannot be written against it, either way. */
+    public function testTheStoredReadingNeverContradictsTheFlag(): void
+    {
+        $create = fn(int $uid, bool $verified, ?SenderAuthentication $reading): int => $this->messages->create(
+            mailboxId: $this->mailboxId,
+            folder: 'INBOX',
+            uidValidity: 1,
+            imapUid: $uid,
+            messageId: 'coherence-' . $uid . '@example.be',
+            inReplyTo: null,
+            subject: 'Facture',
+            fromEmail: 'jeanne@example.be',
+            fromName: null,
+            bodyText: 'Bonjour',
+            bodyHtml: '<p>Bonjour</p>',
+            sentAt: new \DateTimeImmutable('2027-07-12 09:30:00'),
+            senderVerified: $verified,
+            senderAuthentication: $reading
+        );
+        $verifiedButFailed = $create(710, true, SenderAuthentication::Failed);
+        $unverifiedButVerified = $create(711, false, SenderAuthentication::Verified);
+        $unverifiedNoReading = $create(712, false, null);
+
+        $this->assertSame(
+            SenderAuthentication::Verified,
+            $this->messages->findAnyForAnalysis($verifiedButFailed)?->senderAuthentication
+        );
+        $this->assertSame(
+            SenderAuthentication::Unknown,
+            $this->messages->findAnyForAnalysis($unverifiedButVerified)?->senderAuthentication
+        );
+        $this->assertTrue($this->messages->findAnyForAnalysis($unverifiedButVerified)?->senderUnverified());
+        $this->assertSame(
+            SenderAuthentication::Unknown,
+            $this->messages->findAnyForAnalysis($unverifiedNoReading)?->senderAuthentication
+        );
     }
 
     private function storeMessageWithHtml(string $html): int
