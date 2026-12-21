@@ -236,6 +236,79 @@ describe('the camera', () => {
         await vi.waitFor(() => expect(scannerInstance.stop).toHaveBeenCalled());
         expect(document.getElementById('news-scan-camera').hidden).toBe(true);
     });
+
+    describe('closing while the camera is still starting (issue #1939)', () => {
+        /**
+         * A start that stays pending until `finish()`, like a browser
+         * waiting on the permission prompt; the library refuses to stop it
+         * meanwhile, exactly as it does for real.
+         *
+         * @returns {{finish: () => void, onDecoded: () => ((decoded: string) => void)}}
+         */
+        function pendingStart() {
+            /** @type {() => void} */
+            let finish = () => {};
+            scannerInstance.start.mockImplementation(() => new Promise((resolve) => { finish = () => resolve(undefined); }));
+            scannerInstance.stop.mockRejectedValueOnce(new Error('Cannot stop, scanner is not running or paused.'));
+            return { finish: () => finish(), onDecoded: () => scannerInstance.start.mock.calls[0][2] };
+        }
+
+        const click = (/** @type {string} */ id) => document.getElementById(id).dispatchEvent(new Event('click'));
+
+        it('stops the camera as soon as it comes up, and ignores what it decodes', async () => {
+            const pending = pendingStart();
+            await load();
+            click('news-scan-open-camera');
+            await vi.waitFor(() => expect(scannerInstance.start).toHaveBeenCalled());
+
+            click('news-scan-close-camera');
+            await vi.waitFor(() => expect(scannerInstance.stop).toHaveBeenCalledTimes(1));
+            expect(document.getElementById('news-scan-camera').hidden).toBe(true);
+
+            pending.finish();
+
+            // The first stop was refused (still starting); the second one
+            // is the camera being handed back once it exists.
+            await vi.waitFor(() => expect(scannerInstance.stop).toHaveBeenCalledTimes(2));
+            pending.onDecoded()('X7K2-9QMF-A3');
+            expect(scan.setQuery).not.toHaveBeenCalled();
+            expect(document.getElementById('news-scan-camera-error').hidden).toBe(true);
+        });
+
+        it('shows no message when the start fails after the panel was closed', async () => {
+            scannerInstance.start.mockImplementation(() => new Promise((_resolve, reject) => {
+                setTimeout(() => reject(new DOMException('Permission denied', 'NotAllowedError')), 0);
+            }));
+            await load();
+            click('news-scan-open-camera');
+            await vi.waitFor(() => expect(scannerInstance.start).toHaveBeenCalled());
+            click('news-scan-close-camera');
+
+            await new Promise((resolve) => setTimeout(resolve, 10));
+
+            expect(document.getElementById('news-scan-camera-error').hidden).toBe(true);
+            expect(document.getElementById('news-scan-camera').hidden).toBe(true);
+        });
+
+        it('does not let the first attempt decode once a second one was opened', async () => {
+            const pending = pendingStart();
+            await load();
+            click('news-scan-open-camera');
+            await vi.waitFor(() => expect(scannerInstance.start).toHaveBeenCalledTimes(1));
+            click('news-scan-close-camera');
+            await vi.waitFor(() => expect(scannerInstance.stop).toHaveBeenCalled());
+
+            scannerInstance.start.mockResolvedValue(undefined);
+            click('news-scan-open-camera');
+            await vi.waitFor(() => expect(scannerInstance.start).toHaveBeenCalledTimes(2));
+
+            pending.finish();
+            await vi.waitFor(() => expect(scannerInstance.stop).toHaveBeenCalledTimes(2));
+            pending.onDecoded()('STALE-CODE');
+
+            expect(scan.setQuery).not.toHaveBeenCalled();
+        });
+    });
 });
 
 describe('what was decoded', () => {

@@ -37,6 +37,8 @@
 
     /** @type {any} */
     let scanner = null;
+    // Which opening of the camera is the current one (see openCamera()).
+    let attempt = 0;
     /** @type {any} */
     let wakeLock = null;
     let lastPayload = '';
@@ -115,6 +117,21 @@
         errorEl.hidden = true;
     }
 
+    /**
+     * Stops one scanner instance, whatever state it is in.
+     *
+     * @param {any} instance
+     */
+    async function stopInstance(instance) {
+        try {
+            await instance.stop();
+            instance.clear();
+        } catch (e) {
+            // Not running (yet): the library refuses to stop a start that
+            // is still pending. openCamera() stops it once it settles.
+        }
+    }
+
     async function openCamera() {
         hideError();
 
@@ -128,19 +145,33 @@
         frame.hidden = false;
         openButton.hidden = true;
 
-        scanner = new Html5Qrcode(readerEl.id, { verbose: false });
+        // Each opening owns its own instance and a number. Closing (or
+        // opening again) bumps `attempt`, which is how a start that is
+        // still pending learns, when it settles, that nobody wants its
+        // camera any more (issue #1939: with the camera now allowed, the
+        // Close button must end the attempt, not just hide the panel).
+        const mine = ++attempt;
+        const instance = new Html5Qrcode(readerEl.id, { verbose: false });
+        scanner = instance;
         try {
-            await scanner.start(
+            await instance.start(
                 // The back camera on a phone, the only one pointed at a
                 // visitor's screen.
                 { facingMode: 'environment' },
                 { fps: 10, qrbox: { width: 240, height: 240 } },
-                handleDecoded,
+                function (/** @type {string} */ decoded) {
+                    // A closed or replaced attempt decodes nothing.
+                    if (mine === attempt) handleDecoded(decoded);
+                },
                 // Per-frame decode failures are the normal state of a
                 // camera looking at a table; they are not errors.
                 function () {}
             );
         } catch (e) {
+            // Closed while starting: the panel is already as the
+            // operator left it, and no message is owed for a camera they
+            // no longer wanted.
+            if (mine !== attempt) return;
             await closeCamera();
             // A refusal the user can undo is not a camera that is missing:
             // the two ask for different things (issue #1939).
@@ -150,21 +181,25 @@
             } else {
                 showError("La caméra n'est pas disponible sur cet appareil : saisissez la référence ci-dessous.");
             }
+            return;
+        }
+
+        // The camera came up after the operator had closed the panel (or
+        // opened another attempt): give it back at once.
+        if (mine !== attempt) {
+            await stopInstance(instance);
         }
     }
 
     async function closeCamera() {
+        attempt++;
         frame.hidden = true;
         openButton.hidden = false;
 
-        if (!scanner) return;
-        try {
-            await scanner.stop();
-            scanner.clear();
-        } catch (e) {
-            // Already stopped.
-        }
+        const instance = scanner;
         scanner = null;
+        if (!instance) return;
+        await stopInstance(instance);
     }
 
     openButton.addEventListener('click', openCamera);
