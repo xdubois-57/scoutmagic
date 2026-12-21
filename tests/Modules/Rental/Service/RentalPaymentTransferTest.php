@@ -224,14 +224,14 @@ final class RentalPaymentTransferTest extends TestCase
 
     public function testTheSearchAsksFinanceForTheExactAmountAndTheTrimmedName(): void
     {
-        $found = [new PaymentCandidate(91, '2027-03-14', 100000, 'ETHIAS SA', 'Sinistre 2027/118')];
+        $found = [new PaymentCandidate(91, '2027-03-14', 100000, 'ETHIAS SA')];
         $this->receivables->expects($this->once())->method('findPaymentCandidates')
             ->with('rental', self::RECEIVABLE_ID, 100000, 'Ethias', $this->since())
             ->willReturn($found);
 
         $this->assertSame(
             $found,
-            $this->service->paymentCandidates($this->booking, 100000, '  Ethias ', $this->since())
+            $this->service->paymentCandidates($this->booking, 100000, '  Ethias ', $this->since(), 7)
         );
     }
 
@@ -241,17 +241,17 @@ final class RentalPaymentTransferTest extends TestCase
             ->with('rental', self::RECEIVABLE_ID, 100000, null, $this->since())
             ->willReturn([]);
 
-        $this->assertSame([], $this->service->paymentCandidates($this->booking, 100000, '   ', $this->since()));
+        $this->assertSame([], $this->service->paymentCandidates($this->booking, 100000, '   ', $this->since(), 7));
     }
 
     public function testTheJournalKeepsTheIdsAndTheCountNeverTheNameNorTheAmount(): void
     {
         $this->receivables->method('findPaymentCandidates')->willReturn([
-            new PaymentCandidate(91, '2027-03-14', 123456, 'ETHIAS SA', 'Sinistre'),
-            new PaymentCandidate(92, '2027-03-15', 123456, 'ETHIAS SA', 'Sinistre bis'),
+            new PaymentCandidate(91, '2027-03-14', 123456, 'ETHIAS SA'),
+            new PaymentCandidate(92, '2027-03-15', 123456, 'ETHIAS SA'),
         ]);
 
-        $this->service->paymentCandidates($this->booking, 123456, 'Ethias', $this->since());
+        $this->service->paymentCandidates($this->booking, 123456, 'Ethias', $this->since(), 7);
 
         $entries = $this->journalEntries();
         $this->assertCount(1, $entries);
@@ -260,10 +260,124 @@ final class RentalPaymentTransferTest extends TestCase
             ['booking_id' => $this->booking->id, 'candidates' => 2],
             json_decode($entries[0]['context'], true)
         );
+        $this->assertSame(7, (int) $this->pdo->query(
+            "SELECT user_account_id FROM event_log WHERE event_type = 'rental_transfer_searched'"
+        )->fetchColumn(), 'the search is the account\'s, which is what the limit counts');
         $written = $entries[0]['description'] . $entries[0]['context'];
         $this->assertStringNotContainsStringIgnoringCase('ethias', $written);
         $this->assertStringNotContainsString('123456', $written);
         $this->assertStringNotContainsString('1234', $written);
+    }
+
+    /**
+     * Issue #1930: it is the search that reveals other payers, so one
+     * account makes only so many an hour — the journal's own lines count
+     * them — and a search nobody can be blamed for is refused outright.
+     */
+    public function testAnAccountSearchesOnlySoManyTimesAnHour(): void
+    {
+        // The last one is the other account's: the refused search never reaches Finance.
+        $this->receivables->expects($this->exactly(RentalPaymentService::SEARCHES_PER_HOUR + 1))
+            ->method('findPaymentCandidates')->willReturn([]);
+
+        for ($i = 0; $i < RentalPaymentService::SEARCHES_PER_HOUR; $i++) {
+            $this->service->paymentCandidates($this->booking, 100000 + $i, null, $this->since(), 7);
+        }
+        try {
+            $this->service->paymentCandidates($this->booking, 100100, null, $this->since(), 7);
+            $this->fail('the search beyond the limit was answered');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString('Trop de recherches', $e->getMessage());
+        }
+
+        // Another account is not held back by it.
+        $this->assertSame([], $this->service->paymentCandidates($this->booking, 100100, null, $this->since(), 8));
+    }
+
+    /**
+     * Counting the searches and writing the next one is one step under the
+     * account's lock: a request that cannot have it is one of a burst, and
+     * neither reaches Finance nor writes anything.
+     */
+    public function testARequestThatCannotHaveTheAccountsLockIsToldToRetryAndReachesNothing(): void
+    {
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $locked = new class ($this->pdo, $encryption) extends RentalPaymentRepository {
+            public function lockTransferBudget(int $userAccountId): bool
+            {
+                return false;
+            }
+        };
+        $this->receivables->expects($this->never())->method('findPaymentCandidates');
+        $this->receivables->expects($this->never())->method('reconcilePayment');
+        $service = new RentalPaymentService(
+            $locked,
+            RentalTestHelper::bookingAudit($this->pdo, $encryption),
+            $this->journal,
+            $this->receivables
+        );
+
+        foreach ([
+            fn () => $service->paymentCandidates($this->booking, 100000, null, $this->since(), 7),
+            fn () => $service->reconcilePayment($this->booking, 91, 100000, $this->since(), 7),
+        ] as $request) {
+            try {
+                $request();
+                $this->fail('the request was served without the account\'s lock');
+            } catch (RentalException $e) {
+                $this->assertStringContainsString('en cours', $e->getMessage());
+            }
+        }
+        $this->assertSame([], $this->journalEntries());
+    }
+
+    public function testASearchOlderThanAnHourDoesNotCount(): void
+    {
+        $this->receivables->method('findPaymentCandidates')->willReturn([]);
+        for ($i = 0; $i < RentalPaymentService::SEARCHES_PER_HOUR; $i++) {
+            $this->service->paymentCandidates($this->booking, 100000 + $i, null, $this->since(), 7);
+        }
+        $this->pdo->exec(
+            "UPDATE event_log SET logged_at = '" . (new \DateTimeImmutable('-2 hours'))->format('Y-m-d H:i:s')
+            . "' WHERE event_type = 'rental_transfer_searched'"
+        );
+
+        $this->assertSame([], $this->service->paymentCandidates($this->booking, 100100, null, $this->since(), 7));
+    }
+
+    public function testASearchWithNobodyToAttributeItToIsRefused(): void
+    {
+        $this->receivables->expects($this->never())->method('findPaymentCandidates');
+
+        $this->expectException(RentalException::class);
+        $this->service->paymentCandidates($this->booking, 100000, null, $this->since());
+    }
+
+    /** Finance's refusal (nothing more is expected, too large) reaches the manager as written. */
+    public function testFinancesRefusalOfASearchIsPassedOnAndNothingIsJournaled(): void
+    {
+        $this->receivables->method('findPaymentCandidates')
+            ->willThrowException(
+                new FinanceException("Cette réservation n'attend plus d'argent : adressez-vous à un trésorier.")
+            );
+
+        try {
+            $this->service->paymentCandidates($this->booking, 100000, null, $this->since(), 7);
+            $this->fail('The refusal must reach the manager.');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString("n'attend plus d'argent", $e->getMessage());
+        }
+        $this->assertSame([], $this->journalEntries());
+    }
+
+    /** The payee's name is shown only when it concords with the renter's: Finance is told whose. */
+    public function testTheRefundListIsAskedWithTheRentersName(): void
+    {
+        $this->receivables->expects($this->once())->method('findRefundCandidates')
+            ->with('rental', self::RECEIVABLE_ID, $this->since(), $this->booking->renterName)
+            ->willReturn([]);
+
+        $this->assertSame([], $this->service->refundCandidates($this->booking, $this->since()));
     }
 
     public function testAMissingAmountOrAnOverlongNameIsRefusedBeforeFinanceIsAsked(): void
@@ -272,7 +386,7 @@ final class RentalPaymentTransferTest extends TestCase
 
         foreach ([[0, null], [-500, null], [100000, str_repeat('a', 101)]] as [$amount, $name]) {
             try {
-                $this->service->paymentCandidates($this->booking, $amount, $name, $this->since());
+                $this->service->paymentCandidates($this->booking, $amount, $name, $this->since(), 7);
                 $this->fail('A search for ' . $amount . ' must be refused.');
             } catch (RentalException $e) {
                 $this->assertNotSame('', $e->getMessage());
@@ -312,7 +426,60 @@ final class RentalPaymentTransferTest extends TestCase
         } catch (RentalException $e) {
             $this->assertSame("Ce virement n'est plus un candidat.", $e->getMessage());
         }
-        $this->assertSame([], $this->journalEntries());
+        // No payment is recorded; the refused attempt is journaled, ids only, to be counted.
+        $entries = $this->journalEntries();
+        $this->assertCount(1, $entries);
+        $this->assertSame('rental_transfer_refused', $entries[0]['event_type']);
+        $this->assertSame(
+            ['booking_id' => $this->booking->id, 'refused' => true],
+            json_decode($entries[0]['context'], true)
+        );
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM entity_changes WHERE field_key = 'payment_recorded'"
+        )->fetchColumn());
+    }
+
+    public function testRefusedAttemptsToReconcileHaveAnHourlyBudgetOfTheirOwn(): void
+    {
+        $this->receivables->expects($this->exactly(RentalPaymentService::REFUSED_ATTEMPTS_PER_HOUR))
+            ->method('reconcilePayment')
+            ->willThrowException(new FinanceException('Ce virement est déjà rapproché.'));
+
+        for ($i = 0; $i < RentalPaymentService::REFUSED_ATTEMPTS_PER_HOUR; $i++) {
+            try {
+                $this->service->reconcilePayment($this->booking, 100 + $i, 100000, $this->since(), 7);
+                $this->fail('Finance refused every attempt.');
+            } catch (RentalException $e) {
+                $this->assertSame('Ce virement est déjà rapproché.', $e->getMessage());
+            }
+        }
+        try {
+            $this->service->reconcilePayment($this->booking, 999, 100000, $this->since(), 7);
+            $this->fail('the attempt beyond the limit reached Finance');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString('Trop de rapprochements refusés', $e->getMessage());
+        }
+    }
+
+    /** The last search of the hour is answered, and what it found can still be attached. */
+    public function testTheTwentiethSearchOfTheHourCanStillBeFollowedByItsAttachment(): void
+    {
+        $this->receivables->method('findPaymentCandidates')->willReturn([]);
+        $this->receivables->expects($this->once())->method('reconcilePayment');
+
+        for ($i = 0; $i < RentalPaymentService::SEARCHES_PER_HOUR; $i++) {
+            $this->service->paymentCandidates($this->booking, 100000 + $i, null, $this->since(), 7);
+        }
+
+        $this->service->reconcilePayment($this->booking, 91, 100000, $this->since(), 7);
+    }
+
+    public function testAReconciliationWithNobodyToAttributeItToIsRefused(): void
+    {
+        $this->receivables->expects($this->never())->method('reconcilePayment');
+
+        $this->expectException(RentalException::class);
+        $this->service->reconcilePayment($this->booking, 91, 100000, $this->since(), null);
     }
 
     // ── Detaching (Q11) ─────────────────────────────────────────────────

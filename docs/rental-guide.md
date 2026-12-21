@@ -253,6 +253,25 @@ Ce qui a été reçu n'est jamais stocké : c'est recalculé à chaque affichage
 depuis les virements de l'extrait de compte. La restitution de la caution
 se saisit à la main — ScoutMagic ne rapproche pas les virements sortants.
 
+**Rapprocher un virement arrivé sans communication** (page « Finances » de
+la réservation) : le gestionnaire du bien saisit le montant exact reçu et
+retrouve le virement parmi ceux du compte qui ne sont rapprochés de rien.
+Il ne voit que la date et le montant (la liste peut donc contenir le
+virement d'une autre famille de ce même montant) ; le nom du payeur n'apparaît que
+s'il correspond à celui qu'il a saisi, et le libellé de la banque n'est
+jamais affiché. La recherche est refusée quand la réservation n'attend
+plus d'argent, ou pour un montant qui dépasse le restant dû de plus d'un
+euro, et limitée à cinquante recherches par heure et par personne (les rapprochements refusés ont leur propre plafond horaire) ; un virement
+qui doit tout de même être attribué (l'assurance du locataire qui paie un
+dégât) est rapproché, depuis la même fenêtre, par un trésorier ou un
+administrateur qui peut aussi gérer ce bien (le Staff d'U le peut toujours),
+pour qui ni le restant dû ni le plafond ne comptent. Comme le
+gestionnaire d'un bien n'est pas trésorier, **associez de préférence un
+bien loué à un compte dédié** : sur le compte de l'unité, qui reçoit aussi
+cotisations et subsides, chaque recherche fait passer sous ses yeux des
+virements d'autres familles — même si le site n'en montre que la date et
+le montant.
+
 Sans le module Finances, le module fonctionne : il ne parle simplement pas
 d'argent.
 

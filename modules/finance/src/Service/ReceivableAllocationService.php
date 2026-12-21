@@ -68,6 +68,17 @@ class ReceivableAllocationService
      * A gesture whose movement disappeared while it waited on its lock —
      * the monthly purge of a fiscal year out of retention (issue #1442).
      */
+    /**
+     * What a transfer may exceed what a receivable still expects by, for
+     * someone who is not a treasurer: a few cents of rounding, a euro at
+     * most (issue #1930); only the expected part is attached. Anything more
+     * is a treasurer's or an administrator's decision (mayExceedWhatIsDue()).
+     */
+    public const MANUAL_PAYMENT_TOLERANCE_CENTS = 100;
+
+    /** The shortest word of a typed name that counts towards a match: a letter or two names everybody. */
+    public const NAME_MATCH_MIN_LENGTH = 3;
+
     private const MOVEMENT_GONE = "Ce mouvement n'existe plus : il a été supprimé entre-temps, par exemple par la "
         . 'purge automatique des mouvements anciens. Rien n\'a été imputé.';
 
@@ -1201,11 +1212,110 @@ class ReceivableAllocationService
     }
 
     /**
+     * What a receivable still expects, read against what the payer holds NET
+     * of the refunds, exactly as getReceivableStanding() does: a refund given
+     * and the amount raised again is money expected once more. Nothing for a
+     * waived receivable.
+     */
+    private static function expectedCents(ReceivableSettlement $settlement): int
+    {
+        $netReceived = $settlement->amountDesignatedCents - $settlement->amountRefundedCents;
+
+        return $settlement->isWaived() ? 0 : max(0, $settlement->amountDueCents - $netReceived);
+    }
+
+    /**
+     * Why a transfer of $amountCents may not be attached to this receivable
+     * by the module that raised it, as the French sentence the person
+     * reads — or null when it may (issue #1930): the receivable must still
+     * expect money, and the transfer may not exceed what is expected by
+     * more than MANUAL_PAYMENT_TOLERANCE_CENTS. A manager is not a
+     * treasurer: a booking already paid in full is nobody's reason to read
+     * the account's incoming transfers, and a transfer larger than what is
+     * due is a decision for the Finances.
+     */
+    private static function owedRefusal(ReceivableSettlement $settlement, int $amountCents): ?string
+    {
+        $remaining = self::expectedCents($settlement);
+        if ($remaining <= 0) {
+            return "Cette réservation n'attend plus d'argent : un virement ne peut plus lui être rapproché d'ici. "
+                . 'Pour un virement qui doit tout de même lui être attribué, adressez-vous à un trésorier.';
+        }
+        if ($amountCents > $remaining + self::MANUAL_PAYMENT_TOLERANCE_CENTS) {
+            return sprintf(
+                'Ce montant dépasse ce que cette réservation attend encore (%s €). Pour un virement plus élevé, '
+                . 'adressez-vous à un trésorier.',
+                self::euros($remaining)
+            );
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether the person behind a manual attachment is the explicit gesture
+     * the issue #1930 keeps for what exceeds the amount due (the renter's
+     * insurer paying a damage the settlement has not charged yet): a
+     * treasurer or an administrator — someone who is no mere member and for
+     * whom the receivable's account is visible in the Finances, section
+     * partition included. A property manager is neither, by design.
+     */
+    private function mayExceedWhatIsDue(ExpectedReceivable $receivable, ?Role $role): bool
+    {
+        if ($role === null || !$role->hasAccess(Role::INTENDANT)) {
+            return false;
+        }
+
+        return $this->accountVisibility->isVisibleTo(
+            $this->accountRepository->findById($receivable->accountId),
+            $role
+        );
+    }
+
+    /**
+     * Whether a counterparty's name concords with the one a person typed
+     * (issue #1930, the maintainer's decision): the case, the accents and
+     * the punctuation of both are ignored, and **every word of the typed
+     * name of NAME_MATCH_MIN_LENGTH letters or more must be a whole word of
+     * the counterparty's** — « dupont » finds « DUPONT MARIE », « marie
+     * dupont » finds it too, « dup » finds nothing. Words shorter than that
+     * are not looked for, and a name made of nothing else matches nobody:
+     * a fragment of a letter or two would name half the account.
+     */
+    public static function counterpartyConcords(?string $counterpartyName, ?string $typedName): bool
+    {
+        $wanted = array_filter(
+            explode(' ', TextNormalizerService::fold($typedName)),
+            static fn(string $word): bool => mb_strlen($word) >= self::NAME_MATCH_MIN_LENGTH
+        );
+        if ($wanted === []) {
+            return false;
+        }
+
+        $words = explode(' ', TextNormalizerService::fold($counterpartyName));
+        foreach ($wanted as $word) {
+            if (!in_array($word, $words, true)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * The credits that could be a payment of this receivable made without
      * its communication (chantier #980, §2.6): on its own account, of
      * exactly $amountCents, booked on or after $sinceDate, reconciled with
-     * nothing — and, with $counterpartyContains, whose counterparty name
-     * contains it, case and accents ignored. Oldest first.
+     * nothing. Oldest first. **Refused outright when the receivable expects
+     * nothing more, or less than the amount by more than
+     * MANUAL_PAYMENT_TOLERANCE_CENTS** (issue #1930, owedRefusal()): the
+     * amount a person types is what makes this a search, and a search on a
+     * booking already paid is only a way to read the account.
+     *
+     * The payer's name is not a filter any more: a credit whose
+     * counterparty does not concord with the name typed stays in the list,
+     * and the module that shows it decides what to say of it
+     * (counterpartyConcords()).
      *
      * Left out, because each is somebody's already: a credit carrying the
      * communication of ANY receivable (the import matches it to that one,
@@ -1218,9 +1328,10 @@ class ReceivableAllocationService
      * Reached through Api\ExpectedReceivableInterface by the module that
      * raised the receivable, like refundCandidatesFor(): no finance viewer
      * to check, which is why the list is this narrow and a candidate
-     * carries so little (Api\PaymentCandidate). Nothing is reconciled
-     * first: a credit the automatic pass could match carries a
-     * communication, and is left out anyway.
+     * carries so little (Api\PaymentCandidate). The receivable is
+     * reconciled first, so that what is still expected is the current
+     * figure; the credits themselves are not: one the automatic pass could
+     * match carries a communication, and is left out anyway.
      *
      * @return list<Transaction>
      * @throws FinanceException when $amountCents is not positive
@@ -1228,11 +1339,20 @@ class ReceivableAllocationService
     public function paymentCandidatesFor(
         ExpectedReceivable $receivable,
         int $amountCents,
-        ?string $counterpartyContains,
-        string $sinceDate
+        string $sinceDate,
+        ?Role $treasurerRole = null
     ): array {
         if ($amountCents <= 0) {
             throw new FinanceException('Indiquez le montant reçu : il doit être positif.');
+        }
+
+        // Reconciled first, like refundCandidatesFor(): what the communication
+        // already matched counts, so what is still expected is the current one.
+        $owedRefusal = $this->mayExceedWhatIsDue($receivable, $treasurerRole)
+            ? null
+            : self::owedRefusal($this->refreshAndSettle([$receivable])[$receivable->id], $amountCents);
+        if ($owedRefusal !== null) {
+            throw new FinanceException($owedRefusal);
         }
 
         $credits = $this->transactionRepository->findCreditsOfAmountSince(
@@ -1243,41 +1363,35 @@ class ReceivableAllocationService
         $allocations = $this->allocationRepository->findByTransactionIds(
             array_map(static fn(Transaction $credit): int => $credit->id, $credits)
         );
-        $needle = TextNormalizerService::fold($counterpartyContains);
 
         $candidates = [];
         foreach ($credits as $credit) {
             if ($this->paymentRefusal($credit, $receivable, $amountCents, $sinceDate, $allocations[$credit->id] ?? [])
-                !== null
+                === null
             ) {
-                continue;
+                $candidates[] = $credit;
             }
-            if ($needle !== ''
-                && !str_contains(TextNormalizerService::fold($credit->counterpartyName), $needle)
-            ) {
-                continue;
-            }
-            $candidates[] = $credit;
         }
 
         return $candidates;
     }
 
     /**
-     * Records a candidate credit as a payment of this receivable — **its
-     * whole amount, even beyond what is still due**, as a person's
-     * decision the automatic pass never revises.
+     * Records a candidate credit as a payment of this receivable, as a
+     * person's decision the automatic pass never revises.
      *
-     * The exception to rule 1 of this class, and the only one (maintainer's
-     * decision, chantier #980 §2.6): the transfer a manager points at is
-     * typically a renter's insurer paying a damage that the final
-     * settlement has not charged yet. Cutting it at what is due would leave
-     * the rest lying on the account as nobody's money, and the settlement
-     * raising the amount later would find nothing to take in. Whole, the
-     * excess reads as this receivable's overpayment until then. The
-     * automatic pass keeps rule 1 around it: this row counts as absorbed,
-     * so an automatic share of the same receivable makes room and takes it
-     * back when the amount due rises.
+     * **Whole, even beyond what is still due, for a treasurer or an
+     * administrator only** (maintainer's decision, chantier #980 §2.6, the
+     * one exception to rule 1 of this class: the renter's insurer paying a
+     * damage the final settlement has not charged yet). Anyone else (a
+     * property manager, issue #1930) attaches **what the receivable still
+     * expects and no more**: a credit a few cents above it
+     * (MANUAL_PAYMENT_TOLERANCE_CENTS) is accepted but only the expected
+     * part is written, the cents stay on the movement — so a manager never
+     * records a surplus, and no later refund search is opened by it. The
+     * automatic pass keeps rule 1 around the row: it counts as absorbed, so
+     * an automatic share of the same receivable makes room and takes it back
+     * when the amount due rises.
      *
      * **Everything paymentCandidatesFor() filtered on is checked again,
      * under a lock**: the receivable's row first, then the movement's, the
@@ -1292,11 +1406,21 @@ class ReceivableAllocationService
         int $transactionId,
         int $amountCents,
         string $sinceDate,
-        ?int $actorUserAccountId
+        ?int $actorUserAccountId,
+        ?Role $treasurerRole = null
     ): int {
+        $mayExceed = $this->mayExceedWhatIsDue($receivable, $treasurerRole);
+
         return $this->receivableRepository->withReceivableLocked(
             $receivable->id,
-            function () use ($receivable, $transactionId, $amountCents, $sinceDate, $actorUserAccountId): int {
+            function () use (
+                $receivable,
+                $transactionId,
+                $amountCents,
+                $sinceDate,
+                $actorUserAccountId,
+                $mayExceed
+            ): int {
                 if (!$this->transactionRepository->lockForUpdate($transactionId)) {
                     throw new FinanceException(self::MOVEMENT_GONE);
                 }
@@ -1308,6 +1432,21 @@ class ReceivableAllocationService
                 $credit = $this->transactionRepository->findById($transactionId);
                 if ($credit === null) {
                     throw new FinanceException("Ce virement n'est pas un mouvement du compte de cette créance.");
+                }
+                // Settled first, so a credit the communication matched in the
+                // meantime counts, and what is still expected is the current one.
+                // A person who is no treasurer attaches what the receivable
+                // expects and no more: the few cents within the tolerance stay
+                // on the movement, so nothing is ever recorded as a surplus
+                // that a later refund search could be opened by.
+                $attached = $amountCents;
+                if (!$mayExceed) {
+                    $settlement = $this->refreshAndSettle([$current])[$current->id];
+                    $owedRefusal = self::owedRefusal($settlement, $amountCents);
+                    if ($owedRefusal !== null) {
+                        throw new FinanceException($owedRefusal);
+                    }
+                    $attached = min($amountCents, self::expectedCents($settlement));
                 }
                 $refusal = $this->paymentRefusal(
                     $credit,
@@ -1323,7 +1462,7 @@ class ReceivableAllocationService
                 $this->allocationRepository->create(
                     $credit->id,
                     $current->id,
-                    $amountCents,
+                    $attached,
                     ReceivableAllocation::SOURCE_MANUAL,
                     $actorUserAccountId
                 );
@@ -1332,7 +1471,7 @@ class ReceivableAllocationService
                 // the next read (rule 1 counts this row as absorbed).
                 $this->reconcileReceivable($current);
 
-                return $amountCents;
+                return $attached;
             }
         );
     }

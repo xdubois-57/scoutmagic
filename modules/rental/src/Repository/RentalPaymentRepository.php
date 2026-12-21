@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Rental\Repository;
 
+use Core\Database\AdvisoryLock;
 use Core\Security\EncryptionService;
 use Modules\Rental\Payment\DepositMode;
 use Modules\Rental\Payment\PaymentSettings;
@@ -40,6 +41,33 @@ class RentalPaymentRepository
         private \PDO $pdo,
         private EncryptionService $encryption
     ) {
+    }
+
+    // ── The transfer budget's lock (#1930) ──────────────────────────────
+
+    /**
+     * Takes the lock that serialises one account's transfer searches and
+     * attachments, so that « count what the journal holds, then write the
+     * next entry » is one step: without it, a burst of parallel requests
+     * all read the same count and all get through. Never a wait
+     * (Core\Database\AdvisoryLock): a request that cannot have the lock is,
+     * by construction, one of a burst from that account, and is told to
+     * retry. SQLite, the fast tests' engine, has no such lock and answers
+     * true, as AdvisoryLock documents.
+     */
+    public function lockTransferBudget(int $userAccountId): bool
+    {
+        return AdvisoryLock::acquire($this->pdo, self::transferBudgetLockName($userAccountId));
+    }
+
+    public function unlockTransferBudget(int $userAccountId): void
+    {
+        AdvisoryLock::release($this->pdo, self::transferBudgetLockName($userAccountId));
+    }
+
+    private static function transferBudgetLockName(int $userAccountId): string
+    {
+        return 'rental_transfer_budget:' . $userAccountId;
     }
 
     // ── Asset configuration ─────────────────────────────────────────────

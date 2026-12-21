@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Finance\Service;
 
+use Core\Security\Role;
 use Modules\Finance\Api\ExpectedReceivableInterface;
 use Modules\Finance\Api\FinanceException;
 use Modules\Finance\Api\PaymentCandidate;
@@ -226,8 +227,12 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
         return $receivable !== null ? $this->allocations->movementsFor($receivable) : [];
     }
 
-    public function findRefundCandidates(string $sourceModule, int $receivableId, \DateTimeImmutable $since): array
-    {
+    public function findRefundCandidates(
+        string $sourceModule,
+        int $receivableId,
+        \DateTimeImmutable $since,
+        ?string $recipientName = null
+    ): array {
         $receivable = $this->ownedBy($sourceModule, $receivableId);
         if ($receivable === null) {
             return [];
@@ -239,7 +244,10 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
                 transactionId: $debit->id,
                 date: $debit->transactionDate,
                 amountCents: (int) round(-$debit->amount * 100),
-                counterpartyName: $debit->counterpartyName
+                counterpartyName: ReceivableAllocationService::counterpartyConcords(
+                    $debit->counterpartyName,
+                    $recipientName
+                ) ? $debit->counterpartyName : null
             );
         }
 
@@ -270,8 +278,9 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
         string $sourceModule,
         int $receivableId,
         int $amountCents,
-        ?string $counterpartyContains,
-        \DateTimeImmutable $since
+        ?string $payerName,
+        \DateTimeImmutable $since,
+        ?Role $treasurerRole = null
     ): array {
         $receivable = $this->ownedBy($sourceModule, $receivableId);
         if ($receivable === null) {
@@ -282,16 +291,18 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
         $credits = $this->allocations->paymentCandidatesFor(
             $receivable,
             $amountCents,
-            $counterpartyContains,
-            $since->format('Y-m-d')
+            $since->format('Y-m-d'),
+            $treasurerRole
         );
         foreach ($credits as $credit) {
             $candidates[] = new PaymentCandidate(
                 transactionId: $credit->id,
                 date: $credit->transactionDate,
                 amountCents: (int) round($credit->amount * 100),
-                counterpartyName: $credit->counterpartyName,
-                label: $credit->label
+                counterpartyName: ReceivableAllocationService::counterpartyConcords(
+                    $credit->counterpartyName,
+                    $payerName
+                ) ? $credit->counterpartyName : null
             );
         }
 
@@ -304,19 +315,21 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
         int $transactionId,
         int $amountCents,
         \DateTimeImmutable $since,
-        ?int $actorUserAccountId
+        ?int $actorUserAccountId,
+        ?Role $treasurerRole = null
     ): void {
         $receivable = $this->ownedBy($sourceModule, $receivableId);
         if ($receivable === null) {
             throw new FinanceException("Cette créance n'existe pas.");
         }
 
-        $this->allocations->paymentFromCandidate(
+        $attachedCents = $this->allocations->paymentFromCandidate(
             $receivable,
             $transactionId,
             $amountCents,
             $since->format('Y-m-d'),
-            $actorUserAccountId
+            $actorUserAccountId,
+            $treasurerRole
         );
         // A person attaching a credit by hand, from another module (rental's
         // « Rapprocher ») — the gesture detachPayment() undoes (issue #1455).
@@ -324,7 +337,7 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
             FinanceJournal::ACTION_ALLOCATE,
             $transactionId,
             $receivable->id,
-            $amountCents,
+            $attachedCents,
             $actorUserAccountId
         );
     }

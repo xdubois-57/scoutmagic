@@ -5,12 +5,14 @@
   for the movements RentalManagementController::transferContext() lists
   as detachable; RentalPaymentService::detachPayment() checks it again.
 
+  The question names the amount and the date, never the payer or the bank's
+  text: a hand-attached movement shows neither (issue #1930).
+
   Requires `movement` (Finance\Api\ReceivableMovement), `asset`, `booking`
   and `booking_page`.
 #}
-{% set detach_question = 'Détacher ce virement de ' ~ movement.amountCents|money_cents ~ ' ('
-    ~ (movement.counterpartyName ? movement.counterpartyName ~ ', ' : '') ~ movement.date|date_fr
-    ~ ') de ' ~ booking.reference ~ ' ? Il redevient un virement non rapproché du compte, et ce qu\'il '
+{% set detach_question = 'Détacher ce virement de ' ~ movement.amountCents|money_cents ~ ' du '
+    ~ movement.date|date_fr ~ ' de ' ~ booking.reference ~ ' ? Il redevient un virement non rapproché du compte, et ce qu\'il '
     ~ 'payait est à nouveau attendu. Aucun e-mail n\'est envoyé.' %}
 <form method="post" action="/mes-locations/virement-detacher" class="mt-1"
       data-confirm="{{ detach_question }}" data-confirm-label="Détacher" data-movement-detach>

@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Rental\Service;
 
+use Core\Security\Role;
 use Core\Exception\UserFacingMessage;
 use Core\Service\DateInput;
 use Modules\Rental\Support;
@@ -940,8 +941,10 @@ class RentalPaymentService
     /**
      * The debits of the receivable's own account that could be the refund
      * a manager made without the communication: reconciled with nothing,
-     * booked on or after $since, of at most what is still owed back —
-     * when, how much and to whom, nothing else (Finance\Api\RefundCandidate).
+     * booked on or after $since, of at most what is still owed back — when
+     * and how much, and to whom only when the payee's name concords with the
+     * renter's, nothing else (Finance\Api\RefundCandidate). The surplus a
+     * manager attached by hand is not counted (issue #1930).
      *
      * @return list<RefundCandidate>
      */
@@ -952,7 +955,14 @@ class RentalPaymentService
             return [];
         }
 
-        return $this->receivables->findRefundCandidates(self::SOURCE_MODULE, $receivableId, $since);
+        // The payee's name is shown only when it concords with the renter's
+        // (issue #1930): the other debits of the account stay anonymous.
+        return $this->receivables->findRefundCandidates(
+            self::SOURCE_MODULE,
+            $receivableId,
+            $since,
+            $booking->renterName
+        );
     }
 
     /**
@@ -1024,6 +1034,28 @@ class RentalPaymentService
     public const PAYER_NAME_MAX_LENGTH = 100;
 
     /**
+     * How many searches one account may make in an hour (issue #1930). Each
+     * answers « is there a transfer of exactly this amount on the account? »,
+     * so a loop over amounts reads the account: a person looking for one
+     * renter's transfer needs a handful, never this many.
+     */
+    public const SEARCHES_PER_HOUR = 50;
+
+    /** The journal entry a search writes, and what refuseWhenSearchedTooOften() counts. */
+    public const SEARCH_JOURNAL_TYPE = 'rental_transfer_searched';
+
+    /**
+     * How many attachments Finance may refuse an account in an hour before
+     * Rental stops asking: its own budget, apart from the searches', so that
+     * a manager who searched as often as allowed can still attach what the
+     * last search found.
+     */
+    public const REFUSED_ATTEMPTS_PER_HOUR = 50;
+
+    /** The journal entry a refused attachment writes, and what refuseWhenAttemptedTooOften() counts. */
+    public const REFUSED_JOURNAL_TYPE = 'rental_transfer_refused';
+
+    /**
      * Since when a credit can be this booking's payment (Q10): the day a
      * contract first went out — nobody pays a rental before being asked
      * to — and, before any, the day the request came in. Worked out from
@@ -1055,11 +1087,13 @@ class RentalPaymentService
      * The credits of the receivable's own account that could be a payment
      * made without the communication — a renter's insurer settling a
      * damage: reconciled with nothing, booked on or after $since, of
-     * exactly $amountCents, and, with a payer name, only those whose
-     * counterparty contains it (Finance compares it without case or
-     * accents). Each says when, how much, from whom and what the payer
-     * wrote, nothing else (Finance\Api\PaymentCandidate). Never the
-     * account's list: the amount is mandatory.
+     * exactly $amountCents. Each says when and how much, and from whom only
+     * when the payer's name concords with $payerName (Finance compares it
+     * without case or accents, whole words of three letters or more); the
+     * bank's free text is never given (Finance\Api\PaymentCandidate, issue
+     * #1930). Never the account's list: the amount is mandatory, and a
+     * booking that expects no more money is refused the search — as is an
+     * account that has searched SEARCHES_PER_HOUR times in the last hour.
      *
      * The journal records that a search happened, with the ids and the
      * number of credits found — never the name typed, never the amount
@@ -1072,7 +1106,9 @@ class RentalPaymentService
         RentalBooking $booking,
         int $amountCents,
         ?string $payerName,
-        \DateTimeImmutable $since
+        \DateTimeImmutable $since,
+        ?int $actorUserAccountId = null,
+        ?Role $actorRole = null
     ): array {
         $receivableId = $this->receivableIdOf($booking);
         if ($receivableId === null || $this->receivables === null) {
@@ -1088,38 +1124,139 @@ class RentalPaymentService
             );
         }
 
-        try {
-            $candidates = $this->receivables->findPaymentCandidates(
-                self::SOURCE_MODULE,
-                $receivableId,
-                $amountCents,
-                $payerName,
-                $since
+        // Counting the searches and writing this one is a single step under
+        // the account's lock: parallel requests cannot all read the same count.
+        return $this->underTransferBudgetLock($actorUserAccountId, function () use (
+            $booking,
+            $receivableId,
+            $amountCents,
+            $payerName,
+            $since,
+            $actorUserAccountId,
+            $actorRole
+        ): array {
+            $this->refuseWhenSearchedTooOften($actorUserAccountId);
+
+            try {
+                $candidates = $this->receivables->findPaymentCandidates(
+                    self::SOURCE_MODULE,
+                    $receivableId,
+                    $amountCents,
+                    $payerName,
+                    $since,
+                    $actorRole
+                );
+            } catch (\Throwable $e) {
+                throw new RentalException(
+                    UserFacingMessage::from($e, "La recherche n'a pas abouti — rechargez la page et réessayez."),
+                    0,
+                    $e
+                );
+            }
+
+            $this->journal->log(
+                'rental',
+                self::SEARCH_JOURNAL_TYPE,
+                'info',
+                'Recherche d\'un virement pour ' . $booking->reference,
+                ['booking_id' => $booking->id, 'candidates' => count($candidates)],
+                $actorUserAccountId
             );
-        } catch (\Throwable $e) {
+
+            return $candidates;
+        });
+    }
+
+    /**
+     * Runs $work holding the lock of this account's transfer budget
+     * (RentalPaymentRepository::lockTransferBudget()), so that counting what
+     * the journal holds and writing the next entry cannot interleave with
+     * another request of the same account. A request that cannot have the
+     * lock is told so — it is one of a burst, and retrying costs nothing.
+     * Nobody to attribute to takes no lock: the budget refuses it anyway.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     * @throws RentalException
+     */
+    private function underTransferBudgetLock(?int $actorUserAccountId, callable $work): mixed
+    {
+        if ($actorUserAccountId === null) {
+            return $work();
+        }
+        if (!$this->paymentRepository->lockTransferBudget($actorUserAccountId)) {
             throw new RentalException(
-                UserFacingMessage::from($e, "La recherche n'a pas abouti — rechargez la page et réessayez."),
-                0,
-                $e
+                'Une autre recherche ou un autre rapprochement de votre compte est en cours : réessayez dans un '
+                . 'instant.'
             );
         }
 
-        $this->journal->log(
-            'rental',
-            'rental_transfer_searched',
-            'info',
-            'Recherche d\'un virement pour ' . $booking->reference,
-            ['booking_id' => $booking->id, 'candidates' => count($candidates)]
-        );
+        try {
+            return $work();
+        } finally {
+            $this->paymentRepository->unlockTransferBudget($actorUserAccountId);
+        }
+    }
 
-        return $candidates;
+    /**
+     * Counts the searches the journal already holds for this account — the
+     * journal is the counter, as for Core\Mail\Template\EmailTestSendThrottler:
+     * a second store would be a second truth. Nobody to attribute the search
+     * to is refused, as that throttler does: an unattributable search is the
+     * one the limit exists for.
+     *
+     * @throws RentalException
+     */
+    private function refuseWhenSearchedTooOften(?int $actorUserAccountId): void
+    {
+        $searches = $actorUserAccountId === null
+            ? self::SEARCHES_PER_HOUR
+            : $this->journal->countForAccountSince(
+                'rental',
+                self::SEARCH_JOURNAL_TYPE,
+                $actorUserAccountId,
+                (new \DateTimeImmutable('-1 hour'))->format('Y-m-d H:i:s')
+            );
+        if ($searches >= self::SEARCHES_PER_HOUR) {
+            throw new RentalException(
+                'Trop de recherches de virement pour le moment : patientez une heure, ou adressez-vous à un '
+                . 'trésorier.'
+            );
+        }
+    }
+
+    /**
+     * The budget of refused attachments, counted from the journal like the
+     * searches' (refuseWhenSearchedTooOften()). Nobody to attribute the
+     * attempt to is refused.
+     *
+     * @throws RentalException
+     */
+    private function refuseWhenAttemptedTooOften(?int $actorUserAccountId): void
+    {
+        $refused = $actorUserAccountId === null
+            ? self::REFUSED_ATTEMPTS_PER_HOUR
+            : $this->journal->countForAccountSince(
+                'rental',
+                self::REFUSED_JOURNAL_TYPE,
+                $actorUserAccountId,
+                (new \DateTimeImmutable('-1 hour'))->format('Y-m-d H:i:s')
+            );
+        if ($refused >= self::REFUSED_ATTEMPTS_PER_HOUR) {
+            throw new RentalException(
+                'Trop de rapprochements refusés pour le moment : patientez une heure, ou adressez-vous à un '
+                . 'trésorier.'
+            );
+        }
     }
 
     /**
      * « Rapprocher un virement »: records one candidate credit as a
-     * payment of this booking — **the whole transfer, even beyond what is
-     * still due** (Q1): the excess reads as an overpayment until a
-     * validated final settlement charges the damage it paid. Finance
+     * payment of this booking — **what it still expects**, and for a
+     * treasurer or an administrator the whole transfer, even beyond what is
+     * still due (Q1): the excess reads as an overpayment until a validated
+     * final settlement charges the damage it paid. Finance
      * checks everything again under its locks (account, direction,
      * amount, date, reconciled with nothing, no communication), and its
      * refusal, written for the person in front of the booking, is passed
@@ -1127,6 +1264,11 @@ class RentalPaymentService
      *
      * No e-mail: the renter is not necessarily the one who paid, and the
      * booking's page says the rest.
+     *
+     * Attempts Finance refuses count against an hourly budget of their own
+     * (REFUSED_ATTEMPTS_PER_HOUR) — guessing credit ids to read what Finance
+     * refuses is the trial and error the searches' budget exists for, and
+     * the attachment of what a search found is never held back by it.
      *
      * @throws RentalException
      */
@@ -1136,32 +1278,61 @@ class RentalPaymentService
         int $amountCents,
         \DateTimeImmutable $since,
         ?int $actorUserAccountId,
-        ?int $actorMemberId = null
+        ?int $actorMemberId = null,
+        ?Role $actorRole = null
     ): void {
         $receivableId = $this->receivableIdOf($booking);
         if ($receivableId === null || $this->receivables === null) {
             throw new RentalException("Les paiements de cette réservation ne sont pas suivis dans les Finances.");
         }
 
-        try {
-            $this->receivables->reconcilePayment(
-                self::SOURCE_MODULE,
-                $receivableId,
-                $transactionId,
-                $amountCents,
-                $since,
-                $actorUserAccountId
-            );
-        } catch (\Throwable $e) {
-            throw new RentalException(
-                UserFacingMessage::from(
-                    $e,
-                    "Ce virement n'a pas pu être rapproché — rechargez la page et réessayez."
-                ),
-                0,
-                $e
-            );
-        }
+        // Counting the refused attempts and writing the next one is a single
+        // step under the account's lock, as for the search.
+        $this->underTransferBudgetLock($actorUserAccountId, function () use (
+            $booking,
+            $receivableId,
+            $transactionId,
+            $amountCents,
+            $since,
+            $actorUserAccountId,
+            $actorRole
+        ): void {
+            $this->refuseWhenAttemptedTooOften($actorUserAccountId);
+
+            try {
+                $this->receivables->reconcilePayment(
+                    self::SOURCE_MODULE,
+                    $receivableId,
+                    $transactionId,
+                    $amountCents,
+                    $since,
+                    $actorUserAccountId,
+                    $actorRole
+                );
+            } catch (\Throwable $e) {
+                // A refused attempt counts against an hourly budget of its own:
+                // Finance's refusals tell a credit that is reconciled, of the
+                // wrong direction or gone apart, and guessing ids must not be
+                // free. Ids only (SECURITY.md §5).
+                $this->journal->log(
+                    'rental',
+                    self::REFUSED_JOURNAL_TYPE,
+                    'info',
+                    'Rapprochement refusé pour ' . $booking->reference,
+                    ['booking_id' => $booking->id, 'refused' => true],
+                    $actorUserAccountId
+                );
+
+                throw new RentalException(
+                    UserFacingMessage::from(
+                        $e,
+                        "Ce virement n'a pas pu être rapproché — rechargez la page et réessayez."
+                    ),
+                    0,
+                    $e
+                );
+            }
+        });
 
         $this->bookingAudit->record(
             $booking->id,

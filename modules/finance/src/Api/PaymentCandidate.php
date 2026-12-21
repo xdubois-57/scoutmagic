@@ -15,11 +15,12 @@ namespace Modules\Finance\Api;
  * settling a damage, a relative paying on their behalf — so the import
  * could not recognise it on its own.
  *
- * **Four facts and an identifier, nothing else.** The candidates are
+ * **Three facts and an identifier, nothing else.** The candidates are
  * movements of the unit's account that belong to nobody yet — they may as
  * well be another family's payment — so the consuming module is told only
  * what a person needs to recognise the transfer they are looking for:
- * when, how much, from whom, and what the payer wrote on it. Never the
+ * when, how much, and from whom **only when the name concords with the one
+ * they typed** (issue #1930). Never the bank's free text, the
  * counterparty's account number, a treasurer's comment, or anything about
  * the rest of the account. The list itself is narrowed before any of it
  * is handed out: the exact amount the person typed, a date, credits
@@ -34,9 +35,8 @@ final class PaymentCandidate
         public readonly string $date,
         /** The amount that came in, in cents — always the amount searched for. */
         public readonly int $amountCents,
-        public readonly ?string $counterpartyName,
-        /** The bank's free text for the transfer, decrypted. */
-        public readonly string $label
+        /** The payer, when it concords with the name typed (counterpartyConcords()); null otherwise. */
+        public readonly ?string $counterpartyName
     ) {
     }
 }

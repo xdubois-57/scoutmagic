@@ -619,7 +619,10 @@ test.describe('Rentals — one booking from the request to the deposit back', ()
         // the dialog closed and the credit among the booking's movements.
         await candidate.getByRole('button', { name: 'Rapprocher' }).click();
         await expect(movements.locator('[data-movement-reconciled-by]')).toContainText('Rapproché à la main par');
-        await expect(movements).toContainText(INSURER);
+        // Attached by hand, the movement shows neither the payer nor the
+        // bank's text: attaching is no way to read what the search withheld.
+        await expect(movements).not.toContainText(INSURER);
+        await expect(movements.locator('[data-movement-text-withheld]')).toHaveCount(1);
         await expect(movements.locator('[data-finance-movement-beyond]')).toContainText('250,00');
         await expect(movements.locator('[data-movement-detach]')).toHaveCount(1);
 

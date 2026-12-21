@@ -26,27 +26,34 @@ le « Nom du payeur », puis « Chercher ».
 
 Le site ne propose que les virements entrants du compte du bien qui ne
 sont rapprochés de rien, reçus depuis le premier contrat envoyé (à
-défaut, depuis la demande), **de ce montant exact**, et, avec un nom,
-ceux dont le payeur le contient, sans tenir compte des majuscules ni des
-accents. Jamais la liste complète du compte : vous ne voyez pas les
-paiements des autres familles. Un virement qui porte la communication
-d'une autre créance n'est jamais proposé.
+défaut, depuis la demande), **de ce montant exact**. Jamais la liste
+complète du compte — mais la liste peut contenir le virement d'une autre
+famille de ce même montant : vérifiez la date. Un virement qui porte la communication d'une autre créance n'est jamais
+proposé.
 
-Pour chacun : la date, le montant, le payeur et la communication libre.
-Un virement n'apparaît qu'après l'import, dans les Finances, de l'extrait
-qui le contient ; sans extrait récent, la fenêtre dit « Aucun extrait
-importé depuis le … ».
+Pour chacun : la date et le montant. Le nom du payeur n'apparaît que s'il
+correspond au « Nom du payeur » que vous avez saisi (majuscules, accents
+et ponctuation ignorés ; chaque mot d'au moins trois lettres doit s'y
+trouver en entier ; un seul mot suffit) ; la communication libre de la banque n'est jamais
+affichée. Un virement n'apparaît qu'après l'import, dans les Finances, de
+l'extrait qui le contient ; sans extrait récent, la fenêtre dit « Aucun
+extrait importé depuis le … ».
+
+La recherche n'est possible que **tant que la réservation attend encore
+de l'argent**, et pour un montant qui ne dépasse pas le restant dû de plus
+d'un euro. Sinon elle est refusée : un virement qui doit tout de même être
+attribué — l'assurance du locataire qui paie un dégât — se rapproche, depuis
+cette fenêtre par un trésorier ou un administrateur qui gère aussi ce bien
+(le Staff d'U le peut toujours). Les recherches sont limitées à cinquante par
+heure et par personne.
 
 ## Rapprocher
 
-« Rapprocher », puis confirmez. Le virement compte **en entier** comme un
-paiement de la réservation, même au-delà de ce qui reste dû : l'excédent
-se lit en trop-perçu jusqu'au décompte final, qui facture le dégât qu'il
-paie. Le restant dû et les étapes de la réservation suivent. Aucun e-mail
-n'est envoyé.
+« Rapprocher », puis confirmez. Le virement compte comme un paiement de la
+réservation, dans la limite de ce qu'elle attend encore. Aucun e-mail n'est envoyé.
 
 Dans « Mouvements du compte », le virement porte « Rapproché à la main
-par … », avec la date.
+par … », avec la date et le montant, sans le nom du payeur ni le libellé.
 
 ## Détacher
 

@@ -538,10 +538,33 @@ final class ReceivableRefundTest extends TestCase
 
         $candidates = $this->api->findRefundCandidates('rental', $id, new \DateTimeImmutable('2027-03-18'));
 
+        // No recipient's name given: no payee's name either (issue #1930).
+        $this->assertEquals([
+            new RefundCandidate($match, '2027-03-20', 19600, null),
+            new RefundCandidate($small, '2027-03-21', 4210, null),
+        ], $candidates);
+
+        // The payee is named only when it concords with the recipient's.
+        $named = $this->api->findRefundCandidates(
+            'rental',
+            $id,
+            new \DateTimeImmutable('2027-03-18'),
+            'Jean Lambert'
+        );
+        $this->assertEquals([
+            new RefundCandidate($match, '2027-03-20', 19600, null),
+            new RefundCandidate($small, '2027-03-21', 4210, null),
+        ], $named, 'Jean is not in « J. LAMBERT »: every word of the name must be found');
+        $named = $this->api->findRefundCandidates(
+            'rental',
+            $id,
+            new \DateTimeImmutable('2027-03-18'),
+            'Lambert'
+        );
         $this->assertEquals([
             new RefundCandidate($match, '2027-03-20', 19600, 'J. LAMBERT'),
-            new RefundCandidate($small, '2027-03-21', 4210, 'BRICO NAMUR'),
-        ], $candidates);
+            new RefundCandidate($small, '2027-03-21', 4210, null),
+        ], $named);
     }
 
     public function testNothingIsACandidateWhenNothingIsOwedBack(): void

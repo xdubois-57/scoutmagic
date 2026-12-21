@@ -181,13 +181,23 @@ interface ExpectedReceivableInterface
      * A debit carrying the communication needs none of this: the import
      * reconciles it on its own, up to the surplus.
      *
-     * Each candidate says when, how much and to whom, and nothing else
+     * Each candidate says when and how much, and nothing else
      * (RefundCandidate): these are movements of the unit's account that
-     * belong to nobody yet.
+     * belong to nobody yet. **The counterparty's name is given only when it
+     * concords with $recipientName** — the name of the person the refund is
+     * for, which the caller knows — and is null otherwise, as it always is
+     * without one (issue #1930, ReceivableAllocationService::
+     * counterpartyConcords()). The surplus the list is bounded by leaves
+     * out what a person attached beyond what was due.
      *
      * @return list<RefundCandidate>
      */
-    public function findRefundCandidates(string $sourceModule, int $receivableId, \DateTimeImmutable $since): array;
+    public function findRefundCandidates(
+        string $sourceModule,
+        int $receivableId,
+        \DateTimeImmutable $since,
+        ?string $recipientName = null
+    ): array;
 
     /**
      * Records one candidate debit as the refund of this receivable's
@@ -224,9 +234,7 @@ interface ExpectedReceivableInterface
      * who knows a transfer arrived without its communication — a renter's
      * insurer settling a damage: credits on the receivable's own account,
      * of exactly $amountCents, booked on or after $since, reconciled with
-     * nothing, oldest first. With $counterpartyContains, only those whose
-     * counterparty name contains it, ignoring case and accents (compared
-     * after decryption: the name is encrypted at rest).
+     * nothing, oldest first.
      *
      * **Never the account's whole list.** The person asking is not a
      * treasurer, and every candidate is somebody's money: the exact amount
@@ -234,8 +242,18 @@ interface ExpectedReceivableInterface
      * communication of any receivable (that one is somebody's payment, and
      * the import matches it on its own), when a treasurer declared it no
      * payment for any receivable, or when a person already said it pays
-     * nothing towards this one. Each candidate says when, how much, from
-     * whom and what the payer wrote, and nothing else (PaymentCandidate).
+     * nothing towards this one. Each candidate says when and how much, and
+     * nothing else (PaymentCandidate) — **plus the payer's name, only when
+     * it concords with $payerName**, the name typed (issue #1930,
+     * ReceivableAllocationService::counterpartyConcords(): case, accents
+     * and punctuation ignored, whole words of three letters or more). A
+     * credit whose name does not concord stays in the list, without it.
+     * The bank's free text is never given.
+     *
+     * **Refused when the receivable expects no more**, or less than the
+     * amount by more than a euro (FinanceException with a French
+     * sentence): a search on a booking already paid is only a way to read
+     * the account.
      *
      * An id that is unknown or another module's is answered with an empty
      * list, as for the refund side.
@@ -248,19 +266,26 @@ interface ExpectedReceivableInterface
         string $sourceModule,
         int $receivableId,
         int $amountCents,
-        ?string $counterpartyContains,
-        \DateTimeImmutable $since
+        ?string $payerName,
+        \DateTimeImmutable $since,
+        ?\Core\Security\Role $treasurerRole = null
     ): array;
 
     /**
-     * Records one candidate credit as a payment of this receivable — **its
-     * whole amount, even beyond what the receivable still expects**: the
-     * excess reads as an overpayment until the receivable's amount is
-     * raised to take it in (a validated final settlement charging the
-     * damage the insurer paid). This is the one written exception to « a
-     * receivable never absorbs more than it is owed » (ARCHITECTURE.md
-     * §8.81, rule 1); it is a person's decision, which the automatic
-     * matching never revises.
+     * Records one candidate credit as a payment of this receivable, as a
+     * person's decision the automatic matching never revises. **What the
+     * receivable still expects and no more** (issue #1930): a credit up to a
+     * euro above it is accepted, but only the expected part is attached.
+     * A transfer beyond that, or on a receivable that expects nothing more,
+     * is refused — unless $treasurerRole is the role of a
+     * treasurer or an administrator (an intendant at least, who sees the
+     * receivable's account in the Finances), whose attachment is the credit's
+     * **whole amount**, the one written exception to « a receivable never
+     * absorbs more than it is owed » (ARCHITECTURE.md §8.81, rule 1): the
+     * explicit gesture the
+     * insurer's payment of a damage not charged yet needs. The role comes
+     * from the session of the module that calls; a property manager's
+     * never qualifies.
      *
      * **Everything findPaymentCandidates() filters on is checked again**,
      * under a lock on the receivable and then on the movement: the credit
@@ -282,7 +307,8 @@ interface ExpectedReceivableInterface
         int $transactionId,
         int $amountCents,
         \DateTimeImmutable $since,
-        ?int $actorUserAccountId
+        ?int $actorUserAccountId,
+        ?\Core\Security\Role $treasurerRole = null
     ): void;
 
     /**

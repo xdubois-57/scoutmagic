@@ -62,22 +62,25 @@ final class TransferReconcileTemplateTest extends TestCase
         ]);
     }
 
-    public function testEachCandidateSaysWhenHowMuchFromWhomAndWhatThePayerWrote(): void
+    public function testEachCandidateSaysWhenAndHowMuchAndFromWhomOnlyWhenTheNameConcords(): void
     {
         $html = $this->candidates([
-            new PaymentCandidate(91, '2027-03-14', 100000, 'ETHIAS SA', 'Sinistre 2027/118'),
-            new PaymentCandidate(92, '2027-03-15', 100000, null, 'Virement'),
+            new PaymentCandidate(91, '2027-03-14', 100000, 'ETHIAS SA'),
+            new PaymentCandidate(92, '2027-03-15', 100000, null),
         ]);
 
         $this->assertSame(2, substr_count($html, 'data-transfer-candidate>'));
         $this->assertStringContainsString('14/03/2027', $html);
         $this->assertStringContainsString('+1 000,00 €', $html);
         $this->assertStringContainsString('ETHIAS SA', $html);
-        $this->assertStringContainsString('Sinistre 2027/118', $html);
+        // The bank's free text is not a column any more (issue #1930), and a
+        // name that did not concord is said not to be shown.
+        $this->assertStringNotContainsString('Communication libre', $html);
+        $this->assertSame(1, substr_count($html, 'Nom non affiché'));
         $this->assertStringContainsString(
-            'data-confirm="Rapprocher ce virement de 1 000,00 € (ETHIAS SA, 14/03/2027) de LOC-A2B3C4 ? Il compte en '
-            . 'entier comme un paiement de la réservation, même au-delà de ce qui reste dû. Aucun e-mail '
-            . 'n&#039;est envoyé."',
+            'data-confirm="Rapprocher ce virement de 1 000,00 € (ETHIAS SA, 14/03/2027) de LOC-A2B3C4 ? Il compte '
+            . 'comme un paiement de la réservation, dans la limite de ce qu&#039;elle attend encore (un trésorier ou un administrateur le rattache en entier). '
+            . 'Aucun e-mail n&#039;est envoyé."',
             $html
         );
         // Without a counterparty, the date alone.
@@ -88,10 +91,9 @@ final class TransferReconcileTemplateTest extends TestCase
 
     public function testABanksTextIsEscapedInTheListAndInTheQuestion(): void
     {
-        $html = $this->candidates([new PaymentCandidate(91, '2027-03-14', 100000, '<b>"X"</b>', '<script>x</script>')]);
+        $html = $this->candidates([new PaymentCandidate(91, '2027-03-14', 100000, '<b>"X"</b>')]);
 
-        $this->assertStringNotContainsString('<script>x', $html);
-        $this->assertStringNotContainsString('<b>"X"', $html);
+                $this->assertStringNotContainsString('<b>"X"', $html);
         $this->assertStringContainsString('&lt;b&gt;&quot;X&quot;&lt;/b&gt;', $html);
     }
 
@@ -133,10 +135,16 @@ final class TransferReconcileTemplateTest extends TestCase
 
         $this->assertStringContainsString('Rapproché à la main par Marie Dubois, le 21/03/2027', $html);
         $this->assertSame(1, substr_count($html, 'Rapproché à la main'));
+        // What the search withheld is not readable once attached (issue #1930).
+        $this->assertStringNotContainsString('ETHIAS', $html);
+        $this->assertStringNotContainsString('Sinistre 2027/118', $html);
+        $this->assertStringContainsString('Jeanne Martin', $html);
+        $this->assertStringContainsString('Acompte', $html);
+        $this->assertStringContainsString('data-movement-text-withheld', $html);
         $this->assertSame(1, substr_count($html, 'action="/mes-locations/virement-detacher"'));
         $this->assertStringContainsString('name="transaction_id" value="91"', $html);
         $this->assertStringContainsString(
-            'data-confirm="Détacher ce virement de 1 000,00 € (ETHIAS SA, 14/03/2027) de LOC-A2B3C4 ? Il redevient '
+            'data-confirm="Détacher ce virement de 1 000,00 € du 14/03/2027 de LOC-A2B3C4 ? Il redevient '
             . 'un virement non rapproché du compte, et ce qu&#039;il payait est à nouveau attendu. Aucun e-mail '
             . 'n&#039;est envoyé."',
             $html

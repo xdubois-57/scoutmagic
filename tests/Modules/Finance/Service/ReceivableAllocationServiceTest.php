@@ -380,7 +380,10 @@ class ReceivableAllocationServiceTest extends TestCase
         $insurer = $this->credit('ETHIAS SA Sinistre', 60.00);
         $receivable = $this->receivables->findById($from);
         $this->assertNotNull($receivable);
-        $this->service->paymentFromCandidate($receivable, $insurer, 6000, '2026-01-01', 7);
+        // Attached whole beyond the due, as a manager could before #1930:
+        // such a row exists on sites that were running, so the guard no
+        // longer takes it through paymentFromCandidate().
+        $this->allocations->create($insurer, $from, 6000, ReceivableAllocation::SOURCE_MANUAL, 7);
         $rest = $this->credit('Virement +++123/4567/89012+++', 5.00);
         $this->service->reconcileAccount($this->accountId);
         $this->assertSame(2000, $this->settlement($from)->amountOverpaidCents);

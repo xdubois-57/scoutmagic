@@ -213,7 +213,7 @@ final class RentalTransferReconcileTest extends TestCase
     /** @return list<\Modules\Finance\Api\PaymentCandidate> */
     private function candidatesOf(RentalBooking $booking): array
     {
-        return $this->payments->paymentCandidates($this->reload($booking->id), 56800, null, $this->since);
+        return $this->payments->paymentCandidates($this->reload($booking->id), 56800, null, $this->since, 7);
     }
 
     /** @return array<string, mixed> */
@@ -243,10 +243,20 @@ final class RentalTransferReconcileTest extends TestCase
         $this->assertSame(56800, $this->moneyOf($booking)['remaining_cents']);
         $this->assertFalse($this->balanceReceived($booking));
 
-        $candidates = $this->payments->paymentCandidates($this->reload($booking->id), 56800, 'ethias', $this->since);
-        $this->assertCount(1, $candidates);
-        $this->assertSame($insurer, $candidates[0]->transactionId);
-        $this->assertSame('Sinistre 2027/118', $candidates[0]->label);
+        // The name typed does not narrow the list (issue #1930): both
+        // credits of that amount are offered, and the name of one only when
+        // it concords with what was typed. The bank's text is never carried.
+        $candidates = $this->payments->paymentCandidates(
+            $this->reload($booking->id),
+            56800,
+            'ethias',
+            $this->since,
+            7
+        );
+        $this->assertSame(
+            [[$insurer, 'ÉTHIAS SA'], [$other, null]],
+            array_map(static fn($c) => [$c->transactionId, $c->counterpartyName], $candidates)
+        );
         $this->assertCount(2, $this->candidatesOf($booking));
 
         $this->payments->reconcilePayment($this->reload($booking->id), $insurer, 56800, $this->since, 7, 1);
@@ -264,9 +274,14 @@ final class RentalTransferReconcileTest extends TestCase
         $this->assertNotNull($manual->reconciledAt);
         $this->assertTrue(RentalPaymentService::canDetach($manual, null));
         $this->assertFalse(RentalPaymentService::canDetach($movements[0], null));
-        // The one picked is no candidate any more; the other still is.
-        $left = $this->candidatesOf($booking);
-        $this->assertSame([$other], array_map(static fn($c) => $c->transactionId, $left));
+        // The booking is paid in full: the account can no longer be searched
+        // from it (issue #1930), whatever the amount.
+        try {
+            $this->candidatesOf($booking);
+            $this->fail('a booking that expects nothing more was searched');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString("n'attend plus d'argent", $e->getMessage());
+        }
 
         $this->payments->detachPayment($this->reload($booking->id), $insurer, null, 1);
 
@@ -353,23 +368,60 @@ final class RentalTransferReconcileTest extends TestCase
         $this->assertSame($history, (int) $this->pdo->query('SELECT COUNT(*) FROM entity_changes')->fetchColumn());
     }
 
-    // ── Beyond what is due (Q1), then a settlement (Q11) ────────────────
+    // ── Beyond what is due (issue #1930), then a settlement (Q11) ───────
 
-    public function testTheWholeTransferIsAttachedBeyondTheDueAndTheSettlementTakesItIn(): void
+    /**
+     * Issue #1930: a booking paid in full answers neither the search nor the
+     * attachment, so another family's 1 000 € cannot be taken for it —
+     * and a transfer of more than a euro above what is still expected is a
+     * treasurer's too.
+     */
+    public function testATransferBeyondWhatIsExpectedIsRefusedWhateverTheFormSays(): void
     {
         [$booking, $communication] = $this->bookingWithReceivable();
-        $this->credit('2027-02-01', 818.00, 'Location ' . $communication, 'Jeanne Martin');
-        $insurer = $this->credit('2027-03-20', 1000.00, 'Sinistre 2027/118', 'ETHIAS SA');
+        $this->credit('2027-02-01', 250.00, 'Acompte ' . $communication, 'Jeanne Martin');
+        $tooMuch = $this->credit('2027-03-20', 569.01, 'Sinistre 2027/118', 'ETHIAS SA');
 
-        $this->payments->reconcilePayment($this->reload($booking->id), $insurer, 100000, $this->since, 7);
+        try {
+            $this->payments->reconcilePayment($this->reload($booking->id), $tooMuch, 56901, $this->since, 7);
+            $this->fail('a transfer beyond the tolerance was attached');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString(
+                'dépasse ce que cette réservation attend encore (568,00 €)',
+                $e->getMessage()
+            );
+        }
+        $this->assertSame(56800, $this->moneyOf($booking)['remaining_cents']);
 
-        // Everything was already paid: the whole 1 000 € reads as overpaid.
+        $this->credit('2027-02-02', 568.00, 'Solde ' . $communication, 'Jeanne Martin');
+        $other = $this->credit('2027-03-21', 1000.00, 'Cotisation', 'MARTIN PAUL');
+        foreach ([
+            fn () => $this->payments->paymentCandidates($this->reload($booking->id), 100000, null, $this->since, 7),
+            fn () => $this->payments->reconcilePayment($this->reload($booking->id), $other, 100000, $this->since, 7),
+        ] as $call) {
+            try {
+                $call();
+                $this->fail('a booking paid in full was searched or attached to');
+            } catch (RentalException $e) {
+                $this->assertStringContainsString("n'attend plus d'argent", $e->getMessage());
+            }
+        }
+        $this->assertSame(0, $this->moneyOf($booking)['overpaid_cents']);
+    }
+
+    public function testATransferAttachedWithinWhatIsExpectedIsKeptByAValidatedSettlement(): void
+    {
+        [$booking, $communication] = $this->bookingWithReceivable();
+        $this->credit('2027-02-01', 250.00, 'Acompte ' . $communication, 'Jeanne Martin');
+        $insurer = $this->credit('2027-03-20', 568.00, 'Sinistre 2027/118', 'ETHIAS SA');
+
+        $this->payments->reconcilePayment($this->reload($booking->id), $insurer, 56800, $this->since, 7);
+
         $status = $this->moneyOf($booking);
-        $this->assertSame(181800, $status['received_cents']);
-        $this->assertSame(100000, $status['overpaid_cents']);
+        $this->assertSame(81800, $status['received_cents']);
+        $this->assertSame(0, $status['overpaid_cents']);
 
-        // The damage it paid, charged and settled: the overpayment is the
-        // deposit owed back, nothing more.
+        // The damage it paid, charged and settled.
         $incident = $this->stay->reportIncident($this->reload($booking->id), 'Châssis brisé', 100000, [], 1);
         $this->stay->decideIncident($this->reload($booking->id), $incident, IncidentDecision::CHARGE, 100000, 1);
         $settlement = $this->stay->recordSettlement($this->reload($booking->id), $this->assetId, null, [], 1);
@@ -378,7 +430,6 @@ final class RentalTransferReconcileTest extends TestCase
             WHERE transaction_id = {$insurer}");
         $this->stay->validateSettlement($this->reload($booking->id), $settlement->id, 1);
 
-        $this->assertSame(15000, $this->moneyOf($booking)['overpaid_cents']);
         $validated = $this->stay->latestSettlement($booking->id);
         $this->assertNotNull($validated?->validatedAt);
         $manual = $this->payments->movementsFor($this->reload($booking->id))[1];
@@ -390,7 +441,7 @@ final class RentalTransferReconcileTest extends TestCase
         } catch (RentalException $e) {
             $this->assertStringContainsString('tient compte de ce virement', $e->getMessage());
         }
-        $this->assertSame(181800, $this->moneyOf($booking)['received_cents']);
+        $this->assertSame(81800, $this->moneyOf($booking)['received_cents']);
     }
 
     // ── How far the account is known ────────────────────────────────────
