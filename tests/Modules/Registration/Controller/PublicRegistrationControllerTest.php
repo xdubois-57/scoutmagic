@@ -669,6 +669,34 @@ class PublicRegistrationControllerTest extends TestCase
         $this->assertSame(4, (int) $this->pdo->query('SELECT COUNT(*) FROM registration_requests')->fetchColumn());
     }
 
+    /**
+     * The check runs before the fields are validated, so an attempt a
+     * validation error turns back counts too — the ceiling leaves room for
+     * a family correcting its input (issue #1914 review).
+     */
+    public function testAttemptsTurnedBackByValidationCountButLeaveRoomForTheCorrection(): void
+    {
+        AuthSession::login(1, 'parent@example.com', 'identified');
+
+        for ($i = 0; $i < 12; $i++) {
+            $response = $this->controller->submit(
+                new Request('POST', '/inscriptions', [], $this->baseFields([
+                    'child_first_name' => '',
+                    '_csrf_token' => CsrfGuard::generateToken(),
+                ]), [], []),
+                []
+            );
+            $this->assertSame(422, $response->getStatusCode());
+        }
+        $this->assertSame(12, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM human_check_rate_limits WHERE form_key = 'registration_form'"
+        )->fetchColumn());
+
+        $fields = $this->baseFields(['_csrf_token' => CsrfGuard::generateToken()]);
+        $accepted = $this->controller->submit(new Request('POST', '/inscriptions', [], $fields, [], []), []);
+        $this->assertSubmissionAccepted($accepted);
+    }
+
     private function insertActiveMember(
         int $scoutYearId,
         string $deskId,
