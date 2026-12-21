@@ -9,9 +9,25 @@
     <div class="page-wide">
         {% include 'partials/page_header.html.twig' with {
             title: batch.label,
-            subtitle: batch.category.label() ~ ' — ' ~ batch.pageCount ~ ' pages, ' ~ batch.pagesPerDocument ~ ' page(s) par attestation.',
+            subtitle: batch.category.label() ~ ' — ' ~ batch.pageCount ~ ' pages, '
+                ~ (size_deviations > 0 ? 'le plus souvent ' : '') ~ batch.pagesPerDocument ~ ' page(s) par attestation.',
             badge: scout_year_label,
         } only %}
+
+        {% if size_deviations > 0 %}
+            {#
+              Certificates of one file do not all have the same length (an
+              annex for some members only). They are cut where each one
+              really begins, and the ones that differ from the usual length
+              are flagged on their own row — that is where a cut that went
+              wrong would show (issue #1931).
+            #}
+            <output class="alert alert-info d-block" id="attestations-size-deviations">
+                {{ size_deviations }} attestation{{ size_deviations > 1 ? 's ont' : ' a' }} une longueur différente des autres
+                ({{ batch.pagesPerDocument }} page{{ batch.pagesPerDocument > 1 ? 's' : '' }} le plus souvent) :
+                ouvrez leur PDF découpé pour vérifier que chacune ne contient que son propre nom.
+            </output>
+        {% endif %}
 
         {% if is_editable %}
             <div class="alert alert-warning" role="alert">
@@ -206,12 +222,24 @@
 
                             {% if line.needsAttention() %}
                                 <p class="small text-warning-emphasis mb-0 mt-2">
-                                    {% if line.candidateMemberIds is not empty %}
+                                    {% if line.state == match_state_conflict %}
+                                        Plusieurs noms — les pages de cette attestation citent plusieurs membres.
+                                        Ouvrez le PDF découpé : ne rattachez la ligne que si toutes ses pages concernent
+                                        ce membre ; sinon ne la rattachez pas (le découpage s'est peut-être décalé).
+                                    {% elseif line.candidateMemberIds is not empty %}
                                         Homonymie — plusieurs membres portent ce nom.
                                     {% else %}
                                         Non apparié — aucun membre de ce nom.
                                     {% endif %}
                                     Sans membre, cette ligne ne peut pas être distribuée.
+                                </p>
+                            {% endif %}
+
+                            {% if line.pageCount() != batch.pagesPerDocument %}
+                                <p class="small text-body-secondary mb-0 mt-2" data-size-deviation>
+                                    <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+                                    Cette attestation compte {{ line.pageCount() }} page{{ line.pageCount() > 1 ? 's' : '' }},
+                                    les autres en général {{ batch.pagesPerDocument }}.
                                 </p>
                             {% endif %}
 

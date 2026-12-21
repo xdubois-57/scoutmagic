@@ -41,15 +41,15 @@ lui qui distingue deux lots de la même catégorie.
 
 ## Ce que le site fait du fichier
 
-Il déduit seul combien de pages compte une attestation : il n'y a aucun
-réglage à faire, et le mécanisme continue de fonctionner si une
-attestation passe un jour d'une page à deux.
+Il repère seul où commence chaque attestation : il n'y a aucun réglage à
+faire, et elles n'ont pas besoin d'avoir toutes la même longueur (une
+annexe pour certains membres seulement).
 
-> Si le nombre de pages ne tombe pas juste, rien n'est produit et le site
-> vous le dit, avec le compte exact. Un découpage décalé d'une seule page
-> donnerait à chaque famille l'attestation d'une autre, et personne ne
-> s'en apercevrait. Vérifiez le fichier auprès de la fédération plutôt que
-> de le redéposer tel quel.
+> Un découpage décalé d'une seule page donnerait à chaque famille
+> l'attestation d'une autre, et personne ne s'en apercevrait. Quand les
+> pages d'une attestation citent plusieurs membres, ou qu'elle a une
+> longueur inhabituelle, l'écran de vérification vous le signale : ouvrez
+> son PDF avant de publier.
 
 Le fichier que vous déposez n'est pas conservé : il contient les données
 de toutes les familles dans un seul document, et il n'a plus d'utilité une

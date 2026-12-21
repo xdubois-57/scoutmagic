@@ -37,6 +37,8 @@ use Tests\UsesProductionEngine;
  *   another one holds the batch.
  * - `BatchRepository::claimNotification()` decides on `rowCount()` too,
  *   and two `finish()` on two connections must dispatch one notification.
+ * - `assignMember()` decides on `rowCount()` after a conditional `UPDATE`
+ *   (issue #1931): the line is taken only while it has no member.
  */
 #[Group('database')]
 final class BatchLineRepositoryOnMysqlTest extends TestCase
@@ -142,6 +144,45 @@ final class BatchLineRepositoryOnMysqlTest extends TestCase
         // Released, the same resume goes through.
         $this->assertSame(1, $this->service()->resumeDistribution($this->batchId, null));
         $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM scheduled_actions')->fetchColumn());
+    }
+
+    /** `assignMember()` takes a line only while it has no member, and its candidates go with the decision. */
+    public function testALineWithoutMemberIsAssignedOnceAndItsCandidatesGoWithIt(): void
+    {
+        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('D2')");
+        $candidateId = (int) $this->pdo->lastInsertId();
+        $fileId = (int) $this->pdo->query('SELECT id FROM files LIMIT 1')->fetchColumn();
+        $conflictId = $this->lines->create(
+            $this->batchId,
+            2,
+            3,
+            4,
+            'NOM Prenom / AUTRE Nom',
+            null,
+            \Modules\Attestations\Value\MatchState::Conflict,
+            $fileId,
+            [$candidateId]
+        );
+
+        $this->assertTrue($this->lines->assignMember($conflictId, $candidateId));
+        $this->assertSame($candidateId, $this->lines->findById($conflictId)?->memberId);
+        $this->assertFalse($this->lines->isCandidate($conflictId, $candidateId), 'the candidates go with the decision');
+
+        // A second resolution of the same line — another tab — loses and changes nothing.
+        $this->assertFalse($this->lines->assignMember($conflictId, (int) $this->pdo->query(
+            'SELECT id FROM members ORDER BY id LIMIT 1'
+        )->fetchColumn()));
+        $this->assertSame($candidateId, $this->lines->findById($conflictId)?->memberId);
+    }
+
+    public function testALineThatAlreadyHasAMemberIsNotReassigned(): void
+    {
+        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('D3')");
+        $otherId = (int) $this->pdo->lastInsertId();
+        $before = $this->lines->findById($this->lineId)?->memberId;
+
+        $this->assertFalse($this->lines->assignMember($this->lineId, $otherId));
+        $this->assertSame($before, $this->lines->findById($this->lineId)?->memberId);
     }
 
     public function testTheNotificationIsClaimedOnce(): void

@@ -2433,16 +2433,20 @@ C'est lui qui s'affiche sur la page du membre et qui distingue deux lots de la m
 
 Repris de l'ancien site, où il fonctionnait en production depuis plusieurs années.
 
-**La taille d'un document est détectée, pas saisie.** Le site lit le premier champ texte de chaque
-page ; dès qu'il retrouve celui de la première page, il en déduit le nombre de pages par attestation.
-Aucun paramètre à régler, aucune hypothèse sur le format fédéral, et le mécanisme survit à une
-attestation qui passerait d'une à deux pages.
+**Le début d'une attestation est détecté, pas saisi.** Le site lit le premier champ texte de la
+première page ; chaque page qui s'ouvre sur le même champ commence une attestation, et les pages
+suivantes, jusqu'au prochain repère, lui appartiennent. Aucun paramètre à régler, aucune hypothèse
+sur le format fédéral. Les attestations d'un même fichier n'ont pas toutes la même longueur (une
+annexe pour certains membres seulement) : chacune est coupée là où elle commence vraiment, et non
+toutes les N pages. La taille affichée est la plus fréquente ; l'écran de vérification signale les
+attestations qui en diffèrent.
 
-**Un garde-fou arithmétique.** Si le nombre total de pages n'est pas un multiple de la taille
-détectée, le traitement s'arrête et rien n'est produit. Une découpe décalée d'une page attribuerait
-l'attestation de chaque famille à la suivante — c'est le pire résultat possible, et il doit être
-impossible. L'écran nomme les deux nombres et le reste, pour qu'un lecteur sache qu'il faut retourner
-vers la fédération plutôt que redéposer le même fichier.
+**Un contrôle croisé sur le contenu.** Tous les champs texte des pages d'une attestation sont
+cherchés dans l'annuaire, pas seulement le premier qui correspond. Si les pages citent deux membres
+différents — une coupe décalée qui a avalé la page d'un voisin, ou un payeur qui est aussi membre —
+la ligne est un « conflit » : tous les candidats sont conservés, rien n'est coché d'avance, un
+avertissement s'affiche, et une personne ouvre le PDF découpé avant de choisir. Une découpe décalée
+attribuerait l'attestation de chaque famille à la suivante : c'est le pire résultat possible.
 
 **L'appariement se fait sur le nom**, indexé dans les deux sens (« Nom Prénom » et « Prénom Nom »),
 en minuscules et sans accents. C'est la seule information dont le PDF dispose : il ne porte ni

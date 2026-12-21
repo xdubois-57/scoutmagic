@@ -67,6 +67,11 @@ final class BatchLine
         return $this->memberId === null;
     }
 
+    public function pageCount(): int
+    {
+        return $this->lastPage - $this->firstPage + 1;
+    }
+
     /** « 1–2 », or « 3 » for a one-page certificate. */
     public function pageRangeLabel(): string
     {

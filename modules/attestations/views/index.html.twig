@@ -11,43 +11,6 @@
             subtitle: "Découpe le PDF envoyé par la fédération et dépose l'attestation de chaque membre sur sa page, visible par lui seul.",
         } only %}
 
-        {% if refusal %}
-            {#
-              A full state, not a flash: the refusal has three numbers and a
-              subtraction to show. A reader who only sees « le découpage a
-              échoué » redeposits the same file; one who sees the remainder
-              goes back to the federation.
-            #}
-            <div class="card border-danger mb-4">
-                <div class="card-header bg-danger-subtle text-danger-emphasis">
-                    <span class="fw-semibold">
-                        <i class="bi bi-x-octagon" aria-hidden="true"></i>
-                        Découpage impossible — le nombre de pages ne tombe pas juste
-                    </span>
-                </div>
-                <div class="card-body">
-                    <p>
-                        Rien n'a été produit. Un découpage décalé d'une seule page donnerait à chaque
-                        famille l'attestation d'une autre.
-                    </p>
-                    <dl class="row mb-3">
-                        <dt class="col-sm-7 fw-normal text-body-secondary">Pages dans le fichier</dt>
-                        <dd class="col-sm-5">{{ refusal.page_count }}</dd>
-                        <dt class="col-sm-7 fw-normal text-body-secondary">Pages par attestation, détectées</dt>
-                        <dd class="col-sm-5">{{ refusal.pages_per_document }}</dd>
-                        <dt class="col-sm-7 text-danger-emphasis">
-                            {{ refusal.page_count }} n'est pas un multiple de {{ refusal.pages_per_document }}
-                        </dt>
-                        <dd class="col-sm-5 text-danger-emphasis fw-semibold">reste {{ refusal.remainder }}</dd>
-                    </dl>
-                    <p class="small text-body-secondary mb-0">
-                        Le fichier est peut-être incomplet, ou une page de garde s'y est ajoutée.
-                        Vérifiez-le auprès de la fédération avant de réessayer.
-                    </p>
-                </div>
-            </div>
-        {% endif %}
-
         <form method="post" action="/admin/attestations" enctype="multipart/form-data" class="card mb-4">
             {{ csrf_field()|raw }}
             <div class="card-body">

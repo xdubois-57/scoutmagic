@@ -133,18 +133,33 @@ class BatchLineRepository
      *
      * The state becomes `matched` whichever state it was in: what the
      * column records from here on is that this line has a destination.
+     *
+     * One conditional write: the line is taken only while it still has no
+     * member, so two requests resolving it onto different candidates at the
+     * same time cannot both win — the loser gets `false` and must not touch
+     * the file's owner, which would otherwise end up on a member the line
+     * does not name.
+     *
+     * @return bool false when the line already had a member
      */
-    public function assignMember(int $lineId, int $memberId): void
+    public function assignMember(int $lineId, int $memberId): bool
     {
         $stmt = $this->connection->getPdo()->prepare(
-            'UPDATE attestation_batch_lines SET member_id = ?, state = ?, is_selected = 1 WHERE id = ?'
+            'UPDATE attestation_batch_lines SET member_id = ?, state = ?, is_selected = 1
+             WHERE id = ? AND member_id IS NULL'
         );
         $stmt->execute([$memberId, MatchState::Matched->value, $lineId]);
+
+        if ($stmt->rowCount() !== 1) {
+            return false;
+        }
 
         $stmt = $this->connection->getPdo()->prepare(
             'DELETE FROM attestation_line_candidates WHERE line_id = ?'
         );
         $stmt->execute([$lineId]);
+
+        return true;
     }
 
     /**

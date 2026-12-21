@@ -14,14 +14,12 @@ use Core\Http\Controller\AbstractController;
 use Core\Http\FlashMessage;
 use Core\Http\Request;
 use Core\Http\Response;
-use Core\Journal\JournalService;
 use Core\ScoutYear\ScoutYearResolver;
 use Core\Security\AuthSession;
 use Core\Service\IntegerInput;
 use Modules\Attestations\Repository\BatchRepository;
 use Modules\Attestations\Service\AttestationsException;
 use Modules\Attestations\Service\BatchDepositService;
-use Modules\Attestations\Service\PageCountMismatchException;
 use Modules\Attestations\Value\AttestationCategory;
 use Twig\Environment;
 
@@ -51,7 +49,6 @@ class AttestationsController extends AbstractController
         private ScoutYearService $scoutYears,
         private ScoutYearResolver $scoutYearResolver,
         private BatchDepositService $deposits,
-        private JournalService $journal,
         private string $storagePath
     ) {
     }
@@ -69,10 +66,8 @@ class AttestationsController extends AbstractController
     /**
      * POST /admin/attestations — deposit a file.
      *
-     * The refusals are rendered rather than flashed-and-redirected: a
-     * page-count mismatch has three numbers and a subtraction to show, and
-     * a reader who only sees « le découpage a échoué » retries the same
-     * file instead of going back to the federation.
+     * The refusals are rendered rather than flashed-and-redirected, so the
+     * form keeps what the reader typed.
      *
      * @param array<string, string> $params
      */
@@ -115,24 +110,6 @@ class AttestationsController extends AbstractController
                 $category,
                 $label,
                 AuthSession::getUserAccountId()
-            );
-        } catch (PageCountMismatchException $e) {
-            $this->journalRefusal($e);
-
-            return $this->render(
-                '@attestations/index.html.twig',
-                array_merge(
-                    $this->pageContext(
-                        ['scout_year_id' => $scoutYearId, 'category' => $category->value, 'label' => $label]
-                    ),
-                    [
-                        'refusal' => [
-                            'page_count' => $e->pageCount,
-                            'pages_per_document' => $e->pagesPerDocument,
-                            'remainder' => $e->remainder(),
-                        ],
-                    ]
-                )
             );
         } catch (AttestationsException $e) {
             return $this->renderWithError($e->getMessage(), $scoutYearId, $category->value, $label);
@@ -230,23 +207,6 @@ class AttestationsController extends AbstractController
         return copy($upload['tmp_name'], $path) ? $path : null;
     }
 
-    private function journalRefusal(PageCountMismatchException $e): void
-    {
-        // Counters only, and at `warning`: this is the guard rail firing,
-        // which is worth being able to find again months later.
-        $this->journal->log(
-            'attestations',
-            'attestation_batch_refused',
-            'warning',
-            sprintf(
-                'Découpage refusé : %d pages pour %d pages par attestation.',
-                $e->pageCount,
-                $e->pagesPerDocument
-            ),
-            ['page_count' => $e->pageCount, 'pages_per_document' => $e->pagesPerDocument]
-        );
-    }
-
     private function renderWithError(
         string $message,
         ?int $scoutYearId = null,
@@ -310,7 +270,6 @@ class AttestationsController extends AbstractController
                 AttestationCategory::labels(),
                 (string) ($form['category'] ?? AttestationCategory::Tax->value)
             ),
-            'refusal' => null,
             'form' => $form,
         ];
     }

@@ -10,7 +10,8 @@ namespace Modules\Attestations\Value;
 
 /**
  * What reading a deposited PDF produced: how many pages it holds, how many
- * of them one certificate takes, and the certificates themselves.
+ * of them a certificate usually takes (the most frequent size — certificates
+ * of a file do not all have the same length), and the certificates themselves.
  *
  * The structure a service hands back rather than a row it wrote — the
  * reader touches no database at all, which is what makes it testable

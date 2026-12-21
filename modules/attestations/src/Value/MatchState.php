@@ -32,12 +32,19 @@ enum MatchState: string
     /** Several members carry it. A human has to choose. */
     case Ambiguous = 'ambiguous';
 
+    /**
+     * The certificate's own pages name different members: the cut may have
+     * swallowed a neighbour's page. A human opens the PDF and chooses.
+     */
+    case Conflict = 'conflict';
+
     public function label(): string
     {
         return match ($this) {
             self::Matched => 'Apparié',
             self::Unmatched => 'Non apparié',
             self::Ambiguous => 'Homonymie',
+            self::Conflict => 'Plusieurs noms',
         };
     }
 }

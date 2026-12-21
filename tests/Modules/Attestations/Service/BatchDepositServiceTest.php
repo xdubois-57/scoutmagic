@@ -15,7 +15,7 @@ use Modules\Attestations\Repository\MemberNameRepository;
 use Modules\Attestations\Service\AttestationPdfReader;
 use Modules\Attestations\Service\AttestationPdfSplitter;
 use Modules\Attestations\Service\BatchDepositService;
-use Modules\Attestations\Service\PageCountMismatchException;
+use Modules\Attestations\Service\AttestationsException;
 use Modules\Attestations\Value\AttestationCategory;
 use Modules\Attestations\Value\MatchState;
 use PHPUnit\Framework\Attributes\Group;
@@ -186,6 +186,52 @@ class BatchDepositServiceTest extends TestCase
         $this->assertSame([], $lines[4]->candidateMemberIds);
     }
 
+    /**
+     * Issue #1931 from the outside: certificates of unequal length are stored
+     * each with its own pages, the one whose pages name two members is a
+     * conflict that keeps both candidates and is not ticked, and the batch
+     * records the usual length.
+     */
+    public function testCertificatesOfUnequalLengthAreStoredWholeAndAConflictIsNotTicked(): void
+    {
+        $path = AttestationsTestHelper::writeTemporaryPdf([
+            ['ATTESTATION FISCALE', 'VANDENBRANDE Margaux'],
+            ['ANNEXE', 'suite'],
+            ['ATTESTATION FISCALE', 'Sacha MEUNIER'],
+            ['ATTESTATION FISCALE', 'Timéo ROSKAM'],
+            ['ANNEXE', 'Sacha MEUNIER'],
+        ]);
+
+        try {
+            $batchId = $this->deposit($path);
+            $lines = $this->lines->findByBatch($batchId);
+            $batch = $this->batches->findById($batchId);
+
+            $this->assertNotNull($batch);
+            $this->assertSame(5, $batch->pageCount);
+            $this->assertSame(2, $batch->pagesPerDocument);
+            $this->assertSame(['1–2', '3', '4–5'], array_map(
+                static fn($line): string => $line->pageRangeLabel(),
+                $lines
+            ));
+
+            $this->assertSame(MatchState::Matched, $lines[0]->state);
+            $this->assertTrue($lines[0]->isSelected);
+            $this->assertSame(MatchState::Matched, $lines[1]->state);
+
+            $this->assertSame(MatchState::Conflict, $lines[2]->state);
+            $this->assertNull($lines[2]->memberId);
+            $this->assertFalse($lines[2]->isSelected);
+            $this->assertSame(
+                [$this->memberIds['meunier'], $this->memberIds['roskam']],
+                $lines[2]->candidateMemberIds
+            );
+            $this->assertSame('Timéo ROSKAM / Sacha MEUNIER', $lines[2]->readName);
+        } finally {
+            @unlink($path);
+        }
+    }
+
     /** A line with no destination is never offered as one that will be distributed. */
     public function testALineWithNoMemberIsNotSelected(): void
     {
@@ -271,17 +317,11 @@ class BatchDepositServiceTest extends TestCase
      */
     public function testARefusedFileLeavesNothingBehind(): void
     {
-        $pages = [];
-        for ($i = 0; $i < 3; $i++) {
-            $pages[] = ['ATTESTATION FISCALE', 'VANDENBRANDE Margaux'];
-            $pages[] = ['ANNEXE', 'suite'];
-        }
-        $pages[] = ['ATTESTATION FISCALE', 'orpheline'];
-
-        $path = AttestationsTestHelper::writeTemporaryPdf($pages);
+        $path = sys_get_temp_dir() . '/attestations_not_pdf_' . bin2hex(random_bytes(4)) . '.pdf';
+        file_put_contents($path, 'Ceci n\'est pas un PDF.');
 
         try {
-            $this->expectException(PageCountMismatchException::class);
+            $this->expectException(AttestationsException::class);
             $this->deposit($path);
         } finally {
             @unlink($path);
