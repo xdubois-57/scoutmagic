@@ -51,12 +51,12 @@ use Smalot\PdfParser\Parser;
 class AttestationPdfReader
 {
     /**
-     * How many of a page's text fields are considered when looking for a
-     * name (the fields past it can only add a conflict, never make a match). A certificate's identity block is at the top; reading the whole
+     * How many of a page's text fields can MAKE a match when looking for a
+     * name. A certificate's identity block is at the top; reading the whole
      * page would eventually meet a street name or a section name that
      * happens to fold onto somebody's name, and a wrong match here is a
-     * wrong family. The first match wins, so a low ceiling also keeps the
-     * cost linear in the page count rather than in the text volume.
+     * wrong family. The fields past this ceiling are still looked up, but
+     * only to notice a second member (a conflict), never to name the first.
      */
     private const MAX_FIELDS_PER_PAGE = 40;
 
