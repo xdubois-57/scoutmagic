@@ -81,6 +81,14 @@ final class PdfStructureTest extends TestCase
         PdfStructure::pageSizesOf(self::pdf(), 0);
     }
 
+    public function testActiveEntriesAreNotSoughtInADocumentLongerThanAllowed(): void
+    {
+        $this->assertSame([], PdfStructure::activeEntriesOf(self::pdf(), 1));
+
+        $this->expectException(\Modules\Rental\Document\PdfBeyondLimits::class);
+        PdfStructure::activeEntriesOf(self::pdf('', '/Annots []'), 0);
+    }
+
     public function testWhatFpdiCannotReadIsNeverSaidClean(): void
     {
         $this->expectException(PdfStructureUnreadable::class);

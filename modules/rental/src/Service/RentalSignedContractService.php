@@ -1521,14 +1521,20 @@ class RentalSignedContractService
      * Whether the browser's copy carries none of what a flattened copy
      * must not (PdfStructure::activeEntriesOf()): layers, a form, actions,
      * scripts, attached files, annotations. A copy FPDI's parser cannot
-     * read is not taken for a clean one.
+     * read is not taken for a clean one, and one beyond
+     * CountersignedContract::MAX_PAGES is refused with the limits named
+     * before any of its pages is read.
+     *
+     * @throws RentalException beyond the page limit
      */
     private static function carriesNothingActive(string $bytes): bool
     {
         try {
-            return PdfStructure::activeEntriesOf($bytes) === [];
+            return PdfStructure::activeEntriesOf($bytes, CountersignedContract::MAX_PAGES) === [];
         } catch (PdfStructureUnreadable) {
             return false;
+        } catch (PdfBeyondLimits $e) {
+            throw new RentalException(self::PDF_BEYOND_LIMITS, 0, $e);
         }
     }
 

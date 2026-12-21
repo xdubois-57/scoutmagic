@@ -1877,6 +1877,31 @@ class RentalSignedContractServiceTest extends TestCase
     }
 
     /**
+     * A browser's copy beyond what a contract can be is refused with the
+     * limits named, before its pages are searched for active content: the
+     * bytes are the client's, and a 20 MB PDF can hold far more pages than
+     * any contract.
+     */
+    public function testABrowserCopyBeyondAHundredPagesIsRefusedWithTheLimitsNamed(): void
+    {
+        $service = $this->withoutGhostscript();
+        $booking = $this->booking();
+        $copy = $service->receiveCopy($booking, $this->asset(), $this->storedPdf(self::twoPagePdf()));
+        $long = new \FPDF();
+        for ($i = 0; $i <= \Modules\Rental\Document\CountersignedContract::MAX_PAGES; $i++) {
+            $long->AddPage();
+        }
+
+        try {
+            $service->keepBrowserReview($booking, $copy->id, $copy->fileId, (string) $long->Output('S'));
+            $this->fail('a browser copy beyond the limits was kept');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString('100 pages au plus, de 3 m de côté au plus', $e->getMessage());
+        }
+        $this->assertNull($this->documentRepository->findById($copy->id)?->reviewFileId);
+    }
+
+    /**
      * Ghostscript finished drawing the copy after the manager chose the
      * pages without their annotations (review of #1952): its copy does not
      * replace them, so a form that posts no review id cannot countersign

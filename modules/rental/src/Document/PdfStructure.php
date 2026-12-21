@@ -47,12 +47,18 @@ final class PdfStructure
      * The entries that should not be there, as `Catalog/OpenAction` or
      * `Page 2/Annots`; empty for a copy carrying none.
      *
+     * A document of more than $maxPages pages is refused before any page
+     * is read (PdfBeyondLimits), as by pageSizesOf(): the bytes are a
+     * client's, and a page budget is what keeps the walk short.
+     *
      * @return list<string>
      * @throws PdfStructureUnreadable when FPDI's parser cannot read it
+     * @throws PdfBeyondLimits beyond $maxPages
      */
-    public static function activeEntriesOf(string $bytes): array
+    public static function activeEntriesOf(string $bytes, int $maxPages = PHP_INT_MAX): array
     {
-        return self::read($bytes, static function (PdfParser $parser, PdfReader $reader): array {
+        return self::read($bytes, static function (PdfParser $parser, PdfReader $reader) use ($maxPages): array {
+            $count = self::pageCountWithin($reader, $maxPages);
             $found = [];
             $catalog = $parser->getCatalog();
             foreach (self::CATALOG_ENTRIES as $key) {
@@ -68,7 +74,7 @@ final class PdfStructure
                     }
                 }
             }
-            for ($number = 1, $count = $reader->getPageCount(); $number <= $count; $number++) {
+            for ($number = 1; $number <= $count; $number++) {
                 $page = $reader->getPage($number)->getPageDictionary();
                 foreach (self::PAGE_ENTRIES as $key) {
                     if (self::present($page, $key, $parser)) {
@@ -97,10 +103,7 @@ final class PdfStructure
     public static function pageSizesOf(string $bytes, int $maxPages = PHP_INT_MAX): array
     {
         return self::read($bytes, static function (PdfParser $parser, PdfReader $reader) use ($maxPages): array {
-            $count = $reader->getPageCount();
-            if ($count > $maxPages) {
-                throw new PdfBeyondLimits('The PDF has ' . $count . ' pages, more than ' . $maxPages . '.');
-            }
+            $count = self::pageCountWithin($reader, $maxPages);
             $sizes = [];
             for ($number = 1; $number <= $count; $number++) {
                 $page = $reader->getPage($number);
@@ -116,6 +119,22 @@ final class PdfStructure
 
             return $sizes;
         });
+    }
+
+    /**
+     * The document's page count, or PdfBeyondLimits when it is above
+     * $maxPages — read from the page tree, before any page is.
+     *
+     * @throws PdfBeyondLimits
+     */
+    private static function pageCountWithin(PdfReader $reader, int $maxPages): int
+    {
+        $count = $reader->getPageCount();
+        if ($count > $maxPages) {
+            throw new PdfBeyondLimits('The PDF has ' . $count . ' pages, more than ' . $maxPages . '.');
+        }
+
+        return $count;
     }
 
     /**
