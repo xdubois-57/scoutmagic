@@ -1590,6 +1590,12 @@ class RentalManagementController extends AbstractController
                         // for a replacement contract: its project holds its
                         // own dates (chantier §2.3).
                         if (self::isContractInForce($document)) {
+                            // A first delivery is refused while a copy of the
+                            // version before waits, as on the Documents page
+                            // (#1966, N6).
+                            if (!$document->hasBeenSent()) {
+                                $this->signedContractService?->assertNoNewContractWhileACopyWaits($booking->id);
+                            }
                             $this->operationsService->assertContractMayHold(
                                 $booking,
                                 $asset,
@@ -4573,12 +4579,13 @@ class RentalManagementController extends AbstractController
 
             if ($until === '') {
                 // The deadline the page showed (#1966, N14): a hold changed
-                // since is not the one the manager meant to lift.
+                // since is not the one the manager meant to lift, and a form
+                // that names none is refused rather than read as the hold now.
                 $shown = $request->getBody('shown_hold_until');
                 $this->operationsService->clearHold(
                     $booking,
                     $this->actorMemberId(),
-                    is_string($shown) ? DateInput::fromStorage($shown) : $booking->holdUntil
+                    is_string($shown) ? DateInput::fromStorage($shown) : null
                 );
                 FlashMessage::set('success', 'Blocage levé.');
 

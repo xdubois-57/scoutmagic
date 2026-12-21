@@ -426,9 +426,10 @@ final class HoldExpiryOnMysqlTest extends TestCase
 
     private function secondConnection(): \PDO
     {
-        $database = (string) $this->pdo->query('SELECT DATABASE()')->fetchColumn();
-        $other = self::productionEngineConnection($database)->getPdo();
-        $other->exec('SET SESSION innodb_lock_wait_timeout = 1');
+        $current = $this->pdo->prepare('SELECT DATABASE()');
+        $current->execute();
+        $other = self::productionEngineConnection((string) $current->fetchColumn())->getPdo();
+        $other->prepare('SET SESSION innodb_lock_wait_timeout = 1')->execute();
 
         return $other;
     }

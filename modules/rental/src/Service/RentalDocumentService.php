@@ -1300,6 +1300,16 @@ class RentalDocumentService
             );
         }
 
+        // **Nor the replacement contract of a project still out** (#1966,
+        // C5): one whose e-mail failed is resent from the project, which
+        // needs it; cancelling the project frees it.
+        if ($this->documentRepository->isReplacementOfAProjectInProgress($document->id)) {
+            throw new RentalException(
+                'Ce contrat de remplacement appartient à une modification en cours : renvoyez-le depuis '
+                . "la modification, ou annulez-la avant de le supprimer."
+            );
+        }
+
         $this->fileRemover->remove(
             $this->documentRepository,
             $document->id,
