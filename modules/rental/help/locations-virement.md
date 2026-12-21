@@ -54,7 +54,7 @@ réservation, à hauteur de ce qu'elle attend encore. Le restant dû et les éta
 suivent. Aucun e-mail n'est envoyé.
 
 Dans « Mouvements du compte », le virement porte « Rapproché à la main
-par … », avec la date.
+par … », avec la date et le montant, sans le nom du payeur ni le libellé.
 
 ## Détacher
 

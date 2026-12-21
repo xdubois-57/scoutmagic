@@ -135,10 +135,16 @@ final class TransferReconcileTemplateTest extends TestCase
 
         $this->assertStringContainsString('Rapproché à la main par Marie Dubois, le 21/03/2027', $html);
         $this->assertSame(1, substr_count($html, 'Rapproché à la main'));
+        // What the search withheld is not readable once attached (issue #1930).
+        $this->assertStringNotContainsString('ETHIAS', $html);
+        $this->assertStringNotContainsString('Sinistre 2027/118', $html);
+        $this->assertStringContainsString('Jeanne Martin', $html);
+        $this->assertStringContainsString('Acompte', $html);
+        $this->assertStringContainsString('data-movement-text-withheld', $html);
         $this->assertSame(1, substr_count($html, 'action="/mes-locations/virement-detacher"'));
         $this->assertStringContainsString('name="transaction_id" value="91"', $html);
         $this->assertStringContainsString(
-            'data-confirm="Détacher ce virement de 1 000,00 € (ETHIAS SA, 14/03/2027) de LOC-A2B3C4 ? Il redevient '
+            'data-confirm="Détacher ce virement de 1 000,00 € du 14/03/2027 de LOC-A2B3C4 ? Il redevient '
             . 'un virement non rapproché du compte, et ce qu&#039;il payait est à nouveau attendu. Aucun e-mail '
             . 'n&#039;est envoyé."',
             $html
