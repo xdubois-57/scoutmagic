@@ -308,6 +308,35 @@ class AutomaticAcceptanceServiceTest extends TestCase
         $this->assertSame([$onTheDay, $later], $this->autoAcceptedIds());
     }
 
+    /**
+     * A person refused this child, the family filed again (issue #1936):
+     * the new request waits for a person — and the request behind it, of
+     * another child, is still accepted, as for a request filed too early.
+     */
+    public function testARequestOfAChildRefusedBeforeIsNeverAcceptedAutomatically(): void
+    {
+        $first = $this->file('Lucas', 'Mertens', self::LOU1_BIRTH, '2026-10-01 10:00:00');
+        $this->requests->updateStatus($first, RegistrationRequest::STATUS_REFUSED, null, 'other');
+        $again = $this->file('Lucas', 'Mertens', self::LOU1_BIRTH, '2026-10-05 10:00:00');
+        $other = $this->file('Sofia', 'Claes', self::LOU1_BIRTH, '2026-10-06 10:00:00');
+
+        $this->assertSame(1, $this->service()->run()['accepted']);
+
+        $this->assertSame(RegistrationRequest::STATUS_PENDING, $this->statusOf($again));
+        $this->assertSame([$other], $this->autoAcceptedIds());
+    }
+
+    /** Without any earlier refusal the same request is accepted as before. */
+    public function testARequestOfAChildNeverRefusedIsStillAccepted(): void
+    {
+        $this->file('Lucas', 'Mertens', self::LOU1_BIRTH, '2026-10-01 10:00:00', yearId: $this->pastYearId);
+        $again = $this->file('Lucas', 'Mertens', self::LOU1_BIRTH, '2026-10-05 10:00:00');
+
+        $this->service()->run();
+
+        $this->assertSame(RegistrationRequest::STATUS_ACCEPTED, $this->statusOf($again));
+    }
+
     /** A request of a past scout year is consultation only (R8): never accepted. */
     public function testARequestOfAPastYearIsNeverAccepted(): void
     {

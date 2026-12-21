@@ -619,18 +619,26 @@ class RequestDecisionServiceTest extends TestCase
     }
 
     /**
-     * A request of a past scout year may still be closed from its fiche,
-     * but that is not a decision to announce on its own (R8): nothing is
-     * planned for it.
+     * A request of a past scout year is consultation only (R8, issue #1936):
+     * the one door every decision takes refuses it, whatever page asks, and
+     * nothing changes nor is planned.
      */
-    public function testADecisionOnAPastYearIsNeverPlanned(): void
+    public function testADecisionOnAPastYearIsRefusedAndNothingIsPlanned(): void
     {
         $this->writeDecisionTemplates();
         RegistrationTestHelper::enableAutomaticDecisionEmails($this->settings, 24);
+        $past = $this->file($this->pastYearId);
 
-        $planned = $this->service->apply($this->file($this->pastYearId), 'refuse', 'other', null);
+        foreach (['accept', 'refuse'] as $decision) {
+            try {
+                $this->service->apply($past, $decision, 'other', null);
+                $this->fail('A decision on a past year must be refused.');
+            } catch (RegistrationException $e) {
+                $this->assertStringContainsString('année passée', $e->getMessage());
+            }
+        }
 
-        $this->assertNull($planned);
+        $this->assertSame(RegistrationRequest::STATUS_PENDING, $this->requests->findById($past->id)?->status);
         $this->assertSame([], $this->emailRows());
         $this->assertNotNull($this->service->apply($this->file($this->currentYearId, 'Courante'), 'accept', null, null));
     }

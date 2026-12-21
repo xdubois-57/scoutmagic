@@ -13503,7 +13503,8 @@ if ($isEnabled('registration')) {
             $twig,
             $registrationRequestRepo,
             $registrationEmailService,
-            $scoutYearService
+            $scoutYearService,
+            $registrationDecisionService
         )
     );
 

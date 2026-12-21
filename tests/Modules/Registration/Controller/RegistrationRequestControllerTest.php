@@ -235,7 +235,8 @@ class RegistrationRequestControllerTest extends TestCase
             $twig,
             $this->requestRepository,
             $emailService,
-            $scoutYearService
+            $scoutYearService,
+            $decisionService
         );
 
         if (session_status() === PHP_SESSION_NONE) {
@@ -393,6 +394,109 @@ class RegistrationRequestControllerTest extends TestCase
 
         $this->assertSame(302, $response->getStatusCode());
         $this->assertSame('encoded', $this->requestRepository->findById($id)->status);
+    }
+
+    /** A request moved to the past year 2025-2026, which is consultation only (issue #1936). */
+    private function pastYearRequest(string $status = 'pending'): int
+    {
+        $id = $this->createRequest();
+        $pastYearId = (new ScoutYearService($this->pdo))->ensureYear('2025-2026');
+        $this->pdo->prepare('UPDATE registration_requests SET scout_year_id = ? WHERE id = ?')
+            ->execute([$pastYearId, $id]);
+        if ($status !== 'pending') {
+            $this->requestRepository->updateStatus($id, $status, null, $status === 'refused' ? 'other' : null);
+        }
+
+        return $id;
+    }
+
+    /**
+     * Every button of the fiche of a past-year request is refused, with the
+     * dialog's own message, and changes nothing (issue #1936).
+     *
+     * @return array<string, array{string, string}> action => [status of the request, action]
+     */
+    public static function pastYearActionProvider(): array
+    {
+        return [
+            'accept' => ['pending', 'accept'],
+            'refuse' => ['pending', 'refuse'],
+            'withdraw' => ['pending', 'withdraw'],
+            'revert an accepted request' => ['accepted', 'revert'],
+            'revert a refused request' => ['refused', 'revert'],
+            'refuse an accepted request' => ['accepted', 'refuse'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('pastYearActionProvider')]
+    public function testAPastYearRequestCannotBeDecidedFromItsFiche(string $status, string $action): void
+    {
+        $id = $this->pastYearRequest($status);
+
+        $this->controller->$action(
+            new Request(
+                'POST',
+                "/config/inscriptions/demandes/{$id}/{$action}",
+                [],
+                $this->csrfBody(['refusal_reason' => 'other']),
+                [],
+                []
+            ),
+            ['id' => (string) $id]
+        );
+
+        $this->assertSame($status, $this->requestRepository->findById($id)->status);
+        $flash = \Core\Http\FlashMessage::get();
+        $this->assertSame('error', $flash['type'] ?? null);
+        $this->assertStringContainsString('année passée', $flash['message'] ?? '');
+    }
+
+    public function testTheFicheOfAPastYearRequestOffersNoDecisionButton(): void
+    {
+        $id = $this->pastYearRequest();
+
+        $body = $this->controller->show(
+            new Request('GET', "/config/inscriptions/demandes/{$id}", [], [], [], []),
+            ['id' => (string) $id]
+        )->getBody();
+
+        $this->assertStringContainsString('data-past-year', $body);
+        $this->assertStringNotContainsString("demandes/{$id}/accept", $body);
+        $this->assertStringNotContainsString("demandes/{$id}/refuse", $body);
+        $this->assertStringNotContainsString("demandes/{$id}/withdraw", $body);
+    }
+
+    public function testNoDecisionEmailLeavesForAPastYearRequest(): void
+    {
+        $id = $this->pastYearRequest('accepted');
+        $this->writeBodies();
+
+        $this->emailAction($id, 'sendNow');
+
+        $flash = \Core\Http\FlashMessage::get();
+        $this->assertSame('error', $flash['type'] ?? null);
+        $this->assertStringContainsString('année passée', $flash['message'] ?? '');
+        $this->assertSame([], $this->sentMails);
+        $this->assertSame([], $this->states($id));
+    }
+
+    public function testTheFicheSaysWhenAnEarlierRequestOfTheChildWasRefused(): void
+    {
+        $first = $this->createRequest();
+        $this->requestRepository->updateStatus($first, 'refused', null, 'other');
+        $again = $this->createRequest();
+
+        $withRefusal = $this->controller->show(
+            new Request('GET', "/config/inscriptions/demandes/{$again}", [], [], [], []),
+            ['id' => (string) $again]
+        )->getBody();
+        $alone = $this->controller->show(
+            new Request('GET', "/config/inscriptions/demandes/{$first}", [], [], [], []),
+            ['id' => (string) $first]
+        )->getBody();
+
+        $this->assertStringContainsString('data-earlier-refusal', $withRefusal);
+        $this->assertStringNotContainsString('data-earlier-refusal', $alone);
     }
 
     public function testTransitionRejectedWithInvalidCsrf(): void

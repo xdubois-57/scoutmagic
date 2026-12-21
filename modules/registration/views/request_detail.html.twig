@@ -39,8 +39,15 @@
                     </p>
                 {% endif %}
 
+                {% if earlier_refusal_at %}
+                    <p class="small mb-3" data-earlier-refusal>Une demande précédente pour cet enfant a été refusée le {{ earlier_refusal_at|date_fr }} : cette demande n'est pas acceptée automatiquement, elle attend une décision.</p>
+                {% endif %}
+                {% if not decidable %}
+                    <p class="text-body-secondary small mb-0" data-past-year>Cette demande appartient à une année passée : elle se consulte seulement.</p>
+                {% endif %}
                 <div class="d-flex flex-wrap gap-2">
-                    {% if r.status == 'pending' %}
+                    {% if not decidable %}
+                    {% elseif r.status == 'pending' %}
                         <form method="post" action="/config/inscriptions/demandes/{{ r.id }}/accept">{{ csrf_field()|raw }}<button type="submit" class="btn btn-sm btn-primary">Accepter</button></form>
                         <form method="post" action="/config/inscriptions/demandes/{{ r.id }}/refuse" class="d-flex flex-wrap gap-2 align-items-center"
                               data-confirm="Refuser la demande de {{ r.childFirstName }} {{ r.childLastName }} avec le motif choisi ? La famille ne le saura que si vous envoyez l'e-mail de refus.">{{ csrf_field()|raw }}{% include '@registration/_refusal_reason_field.html.twig' with { field_id: 'refusal-reason-' ~ r.id } only %}<button type="submit" class="btn btn-sm btn-outline-danger">Refuser</button></form>
@@ -208,7 +215,7 @@
             </div>
         </div>
 
-        {% if email_panel %}{% include '@registration/_decision_email.html.twig' with { panel: email_panel, r: r, auto_send_enabled: auto_send_enabled } only %}{% endif %}
+        {% if email_panel %}{% include '@registration/_decision_email.html.twig' with { panel: email_panel, r: r, auto_send_enabled: auto_send_enabled, decidable: decidable } only %}{% endif %}
 
         {% if r.status != 'encoded' %}
             <div class="card mb-4">

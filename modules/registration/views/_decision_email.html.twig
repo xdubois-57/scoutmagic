@@ -9,7 +9,8 @@
    Controller\RequestDecisionEmailController; each asks first, since an
    e-mail that has left cannot be recalled (design.md §7.5).
 
-   Expects `panel` (DecisionEmailPanel), `r` (the request) and
+   Expects `panel` (DecisionEmailPanel), `r` (the request), `decidable` (false
+   for a past year: no button, issue #1936) and
    `auto_send_enabled` — whether new decisions plan their e-mail (IT-09),
    which is what the sentence under « Prévu le … », « Annulé … » and « Non
    planifié » depends on: an e-mail planned before the automatic sending
@@ -76,7 +77,7 @@
             {% endif %}
         </p>
 
-        {% if panel.actions is not empty %}
+        {% if panel.actions is not empty and decidable %}
             <div class="d-flex flex-wrap gap-2 mb-3">
                 {% if 'send_now' in panel.actions %}
                     <form method="post" action="/config/inscriptions/demandes/{{ r.id }}/e-mail/envoyer"

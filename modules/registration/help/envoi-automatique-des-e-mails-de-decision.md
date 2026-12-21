@@ -43,8 +43,9 @@ attend à nouveau le délai complet. La famille voit « en attente »
 jusqu'à l'envoi.
 
 Les autres décisions ne sont pas planifiées : celles prises **avant**
-l'activation, et celles qui closent une demande d'une année passée. Leur
-e-mail s'envoie depuis la fiche, avec « Envoyer maintenant ».
+l'activation. Leur e-mail s'envoie depuis la fiche, avec « Envoyer
+maintenant ». Une demande d'une année passée ne se décide plus, et
+aucun e-mail de décision n'en part.
 
 Deux envois du même e-mail ne peuvent pas partir en même temps. Mais si
 un envoi a été interrompu après que le serveur d'envoi l'a accepté, la

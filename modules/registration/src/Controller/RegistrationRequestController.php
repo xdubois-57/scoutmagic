@@ -133,6 +133,7 @@ class RegistrationRequestController extends AbstractController
     public function withdraw(Request $request, array $params): Response
     {
         return $this->applyTransition($request, $params, function ($r): string {
+            $this->decisionService->assertDecidableYear($r);
             $this->statusService->withdraw($r, AuthSession::getUserAccountId());
 
             return self::MESSAGE_STATUS_UPDATED;
@@ -147,6 +148,7 @@ class RegistrationRequestController extends AbstractController
     public function revert(Request $request, array $params): Response
     {
         return $this->applyTransition($request, $params, function ($r): string {
+            $this->decisionService->assertDecidableYear($r);
             $this->statusService->revertToPending($r, AuthSession::getUserAccountId());
 
             return self::MESSAGE_STATUS_UPDATED;
@@ -399,6 +401,12 @@ class RegistrationRequestController extends AbstractController
             $registrationRequest->id
         );
 
+        // Only a request still waiting for a decision is concerned (issue #1936).
+        $pending = \Modules\Registration\Repository\RegistrationRequest::STATUS_PENDING;
+        $earlierRefusalAt = $registrationRequest->status === $pending
+            ? $this->requestRepository->findEarlierRefusalAt($registrationRequest)
+            : null;
+
         $linkedMemberYearId = null;
         if ($registrationRequest->linkedMemberId !== null) {
             $publicYear = $this->scoutYearResolver->getCurrentPublicYear();
@@ -425,6 +433,9 @@ class RegistrationRequestController extends AbstractController
             'fee_estimate' => $feeEstimate,
             'siblings' => $this->siblingDetails($registrationRequest, $scoutYearLabel),
             'visible_status' => $this->statusService->visibleStatus($registrationRequest),
+            // A past year is consultation only (issue #1936): no button.
+            'earlier_refusal_at' => $earlierRefusalAt,
+            'decidable' => $this->decisionService->isDecidableYear($registrationRequest->scoutYearId),
             // « E-mail de décision » (issue #843, IT-08): null while the
             // request holds no decision, and the block is then absent.
             'email_panel' => $this->emailService->panel($registrationRequest),

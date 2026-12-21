@@ -998,10 +998,13 @@ class RegistrationRequestRepository
     public function findQueueCandidatesForYear(int $scoutYearId): array
     {
         $stmt = $this->pdo->prepare(
-            "SELECT id, status, received_at, name_dob_blind_index, birth_date_encrypted
-             FROM registration_requests
-             WHERE scout_year_id = ? AND status IN ('pending', 'accepted', 'encoded')
-             ORDER BY received_at ASC, id ASC"
+            "SELECT r.id, r.status, r.received_at, r.name_dob_blind_index, r.birth_date_encrypted,
+                    (SELECT MAX(COALESCE(x.decided_at, x.received_at)) FROM registration_requests x
+                     WHERE x.scout_year_id = r.scout_year_id AND x.status = 'refused'
+                       AND x.name_dob_blind_index = r.name_dob_blind_index) AS earlier_refusal_at
+             FROM registration_requests r
+             WHERE r.scout_year_id = ? AND r.status IN ('pending', 'accepted', 'encoded')
+             ORDER BY r.received_at ASC, r.id ASC"
         );
         $stmt->execute([$scoutYearId]);
 
@@ -1013,10 +1016,33 @@ class RegistrationRequestRepository
                 nameDobBlindIndex: (string) $row['name_dob_blind_index'],
                 birthDate: $row['status'] === RegistrationRequest::STATUS_PENDING
                     ? $this->encryption->decrypt($row['birth_date_encrypted'], 'registration_requests.birth_date')
-                    : null
+                    : null,
+                earlierRefusalAt: DateInput::fromStorage(
+                    isset($row['earlier_refusal_at']) ? (string) $row['earlier_refusal_at'] : null
+                )
             ),
             $stmt->fetchAll(\PDO::FETCH_ASSOC)
         );
+    }
+
+    /**
+     * When another request of the same child, in the same year, was refused
+     * (issue #1936) — what the fiche says under a request the automatic
+     * acceptance leaves to a person. Null when none was.
+     */
+    public function findEarlierRefusalAt(RegistrationRequest $request): ?\DateTimeImmutable
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT MAX(COALESCE(x.decided_at, x.received_at))
+             FROM registration_requests r
+             JOIN registration_requests x ON x.scout_year_id = r.scout_year_id
+                 AND x.name_dob_blind_index = r.name_dob_blind_index AND x.status = 'refused' AND x.id <> r.id
+             WHERE r.id = ?"
+        );
+        $stmt->execute([$request->id]);
+        $value = $stmt->fetchColumn();
+
+        return DateInput::fromStorage(is_string($value) ? $value : null);
     }
 
     /**

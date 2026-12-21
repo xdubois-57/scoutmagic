@@ -14,7 +14,9 @@ related: envoi-automatique-des-e-mails-de-decision, acceptation-automatique-des-
 
 Dans l'onglet « Demandes », la colonne « Action rapide » propose
 « Décider » sur chaque demande en attente. Le bouton n'existe pas sur
-une année passée, qui se consulte seulement.
+une année passée, qui se consulte seulement : sa fiche non plus ne
+propose aucune décision, et le serveur les refuse de toute façon,
+quelle que soit la page d'où elles viennent.
 
 ## Le dialogue de décision
 
