@@ -476,6 +476,8 @@ eval "$(sed -n '/^release_is_within_grace() {/,/^}/p' "${RELEASE_SH}")"
 eval "$(sed -n '/^release_age_label() {/,/^}/p' "${RELEASE_SH}")"
 eval "$(sed -n '/^only_young_versions_above() {/,/^}/p' "${RELEASE_SH}")"
 eval "$(sed -n '/^check_vendored_asset_freshness() {/,/^}/p' "${RELEASE_SH}")"
+eval "$(sed -n '/^check_fetched_asset_freshness() {/,/^}/p' "${RELEASE_SH}")"
+eval "$(sed -n '/^npm_document_versions() {/,/^}/p' "${RELEASE_SH}")"
 eval "$(sed -n '/^check_dependency_freshness_gate() {/,/^}/p' "${RELEASE_SH}")"
 eval "$(sed -n '/^check_ci_gate() {/,/^}/p' "${RELEASE_SH}")"
 
@@ -495,6 +497,26 @@ echo "/*! Bootstrap Icons v1.0.0 */" > "${vendor_dir}/public/assets/vendor/boots
 echo "/*! Chart.js v4.0.0 */"        > "${vendor_dir}/public/assets/vendor/chartjs/chart.umd.min.js"
 echo "/*! Leaflet 1.0.0 */"          > "${vendor_dir}/public/assets/vendor/leaflet/leaflet.js"
 echo "/*! html5-qrcode v2.0.0 */"    > "${vendor_dir}/public/assets/vendor/html5-qrcode/html5-qrcode.min.js"
+# MuPDF.js is downloaded, not committed: the gate reads its pin from the
+# two npm files and its upstream from the registry document below.
+MUPDF_INTEGRITY="sha512-pinned"
+write_mupdf_pin() {
+    # $1 = what package.json asks for, $2 = resolved URL, $3 = integrity
+    printf '{"dependencies":{"mupdf":"%s"}}\n' "$1" > "${vendor_dir}/package.json"
+    printf '{"packages":{"node_modules/mupdf":{"version":"1.28.6","resolved":"%s","integrity":"%s"}}}\n' "$2" "$3" \
+        > "${vendor_dir}/package-lock.json"
+}
+write_mupdf_pin 1.28.6 "https://registry.npmjs.org/mupdf/-/mupdf-1.28.6.tgz" "${MUPDF_INTEGRITY}"
+# $1 = latest, $2 = its date, $3 = the integrity the registry lists for 1.28.6,
+# $4 = an extra "version": "date" pair or nothing.
+# The publication date of a version old enough for every grace period.
+MUPDF_LONG_AGO="2020-01-01T00:00:00Z"
+
+mupdf_registry() {
+    NPM_DOCUMENT_MUPDF="{\"dist-tags\":{\"latest\":\"$1\"},\"versions\":{\"1.28.6\":{\"dist\":{\"integrity\":\"$3\"}}},\"time\":{\"created\":\"${MUPDF_LONG_AGO}\",\"modified\":\"$2\",\"1.28.6\":\"${MUPDF_LONG_AGO}\",${4:+$4,}\"$1\":\"$2\"}}"
+}
+mupdf_registry 1.28.6 "${MUPDF_LONG_AGO}" "${MUPDF_INTEGRITY}"
+ADVISORIES_MUPDF="0"
 
 COMPOSER_ANSWER='{"installed":[]}'
 VENDOR_LATEST_BOOTSTRAP="v5.3.0"
@@ -508,7 +530,15 @@ ADVISORIES_BOOTSTRAP="0"
 composer() { printf '%s\n' "${COMPOSER_ANSWER}"; }
 packagist_versions() { printf '%b' "${PACKAGIST_ANSWER}"; }
 github_release_versions() { local repo="$1"; if [[ "${repo}" == "twbs/bootstrap" ]]; then printf '%b' "${GH_RELEASES_BOOTSTRAP}"; fi; }
-vendored_advisory_count() { local package="$1"; if [[ "${package}" == "bootstrap" ]]; then echo "${ADVISORIES_BOOTSTRAP}"; else echo 0; fi; }
+vendored_advisory_count() {
+    local package="$1"
+    case "${package}" in
+        bootstrap) echo "${ADVISORIES_BOOTSTRAP}" ;;
+        mupdf) echo "${ADVISORIES_MUPDF}" ;;
+        *) echo 0 ;;
+    esac
+}
+npm_registry_document() { local package="$1"; [[ "${package}" == "mupdf" ]] && printf '%s' "${NPM_DOCUMENT_MUPDF}"; }
 gh() {
     local endpoint="$2"
     case "${endpoint}" in
@@ -659,7 +689,77 @@ if [[ "${status}" -ne 0 ]]; then
 else
     fail "a vendored release with no date was tolerated: ${output}"
 fi
-unset -f composer gh packagist_versions github_release_versions vendored_advisory_count
+VENDOR_PUBLISHED_BOOTSTRAP="2020-01-01T00:00:00Z"; VENDOR_LATEST_BOOTSTRAP="v5.3.0"; GH_RELEASES_BOOTSTRAP=""
+
+# MuPDF.js: downloaded at build time, so its pin is package-lock.json and
+# its upstream the npm registry — checked by the same rules, no exception.
+output="$(freshness)"; status=$?
+if [[ "${status}" -eq 0 ]] && grep -q "MuPDF.js" "${grace_scratch}/fresh.report"; then
+    ok "MuPDF.js at the registry's latest passes, and the notes name it"
+else
+    fail "an up-to-date MuPDF.js pin did not pass (exit ${status}): ${output}"
+fi
+mupdf_registry 1.28.7 "$(iso_hours_ago 3)" "${MUPDF_INTEGRITY}"
+output="$(freshness)"; status=$?
+if [[ "${status}" -eq 0 ]] && grep -q "MuPDF.js 1.28.6 → 1.28.7" "${grace_scratch}/fresh.report"; then
+    ok "a MuPDF.js release from 3 hours ago is tolerated and named, like any other"
+else
+    fail "a young MuPDF.js release was not tolerated (exit ${status}): ${output}"
+fi
+ADVISORIES_MUPDF="1"
+output="$(freshness)"; status=$?
+if [[ "${status}" -ne 0 ]] && grep -q "Outdated vendored dependency: MuPDF.js" <<< "${output}"; then
+    ok "a MuPDF.js version with a published advisory is refused inside the window"
+else
+    fail "a MuPDF.js version with an advisory was tolerated (exit ${status}): ${output}"
+fi
+ADVISORIES_MUPDF="0"
+mupdf_registry 1.28.8 "$(iso_hours_ago 3)" "${MUPDF_INTEGRITY}" "\"1.28.7\":\"$(iso_hours_ago 50)\""
+output="$(freshness)"; status=$?
+if [[ "${status}" -ne 0 ]] && grep -q "MuPDF.js 1.28.6 → 1.28.8" <<< "${output}"; then
+    ok "a MuPDF.js pin that also missed an older release is refused"
+else
+    fail "a MuPDF.js pin two releases behind was tolerated (exit ${status}): ${output}"
+fi
+mupdf_registry 1.28.7 "$(iso_hours_ago 40)" "${MUPDF_INTEGRITY}"
+output="$(freshness)"; status=$?
+if [[ "${status}" -ne 0 ]] && grep -q "Outdated vendored dependency: MuPDF.js" <<< "${output}"; then
+    ok "and refuses once that release is 40 hours old"
+else
+    fail "a 40-hour-old MuPDF.js release did not refuse (exit ${status}): ${output}"
+fi
+mupdf_registry 1.28.6 "${MUPDF_LONG_AGO}" "sha512-something-else"
+output="$(freshness)"; status=$?
+if [[ "${status}" -ne 0 ]] && grep -q "is not the one the npm registry publishes" <<< "${output}"; then
+    ok "a pinned integrity the registry does not publish is a hard error — JS and WASM come from that one tarball"
+else
+    fail "a pin with a foreign integrity passed (exit ${status}): ${output}"
+fi
+mupdf_registry 1.28.6 "${MUPDF_LONG_AGO}" "${MUPDF_INTEGRITY}"
+write_mupdf_pin "^1.28.6" "https://registry.npmjs.org/mupdf/-/mupdf-1.28.6.tgz" "${MUPDF_INTEGRITY}"
+output="$(freshness)"; status=$?
+if [[ "${status}" -ne 0 ]] && grep -q "does not ask for exactly" <<< "${output}"; then
+    ok "a version range in package.json is refused — no floating version"
+else
+    fail "a range was accepted (exit ${status}): ${output}"
+fi
+write_mupdf_pin 1.28.6 "https://mirror.example/mupdf-1.28.6.tgz" "${MUPDF_INTEGRITY}"
+output="$(freshness)"; status=$?
+if [[ "${status}" -ne 0 ]] && grep -q "resolves mupdf to https://mirror.example" <<< "${output}"; then
+    ok "a pin resolved anywhere but the registry is refused"
+else
+    fail "a pin resolved to a mirror passed (exit ${status}): ${output}"
+fi
+write_mupdf_pin 1.28.6 "https://registry.npmjs.org/mupdf/-/mupdf-1.28.6.tgz" "${MUPDF_INTEGRITY}"
+NPM_DOCUMENT_MUPDF=""
+output="$(freshness)"; status=$?
+if [[ "${status}" -ne 0 ]]; then
+    ok "a registry that does not answer refuses — the check could not run"
+else
+    fail "an empty registry answer passed: ${output}"
+fi
+mupdf_registry 1.28.6 "${MUPDF_LONG_AGO}" "${MUPDF_INTEGRITY}"
+unset -f composer gh packagist_versions github_release_versions vendored_advisory_count npm_registry_document
 
 # (b) CI gate on a scratch repository: commit A changes code, B changes
 # VERSION alone, C changes VERSION and a file, plus a root commit.

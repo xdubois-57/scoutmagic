@@ -87,6 +87,16 @@ LISTING_FILE=""
 # builder whose vendor/ predates this script.
 composer install --no-dev --prefer-dist --optimize-autoloader --no-interaction --quiet
 
+# The vendored front-end libraries that are downloaded rather than
+# committed (MuPDF.js and its WebAssembly — issue #1947): fetched here, at
+# the version and sha512 package-lock.json pins, so BOTH channels ship
+# them. --force: whatever copy this checkout already holds is replaced by
+# one verified now, so a stale or edited local copy is never what gets
+# zipped. A failed download or a mismatched hash aborts the build (set -e)
+# — an artifact without the library would install cleanly and then fail
+# on the one page that needs it.
+"${REPO_ROOT}/scripts/fetch-vendored-assets.sh" --force
+
 # An artifact left over from a previous run would otherwise be updated in
 # place by `zip -r` rather than rebuilt, keeping entries that no longer
 # exist in the tree.
@@ -135,7 +145,7 @@ zip -r "${ARTIFACT}" . \
        "config/app.php" ".gitignore" ".env" "*.zip" \
        "bootstrap/*" ".claude/*" ".idea/*" ".vscode/*" "*.DS_Store" \
        "node_modules/*" "coverage/*" "package.json" "package-lock.json" \
-       "vitest.config.js" \
+       "vitest.config.js" "public/assets/vendor/*.fetching/*" \
        ".phpunit.result.cache" ".sonar-token" ".lane-env" \
        "dast-report" "dast-report/*" "coverage*.xml" \
        "*/.git" "*/.git/*"

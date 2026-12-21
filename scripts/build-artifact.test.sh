@@ -69,6 +69,19 @@ make_fixture() {
     rm -rf "${root}"
     mkdir -p "${root}/scripts"
     cp "${BUILD_SCRIPT}" "${root}/scripts/build-artifact.sh"
+    # The real fetch downloads from the npm registry; this one records how
+    # it was called and writes what it would have written, or fails when
+    # FAKE_FETCH_FAILS is set.
+    cat > "${root}/scripts/fetch-vendored-assets.sh" <<'EOF'
+#!/bin/bash
+echo "$*" >> "${FETCH_CALL_LOG}"
+[[ -z "${FAKE_FETCH_FAILS:-}" ]] || { echo "ERROR: sha512 mismatch" >&2; exit 1; }
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+mkdir -p "${root}/public/assets/vendor/mupdf"
+echo 'wasm' > "${root}/public/assets/vendor/mupdf/mupdf-wasm.wasm"
+echo '{"name":"mupdf"}' > "${root}/public/assets/vendor/mupdf/package.json"
+EOF
+    chmod +x "${root}/scripts/fetch-vendored-assets.sh"
 
     mkdir -p "${root}/core" "${root}/modules/gallery" "${root}/public" \
              "${root}/docs/help" "${root}/schema" \
@@ -103,6 +116,8 @@ echo "── A normal build ─────────────────�
 ROOT="$(make_fixture normal)"
 export COMPOSER_CALL_LOG="${WORK_DIR}/composer-normal.log"
 : > "${COMPOSER_CALL_LOG}"
+export FETCH_CALL_LOG="${WORK_DIR}/fetch-normal.log"
+: > "${FETCH_CALL_LOG}"
 ARTIFACT="${WORK_DIR}/artifact.zip"
 if "${ROOT}/scripts/build-artifact.sh" "${ARTIFACT}" > "${WORK_DIR}/normal.out" 2>&1; then
     pass "the script succeeds on a well-formed tree"
@@ -127,7 +142,10 @@ assert_not_contains "${LISTING}" 'bootstrap/' "bootstrap/ is the installer, neve
 assert_not_contains "${LISTING}" '.github/' ".github/ never reaches a production webroot"
 assert_not_contains "${LISTING}" 'storage/' "storage/ is live data and would be a personal-data leak"
 assert_not_contains "${LISTING}" 'node_modules/' "node_modules/ is development-only"
-assert_not_contains "${LISTING}" 'package.json' "package.json is development-only"
+assert_not_contains "${LISTING}" '[[:space:]]package.json$' "package.json is development-only"
+assert_contains "${LISTING}" 'public/assets/vendor/mupdf/mupdf-wasm.wasm' "the downloaded vendored libraries ship — they are in no commit, so the artifact is the only way they reach a site"
+assert_contains "${LISTING}" 'public/assets/vendor/mupdf/package.json' "with the package.json that names their version"
+assert_contains "${FETCH_CALL_LOG}" '^--force$' "they are fetched afresh with --force, never zipped from whatever copy the checkout held"
 assert_not_contains "${LISTING}" 'config/app.php' "config/app.php is unit-specific"
 assert_not_contains "${LISTING}" '.env' ".env is unit-specific and holds secrets"
 assert_not_contains "${LISTING}" '.claude/' ".claude/ can hold whole nested checkouts"
@@ -174,6 +192,25 @@ else
     pass "a missing vendor/autoload.php aborts the build"
 fi
 assert_contains "${WORK_DIR}/novendor.out" 'vendor/autoload.php' "the failure says what is missing"
+
+echo "── A vendored library that cannot be fetched or verified ───────────"
+ROOT="$(make_fixture nofetch)"
+export COMPOSER_CALL_LOG="${WORK_DIR}/composer-nofetch.log"
+: > "${COMPOSER_CALL_LOG}"
+export FETCH_CALL_LOG="${WORK_DIR}/fetch-nofetch.log"
+: > "${FETCH_CALL_LOG}"
+ARTIFACT="${WORK_DIR}/nofetch.zip"
+if FAKE_FETCH_FAILS=1 "${ROOT}/scripts/build-artifact.sh" "${ARTIFACT}" > "${WORK_DIR}/nofetch.out" 2>&1; then
+    fail "a failed fetch aborts the build"
+else
+    pass "a failed fetch aborts the build"
+fi
+if [[ -f "${ARTIFACT}" ]]; then
+    fail "and no artifact is written without the library"
+else
+    pass "and no artifact is written without the library"
+fi
+assert_contains "${COMPOSER_CALL_LOG}" '^install --no-interaction' "dev dependencies are restored after a failed fetch too"
 
 echo "── No output path ──────────────────────────────────────────────────"
 ROOT="$(make_fixture noarg)"

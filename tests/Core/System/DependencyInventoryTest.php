@@ -78,9 +78,20 @@ class DependencyInventoryTest extends TestCase
      */
     public function testEveryVendoredLibraryInTheRepositoryIsDeclaredAndReadable(): void
     {
-        $rows = \inventoryVendoredLibraries(self::repoRoot() . '/public/assets/vendor');
+        $rows = \inventoryVendoredLibraries(
+            self::repoRoot() . '/public/assets/vendor',
+            \inventoryReadJson(self::repoRoot() . '/package.json'),
+            \inventoryReadJson(self::repoRoot() . '/package-lock.json'),
+        );
 
         $this->assertNotSame([], $rows);
+        foreach (\INVENTORY_FETCHED_LIBRARIES as $library) {
+            $this->assertArrayHasKey(
+                $library['name'],
+                $rows,
+                'a downloaded library is listed even where this tree never fetched it'
+            );
+        }
         foreach ($rows as $name => $row) {
             $this->assertMatchesRegularExpression(
                 '/^\d+\.\d+\.\d+$/',
@@ -89,6 +100,150 @@ class DependencyInventoryTest extends TestCase
             );
             $this->assertStringNotContainsString('à déclarer', $row['licence'], "{$name} has no licence declared");
         }
+    }
+
+    public function testADownloadedLibraryIsListedFromTheLockNotFromItsDirectory(): void
+    {
+        $dir = sys_get_temp_dir() . '/inventory-' . bin2hex(random_bytes(4));
+        // A copy fetched at another version must not be what the notes say
+        // shipped: the artifact is built from the pin.
+        mkdir($dir . '/mupdf', 0o777, true);
+        file_put_contents($dir . '/mupdf/package.json', '{"name":"mupdf","version":"0.0.1"}');
+        $manifest = ['dependencies' => ['mupdf' => '1.2.3'], 'devDependencies' => ['vitest' => '^5.0.0']];
+        $lock = ['packages' => [
+            'node_modules/mupdf' => ['version' => '1.2.3', 'license' => 'AGPL-3.0-or-later'],
+            'node_modules/vitest' => ['version' => '5.0.3', 'license' => 'MIT'],
+        ]];
+
+        try {
+            $rows = \inventoryVendoredLibraries($dir, $manifest, $lock);
+            $unlocked = \inventoryVendoredLibraries($dir, $manifest, ['packages' => []]);
+        } finally {
+            unlink($dir . '/mupdf/package.json');
+            rmdir($dir . '/mupdf');
+            rmdir($dir);
+        }
+
+        $this->assertSame(['MuPDF.js' => ['version' => '1.2.3', 'licence' => 'AGPL-3.0-or-later']], $rows);
+        $this->assertSame('**absente du lock**', $unlocked['MuPDF.js']['version']);
+        $this->assertSame(
+            ['vitest'],
+            array_keys(\inventoryNpmPackages($manifest, $lock)),
+            'listed once, with the vendored libraries — it reaches a browser, it is not tooling'
+        );
+    }
+
+    /**
+     * Each downloaded library is wired end to end, and the same way: the
+     * manifest asks for exactly the locked version, the lock resolves it to
+     * the npm registry's own tarball under the licence this file declares,
+     * scripts/fetch-vendored-assets.sh downloads it into the directory this
+     * map names, git ignores that directory, and the release's freshness
+     * gate checks it. Any one missing is how a library ends up shipped by
+     * one channel and not the other, or never checked again.
+     */
+    public function testEveryDownloadedLibraryIsPinnedFetchedIgnoredAndCheckedAtRelease(): void
+    {
+        $root = self::repoRoot();
+        $manifest = \inventoryReadJson($root . '/package.json');
+        $lock = \inventoryReadJson($root . '/package-lock.json');
+        $fetch = (string) file_get_contents($root . '/scripts/fetch-vendored-assets.sh');
+        $release = (string) file_get_contents($root . '/scripts/release.sh');
+        $gitignore = (string) file_get_contents($root . '/.gitignore');
+
+        $this->assertNotSame([], \INVENTORY_FETCHED_LIBRARIES);
+        foreach (\INVENTORY_FETCHED_LIBRARIES as $directory => $library) {
+            $npm = $library['npm'];
+            $locked = $lock['packages']['node_modules/' . $npm] ?? null;
+            $this->assertIsArray($locked, "{$npm}: not in package-lock.json");
+            $this->assertSame(
+                $locked['version'],
+                $manifest['dependencies'][$npm] ?? null,
+                "{$npm}: package.json must ask for exactly the locked version"
+            );
+            $this->assertSame(
+                'https://registry.npmjs.org/' . $npm . '/-/' . basename($npm) . '-' . $locked['version'] . '.tgz',
+                $locked['resolved'] ?? null,
+                "{$npm}: the lock must resolve to the npm registry's own tarball"
+            );
+            $this->assertMatchesRegularExpression(
+                '/^sha512-[A-Za-z0-9+\/]+=*$/',
+                (string) ($locked['integrity'] ?? '')
+            );
+            $this->assertSame(
+                $library['licence'],
+                $locked['license'] ?? null,
+                "{$npm}: licence differs from the one the lock records"
+            );
+            $this->assertStringContainsString(
+                '"' . $npm . '|' . $directory . '|',
+                $fetch,
+                "{$npm}: scripts/fetch-vendored-assets.sh does not download it into {$directory}/"
+            );
+            $this->assertStringContainsString(
+                "\npublic/assets/vendor/{$directory}/\n",
+                $gitignore,
+                "{$directory}/ is downloaded and must never be committed"
+            );
+            $this->assertStringContainsString(
+                'check_fetched_asset_freshness "' . $library['name'] . '" "' . $npm . '"',
+                $release,
+                "{$library['name']}: not checked by scripts/release.sh's dependency freshness gate"
+            );
+        }
+    }
+
+    /**
+     * The other direction, for both kinds: every library the freshness gate
+     * or the download script names is one this inventory declares, and
+     * every committed one the inventory declares is checked by the gate on
+     * the file it reads. Together with the « à déclarer » row for an unknown
+     * directory, nothing distributed can be undeclared, unchecked, or
+     * checked under a name the notes do not use.
+     */
+    public function testTheFreshnessGateTheDownloadAndTheInventoryNameTheSameLibraries(): void
+    {
+        $root = self::repoRoot();
+        $release = (string) file_get_contents($root . '/scripts/release.sh');
+        $fetch = (string) file_get_contents($root . '/scripts/fetch-vendored-assets.sh');
+
+        $gateBody = substr($release, (int) strpos($release, "\ncheck_dependency_freshness_gate() {"));
+        $committedPattern = '/^\s*check_vendored_asset_freshness "([^"]+)" "public\/assets\/vendor\/([^"]+)"/m';
+        preg_match_all($committedPattern, $gateBody, $committed, PREG_SET_ORDER);
+        preg_match_all('/^\s*check_fetched_asset_freshness "([^"]+)" "([^"]+)"/m', $gateBody, $fetched, PREG_SET_ORDER);
+        preg_match_all('/^\s*"([^|"]+)\|([^|"]+)\|[^"]*"$/m', $fetch, $downloads, PREG_SET_ORDER);
+
+        $declaredCommitted = [];
+        foreach (\INVENTORY_VENDORED_LIBRARIES as $library) {
+            $declaredCommitted[] = $library['name'] . ' @ ' . $library['file'];
+        }
+        $declaredFetched = [];
+        $declaredDownloads = [];
+        foreach (\INVENTORY_FETCHED_LIBRARIES as $directory => $library) {
+            $declaredFetched[] = $library['name'] . ' @ ' . $library['npm'];
+            $declaredDownloads[] = $library['npm'] . ' -> ' . $directory;
+        }
+
+        $this->assertSame(
+            $declaredCommitted,
+            array_map(static fn (array $m): string => $m[1] . ' @ ' . $m[2], $committed),
+            'every committed vendored library, and only those, is checked by the gate on the file the inventory reads'
+        );
+        $this->assertSame(
+            $declaredFetched,
+            array_map(static fn (array $m): string => $m[1] . ' @ ' . $m[2], $fetched),
+            'every downloaded library, and only those, is checked by the gate against its npm package'
+        );
+        $this->assertSame(
+            $declaredDownloads,
+            array_map(static fn (array $m): string => $m[1] . ' -> ' . $m[2], $downloads),
+            'scripts/fetch-vendored-assets.sh downloads exactly the libraries this inventory declares as downloaded'
+        );
+        $this->assertSame(
+            [],
+            array_intersect_key(\INVENTORY_FETCHED_LIBRARIES, \INVENTORY_VENDORED_LIBRARIES),
+            'a library is committed or downloaded, never both'
+        );
     }
 
     public function testAnUndeclaredVendoredDirectoryIsReportedNotOmitted(): void
