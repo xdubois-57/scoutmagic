@@ -405,6 +405,20 @@ class ErrorHandlerTest extends TestCase
     }
 
     /**
+     * The 500 page sends the site's Permissions-Policy too (SECURITY.md § 9
+     * says it re-emits the same header set). headers_list() is empty under
+     * the CLI SAPI, so the source is read, and the value is the site's own
+     * default — the camera opens on one page only (issue #1939), never here.
+     */
+    public function testTheErrorPageSendsTheSitePermissionsPolicy(): void
+    {
+        $source = (string) file_get_contents(dirname(__DIR__, 3) . '/core/Http/ErrorHandler.php');
+        $sitePolicy = (new Response(''))->getSecurityHeaders()['Permissions-Policy'];
+
+        $this->assertStringContainsString("header('Permissions-Policy: {$sitePolicy}');", $source);
+    }
+
+    /**
      * The other half of "parallel, not equal": the error page renders one
      * hardcoded HTML string and must not grant a source to anything.
      */
