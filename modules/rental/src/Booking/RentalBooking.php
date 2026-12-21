@@ -180,6 +180,16 @@ final class RentalBooking
     }
 
     /**
+     * The stored deadline as « Lever le blocage » posts it back
+     * (`shown_hold_until`, #1966, N14): to the second, so the hold the page
+     * showed is compared exactly with the one there now. '' for none.
+     */
+    public function holdUntilStamp(): string
+    {
+        return $this->holdUntil?->format('Y-m-d H:i:s') ?? '';
+    }
+
+    /**
      * « Dates garanties jusqu'au … »: the deadline the dates are held to at
      * `$now`, or null when there is none to announce (#1966, C4).
      *
