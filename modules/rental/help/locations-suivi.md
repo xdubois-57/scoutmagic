@@ -28,14 +28,15 @@ Avant, répondez à l'un des e-mails reçus.
 
 ## Votre contrat
 
-Le contrat vous arrive par e-mail. Imprimez-le, signez-le, puis déposez
-votre copie signée dans « Votre contrat » : un PDF, un scan ou une photo
-lisible de chaque page, avec « Envoyer ma copie signée ». Dès qu'elle est
-reçue, et tant que l'unité ne la refuse pas, vos dates ne se libèrent
-plus. Si elle la refuse, la page dit pourquoi et vos dates restent
-bloquées quelques jours : déposez-en une autre. Signé par les deux
-parties, il se garde avec « Télécharger le contrat signé », même après
-une annulation.
+Le contrat vous arrive par e-mail ; tant que vous devez le signer,
+« Télécharger le contrat (PDF) » vous redonne le même fichier.
+Imprimez-le, signez-le, puis déposez au même endroit un PDF, un scan ou
+une photo lisible de chaque page, avec « Envoyer ma copie signée ». Dès
+qu'elle est reçue, et tant que l'unité ne la refuse pas, vos dates ne se
+libèrent plus. Si elle la refuse, la page dit pourquoi et vos dates
+restent bloquées quelques jours : déposez-en une autre. Signé par les
+deux parties, il se garde avec « Télécharger le contrat signé », même
+après une annulation.
 
 ## Votre paiement
 
@@ -58,11 +59,11 @@ règlement.
 ## Changer vos dates ou annuler
 
 La page ne modifie rien : pour changer vos dates ou vos participants,
-ou pour annuler, contactez l'unité. Une fois votre contrat
-envoyé, un changement passe par un **nouveau contrat**, à signer et
-déposer comme le premier. Votre réservation reste ce qu'elle était tant
-que l'unité ne l'a pas contresigné ; si elle abandonne le changement
-après vous avoir envoyé ce contrat, un e-mail vous le dit.
+ou pour annuler, contactez l'unité. Une fois votre contrat envoyé, un
+changement passe par un **nouveau contrat**, à signer et déposer comme
+le premier (« Télécharger le nouveau contrat (PDF) »). Le contrat signé
+reste en vigueur tant que l'unité n'a pas contresigné le nouveau ; si
+elle abandonne le changement, un e-mail vous le dit.
 
 ## Vos coordonnées de facturation
 

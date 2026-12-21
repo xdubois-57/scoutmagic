@@ -195,6 +195,37 @@ class RentalSignedContractService
         return $found;
     }
 
+    /**
+     * The contract the renter is to sign now, as it was sent to them — the
+     * PDF their tracking page offers to download beside the form for their
+     * copy (#1945) — or null when none is.
+     *
+     * The same contract a copy filed now answers (`copyTarget()`), and only
+     * once it has gone to the renter: a replacement contract out for
+     * signature once its e-mail left (never one frozen but not received,
+     * which the renter cannot sign), else the latest contract in force
+     * sent — never a draft generated since, nor a version superseded. Null
+     * once the contract is signed by both parties with no replacement out
+     * (the renter downloads that one, `finalContract()`), and for a booking
+     * refused, cancelled or expired: no copy is filed for those, and their
+     * page offers nothing to sign.
+     */
+    public function contractToSign(RentalBooking $booking): ?RentalDocument
+    {
+        if ($booking->status->isAbandoned()) {
+            return null;
+        }
+        $replacement = $this->replacementOut($booking->id);
+        if ($replacement !== null) {
+            return $replacement->contract?->sentAt !== null ? $replacement->contract : null;
+        }
+        if ($this->finalContract($booking->id) !== null) {
+            return null;
+        }
+
+        return $this->sentContract($booking->id);
+    }
+
     /** The copy waiting for a manager's answer, or null. */
     public function pendingCopy(int $bookingId): ?RentalDocument
     {

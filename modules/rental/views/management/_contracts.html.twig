@@ -1,8 +1,9 @@
 {#
   « Contrat » on Documents (#927, chantier §2.4): the contract in force and,
   beside it while a modification runs, its replacement contract — with the
-  renter's copy of it, « Refuser la copie » and « Contresigner », which
-  opens the core's signature dialog (issue #926).
+  renter's copy of it, « Contresigner », which opens the core's signature
+  dialog (issue #926), and « Demander une nouvelle copie », which opens the
+  copy refusal's (_request_new_copy.html.twig, #1966).
   Countersigning the replacement contract IS applying the modification:
   there is no button of its own for that.
 
@@ -90,6 +91,8 @@
                                             {# Opens the signature dialog, rendered below the table. #}
                                             <button type="button" class="btn btn-sm btn-primary"
                                                     data-bs-toggle="modal" data-bs-target="#countersign-{{ copy.id }}">Contresigner</button>
+                                            <button type="button" class="btn btn-sm btn-outline-danger" data-request-new-copy
+                                                    data-bs-toggle="modal" data-bs-target="#new-copy-{{ copy.id }}">Demander une nouvelle copie</button>
                                             {# As it will be countersigned (#1532). #}
                                             <a href="{{ booking_url }}/copie-signee/{{ copy.id }}" target="_blank" rel="noopener"
                                                class="btn btn-sm btn-outline-secondary"
@@ -139,27 +142,15 @@
                     confirmation_name: 'review_confirmed',
                     confirmation_disabled: not review_confirmation|default(null),
                 } only %}
-                <details class="mb-2">
-                    <summary>Refuser la copie</summary>
-                    <form method="post" action="/mes-locations/copie-refuser" class="mt-2"
-                          data-confirm="Refuser cette copie ? Le locataire reçoit un e-mail avec la raison et peut déposer une autre copie du même contrat. La modification reste en cours, ses dates restent bloquées."
-                          data-confirm-label="Refuser la copie">
-                        {{ csrf_field()|raw }}
-                        <input type="hidden" name="asset_id" value="{{ asset.id }}">
-                        <input type="hidden" name="booking_id" value="{{ booking.id }}">
-                        <input type="hidden" name="booking_page" value="documents">
-                        <input type="hidden" name="document_id" value="{{ copy.id }}">
-                        <label class="form-label" for="replacement-refusal-{{ copy.id }}">Raison (montrée au locataire)</label>
-                        <textarea class="form-control form-control-sm" id="replacement-refusal-{{ copy.id }}" name="reason"
-                                  rows="3" maxlength="{{ max_refusal_length }}" required
-                                  aria-describedby="replacement-refusal-help-{{ copy.id }}"></textarea>
-                        <p class="form-text" id="replacement-refusal-help-{{ copy.id }}">
-                            {{ max_refusal_length }} caractères au plus — par exemple : « La deuxième page n'est pas
-                            signée. »
-                        </p>
-                        <button type="submit" class="btn btn-sm btn-outline-danger">Refuser la copie</button>
-                    </form>
-                </details>
+                {% include '@rental/management/_request_new_copy.html.twig' with {
+                    id: 'new-copy-' ~ copy.id, copy: copy, asset: asset, booking: booking, booking_page: 'documents',
+                    max_length: max_refusal_length,
+                    consequence: "Le locataire reçoit votre motif par e-mail et peut déposer une nouvelle copie du même contrat de remplacement. La modification reste en cours, ses dates restent bloquées.",
+                } only %}
+                <p class="form-text mb-2">
+                    « Demander une nouvelle copie » : pour une copie mal signée, illisible ou incomplète du même
+                    contrat. Pour changer les conditions, reprenez <a href="{{ booking_url }}/modifications/{{ m.id }}">la modification</a>.
+                </p>
             {% endif %}
             {% if progress and contract_in_force %}
                 <p class="text-body-secondary small mb-0">

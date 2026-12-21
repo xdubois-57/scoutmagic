@@ -446,6 +446,13 @@ final class UxConventionsTest extends TestCase
         // if its composition changes.
         '/admin/fees/tarifs/ignorer' =>
             'reversible by « reprendre », and already behind an opened panel and a required reason',
+        // « Demander une nouvelle copie » (#1966, D11): the form IS the
+        // dialog its button opens — titled, saying what refusing does to
+        // the booking, with a required reason and a « Refuser la copie et en
+        // demander une nouvelle » button. A data-confirm on top would ask
+        // twice. Its only form is _request_new_copy.html.twig.
+        '/mes-locations/copie-refuser' =>
+            'sits in its own confirmation dialog, which states the consequence and requires a reason',
     ];
 
     /**
@@ -716,6 +723,7 @@ final class UxConventionsTest extends TestCase
         // The contract signed by both parties, downloaded by the renter
         // from their tracking page (#708, IT-16) — a PDF, no page.
         '/locations/suivi/{id}/{token}/contrat-signe.pdf',
+        '/locations/suivi/{id}/{token}/contrat.pdf',
         '/locations/{slug}/apercu',
         // The blank inventory checklist to print (#989, lot F) — a PDF
         // made on request, no page.

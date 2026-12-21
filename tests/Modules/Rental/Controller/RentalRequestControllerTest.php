@@ -3011,6 +3011,211 @@ class RentalRequestControllerTest extends TestCase
     }
 
     /**
+     * The contract to sign, as sent (#1945): nothing before it goes, then
+     * a button before the copy form that downloads exactly the file sent —
+     * still that one once a newer draft is generated — while a copy is due,
+     * received or refused, behind the token alone.
+     */
+    public function testTheContractToSignDownloadsAsSentWhileACopyIsDue(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+
+        $this->assertSame(404, $this->downloadSent($bookingId, $token)->getStatusCode(), 'nothing sent yet');
+        $this->assertStringNotContainsString('data-contract-to-sign', (string) $this->track($bookingId, $token)->getBody());
+
+        $this->sendTheContract($bookingId);
+        $sent = $this->signedContractService->sentContract($bookingId);
+        $this->assertNotNull($sent);
+        $sentBytes = (string) file_get_contents((string) $this->documentService->readablePath($sent));
+        $booking = $this->bookingRepository->findById($bookingId);
+        $this->assertNotNull($booking);
+        $draft = $this->documentService->generate(
+            $booking,
+            $this->trackedAsset(),
+            \Modules\Rental\Document\DocumentType::CONTRACT,
+            new \Modules\Rental\Payment\PaymentSettings()
+        );
+        $this->assertGreaterThan($sent->version, $draft->version);
+
+        $body = (string) $this->track($bookingId, $token)->getBody();
+        $button = strpos($body, 'data-contract-to-sign');
+        $this->assertNotFalse($button);
+        $this->assertStringContainsString('Télécharger le contrat (PDF)', $body);
+        $this->assertLessThan((int) strpos($body, 'Envoyer ma copie signée'), $button, 'the button comes before the form');
+        $this->assertLessThan((int) strpos($body, 'Imprimez-le, signez-le'), $button, 'and before the signing instructions');
+        $this->assertStringContainsString('/' . $token . '/contrat.pdf', $body);
+
+        $response = $this->downloadSent($bookingId, $token);
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame($sentBytes, (string) $response->getBody(), 'the file sent, not the newer draft');
+        $headers = $response->getHeaders();
+        $this->assertSame('application/pdf', $headers['Content-Type'] ?? null);
+        $this->assertSame(
+            'attachment; filename="contrat-' . $booking->reference . '-v' . $sent->version . '.pdf"',
+            $headers['Content-Disposition'] ?? null
+        );
+        $this->assertSame('private, no-store', $headers['Cache-Control'] ?? null);
+        $this->assertSame('nosniff', $headers['X-Content-Type-Options'] ?? null);
+        $this->assertSame('noindex', $headers['X-Robots-Tag'] ?? null);
+        $this->assertSame(404, $this->downloadSent($bookingId, str_repeat('0', strlen($token)))->getStatusCode());
+        $this->assertSame(404, $this->downloadSent($bookingId + 1000, $token)->getStatusCode());
+
+        // A copy received: still the renter's to download while it is checked.
+        $this->postSignedCopy($bookingId, $token, self::jpeg());
+        $pending = $this->signedContractService->pendingCopy($bookingId);
+        $this->assertNotNull($pending);
+        $this->assertStringContainsString('data-contract-to-sign', (string) $this->track($bookingId, $token)->getBody());
+        $this->assertSame($sentBytes, (string) $this->downloadSent($bookingId, $token)->getBody());
+
+        // Refused: the same contract, to sign again.
+        $this->assertTrue($this->signedContractService->refuseCopy(
+            $booking,
+            $this->trackedAsset(),
+            $pending->id,
+            'Page 2 manquante.',
+            null,
+            new \DateTimeImmutable()
+        ));
+        $body = (string) $this->track($bookingId, $token)->getBody();
+        $this->assertStringContainsString('Page 2 manquante.', $body);
+        $this->assertStringContainsString('data-contract-to-sign', $body);
+        $this->assertSame($sentBytes, (string) $this->downloadSent($bookingId, $token)->getBody());
+    }
+
+    /**
+     * Once signed by both parties, the page keeps offering that contract
+     * alone: the one sent for signature is no longer served.
+     */
+    public function testTheContractToSignIsNoLongerServedOnceCountersigned(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $this->sendTheContract($bookingId);
+        $booking = $this->bookingRepository->findById($bookingId);
+        $this->assertNotNull($booking);
+        $this->documentService->attachPdf(
+            $booking,
+            (string) (new \FPDF())->Output('S'),
+            \Modules\Rental\Document\DocumentType::SIGNED_CONTRACT,
+            'contrat-signe.pdf',
+            true
+        );
+
+        $body = (string) $this->track($bookingId, $token)->getBody();
+        $this->assertStringContainsString('Télécharger le contrat signé', $body);
+        $this->assertStringNotContainsString('data-contract-to-sign', $body);
+        $this->assertSame(404, $this->downloadSent($bookingId, $token)->getStatusCode());
+    }
+
+    /**
+     * A booking refused, cancelled or expired has nothing to sign: its
+     * contract is not served, as before (#1945 widens nothing there). Nor
+     * is a contract whose file is gone — and no other file in its place.
+     */
+    public function testNoContractToSignForAnAbandonedBookingOrAMissingFile(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $this->sendTheContract($bookingId);
+        $sent = $this->signedContractService->sentContract($bookingId);
+        $this->assertNotNull($sent);
+        $file = (new \Core\File\FileRepository($this->pdo))->findById($sent->fileId);
+        $this->assertNotNull($file);
+        $stored = $this->storagePath . '/' . $file->relativePath;
+        $this->assertFileExists($stored);
+
+        rename($stored, $stored . '.gone');
+        $this->assertSame(404, $this->downloadSent($bookingId, $token)->getStatusCode(), 'its file gone: nothing else in its place');
+        rename($stored . '.gone', $stored);
+        $this->assertSame(200, $this->downloadSent($bookingId, $token)->getStatusCode());
+
+        $this->bookingRepository->setStatus(
+            $bookingId,
+            \Modules\Rental\Booking\BookingStatus::CANCELLED,
+            new \DateTimeImmutable()
+        );
+        $this->assertSame(404, $this->downloadSent($bookingId, $token)->getStatusCode());
+        $this->assertStringNotContainsString('data-contract-to-sign', (string) $this->track($bookingId, $token)->getBody());
+    }
+
+    /**
+     * A replacement contract out for signature (#927) is the one to
+     * download — clearly the new one — while the contract in force stays
+     * downloadable beside it; frozen but never received, it is offered by
+     * neither the page nor the route.
+     */
+    public function testAReplacementContractIsTheOneToSignOnceItHasGone(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $this->sendTheContract($bookingId);
+        $booking = $this->bookingRepository->findById($bookingId);
+        $this->assertNotNull($booking);
+        $this->documentService->attachPdf(
+            $booking,
+            (string) (new \FPDF())->Output('S'),
+            \Modules\Rental\Document\DocumentType::SIGNED_CONTRACT,
+            'contrat-signe.pdf',
+            true
+        );
+        $asset = $this->trackedAsset();
+        $terms = $this->modificationService->termsFor(
+            $booking,
+            $asset,
+            $booking->arrivalDate,
+            $booking->departureDate,
+            ($booking->estimatedPersons ?? 10) + 2,
+            null,
+            null,
+            null
+        );
+        $project = $this->modificationService
+            ->saveProject($booking, $asset, null, $terms, null, new \DateTimeImmutable());
+        $this->assertSame(404, $this->downloadSent($bookingId, $token)->getStatusCode(), 'a project in preparation is the unit\'s');
+        $this->assertTrue($this->modificationService->sendReplacementContract(
+            $booking,
+            $asset,
+            $project->id,
+            null,
+            new \DateTimeImmutable()
+        ));
+        $replacement = $this->signedContractService->replacement($bookingId)?->contract;
+        $this->assertNotNull($replacement);
+
+        $body = (string) $this->track($bookingId, $token)->getBody();
+        $this->assertStringContainsString('Télécharger le nouveau contrat (PDF)', $body);
+        $this->assertStringContainsString('data-final-contract-in-force', $body);
+        $this->assertStringContainsString('/' . $token . '/contrat-signe.pdf', $body);
+        $response = $this->downloadSent($bookingId, $token);
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(
+            (string) file_get_contents((string) $this->documentService->readablePath($replacement)),
+            (string) $response->getBody()
+        );
+        $this->assertStringContainsString(
+            '-v' . $replacement->version . '.pdf',
+            (string) ($response->getHeaders()['Content-Disposition'] ?? '')
+        );
+
+        // Frozen, never received: nothing to sign is offered.
+        $this->pdo->prepare('UPDATE rental_documents SET sent_at = NULL WHERE modification_id = ?')
+            ->execute([$project->id]);
+        $body = (string) $this->track($bookingId, $token)->getBody();
+        $this->assertStringNotContainsString('data-contract-to-sign', $body);
+        $this->assertStringContainsString('data-final-contract-in-force', $body);
+        $this->assertSame(404, $this->downloadSent($bookingId, $token)->getStatusCode());
+    }
+
+    private function downloadSent(int $bookingId, string $token): \Core\Http\Response
+    {
+        return $this->controller->downloadSentContract(
+            new Request('GET', '/locations/suivi/' . $bookingId . '/' . $token . '/contrat.pdf', [], [], [], []),
+            ['id' => (string) $bookingId, 'token' => $token]
+        );
+    }
+
+    /**
      * A signed-in account skips the barriers, but not its own ceiling
      * (issue #1536): past it the request is refused with a French message
      * and nothing is recorded, so no acknowledgement leaves.
