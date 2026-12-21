@@ -2673,7 +2673,10 @@ class RentalManagementController extends AbstractController
      * POST /mes-locations/virement-chercher — the search of « Rapprocher
      * un virement »: the credits of the asset's account, reconciled with
      * nothing, since the first contract went out, of exactly the amount
-     * typed and, with a payer name, from a counterparty containing it.
+     * typed. The payer name does not narrow the list (#1930): it only
+     * decides whether a candidate shows its counterparty, which it does when
+     * the name concords. The session's role is handed to Finance, which
+     * lets a treasurer or an administrator search beyond what is still due.
      *
      * **POST and JSON only.** The amount and the name never travel in a
      * URL (a history, a log, a referrer), and the answer is the dialog's
@@ -2729,9 +2732,11 @@ class RentalManagementController extends AbstractController
 
     /**
      * POST /mes-locations/virement-rapprocher — « Rapprocher un virement »:
-     * the credit a manager picked becomes a payment of the booking, whole,
-     * even beyond what is due (Q1). The date is worked out again here and
-     * Finance re-checks the credit under its locks; no e-mail is sent.
+     * the credit a manager picked becomes a payment of the booking — what
+     * it still expects for a property manager, the whole credit for a
+     * treasurer or an administrator (Q1, #1930); the role is the session's
+     * and Finance decides. The date is worked out again here and Finance
+     * re-checks the credit under its locks; no e-mail is sent.
      *
      * @param array<string, string> $params
      */
