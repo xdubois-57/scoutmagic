@@ -153,34 +153,7 @@ export function flattenPdf(mupdf, bytes, progress) {
             throw refusal(BEYOND_LIMITS);
         }
 
-        const bounds = [];
-        let annotations = 0;
-        for (let i = 0; i < count; i++) {
-            const page = doc.loadPage(i);
-            /** @type {any[]} */
-            let found = [];
-            try {
-                const box = page.getBounds();
-                if (Math.max(box[2] - box[0], box[3] - box[1]) > MAX_PAGE_SIDE) {
-                    throw refusal(BEYOND_LIMITS);
-                }
-                bounds.push(box);
-                found = page.getAnnotations().concat(page.getWidgets());
-                annotations += found.length;
-                if (annotations > MAX_ANNOTATIONS) {
-                    throw refusal(BEYOND_LIMITS);
-                }
-                for (const annotation of found) {
-                    if ((annotation.getFlags() & OFF_SCREEN_FLAGS) || hiddenByLayer(doc, annotation.getObject())) {
-                        page.deleteAnnotation(annotation);
-                    }
-                }
-            } finally {
-                // Freed with this page rather than at the end: a long scan
-                // holds one page's objects at a time.
-                released(found.concat([page]));
-            }
-        }
+        const bounds = withoutOffScreenAnnotations(doc, count);
 
         say('flattening');
         doc.bake(true, true);
@@ -201,8 +174,49 @@ export function flattenPdf(mupdf, bytes, progress) {
 
         return { pdf: pdf, pages: count };
     } finally {
-        released(owned.reverse());
+        owned.reverse();
+        released(owned);
     }
+}
+
+/**
+ * Checks each page against the limits and deletes the annotations the screen
+ * does not show, page by page.
+ *
+ * @param {any} doc the opened PDF
+ * @param {number} count its page count
+ * @returns {number[][]} each page's bounds, in order
+ */
+function withoutOffScreenAnnotations(doc, count) {
+    const bounds = [];
+    let annotations = 0;
+    for (let i = 0; i < count; i++) {
+        const page = doc.loadPage(i);
+        /** @type {any[]} */
+        let found = [];
+        try {
+            const box = page.getBounds();
+            if (Math.max(box[2] - box[0], box[3] - box[1]) > MAX_PAGE_SIDE) {
+                throw refusal(BEYOND_LIMITS);
+            }
+            bounds.push(box);
+            found = page.getAnnotations().concat(page.getWidgets());
+            annotations += found.length;
+            if (annotations > MAX_ANNOTATIONS) {
+                throw refusal(BEYOND_LIMITS);
+            }
+            for (const annotation of found) {
+                if ((annotation.getFlags() & OFF_SCREEN_FLAGS) || hiddenByLayer(doc, annotation.getObject())) {
+                    page.deleteAnnotation(annotation);
+                }
+            }
+        } finally {
+            // Freed with this page rather than at the end: a long scan
+            // holds one page's objects at a time.
+            released(found.concat([page]));
+        }
+    }
+    return bounds;
 }
 
 /**

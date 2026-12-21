@@ -71,7 +71,8 @@ require_once __DIR__ . '/dependency-inventory.php';
 const NATIVE_ADVISORY_LIBRARY = 'mupdf';
 
 /** Every CVE the NVD attaches to the product, from $startIndex on. */
-const NATIVE_ADVISORY_NVD_URL = 'https://services.nvd.nist.gov/rest/json/cves/2.0?virtualMatchString=cpe:2.3:a:artifex:mupdf&startIndex=';
+const NATIVE_ADVISORY_NVD_URL = 'https://services.nvd.nist.gov/rest/json/cves/2.0'
+    . '?virtualMatchString=cpe:2.3:a:artifex:mupdf&startIndex=';
 
 /** The product part of a CPE the NVD attaches to a MuPDF CVE. */
 const NATIVE_ADVISORY_CPE_PREFIX = 'cpe:2.3:a:artifex:mupdf:';
@@ -293,7 +294,10 @@ function nativeAdvisoryDebianRecords(array $entry): array
 {
     $records = [];
     foreach ((array) ($entry['releases'] ?? []) as $release => $record) {
-        if (is_string($release) && is_array($record) && is_string($record['status'] ?? null) && $record['status'] !== '') {
+        if (
+            is_string($release) && is_array($record)
+            && is_string($record['status'] ?? null) && $record['status'] !== ''
+        ) {
             $records[$release] = $record;
         }
     }
@@ -332,7 +336,9 @@ function nativeAdvisoryCandidates(array $nvd, array $debian): array
         if ($reason !== null) {
             $candidates[$id] = [
                 'reason' => $reason,
-                'summary' => ($nvd[$id]['summary'] ?? '') !== '' ? $nvd[$id]['summary'] : ($debian[$id]['summary'] ?? ''),
+                'summary' => ($nvd[$id]['summary'] ?? '') !== ''
+                    ? $nvd[$id]['summary']
+                    : ($debian[$id]['summary'] ?? ''),
             ];
         }
     }
@@ -352,7 +358,8 @@ function nativeAdvisoryRegister(string $file): array
 {
     $decoded = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
     if (!is_array($decoded) || !is_array($decoded['advisories'] ?? null)) {
-        throw new NativeAdvisoryUnverified('the register ' . NATIVE_ADVISORY_REGISTER . ' is missing or has no `advisories` object');
+        throw new NativeAdvisoryUnverified('the register ' . NATIVE_ADVISORY_REGISTER
+            . ' is missing or has no `advisories` object');
     }
 
     $register = [];
@@ -362,10 +369,12 @@ function nativeAdvisoryRegister(string $file): array
             && is_string($entry['reviewed'] ?? null) && preg_match('/^\d+\.\d+\.\d+$/', $entry['reviewed']) === 1
             && is_string($entry['reason'] ?? null) && trim($entry['reason']) !== ''
             && ($entry['verdict'] !== 'fixed'
-                || (is_string($entry['fixed_in'] ?? null) && preg_match('/^\d+\.\d+\.\d+$/', $entry['fixed_in']) === 1));
+                || (is_string($entry['fixed_in'] ?? null)
+                    && preg_match('/^\d+\.\d+\.\d+$/', $entry['fixed_in']) === 1));
         if (!$valid) {
             throw new NativeAdvisoryUnverified('the register entry ' . (string) $id
-                . ' needs a CVE id, a verdict (not-applicable or fixed), `reviewed` and `reason` — and `fixed_in` for fixed');
+                . ' needs a CVE id, a verdict (not-applicable or fixed), `reviewed` and `reason`'
+                . ' — and `fixed_in` for fixed');
         }
         $register[$id] = $entry;
     }
@@ -423,7 +432,8 @@ function nativeAdvisoryNvdVulnerabilities(callable $fetch): array
         }
         $total ??= $page['totalResults'];
         if ($page['vulnerabilities'] === [] && count($vulnerabilities) < $total) {
-            throw new NativeAdvisoryUnverified('the NVD announced ' . $total . ' CVEs and stopped at ' . count($vulnerabilities));
+            throw new NativeAdvisoryUnverified('the NVD announced ' . $total
+                . ' CVEs and stopped at ' . count($vulnerabilities));
         }
         array_push($vulnerabilities, ...array_values($page['vulnerabilities']));
     } while (count($vulnerabilities) < $total);
@@ -492,8 +502,10 @@ function nativeAdvisoryCommand(string $root, callable $fetch): array
         // about another installation would be about another engine.
         $version = inventoryInstalledNativeEngine($root, $library);
         if ($version === null) {
-            throw new NativeAdvisoryUnverified('node_modules/' . $library['npm'] . ' is not the version package-lock.json pins,'
-                . ' or names no engine version — run `npm ci` first');
+            throw new NativeAdvisoryUnverified(
+                'node_modules/' . $library['npm'] . ' is not the version package-lock.json pins,'
+                . ' or names no engine version — run `npm ci` first'
+            );
         }
         $register = nativeAdvisoryRegister($root . '/' . NATIVE_ADVISORY_REGISTER);
         $nvd = nativeAdvisoryNvdVerdicts(nativeAdvisoryNvdVulnerabilities($fetch), $version);
