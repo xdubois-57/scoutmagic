@@ -34,7 +34,7 @@
          data-worker-url="{{ asset('/assets/js/pdf-flatten-worker.js') }}"
          data-mupdf-url="/assets/vendor/mupdf/mupdf.js">
         {{ csrf_field()|raw }}
-        <p class="mb-0" data-review-copy-status role="status" aria-live="polite" hidden></p>
+        <output class="d-block mb-0" data-review-copy-status aria-live="polite" hidden></output>
         <div class="alert alert-warning py-2 px-3 mt-2 mb-0" data-review-copy-failed hidden>
             <p class="mb-2" data-review-copy-error></p>
             <div class="d-flex flex-wrap gap-2">

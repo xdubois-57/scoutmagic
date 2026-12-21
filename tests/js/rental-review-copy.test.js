@@ -15,7 +15,7 @@ const MARKUP = `
          data-flatten-url="/mes-locations/copie-aplatie" data-worker-url="/assets/js/pdf-flatten-worker.js?v=1"
          data-mupdf-url="/assets/vendor/mupdf/mupdf.js">
         <input type="hidden" name="_csrf_token" value="jeton">
-        <p data-review-copy-status hidden></p>
+        <output data-review-copy-status hidden></output>
         <div data-review-copy-failed hidden>
             <p data-review-copy-error></p>
             <button type="button" data-review-copy-retry>Réessayer</button>

@@ -282,7 +282,7 @@ function copyOf(buffer) {
  */
 function assertSamePages(mupdf, pdf, bounds, keep) {
     const doc = keep(mupdf.Document.openDocument(pdf, 'application/pdf')).asPDF();
-    if (!doc || doc.countPages() !== bounds.length) {
+    if (doc?.countPages() !== bounds.length) {
         throw refusal('La copie aplatie n\'a pas toutes les pages de l\'originale.');
     }
     if (hasOptionalContent(doc)) {
@@ -306,16 +306,20 @@ function assertSamePages(mupdf, pdf, bounds, keep) {
 // The worker itself: only when this file runs as one, never when the unit
 // tests import it.
 const scope = /** @type {any} */ (globalThis);
-if (scope.constructor && scope.constructor.name === 'DedicatedWorkerGlobalScope') {
+
+/**
+ * Posts to the page that started the worker.
+ *
+ * @param {any} message
+ * @param {Transferable[]} [transfer]
+ */
+function answer(message, transfer) {
+    scope.postMessage(message, transfer || []);
+}
+
+if (scope.constructor?.name === 'DedicatedWorkerGlobalScope') {
     scope.addEventListener('message', function (/** @type {MessageEvent} */ event) {
         const data = event.data || {};
-        /**
-         * @param {any} message
-         * @param {Transferable[]} [transfer]
-         */
-        const answer = function (message, transfer) {
-            scope.postMessage(message, transfer || []);
-        };
         answer({ type: 'progress', stage: 'loading' });
         import(String(data.mupdfUrl))
             .then(function (mupdf) {
@@ -328,7 +332,7 @@ if (scope.constructor && scope.constructor.name === 'DedicatedWorkerGlobalScope'
             .catch(function (/** @type {any} */ error) {
                 // Only this file's own sentences reach the page; MuPDF's
                 // are for a console, not for a manager.
-                answer({ type: 'error', message: error && error.refusal ? String(error.message) : null });
+                answer({ type: 'error', message: error?.refusal ? String(error.message) : null });
             });
     });
 }

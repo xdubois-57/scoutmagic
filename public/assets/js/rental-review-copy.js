@@ -73,8 +73,8 @@
      * @returns {HTMLElement[]}
      */
     function withDocument(selector, documentId) {
-        return Array.prototype.filter.call(document.querySelectorAll(selector), function (/** @type {Element} */ el) {
-            return el.getAttribute('data-document-id') === documentId;
+        return Array.prototype.filter.call(document.querySelectorAll(selector), function (/** @type {HTMLElement} */ el) {
+            return el.dataset.documentId === documentId;
         });
     }
 
@@ -87,9 +87,9 @@
      * @returns {HTMLElement}
      */
     function current(area) {
-        var now = areaOf(area.getAttribute('data-document-id') || '') || area;
+        var now = areaOf(area.dataset.documentId || '') || area;
         if (isBusy(now)) {
-            now.setAttribute('data-review-copy-busy', '');
+            now.dataset.reviewCopyBusy = '';
         }
         return now;
     }
@@ -101,7 +101,7 @@
      * @returns {boolean}
      */
     function isBusy(area) {
-        return preparing[area.getAttribute('data-document-id') || ''] === true;
+        return preparing[area.dataset.documentId || ''] === true;
     }
 
     /**
@@ -111,13 +111,13 @@
      * @param {boolean} busy
      */
     function setBusy(area, busy) {
-        var documentId = area.getAttribute('data-document-id') || '';
+        var documentId = area.dataset.documentId || '';
         if (busy) {
             preparing[documentId] = true;
-            area.setAttribute('data-review-copy-busy', '');
+            area.dataset.reviewCopyBusy = '';
         } else {
             delete preparing[documentId];
-            area.removeAttribute('data-review-copy-busy');
+            delete area.dataset.reviewCopyBusy;
         }
     }
 
@@ -183,9 +183,9 @@
         var body = new FormData();
         var token = /** @type {HTMLInputElement|null} */ (area.querySelector('input[name="_csrf_token"]'));
         body.append('_csrf_token', token ? token.value : '');
-        body.append('asset_id', area.getAttribute('data-asset-id') || '');
-        body.append('booking_id', area.getAttribute('data-booking-id') || '');
-        body.append('document_id', area.getAttribute('data-document-id') || '');
+        body.append('asset_id', area.dataset.assetId || '');
+        body.append('booking_id', area.dataset.bookingId || '');
+        body.append('document_id', area.dataset.documentId || '');
         return body;
     }
 
@@ -206,7 +206,7 @@
         }).then(function (response) {
             return response.json().catch(function () { return null; }).then(function (data) {
                 if (!response.ok || !data || data.success === false) {
-                    throw new Error((data && data.message) || 'La copie n\'a pas pu être préparée. Réessayez.');
+                    throw new Error(data?.message || 'La copie n\'a pas pu être préparée. Réessayez.');
                 }
                 return data;
             });
@@ -226,7 +226,7 @@
         return new Promise(function (resolve, reject) {
             var worker;
             try {
-                worker = new Worker(area.getAttribute('data-worker-url') || '', { type: 'module' });
+                worker = new Worker(area.dataset.workerUrl || '', { type: 'module' });
             } catch {
                 reject(new Error(GENERIC_FAILURE + ' Ce navigateur ne permet pas de la préparer.'));
                 return;
@@ -259,7 +259,7 @@
                 event.preventDefault();
                 finish(new Error(GENERIC_FAILURE + ' L\'outil de préparation n\'a pas pu être chargé.'));
             });
-            var url = new URL(area.getAttribute('data-mupdf-url') || '', window.location.href).href;
+            var url = new URL(area.dataset.mupdfUrl || '', window.location.href).href;
             worker.postMessage({ bytes: bytes, mupdfUrl: url }, [bytes]);
         });
     }
@@ -309,12 +309,12 @@
      */
     function ready(area, prepared, how) {
         area = current(area);
-        var documentId = area.getAttribute('data-document-id') || '';
-        area.setAttribute('data-review-copy-ready', '');
+        var documentId = area.dataset.documentId || '';
+        area.dataset.reviewCopyReady = '';
         setBusy(area, false);
         fail(area, null);
 
-        var dialog = document.getElementById(area.getAttribute('data-dialog') || '');
+        var dialog = document.getElementById(area.dataset.dialog || '');
         if (dialog) {
             var field = /** @type {HTMLInputElement|null} */ (dialog.querySelector('input[name="review_file_id"]'));
             if (field) field.value = String(prepared.review_file_id);
@@ -343,6 +343,32 @@
     }
 
     /**
+     * The copy flattened here, from the renter's original, then kept by the
+     * server.
+     *
+     * @param {HTMLElement} area
+     * @param {any} prepared the server's answer that asked the browser
+     * @returns {Promise<null>}
+     */
+    function preparedInBrowser(area, prepared) {
+        return original(prepared.original_url)
+            .then(function (bytes) { return flattenInWorker(area, bytes); })
+            .then(function (pdf) {
+                say(area, STAGES.saving);
+                var body = bodyOf(area);
+                body.append('original_file_id', String(prepared.original_file_id));
+                var file = new Blob([pdf], { type: 'application/pdf' });
+                body.append('flattened_copy', file, 'copie-preparee.pdf');
+                return post(area.dataset.flattenUrl || '', body);
+            })
+            .then(function (kept) {
+                ready(area, kept, 'Votre navigateur a préparé la copie à contresigner : ouvrez-la et '
+                    + 'comparez-la à la copie reçue avant de contresigner.');
+                return null;
+            });
+    }
+
+    /**
      * Prepares the copy, by the server or by this browser.
      *
      * @param {HTMLElement} area
@@ -354,7 +380,7 @@
         fail(area, null);
         say(area, 'Préparation de la copie à contresigner…');
 
-        post(area.getAttribute('data-prepare-url') || '', bodyOf(area))
+        post(area.dataset.prepareUrl || '', bodyOf(area))
             .then(function (prepared) {
                 if (prepared.state === 'ready') {
                     ready(area, prepared, 'La copie à contresigner est prête.');
@@ -366,21 +392,7 @@
                 }
                 say(area, 'Le serveur ne peut pas préparer cette copie : votre navigateur la prépare. '
                     + 'Cela peut prendre une minute pour un long document.');
-                return original(prepared.original_url)
-                    .then(function (bytes) { return flattenInWorker(area, bytes); })
-                    .then(function (pdf) {
-                        say(area, STAGES.saving);
-                        var body = bodyOf(area);
-                        body.append('original_file_id', String(prepared.original_file_id));
-                        var file = new Blob([pdf], { type: 'application/pdf' });
-                        body.append('flattened_copy', file, 'copie-preparee.pdf');
-                        return post(area.getAttribute('data-flatten-url') || '', body);
-                    })
-                    .then(function (kept) {
-                        ready(area, kept, 'Votre navigateur a préparé la copie à contresigner : ouvrez-la et '
-                            + 'comparez-la à la copie reçue avant de contresigner.');
-                        return null;
-                    });
+                return preparedInBrowser(area, prepared);
             })
             .then(function () {
                 if (tab) {
@@ -405,7 +417,7 @@
      * @returns {HTMLAnchorElement|null}
      */
     function areaOpener(area) {
-        var openers = withDocument('[data-review-copy-open]', area.getAttribute('data-document-id') || '');
+        var openers = withDocument('[data-review-copy-open]', area.dataset.documentId || '');
         return /** @type {HTMLAnchorElement|null} */ (openers[0] || null);
     }
 
@@ -421,7 +433,7 @@
         say(area, 'Préparation des pages sans leurs annotations…');
         var body = bodyOf(area);
         body.append('without_annotations', '1');
-        post(area.getAttribute('data-prepare-url') || '', body).then(function (prepared) {
+        post(area.dataset.prepareUrl || '', body).then(function (prepared) {
             ready(area, prepared, prepared.flattened === false
                 ? 'La copie sera contresignée sans ses annotations ni ses champs remplis. Ouvrez-la, puis '
                     + 'confirmez-le dans la fenêtre de contresignature.'
@@ -437,8 +449,8 @@
 
         var opener = /** @type {HTMLAnchorElement|null} */ (target.closest('[data-review-copy-open]'));
         if (opener) {
-            var area = areaOf(opener.getAttribute('data-document-id') || '');
-            if (!area || area.hasAttribute('data-review-copy-ready')) return;
+            var area = areaOf(opener.dataset.documentId || '');
+            if (!area || 'reviewCopyReady' in area.dataset) return;
             // Opened now, while the click allows it, and pointed at the copy
             // once it is ready: a tab opened after the answer is a pop-up
             // the browser blocks.
