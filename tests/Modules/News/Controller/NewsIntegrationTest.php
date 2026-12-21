@@ -1250,6 +1250,38 @@ class NewsIntegrationTest extends TestCase
         $this->assertSame(403, $response->getStatusCode());
     }
 
+    /**
+     * #1933. The form's floor is `chief` by default whatever the article:
+     * an animateur refused the article itself — reserved to the Staff
+     * d'U — must be refused its responses, their export and the e-mail
+     * draft to the respondents too.
+     */
+    public function testTheResponsesOfAnArticleAChiefCannotSeeAreClosedToThem(): void
+    {
+        AuthSession::login($this->chiefAccountId, 'chief@test.com', 'chief');
+        $articleId = $this->articleWithOneResponse('chief', Article::VISIBILITY_ADMIN);
+        $params = ['id' => (string) $articleId];
+
+        $list = $this->formController->responses(new Request('GET', '/news/' . $articleId . '/form/responses', [], [], [], []), $params);
+        $this->assertSame(403, $list->getStatusCode());
+        $this->assertStringNotContainsString('parent@test.com', $list->getBody());
+
+        $export = $this->formController->exportResponses(new Request('GET', '/news/' . $articleId . '/form/responses/export', [], [], [], []), $params);
+        $this->assertSame(403, $export->getStatusCode());
+
+        $captured = [];
+        $draft = $this->formControllerWithMassMail($this->recordingDraftProvider($captured))->createMailDraft(
+            new Request('POST', '/news/' . $articleId . '/form/responses/mail-draft', [], ['_csrf_token' => CsrfGuard::generateToken()], [], []),
+            $params
+        );
+        $this->assertSame(403, $draft->getStatusCode());
+        $this->assertSame([], $captured, 'no draft was handed the respondents');
+
+        // The Staff d'U, who may see the article, still reads them.
+        AuthSession::login($this->chiefAccountId, 'chief@test.com', 'admin');
+        $this->assertSame(200, $this->formController->responses(new Request('GET', '/news/' . $articleId . '/form/responses', [], [], [], []), $params)->getStatusCode());
+    }
+
     // --- IT-06: "Écrire aux répondants" ---
     //
     // The route itself is `chief` while this page is `intendant`, and the
@@ -1470,9 +1502,9 @@ class NewsIntegrationTest extends TestCase
         );
     }
 
-    private function articleWithOneResponse(string $responseRoleMin = 'chief'): int
+    private function articleWithOneResponse(string $responseRoleMin = 'chief', string $visibility = Article::VISIBILITY_PUBLIC): int
     {
-        $articleId = NewsTestHelper::publish($this->pdo, $this->articleRepository->create('Camp', Article::VISIBILITY_PUBLIC, false, null, null, $this->chiefAccountId));
+        $articleId = NewsTestHelper::publish($this->pdo, $this->articleRepository->create('Camp', $visibility, false, null, null, $this->chiefAccountId));
         $formId = $this->formRepository->create($articleId, NewsForm::ACCESS_PUBLIC, NewsForm::RESPONSE_LIMIT_UNLIMITED, null, null, false, $responseRoleMin, null, null);
         $fieldId = $this->fieldRepository->create($formId, 0, FormField::TYPE_SHORT_TEXT, 'Nom', true, null, null, null, null, null);
         $this->responseRepository->create($formId, null, null, 'parent@test.com', [$fieldId => 'Alice'], null, null);

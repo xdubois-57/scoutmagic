@@ -19,7 +19,11 @@ use Core\Member\MemberYearService;
 use Core\Badge\MemberBadgeRepository;
 use Core\Member\SectionService;
 use Core\Member\SectionStaffAuthorizationService;
+use Core\ScoutYear\ScoutYearResolver;
+use Core\Config\ScoutYearService;
 use Core\Security\AuthSession;
+use Core\Config\SettingRepository;
+use Core\Config\SettingService;
 use Core\Security\EncryptionService;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
@@ -41,6 +45,8 @@ class MemberControllerScoutYearOffsetTest extends TestCase
     private MemberService $memberService;
     private EncryptionService $encryption;
     private int $scoutYearId;
+    private int $pastYearId;
+    private SettingService $settingService;
     private int $sectionId;
     private int $otherSectionId;
     private int $staffFunctionId;
@@ -81,12 +87,16 @@ class MemberControllerScoutYearOffsetTest extends TestCase
             new SectionStaffAuthorizationService(
     new \Core\Member\Repository\StaffedSectionRepository($connection, $this->encryption),
     $sectionService
-)
+),
+            $this->resolver($memberYearRepo)
         );
 
-        // Scout year 2025-2026 → reference year 2025.
+        // A past year first, then the one served: 2025-2026 → reference year 2025.
+        $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES ('2023-2024', '2023-09-01', '2024-08-31', 0)");
+        $this->pastYearId = (int) $this->pdo->lastInsertId();
         $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES ('2025-2026', '2025-09-01', '2026-08-31', 1)");
         $this->scoutYearId = (int) $this->pdo->lastInsertId();
+        $this->settingService->setInternal(ScoutYearResolver::SETTING_PUBLIC_YEAR, (string) $this->scoutYearId);
 
         $this->pdo->exec("INSERT INTO age_branches (desk_code, label, sort_order) VALUES ('LOU', 'Louveteaux', 2)");
         $branchId = (int) $this->pdo->lastInsertId();
@@ -105,8 +115,21 @@ class MemberControllerScoutYearOffsetTest extends TestCase
         $this->staffMemberYear(self::CHIEF_EMAIL, $this->sectionId);
     }
 
+    /**
+     * The real resolver, so the write asks in the year the site serves —
+     * the authorization year — exactly as in production.
+     */
+    private function resolver(MemberYearRepository $memberYearRepo): ScoutYearResolver
+    {
+        $this->settingService = new SettingService(new SettingRepository($this->pdo));
+        $this->settingService->register(ScoutYearResolver::SETTING_PUBLIC_YEAR, '0', 'number', 'P', 'P', null, '^[0-9]+$', null, false);
+        $this->settingService->register(ScoutYearResolver::SETTING_STAFF_YEAR, '0', 'number', 'S', 'S', null, '^[0-9]+$', null, false);
+
+        return new ScoutYearResolver(new ScoutYearService($this->pdo), $this->settingService, $memberYearRepo);
+    }
+
     /** Creates a staff member_year for $email, animating $sectionId. */
-    private function staffMemberYear(string $email, int $sectionId): int
+    private function staffMemberYear(string $email, int $sectionId, ?int $yearId = null): int
     {
         $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('STAFF_" . uniqid() . "')");
         $memberId = (int) $this->pdo->lastInsertId();
@@ -118,7 +141,7 @@ class MemberControllerScoutYearOffsetTest extends TestCase
         );
         $stmt->execute([
             $memberId,
-            $this->scoutYearId,
+            $yearId ?? $this->scoutYearId,
             $this->encryption->encrypt('Akela', 'member_years.first_name'),
             $this->encryption->encrypt('Loup', 'member_years.last_name'),
             $this->encryption->encrypt($email, 'member_years.email'),
@@ -143,7 +166,7 @@ class MemberControllerScoutYearOffsetTest extends TestCase
      * Creates a member_year with the given birth date. Reference year is 2025,
      * so a birth date of 2014-01-01 gives a raw age of 11 (louveteaux 4e année).
      */
-    private function createMemberYear(string $birthDate, ?int $sectionId = null): int
+    private function createMemberYear(string $birthDate, ?int $sectionId = null, ?int $yearId = null): int
     {
         $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('TEST_" . uniqid() . "')");
         $memberId = (int) $this->pdo->lastInsertId();
@@ -154,7 +177,7 @@ class MemberControllerScoutYearOffsetTest extends TestCase
         );
         $stmt->execute([
             $memberId,
-            $this->scoutYearId,
+            $yearId ?? $this->scoutYearId,
             $this->encryption->encrypt('John', 'member_years.first_name'),
             $this->encryption->encrypt('Doe', 'member_years.last_name'),
             $this->encryption->encrypt($birthDate, 'member_years.birth_date'),
@@ -311,6 +334,52 @@ class MemberControllerScoutYearOffsetTest extends TestCase
      * MemberSearchController::show()), so this refusal is what stops the
      * buttons being drawn rather than a dead end somebody can click.
      */
+    /**
+     * #1933. A former animateur of a section — staffing it on an older
+     * year, another one today — is refused on that section's older
+     * records, as on its current ones: "is it my section" is asked in the
+     * authorization year, never in the year of the record named by the URL.
+     */
+    public function testAFormerAnimateurIsRefusedOnAPastYearRecord(): void
+    {
+        $former = 'former@test.example';
+        $this->staffMemberYear($former, $this->sectionId, $this->pastYearId);
+        $this->staffMemberYear($former, $this->otherSectionId);
+        $memberYearId = $this->createMemberYear('2012-01-01', $this->sectionId, $this->pastYearId);
+
+        $token = $this->startSessionWithCsrfToken();
+        AuthSession::login(2, $former, 'chief');
+        $response = $this->controller->updateScoutYearOffset(
+            $this->jsonRequest(['_csrf_token' => $token, 'offset' => 1]),
+            ['id' => (string) $memberYearId]
+        );
+
+        $this->assertSame(403, $response->getStatusCode());
+        $stmt = $this->pdo->prepare('SELECT scout_year_offset FROM member_years WHERE id = ?');
+        $stmt->execute([$memberYearId]);
+        $this->assertSame(0, (int) $stmt->fetchColumn(), 'the offset was written despite the refusal');
+    }
+
+    /**
+     * #1933, the other side, decided with the maintainer: whoever staffs
+     * the section today may still correct its older records.
+     */
+    public function testTheCurrentAnimateurMayWriteOnAPastYearRecordOfTheirSection(): void
+    {
+        $memberYearId = $this->createMemberYear('2012-01-01', $this->sectionId, $this->pastYearId);
+
+        $token = $this->startSessionWithCsrfToken();
+        $response = $this->controller->updateScoutYearOffset(
+            $this->jsonRequest(['_csrf_token' => $token, 'offset' => 1]),
+            ['id' => (string) $memberYearId]
+        );
+
+        $this->assertSame(200, $response->getStatusCode(), $response->getBody());
+        $stmt = $this->pdo->prepare('SELECT scout_year_offset FROM member_years WHERE id = ?');
+        $stmt->execute([$memberYearId]);
+        $this->assertSame(1, (int) $stmt->fetchColumn());
+    }
+
     public function testAStaffMemberYearIsRefused(): void
     {
         $colleagueId = $this->staffMemberYear('colleague@example.test', $this->sectionId);

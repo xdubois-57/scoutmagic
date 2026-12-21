@@ -1759,7 +1759,11 @@ class NewsController extends AbstractController
             'opens_at' => $this->nullableString($request->getBody('form_opens_at')),
             'closes_at' => $this->nullableString($request->getBody('form_closes_at')),
             'is_force_closed' => (bool) $request->getBody('form_is_force_closed', false),
-            'response_role_min' => (string) $request->getBody('form_response_role_min', 'chief'),
+            // Never below what the article's visibility demands (#1933).
+            'response_role_min' => ArticleService::responseRoleMinFor(
+                $visibility,
+                (string) $request->getBody('form_response_role_min', 'chief')
+            ),
             'digest_email' => $this->nullableString($request->getBody('form_digest_email')),
             'finance_account_id' => $this->resolveFormFinanceAccountId($request),
             'finance_category_id' => $this->resolveFormFinanceCategoryId($request),

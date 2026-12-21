@@ -12,7 +12,6 @@ use Core\Member\SectionService;
 use Core\Security\UserAccountRepository;
 use Core\Service\TextNormalizerService;
 use Core\View\DateFilterExtension;
-use Modules\Calendar\Api\SectionEventLookupInterface;
 use Modules\Presences\Repository\FamilyNote;
 use Modules\Presences\Service\PresenceSheetService;
 
@@ -49,7 +48,6 @@ class FamilyAbsencePageService
 
     public function __construct(
         private FamilyAbsenceService $absences,
-        private SectionEventLookupInterface $sectionEvents,
         private SectionService $sections,
         private UserAccountRepository $accounts
     ) {
@@ -73,10 +71,10 @@ class FamilyAbsencePageService
         }
 
         if ($filter === null) {
-            $meetings = $this->nextMeetings($children, $now);
+            $meetings = $this->nextMeetings($email, $scoutYearId, $children, $now);
             $label = null;
         } else {
-            $selection = $this->filtered($children, $filter, $now);
+            $selection = $this->filtered($email, $scoutYearId, $children, $filter, $now);
             if ($selection === null) {
                 return null;
             }
@@ -125,7 +123,7 @@ class FamilyAbsencePageService
             => $needle === '' || str_contains(TextNormalizerService::fold($haystack), $needle);
 
         $seenEvents = [];
-        foreach ($this->absences->upcomingMeetings($children, $now) as $meeting) {
+        foreach ($this->absences->upcomingMeetings($email, $scoutYearId, $children, $now) as $meeting) {
             $event = $meeting->event;
             if (isset($seenEvents[$event->id]) || count($results['meetings']) >= self::SEARCH_MEETING_LIMIT) {
                 continue;
@@ -183,11 +181,11 @@ class FamilyAbsencePageService
      * @param list<FamilyChild> $children
      * @return list<FamilyMeeting>
      */
-    private function nextMeetings(array $children, \DateTimeImmutable $now): array
+    private function nextMeetings(string $email, int $scoutYearId, array $children, \DateTimeImmutable $now): array
     {
         $taken = [];
         $meetings = [];
-        foreach ($this->absences->upcomingMeetings($children, $now) as $meeting) {
+        foreach ($this->absences->upcomingMeetings($email, $scoutYearId, $children, $now) as $meeting) {
             $key = $meeting->child->memberId . ':' . $meeting->child->sectionId;
             $taken[$key] = ($taken[$key] ?? 0) + 1;
             if ($taken[$key] <= self::DEFAULT_MEETINGS_PER_CHILD) {
@@ -209,10 +207,18 @@ class FamilyAbsencePageService
      * @param list<FamilyChild> $children
      * @return array{0: list<FamilyMeeting>, 1: string}|null
      */
-    private function filtered(array $children, FamilyAbsenceFilter $filter, \DateTimeImmutable $now): ?array
+    private function filtered(
+        string $email,
+        int $scoutYearId,
+        array $children,
+        FamilyAbsenceFilter $filter,
+        \DateTimeImmutable $now
+    ): ?array
     {
         if ($filter->kind === FamilyAbsenceFilter::MEETING) {
-            $event = $filter->id > 0 ? $this->sectionEvents->findSectionEvent($filter->id) : null;
+            // Only a meeting that concerns this account (issue #1933): one on a
+            // calendar it may not see answers like one that does not exist.
+            $event = $filter->id > 0 ? $this->absences->meetingConcerning($email, $scoutYearId, $filter->id) : null;
             if ($event === null) {
                 return null;
             }
@@ -242,7 +248,7 @@ class FamilyAbsencePageService
             ? $concerned[0]->displayName()
             : $this->sectionLabel($concerned[0]->sectionId);
 
-        return [$this->absences->upcomingMeetings($concerned, $now), $label];
+        return [$this->absences->upcomingMeetings($email, $scoutYearId, $concerned, $now), $label];
     }
 
     /**

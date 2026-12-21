@@ -171,7 +171,7 @@ class MemberControllerMassMailTest extends TestCase
             $this->buildMemberPageService($massMailQuery),
             new DepartureService(new DepartureRepository($this->pdo, $this->encryption), new JournalService(new JournalRepository($this->pdo))),
             $this->createStub(SectionStaffAuthorizationService::class),
-            $this->createStub(SectionService::class)
+            $this->createStub(\Core\ScoutYear\ScoutYearResolver::class)
         );
     }
 

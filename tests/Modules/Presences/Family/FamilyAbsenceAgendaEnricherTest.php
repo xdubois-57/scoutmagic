@@ -215,6 +215,7 @@ final class FamilyAbsenceAgendaEnricherTest extends TestCase
                 $this->memberService(),
                 PresencesTestHelper::sectionService($this->pdo, $this->encryption),
                 $calendar,
+                PresencesTestHelper::eventAudience($this->pdo, $this->encryption),
                 new FamilyNoteRepository($this->pdo, $this->encryption),
                 new FamilyAbsenceRules(true, 24, 24),
                 new JournalService(new JournalRepository($this->pdo))

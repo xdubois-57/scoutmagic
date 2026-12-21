@@ -166,6 +166,37 @@ class PresencesTestHelper
         );
     }
 
+    /**
+     * The calendar's real « who does this event concern » (issue #1933),
+     * as the composition root builds it — so the family side is judged by
+     * the same rule as the personal feed and the carpools.
+     */
+    public static function eventAudience(\PDO $pdo, EncryptionService $encryption)
+        : \Modules\Calendar\Service\EventAudienceLookup
+    {
+        $calendars = self::calendarService($pdo, $encryption);
+        $events = new \Modules\Calendar\Repository\CalendarEventRepository($pdo);
+        $memberYears = new \Core\Import\MemberYearRepository($pdo);
+        $connection = \Core\Database\Connection::withPdo($pdo);
+
+        return new \Modules\Calendar\Service\EventAudienceLookup(
+            $calendars,
+            $events,
+            new \Modules\Calendar\Service\PersonalFeedService(
+                new \Modules\Calendar\Repository\CalendarPersonalTokenRepository($pdo, $encryption),
+                $calendars,
+                $events,
+                new \Core\Security\RoleResolver($memberYears, $encryption, $pdo),
+                new \Core\Member\MemberService(
+                    $memberYears,
+                    new \Core\Member\Repository\MemberProfileRepository($connection, $encryption)
+                ),
+                new \Core\Security\UserAccountRepository($pdo, $encryption),
+                self::sectionService($pdo, $encryption)
+            )
+        );
+    }
+
     public static function createScoutYear(\PDO $pdo, string $label, string $start, string $end): int
     {
         $stmt = $pdo->prepare('INSERT INTO scout_years (label, start_date, end_date) VALUES (?, ?, ?)');

@@ -90,6 +90,7 @@ final class FamilyAbsenceServiceTest extends TestCase
             ),
             PresencesTestHelper::sectionService($this->pdo, $this->encryption),
             PresencesTestHelper::calendarService($this->pdo, $this->encryption),
+            PresencesTestHelper::eventAudience($this->pdo, $this->encryption),
             new FamilyNoteRepository($this->pdo, $this->encryption),
             new FamilyAbsenceRules(true, 24, 24),
             new JournalService(new JournalRepository($this->pdo))
@@ -123,7 +124,7 @@ final class FamilyAbsenceServiceTest extends TestCase
     {
         $children = $this->service->children(self::PARENT, $this->year);
 
-        $meetings = $this->service->upcomingMeetings($children, $this->at('2026-03-01 10:00'));
+        $meetings = $this->service->upcomingMeetings(self::PARENT, $this->year, $children, $this->at('2026-03-01 10:00'));
 
         self::assertSame(
             [[$this->meeting, $this->basile], [$this->inesMeeting, $this->ines]],
@@ -235,6 +236,48 @@ final class FamilyAbsenceServiceTest extends TestCase
     }
 
     /**
+     * #1933. A section calendar this account may not see — reserved to the
+     * Staff d'U here, the parent being an animateur — lists none of its
+     * meetings, resolves none, and takes neither an excuse nor a word,
+     * exactly as the calendar page and the personal feed hide it. Opened
+     * again, the same meetings come back.
+     */
+    public function testAMeetingOnACalendarTheAccountCannotSeeDoesNotExistHere(): void
+    {
+        $this->pdo->prepare("UPDATE calendar_calendars SET visibility = 'admin' WHERE id = ?")
+            ->execute([$this->louveteauxCalendar]);
+        $now = $this->at('2026-03-01 10:00');
+        $children = $this->service->children(self::PARENT, $this->year);
+
+        self::assertSame(
+            [$this->inesMeeting],
+            array_map(
+                static fn(\Modules\Presences\Family\FamilyMeeting $m): int => $m->event->id,
+                $this->service->upcomingMeetings(self::PARENT, $this->year, $children, $now)
+            ),
+            'only the Lutins meeting is listed'
+        );
+        self::assertNull($this->service->resolve(self::PARENT, $this->year, $this->meeting, $this->basile));
+        self::assertNull($this->service->meetingConcerning(self::PARENT, $this->year, $this->meeting));
+
+        self::assertSame(FamilyChangeResult::NOT_FOUND, $this->excuse($this->basile, true, '2026-03-12 10:00')->outcome);
+        self::assertSame(
+            FamilyChangeResult::NOT_FOUND,
+            $this->service->saveComment(
+                self::PARENT, $this->year, 42, $this->meeting, $this->basile, 'Mot', $this->at('2026-03-12 10:00')
+            )->outcome
+        );
+        self::assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM presences_family_notes')->fetchColumn());
+
+        $this->pdo->prepare("UPDATE calendar_calendars SET visibility = 'chief' WHERE id = ?")
+            ->execute([$this->louveteauxCalendar]);
+        self::assertNotNull(
+            $this->service->resolve(self::PARENT, $this->year, $this->meeting, $this->basile),
+            'an animateur sees a calendar reserved to the animateurs'
+        );
+    }
+
+    /**
      * A support override (ARCHITECTURE.md §8.42) shows the site as the
      * member sees it; it does not make the admin the child's family.
      */
@@ -283,7 +326,7 @@ final class FamilyAbsenceServiceTest extends TestCase
         (new FamilyNoteRepository($this->pdo, $this->encryption))
             ->saveComment($this->meeting, $this->stranger, 'Un autre enfant', 7);
 
-        $meetings = $this->service->upcomingMeetings($this->service->children(self::PARENT, $this->year), $now);
+        $meetings = $this->service->upcomingMeetings(self::PARENT, $this->year, $this->service->children(self::PARENT, $this->year), $now);
         $notes = $this->service->notesFor(self::PARENT, $this->year, $meetings);
 
         self::assertSame([$this->basile], array_keys($notes[$this->meeting]));
@@ -303,7 +346,7 @@ final class FamilyAbsenceServiceTest extends TestCase
         $this->pdo->prepare('UPDATE presences_family_notes SET comment_encrypted = ? WHERE member_id = ?')
             ->execute(['x', $this->stranger]);
 
-        $meetings = $this->service->upcomingMeetings($this->service->children(self::PARENT, $this->year), $now);
+        $meetings = $this->service->upcomingMeetings(self::PARENT, $this->year, $this->service->children(self::PARENT, $this->year), $now);
         $notes = $this->service->notesFor(self::PARENT, $this->year, $meetings);
 
         self::assertSame([$this->meeting => [$this->basile]], array_map(array_keys(...), $notes));
@@ -314,7 +357,7 @@ final class FamilyAbsenceServiceTest extends TestCase
     {
         $now = $this->at('2026-03-12 10:00');
         $this->service->saveComment(self::PARENT, $this->year, 42, $this->meeting, $this->basile, 'Basile', $now);
-        $meetings = $this->service->upcomingMeetings($this->service->children(self::PARENT, $this->year), $now);
+        $meetings = $this->service->upcomingMeetings(self::PARENT, $this->year, $this->service->children(self::PARENT, $this->year), $now);
         self::assertNotSame([], $meetings);
 
         self::assertSame([], $this->service->notesFor('quelquun.dautre@example.org', $this->year, $meetings));

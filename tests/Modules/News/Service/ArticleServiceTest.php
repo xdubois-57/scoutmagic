@@ -595,4 +595,26 @@ class ArticleServiceTest extends TestCase
         $this->assertNull(ArticleService::readScheduleMoment('2026-10-20', '25:00'));
         $this->assertNull(ArticleService::readScheduleMoment('tomorrow', '08:00'));
     }
+
+    /**
+     * #1933. A form is never saved with a reading floor below what its
+     * article's visibility demands.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('floors')]
+    public function testTheResponseFloorFollowsTheArticleVisibility(string $visibility, string $requested, string $saved): void
+    {
+        $this->assertSame($saved, ArticleService::responseRoleMinFor($visibility, $requested));
+    }
+
+    /** @return iterable<string, array{string, string, string}> */
+    public static function floors(): iterable
+    {
+        yield 'public keeps intendant' => [Article::VISIBILITY_PUBLIC, 'intendant', 'intendant'];
+        yield 'identified keeps intendant' => [Article::VISIBILITY_IDENTIFIED, 'intendant', 'intendant'];
+        yield 'direct link keeps intendant' => [Article::VISIBILITY_DIRECT_LINK, 'intendant', 'intendant'];
+        yield 'chief raises intendant' => [Article::VISIBILITY_CHIEF, 'intendant', 'chief'];
+        yield 'chief keeps admin' => [Article::VISIBILITY_CHIEF, 'admin', 'admin'];
+        yield 'admin raises chief' => [Article::VISIBILITY_ADMIN, 'chief', 'admin'];
+        yield 'admin raises intendant' => [Article::VISIBILITY_ADMIN, 'intendant', 'admin'];
+    }
 }

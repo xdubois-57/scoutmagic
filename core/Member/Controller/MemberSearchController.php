@@ -205,16 +205,19 @@ class MemberSearchController extends AbstractController
      */
     private function canEditScoutYearOffset(int $memberYearId): bool
     {
-        $scoutYearId = $this->memberService->getScoutYearIdForMemberYear($memberYearId);
-        if ($scoutYearId === null || $this->sectionStaffAuthorizationService === null) {
+        $recordYearId = $this->memberService->getScoutYearIdForMemberYear($memberYearId);
+        if ($recordYearId === null || $this->sectionStaffAuthorizationService === null) {
             return false;
         }
 
+        // The same two years as the write (#1933): the record's own for
+        // its section, the authorization year for whose section it is.
         return $this->sectionStaffAuthorizationService->staffsAnimeMemberYear(
             AuthSession::getEmail() ?? '',
             AuthSession::getRole(),
-            $scoutYearId,
-            $memberYearId
+            $this->resolver->getAuthorizationYear()->id,
+            $memberYearId,
+            $recordYearId
         );
     }
 

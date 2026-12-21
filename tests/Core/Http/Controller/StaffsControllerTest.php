@@ -953,6 +953,38 @@ class StaffsControllerTest extends TestCase
         $this->assertSame(200, $now->getStatusCode(), 'animating both, Alice may');
     }
 
+    /**
+     * #1933. On an older year's record the question is the same as on
+     * today's: does the caller staff that section NOW. A former animateur
+     * of the section is refused; its current one is not.
+     */
+    public function testOnAPastYearRecordOnlyTheSectionsCurrentStaffTogglesABadge(): void
+    {
+        $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES ('2023-2024', '2023-09-01', '2024-08-31', 0)");
+        $pastYearId = (int) $this->pdo->lastInsertId();
+        $section = $this->createSection('BAL01', $this->createBranch('BAL', 'Baladins', 1));
+        $elsewhere = $this->createSection('LOU01', $this->createBranch('LOU', 'Louveteaux', 2));
+        $badge = $this->badgeService->create('Communication');
+
+        // Alice animated the Baladins in 2023-2024 and the Louveteaux today.
+        $alicePast = $this->createMemberInSection($section, 'Alice', 'chief', 'chief@test.be');
+        $this->pdo->exec("UPDATE member_years SET scout_year_id = {$pastYearId} WHERE id = {$alicePast}");
+        $this->createMemberInSection($elsewhere, 'Alice', 'chief', 'chief@test.be');
+        // Bob's 2023-2024 record, on the Baladins' staff that year.
+        $bobPast = $this->createMemberInSection($section, 'Bob', 'chief', 'bob@test.be');
+        $this->pdo->exec("UPDATE member_years SET scout_year_id = {$pastYearId} WHERE id = {$bobPast}");
+
+        $refused = $this->controller->toggleBadge($this->badgeToggle($bobPast, $badge->id), []);
+        $this->assertSame(403, $refused->getStatusCode(), 'a former animateur of the section');
+        $this->assertSame([], $this->badgeService->getBadgesForMemberYear($bobPast));
+
+        // Carol animates the Baladins today.
+        $this->createMemberInSection($section, 'Carol', 'chief', 'carol@test.be');
+        AuthSession::login(2, 'carol@test.be', 'chief');
+        $accepted = $this->controller->toggleBadge($this->badgeToggle($bobPast, $badge->id), []);
+        $this->assertSame(200, $accepted->getStatusCode(), 'the section\'s current animateur');
+    }
+
     /** Within their own section a chief toggles a colleague's badge. */
     public function testAChiefTogglesABadgeOnTheStaffOfTheirOwnSection(): void
     {

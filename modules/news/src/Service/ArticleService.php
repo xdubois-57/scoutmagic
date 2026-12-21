@@ -21,6 +21,7 @@ use Modules\News\Repository\Article;
 use Modules\News\Repository\ArticleRepository;
 use Modules\News\Repository\FormRepository;
 use Modules\News\Repository\FormResponseRepository;
+use Modules\News\Repository\NewsForm;
 
 class ArticleService implements HomeNewsProvider
 {
@@ -324,6 +325,49 @@ class ArticleService implements HomeNewsProvider
      * effective form access is the INTERSECTION of both).
      */
     public function canView(Article $article, Role $role): bool
+    {
+        return self::visibleTo($article, $role);
+    }
+
+    /**
+     * Whether $role may read the responses to $form, the form of $article:
+     * the article's visibility gate AND the form's own reading floor
+     * (issue #1933). The floor alone defaults to `chief` whatever the
+     * article, so an animateur refused an article reserved to the Staff
+     * d'U still read its responses, their export, the e-mail draft to the
+     * respondents and the door screen. Every one of those reads asks this,
+     * never the floor alone: the visibility gate applies to every
+     * representation of an article (SECURITY.md § News articles).
+     */
+    public static function mayReadResponses(Article $article, NewsForm $form, Role $role): bool
+    {
+        return self::visibleTo($article, $role)
+            && $role->hasAccess(Role::fromString($form->responseRoleMin));
+    }
+
+    /**
+     * The reading floor a form is saved with, never below what the
+     * article's visibility already demands (issue #1933): `admin` for an
+     * article reserved to the Staff d'U, at least `chief` for one reserved
+     * to the animateurs. mayReadResponses() refuses a lower floor anyway;
+     * raising it at the save keeps the stored rule saying what is applied,
+     * including on a screen that only reads the floor.
+     */
+    public static function responseRoleMinFor(string $visibility, string $requested): string
+    {
+        $floor = match ($visibility) {
+            Article::VISIBILITY_ADMIN => Role::ADMIN,
+            Article::VISIBILITY_CHIEF => Role::CHIEF,
+            default => null,
+        };
+        if ($floor === null || Role::fromString($requested)->hasAccess($floor)) {
+            return $requested;
+        }
+
+        return $floor->value;
+    }
+
+    private static function visibleTo(Article $article, Role $role): bool
     {
         return match ($article->visibility) {
             // direct_link is "unlisted", never a rung of the ladder:

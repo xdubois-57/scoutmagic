@@ -346,6 +346,7 @@ final class FamilyChangeNotifierTest extends TestCase
             ),
             PresencesTestHelper::sectionService($this->pdo, $this->encryption),
             PresencesTestHelper::calendarService($this->pdo, $this->encryption),
+            PresencesTestHelper::eventAudience($this->pdo, $this->encryption),
             new FamilyNoteRepository($this->pdo, $this->encryption),
             new FamilyAbsenceRules(true, 24, $notifyHours),
             new JournalService(new JournalRepository($this->pdo)),

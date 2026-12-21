@@ -73,6 +73,29 @@ final class FamilyAbsencePageServiceTest extends TestCase
         self::assertFalse($page->hasChildren, 'an animateur linked only to their own profile has no child (D2)');
     }
 
+    /**
+     * #1933. The Louveteaux calendar reserved to the animateurs: the page,
+     * a link to one of its meetings and the search all answer as if its
+     * meetings did not exist, as the calendar page does for this parent.
+     */
+    public function testAMeetingOnACalendarReservedToTheAnimateursIsNotOnThePage(): void
+    {
+        $this->unit->pdo->prepare("UPDATE calendar_calendars SET visibility = 'chief' WHERE section_id = ?")
+            ->execute([$this->unit->louveteaux]);
+
+        self::assertSame(
+            [$this->unit->hike],
+            array_map(static fn(FamilyAbsenceCard $card): int => $card->eventId, $this->page(null, self::BEFORE)->cards)
+        );
+        self::assertNull($this->unit->pageService()->build(
+            FamilyAbsenceFixture::PARENT,
+            $this->unit->year,
+            FamilyAbsenceFilter::fromQuery(['evenement' => (string) $this->unit->veillee]),
+            FamilyAbsenceFixture::at(self::BEFORE)
+        ));
+        self::assertSame([], $this->search('19/12')['meetings']);
+    }
+
     public function testAMeetingFilterShowsThatMeetingAndAChip(): void
     {
         $page = $this->page(['evenement' => (string) $this->unit->veillee], self::BEFORE);

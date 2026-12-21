@@ -16,7 +16,6 @@ use Core\Member\DepartureService;
 use Core\Member\MemberPageService;
 use Core\Member\MemberService;
 use Core\Member\MemberYearService;
-use Core\Member\SectionService;
 use Core\Member\SectionStaffAuthorizationService;
 use Core\Security\AuthSession;
 use Core\Security\EncryptionService;
@@ -69,7 +68,7 @@ class MemberControllerDepartureTest extends TestCase
             $this->createStub(MemberPageService::class),
             $this->departureService,
             $this->createStub(SectionStaffAuthorizationService::class),
-            $this->createStub(SectionService::class)
+            $this->createStub(\Core\ScoutYear\ScoutYearResolver::class)
         );
 
         $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES ('2025-2026', '2025-09-01', '2026-08-31', 1)");
