@@ -176,13 +176,32 @@ function hiddenByLayer(doc, annotation) {
     }
     const on = groups.map(function (group) { return groupIsOn(doc, group); });
     const policy = content.get('P').isName() ? content.get('P').asName() : 'AnyOn';
-    const visible = {
-        AllOn: on.every(Boolean),
-        AnyOff: on.some(function (value) { return !value; }),
-        AllOff: on.every(function (value) { return !value; }),
-    }[policy];
 
-    return !(visible === undefined ? on.some(Boolean) : visible);
+    return !visibleUnder(policy, on);
+}
+
+/**
+ * Whether a membership dictionary's policy shows its content, given which
+ * of its groups are on. The name is the PDF's, so a renter's: it is
+ * matched against the four the standard names and nothing else — never
+ * looked up in an object, where `constructor` or `__proto__` would answer
+ * — and any other is read as the default, AnyOn.
+ *
+ * @param {string} policy
+ * @param {boolean[]} on
+ * @returns {boolean}
+ */
+function visibleUnder(policy, on) {
+    switch (policy) {
+        case 'AllOn':
+            return on.every(Boolean);
+        case 'AnyOff':
+            return on.some(function (value) { return !value; });
+        case 'AllOff':
+            return on.every(function (value) { return !value; });
+        default:
+            return on.some(Boolean);
+    }
 }
 
 /**

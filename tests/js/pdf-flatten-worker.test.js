@@ -193,6 +193,23 @@ describe('pdf-flatten-worker.js', () => {
         }
     });
 
+    // The policy is a name the renter's PDF chooses: one an object inherits
+    // must not stand for a policy, nor show a hidden layer's annotation.
+    it('reads an unknown policy as the default, whatever name the PDF gives it', () => {
+        for (const policy of ['constructor', 'toString', '__proto__', 'hasOwnProperty', 'Nonsense']) {
+            const source = annotationOnLayer((doc, _on, off) => {
+                const groups = doc.newArray();
+                groups.push(off);
+                const ocmd = doc.newDictionary();
+                ocmd.put('Type', doc.newName('OCMD'));
+                ocmd.put('OCGs', groups);
+                ocmd.put('P', doc.newName(policy));
+                return doc.addObject(ocmd);
+            });
+            expect(pixel(flattenPdf(mupdf, source).pdf, 200, 150, false), policy).toEqual(WHITE);
+        }
+    });
+
     it('refuses a visibility expression rather than guess it, in a sentence for the manager', () => {
         const source = annotationOnLayer((doc, on) => {
             const expression = doc.newArray();
