@@ -20,6 +20,10 @@ namespace Modules\Registration\Repository;
  * `nameDobBlindIndex` is the comparison-only key of the child (normalised
  * name + birth date, schema.sql): two requests carrying the same one are
  * the same child as far as the site can tell. It is never displayed.
+ *
+ * `earlierRefusalAt` is when a request of the same child, in the same year,
+ * was refused (issue #1936) — null when none was. A person said no to this
+ * child once: the automatic acceptance never says yes to the new request.
  */
 final class QueueCandidate
 {
@@ -28,7 +32,8 @@ final class QueueCandidate
         public readonly string $status,
         public readonly \DateTimeImmutable $receivedAt,
         public readonly string $nameDobBlindIndex,
-        public readonly ?string $birthDate
+        public readonly ?string $birthDate,
+        public readonly ?\DateTimeImmutable $earlierRefusalAt = null
     ) {
     }
 

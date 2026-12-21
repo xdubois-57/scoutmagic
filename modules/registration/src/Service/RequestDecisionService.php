@@ -68,6 +68,8 @@ class RequestDecisionService
     private const EMAIL_AUTOMATIC = 'automatic';
     private const EMAIL_BY_HAND = 'by_hand';
 
+    private const MESSAGE_PAST_YEAR =
+        "Cette demande appartient à une année passée, qui se consulte seulement : rien n'a été modifié.";
     private const MESSAGE_UNKNOWN_DECISION = 'Décision inconnue : choisissez « Accepter » ou « Refuser ».';
 
     /**
@@ -190,6 +192,21 @@ class RequestDecisionService
     }
 
     /**
+     * Refuses any change of $request when it belongs to a past year (issue
+     * #1936): the one check every path shares — the dialog, the fiche's four
+     * buttons, the bulk actions, the automatic pass — so none can decide on
+     * a consultation-only year, nor plan an e-mail for it.
+     *
+     * @throws RegistrationException when the request's year is past or unknown
+     */
+    public function assertDecidableYear(RegistrationRequest $request): void
+    {
+        if (!$this->isDecidableYear($request->scoutYearId)) {
+            throw new RegistrationException(self::MESSAGE_PAST_YEAR);
+        }
+    }
+
+    /**
      * Takes the dialog's decision on $request: accept it, or refuse it with
      * $refusalReason (« Pas de place » / « Autre », RegistrationRequest::
      * REFUSAL_*), then store $note as its internal note.
@@ -229,11 +246,7 @@ class RequestDecisionService
         if ($decision !== self::DECISION_ACCEPT && $decision !== self::DECISION_REFUSE) {
             throw new RegistrationException(self::MESSAGE_UNKNOWN_DECISION);
         }
-        if (!$this->isDecidableYear($request->scoutYearId)) {
-            throw new RegistrationException(
-                "Cette demande appartient à une année passée, qui se consulte seulement : rien n'a été modifié."
-            );
-        }
+        $this->assertDecidableYear($request);
         if ($request->status !== RegistrationRequest::STATUS_PENDING) {
             throw new RegistrationException(
                 "Cette demande n'est plus en attente : rien n'a été modifié. Ouvrez sa fiche pour voir sa décision."
@@ -288,17 +301,15 @@ class RequestDecisionService
      * the class comment); it checks what the transition itself checks —
      * the status the request may leave, the reason of a refusal — and
      * nothing about where the decision came from: the dialog only decides
-     * a pending request of a current year (decide()), while the fiche may
-     * still refuse an accepted request, or close one of a past year.
+     * a pending request (decide()), while the fiche may still refuse an
+     * accepted request; a past year is refused by every path (issue #1936).
      *
      * Then, while the automatic sending is on, the e-mail of the new
      * decision is planned for now + the delay, in the same transaction —
      * after the transition, which has just cancelled the e-mail planned for
      * the old decision, so a change of decision always starts a full delay
-     * again (D8). A decision that fails plans nothing, and neither does one
-     * on a request of a past scout year (consultation only, R8): closing a
-     * request left open a year ago is not a decision to announce on its
-     * own — its e-mail, if any, is sent by hand.
+     * again (D8). A decision that fails plans nothing; one on a request of
+     * a past scout year (consultation only, R8) fails outright (issue #1936).
      *
      * $actorUserAccountId is the account taking the decision (issue
      * #1456), recorded on the request and in the journal; null only for a
@@ -325,6 +336,7 @@ class RequestDecisionService
         if ($automatic && $decision !== self::DECISION_ACCEPT) {
             throw new \LogicException('Only an acceptance can be automatic: the site never refuses a request.');
         }
+        $this->assertDecidableYear($request);
 
         $write = function () use (
             $request,
@@ -341,7 +353,7 @@ class RequestDecisionService
 
             // The switch first: it is a cached setting, the year two
             // queries — and a bulk refusal asks once per request.
-            if (!$this->automaticEmails->isEnabled() || !$this->isDecidableYear($request->scoutYearId)) {
+            if (!$this->automaticEmails->isEnabled()) {
                 return null;
             }
 

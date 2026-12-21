@@ -323,7 +323,8 @@ class RecommendationService
                 null,
                 $occupied,
                 $slot['capacity'],
-                receivedAt: $candidate->receivedAt
+                receivedAt: $candidate->receivedAt,
+                earlierRefusalAt: $candidate->earlierRefusalAt
             );
             $occupied++;
         }
@@ -356,7 +357,8 @@ class RecommendationService
                 $rankedCount,
                 $occupied,
                 $slot['capacity'],
-                receivedAt: $candidate->receivedAt
+                receivedAt: $candidate->receivedAt,
+                earlierRefusalAt: $candidate->earlierRefusalAt
             );
             $occupied++;
         }

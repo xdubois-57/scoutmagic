@@ -998,10 +998,15 @@ class RegistrationRequestRepository
     public function findQueueCandidatesForYear(int $scoutYearId): array
     {
         $stmt = $this->pdo->prepare(
-            "SELECT id, status, received_at, name_dob_blind_index, birth_date_encrypted
-             FROM registration_requests
-             WHERE scout_year_id = ? AND status IN ('pending', 'accepted', 'encoded')
-             ORDER BY received_at ASC, id ASC"
+            "SELECT r.id, r.status, r.received_at, r.name_dob_blind_index, r.birth_date_encrypted,
+                    (SELECT MAX(COALESCE(x.decided_at, x.received_at)) FROM registration_requests x
+                     WHERE x.scout_year_id = r.scout_year_id AND x.status = 'refused'
+                       AND x.name_dob_blind_index = r.name_dob_blind_index
+                       AND (x.received_at < r.received_at OR (x.received_at = r.received_at AND x.id < r.id)))
+                    AS earlier_refusal_at
+             FROM registration_requests r
+             WHERE r.scout_year_id = ? AND r.status IN ('pending', 'accepted', 'encoded')
+             ORDER BY r.received_at ASC, r.id ASC"
         );
         $stmt->execute([$scoutYearId]);
 
@@ -1013,10 +1018,43 @@ class RegistrationRequestRepository
                 nameDobBlindIndex: (string) $row['name_dob_blind_index'],
                 birthDate: $row['status'] === RegistrationRequest::STATUS_PENDING
                     ? $this->encryption->decrypt($row['birth_date_encrypted'], 'registration_requests.birth_date')
-                    : null
+                    : null,
+                earlierRefusalAt: DateInput::fromStorage(
+                    isset($row['earlier_refusal_at']) ? (string) $row['earlier_refusal_at'] : null
+                )
             ),
             $stmt->fetchAll(\PDO::FETCH_ASSOC)
         );
+    }
+
+    /**
+     * Whether a request of the same child, filed earlier in the same year,
+     * was refused (issue #1936): what the fiche says under a request the
+     * automatic acceptance leaves to a person, and what the acceptance
+     * re-checks once the request is locked. A refused later duplicate does
+     * not count. `at` is the date of that decision, null when none is
+     * recorded (an imported refusal): the filing date would be a wrong
+     * answer to « refusée le … ».
+     *
+     * @return array{at: ?\DateTimeImmutable}|null null when there is none
+     */
+    public function findEarlierRefusal(RegistrationRequest $request): ?array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT COUNT(*), MAX(x.decided_at)
+             FROM registration_requests r
+             JOIN registration_requests x ON x.scout_year_id = r.scout_year_id
+                 AND x.name_dob_blind_index = r.name_dob_blind_index AND x.status = 'refused'
+                 AND (x.received_at < r.received_at OR (x.received_at = r.received_at AND x.id < r.id))
+             WHERE r.id = ?"
+        );
+        $stmt->execute([$request->id]);
+        $row = $stmt->fetch(\PDO::FETCH_NUM);
+        if ($row === false || (int) $row[0] === 0) {
+            return null;
+        }
+
+        return ['at' => DateInput::fromStorage(is_string($row[1]) ? $row[1] : null)];
     }
 
     /**

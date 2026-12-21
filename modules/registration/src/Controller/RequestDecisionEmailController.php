@@ -17,6 +17,7 @@ use Modules\Registration\Repository\DecisionEmail;
 use Modules\Registration\Repository\RegistrationRequestRepository;
 use Modules\Registration\Service\DecisionEmailPanel;
 use Modules\Registration\Service\RegistrationException;
+use Modules\Registration\Service\RequestDecisionService;
 use Modules\Registration\Service\RequestEmailService;
 use Twig\Environment;
 
@@ -37,7 +38,8 @@ class RequestDecisionEmailController extends AbstractController
         protected Environment $twig,
         private RegistrationRequestRepository $requestRepository,
         private RequestEmailService $emailService,
-        private ScoutYearService $scoutYearService
+        private ScoutYearService $scoutYearService,
+        private RequestDecisionService $decisionService
     ) {
     }
 
@@ -90,6 +92,8 @@ class RequestDecisionEmailController extends AbstractController
         $scoutYear = $this->scoutYearService->findById($registrationRequest->scoutYearId);
 
         try {
+            // A past year is consultation only: no decision e-mail leaves (issue #1936).
+            $this->decisionService->assertDecidableYear($registrationRequest);
             $decision = $this->emailService->sendFromRequestPage(
                 $registrationRequest,
                 $action,

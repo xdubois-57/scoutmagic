@@ -35,6 +35,8 @@ use Core\View\DateFilterExtension;
  * - a request filed **before the date of effect** is left aside — never
  *   accepted automatically, and never a reason to stop: it is judged as if
  *   accepted by every request behind it, so taking those leaves its place;
+ * - so is a request whose child already has a request **refused** this
+ *   year (issue #1936): a person said no once, a person decides again;
  * - the first other request that is not « Oui » ends the slot — « Peut-
  *   être » and « Non » are never accepted automatically;
  * - so does a ranked « Oui » that would take the slot past its capacity,
@@ -247,6 +249,11 @@ class AutomaticAcceptancePolicy
             }
             // Filed before the date of effect: left aside, never a stop.
             if ($entry->receivedAt === null || $entry->receivedAt < $effectiveFrom) {
+                continue;
+            }
+            // A person already refused this child this year (issue #1936):
+            // left to a person too, and no more a stop than the date above.
+            if ($entry->earlierRefusalAt !== null) {
                 continue;
             }
             if ($entry->level !== SlotMath::LEVEL_YES) {
