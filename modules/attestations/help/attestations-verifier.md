@@ -17,10 +17,9 @@ vérifier. Ensuite, plus rien ne rapproche les deux : le document s'appelle
 « Attestation fiscale 2025 » sur la page de son membre, et rien n'y indique
 quel nom est imprimé à l'intérieur.
 
-L'appariement se fait sur le nom, parce que c'est la seule information que
-le document porte. Il couvre toutes les années scoutes : une attestation
-fiscale concerne souvent quelqu'un qui a quitté l'unité entre-temps, et
-c'est cette famille-là qui en a le plus besoin.
+L'appariement se fait sur le nom, la seule information que le document
+porte, et couvre toutes les années scoutes : une attestation fiscale
+concerne souvent quelqu'un qui a quitté l'unité entre-temps.
 
 ## Contrôler le découpage
 
@@ -30,9 +29,12 @@ fichier déposé, ni celle d'une autre ligne. C'est la façon de vérifier un
 découpage décalé avant de publier : le nom lu peut être juste et les pages
 appartenir au voisin.
 
-Le bouton est là sur toutes les lignes, appariées ou non, et il ne change
-rien au lot : ni la sélection, ni le rattachement. Chaque ouverture d'une
-attestation rattachée à un membre est consignée au journal.
+Le bouton est là sur toutes les lignes et ne change rien au lot : ni la
+sélection, ni le rattachement. Chaque ouverture d'une attestation rattachée
+à un membre est consignée au journal.
+
+Une attestation plus longue ou plus courte que les autres est signalée :
+ouvrez son PDF.
 
 ## Les lignes à traiter
 
@@ -41,11 +43,14 @@ jamais à votre place — choisissez le bon membre dans la liste, puis
 « Rattacher ». Le compteur « à traiter » retombe à zéro quand il ne reste
 plus rien à décider.
 
+**Plusieurs noms** : les pages citent plusieurs membres, le découpage est
+peut-être décalé. Jamais cochée d'avance : ouvrez le PDF, puis choisissez
+le bon membre.
+
 **Non apparié** : aucun membre de ce nom. Sans membre, il n'y a ni page où
 déposer le document, ni destinataire.
 
-Ces deux lignes restent affichées quel que soit le filtre : ce sont
-justement celles qu'il ne faut pas perdre de vue.
+Ces lignes restent affichées quel que soit le filtre.
 
 ## Choisir ce qui part
 

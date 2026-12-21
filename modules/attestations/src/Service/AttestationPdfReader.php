@@ -23,20 +23,25 @@ use Smalot\PdfParser\Parser;
  * directory and hands back a structure, which is what makes it testable
  * against a committed fixture.
  *
- * **The size of a document is DETECTED, never asked for.** The reader takes
- * the first text field of page 1 and walks forward until it meets it again;
- * that distance is how many pages one certificate occupies. No setting to
- * get wrong, no assumption about the federation's template, and the
- * mechanism survives a certificate that grows from one page to two.
+ * **Where a certificate starts is DETECTED, never asked for.** The reader
+ * takes the first text field of page 1 — the marker — and every page that
+ * opens with the same field starts a certificate; the pages after it, up to
+ * the next marker, belong to it. No setting to get wrong, no assumption about
+ * the federation's template, and certificates of different lengths in one
+ * file (an annex for some members only, issue #1931) are cut where they
+ * really begin rather than every N pages. The size the screen shows is the
+ * most frequent one; a certificate that differs from it is flagged there.
  *
- * **It refuses rather than guesses.** If the page count is not a multiple
- * of the detected size, nothing is produced at all
- * (PageCountMismatchException). A split one page out of step would give
- * every family the next family's certificate — the worst thing this feature
- * can do, and nothing downstream would ever catch it: each certificate sits
- * on a member's page under a title that says nothing about whose name is
- * printed inside, so the mismatch is invisible unless somebody opens one and
- * reads it.
+ * **It never gives one family another's certificate, and never decides
+ * between two names.** Every text field of a certificate's pages is looked up
+ * in the directory, not just the first match: when the pages name two
+ * different members (a split that swallowed a neighbour's page, a payer who
+ * is also a member), the certificate is read as a conflict — every candidate
+ * kept, nobody pre-ticked, a human decides after opening the PDF. A split one
+ * page out of step would otherwise send the next family's certificate, and
+ * nothing downstream would ever catch it: each certificate sits on a
+ * member's page under a title that says nothing about whose name is printed
+ * inside.
  *
  * **Matching runs over every text field of the certificate's pages**, not
  * just the first: the name sits wherever the template put it, and the only
@@ -60,8 +65,7 @@ class AttestationPdfReader
     }
 
     /**
-     * @throws AttestationsException        when the file cannot be read as a PDF
-     * @throws PageCountMismatchException   when the arithmetic does not fall right
+     * @throws AttestationsException when the file cannot be read as a PDF
      */
     public function analyze(string $pdfPath, MemberNameDirectory $directory): PdfAnalysis
     {
@@ -74,50 +78,76 @@ class AttestationPdfReader
             );
         }
 
-        $pagesPerDocument = $this->detectPagesPerDocument($pages);
-
-        if ($pageCount % $pagesPerDocument !== 0) {
-            throw new PageCountMismatchException($pageCount, $pagesPerDocument);
-        }
+        $ranges = $this->documentRanges($pages);
 
         $attestations = [];
-        for ($first = 1; $first <= $pageCount; $first += $pagesPerDocument) {
-            $last = $first + $pagesPerDocument - 1;
+        foreach ($ranges as [$first, $last]) {
             $attestations[] = $this->readOne($pages, $first, $last, $directory);
         }
 
-        return new PdfAnalysis($pageCount, $pagesPerDocument, $attestations);
+        return new PdfAnalysis($pageCount, self::mostFrequentSize($ranges), $attestations);
     }
 
     /**
-     * The first text field of page 1, met again.
+     * Where each certificate starts: every page whose first text field is
+     * page 1's. The pages in between belong to the certificate they follow.
      *
-     * When it never recurs, the whole file is ONE certificate — which is
-     * exactly right for a single-member document, and is what the previous
-     * site did. It is also the one shape a reader should look at twice: a
-     * ninety-page file arriving as a single line is visible at a glance on
-     * the verification screen, which is where a human is meant to catch
-     * what a parser cannot decide.
+     * When page 1 has no text, or the marker never recurs, the whole file is
+     * ONE certificate — exactly right for a single-member document, and the
+     * one shape a reader should look at twice: a ninety-page file arriving as
+     * a single line is visible at a glance on the verification screen, which
+     * is where a human is meant to catch what a parser cannot decide.
      *
      * @param list<list<string>> $pages
+     *
+     * @return list<array{0: int, 1: int}> 1-based inclusive [first, last] page of each certificate
      */
-    private function detectPagesPerDocument(array $pages): int
+    private function documentRanges(array $pages): array
     {
+        $count = count($pages);
         $marker = $this->firstField($pages[0] ?? []);
         if ($marker === null) {
-            return count($pages);
+            return [[1, $count]];
         }
 
-        // $pages is 0-based, so the index at which the marker recurs IS the
-        // number of pages the first certificate occupied: a marker met
-        // again at index 2 means pages 0 and 1 were one certificate.
-        for ($index = 1; $index < count($pages); $index++) {
+        $starts = [1];
+        for ($index = 1; $index < $count; $index++) {
             if ($this->firstField($pages[$index]) === $marker) {
-                return $index;
+                $starts[] = $index + 1;
             }
         }
 
-        return count($pages);
+        $ranges = [];
+        foreach ($starts as $position => $first) {
+            $last = isset($starts[$position + 1]) ? $starts[$position + 1] - 1 : $count;
+            $ranges[] = [$first, $last];
+        }
+
+        return $ranges;
+    }
+
+    /**
+     * The size most certificates have; the smaller one when two sizes are
+     * equally frequent, so the figure does not depend on the order of the file.
+     *
+     * @param list<array{0: int, 1: int}> $ranges
+     */
+    private static function mostFrequentSize(array $ranges): int
+    {
+        $frequency = [];
+        foreach ($ranges as [$first, $last]) {
+            $size = $last - $first + 1;
+            $frequency[$size] = ($frequency[$size] ?? 0) + 1;
+        }
+
+        $best = 0;
+        foreach ($frequency as $size => $times) {
+            if ($best === 0 || $times > $frequency[$best] || ($times === $frequency[$best] && $size < $best)) {
+                $best = $size;
+            }
+        }
+
+        return $best;
     }
 
     /**
@@ -131,6 +161,11 @@ class AttestationPdfReader
     ): ReadAttestation
     {
         $fallback = null;
+        // Every distinct set of members a field of this certificate resolves
+        // to, keyed by the set: two fields naming the same members agree, two
+        // fields naming different ones are the conflict this method exists to
+        // surface.
+        $found = [];
 
         for ($page = $firstPage; $page <= $lastPage; $page++) {
             $fields = array_slice($pages[$page - 1], 0, self::MAX_FIELDS_PER_PAGE);
@@ -144,7 +179,8 @@ class AttestationPdfReader
                 foreach (self::candidates($text) as $candidate) {
                     $memberIds = $directory->lookup($candidate);
                     if ($memberIds !== []) {
-                        return new ReadAttestation($firstPage, $lastPage, $candidate, $memberIds);
+                        $found[implode(',', $memberIds)] ??= [$candidate, $memberIds];
+                        continue 2;
                     }
                 }
 
@@ -159,7 +195,19 @@ class AttestationPdfReader
             }
         }
 
-        return new ReadAttestation($firstPage, $lastPage, $fallback, []);
+        if ($found === []) {
+            return new ReadAttestation($firstPage, $lastPage, $fallback, []);
+        }
+
+        $names = array_column($found, 0);
+        if (count($found) === 1) {
+            return new ReadAttestation($firstPage, $lastPage, $names[0], array_values($found)[0][1]);
+        }
+
+        $union = array_values(array_unique(array_merge(...array_column($found, 1))));
+        sort($union);
+
+        return new ReadAttestation($firstPage, $lastPage, implode(' / ', $names), $union, true);
     }
 
     /**

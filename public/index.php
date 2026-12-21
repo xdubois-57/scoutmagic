@@ -9068,7 +9068,6 @@ if ($isEnabled('attestations')) {
                 $encryptedFileStorageService,
                 $journalService
             ),
-            $journalService,
             $storagePath
         )
     );

@@ -7,7 +7,6 @@ namespace Tests\Modules\Attestations\Service;
 use Modules\Attestations\Service\AttestationPdfReader;
 use Modules\Attestations\Service\AttestationsException;
 use Modules\Attestations\Service\MemberNameDirectory;
-use Modules\Attestations\Service\PageCountMismatchException;
 use Modules\Attestations\Value\MatchState;
 use PHPUnit\Framework\TestCase;
 use Tests\Modules\Attestations\AttestationsTestHelper;
@@ -148,31 +147,154 @@ class AttestationPdfReaderTest extends TestCase
     }
 
     /**
-     * The guard rail. 9 pages against a 2-page certificate is not a
-     * rounding problem: a split one page out of step gives every family the
-     * next family's certificate, so nothing at all is produced.
+     * Issue #1931, case A of the ticket: the first certificate has an annex,
+     * the next two do not (2 + 1 + 1 = 4 pages). The old fixed slices of two
+     * pages accepted it with the second certificate holding the third
+     * member's page too.
      */
-    public function testAPageCountThatIsNotAMultipleRefusesEverything(): void
+    public function testACertificateWithAnAnnexIsCutWhereEachOneBegins(): void
     {
-        $pages = [];
-        for ($i = 0; $i < 4; $i++) {
-            $pages[] = ['ATTESTATION FISCALE', 'Personne ' . $i];
-            $pages[] = ['ANNEXE', 'Personne ' . $i];
-        }
-        $pages[] = ['ATTESTATION FISCALE', 'Personne orpheline'];
-
-        $path = AttestationsTestHelper::writeTemporaryPdf($pages);
+        $path = AttestationsTestHelper::writeTemporaryPdf([
+            ['ATTESTATION FISCALE', 'VANDENBRANDE Margaux'],
+            ['ANNEXE', 'suite'],
+            ['ATTESTATION FISCALE', 'Sacha MEUNIER'],
+            ['ATTESTATION FISCALE', 'Timéo ROSKAM'],
+        ]);
 
         try {
-            $this->reader->analyze($path, $this->directory());
-            $this->fail('A page count that is not a multiple must be refused.');
-        } catch (PageCountMismatchException $e) {
-            $this->assertSame(9, $e->pageCount);
-            $this->assertSame(2, $e->pagesPerDocument);
-            $this->assertSame(1, $e->remainder());
-            // The screen shows the subtraction; the sentence carries it.
-            $this->assertStringContainsString('9 pages', $e->getMessage());
-            $this->assertStringContainsString('Rien n\'a été produit', $e->getMessage());
+            $analysis = $this->reader->analyze($path, $this->directory());
+
+            $this->assertSame(4, $analysis->pageCount);
+            $this->assertSame(
+                ['1–2', '3', '4'],
+                array_map(static fn($a): string => $a->pageRangeLabel(), $analysis->attestations)
+            );
+            $this->assertSame(
+                [1, 2, 3],
+                array_map(static fn($a): ?int => $a->matchedMemberId(), $analysis->attestations)
+            );
+            $this->assertSame(0, $analysis->pendingCount());
+            // The size the screen shows is the most frequent one.
+            $this->assertSame(1, $analysis->pagesPerDocument);
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    /** Case B of the ticket: two certificates have a second annex page (2 + 3 + 2 + 3). */
+    public function testCertificatesOfTwoAndThreePagesAreEachCutWhole(): void
+    {
+        $path = AttestationsTestHelper::writeTemporaryPdf([
+            ['ATTESTATION FISCALE', 'VANDENBRANDE Margaux'],
+            ['ANNEXE', 'suite'],
+            ['ATTESTATION FISCALE', 'Sacha MEUNIER'],
+            ['ANNEXE', 'suite'],
+            ['ANNEXE 2', 'fin'],
+            ['ATTESTATION FISCALE', 'Timéo ROSKAM'],
+            ['ANNEXE', 'suite'],
+            ['ATTESTATION FISCALE', 'Zoé HERREMANS'],
+            ['ANNEXE', 'suite'],
+            ['ANNEXE 2', 'fin'],
+        ]);
+
+        try {
+            $analysis = $this->reader->analyze($path, $this->directory());
+
+            $this->assertSame(
+                ['1–2', '3–5', '6–7', '8–10'],
+                array_map(static fn($a): string => $a->pageRangeLabel(), $analysis->attestations)
+            );
+            $this->assertSame([1, 2, 3], $analysis->matchedMemberIds());
+            // Two sizes equally frequent: the smaller one, whatever the order.
+            $this->assertSame(2, $analysis->pagesPerDocument);
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    /** A file whose last certificate is one page shorter is no longer a refusal. */
+    public function testATotalThatIsNotAMultipleIsNoLongerRefused(): void
+    {
+        $path = AttestationsTestHelper::writeTemporaryPdf([
+            ['ATTESTATION FISCALE', 'VANDENBRANDE Margaux'],
+            ['ANNEXE', 'suite'],
+            ['ATTESTATION FISCALE', 'Sacha MEUNIER'],
+            ['ANNEXE', 'suite'],
+            ['ATTESTATION FISCALE', 'Timéo ROSKAM'],
+        ]);
+
+        try {
+            $analysis = $this->reader->analyze($path, $this->directory());
+
+            $this->assertCount(3, $analysis->attestations);
+            $this->assertSame('5', $analysis->attestations[2]->pageRangeLabel());
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    /**
+     * The cross-check, whatever the cut: a certificate whose pages name two
+     * different members is never matched, never pre-ticked, and keeps both as
+     * candidates — it is what a cut that swallowed a neighbour's page looks
+     * like when the marker was missing from that page.
+     */
+    public function testACertificateNamingTwoMembersIsAConflictAndKeepsBothCandidates(): void
+    {
+        $path = AttestationsTestHelper::writeTemporaryPdf([
+            ['ATTESTATION FISCALE', 'VANDENBRANDE Margaux'],
+            ['ANNEXE', 'Sacha MEUNIER'],
+            ['ATTESTATION FISCALE', 'Timéo ROSKAM'],
+        ]);
+
+        try {
+            $analysis = $this->reader->analyze($path, $this->directory());
+            $first = $analysis->attestations[0];
+
+            $this->assertSame(MatchState::Conflict, $first->state());
+            $this->assertNull($first->matchedMemberId());
+            $this->assertSame([1, 2], $first->memberIds);
+            $this->assertTrue($first->mixedNames);
+            $this->assertSame('VANDENBRANDE Margaux / Sacha MEUNIER', $first->readName);
+            // The conflict needs a human; the clean neighbour is untouched.
+            $this->assertSame(1, $analysis->pendingCount());
+            $this->assertSame(3, $analysis->attestations[1]->matchedMemberId());
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    /** The same member named on several pages of one certificate is not a conflict. */
+    public function testTheSameNameOnEveryPageOfACertificateIsNotAConflict(): void
+    {
+        $path = AttestationsTestHelper::writeTemporaryPdf([
+            ['ATTESTATION FISCALE', 'VANDENBRANDE Margaux'],
+            ['ANNEXE', 'Margaux VANDENBRANDE'],
+        ]);
+
+        try {
+            $analysis = $this->reader->analyze($path, $this->directory());
+
+            $this->assertSame(MatchState::Matched, $analysis->attestations[0]->state());
+            $this->assertFalse($analysis->attestations[0]->mixedNames);
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    /** A homonym and a second member on one certificate: all three are candidates. */
+    public function testAHomonymAndAnotherMemberOnOneCertificateAreAllCandidates(): void
+    {
+        $path = AttestationsTestHelper::writeTemporaryPdf([
+            ['ATTESTATION FISCALE', 'Zoé HERREMANS'],
+            ['ANNEXE', 'Sacha MEUNIER'],
+        ]);
+
+        try {
+            $line = $this->reader->analyze($path, $this->directory())->attestations[0];
+
+            $this->assertSame(MatchState::Conflict, $line->state());
+            $this->assertSame([2, 11, 12], $line->memberIds);
         } finally {
             @unlink($path);
         }

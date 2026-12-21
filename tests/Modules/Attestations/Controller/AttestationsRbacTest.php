@@ -234,21 +234,23 @@ class AttestationsRbacTest extends TestCase
     }
 
     /**
-     * The refusal is a state on the page, not a flash: it has three numbers
-     * and a subtraction to show. A reader who only sees « le découpage a
-     * échoué » redeposits the same file.
+     * Issue #1931: certificates of unequal length are deposited, cut where
+     * each one begins, and the verification screen names the ones that differ
+     * from the usual length — and the one whose pages name two members.
      */
-    public function testAPageCountThatIsNotAMultipleRendersTheRefusalWithItsNumbers(): void
+    public function testACertificateOfUnusualLengthIsFlaggedOnTheVerificationScreen(): void
     {
         AuthSession::login(1, 'chef-unite@test.be', 'admin');
+        AttestationsTestHelper::createMember($this->pdo, $this->scoutYearId, 'Margaux', 'Vandenbrande');
+        AttestationsTestHelper::createMember($this->pdo, $this->scoutYearId, 'Sacha', 'Meunier');
+        AttestationsTestHelper::createMember($this->pdo, $this->scoutYearId, 'Timéo', 'Roskam');
 
-        $pages = [];
-        for ($i = 0; $i < 3; $i++) {
-            $pages[] = ['ATTESTATION FISCALE', 'Personne ' . $i];
-            $pages[] = ['ANNEXE', 'suite'];
-        }
-        $pages[] = ['ATTESTATION FISCALE', 'orpheline'];
-        $path = AttestationsTestHelper::writeTemporaryPdf($pages);
+        $path = AttestationsTestHelper::writeTemporaryPdf([
+            ['ATTESTATION FISCALE', 'Sacha MEUNIER'],
+            ['ATTESTATION FISCALE', 'Timéo ROSKAM'],
+            ['ATTESTATION FISCALE', 'VANDENBRANDE Margaux'],
+            ['ANNEXE', 'Sacha MEUNIER'],
+        ]);
 
         try {
             $response = $this->post($path, [
@@ -257,17 +259,18 @@ class AttestationsRbacTest extends TestCase
                 'label' => 'Attestation fiscale 2025',
             ]);
 
-            $body = (string) preg_replace('/\s+/', ' ', (string) $response->getBody());
+            $this->assertSame(302, $response->getStatusCode(), (string) $response->getBody());
 
-            $this->assertSame(200, $response->getStatusCode());
-            $this->assertStringContainsString('Découpage impossible', $body);
-            // Static template text, so it is not escaped — the numbers are
-            // what matter, and a reader who sees the remainder goes back to
-            // the federation instead of redepositing the same file.
-            $this->assertStringContainsString("7 n'est pas un multiple de 2", $body);
-            $this->assertStringContainsString('reste 1', $body);
-            // And nothing was produced.
-            $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM attestation_batches')->fetchColumn());
+            $screen = $this->frontController()->handle(
+                new Request('GET', (string) $response->getHeaders()['Location'], [], [], [], [])
+            );
+            $body = (string) preg_replace('/\s+/', ' ', (string) $screen->getBody());
+
+            $this->assertStringContainsString('id="attestations-size-deviations"', $body);
+            $this->assertStringContainsString('1 attestation a une longueur différente des autres', $body);
+            $this->assertStringContainsString('Cette attestation compte 2 pages, les autres en général 1.', $body);
+            $this->assertStringContainsString('Plusieurs noms', $body);
+            $this->assertSame(1, substr_count($body, 'data-size-deviation'));
         } finally {
             @unlink($path);
         }
@@ -471,7 +474,6 @@ class AttestationsRbacTest extends TestCase
                     $fileStorage,
                     $journal
                 ),
-                $journal,
                 $this->storageRoot
             )
         );

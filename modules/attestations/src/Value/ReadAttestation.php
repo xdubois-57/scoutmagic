@@ -18,6 +18,11 @@ namespace Modules\Attestations\Value;
  * because the count IS the state (see MatchState): none, one, or several.
  * Collapsing several to one here would move the silent-wrong-family choice
  * from the old site's parser into this one.
+ *
+ * `$mixedNames` is the other way a line is not a match: the certificate's own
+ * pages name two different members (issue #1931), which is what a split that
+ * swallowed a neighbour's page looks like. `$memberIds` is then every member
+ * named, `$readName` every name read, and the state is MatchState::Conflict.
  */
 final class ReadAttestation
 {
@@ -30,17 +35,24 @@ final class ReadAttestation
      *                                no usable text at all
      * @param list<int>    $memberIds every members.id this name resolves
      *                                to, ascending, without duplicates
+     * @param bool         $mixedNames true when the pages name different
+     *                                members; never pre-ticked, never matched
      */
     public function __construct(
         public readonly int $firstPage,
         public readonly int $lastPage,
         public readonly ?string $readName,
-        public readonly array $memberIds
+        public readonly array $memberIds,
+        public readonly bool $mixedNames = false
     ) {
     }
 
     public function state(): MatchState
     {
+        if ($this->mixedNames) {
+            return MatchState::Conflict;
+        }
+
         return match (count($this->memberIds)) {
             0 => MatchState::Unmatched,
             1 => MatchState::Matched,
@@ -51,7 +63,7 @@ final class ReadAttestation
     /** The single matched member, or null when there is not exactly one. */
     public function matchedMemberId(): ?int
     {
-        return count($this->memberIds) === 1 ? $this->memberIds[0] : null;
+        return !$this->mixedNames && count($this->memberIds) === 1 ? $this->memberIds[0] : null;
     }
 
     public function pageCount(): int
