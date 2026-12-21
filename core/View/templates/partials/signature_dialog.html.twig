@@ -51,6 +51,10 @@
   default `confirmed`): what the signer must state before signing, which
   the module checks again on the server — Locations, without Ghostscript,
   asks the manager to confirm the copy as they opened it (issue #1532).
+  `confirmation_disabled` (default false) renders that box hidden and
+  disabled — posted by nothing, required by nothing — for a page whose
+  script shows it only once the signer's choice calls for it (Locations,
+  issue #1947: countersigning the pages without their annotations).
   `submit_label` names the footer button (default « Signer le document »):
   « Ma signature » records a signature rather than signing anything, and
   says « Enregistrer la signature » (issue #1356). An attribute
@@ -86,6 +90,7 @@
     submit_label: submit_label|default('Signer le document'),
     confirmation: confirmation|default(''),
     confirmation_name: confirmation_name|default('confirmed'),
+    confirmation_disabled: confirmation_disabled|default(false),
 } only %}
     {% block body %}
         <form method="post" action="{{ action }}" id="{{ form_id }}" enctype="multipart/form-data"
@@ -97,9 +102,9 @@
                 <input type="hidden" name="{{ name }}" value="{{ value }}">
             {% endfor %}
             {% if confirmation %}
-                <div class="form-check mb-3" data-signature-confirmation>
+                <div class="form-check mb-3" data-signature-confirmation{% if confirmation_disabled %} hidden{% endif %}>
                     <input class="form-check-input" type="checkbox" name="{{ confirmation_name }}" value="1"
-                           id="{{ id }}-confirmation" required>
+                           id="{{ id }}-confirmation" required{% if confirmation_disabled %} disabled{% endif %}>
                     <label class="form-check-label" for="{{ id }}-confirmation">{{ confirmation }}</label>
                 </div>
             {% endif %}

@@ -160,4 +160,8 @@
        panel re-rendered under a fetch may bring the step. #}
     <script src="{{ asset('/assets/js/signature-pad.js') }}" defer></script>
     <script src="{{ asset('/assets/js/signature-dialog.js') }}" defer></script>
+    {# Prepares a PDF copy for its countersignature, in the browser when the
+       server cannot (_review_copy.html.twig, #1947). MuPDF.js is loaded by
+       its worker only then, never with the page. #}
+    <script src="{{ asset('/assets/js/rental-review-copy.js') }}" defer></script>
 {% endblock %}

@@ -310,12 +310,28 @@ final est inscrite au journal de la signature.
 
 **Sans Ghostscript pour le PHP du site** (ligne « Ghostscript (PHP du
 site) » de Santé de l'hébergement), ou quand il échoue sur ce fichier
-(l'échec est noté au journal), la copie s'ouvre sans ses annotations
-ni ses champs remplis, et c'est ainsi qu'elle est contresignée : il faut
-l'avoir ouverte, puis cocher dans la fenêtre de signature que vous la
-contresignez telle qu'elle s'affiche. Une signature manquante se voit
-alors avant de signer — refusez la copie en demandant un scan ou une
-photo du contrat signé.
+(l'échec est noté au journal), **c'est le navigateur du gestionnaire qui
+prépare la copie**, au clic sur « Ouvrir la copie reçue » : MuPDF.js, une
+bibliothèque chargée seulement à ce moment-là (environ 3 Mo compressés),
+dessine les annotations et les champs remplis dans les pages, et le site
+vérifie le résultat avant de le garder comme copie à contresigner. La page
+propose alors « Ouvrir la copie à contresigner » et « Ouvrir la copie
+reçue telle quelle » : comparez-les avant de contresigner — le fichier
+vient du navigateur, le site vérifie qu'il est un PDF lisible, pas qu'il
+dit la même chose que l'original. La fenêtre de signature demande donc de
+confirmer que vous l'avez ouverte et comparée à la copie reçue, même si
+c'est le navigateur d'un autre gestionnaire qui l'a préparée.
+
+Si le navigateur échoue aussi, la page le dit et propose « Réessayer » et,
+en dernier recours, « Contresigner sans les annotations » : la copie est
+alors contresignée sans ses annotations ni ses champs remplis, ce qu'il
+faut confirmer dans la fenêtre de signature après l'avoir ouverte. Une
+signature manquante se voit avant de signer — refusez plutôt la copie en
+demandant un scan ou une photo du contrat signé.
+
+Le navigateur prépare la copie sur Chrome, Edge et Firefox pour
+ordinateur ; sur iPhone et iPad, ce n'est pas encore vérifié
+(`docs/rental-browser-flattening-checks.md`).
 
 Une copie qui donnerait un contrat de plus de 20 Mo est refusée : il ne
 passerait pas par e-mail.

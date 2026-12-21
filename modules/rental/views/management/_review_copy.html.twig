@@ -1,0 +1,57 @@
+{#
+  The review copy of a renter's PDF, prepared for its countersignature
+  (#1947): the status area public/assets/js/rental-review-copy.js fills,
+  beside the « Ouvrir la copie… » link that carries
+  `data-review-copy-open` and the copy's `data-document-id`.
+
+  The link opens RentalManagementController::signedCopyForReview(), which
+  makes the review copy with Ghostscript. Where it cannot — Ghostscript
+  absent from the host, or failing on this file — the script flattens the
+  renter's PDF in the browser with MuPDF.js, sends the result to
+  /mes-locations/copie-aplatie and shows the copy to countersign beside the
+  original. When the browser fails too, « Réessayer » starts again, and
+  « Contresigner sans les annotations » keeps the pages as they are: the
+  signature dialog then asks for the stronger confirmation it renders
+  hidden and disabled here (`confirmation_disabled`). A copy the browser
+  prepared asks for a confirmation too, in its own words: the script puts
+  the sentence that fits (`data-confirm-pages`, `data-confirm-browser`,
+  _review_confirmation.html.twig) in the box's label.
+
+  Rendered only for a PDF the review copy is not made of yet
+  (`review.pdf` and no `review.reviewFileId`): a photo opens as it came,
+  and a copy already prepared opens through the link alone. Without
+  JavaScript the link still works where Ghostscript does, and the page
+  says the rest (RentalSignedContractService::reviewFileOf()).
+
+  Requires `copy`, `review` (RentalSignedContractService::reviewState()),
+  `asset`, `booking` and `dialog_id` (the countersignature dialog's id).
+#}
+{% import '@rental/management/_review_confirmation.html.twig' as confirmations %}
+{% if review and review.pdf and review.reviewFileId is null %}
+    <div class="small mt-2" data-review-copy
+         data-document-id="{{ copy.id }}"
+         data-asset-id="{{ asset.id }}"
+         data-booking-id="{{ booking.id }}"
+         data-dialog="{{ dialog_id }}"
+         data-prepare-url="/mes-locations/copie-preparer"
+         data-flatten-url="/mes-locations/copie-aplatie"
+         data-worker-url="{{ asset('/assets/js/pdf-flatten-worker.js') }}"
+         data-mupdf-url="/assets/vendor/mupdf/mupdf.js"
+         data-confirm-pages="{{ confirmations.text('pages')|e('html_attr') }}"
+         data-confirm-browser="{{ confirmations.text('browser')|e('html_attr') }}">
+        {{ csrf_field()|raw }}
+        <output class="d-block mb-0" data-review-copy-status aria-live="polite" hidden></output>
+        <div class="alert alert-warning py-2 px-3 mt-2 mb-0" data-review-copy-failed hidden>
+            <p class="mb-2" data-review-copy-error></p>
+            <div class="d-flex flex-wrap gap-2">
+                <button type="button" class="btn btn-sm btn-primary" data-review-copy-retry>Réessayer</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-review-copy-without>Contresigner sans les annotations</button>
+            </div>
+            <p class="mb-0 mt-2 text-body-secondary">
+                Sans les annotations, la copie est contresignée telle que ses pages s'affichent, sans les signatures,
+                tampons ou champs remplis que le locataire y a ajoutés à l'écran. Vous pouvez aussi refuser la copie
+                et demander au locataire un autre fichier.
+            </p>
+        </div>
+    </div>
+{% endif %}

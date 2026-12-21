@@ -24,6 +24,8 @@ use Modules\Rental\Document\RentalDocument;
 use Modules\Rental\Repository\RentalAsset;
 use Modules\Rental\Repository\RentalDocumentRepository;
 use Modules\Rental\Support;
+use setasign\Fpdi\Fpdi;
+use setasign\Fpdi\PdfParser\StreamReader;
 
 /**
  * The contract's two signatures (#708, IT-16).
@@ -96,6 +98,31 @@ class RentalSignedContractService
 
     /** What the added page says of a copy that answers no contract the site sent. */
     private const NO_CONTRACT = "Aucun contrat envoyé par le site ne se rattache à cette copie.";
+
+    /** Who drew a signed copy's review copy (#1947, `rental_documents.review_source`). */
+    public const REVIEW_GHOSTSCRIPT = 'ghostscript';
+    public const REVIEW_BROWSER = 'browser';
+    /** Both engines failed: the pages without their annotations, by the manager's choice. */
+    public const REVIEW_PAGES = 'pages';
+
+    /**
+     * What countersigning a review copy asks the manager to confirm
+     * (reviewConfirmation()): the pages without their annotations, or pages
+     * a browser drew.
+     */
+    public const CONFIRM_PAGES = 'pages';
+    public const CONFIRM_BROWSER = 'browser';
+
+    /** What the manager is told on opening a PDF only their browser can flatten (#1947). */
+    private const NEEDS_BROWSER_FLATTENING = "Cette copie doit d'abord être préparée dans votre navigateur, "
+        . 'avec JavaScript activé : sur la page de la réservation, cliquez sur « Ouvrir la copie reçue ».';
+
+    /** What the manager is told when the flattening their browser sent back cannot be used (#1947). */
+    private const BROWSER_REVIEW_UNUSABLE = "La copie préparée par votre navigateur n'est pas exploitable. "
+        . 'Réessayez, ou contresignez la copie sans ses annotations.';
+
+    /** What the manager is told when the copy changed under the page that prepared it (#1947). */
+    private const COPY_CHANGED = 'La copie reçue a changé depuis le chargement de la page : rechargez-la.';
 
     /** What the manager is told when a copy cannot be made into pages to countersign. */
     private const UNREADABLE_PDF = "Ce PDF n'a pas pu être repris pour y ajouter la contresignature. Refusez la copie "
@@ -539,7 +566,8 @@ class RentalSignedContractService
         AccountSignature $signature,
         ?int $actorMemberId,
         \DateTimeImmutable $now,
-        bool $reviewConfirmed = false
+        bool $reviewConfirmed = false,
+        ?int $expectedReviewFileId = null
     ): RentalDocument {
         // The account's own name, never a totem (issue #825); « un
         // gestionnaire » when the account has none.
@@ -548,10 +576,14 @@ class RentalSignedContractService
 
         // The review copy, made before any lock (#1532): Ghostscript may
         // take seconds on a long scan, and nothing has to wait for it. Made
-        // here only when Ghostscript draws it — without, the manager must
-        // have opened it first, which made it. The copy is checked again,
-        // and its review read again, under the locks.
-        $this->prepareReview($this->pendingCopyOf($booking, $documentId), false);
+        // here only when Ghostscript draws it — otherwise the manager must
+        // have prepared it first (#1947). The copy is checked again, and its
+        // review read again, under the locks.
+        $pending = $this->pendingCopyOf($booking, $documentId);
+        $pendingPath = $this->copyPath($pending);
+        if (self::isPdf($pendingPath) && $this->usableReview($pending) === null) {
+            $this->ghostscriptReview($booking, $pending, $pendingPath);
+        }
 
         // Decided, assembled and filed under the booking's lock: a second
         // countersignature, or a refusal, of the same copy waits, then finds
@@ -577,6 +609,7 @@ class RentalSignedContractService
             $now,
             $fileName,
             $reviewConfirmed,
+            $expectedReviewFileId,
             &$writtenPath,
             &$finalSha256
         ): RentalDocument {
@@ -592,6 +625,7 @@ class RentalSignedContractService
                     $now,
                     $fileName,
                     $reviewConfirmed,
+                    $expectedReviewFileId,
                     &$writtenPath,
                     &$finalSha256
                 ): RentalDocument {
@@ -601,7 +635,7 @@ class RentalSignedContractService
                     // gone, a PDF that cannot be read — keeps nothing.
                     $this->signatures->rememberIfAsked($signature, $now);
                     $path = $this->copyPath($copy);
-                    $review = $this->reviewToCountersign($copy, $path, $reviewConfirmed);
+                    $review = $this->reviewToCountersign($copy, $path, $reviewConfirmed, $expectedReviewFileId);
 
                     // A replacement contract signs the project's terms, not the
                     // booking's: its countersignature page says those.
@@ -801,7 +835,7 @@ class RentalSignedContractService
      * fitted on a page otherwise — and the page the unit signs on, as one
      * PDF.
      *
-     * @param array{fileId: int, path: string, flattened: bool}|null $review
+     * @param array{fileId: int, path: string, flattened: bool, source: ?string}|null $review
      * @throws RentalException when the copy cannot be read, or the result is too heavy to send
      */
     private function assemble(
@@ -918,86 +952,340 @@ class RentalSignedContractService
         ];
     }
 
-    // ── The review copy (#1532) ─────────────────────────────────────────
+    // ── The review copy (#1532, #1947) ──────────────────────────────────
 
     /**
      * The file a manager opens to review a copy waiting for an answer
-     * (#1532): its review copy for a PDF — made now when it does not exist
-     * yet, with Ghostscript when the host has it, else from its pages as
-     * they are — and the file itself for a photo or a scan.
+     * (#1532): its review copy for a PDF — drawn now by Ghostscript when it
+     * does not exist yet and the host has it — and the file itself for a
+     * photo or a scan. A PDF Ghostscript cannot draw is flattened in the
+     * manager's browser instead (#1947), which this GET cannot do: the
+     * manager is sent back to the page that can.
      *
-     * @throws RentalException when the copy is no longer waiting, or cannot be read
+     * @throws RentalException when the copy is no longer waiting, cannot be
+     *         read, or must first be prepared in the browser
      */
     public function reviewFileOf(RentalBooking $booking, int $documentId): int
     {
-        $copy = $this->pendingCopyOf($booking, $documentId);
-
-        return $this->prepareReview($copy, true)['fileId'] ?? $copy->fileId;
-    }
-
-    /**
-     * Whether countersigning this copy asks the manager to confirm the
-     * review copy they opened (#1532): a PDF whose review copy is, or will
-     * be, its pages without their annotations and fields: kept so
-     * (`review_flattened` false — Ghostscript absent or failed on this
-     * file), or, before any is made, no Ghostscript on this host. A copy
-     * whose Ghostscript run fails at its first opening asks it from then on.
-     * For the signature dialog, which then shows the box to tick.
-     */
-    public function reviewNeedsConfirmation(RentalDocument $copy): bool
-    {
-        if ($copy->reviewFileId !== null) {
-            return !$copy->reviewFlattened;
+        $prepared = $this->prepareForReview($booking, $documentId);
+        if ($prepared['fileId'] === null) {
+            throw new RentalException(self::NEEDS_BROWSER_FLATTENING);
         }
-        $path = $this->documents->readablePath($copy);
 
-        return $path !== null && self::isPdf($path) && !$this->pdfRewriter->ghostscriptAvailable();
+        return $prepared['fileId'];
     }
 
     /**
-     * A PDF copy's review copy, made and kept when it does not exist yet —
-     * drawn by Ghostscript, or, when it is absent or fails on the file and
-     * `$withoutGhostscript` allows it, from its pages as they are. Null for
-     * a photo or a scan, and for a PDF with no review copy that this call
-     * may not make (`makeReview()`).
+     * Prepares a copy for its review (#1947), and says what the page does
+     * next.
      *
-     * Made outside every lock, then kept under the booking's: two managers
-     * opening the copy at once keep the first, and the second's file goes.
+     * A photo or a scan is reviewed as it came: `ready`, its own file. A
+     * PDF is `ready` with a usable review copy — kept from before, or drawn
+     * now by Ghostscript. When Ghostscript is absent or fails, the answer is
+     * `browser`: the page flattens the original with MuPDF.js and sends the
+     * result to keepBrowserReview(). FPDI is never asked first to read the
+     * original: a file it cannot read is exactly one the browser may still
+     * flatten. Only with `$withoutAnnotations` — the manager's choice once
+     * both engines failed — are the pages imported as they are, kept
+     * unflattened (`REVIEW_PAGES`) and countersigned after a confirmation.
      *
-     * @return array{fileId: int, path: string, flattened: bool}|null
+     * @return array{
+     *     state: 'ready'|'browser', fileId: ?int, flattened: bool, confirmation: ?string, originalFileId: int
+     * }
      * @throws RentalException
      */
-    private function prepareReview(RentalDocument $copy, bool $withoutGhostscript): ?array
+    public function prepareForReview(RentalBooking $booking, int $documentId, bool $withoutAnnotations = false): array
     {
+        $copy = $this->pendingCopyOf($booking, $documentId);
         $path = $this->copyPath($copy);
         if (!self::isPdf($path)) {
-            return null;
-        }
-        $existing = $this->existingReview($copy);
-        if ($existing !== null) {
-            return $existing;
+            return [
+                'state' => 'ready',
+                'fileId' => $copy->fileId,
+                'flattened' => true,
+                'confirmation' => null,
+                'originalFileId' => $copy->fileId,
+            ];
         }
 
-        $made = $this->makeReview($copy, $path, $withoutGhostscript);
-        if ($made === null) {
+        // Ghostscript first, even for the last resort: the page offers it
+        // after any failure, a network one included, and the pages kept
+        // without their annotations are never replaced by a drawing.
+        $review = $this->usableReview($copy) ?? $this->ghostscriptReview($booking, $copy, $path);
+        if ($review === null && $withoutAnnotations) {
+            $review = $this->keepReview(
+                $booking,
+                $copy,
+                $this->importedPages(null, $path),
+                false,
+                self::REVIEW_PAGES
+            );
+        }
+        if ($review === null) {
+            return [
+                'state' => 'browser',
+                'fileId' => null,
+                'flattened' => false,
+                'confirmation' => null,
+                'originalFileId' => $copy->fileId,
+            ];
+        }
+
+        return [
+            'state' => 'ready',
+            'fileId' => $review['fileId'],
+            'flattened' => $review['flattened'],
+            'confirmation' => self::confirmationOf($review),
+            'originalFileId' => $copy->fileId,
+        ];
+    }
+
+    /**
+     * Keeps the review copy the manager's browser flattened with MuPDF.js
+     * (#1947), and answers it as prepareForReview() does.
+     *
+     * The bytes are untrusted: the page that sent them could have sent
+     * anything. What is checked is what can be: the copy is still waiting
+     * and is still the file the browser was given (`$originalFileId`), the
+     * bytes are a PDF within the size a signed contract may weigh, they
+     * carry no optional content (FPDI would show a hidden layer; the
+     * worker re-writes such a file), and FPDI imports every page of them —
+     * the pages kept are FPDI's own re-rendering, as for Ghostscript's
+     * output. None of that proves the pages show what the renter's do: the
+     * manager opens this review copy before countersigning it, and the
+     * original stays beside it, untouched.
+     *
+     * A flattened review copy already kept — Ghostscript's, or another
+     * manager's browser's — is kept rather than replaced. An unflattened
+     * one (made before #1947, or the pages without their annotations) is
+     * replaced: the countersignature then refuses a page that opened the
+     * previous one (`$expectedReviewFileId`).
+     *
+     * @return array{state: 'ready', fileId: int, flattened: bool, confirmation: ?string, originalFileId: int}
+     * @throws RentalException
+     */
+    public function keepBrowserReview(
+        RentalBooking $booking,
+        int $documentId,
+        int $originalFileId,
+        string $bytes
+    ): array {
+        $copy = $this->pendingCopyOf($booking, $documentId);
+        if ($copy->fileId !== $originalFileId) {
+            throw new RentalException(self::COPY_CHANGED);
+        }
+        if (!self::isPdf($this->copyPath($copy))) {
+            throw new RentalException("Cette copie n'est pas un PDF : elle se relit telle qu'elle est arrivée.");
+        }
+        if (
+            strlen($bytes) > self::MAX_SIGNED_CONTRACT_BYTES
+            || !str_starts_with($bytes, '%PDF-')
+            || str_contains($bytes, '/OCProperties')
+        ) {
+            throw new RentalException(self::BROWSER_REVIEW_UNUSABLE);
+        }
+        // The browser's pages only where the server cannot draw its own:
+        // on a host where Ghostscript draws this copy, its drawing is kept
+        // and the bytes posted are not.
+        $drawn = $this->usableReview($copy) ?? $this->ghostscriptReview($booking, $copy, $this->copyPath($copy));
+        if ($drawn !== null && $drawn['flattened']) {
+            return [
+                'state' => 'ready',
+                'fileId' => $drawn['fileId'],
+                'flattened' => true,
+                'confirmation' => self::confirmationOf($drawn),
+                'originalFileId' => $copy->fileId,
+            ];
+        }
+        try {
+            $pdf = $this->importedPages($bytes);
+        } catch (RentalException $e) {
+            throw new RentalException(self::BROWSER_REVIEW_UNUSABLE, 0, $e);
+        }
+        $this->assertSamePageCount($this->copyPath($copy), $pdf);
+
+        $review = $this->keepReview($booking, $copy, $pdf, true, self::REVIEW_BROWSER);
+        $this->journal->log(
+            'rental',
+            'rental_signed_copy_flattened_in_browser',
+            'info',
+            "Une copie signée a été aplatie dans le navigateur du gestionnaire (MuPDF.js) : Ghostscript était "
+                . 'absent ou en échec.',
+            [
+                'booking_id' => $copy->bookingId,
+                'document_id' => $copy->id,
+                'review_file_id' => $review['fileId'],
+                'review_sha256' => hash_file('sha256', $review['path']) ?: null,
+            ]
+        );
+
+        return [
+            'state' => 'ready',
+            'fileId' => $review['fileId'],
+            'flattened' => $review['flattened'],
+            'confirmation' => self::confirmationOf($review),
+            'originalFileId' => $copy->fileId,
+        ];
+    }
+
+    /**
+     * What the countersignature step shows of a waiting copy (#1947),
+     * without making anything: whether it is a PDF, and the review copy it
+     * already has that can be countersigned — flattened, or the pages
+     * without their annotations once the manager chose so. A review copy
+     * made unflattened before #1947 is not one: the copy is prepared again.
+     *
+     * @return array{pdf: bool, reviewFileId: ?int, flattened: bool}
+     */
+    public function reviewState(RentalDocument $copy): array
+    {
+        $path = $this->documents->readablePath($copy);
+        $pdf = $path !== null && self::isPdf($path);
+        try {
+            $review = $pdf ? $this->usableReview($copy) : null;
+        } catch (RentalException) {
+            // Stored but unreadable for now: not prepared again over it —
+            // opening it or countersigning says what is wrong.
+            $review = ['fileId' => (int) $copy->reviewFileId, 'flattened' => $copy->reviewFlattened];
+        }
+
+        return [
+            'pdf' => $pdf,
+            'reviewFileId' => $review !== null ? $review['fileId'] : null,
+            'flattened' => $review !== null && $review['flattened'],
+        ];
+    }
+
+    /**
+     * What countersigning this copy asks the manager to confirm about the
+     * review copy they opened (#1532, #1947), or null when nothing:
+     * `CONFIRM_PAGES` for the pages without their annotations and fields,
+     * which the manager chose once neither Ghostscript nor their browser
+     * could draw them; `CONFIRM_BROWSER` for pages a manager's browser
+     * drew — bytes the server cannot check against the renter's, which
+     * another manager may have sent.
+     */
+    public function reviewConfirmation(RentalDocument $copy): ?string
+    {
+        if ($copy->reviewFileId === null || !self::isUsableReview($copy)) {
             return null;
         }
-        [$pdf, $flattened] = $made;
+
+        return self::confirmationOf(['flattened' => $copy->reviewFlattened, 'source' => $copy->reviewSource]);
+    }
+
+    /**
+     * What a review copy asks to be confirmed, as reviewConfirmation() says.
+     *
+     * @param array{flattened: bool, source: ?string} $review
+     */
+    private static function confirmationOf(array $review): ?string
+    {
+        if (!$review['flattened']) {
+            return self::CONFIRM_PAGES;
+        }
+
+        return $review['source'] === self::REVIEW_BROWSER ? self::CONFIRM_BROWSER : null;
+    }
+
+    /**
+     * A review copy that can be reviewed and countersigned: flattened by
+     * either engine, or kept unflattened by the manager's choice. An
+     * unflattened one with no source was made before #1947, when a host
+     * without Ghostscript imported the pages silently: never reused.
+     */
+    private static function isUsableReview(RentalDocument $copy): bool
+    {
+        return $copy->reviewFlattened || $copy->reviewSource === self::REVIEW_PAGES;
+    }
+
+    /**
+     * The usable review copy a copy has, when its file is still there.
+     *
+     * @return array{fileId: int, path: string, flattened: bool, source: ?string}|null
+     * @throws RentalException
+     */
+    private function usableReview(RentalDocument $copy): ?array
+    {
+        return self::isUsableReview($copy) ? $this->existingReview($copy) : null;
+    }
+
+    /**
+     * A review copy drawn by Ghostscript and kept, or null when the host
+     * has none or it failed on this file — said in the journal then.
+     *
+     * @return array{fileId: int, path: string, flattened: bool, source: ?string}|null
+     * @throws RentalException
+     */
+    private function ghostscriptReview(RentalBooking $booking, RentalDocument $copy, string $path): ?array
+    {
+        if (!$this->pdfRewriter->ghostscriptAvailable()) {
+            return null;
+        }
+        $drawn = $this->pdfRewriter->rewriteForImport((string) file_get_contents($path));
+        if ($drawn === null) {
+            $this->noteNotFlattened($copy);
+
+            return null;
+        }
+
+        return $this->keepReview($booking, $copy, $this->importedPages($drawn), true, self::REVIEW_GHOSTSCRIPT);
+    }
+
+    /**
+     * Stores a review copy made outside every lock, then keeps it under the
+     * booking's: two managers preparing the copy at once keep the first
+     * flattened one, and the other's file goes. A flattened copy replaces
+     * an unflattened one — the browser's, not Ghostscript's over the pages
+     * the manager chose; an unflattened one replaces nothing usable. The
+     * copy must still be waiting for its answer then — a countersignature,
+     * a refusal or a change of the booking finished meanwhile leaves the
+     * review it had alone.
+     *
+     * @return array{fileId: int, path: string, flattened: bool, source: ?string}
+     * @throws RentalException
+     */
+    private function keepReview(
+        RentalBooking $booking,
+        RentalDocument $copy,
+        string $pdf,
+        bool $flattened,
+        string $source
+    ): array {
         $fileId = $this->documents->storeReviewCopy($pdf, 'copie-relue-' . $copy->id . '.pdf', $copy->bookingId);
 
         // Every file stored here ends up linked to its copy or removed: a
-        // copy gone meanwhile, a write that fails, or a review copy another
-        // opening kept first leaves nothing behind.
+        // copy gone or changed meanwhile, a write that fails, or a review
+        // copy another opening kept first leaves nothing behind.
+        $replaced = null;
         try {
             $kept = $this->documentRepository->withBookingLocked(
                 $copy->bookingId,
-                function () use ($copy, $fileId, $flattened): ?array {
+                function () use ($booking, $copy, $fileId, $flattened, $source, &$replaced): ?array {
+                    // Still waiting for its answer, checked again: the work
+                    // before this lock took seconds. A copy moved to another
+                    // booking meanwhile (RentalCommunicationService) keeps
+                    // the checks that need no booking.
                     $fresh = $this->documentRepository->findById($copy->id);
-                    if ($fresh === null || $fresh->type !== DocumentType::SIGNED_COPY) {
+                    if ($fresh === null || $fresh->type !== DocumentType::SIGNED_COPY || $fresh->isRefused()) {
                         throw new RentalException("Cette copie n'existe pas.");
                     }
-                    $theirs = $this->existingReview($fresh);
-                    if ($theirs !== null) {
+                    if ($fresh->bookingId === $booking->id) {
+                        $fresh = $this->pendingCopyOf($booking, $copy->id);
+                    } elseif ($fresh->isSuperseded() || $this->finalContract($fresh->bookingId) !== null) {
+                        throw new RentalException('Cette copie a déjà reçu une réponse.');
+                    }
+                    if ($fresh->fileId !== $copy->fileId) {
+                        throw new RentalException(self::COPY_CHANGED);
+                    }
+                    $theirs = $this->usableReview($fresh);
+                    // Ghostscript's drawing, begun before the manager chose
+                    // the pages without their annotations, does not replace
+                    // them: a form that never saw it, which posts no review
+                    // id, would countersign it unseen.
+                    $chosenOnThePage = $source === self::REVIEW_GHOSTSCRIPT
+                        && $fresh->reviewSource === self::REVIEW_PAGES;
+                    if ($theirs !== null && ($theirs['flattened'] || !$flattened || $chosenOnThePage)) {
                         return $theirs;
                     }
                     // The file was stored for the booking the copy had when
@@ -1005,7 +1293,8 @@ class RentalSignedContractService
                     // copy has now, in the same statement that links it —
                     // a copy moved in between (RentalCommunicationService)
                     // must not leave it readable by the booking it left.
-                    $this->documentRepository->setReview($copy->id, $fileId, $flattened);
+                    $this->documentRepository->setReview($copy->id, $fileId, $flattened, $source);
+                    $replaced = $fresh->reviewFileId;
 
                     return null;
                 }
@@ -1019,22 +1308,24 @@ class RentalSignedContractService
 
             return $kept;
         }
-        // A review copy whose file had gone is replaced, and its row with it.
-        if ($copy->reviewFileId !== null) {
-            $this->documents->discardUnusedUpload($copy->reviewFileId);
+        // The review copy this one replaces — gone, unflattened, or made
+        // before #1947 — goes with its row.
+        if ($replaced !== null && $replaced !== $fileId) {
+            $this->documents->discardUnusedUpload($replaced);
         }
 
         return [
             'fileId' => $fileId,
             'path' => (string) $this->documents->readableFilePath($fileId),
             'flattened' => $flattened,
+            'source' => $source,
         ];
     }
 
     /**
      * The review copy a copy has, when its file is still there.
      *
-     * @return array{fileId: int, path: string, flattened: bool}|null
+     * @return array{fileId: int, path: string, flattened: bool, source: ?string}|null
      */
     private function existingReview(RentalDocument $copy): ?array
     {
@@ -1051,78 +1342,72 @@ class RentalSignedContractService
         }
 
         return $path !== null
-            ? ['fileId' => $copy->reviewFileId, 'path' => $path, 'flattened' => $copy->reviewFlattened]
+            ? [
+                'fileId' => $copy->reviewFileId,
+                'path' => $path,
+                'flattened' => $copy->reviewFlattened,
+                'source' => $copy->reviewSource,
+            ]
             : null;
     }
 
     /**
-     * The review copy a countersignature assembles, under the locks: the one
-     * kept — made by `prepareReview()` before them, or when the manager
-     * opened the copy. Unflattened (no Ghostscript, or it failed), it is the pages without their
-     * annotations, and it is countersigned only once the manager has opened
-     * it and confirmed it. Null for a photo or a scan.
+     * The review copy a countersignature assembles, under the locks: the
+     * usable one kept — drawn by Ghostscript before them, or prepared when
+     * the manager opened the copy. It must be the one the manager's page
+     * opened (`$expectedReviewFileId`, when the page says), so a review copy
+     * replaced meanwhile — a browser's flattening of a copy another manager
+     * had opened unflattened — is never signed unseen. Unflattened, it is
+     * countersigned only once confirmed, as is one a browser drew. Null for
+     * a photo or a scan.
      *
-     * @return array{fileId: int, path: string, flattened: bool}|null
+     * @return array{fileId: int, path: string, flattened: bool, source: ?string}|null
      * @throws RentalException
      */
-    private function reviewToCountersign(RentalDocument $copy, string $path, bool $confirmed): ?array
-    {
+    private function reviewToCountersign(
+        RentalDocument $copy,
+        string $path,
+        bool $confirmed,
+        ?int $expectedReviewFileId
+    ): ?array {
         if (!self::isPdf($path)) {
             return null;
         }
-        $review = $this->existingReview($copy);
+        $review = $this->usableReview($copy);
         if ($review === null) {
             throw new RentalException(
-                "Ouvrez d'abord la copie reçue : vous contresignez la copie telle qu'elle s'affiche alors."
+                $copy->reviewFileId !== null
+                    ? 'Cette copie doit être préparée à nouveau : ouvrez-la, relisez-la, puis contresignez-la.'
+                    : "Ouvrez d'abord la copie reçue : vous contresignez la copie telle qu'elle s'affiche alors."
             );
         }
-        if (!$review['flattened'] && !$confirmed) {
+        // A review copy the manager's browser made, or the pages without
+        // their annotations, is countersigned only from the page that
+        // opened it: a form loaded before it was prepared carries no id.
+        // Ghostscript's is the server's own drawing of the original, made
+        // by countersign() itself where nobody opened it.
+        $boundToThePage = in_array($copy->reviewSource, [self::REVIEW_BROWSER, self::REVIEW_PAGES], true);
+        if (
+            ($expectedReviewFileId === null && $boundToThePage)
+            || ($expectedReviewFileId !== null && $expectedReviewFileId !== $review['fileId'])
+        ) {
             throw new RentalException(
-                "Confirmez avoir relu la copie telle qu'elle sera contresignée : ses annotations et ses "
-                    . "champs remplis n'ont pas pu y être dessinés et n'y figurent pas."
+                "La copie à contresigner a changé depuis que vous l'avez ouverte : rechargez la page, rouvrez-la et "
+                    . 'relisez-la avant de signer.'
+            );
+        }
+        $confirmation = self::confirmationOf($review);
+        if ($confirmation !== null && !$confirmed) {
+            throw new RentalException(
+                $confirmation === self::CONFIRM_BROWSER
+                    ? "Confirmez avoir ouvert la copie préparée par votre navigateur et l'avoir comparée à la "
+                        . "copie reçue : c'est elle qui sera contresignée."
+                    : "Confirmez avoir relu la copie telle qu'elle sera contresignée : ni le serveur ni votre "
+                        . "navigateur n'ont pu y dessiner ses annotations et ses champs remplis, qui n'y figurent pas."
             );
         }
 
         return $review;
-    }
-
-    /**
-     * The renter's pages as they will be countersigned, as one PDF, and
-     * whether Ghostscript drew their annotations and fields into them.
-     * Read back by FPDI here, so a file it could not assemble is refused
-     * now rather than at the countersignature.
-     *
-     * **Ghostscript never makes things worse than its absence.** When it
-     * is there but fails on this file — a non-zero exit, its timeout, « no
-     * page processed » — the pages are imported as they are, exactly as on
-     * a host without it: unflattened, so the manager confirms them. Only a
-     * file FPDI cannot read either is refused. Null when the pages would
-     * be unflattened and `$withoutGhostscript` does not allow it: the
-     * manager must open them first.
-     *
-     * @return array{0: string, 1: bool}|null
-     * @throws RentalException
-     */
-    private function makeReview(RentalDocument $copy, string $path, bool $withoutGhostscript): ?array
-    {
-        $ghostscript = $this->pdfRewriter->ghostscriptAvailable();
-        if ($ghostscript) {
-            $drawn = $this->pdfRewriter->rewriteForImport((string) file_get_contents($path));
-            if ($drawn !== null) {
-                return [$this->importedPages($drawn), true];
-            }
-            $this->noteNotFlattened($copy);
-        }
-        if ($withoutGhostscript) {
-            return [$this->importedPages(null, $path), false];
-        }
-        // Ghostscript failed: a file FPDI cannot read either is refused now,
-        // with its reason; one it reads waits for the manager to open it.
-        if ($ghostscript) {
-            $this->importedPages(null, $path);
-        }
-
-        return null;
     }
 
     /**
@@ -1161,6 +1446,41 @@ class RentalSignedContractService
         self::assertSendable($pdf);
 
         return $pdf;
+    }
+
+    /**
+     * The browser's pages are as many as the original's, where FPDI can
+     * count those: a worker that dropped a page, or a POST made without
+     * one, is refused. An original FPDI cannot read — why Ghostscript was
+     * needed — is not counted, and the manager's comparison remains.
+     *
+     * @throws RentalException
+     */
+    private function assertSamePageCount(string $originalPath, string $pdf): void
+    {
+        $original = self::pageCount(fn(Fpdi $fpdi): int => $fpdi->setSourceFile($originalPath));
+        if ($original === null) {
+            return;
+        }
+        $stream = StreamReader::createByString($pdf);
+        if (self::pageCount(fn(Fpdi $fpdi): int => $fpdi->setSourceFile($stream)) !== $original) {
+            throw new RentalException(
+                "La copie préparée par votre navigateur n'a pas le même nombre de pages que la copie reçue. "
+                    . 'Réessayez, ou contresignez la copie sans ses annotations.'
+            );
+        }
+    }
+
+    /**
+     * @param \Closure(Fpdi): int $open
+     */
+    private static function pageCount(\Closure $open): ?int
+    {
+        try {
+            return $open(new Fpdi());
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /**

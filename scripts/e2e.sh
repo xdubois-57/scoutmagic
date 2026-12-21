@@ -248,6 +248,17 @@ command -v npm > /dev/null 2>&1 || { echo "ERROR: npm is required to run the E2E
     exit 1
 }
 
+# The libraries downloaded rather than committed (MuPDF.js, #1947 — see
+# scripts/fetch-vendored-assets.sh): the browser scenarios load them from
+# public/assets/vendor/ like a release does. The one download this script
+# makes, because it is the build's own step and not an install: verified
+# against package-lock.json's integrity, and skipped when the pinned
+# version is already there.
+"${REPO_ROOT}/scripts/fetch-vendored-assets.sh" || {
+    echo "ERROR: the downloaded browser libraries could not be fetched — see the message above." >&2
+    exit 1
+}
+
 # ---------------------------------------------------------------
 # 2. MySQL. Reuse whatever is already reachable; otherwise start a
 # throwaway container and remember to remove it in cleanup().

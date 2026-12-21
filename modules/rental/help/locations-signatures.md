@@ -40,9 +40,9 @@ signatures posées à l'écran et champs remplis compris. Puis choisissez :
   plus. Le locataire le reçoit par e-mail et peut déposer une autre copie ;
   ses dates restent bloquées au moins trois jours.
 
-Sans Ghostscript sur l'hébergement, ou s'il échoue sur ce fichier, la
-copie s'ouvre sans ses annotations ni ses champs remplis : ouvrez-la,
-puis confirmez-la en signant.
+Sans Ghostscript, votre navigateur prépare la copie : comparez-la à
+l'originale, puis cochez-le à la signature. S'il échoue : « Réessayer », ou « Contresigner sans les
+annotations ».
 
 ## Avec ou sans signature enregistrée
 

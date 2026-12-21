@@ -468,11 +468,12 @@ class RentalDocumentRepository implements AttachedFileRepository
      * Keeps a signed copy's review copy (#1532): the file the manager opens
      * and the countersignature assembles, and whether Ghostscript drew it.
      */
-    public function setReview(int $id, int $fileId, bool $flattened): void
+    public function setReview(int $id, int $fileId, bool $flattened, ?string $source = null): void
     {
-        $this->atomically(function () use ($id, $fileId, $flattened): void {
-            $this->pdo->prepare('UPDATE rental_documents SET review_file_id = ?, review_flattened = ? WHERE id = ?')
-                ->execute([$fileId, $flattened ? 1 : 0, $id]);
+        $this->atomically(function () use ($id, $fileId, $flattened, $source): void {
+            $this->pdo->prepare(
+                'UPDATE rental_documents SET review_file_id = ?, review_flattened = ?, review_source = ? WHERE id = ?'
+            )->execute([$fileId, $flattened ? 1 : 0, $source, $id]);
             // Owned by the booking the copy belongs to NOW — not the one it
             // had when the file was stored, should it have moved since.
             $this->alignReviewOwner($id);
@@ -759,7 +760,8 @@ class RentalDocumentRepository implements AttachedFileRepository
                 ? (int) $row['supplements_document_id']
                 : null,
             reviewFileId: isset($row['review_file_id']) ? (int) $row['review_file_id'] : null,
-            reviewFlattened: (int) ($row['review_flattened'] ?? 0) === 1
+            reviewFlattened: (int) ($row['review_flattened'] ?? 0) === 1,
+            reviewSource: isset($row['review_source']) ? (string) $row['review_source'] : null
         );
     }
 }

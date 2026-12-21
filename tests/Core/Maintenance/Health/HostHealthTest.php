@@ -627,7 +627,9 @@ final class HostHealthTest extends TestCase
         $absent = $this->line('site_ghostscript', $this->facts(siteGhostscript: false));
         $this->assertSame(HostCheck::STATE_DEGRADED, $absent->state);
         $this->assertStringContainsString('annotations', $absent->consequence);
-        $this->assertStringContainsString('confirmer', $absent->consequence);
+        // The manager's browser draws them instead (#1947); without it, a confirmation.
+        $this->assertStringContainsString('navigateur du gestionnaire', $absent->consequence);
+        $this->assertStringContainsString('confirmé', $absent->consequence);
         $this->assertStringContainsString('ghostscript', $absent->ask);
         // The cron having Ghostscript says nothing of the site's PHP.
         $this->assertTrue($this->line('pdf_compression', $this->facts(siteGhostscript: false))->isOk());

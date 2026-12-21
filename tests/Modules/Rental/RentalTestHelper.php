@@ -278,6 +278,7 @@ class RentalTestHelper
             refusal_reason TEXT,
             review_file_id INTEGER,
             review_flattened INTEGER,
+            review_source TEXT,
             fingerprint TEXT,
             superseded_at TEXT,
             contract_document_id INTEGER,

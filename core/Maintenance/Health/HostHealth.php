@@ -616,13 +616,16 @@ final class HostHealth
      * contract. It draws the annotations and filled fields of a PDF the
      * renter sent into its pages, so the contract signed by both parties
      * shows what the manager reviewed. **Not blocking**: without it the
-     * manager countersigns the pages as they stand, after confirming them.
+     * manager's browser draws them (MuPDF.js, #1947), and only when that
+     * fails too are the pages countersigned as they stand, once confirmed.
      */
     public static function siteGhostscript(?bool $available): HostCheck
     {
         $consequence = 'Sans Ghostscript pour le PHP du site, la copie signée d\'un contrat de location reçue en '
-            . 'PDF est relue et contresignée sans ses annotations ni ses champs remplis (une signature posée à '
-            . 'l\'écran, par exemple), et le gestionnaire doit le confirmer avant de contresigner.';
+            . 'PDF est préparée dans le navigateur du gestionnaire, plus lentement, pour que ses annotations et '
+            . 'ses champs remplis (une signature posée à l\'écran, par exemple) figurent dans le contrat '
+            . 'contresigné. Si le navigateur échoue aussi, le gestionnaire la contresigne sans eux, après '
+            . 'l\'avoir confirmé.';
         $ask = 'Installer Ghostscript (paquet « ghostscript », commande gs), exécutable par le PHP du site : '
             . 'proc_open ne doit pas figurer dans disable_functions.';
         if ($available === null) {

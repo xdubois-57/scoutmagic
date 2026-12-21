@@ -18,27 +18,39 @@
 
   « Ouvrir la copie reçue » opens the copy as it will be countersigned
   (#1532, RentalManagementController::signedCopyForReview()): the renter's
-  pages with their annotations and filled fields drawn in. Without
-  Ghostscript, or when it failed on the file, they come without them,
-  which the step says, and the dialog asks the manager to confirm it
-  (`needs_review_confirmation`, read from the stored review copy once it
-  exists).
+  pages with their annotations and filled fields drawn in — by Ghostscript,
+  or, without it or when it failed on the file, by the manager's browser
+  (_review_copy.html.twig, #1947). When both failed and the manager chose
+  to countersign the pages without them, the step says so and the dialog
+  asks the manager to confirm it (read from
+  the stored review copy; shown by the script when the choice is made on
+  this page). Pages a browser drew are confirmed too: the server cannot
+  check them against the renter's (`review_confirmation`, `pages` or
+  `browser`, _review_confirmation.html.twig). The dialog posts the review copy the manager opened
+  (`review_file_id`), so a copy prepared again since is not countersigned
+  unseen.
 
   Requires `contract_step`, `asset`, `booking` and `booking_url`.
 #}
+{% import '@rental/management/_review_confirmation.html.twig' as confirmations %}
 {% if contract_step %}
     {% set copy = contract_step.pending_copy %}
+    {% set review = contract_step.review|default(null) %}
     <div id="contresignature" class="mt-2 small" data-countersign-step>
         {% if copy %}
             <p class="mb-2">
                 Copie signée reçue le {{ copy.createdAt|date_fr }}.
                 {# The copy as it will be countersigned, never the file as it came (#1532). #}
-                <a href="{{ booking_url }}/copie-signee/{{ copy.id }}" target="_blank" rel="noopener">Ouvrir la copie reçue</a>
+                <a href="{{ booking_url }}/copie-signee/{{ copy.id }}" target="_blank" rel="noopener"
+                   data-review-copy-open data-document-id="{{ copy.id }}">Ouvrir la copie reçue</a>
             </p>
-            {% if contract_step.needs_review_confirmation|default(false) %}
-                <p class="text-body-secondary mb-2" data-review-without-ghostscript>
-                    Cette copie s'ouvre sans ses annotations ni ses champs remplis (Ghostscript absent de
-                    l'hébergement, ou en échec sur ce fichier) : c'est ainsi qu'elle sera contresignée.
+            {% include '@rental/management/_review_copy.html.twig' with {
+                copy: copy, review: review, asset: asset, booking: booking, dialog_id: 'countersign-' ~ copy.id,
+            } only %}
+            {% if contract_step.review_confirmation|default(null) == 'pages' %}
+                <p class="text-body-secondary mb-2" data-review-without-annotations>
+                    Cette copie s'ouvre sans ses annotations ni ses champs remplis : ni le serveur ni votre
+                    navigateur n'ont pu les y dessiner, et vous avez choisi de la contresigner ainsi.
                     Ouvrez-la avant de contresigner.
                 </p>
             {% endif %}
@@ -50,13 +62,17 @@
                 id: 'countersign-' ~ copy.id,
                 title: 'Valider et contresigner la copie',
                 action: '/mes-locations/contrat-contresigner',
-                fields: { asset_id: asset.id, booking_id: booking.id, booking_page: 'dashboard', document_id: copy.id },
+                fields: {
+                    asset_id: asset.id, booking_id: booking.id, booking_page: 'dashboard', document_id: copy.id,
+                    review_file_id: review ? review.reviewFileId : '',
+                },
                 consequence: "Vous validez cette copie et la contresignez : votre signature est ajoutée sur une dernière page, et le locataire reçoit le contrat signé par les deux parties.",
                 has_stored_signature: contract_step.has_signature,
                 manage_return: booking_url,
                 form_attributes: { 'data-async': 'off' },
-                confirmation: contract_step.needs_review_confirmation|default(false) ? "J'ai ouvert la copie reçue et je la contresigne telle qu'elle s'affiche : ses annotations et ses champs remplis n'ont pas pu y être dessinés et n'y figurent pas." : '',
+                confirmation: (review and review.pdf) or contract_step.review_confirmation|default(null) ? confirmations.text(contract_step.review_confirmation|default(null)) : '',
                 confirmation_name: 'review_confirmed',
+                confirmation_disabled: not contract_step.review_confirmation|default(null),
             } only %}
             <details class="mt-2">
                 <summary>Refuser la copie</summary>

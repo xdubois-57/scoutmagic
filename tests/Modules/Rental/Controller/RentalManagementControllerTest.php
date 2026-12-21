@@ -85,6 +85,13 @@ use Core\Member\Repository\MemberProfileRepository;
 class RentalManagementControllerTest extends TestCase
 {
 
+    /**
+     * Whether the host has no Ghostscript, for the copy-preparation tests
+     * that need the browser's path (#1947). Public: the rewriter below is
+     * an anonymous class, which cannot read a private one.
+     */
+    public static bool $withoutGhostscript = false;
+
     private \PDO $pdo;
     private Environment $twig;
     private RentalManagementController $controller;
@@ -123,6 +130,7 @@ class RentalManagementControllerTest extends TestCase
 
     protected function setUp(): void
     {
+        self::$withoutGhostscript = false;
         $this->pdo = DatabaseTestHelper::createTestDatabase();
         RentalTestHelper::createTables($this->pdo);
         $this->encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
@@ -363,7 +371,19 @@ class RentalManagementControllerTest extends TestCase
                 ),
                 $bookingAudit,
                 $this->recordingMailService(),
-                new \Core\Pdf\PdfCompressor($this->storagePath . '/temp'),
+                new class ($this->storagePath . '/temp') extends \Core\Pdf\PdfCompressor {
+                    public function ghostscriptAvailable(): bool
+                    {
+                        return !RentalManagementControllerTest::$withoutGhostscript && parent::ghostscriptAvailable();
+                    }
+
+                    public function rewriteForImport(string $content): ?string
+                    {
+                        return RentalManagementControllerTest::$withoutGhostscript
+                            ? null
+                            : parent::rewriteForImport($content);
+                    }
+                },
                 $journal,
                 // Records what the signer is told (issue #926, decision Q1).
                 $this->recordingNotifications(),
@@ -3952,6 +3972,198 @@ class RentalManagementControllerTest extends TestCase
         $this->assertSame(\Core\File\FilePublicIds::urlFor($copy->fileId), $photo->getHeaders()['Location'] ?? null);
     }
 
+    /**
+     * « Préparer la copie » (#1947) answers the page's script in JSON: a
+     * photo is ready as it came, with the original beside it.
+     */
+    public function testPreparingAPhotoCopyAnswersItReadyAsItCame(): void
+    {
+        $this->loginAsManager();
+        [$booking, $copy] = $this->bookingWithASignedCopy();
+
+        $response = $this->postAsync('/mes-locations/copie-preparer', 'prepareSignedCopy', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'document_id' => (string) $copy->id,
+        ]);
+
+        $this->assertSame(200, $response->getStatusCode());
+        $decoded = json_decode($response->getBody(), true);
+        $this->assertTrue($decoded['success']);
+        $this->assertSame('ready', $decoded['state']);
+        $this->assertSame($copy->fileId, $decoded['review_file_id']);
+        $this->assertSame(\Core\File\FilePublicIds::urlFor($copy->fileId), $decoded['review_url']);
+        $this->assertSame(\Core\File\FilePublicIds::urlFor($copy->fileId), $decoded['original_url']);
+        $this->assertSame($copy->fileId, $decoded['original_file_id']);
+    }
+
+    /**
+     * A copy of another document, or a booking the manager cannot reach,
+     * prepares nothing: the error reaches the page with the answer.
+     */
+    public function testPreparingADocumentThatIsNoPendingCopyIsRefused(): void
+    {
+        $this->loginAsManager();
+        [$booking] = $this->bookingWithASignedCopy();
+
+        $response = $this->postAsync('/mes-locations/copie-preparer', 'prepareSignedCopy', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'document_id' => '999999',
+        ]);
+
+        $decoded = json_decode($response->getBody(), true);
+        $this->assertFalse($decoded['success']);
+        $this->assertArrayNotHasKey('state', $decoded);
+    }
+
+    public function testPreparingACopyOfAnotherAssetsBookingIsNotFound(): void
+    {
+        $this->loginAsManager();
+        [$booking, $copy] = $this->bookingWithASignedCopy();
+
+        $response = $this->postAsync('/mes-locations/copie-preparer', 'prepareSignedCopy', [
+            'asset_id' => '999999',
+            'booking_id' => (string) $booking->id,
+            'document_id' => (string) $copy->id,
+        ]);
+
+        $this->assertSame(404, $response->getStatusCode());
+    }
+
+    public function testPreparingACopyWithoutAValidTokenChangesNothing(): void
+    {
+        $this->loginAsManager();
+        [$booking, $copy] = $this->bookingWithASignedCopy();
+
+        $response = $this->postAsync('/mes-locations/copie-preparer', 'prepareSignedCopy', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'document_id' => (string) $copy->id,
+            '_csrf_token' => 'forged',
+        ]);
+
+        $this->assertNotSame(200, $response->getStatusCode());
+        $this->assertStringNotContainsString('"state"', $response->getBody());
+    }
+
+    /**
+     * The browser's flattening is read only from a file PHP received with
+     * the request — a POST without one keeps nothing and says so.
+     */
+    public function testAFlattenedCopyThatDidNotArriveIsRefused(): void
+    {
+        $this->loginAsManager();
+        [$booking, $copy] = $this->bookingWithASignedCopy();
+
+        $response = $this->postAsync('/mes-locations/copie-aplatie', 'keepBrowserFlattenedCopy', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'document_id' => (string) $copy->id,
+            'original_file_id' => (string) $copy->fileId,
+        ]);
+
+        $decoded = json_decode($response->getBody(), true);
+        $this->assertFalse($decoded['success']);
+        $this->assertStringContainsString("n'est pas arrivée", (string) $decoded['message']);
+        $this->assertNull($this->signedContractService->pendingCopy($booking->id)?->reviewFileId);
+    }
+
+    public function testAFlattenedCopyForAnotherAssetsBookingIsNotFound(): void
+    {
+        $this->loginAsManager();
+        [$booking, $copy] = $this->bookingWithASignedCopy();
+
+        $response = $this->postAsync('/mes-locations/copie-aplatie', 'keepBrowserFlattenedCopy', [
+            'asset_id' => '999999',
+            'booking_id' => (string) $booking->id,
+            'document_id' => (string) $copy->id,
+            'original_file_id' => (string) $copy->fileId,
+        ]);
+
+        $this->assertSame(404, $response->getStatusCode());
+    }
+
+    /** @return array<string, array{string}> */
+    public static function copyPreparationRoutes(): array
+    {
+        return [
+            'prepare' => ['/mes-locations/copie-preparer'],
+            'keep the browser\'s copy' => ['/mes-locations/copie-aplatie'],
+        ];
+    }
+
+    /**
+     * The RBAC boundary of both routes (#1947): an anonymous visitor —
+     * one level below the `identified` module.json declares — is refused
+     * through the router, and nothing is prepared or kept for them.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('copyPreparationRoutes')]
+    public function testAnAnonymousVisitorCannotPrepareACopy(string $path): void
+    {
+        $this->loginAsManager();
+        [$booking, $copy] = $this->bookingWithASignedCopy();
+        AuthSession::logout();
+        $_SESSION = [];
+
+        $declared = null;
+        $manifest = json_decode(
+            (string) file_get_contents(dirname(__DIR__, 4) . '/modules/rental/module.json'),
+            true
+        );
+        foreach ($manifest['routes'] as $route) {
+            if ($route['path'] === $path && $route['method'] === 'POST') {
+                $declared = $route;
+            }
+        }
+        $this->assertNotNull($declared, "module.json declares no POST {$path}");
+        $router = new Router();
+        $router->addRoute(
+            'POST',
+            $path,
+            RentalManagementController::class,
+            (string) $declared['action'],
+            (string) $declared['role_min']
+        );
+        $body = [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'document_id' => (string) $copy->id,
+            'original_file_id' => (string) $copy->fileId,
+            'without_annotations' => '1',
+            '_csrf_token' => CsrfGuard::generateToken(),
+        ];
+        $_POST = $body;
+        $response = $this->dispatch($router, new Request('POST', $path, [], $body, [], []));
+
+        $this->assertContains($response->getStatusCode(), [302, 401, 403]);
+        $this->assertStringNotContainsString('"state"', $response->getBody());
+        $this->assertNull($this->signedContractService->pendingCopy($booking->id)?->reviewFileId);
+    }
+
+    /**
+     * Both routes are declared for an identified member, under the
+     * renter-space menu, as POSTs — what the page's script calls.
+     */
+    public function testTheCopyPreparationRoutesAreDeclaredAsPosts(): void
+    {
+        $manifest = json_decode(
+            (string) file_get_contents(dirname(__DIR__, 4) . '/modules/rental/module.json'),
+            true
+        );
+        $declared = [];
+        foreach ($manifest['routes'] as $route) {
+            $declared[$route['method'] . ' ' . $route['path']] = $route;
+        }
+        foreach (['/mes-locations/copie-preparer' => 'prepareSignedCopy',
+            '/mes-locations/copie-aplatie' => 'keepBrowserFlattenedCopy'] as $path => $action) {
+            $this->assertArrayHasKey('POST ' . $path, $declared);
+            $this->assertSame($action, $declared['POST ' . $path]['action'], $path);
+            $this->assertSame('identified', $declared['POST ' . $path]['role_min'] ?? null, $path);
+            $this->assertArrayNotHasKey('GET ' . $path, $declared);
+        }
+    }
+
     public function testOpeningAPdfCopyOpensItsReviewCopy(): void
     {
         exec('which gs 2>/dev/null', $out, $exit);
@@ -3988,6 +4200,58 @@ class RentalManagementControllerTest extends TestCase
         $this->assertNotSame($copy->fileId, $review);
         $this->assertSame(302, $response->getStatusCode());
         $this->assertSame(\Core\File\FilePublicIds::urlFor($review), $response->getHeaders()['Location'] ?? null);
+    }
+
+    /**
+     * The last resort, once both engines failed: `without_annotations=1`
+     * keeps the pages as FPDI imports them, which the dialog then asks the
+     * manager to confirm.
+     */
+    public function testPreparingWithoutAnnotationsKeepsThePagesAsTheyAre(): void
+    {
+        self::$withoutGhostscript = true;
+        $this->loginAsManager();
+        [$booking] = $this->bookingWithASignedCopy();
+        $photo = $this->signedContractService->pendingCopy($booking->id);
+        $this->assertNotNull($photo);
+        $this->refuse($booking, $photo->id);
+        $bytes = \Tests\AnnotatedPdf::signatureAsAnnotation('Lu et approuve');
+        $relative = 'rental/documents/' . bin2hex(random_bytes(8)) . '.pdf';
+        file_put_contents($this->storagePath . '/' . $relative, $bytes);
+        $copy = $this->signedContractService->receiveCopy(
+            $this->bookingRepository->findById($booking->id) ?? $booking,
+            $this->asset(),
+            $this->fileRepository->create(
+                $relative,
+                'copie.pdf',
+                'application/pdf',
+                strlen($bytes),
+                'identified',
+                'rental',
+                null
+            )
+        );
+
+        $response = $this->postAsync('/mes-locations/copie-preparer', 'prepareSignedCopy', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'document_id' => (string) $copy->id,
+            'without_annotations' => '1',
+        ]);
+
+        $decoded = json_decode($response->getBody(), true);
+        $this->assertTrue($decoded['success']);
+        $this->assertSame('ready', $decoded['state']);
+        $this->assertFalse($decoded['flattened']);
+        $this->assertSame(
+            \Modules\Rental\Service\RentalSignedContractService::CONFIRM_PAGES,
+            $decoded['confirmation'],
+            'the page shows the confirmation in the words that fit'
+        );
+        $this->assertSame(
+            \Modules\Rental\Service\RentalSignedContractService::REVIEW_PAGES,
+            $this->signedContractService->pendingCopy($booking->id)?->reviewSource
+        );
     }
 
     public function testSomeoneWhoManagesNothingCannotOpenTheCopy(): void

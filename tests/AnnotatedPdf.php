@@ -64,6 +64,25 @@ final class AnnotatedPdf
     }
 
     /**
+     * What a flattening makes of signatureAsAnnotation() (#1947): the same
+     * page with the signature drawn into its content, no annotation left —
+     * the shape of the PDF a manager's browser sends back, for the server
+     * tests that cannot run MuPDF.js (tests/js/pdf-flatten-worker.test.js
+     * runs the real one).
+     */
+    public static function signatureFlattened(string $signature): string
+    {
+        return self::pdf([
+            '<< /Type /Catalog /Pages 2 0 R >>',
+            '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            self::page(''),
+            self::stream('', "BT /F1 12 Tf 72 740 Td (Signature du locataire :) Tj ET\n"
+                . '0 0 0.6 rg BT /F1 16 Tf 72 700 Td (' . $signature . ') Tj ET'),
+            self::FONT,
+        ]);
+    }
+
+    /**
      * A filled form field with no appearance of its own: a reader draws
      * its value from the field (NeedAppearances).
      */
