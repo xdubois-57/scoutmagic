@@ -368,7 +368,12 @@ function nativeAdvisoryApplyRegister(array $candidates, array $register, string 
     foreach ($candidates as $id => $candidate) {
         $entry = $register[$id] ?? null;
         if ($entry !== null && $entry['verdict'] === 'not-applicable') {
-            $settled[$id] = 'non applicable';
+            // Settled, but said with the version it was analysed on: an
+            // analysis made on another engine is named in the report, for
+            // the maintainer to re-read, rather than silently carried over.
+            $settled[$id] = $entry['reviewed'] === $version
+                ? 'non applicable'
+                : 'non applicable, analysée sur ' . $entry['reviewed'] . ' — à revoir';
         } elseif ($entry !== null && version_compare($version, (string) ($entry['fixed_in'] ?? ''), '>=')) {
             $settled[$id] = 'corrigée en ' . $entry['fixed_in'];
         } else {
@@ -424,12 +429,20 @@ function nativeAdvisoryDebianPackage(callable $fetch): array
     $body = $fetch(NATIVE_ADVISORY_DEBIAN_URL);
     $tracker = $body === null ? null : json_decode($body, true);
     $package = is_array($tracker) ? ($tracker[NATIVE_ADVISORY_DEBIAN_PACKAGE] ?? null) : null;
-    if (!is_array($package) || $package === []) {
-        throw new NativeAdvisoryUnverified('the Debian security tracker did not answer, or lists no '
+    $usable = is_array($package) ? array_filter(
+        $package,
+        static fn (mixed $entry, mixed $id): bool => is_string($id) && str_starts_with($id, 'CVE-')
+            && is_array($entry) && is_array($entry['releases'] ?? null) && $entry['releases'] !== [],
+        ARRAY_FILTER_USE_BOTH
+    ) : [];
+    if ($usable === []) {
+        // An entry for the package with no CVE this script can judge
+        // (`{"error": …}`) is no more an answer than none at all.
+        throw new NativeAdvisoryUnverified('the Debian security tracker did not answer, or lists no CVE it tracks for '
             . NATIVE_ADVISORY_DEBIAN_PACKAGE . ' (' . NATIVE_ADVISORY_DEBIAN_URL . ')');
     }
 
-    return $package;
+    return $usable;
 }
 
 /**
@@ -443,10 +456,13 @@ function nativeAdvisoryCommand(string $root, callable $fetch): array
 {
     $library = INVENTORY_FETCHED_LIBRARIES[NATIVE_ADVISORY_LIBRARY];
     try {
-        $wasm = $root . '/node_modules/' . $library['npm'] . '/' . ($library['native'] ?? '');
-        $version = inventoryNativeEngineVersion($wasm);
+        // Only the version the lock pins, as npm ci installed it: that is
+        // the tarball build-artifact.sh downloads and ships, so a verdict
+        // about another installation would be about another engine.
+        $version = inventoryInstalledNativeEngine($root, $library);
         if ($version === null) {
-            throw new NativeAdvisoryUnverified('cannot read the MuPDF engine version from ' . $wasm . ' — run `npm ci` first');
+            throw new NativeAdvisoryUnverified('node_modules/' . $library['npm'] . ' is not the version package-lock.json pins,'
+                . ' or names no engine version — run `npm ci` first');
         }
         $register = nativeAdvisoryRegister($root . '/' . NATIVE_ADVISORY_REGISTER);
         $nvd = nativeAdvisoryNvdVerdicts(nativeAdvisoryNvdVulnerabilities($fetch), $version);

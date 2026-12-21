@@ -858,6 +858,10 @@ class RentalSignedContractService
         if ($review !== null) {
             try {
                 $document->addPdfPages($review['path']);
+            } catch (PdfBeyondLimits $e) {
+                // A review copy kept before the limits existed (#1955): the
+                // message says to refuse the copy and ask for a new one.
+                throw new RentalException(self::PDF_BEYOND_LIMITS, 0, $e);
             } catch (\Throwable $e) {
                 // @catch-unreachable the review copy was written by CountersignedContract itself (FPDF), a
                 // classic PDF this FPDI always reads; only a file altered on disk since would land here.
@@ -1476,9 +1480,18 @@ class RentalSignedContractService
     private function assertSamePages(string $originalPath, string $copy): void
     {
         try {
-            $original = PdfStructure::pageSizesOf((string) file_get_contents($originalPath));
+            $original = PdfStructure::pageSizesOf(
+                (string) file_get_contents($originalPath),
+                CountersignedContract::MAX_PAGES
+            );
         } catch (PdfStructureUnreadable) {
+            // FPDI cannot read the original — the case the browser exists
+            // for. The copy's own count and sides were limited when FPDI
+            // re-imported it (CountersignedContract); nothing compares it
+            // with an original nobody here can read.
             return;
+        } catch (PdfBeyondLimits $e) {
+            throw new RentalException(self::PDF_BEYOND_LIMITS, 0, $e);
         }
         try {
             $sizes = PdfStructure::pageSizesOf($copy);

@@ -64,6 +64,23 @@ final class PdfStructureTest extends TestCase
         $this->assertSame([[842.0, 595.0]], PdfStructure::pageSizesOf(self::pdf('', '/Rotate 90')));
     }
 
+    /**
+     * FPDI ignores /UserUnit; MuPDF folds it into the page size when it
+     * re-draws a document, so both sides of the comparison are scaled.
+     */
+    public function testAPageSizeIsScaledByItsUserUnit(): void
+    {
+        $this->assertSame([[1190.0, 1684.0]], PdfStructure::pageSizesOf(self::pdf('', '/UserUnit 2')));
+    }
+
+    public function testADocumentLongerThanAllowedIsRefusedBeforeItsPagesAreRead(): void
+    {
+        $this->assertCount(1, PdfStructure::pageSizesOf(self::pdf(), 1));
+
+        $this->expectException(\Modules\Rental\Document\PdfBeyondLimits::class);
+        PdfStructure::pageSizesOf(self::pdf(), 0);
+    }
+
     public function testWhatFpdiCannotReadIsNeverSaidClean(): void
     {
         $this->expectException(PdfStructureUnreadable::class);

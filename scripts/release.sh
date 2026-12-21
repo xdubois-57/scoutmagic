@@ -1326,7 +1326,7 @@ else
 fi
 
 if [[ "${SKIP_SECURITY_GATE}" -eq 1 ]]; then
-    echo "WARNING: --skip-security-gate used — composer audit, npm audit, open CodeQL findings and open Dependabot alerts were NONE of them checked for this release. Emergency use only: verify and resolve them immediately after publishing." >&2
+    echo "WARNING: --skip-security-gate used — composer audit, npm audit, the MuPDF engine's advisories, open CodeQL findings and open Dependabot alerts were NONE of them checked for this release. Emergency use only: verify and resolve them immediately after publishing." >&2
     SECURITY_GATE_REPORT_LINE="ignoré (\`--skip-security-gate\`) — à vérifier manuellement."
 else
     run_gate security "Security" check_security_gate

@@ -98,11 +98,17 @@ final class RentalFlattenWorkerControllerTest extends TestCase
         );
     }
 
-    public function testABracketedAddressIsAHost(): void
+    /**
+     * CSP's host-source grammar has no IPv6 literal: a policy naming
+     * `https://[::1]:8443/…` is not a source a browser matches, and would
+     * block MuPDF.js on a site reached by its address.
+     */
+    public function testABracketedAddressGetsTheSelfPolicyRatherThanAnUnmatchableSource(): void
     {
         $policy = $this->get(['HTTP_HOST' => '[::1]:8443', 'HTTPS' => 'on'])->getSecurityHeaders()['Content-Security-Policy'];
 
-        $this->assertStringContainsString('connect-src https://[::1]:8443/assets/vendor/mupdf/mupdf-wasm.wasm;', $policy);
+        $this->assertStringContainsString("script-src 'self' 'wasm-unsafe-eval'; connect-src 'self';", $policy);
+        $this->assertStringNotContainsString('[', $policy);
     }
 
     public function testTheRouteIsAGetForAnIdentifiedAccount(): void

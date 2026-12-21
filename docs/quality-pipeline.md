@@ -759,18 +759,6 @@ wording stops a weekly repeat of a divergence the issue already reports —
 unless the earlier report had no analysis and this week's has one, which
 is then added.
 
-The same workflow's second job, `native-engine` (issue #1955), runs the
-security gate's `scripts/check-native-advisories.php` every Monday too: the
-C engine inside MuPDF.js, its version read from the WebAssembly module that
-`npm ci` installs, against the NVD's version ranges and the Debian security
-tracker, with the applicability register `scripts/native-advisories.json`.
-It opens no issue — an applicable, unpatched flaw of a shipped component is
-reported as `SECURITY.md` says, not in the public tracker. A CVE that needs a
-decision, or a source that did not answer, turns the job red, and the
-scheduled run's failure notice is the signal. What to do then:
-`SECURITY.md` (update MuPDF.js first; otherwise write the analysis into the
-register). Blind to: a CVE neither source has published yet, and a flaw in
-the engine's own bundled libraries that is filed only under their names.
 The split is issue-backlog-scan's: the agent holds read tools only (the
 checkout, the web, GitHub's read tools), the source ids come from the
 script and not the model, and if the agent returns nothing the issue still
@@ -785,6 +773,19 @@ keeps the register honest: a federation or console URL in shipped code that
 it does not list, a listed file that no longer names its URL, or a
 `module.json`/`schema/core.sql` default that differs from it fails the
 build.
+
+The same workflow's second job, `native-engine` (issue #1955), runs the
+security gate's `scripts/check-native-advisories.php` every Monday too: the
+C engine inside MuPDF.js, its version read from the WebAssembly module that
+`npm ci` installs, against the NVD's version ranges and the Debian security
+tracker, with the applicability register `scripts/native-advisories.json`.
+It opens no issue — an applicable, unpatched flaw of a shipped component is
+reported as `SECURITY.md` says, not in the public tracker. A CVE that needs a
+decision, or a source that did not answer, turns the job red, and the
+scheduled run's failure notice is the signal. It checks the default branch's pin, which is the next release's: a CVE that hits only the engine of a release already out is seen here only while `main` still pins that engine. The tag workflow runs the same check (`release.yml`, job `native-engine-evidence`) and files its output in the evidence pack. What to do then:
+`SECURITY.md` (update MuPDF.js first; otherwise write the analysis into the
+register). Blind to: a CVE neither source has published yet, and a flaw in
+the engine's own bundled libraries that is filed only under their names.
 
 `.github/workflows/claude-review.yml` is the AI reviewer; see below. It
 carries two jobs: `Claude review`, which reads the diff, and `Claude review

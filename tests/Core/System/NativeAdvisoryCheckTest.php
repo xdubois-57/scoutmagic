@@ -34,6 +34,7 @@ class NativeAdvisoryCheckTest extends TestCase
         mkdir($this->root . '/node_modules/mupdf/dist', 0700, true);
         mkdir($this->root . '/scripts', 0700, true);
         $this->engine('1.28.6');
+        $this->installed('1.28.6', '1.28.6');
         $this->register([]);
         $this->nvd([$this->nvdCve('CVE-2020-0001', [['versionEndExcluding' => '1.20.0']])]);
         $this->debian(['CVE-2020-0001' => $this->debianCve('resolved', '1.20.0+ds1-1')]);
@@ -42,6 +43,8 @@ class NativeAdvisoryCheckTest extends TestCase
     protected function tearDown(): void
     {
         @unlink($this->root . '/node_modules/mupdf/dist/mupdf-wasm.wasm');
+        @unlink($this->root . '/node_modules/mupdf/package.json');
+        @unlink($this->root . '/package-lock.json');
         @unlink($this->root . '/scripts/native-advisories.json');
         foreach (['/node_modules/mupdf/dist', '/node_modules/mupdf', '/node_modules', '/scripts', ''] as $dir) {
             @rmdir($this->root . $dir);
@@ -65,6 +68,43 @@ class NativeAdvisoryCheckTest extends TestCase
 
         $this->assertSame(\NATIVE_ADVISORY_CLEAN, $result['exit'], $result['stderr']);
         $this->assertStringContainsString('moteur natif MuPDF 1.27.3', $result['stdout']);
+    }
+
+    /**
+     * A local release can keep a node_modules/ installed from an older
+     * lock, while build-artifact.sh ships the version the lock pins: the
+     * verdict must be about that one.
+     */
+    public function testAnInstallationThatIsNotTheLocksPinIsNotVerified(): void
+    {
+        $this->installed('1.27.0', '1.28.6');
+
+        $result = $this->check();
+
+        $this->assertSame(\NATIVE_ADVISORY_UNVERIFIED, $result['exit']);
+        $this->assertStringContainsString('is not the version package-lock.json pins', $result['stderr']);
+    }
+
+    public function testADebianEntryWithNoCveToJudgeIsNotVerified(): void
+    {
+        $this->answers[\NATIVE_ADVISORY_DEBIAN_URL] = (string) json_encode(['mupdf' => ['error' => 'unavailable']]);
+
+        $this->assertSame(\NATIVE_ADVISORY_UNVERIFIED, $this->check()['exit']);
+    }
+
+    public function testANonApplicableAnalysisMadeOnAnotherEngineIsNamedForReview(): void
+    {
+        $this->debian(['CVE-2026-3000' => $this->debianCve('open', null)]);
+        $this->register(['CVE-2026-3000' => [
+            'verdict' => 'not-applicable',
+            'reviewed' => '1.27.0',
+            'reason' => 'The loader is reached only by an image opened as a document.',
+        ]]);
+
+        $result = $this->check();
+
+        $this->assertSame(\NATIVE_ADVISORY_CLEAN, $result['exit']);
+        $this->assertStringContainsString('CVE-2026-3000 (non applicable, analysée sur 1.27.0 — à revoir)', $result['stdout']);
     }
 
     public function testACveWhoseNvdRangeIncludesTheEngineRefusesTheRelease(): void
@@ -292,6 +332,14 @@ class NativeAdvisoryCheckTest extends TestCase
             $this->root . '/node_modules/mupdf/dist/mupdf-wasm.wasm',
             "\0asm\x01\0\0\0" . str_repeat("\0", 64) . '% Written by MuPDF ' . $version . "\0MuPDF " . $version . "\0"
         );
+    }
+
+    private function installed(string $installed, string $pinned): void
+    {
+        file_put_contents($this->root . '/node_modules/mupdf/package.json', (string) json_encode(['name' => 'mupdf', 'version' => $installed]));
+        file_put_contents($this->root . '/package-lock.json', (string) json_encode([
+            'packages' => ['node_modules/mupdf' => ['version' => $pinned]],
+        ]));
     }
 
     /**

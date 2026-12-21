@@ -154,14 +154,20 @@ class DependencyInventoryTest extends TestCase
         mkdir($root . '/node_modules/mupdf/dist', 0700, true);
         $wasm = $root . '/node_modules/mupdf/dist/mupdf-wasm.wasm';
         file_put_contents($wasm, "\0asm\x01\0\0\0% Written by MuPDF 1.28.6\0");
+        file_put_contents($root . '/node_modules/mupdf/package.json', '{"version":"1.28.6"}');
+        file_put_contents($root . '/package-lock.json', '{"packages":{"node_modules/mupdf":{"version":"1.28.6"}}}');
         $declared = ['dependencies' => ['mupdf' => '1.28.6']];
         try {
             $note = \inventoryNativeEnginesNote($root, $declared);
+            file_put_contents($root . '/package-lock.json', '{"packages":{"node_modules/mupdf":{"version":"1.29.0"}}}');
+            $stale = \inventoryNativeEnginesNote($root, $declared);
             unlink($wasm);
             $missing = \inventoryNativeEngineVersion($wasm);
             $undeclared = \inventoryNativeEnginesNote($root, []);
         } finally {
             @unlink($wasm);
+            @unlink($root . '/node_modules/mupdf/package.json');
+            @unlink($root . '/package-lock.json');
             foreach (['/node_modules/mupdf/dist', '/node_modules/mupdf', '/node_modules', ''] as $dir) {
                 @rmdir($root . $dir);
             }
@@ -170,6 +176,7 @@ class DependencyInventoryTest extends TestCase
         $this->assertStringContainsString('MuPDF.js embarque le moteur C **MuPDF 1.28.6**', $note);
         $this->assertStringContainsString('scripts/check-native-advisories.php', $note);
         $this->assertNull($missing);
+        $this->assertStringContainsString('version illisible', $stale, 'an installation from another lock is not named as the shipped engine');
         $this->assertSame('', $undeclared, 'a library package.json does not declare ships no engine');
 
         $fetch = (string) file_get_contents(self::repoRoot() . '/scripts/fetch-vendored-assets.sh');

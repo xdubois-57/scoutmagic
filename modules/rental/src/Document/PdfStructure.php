@@ -12,6 +12,7 @@ use setasign\Fpdi\PdfParser\PdfParser;
 use setasign\Fpdi\PdfParser\StreamReader;
 use setasign\Fpdi\PdfParser\Type\PdfDictionary;
 use setasign\Fpdi\PdfParser\Type\PdfNull;
+use setasign\Fpdi\PdfParser\Type\PdfNumeric;
 use setasign\Fpdi\PdfParser\Type\PdfType;
 use setasign\Fpdi\PdfReader\PageBoundaries;
 use setasign\Fpdi\PdfReader\PdfReader;
@@ -82,21 +83,35 @@ final class PdfStructure
 
     /**
      * Each page's width and height in points, as displayed (rotation
-     * applied, crop box first, as FPDI imports it).
+     * applied, crop box first, as FPDI imports it), scaled by the page's
+     * /UserUnit — which FPDI ignores, and which MuPDF folds into the page
+     * size when it re-draws a document.
+     *
+     * A document of more than $maxPages pages is refused before any page
+     * is read (PdfBeyondLimits): a long original costs nothing to turn down.
      *
      * @return list<array{0: float, 1: float}>
      * @throws PdfStructureUnreadable when FPDI's parser cannot read it
+     * @throws PdfBeyondLimits beyond $maxPages
      */
-    public static function pageSizesOf(string $bytes): array
+    public static function pageSizesOf(string $bytes, int $maxPages = PHP_INT_MAX): array
     {
-        return self::read($bytes, static function (PdfParser $parser, PdfReader $reader): array {
+        return self::read($bytes, static function (PdfParser $parser, PdfReader $reader) use ($maxPages): array {
+            $count = $reader->getPageCount();
+            if ($count > $maxPages) {
+                throw new PdfBeyondLimits('The PDF has ' . $count . ' pages, more than ' . $maxPages . '.');
+            }
             $sizes = [];
-            for ($number = 1, $count = $reader->getPageCount(); $number <= $count; $number++) {
-                $size = $reader->getPage($number)->getWidthAndHeight(PageBoundaries::CROP_BOX);
+            for ($number = 1; $number <= $count; $number++) {
+                $page = $reader->getPage($number);
+                $size = $page->getWidthAndHeight(PageBoundaries::CROP_BOX);
                 if (!is_array($size)) {
                     throw new PdfStructureUnreadable('Page ' . $number . ' declares no size.');
                 }
-                $sizes[] = [(float) $size[0], (float) $size[1]];
+                $declared = $page->getAttribute('UserUnit', false);
+                $unit = $declared === null ? null : PdfType::resolve($declared, $parser);
+                $scale = $unit instanceof PdfNumeric && $unit->value > 0 ? (float) $unit->value : 1.0;
+                $sizes[] = [(float) $size[0] * $scale, (float) $size[1] * $scale];
             }
 
             return $sizes;
@@ -108,6 +123,7 @@ final class PdfStructure
      * @param \Closure(PdfParser, PdfReader): T $read
      * @return T
      * @throws PdfStructureUnreadable
+     * @throws PdfBeyondLimits when $read refuses the document's size
      */
     private static function read(string $bytes, \Closure $read): mixed
     {
@@ -116,7 +132,7 @@ final class PdfStructure
             $reader = new PdfReader($parser);
 
             return $read($parser, $reader);
-        } catch (PdfStructureUnreadable $e) {
+        } catch (PdfStructureUnreadable | PdfBeyondLimits $e) {
             throw $e;
         } catch (\Throwable $e) {
             throw new PdfStructureUnreadable('FPDI cannot read this PDF.', 0, $e);

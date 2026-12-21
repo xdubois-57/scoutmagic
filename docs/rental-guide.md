@@ -337,13 +337,15 @@ vérifie le résultat avant de le garder comme copie à contresigner. La page
 propose alors « Ouvrir la copie à contresigner » et « Ouvrir la copie
 reçue telle quelle » : comparez-les avant de contresigner — le fichier
 vient du navigateur, le site vérifie qu'il est un PDF lisible, sans
-formulaire, action ni lien actif, aux pages de mêmes nombre et dimensions
-que l'original, pas qu'il dit la même chose que l'original. La fenêtre de signature demande donc de
+formulaire, action ni lien actif — et, quand il sait lire l'original, aux
+pages de mêmes nombre et dimensions —, pas qu'il dit la même chose que
+l'original. La fenêtre de signature demande donc de
 confirmer que vous l'avez ouverte et comparée à la copie reçue, même si
 c'est le navigateur d'un autre gestionnaire qui l'a préparée.
 
 Un contrat de plus de 100 pages, aux pages de plus de 3 m de côté ou
-portant plus de 2 000 annotations et champs n'est pas préparé : la page le
+portant plus de 2 000 annotations et champs n'est pas préparé ni
+contresigné : la page le
 dit, et le plus simple est de refuser la copie en demandant au locataire le
 contrat seul, signé.
 

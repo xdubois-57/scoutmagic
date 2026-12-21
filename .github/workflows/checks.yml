@@ -320,7 +320,7 @@ jobs:
             npx tsc -p tsconfig.json --noEmit --listFiles 2>/dev/null \
               | grep -v '/node_modules/' | sed "s#^${PWD}/##" || true
           } > evidence/tsc-scope.txt
-          echo "files checked: $(grep -c '^public/\|^types/' evidence/tsc-scope.txt)" >> evidence/tsc-scope.txt
+          echo "files checked: $(grep -c '^public/\|^types/\|^modules/' evidence/tsc-scope.txt)" >> evidence/tsc-scope.txt
           npm run typecheck | tee evidence/tsc.txt
 
       - name: Run JavaScript unit tests with coverage

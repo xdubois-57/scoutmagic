@@ -82,9 +82,11 @@ final class RentalFlattenWorkerController extends AbstractController
 
     /**
      * The origin this request reached, or an empty string when its Host is
-     * absent or not a plain host name, IPv4 or bracketed IPv6 address with
-     * an optional port — anything else could carry a `;` or a space into
-     * the policy. The scheme is the one PHP saw: behind a TLS terminator
+     * absent or not a plain host name or IPv4 address with an optional port
+     * — anything else could carry a `;` or a space into the policy. A
+     * bracketed IPv6 address is a valid Host but not a CSP host-source (the
+     * grammar has no literal IPv6), so a site reached that way gets the
+     * `'self'` policy rather than one that blocks MuPDF.js. The scheme is the one PHP saw: behind a TLS terminator
      * that is `http://`, which a browser also matches on `https://` (a
      * source upgrades, never downgrades), while `https://` on a site
      * reached over HTTP would match nothing.
@@ -92,7 +94,7 @@ final class RentalFlattenWorkerController extends AbstractController
     public static function originOf(Request $request): string
     {
         $host = $request->getServer('HTTP_HOST');
-        if (!is_string($host) || preg_match('/^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?$/D', $host) !== 1) {
+        if (!is_string($host) || preg_match('/^[A-Za-z0-9.-]+(?::\d{1,5})?$/D', $host) !== 1) {
             return '';
         }
 

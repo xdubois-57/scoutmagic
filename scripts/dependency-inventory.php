@@ -611,15 +611,43 @@ function inventoryNativeEnginesNote(string $root, array $packageJson): string
         if (!isset($library['native']) || !array_key_exists($library['npm'], $declared)) {
             continue;
         }
-        $version = inventoryNativeEngineVersion($root . '/node_modules/' . $library['npm'] . '/' . $library['native']);
+        $version = inventoryInstalledNativeEngine($root, $library);
         $out .= "\n" . $library['name'] . ' embarque le moteur C **MuPDF '
-            . ($version ?? '(version illisible — `npm ci` n\'a pas été lancé)')
+            . ($version ?? '(version illisible — `npm ci` n\'a pas installé la version du lock)')
             . "** compilé en WebAssembly. Ses avis de sécurité (NVD, suivi Debian) sont vérifiés à chaque release "
             . "par `scripts/check-native-advisories.php`, avec le registre d'applicabilité "
             . "`scripts/native-advisories.json`.\n";
     }
 
     return $out;
+}
+
+/**
+ * The engine version of a downloaded library as npm installed it, or null
+ * unless node_modules/ holds exactly the version package-lock.json pins —
+ * the one scripts/build-artifact.sh downloads and ships. An installation
+ * left from another revision of the lock is not taken for it (#1955).
+ *
+ * @param array{npm: string, native?: string} $library
+ */
+function inventoryInstalledNativeEngine(string $root, array $library): ?string
+{
+    if (!isset($library['native'])) {
+        return null;
+    }
+    $installed = $root . '/node_modules/' . $library['npm'];
+    $lock = is_file($root . '/package-lock.json')
+        ? json_decode((string) file_get_contents($root . '/package-lock.json'), true)
+        : null;
+    $manifest = is_file($installed . '/package.json')
+        ? json_decode((string) file_get_contents($installed . '/package.json'), true)
+        : null;
+    $pinned = is_array($lock) ? ($lock['packages']['node_modules/' . $library['npm']]['version'] ?? null) : null;
+    if (!is_string($pinned) || !is_array($manifest) || ($manifest['version'] ?? null) !== $pinned) {
+        return null;
+    }
+
+    return inventoryNativeEngineVersion($installed . '/' . $library['native']);
 }
 
 /**
