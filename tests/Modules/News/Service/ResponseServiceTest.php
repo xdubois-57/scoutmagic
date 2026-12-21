@@ -1271,6 +1271,24 @@ class ResponseServiceTest extends TestCase
         $this->assertTrue($this->responseRepository->claimConfirmation($responseId, 5400, $interval));
     }
 
+    /**
+     * The submission's record must not erase the reservation an edit made
+     * while the submission's own message was leaving.
+     */
+    public function testTheSubmissionsRecordNeverErasesAnEditsReservation(): void
+    {
+        [, $responseId] = $this->payingResponseOfOneAdult();
+        $interval = ResponseService::CONFIRMATION_MIN_INTERVAL_SECONDS;
+
+        $this->assertTrue($this->responseRepository->claimConfirmation($responseId, 5400, $interval));
+        $this->responseRepository->markConfirmationSent($responseId, 3600, false);
+
+        $state = $this->responseRepository->confirmationState($responseId);
+        $this->assertSame(5400, $state['amount_cents']);
+        $this->assertNotNull($state['sent_at']);
+        $this->assertFalse($this->responseRepository->claimConfirmation($responseId, 7200, $interval));
+    }
+
     public function testAConfirmationThatDidNotLeaveGivesItsReservationBack(): void
     {
         [$field, $responseId, $finance] = $this->payingResponseOfOneAdult();

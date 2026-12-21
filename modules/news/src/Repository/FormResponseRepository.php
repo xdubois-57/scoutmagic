@@ -394,13 +394,15 @@ class FormResponseRepository
      * `$startsInterval` is false for the one a submission sends: it records
      * the amount, but the pause between two confirmations only runs from an
      * EDIT's, so a family correcting its order right after registering is
-     * still told what it now owes.
+     * still told what it now owes. That record never overwrites one already
+     * made: an edit may have reserved its own confirmation (claimConfirmation())
+     * while the submission's message was still leaving.
      */
     public function markConfirmationSent(int $responseId, int $amountCents, bool $startsInterval = true): void
     {
-        $stmt = $this->pdo->prepare(
-            'UPDATE news_form_responses SET confirmation_amount_cents = ?, confirmation_sent_at = ? WHERE id = ?'
-        );
+        $sql = 'UPDATE news_form_responses SET confirmation_amount_cents = ?, confirmation_sent_at = ? WHERE id = ?'
+            . ($startsInterval ? '' : ' AND confirmation_amount_cents IS NULL');
+        $stmt = $this->pdo->prepare($sql);
         $stmt->execute([$amountCents, $startsInterval ? date('Y-m-d H:i:s') : null, $responseId]);
     }
 
