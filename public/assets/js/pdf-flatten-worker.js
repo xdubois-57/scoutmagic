@@ -24,6 +24,11 @@
 //   - An annotation flagged Hidden or NoView is deleted first. MuPDF bakes
 //     it otherwise, and a stamp the author kept off the screen would be
 //     drawn into the contract (tests/AnnotatedPdf::hiddenAnnotation()).
+//     So is one tied (/OC) to a layer the default view hides: the bake
+//     draws it into the page content, outside any layer, where the
+//     re-write below can no longer tell it was hidden. A visibility this
+//     file cannot work out (a visibility expression, /VE) is refused
+//     rather than guessed.
 //   - A document with optional content (layers) is re-written, after the
 //     bake, through MuPDF's PDF writer, which draws each page as the
 //     default view shows it. Saved as it is, a layer the default view
@@ -108,7 +113,7 @@ export function flattenPdf(mupdf, bytes, progress) {
             bounds.push(page.getBounds());
             for (const annotation of page.getAnnotations().concat(page.getWidgets())) {
                 keep(annotation);
-                if (annotation.getFlags() & OFF_SCREEN_FLAGS) {
+                if ((annotation.getFlags() & OFF_SCREEN_FLAGS) || hiddenByLayer(doc, annotation.getObject())) {
                     page.deleteAnnotation(annotation);
                 }
             }
@@ -135,6 +140,90 @@ export function flattenPdf(mupdf, bytes, progress) {
             }
         }
     }
+}
+
+/**
+ * Whether an annotation is tied (/OC) to optional content the document's
+ * default view hides: an optional content group switched off, or a
+ * membership dictionary whose policy its groups leave off.
+ *
+ * @param {any} doc
+ * @param {any} annotation the annotation's dictionary
+ * @returns {boolean}
+ */
+function hiddenByLayer(doc, annotation) {
+    const content = annotation.get('OC');
+    if (content.isNull()) {
+        return false;
+    }
+    if (!content.get('VE').isNull()) {
+        throw refusal('Ce PDF montre ou masque ses annotations selon une règle de calques que votre navigateur ne '
+            + 'sait pas lire.');
+    }
+    if (!content.get('Type').isName() || content.get('Type').asName() !== 'OCMD') {
+        return !groupIsOn(doc, content);
+    }
+
+    const groups = [];
+    const listed = content.get('OCGs');
+    if (listed.isArray()) {
+        listed.forEach(function (/** @type {any} */ group) { groups.push(group); });
+    } else if (!listed.isNull()) {
+        groups.push(listed);
+    }
+    if (groups.length === 0) {
+        return false;
+    }
+    const on = groups.map(function (group) { return groupIsOn(doc, group); });
+    const policy = content.get('P').isName() ? content.get('P').asName() : 'AnyOn';
+    const visible = {
+        AllOn: on.every(Boolean),
+        AnyOff: on.some(function (value) { return !value; }),
+        AllOff: on.every(function (value) { return !value; }),
+    }[policy];
+
+    return !(visible === undefined ? on.some(Boolean) : visible);
+}
+
+/**
+ * Whether an optional content group is on in the default configuration
+ * (/OCProperties /D): its BaseState, then the /ON and /OFF lists.
+ *
+ * @param {any} doc
+ * @param {any} group
+ * @returns {boolean}
+ */
+function groupIsOn(doc, group) {
+    const view = doc.getTrailer().get('Root').get('OCProperties').get('D');
+    if (view.isNull()) {
+        return true;
+    }
+    const listedIn = function (/** @type {string} */ key) {
+        const list = view.get(key);
+        let found = false;
+        if (list.isArray()) {
+            list.forEach(function (/** @type {any} */ entry) {
+                found = found || sameObject(entry, group);
+            });
+        }
+        return found;
+    };
+    const base = view.get('BaseState').isName() ? view.get('BaseState').asName() : 'ON';
+    if (base === 'OFF') {
+        return listedIn('ON');
+    }
+    return !listedIn('OFF');
+}
+
+/**
+ * Whether two PDF objects are the same indirect object.
+ *
+ * @param {any} a
+ * @param {any} b
+ * @returns {boolean}
+ */
+function sameObject(a, b) {
+    return a.isIndirect() && b.isIndirect() && a.asIndirect() === b.asIndirect();
 }
 
 /**

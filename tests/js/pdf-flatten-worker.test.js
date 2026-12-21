@@ -61,6 +61,60 @@ function fixture(options = {}) {
 }
 
 /**
+ * A one-page PDF whose blue square annotation (flags 0) is tied by /OC to
+ * optional content: one group switched on or off in the default view, or
+ * a membership dictionary (OCMD) over two groups, one on and one off.
+ *
+ * @param {(doc: any, on: any, off: any) => any} membership what /OC points to
+ * @returns {Uint8Array}
+ */
+function annotationOnLayer(membership) {
+    const doc = new mupdf.PDFDocument();
+    doc.insertPage(-1, doc.addPage([0, 0, 595, 842], 0, doc.newDictionary(), ''));
+    const on = doc.addObject({ Type: doc.newName('OCG'), Name: 'Visible' });
+    const off = doc.addObject({ Type: doc.newName('OCG'), Name: 'Masque' });
+    const ocgs = doc.newArray();
+    ocgs.push(on);
+    ocgs.push(off);
+    const hidden = doc.newArray();
+    hidden.push(off);
+    const view = doc.newDictionary();
+    view.put('OFF', hidden);
+    const ocProperties = doc.newDictionary();
+    ocProperties.put('OCGs', ocgs);
+    ocProperties.put('D', view);
+    doc.getTrailer().get('Root').put('OCProperties', ocProperties);
+
+    const square = doc.loadPage(0).createAnnotation('Square');
+    square.setRect([100, 100, 300, 200]);
+    square.setColor([0, 0, 1]);
+    square.setInteriorColor([0, 0, 1]);
+    square.update();
+    square.getObject().put('OC', membership(doc, on, off));
+
+    return doc.saveToBuffer('').asUint8Array().slice();
+}
+
+/**
+ * An OCMD over both groups of annotationOnLayer(), with a policy.
+ *
+ * @param {string} policy
+ * @returns {(doc: any, on: any, off: any) => any}
+ */
+function membershipOf(policy) {
+    return (doc, on, off) => {
+        const groups = doc.newArray();
+        groups.push(on);
+        groups.push(off);
+        const ocmd = doc.newDictionary();
+        ocmd.put('Type', doc.newName('OCMD'));
+        ocmd.put('OCGs', groups);
+        ocmd.put('P', doc.newName(policy));
+        return doc.addObject(ocmd);
+    };
+}
+
+/**
  * The colour of one pixel of the first page, as a viewer shows it
  * (`extras`: annotations drawn) or as its content alone draws it.
  *
@@ -117,6 +171,45 @@ describe('pdf-flatten-worker.js', () => {
         expect(doc.getTrailer().get('Root').get('OCProperties').isNull()).toBe(true);
         expect(pixel(result.pdf, 200, 650, false)).toEqual(WHITE);
         expect(pixel(result.pdf, 200, 150, false)).toEqual(BLUE);
+    });
+
+    it('leaves out an annotation tied to a layer the default view hides, and keeps one on a visible layer', () => {
+        const hidden = annotationOnLayer((doc, on, off) => off);
+        const shown = annotationOnLayer((doc, on) => on);
+        expect(pixel(hidden, 200, 150, true)).toEqual(WHITE);
+        expect(pixel(shown, 200, 150, true)).toEqual(BLUE);
+
+        expect(pixel(flattenPdf(mupdf, hidden).pdf, 200, 150, false)).toEqual(WHITE);
+        expect(pixel(flattenPdf(mupdf, shown).pdf, 200, 150, false)).toEqual(BLUE);
+    });
+
+    // MuPDF's own renderer ignores an OCMD's policy on an annotation and
+    // shows it; the expectations are the policy's meaning in ISO 32000-1
+    // §8.11.2.2 (membership dictionaries) — one group on, one off.
+    it('reads a membership dictionary\'s policy over its groups, as the standard does', () => {
+        for (const [policy, colour] of [['AllOn', WHITE], ['AnyOn', BLUE], ['AnyOff', BLUE], ['AllOff', WHITE]]) {
+            const source = annotationOnLayer(membershipOf(policy));
+            expect(pixel(flattenPdf(mupdf, source).pdf, 200, 150, false), policy).toEqual(colour);
+        }
+    });
+
+    it('refuses a visibility expression rather than guess it, in a sentence for the manager', () => {
+        const source = annotationOnLayer((doc, on) => {
+            const expression = doc.newArray();
+            expression.push(doc.newName('Not'));
+            expression.push(on);
+            const ocmd = doc.newDictionary();
+            ocmd.put('Type', doc.newName('OCMD'));
+            ocmd.put('VE', expression);
+            return doc.addObject(ocmd);
+        });
+
+        expect(() => flattenPdf(mupdf, source)).toThrow(/règle de calques/);
+        try {
+            flattenPdf(mupdf, source);
+        } catch (e) {
+            expect(e.refusal).toBe(true);
+        }
     });
 
     it('keeps every page at its size, and saves what FPDI\'s free parser reads', () => {
