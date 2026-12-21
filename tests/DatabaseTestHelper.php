@@ -958,6 +958,7 @@ class DatabaseTestHelper
             daily_quota INTEGER,
             batch_size INTEGER NOT NULL DEFAULT 50,
             batch_interval_minutes INTEGER NOT NULL DEFAULT 10,
+            dkim_delegated INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE (secret_prefix)
         )');

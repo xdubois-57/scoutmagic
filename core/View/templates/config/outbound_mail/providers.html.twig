@@ -22,6 +22,9 @@
                         {% endif %}
                     </h2>
                     <div class="small text-body-secondary">{{ provider.host }}</div>
+                    {% if provider.dkim_delegated %}
+                        <div class="small text-body-secondary">Signature DKIM déléguée au fournisseur</div>
+                    {% endif %}
                 </div>
                 <div class="d-flex align-items-center gap-2">
                     <a href="/config/courrier-sortant/fournisseurs/{{ provider.id }}"

@@ -67,7 +67,8 @@ final class TransportService
         ?int $dailyQuota,
         int $batchSize,
         int $batchIntervalMinutes,
-        ?int $actorId = null
+        ?int $actorId = null,
+        bool $dkimDelegated = false
     ): int {
         $name = $this->requireName($name);
         $host = trim($host);
@@ -79,7 +80,8 @@ final class TransportService
             $name,
             $this->normaliseQuota($dailyQuota),
             $this->normaliseBatchSize($batchSize),
-            $this->normaliseInterval($batchIntervalMinutes)
+            $this->normaliseInterval($batchIntervalMinutes),
+            dkimDelegated: $dkimDelegated
         );
 
         // The row has to exist first — `prefixFor($id)` needs the id — so
@@ -133,7 +135,13 @@ final class TransportService
             'mail_provider_added',
             'security',
             'Fournisseur d’envoi ajouté',
-            ['provider_id' => $id, 'provider' => $name, 'host' => $host, 'port' => $this->normalisePort($port)],
+            [
+                'provider_id' => $id,
+                'provider' => $name,
+                'host' => $host,
+                'port' => $this->normalisePort($port),
+                'dkim_delegated' => $dkimDelegated,
+            ],
             $actorId
         );
 
@@ -158,7 +166,8 @@ final class TransportService
         ?int $dailyQuota,
         int $batchSize,
         int $batchIntervalMinutes,
-        ?int $actorId = null
+        ?int $actorId = null,
+        ?bool $dkimDelegated = null
     ): void {
         $row = $this->providers->findById($id);
         if ($row === null) {
@@ -229,7 +238,8 @@ final class TransportService
                 $name,
                 $this->normaliseQuota($dailyQuota),
                 $this->normaliseBatchSize($batchSize),
-                $this->normaliseInterval($batchIntervalMinutes)
+                $this->normaliseInterval($batchIntervalMinutes),
+                $dkimDelegated
             );
         } catch (\Throwable $e) {
             $this->journalSaveFailure('update', $id, $e, $actorId);
@@ -249,7 +259,15 @@ final class TransportService
             'mail_provider_updated',
             'security',
             'Fournisseur d’envoi modifié',
-            ['provider_id' => $id, 'provider' => $name, 'host' => $host, 'port' => $this->normalisePort($port)],
+            [
+                'provider_id' => $id,
+                'provider' => $name,
+                'host' => $host,
+                'port' => $this->normalisePort($port),
+                // Turning the site's own signature off is a security-relevant
+                // change (issue #1962): the journal says which way it went.
+                'dkim_delegated' => $dkimDelegated ?? $row['dkim_delegated'],
+            ],
             $actorId
         );
     }
