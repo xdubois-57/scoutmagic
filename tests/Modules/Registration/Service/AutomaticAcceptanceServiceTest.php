@@ -326,6 +326,21 @@ class AutomaticAcceptanceServiceTest extends TestCase
         $this->assertSame([$other], $this->autoAcceptedIds());
     }
 
+    /**
+     * The refused request must have been filed BEFORE: refusing the later
+     * duplicate of a child keeps the earlier request eligible.
+     */
+    public function testRefusingALaterDuplicateDoesNotBlockTheEarlierRequest(): void
+    {
+        $earlier = $this->file('Lucas', 'Mertens', self::LOU1_BIRTH, '2026-10-01 10:00:00');
+        $duplicate = $this->file('Lucas', 'Mertens', self::LOU1_BIRTH, '2026-10-05 10:00:00');
+        $this->requests->updateStatus($duplicate, RegistrationRequest::STATUS_REFUSED, null, 'other');
+
+        $this->service()->run();
+
+        $this->assertSame(RegistrationRequest::STATUS_ACCEPTED, $this->statusOf($earlier));
+    }
+
     /** Without any earlier refusal the same request is accepted as before. */
     public function testARequestOfAChildNeverRefusedIsStillAccepted(): void
     {

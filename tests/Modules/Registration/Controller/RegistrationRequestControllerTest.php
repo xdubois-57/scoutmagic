@@ -485,6 +485,8 @@ class RegistrationRequestControllerTest extends TestCase
         $first = $this->createRequest();
         $this->requestRepository->updateStatus($first, 'refused', null, 'other');
         $again = $this->createRequest();
+        $this->pdo->prepare('UPDATE registration_requests SET received_at = ? WHERE id = ?')
+            ->execute(['2020-01-01 10:00:00', $first]);
 
         $withRefusal = $this->controller->show(
             new Request('GET', "/config/inscriptions/demandes/{$again}", [], [], [], []),
