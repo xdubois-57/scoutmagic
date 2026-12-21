@@ -254,7 +254,8 @@ class RentalRequestController extends AbstractController
         return $this->contractPdf(
             $params,
             fn(RentalBooking $booking): ?RentalDocument => $this->signedContractService?->finalContract($booking->id),
-            static fn(RentalBooking $booking, RentalDocument $contract): string => 'contrat-signe-' . $booking->reference
+            static fn(RentalBooking $booking, RentalDocument $contract): string
+                => 'contrat-signe-' . $booking->reference
         );
     }
 
