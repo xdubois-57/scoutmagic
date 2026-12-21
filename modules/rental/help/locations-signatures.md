@@ -31,14 +31,16 @@ signatures posées à l'écran et champs remplis compris. Puis choisissez :
 
 - **« Valider et contresigner »** ouvre une fenêtre de signature.
   « Signer le document » ajoute à la copie **une dernière page** : qui a
-  contresigné pour l'unité (le nom de votre compte, jamais votre totem),
-  quand, votre signature, la version du contrat envoyé, son prix, et
-  l'empreinte du contrat et de la copie. Le locataire reçoit le contrat
-  signé par les deux parties par e-mail et sur sa page de suivi. Vous
-  seul recevez la notification « Document signé avec votre signature ».
-- **« Refuser la copie »** : écrivez un court motif, 300 caractères au
-  plus. Le locataire le reçoit par e-mail et peut déposer une autre copie ;
-  ses dates restent bloquées au moins trois jours.
+  contresigné (le nom de votre compte, jamais votre totem), quand, votre
+  signature, la version du contrat, son prix, et l'empreinte du contrat et
+  de la copie. Le locataire reçoit le contrat signé par les deux parties
+  par e-mail et sur sa page de suivi ; vous, la notification « Document
+  signé avec votre signature ».
+- **« Demander une nouvelle copie »** (copie mal signée, illisible ou
+  incomplète) : un motif de 300 caractères au plus, que le locataire
+  reçoit par e-mail avant d'en déposer une autre. La copie refusée est
+  gardée ; les dates restent bloquées trois jours au moins. Changer les
+  conditions passe par « Modifications ».
 
 Sans Ghostscript, votre navigateur prépare la copie : comparez-la à
 l'originale, puis cochez-le à la signature. S'il échoue : « Réessayer », ou « Contresigner sans les
@@ -60,13 +62,11 @@ Un contrat déjà contresigné garde la signature qu'il porte.
 
 ## Le contrat de remplacement
 
-Une fois un contrat envoyé, rien ne le rend caduc de lui-même. Un
-changement passe par un contrat de remplacement (« Modifier une
-réservation »). Sa copie se vérifie sur la page « Documents », à côté du
-contrat en vigueur : « Contresigner » ouvre la même fenêtre de signature
-et applique la modification, et l'ancien contrat et ses copies sont
-marqués « Remplacé le » ; « Refuser la copie » laisse la modification en
-cours.
+Un contrat envoyé ne devient pas caduc de lui-même : un changement passe
+par un contrat de remplacement (« Modifier une réservation »), dont la
+copie se vérifie sur « Documents ». « Contresigner » applique la
+modification et marque l'ancien contrat « Remplacé le » ; « Demander une
+nouvelle copie » laisse la modification en cours.
 
 Avant le premier envoi, un changement s'applique directement et un
 contrat déjà généré est marqué « À régénérer ».

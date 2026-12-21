@@ -75,5 +75,5 @@ Un contrat envoyé ne se corrige pas : un changement passe par la page
 « Modifications » (« Modifier une réservation »). Pendant une
 modification, la boîte « Contrat » montre le contrat en vigueur et, à
 côté, le contrat de remplacement avec la copie du locataire,
-« Refuser la copie » et « Contresigner » ; un bandeau « Une modification
+« Contresigner » et « Demander une nouvelle copie » ; un bandeau « Une modification
 est en cours » le rappelle sur cette page.
