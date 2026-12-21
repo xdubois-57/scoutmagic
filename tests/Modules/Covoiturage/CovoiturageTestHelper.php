@@ -37,6 +37,7 @@ final class CovoiturageTestHelper
             longitude REAL NULL,
             coordinates_are_manual INTEGER NOT NULL DEFAULT 0,
             geocoded_at TEXT NULL,
+            geocoding_revision INTEGER NOT NULL DEFAULT 0,
             outbound_date TEXT NOT NULL,
             return_date TEXT NULL,
             section_id INTEGER NULL,

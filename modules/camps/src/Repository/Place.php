@@ -34,7 +34,9 @@ class Place
         public readonly ?string $aiSummaryGeneratedAt,
         public readonly bool $aiSummaryIsStale,
         public readonly string $createdAt,
-        public readonly string $updatedAt
+        public readonly string $updatedAt,
+        /** What the geocoding task hands back with its answer (#1911). */
+        public readonly int $geocodingRevision = 0
     ) {
     }
 

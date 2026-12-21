@@ -111,6 +111,14 @@ CREATE TABLE IF NOT EXISTS camp_places (
     -- then left alone instead of being retried on every task run for ever.
     geocoded_at DATETIME NULL,
 
+    -- Moved by every write of Core\Geo\GeoPointStore that changes what the
+    -- row means (address changed, point reset, placed or copied), and by
+    -- nothing else: the geocoding task hands back the value it read, so an
+    -- answer for an address changed in the same second is refused as well
+    -- (issue #1911) — updated_at is only to the second, and other writers
+    -- set it to the clock.
+    geocoding_revision INT UNSIGNED NOT NULL DEFAULT 0,
+
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 

@@ -105,6 +105,30 @@ class GeoPointStoreOnMysqlTest extends TestCase
         $this->assertNull($row['geocoded_at']);
     }
 
+    /** Issue #1911 on the real engine: the column the schema file declares, and the `+ 1` on it. */
+    public function testAWriteInTheSecondTheRowWasReadStillFencesTheAnswer(): void
+    {
+        $read = date('Y-m-d H:i:s');
+        $this->pdo->exec("UPDATE carpools SET updated_at = '{$read}'");
+        $revision = (int) $this->pdo->query("SELECT geocoding_revision FROM carpools WHERE id = {$this->id}")
+            ->fetchColumn();
+
+        $this->store->forgetGeocoding($this->id);
+        $this->pdo->exec("UPDATE carpools SET updated_at = '{$read}'");
+
+        $this->assertFalse($this->store->recordGeocoding(
+            $this->id,
+            new GeoPoint(50.44, 5.0),
+            new \DateTimeImmutable('2026-09-24 10:00'),
+            $read,
+            $revision
+        ));
+        $this->assertSame(
+            $revision + 1,
+            (int) $this->pdo->query("SELECT geocoding_revision FROM carpools WHERE id = {$this->id}")->fetchColumn()
+        );
+    }
+
     public function testAHandPlacedRowIsNotRecordedEvenWithTheRightToken(): void
     {
         $this->pdo->exec("UPDATE carpools SET coordinates_are_manual = 1 WHERE id = {$this->id}");

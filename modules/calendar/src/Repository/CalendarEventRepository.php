@@ -362,7 +362,8 @@ class CalendarEventRepository
             createdBy: $row['created_by'] !== null ? (int) $row['created_by'] : null,
             updatedAt: (string) $row['updated_at'],
             point: GeoPoint::fromColumns($row['latitude'] ?? null, $row['longitude'] ?? null),
-            pointIsManual: (bool) ($row['coordinates_are_manual'] ?? false)
+            pointIsManual: (bool) ($row['coordinates_are_manual'] ?? false),
+            geocodingRevision: (int) ($row['geocoding_revision'] ?? 0)
         );
     }
 }

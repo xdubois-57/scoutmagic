@@ -63,6 +63,9 @@ CREATE TABLE IF NOT EXISTS calendar_events (
     longitude DECIMAL(9, 6) NULL,
     coordinates_are_manual BOOLEAN NOT NULL DEFAULT FALSE,
     geocoded_at DATETIME NULL,
+    -- Moved by every Core\Geo\GeoPointStore write that changes what the row
+    -- means; the geocoding task hands back the value it read (issue #1911).
+    geocoding_revision INT UNSIGNED NOT NULL DEFAULT 0,
     description TEXT NULL,
     -- Incremented on every edit, feeds the ICS SEQUENCE property so clients
     -- know a re-fetched event supersedes the one they already cached.

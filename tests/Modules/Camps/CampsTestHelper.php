@@ -31,6 +31,7 @@ class CampsTestHelper
             ai_summary_generated_at TEXT NULL,
             ai_summary_is_stale INTEGER NOT NULL DEFAULT 0,
             geocoded_at TEXT NULL,
+            geocoding_revision INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )');

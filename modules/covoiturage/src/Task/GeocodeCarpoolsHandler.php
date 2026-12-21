@@ -113,7 +113,8 @@ class GeocodeCarpoolsHandler implements TaskHandlerInterface
             $carpool->id,
             $result->point,
             new \DateTimeImmutable(),
-            $carpool->updatedAt
+            $carpool->updatedAt,
+            $carpool->geocodingRevision
         );
 
         // « Unknown » is stamped and never retried; without this line a

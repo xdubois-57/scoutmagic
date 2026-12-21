@@ -13,8 +13,9 @@ namespace Core\Geo;
  *
  * A table that places something on the map declares four columns under
  * these exact names — `latitude DECIMAL(9, 6) NULL`, `longitude DECIMAL(9,
- * 6) NULL`, `coordinates_are_manual BOOLEAN NOT NULL DEFAULT FALSE` and
- * `geocoded_at DATETIME NULL` — plus the `updated_at` every table has. The
+ * 6) NULL`, `coordinates_are_manual BOOLEAN NOT NULL DEFAULT FALSE`,
+ * `geocoded_at DATETIME NULL` and `geocoding_revision INT UNSIGNED NOT NULL
+ * DEFAULT 0` — plus the `updated_at` every table has. The
  * columns stay in the consumer's own table: this repository's schema is
  * declarative and has no way to move data from one table to another, so a
  * shared core table would have cost every installation the pins its chiefs
@@ -54,6 +55,17 @@ namespace Core\Geo;
  * `release()`, `setManual()`, `copy()`) moves `updated_at`, so the fence is
  * in the statement and not in a caller's discipline.
  *
+ * **…and within the same second (#1911).** `updated_at` is a `DATETIME` to
+ * the second and the modules' own writes set it to the clock, so a second
+ * save landing in the second the task read the row in would leave the very
+ * value the task holds. The table therefore also declares
+ * `geocoding_revision INT UNSIGNED NOT NULL DEFAULT 0`, which the writes
+ * below move by one and nothing else touches; the task hands back the
+ * revision it read (`$ifRevision`) and a moved one refuses the answer like a
+ * moved `updated_at`. A revision rather than a clock pushed ahead:
+ * `updated_at` stays the modification time the merge of two places and the
+ * ICS feeds read.
+ *
  * The table name is a constant of the calling repository, checked here
  * against a strict pattern before it is ever written into a statement;
  * every VALUE is bound.
@@ -77,7 +89,9 @@ final class GeoPointStore
      *
      * A caller that looked an address up for a row it had READ earlier — the
      * background tasks — passes that row's `updated_at` as
-     * `$ifUnchangedSince`: if the row was written in the meantime the answer
+     * `$ifUnchangedSince` and its `geocoding_revision` as `$ifRevision` (the
+     * second catches a change in the same second, #1911): if the row was
+     * written in the meantime the answer
      * belongs to an address it no longer has, so nothing is recorded, the row
      * keeps waiting in the queue, and the next pass looks up its current
      * address (#1701). A form saving the point it has just found does not
@@ -92,13 +106,18 @@ final class GeoPointStore
         int $id,
         ?GeoPoint $point,
         \DateTimeImmutable $at,
-        ?string $ifUnchangedSince = null
+        ?string $ifUnchangedSince = null,
+        ?int $ifRevision = null
     ): bool {
         $params = [$point?->latitude, $point?->longitude, $at->format('Y-m-d H:i:s'), $id];
         $fence = '';
         if ($ifUnchangedSince !== null) {
             $fence = ' AND updated_at = ?';
             $params[] = $ifUnchangedSince;
+        }
+        if ($ifRevision !== null) {
+            $fence .= ' AND geocoding_revision = ?';
+            $params[] = $ifRevision;
         }
         $stmt = $this->pdo->prepare(
             "UPDATE {$this->table}
@@ -123,7 +142,8 @@ final class GeoPointStore
     {
         $stmt = $this->pdo->prepare(
             "UPDATE {$this->table}
-                SET latitude = NULL, longitude = NULL, geocoded_at = NULL, updated_at = ?
+                SET latitude = NULL, longitude = NULL, geocoded_at = NULL, updated_at = ?,
+                    geocoding_revision = geocoding_revision + 1
               WHERE id = ? AND coordinates_are_manual = 0"
         );
         $stmt->execute([date('Y-m-d H:i:s'), $id]);
@@ -163,7 +183,8 @@ final class GeoPointStore
     {
         $stmt = $this->pdo->prepare(
             "UPDATE {$this->table}
-                SET latitude = ?, longitude = ?, coordinates_are_manual = 1, updated_at = ?
+                SET latitude = ?, longitude = ?, coordinates_are_manual = 1, updated_at = ?,
+                    geocoding_revision = geocoding_revision + 1
               WHERE id = ?"
         );
         $stmt->execute([$point?->latitude, $point?->longitude, $at->format('Y-m-d H:i:s'), $id]);
@@ -181,7 +202,8 @@ final class GeoPointStore
     {
         $stmt = $this->pdo->prepare(
             "UPDATE {$this->table}
-                SET latitude = ?, longitude = ?, coordinates_are_manual = 0, geocoded_at = ?, updated_at = ?
+                SET latitude = ?, longitude = ?, coordinates_are_manual = 0, geocoded_at = ?, updated_at = ?,
+                    geocoding_revision = geocoding_revision + 1
               WHERE id = ?"
         );
         $stamp = $at->format('Y-m-d H:i:s');
@@ -198,7 +220,9 @@ final class GeoPointStore
     {
         $lock = $manual ? ', coordinates_are_manual = 1' : '';
         $stmt = $this->pdo->prepare(
-            "UPDATE {$this->table} SET latitude = ?, longitude = ?{$lock}, updated_at = ? WHERE id = ?"
+            "UPDATE {$this->table}
+                SET latitude = ?, longitude = ?{$lock}, updated_at = ?, geocoding_revision = geocoding_revision + 1
+              WHERE id = ?"
         );
         $stmt->execute([$point->latitude, $point->longitude, $at->format('Y-m-d H:i:s'), $id]);
     }

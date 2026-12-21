@@ -29,7 +29,9 @@ class CalendarEvent
         /** The location's point (#1894), or null: the text alone then. */
         public readonly ?GeoPoint $point = null,
         /** A human placed it: the geocoding task never moves it. */
-        public readonly bool $pointIsManual = false
+        public readonly bool $pointIsManual = false,
+        /** The `geocoding_revision` the task read, handed back with its answer (#1911). */
+        public readonly int $geocodingRevision = 0
     ) {
     }
 

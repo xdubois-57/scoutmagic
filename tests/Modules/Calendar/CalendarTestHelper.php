@@ -42,6 +42,7 @@ class CalendarTestHelper
             longitude REAL,
             coordinates_are_manual INTEGER NOT NULL DEFAULT 0,
             geocoded_at TEXT,
+            geocoding_revision INTEGER NOT NULL DEFAULT 0,
             description TEXT,
             sequence INTEGER NOT NULL DEFAULT 0,
             auto_create_retro INTEGER NOT NULL DEFAULT 0,
