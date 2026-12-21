@@ -352,6 +352,28 @@ class AutomaticAcceptanceServiceTest extends TestCase
         $this->assertSame(RegistrationRequest::STATUS_ACCEPTED, $this->statusOf($again));
     }
 
+    /**
+     * A refusal of the same child committed after the queue was computed,
+     * before the request is locked (issue #1936): the acceptance rechecks
+     * under the lock and leaves the request to a person.
+     */
+    public function testARefusalCommittedAfterTheQueueWasComputedStopsTheAcceptance(): void
+    {
+        $earlier = $this->file('Lucas', 'Mertens', self::LOU1_BIRTH, '2026-10-01 10:00:00');
+        $this->requests->updateStatus($earlier, RegistrationRequest::STATUS_WITHDRAWN, null);
+        $again = $this->file('Lucas', 'Mertens', self::LOU1_BIRTH, '2026-10-05 10:00:00');
+        // Right after the recomputation under the lock that picks $again.
+        $this->afterRecommendation = function (int $call, int $scoutYearId) use ($earlier): void {
+            if ($scoutYearId === $this->targetYearId && $call === 2) {
+                $this->requests->updateStatus($earlier, RegistrationRequest::STATUS_REFUSED, null, 'other');
+            }
+        };
+
+        $this->assertSame(0, $this->service()->run()['accepted']);
+
+        $this->assertSame(RegistrationRequest::STATUS_PENDING, $this->statusOf($again));
+    }
+
     /** A request of a past scout year is consultation only (R8): never accepted. */
     public function testARequestOfAPastYearIsNeverAccepted(): void
     {
