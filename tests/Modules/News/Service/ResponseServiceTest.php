@@ -1126,9 +1126,13 @@ class ResponseServiceTest extends TestCase
     private function payingResponseOfOneAdult(): array
     {
         $this->makeFormPaying();
-        $fieldId = $this->fieldRepository->create($this->formId, 0, FormField::TYPE_NUMBER, 'Adultes', false, null, null, null, 18.0, null);
+        $fieldId = $this->fieldRepository->create(
+            $this->formId, 0, FormField::TYPE_NUMBER, 'Adultes', false, null, null, null, 18.0, null
+        );
         $field = $this->fieldRepository->findById($fieldId);
-        $responseId = $this->responseRepository->create($this->formId, 42, null, 'a@test.com', [$fieldId => '1'], '+++090/9337/55493+++', 55);
+        $responseId = $this->responseRepository->create(
+            $this->formId, 42, null, 'a@test.com', [$fieldId => '1'], '+++090/9337/55493+++', 55
+        );
 
         $due = 1800;
         $finance = $this->createStub(ExpectedReceivableInterface::class);
@@ -1236,7 +1240,9 @@ class ResponseServiceTest extends TestCase
     public function testASubmissionRecordsWhatItsConfirmationAnnounced(): void
     {
         $this->makeFormPaying();
-        $fieldId = $this->fieldRepository->create($this->formId, 0, FormField::TYPE_NUMBER, 'Adultes', false, null, null, null, 18.0, null);
+        $fieldId = $this->fieldRepository->create(
+            $this->formId, 0, FormField::TYPE_NUMBER, 'Adultes', false, null, null, null, 18.0, null
+        );
         $field = $this->fieldRepository->findById($fieldId);
         $finance = $this->createStub(ExpectedReceivableInterface::class);
         $finance->method('getReceivableStanding')->willReturn(self::standing(3600, 0));

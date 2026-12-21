@@ -653,7 +653,8 @@ class PublicRegistrationControllerTest extends TestCase
     {
         AuthSession::login(1, 'parent@example.com', 'identified');
 
-        foreach (['Léa' => '2019-06-01', 'Tom' => '2017-03-04', 'Zoé' => '2015-09-09', 'Jan' => '2013-01-12'] as $first => $born) {
+        $children = ['Léa' => '2019-06-01', 'Tom' => '2017-03-04', 'Zoé' => '2015-09-09', 'Jan' => '2013-01-12'];
+        foreach ($children as $first => $born) {
             $response = $this->controller->submit(
                 new Request('POST', '/inscriptions', [], $this->baseFields([
                     'child_first_name' => $first,

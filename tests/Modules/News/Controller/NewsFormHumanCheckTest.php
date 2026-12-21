@@ -304,7 +304,9 @@ class NewsFormHumanCheckTest extends TestCase
             $this->pdo,
             new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
         );
-        $responseId = $responses->create($formId, $this->chiefAccountId, null, 'chief@test.com', [$fieldId => 'Alice'], null, null);
+        $responseId = $responses->create(
+            $formId, $this->chiefAccountId, null, 'chief@test.com', [$fieldId => 'Alice'], null, null
+        );
         if (session_status() !== PHP_SESSION_ACTIVE) {
             ini_set('session.use_cookies', '0');
             ini_set('session.cache_limiter', '');
