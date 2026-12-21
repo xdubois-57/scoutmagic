@@ -88,9 +88,13 @@ final class BookingMailTimeline
      * reads. Built from the same sources and the same visibility rules as
      * the managers' « Non visible par le locataire ».
      *
+     * Each text comes with `parts` (`MessageText`): what a renter's e-mail
+     * reply quotes of the earlier exchange folded, as the managers read it.
+     *
      * @return list<array{
      *     side: string, channel: string, at: \DateTimeImmutable, automatic: bool,
-     *     subject: ?string, text: string, author_name: ?string
+     *     subject: ?string, text: string, author_name: ?string,
+     *     parts: array{shown: string, more: string, quote_intro: string, quoted: string}
      * }>
      */
     public static function forRenter(ThreadSources $sources): array
@@ -104,7 +108,7 @@ final class BookingMailTimeline
                     self::CHANNEL_EMAIL,
                     $message->sentAt,
                     self::plainBodyOf($message),
-                    $sentByUnit ? $message->fromName : null
+                    $sentByUnit ? self::nameOnly($message->fromName) : null
                 );
             }
         }
@@ -130,7 +134,8 @@ final class BookingMailTimeline
     /**
      * @return array{
      *     side: string, channel: string, at: \DateTimeImmutable, automatic: bool,
-     *     subject: ?string, text: string, author_name: ?string
+     *     subject: ?string, text: string, author_name: ?string,
+     *     parts: array{shown: string, more: string, quote_intro: string, quoted: string}
      * }
      */
     private static function renterEntry(
@@ -149,6 +154,7 @@ final class BookingMailTimeline
             'subject' => $automaticSubject,
             'text' => $text,
             'author_name' => $authorName,
+            'parts' => MessageText::of($text),
         ];
     }
 
@@ -171,6 +177,18 @@ final class BookingMailTimeline
         $text = (string) preg_replace('/\n[ \t]+/u', "\n", $text);
 
         return trim((string) preg_replace('/\n{3,}/u', "\n\n", $text));
+    }
+
+    /**
+     * The name a message of the unit's box was signed with, for the renter's
+     * page — never an address: some mail clients put the address where the
+     * name goes, and a member's address is not the page's to show.
+     */
+    private static function nameOnly(?string $fromName): ?string
+    {
+        $name = trim((string) $fromName);
+
+        return $name === '' || str_contains($name, '@') ? null : $name;
     }
 
     /**

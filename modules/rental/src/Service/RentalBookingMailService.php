@@ -1271,6 +1271,16 @@ class RentalBookingMailService
     }
 
     /**
+     * Whether a renter's reply by e-mail reaches the booking's thread (D5):
+     * the tracking page says « Vous pouvez aussi répondre à nos e-mails »
+     * only then, by the rule the e-mails' own last line follows.
+     */
+    public function repliesReachTheThread(): bool
+    {
+        return ReplyCall::repliesReachTheThread($this->inboundMail);
+    }
+
+    /**
      * How the renter answers (#1966, D5), in the frame of every e-mail
      * that goes to them (email/base.html.twig), so a reworded body cannot
      * drop it: by this e-mail or their page when this very e-mail carries

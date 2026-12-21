@@ -130,6 +130,44 @@ class BookingMailTimelineTest extends TestCase
         $this->assertSame('Texte seul', $byKey['inbound:41']['text']);
     }
 
+    /**
+     * Lot F: the renter's page folds what a reply quotes, as the managers'
+     * side does, and signs a message of the unit's box with a name only —
+     * a client that put the address where the name goes leaves it unsigned.
+     */
+    public function testTheRenterViewFoldsQuotesAndNeverSignsWithAnAddress(): void
+    {
+        $reply = "Merci !\n\nLe 03/09/2027 à 09:00, Les Scouts a écrit :\n> La facture suit.";
+        $named = $this->sentFromBox(23, [self::RENTER], '2027-09-03 09:00', 'La facture suit.');
+        $addressed = new InboundMessage(
+            id: 25,
+            mailboxId: 1,
+            consumerId: 'rental',
+            businessReference: 'LOC-K7Q2MX',
+            linkOrigin: LinkOrigin::RECIPIENT,
+            subject: 'Envoyé',
+            fromEmail: 'xavier@unite.be',
+            fromName: 'xavier@unite.be',
+            messageId: '<s25@unite.be>',
+            inReplyTo: null,
+            sentAt: new \DateTimeImmutable('2027-09-03 10:00'),
+            bodyText: 'Bonjour',
+            bodyHtml: '',
+            toEmails: [self::RENTER],
+            direction: MessageDirection::SENT
+        );
+        $entries = BookingMailTimeline::forRenter(new ThreadSources(
+            [$named, $addressed, $this->received(26, self::RENTER, '2027-09-03 11:00', $reply)],
+            renterAddresses: [self::RENTER]
+        ));
+
+        $this->assertSame(['Les Scouts', null, null], array_column($entries, 'author_name'));
+        $this->assertSame('Merci !', $entries[2]['parts']['shown']);
+        $this->assertSame('Le 03/09/2027 à 09:00, Les Scouts a écrit :', $entries[2]['parts']['quote_intro']);
+        $this->assertStringContainsString('> La facture suit.', $entries[2]['parts']['quoted']);
+        $this->assertSame($reply, $entries[2]['text']);
+    }
+
     public function testOfKeepsTheMailOnlyShapeForItsCallers(): void
     {
         $entries = BookingMailTimeline::of([$this->received(21, self::RENTER, '2027-09-02 10:00', 'Bonjour')]);

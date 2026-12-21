@@ -538,6 +538,9 @@ final class RentalBookingMailServiceTest extends TestCase
         $mail = $this->onlyMail();
         $this->assertStringContainsString(\Modules\Rental\Mail\ReplyCall::EMAIL_OR_PAGE, $mail['text']);
         $this->assertStringContainsString(\Modules\Rental\Mail\ReplyCall::EMAIL_OR_PAGE, $mail['html']);
+        // The tracking page reads the same answer (lot F).
+        $this->assertTrue($service->repliesReachTheThread());
+        $this->assertFalse($this->service->repliesReachTheThread());
     }
 
     /**

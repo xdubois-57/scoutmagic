@@ -430,4 +430,35 @@ final class RenterNextStepTest extends TestCase
     {
         $this->assertStringStartsWith('À vous : réglez la facture', RenterNextStep::payInvoice()->sentence);
     }
+
+    /**
+     * D6 of #1966: on the renter's side a message never changes the next
+     * step, and « Où en est votre demande » never speaks of messages —
+     * whatever the status, whatever the step, a copy, a replacement or a
+     * damage. A conversation is not a task the renter is set.
+     */
+    public function testTheNextStepNeverMentionsMessages(): void
+    {
+        $sentences = [
+            RenterNextStep::DAMAGE_UNDER_ASSESSMENT,
+            RenterNextStep::DAMAGE_UNDER_ASSESSMENT_NO_DEPOSIT,
+            RenterNextStep::payInvoice()->sentence,
+        ];
+        foreach (BookingStatus::cases() as $status) {
+            $booking = $this->booking($status, '2027-02-15');
+            $sentences[] = RenterNextStep::of($booking, $this->journey($booking), $this->now())->sentence;
+            foreach (array_keys(BookingMilestones::ACTORS) as $key) {
+                $sentences[] = RenterNextStep::forStep($key, $booking, $this->now())->sentence;
+            }
+        }
+        $confirmed = $this->booking(BookingStatus::CONFIRMED);
+        foreach ([$this->now(), null] as $sentAt) {
+            $sentences[] = RenterNextStep::of($confirmed, $this->replacementJourney($confirmed, $sentAt), $this->now())
+                ->sentence;
+        }
+
+        foreach (array_unique($sentences) as $sentence) {
+            $this->assertDoesNotMatchRegularExpression('/message|échange|écrivez|répond|question/iu', $sentence);
+        }
+    }
 }
