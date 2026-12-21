@@ -73,7 +73,8 @@
      * @returns {HTMLElement[]}
      */
     function withDocument(selector, documentId) {
-        return Array.prototype.filter.call(document.querySelectorAll(selector), function (/** @type {HTMLElement} */ el) {
+        var found = document.querySelectorAll(selector);
+        return Array.prototype.filter.call(found, function (/** @type {HTMLElement} */ el) {
             return el.dataset.documentId === documentId;
         });
     }
