@@ -14278,6 +14278,12 @@ if ($isEnabled('rental')) {
             $rentalAssetAlbum
         )
     );
+    // The worker that flattens a signed PDF in the manager's browser
+    // (#1947), served with its own Content-Security-Policy (#1955).
+    $frontController->registerController(
+        \Modules\Rental\Controller\RentalFlattenWorkerController::class,
+        new \Modules\Rental\Controller\RentalFlattenWorkerController($twig)
+    );
     // The asset's photo album: its management page, its public page, and
     // the one route its photos are served on (issue #1891).
     $frontController->registerController(

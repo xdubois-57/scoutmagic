@@ -12,8 +12,10 @@
 // copie-preparer). It answers `ready` with the review copy Ghostscript
 // made — opened at once, in the tab the click opened — or `browser` when
 // Ghostscript is absent from the host or failed on this file. The renter's
-// PDF is then flattened here, in a Web Worker (pdf-flatten-worker.js) that
-// loads MuPDF.js and its WebAssembly only now, and the result is posted to
+// PDF is then flattened here, in a Web Worker (pdf-flatten-worker.js,
+// served with its own Content-Security-Policy by
+// /mes-locations/aplatissement-pdf.js) that loads MuPDF.js and its
+// WebAssembly only now, and the result is posted to
 // /mes-locations/copie-aplatie, which checks it, re-imports it and keeps
 // it as the review copy. The manager opens it beside the original before
 // countersigning.
@@ -260,8 +262,7 @@
                 event.preventDefault();
                 finish(new Error(GENERIC_FAILURE + ' L\'outil de préparation n\'a pas pu être chargé.'));
             });
-            var url = new URL(area.dataset.mupdfUrl || '', window.location.href).href;
-            worker.postMessage({ bytes: bytes, mupdfUrl: url }, [bytes]);
+            worker.postMessage({ bytes: bytes }, [bytes]);
         });
     }
 

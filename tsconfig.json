@@ -13,5 +13,5 @@
         "noFallthroughCasesInSwitch": true,
         "forceConsistentCasingInFileNames": true
     },
-    "include": ["public/assets/js/**/*.js", "types/**/*.d.ts"]
+    "include": ["public/assets/js/**/*.js", "modules/*/assets/js/**/*.js", "types/**/*.d.ts"]
 }

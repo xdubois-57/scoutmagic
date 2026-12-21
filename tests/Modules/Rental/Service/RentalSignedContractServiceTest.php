@@ -1560,6 +1560,9 @@ class RentalSignedContractServiceTest extends TestCase
             'another file' => [$copy->fileId + 1000, $flattened, 'La copie reçue a changé'],
             'not a PDF' => [$copy->fileId, 'GIF89a not a pdf', "n'est pas exploitable"],
             'a layer kept' => [$copy->fileId, \Tests\AnnotatedPdf::layers('cache', 'affiche'), "n'est pas exploitable"],
+            // Read as objects since #1955: an annotation left, which FPDI
+            // would drop, means the worker did not do its work.
+            'an annotation kept' => [$copy->fileId, \Tests\AnnotatedPdf::signatureAsAnnotation('X'), "n'est pas exploitable"],
             'too heavy' => [$copy->fileId, $flattened . str_repeat(' ', RentalSignedContractService::MAX_SIGNED_CONTRACT_BYTES), "n'est pas exploitable"],
             'unreadable' => [$copy->fileId, "%PDF-1.7\nnothing here\n", "n'est pas exploitable"],
         ];
@@ -1823,6 +1826,52 @@ class RentalSignedContractServiceTest extends TestCase
             $this->fail('a copy with a page missing was kept');
         } catch (RentalException $e) {
             $this->assertStringContainsString('même nombre de pages', $e->getMessage());
+        }
+        $this->assertNull($this->documentRepository->findById($copy->id)?->reviewFileId);
+    }
+
+    /**
+     * A browser's copy whose page is not the original's size — a Letter
+     * page for an A4 one — is refused on the server (#1955), whatever the
+     * worker checked.
+     */
+    public function testABrowserCopyWithAPageResizedIsRefused(): void
+    {
+        $service = $this->withoutGhostscript();
+        $booking = $this->booking();
+        $copy = $service->receiveCopy($booking, $this->asset(), $this->storedPdf(\Tests\AnnotatedPdf::signatureAsAnnotation('X')));
+        $letter = new \FPDF('P', 'pt', [612, 792]);
+        $letter->AddPage();
+
+        try {
+            $service->keepBrowserReview($booking, $copy->id, $copy->fileId, (string) $letter->Output('S'));
+            $this->fail('a copy with a page resized was kept');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString("La page 1 de la copie préparée par votre navigateur n'a pas les dimensions", $e->getMessage());
+        }
+        $this->assertNull($this->documentRepository->findById($copy->id)?->reviewFileId);
+    }
+
+    /**
+     * A PDF beyond what a contract can be (#1955) is refused with the
+     * limits named, on the path the manager takes when nothing could draw
+     * its annotations: its pages as they are.
+     */
+    public function testAPdfBeyondAHundredPagesIsRefusedWithTheLimitsNamed(): void
+    {
+        $service = $this->withoutGhostscript();
+        $booking = $this->booking();
+        $long = new \FPDF();
+        for ($i = 0; $i <= \Modules\Rental\Document\CountersignedContract::MAX_PAGES; $i++) {
+            $long->AddPage();
+        }
+        $copy = $service->receiveCopy($booking, $this->asset(), $this->storedPdf((string) $long->Output('S')));
+
+        try {
+            $service->prepareForReview($booking, $copy->id, true);
+            $this->fail('a copy beyond the limits was prepared');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString('100 pages au plus, de 3 m de côté au plus', $e->getMessage());
         }
         $this->assertNull($this->documentRepository->findById($copy->id)?->reviewFileId);
     }

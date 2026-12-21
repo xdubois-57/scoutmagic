@@ -1,11 +1,13 @@
 // End-to-end: a renter's PDF, signed on screen, flattened in the manager's
-// browser and countersigned (#1947).
+// browser and countersigned (#1947), under the worker's own
+// Content-Security-Policy (#1955).
 //
 // WHY THIS SCENARIO EXISTS
 // ----------------------------------------------------------------------------
 // Where Ghostscript is absent from the host or fails on a file, the review
 // copy is made by MuPDF.js in the manager's browser: a module Web Worker
-// (public/assets/js/pdf-flatten-worker.js) loads the library and its 10 MB
+// (modules/rental/assets/js/pdf-flatten-worker.js, served by
+// GET /mes-locations/aplatissement-pdf.js) loads the library and its 10 MB
 // of WebAssembly from public/assets/vendor/mupdf/ — downloaded at build
 // time, never committed — and the page posts the result back. Each piece is
 // unit-tested on its own (tests/js/pdf-flatten-worker.test.js runs the real
@@ -14,7 +16,10 @@
 // the worker starts as a module from the page's origin, the library and its
 // WebAssembly load under the headers the server sends, the worker's PDF
 // reaches the server, and the countersignature then goes through with the
-// review copy the manager opened.
+// review copy the manager opened. And whether the worker's own policy, on
+// the real response, lets MuPDF.js and its WebAssembly load while it
+// refuses every other connection — the second test, which a check of the
+// header's text alone could not prove.
 //
 // Ghostscript is installed where this suite usually runs, so the server
 // would prepare the copy itself. The one stand-in is therefore the server's FIRST
@@ -139,7 +144,20 @@ test.describe('Rentals — a signed PDF flattened in the manager\'s browser', ()
         await expect(milestone(page, 'Contrat signé reçu')).toContainText(DONE);
         const flattened = page.waitForResponse((response) => response.url().endsWith('/mes-locations/copie-aplatie'));
         const library = page.waitForResponse((response) => response.url().endsWith('/mupdf-wasm.wasm'));
+        const workerScript = page.waitForResponse((response) => response.url().includes('/mes-locations/aplatissement-pdf.js'));
         await page.getByRole('link', { name: 'Ouvrir la copie reçue' }).click();
+
+        // The worker's script carries its own policy (#1955): MuPDF.js's
+        // directory and its WebAssembly, nothing else.
+        const script = await workerScript;
+        expect(script.ok()).toBe(true);
+        expect(script.headers()['content-type']).toContain('text/javascript');
+        const policy = script.headers()['content-security-policy'];
+        const origin = new URL(page.url()).origin;
+        expect(policy).toContain("default-src 'none'");
+        expect(policy).toContain(`script-src ${origin}/assets/vendor/mupdf/ 'wasm-unsafe-eval'`);
+        expect(policy).toContain(`connect-src ${origin}/assets/vendor/mupdf/mupdf-wasm.wasm;`);
+        expect(policy).not.toContain("'unsafe-eval'");
 
         // The WebAssembly arrives as such, and the worker's work reaches the
         // server, which accepts it as a PDF of this copy.
@@ -200,7 +218,58 @@ test.describe('Rentals — a signed PDF flattened in the manager\'s browser', ()
             'nothing refused the worker or its WebAssembly').toEqual([]);
         expect(serverErrors, 'no server error').toEqual([]);
     });
+
+    test('the worker\'s own policy refuses every connection but MuPDF.js\'s', async ({ page }) => {
+        test.setTimeout(scaled(60_000));
+        await loginAsAdmin(page);
+        await answerCookieBanner(page);
+        await page.goto('/', { waitUntil: 'load' });
+
+        // The script is no longer a static file: its route is the only way.
+        const stale = await page.request.get('/assets/js/pdf-flatten-worker.js');
+        expect(stale.status()).toBe(404);
+
+        // The real response — its headers untouched — with a probe added at
+        // its end: what the worker may reach is the browser's decision
+        // under that policy, which is the point of this test.
+        await page.route('**/mes-locations/aplatissement-pdf.js*', async (route) => {
+            const response = await route.fetch();
+            const probe = `
+                const attempt = (what, work) => work().then(() => [what, 'allowed'], () => [what, 'refused']);
+                Promise.all([
+                    attempt('library', () => import('${MUPDF_PATH}')),
+                    attempt('wasm', () => fetch('${MUPDF_PATH.replace('mupdf.js', 'mupdf-wasm.wasm')}')),
+                    attempt('route', () => fetch('/mes-locations')),
+                    attempt('elsewhere', () => fetch('https://example.org/')),
+                    attempt('script elsewhere', () => import('https://example.org/x.js')),
+                ]).then((results) => postMessage({ probe: Object.fromEntries(results) }));
+            `;
+            await route.fulfill({ response, body: (await response.text()) + probe });
+        });
+
+        const results = await page.evaluate(() => new Promise((resolve, reject) => {
+            const worker = new Worker('/mes-locations/aplatissement-pdf.js?v=probe', { type: 'module' });
+            worker.addEventListener('message', (event) => {
+                if (event.data?.probe) {
+                    worker.terminate();
+                    resolve(event.data.probe);
+                }
+            });
+            worker.addEventListener('error', () => reject(new Error('the worker did not start')));
+        }));
+
+        expect(results).toEqual({
+            library: 'allowed',
+            wasm: 'allowed',
+            route: 'refused',
+            elsewhere: 'refused',
+            'script elsewhere': 'refused',
+        });
+    });
 });
+
+/** Where the worker loads MuPDF.js from (its MUPDF_URL). */
+const MUPDF_PATH = '/assets/vendor/mupdf/mupdf.js';
 
 /**
  * A one-page PDF whose signature is an annotation drawn over the page — the

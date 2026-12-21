@@ -1,0 +1,30 @@
+{
+    "about": "Applicability register of the C engine inside MuPDF.js (issue #1955), read by scripts/check-native-advisories.php. One entry per CVE that the NVD or the Debian security tracker leaves open for the engine version shipped, with the analysis that settles it: verdict not-applicable (the engine as ScoutMagic builds and runs it is not exposed) or fixed (with fixed_in, the upstream release that carries the fix). reviewed is the engine version the analysis was made on. SECURITY.md § MuPDF.js says how to add one.",
+    "advisories": {
+        "CVE-2023-51103": {
+            "verdict": "not-applicable",
+            "reviewed": "1.28.6",
+            "reason": "Division by zero in fz_new_pixmap_from_float_data(), reported against 1.23.4 and listed by the NVD for that version only; Debian keeps it open as unimportant. The function decodes floating-point image files opened as documents; the worker opens every file as application/pdf, and PDF images go through the PDF filters, not that loader. In WebAssembly an integer division by zero traps instead of corrupting memory: the call fails, the worker refuses the copy, and the person counter-signs without annotations."
+        },
+        "CVE-2023-51104": {
+            "verdict": "not-applicable",
+            "reviewed": "1.28.6",
+            "reason": "Division by zero in pnm_binary_read_image() (load-pnm.c), reported against 1.23.4 and listed by the NVD for that version only; Debian keeps it open as unimportant. The PNM loader is reached only by a PNM image opened as a document: the worker opens every file as application/pdf. In WebAssembly an integer division by zero traps instead of corrupting memory: the worker refuses the copy."
+        },
+        "CVE-2023-51105": {
+            "verdict": "not-applicable",
+            "reviewed": "1.28.6",
+            "reason": "Division by zero in bmp_decompress_rle4() (load-bmp.c), reported against 1.23.4 and listed by the NVD for that version only; Debian keeps it open as unimportant. The BMP loader is reached only by a BMP image opened as a document: the worker opens every file as application/pdf. In WebAssembly an integer division by zero traps instead of corrupting memory: the worker refuses the copy."
+        },
+        "CVE-2023-51106": {
+            "verdict": "not-applicable",
+            "reviewed": "1.28.6",
+            "reason": "Division by zero in pnm_binary_read_image() (load-pnm.c) when fz_colorspace_n returns zero, reported against 1.23.4 and listed by the NVD for that version only; Debian keeps it open as unimportant. The PNM loader is reached only by a PNM image opened as a document: the worker opens every file as application/pdf. In WebAssembly an integer division by zero traps instead of corrupting memory: the worker refuses the copy."
+        },
+        "CVE-2023-51107": {
+            "verdict": "not-applicable",
+            "reviewed": "1.28.6",
+            "reason": "Division by zero in compute_color() of jquant2.c, reported against 1.23.4 and disputed by Artifex for lack of evidence; Debian keeps it open as unimportant. jquant2.c is libjpeg's colour quantisation for colour-mapped output, which decoding a PDF's JPEG images does not request. In WebAssembly an integer division by zero traps instead of corrupting memory: the worker refuses the copy."
+        }
+    }
+}

@@ -35,8 +35,7 @@
          data-dialog="{{ dialog_id }}"
          data-prepare-url="/mes-locations/copie-preparer"
          data-flatten-url="/mes-locations/copie-aplatie"
-         data-worker-url="{{ asset('/assets/js/pdf-flatten-worker.js') }}"
-         data-mupdf-url="/assets/vendor/mupdf/mupdf.js"
+         data-worker-url="{{ asset('/mes-locations/aplatissement-pdf.js') }}"
          data-confirm-pages="{{ confirmations.text('pages')|e('html_attr') }}"
          data-confirm-browser="{{ confirmations.text('browser')|e('html_attr') }}">
         {{ csrf_field()|raw }}

@@ -6,8 +6,17 @@ les champs remplis de la copie signée reçue en PDF (MuPDF.js, dans un Web
 Worker — voir `ARCHITECTURE.md`, contrat contresigné). L'issue dit que ce
 cas compte surtout sur iPhone.
 
+Depuis l'issue #1955, le Worker est servi par une route du site
+(`/mes-locations/aplatissement-pdf.js`) avec sa propre politique de
+sécurité du contenu (CSP) : scripts limités à `/assets/vendor/mupdf/` avec
+`'wasm-unsafe-eval'`, connexions limitées au fichier `.wasm`, rien d'autre.
+Le navigateur l'applique au Worker parce qu'elle accompagne le script du
+Worker lui-même.
+
 **Rien de ceci n'a été vérifié sur un iPhone, un iPad ni dans Safari.**
-Les tests automatisés tournent sur Chromium :
+Les tests automatisés tournent sur Chromium — le moteur WebKit de
+Playwright, s'il était ajouté, ne remplacerait pas non plus un appareil
+réel (même moteur, pas les mêmes limites de mémoire ni la même version) :
 
 - `tests/js/pdf-flatten-worker.test.js` fait aplatir des PDF par le vrai
   MuPDF.js, dans Node ;
@@ -44,6 +53,8 @@ si possible Chrome sur iPhone (qui utilise le moteur de Safari).
 | 6 | Mode avion juste après le clic sur « Ouvrir la copie reçue ». | « Le serveur ne répond pas » ou « n'a pas pu être téléchargée », et « Réessayer » ; après retour du réseau, « Réessayer » aboutit. | — |
 | 7 | « Contresigner sans les annotations » après un échec. | La fenêtre de signature affiche la case « J'ai ouvert la copie à contresigner… » ; sans la cocher, la signature est refusée. | — |
 | 8 | Le premier chargement, sur 4G. | La bibliothèque (environ 10 Mo, 3 Mo compressés si l'hébergement compresse `application/wasm`) se télécharge une fois ; une deuxième préparation est plus rapide (cache). | Un hébergement qui ne sert pas `.wasm` en `application/wasm` : plus lent, mais doit fonctionner. |
+| 9 | Ouvrir l'inspecteur Web de Safari (Mac relié à l'iPhone), onglet Console, pendant l'essai 2. | Aucune violation de CSP (« Refused to… ») pendant une préparation réussie. | Safari applique au Worker la CSP de la page plutôt que celle du script (versions anciennes), ou ne connaît pas `'wasm-unsafe-eval'` (avant Safari 16) : la préparation échoue avec une violation `wasm-eval` ou `script-src` — le noter avec la version. |
+| 10 | Déposer un PDF de plus de 100 pages, puis le préparer. | La page dit que le PDF dépasse ce que le navigateur prépare (100 pages, 3 m de côté, 2 000 annotations) ; « Contresigner sans les annotations » le refuse aussi en nommant les limites. | — |
 
 ## Où noter le résultat
 

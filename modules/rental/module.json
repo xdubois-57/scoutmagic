@@ -379,6 +379,15 @@
       "label": ""
     },
     {
+      "path": "/mes-locations/aplatissement-pdf.js",
+      "method": "GET",
+      "controller": "Modules\\Rental\\Controller\\RentalFlattenWorkerController",
+      "action": "script",
+      "menu": "espace_animes",
+      "role_min": "identified",
+      "label": ""
+    },
+    {
       "path": "/mes-locations/copie-aplatie",
       "method": "POST",
       "controller": "Modules\\Rental\\Controller\\RentalManagementController",
