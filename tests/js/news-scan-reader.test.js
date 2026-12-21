@@ -290,6 +290,35 @@ describe('the camera', () => {
             expect(document.getElementById('news-scan-camera').hidden).toBe(true);
         });
 
+        it('leaves the live camera of a newer attempt alone when an older start finally settles', async () => {
+            // `clear()` empties the shared reader element by id: the stale
+            // attempt must only stop its own stream.
+            const first = { start: vi.fn(), stop: vi.fn(), clear: vi.fn() };
+            /** @type {() => void} */
+            let finishFirst = () => {};
+            first.start.mockImplementation(() => new Promise((resolve) => { finishFirst = () => resolve(undefined); }));
+            // Refused while the start is pending, accepted once it settled.
+            first.stop.mockRejectedValueOnce(new Error('pending')).mockResolvedValue(undefined);
+            const second = { start: vi.fn().mockResolvedValue(undefined), stop: vi.fn().mockResolvedValue(undefined), clear: vi.fn() };
+            await load();
+            // @ts-ignore — the vendored library's global.
+            window.Html5Qrcode = vi.fn().mockImplementationOnce(function () { return first; }).mockImplementationOnce(function () { return second; });
+
+            click('news-scan-open-camera');
+            await vi.waitFor(() => expect(first.start).toHaveBeenCalled());
+            click('news-scan-close-camera');
+            await vi.waitFor(() => expect(first.stop).toHaveBeenCalledTimes(1));
+            click('news-scan-open-camera');
+            await vi.waitFor(() => expect(second.start).toHaveBeenCalled());
+
+            finishFirst();
+            await vi.waitFor(() => expect(first.stop).toHaveBeenCalledTimes(2));
+
+            expect(first.clear).not.toHaveBeenCalled();
+            expect(second.stop).not.toHaveBeenCalled();
+            expect(second.clear).not.toHaveBeenCalled();
+        });
+
         it('does not let the first attempt decode once a second one was opened', async () => {
             const pending = pendingStart();
             await load();

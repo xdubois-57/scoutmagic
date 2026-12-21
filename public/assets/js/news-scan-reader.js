@@ -120,12 +120,17 @@
     /**
      * Stops one scanner instance, whatever state it is in.
      *
+     * `clear()` empties the shared reader element by its id, whoever calls
+     * it: a superseded attempt must not call it while a newer one is
+     * showing its video there.
+     *
      * @param {any} instance
+     * @param {boolean} clear
      */
-    async function stopInstance(instance) {
+    async function stopInstance(instance, clear) {
         try {
             await instance.stop();
-            instance.clear();
+            if (clear) instance.clear();
         } catch (e) {
             // Not running (yet): the library refuses to stop a start that
             // is still pending. openCamera() stops it once it settles.
@@ -187,7 +192,7 @@
         // The camera came up after the operator had closed the panel (or
         // opened another attempt): give it back at once.
         if (mine !== attempt) {
-            await stopInstance(instance);
+            await stopInstance(instance, scanner === null);
         }
     }
 
@@ -199,7 +204,7 @@
         const instance = scanner;
         scanner = null;
         if (!instance) return;
-        await stopInstance(instance);
+        await stopInstance(instance, true);
     }
 
     openButton.addEventListener('click', openCamera);
