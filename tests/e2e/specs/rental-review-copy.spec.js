@@ -37,7 +37,7 @@ import { loginAsAdmin } from '../support/admin-login.js';
 import { openModal } from '../support/modal.js';
 import { openSectionEditor } from '../support/section-editor.js';
 import { pngBuffer } from '../support/png.js';
-import { giveAssetAddress, giveRenterAddress } from '../support/rental-contract.js';
+import { fillRenterAddress, giveAssetAddress, giveOnSiteContact } from '../support/rental-contract.js';
 import { scaled } from '../support/timeouts.js';
 import { waitOutHumanCheckDelay } from '../support/human-check.js';
 
@@ -55,6 +55,8 @@ const ASSET_SLUG = 'ferme-du-moulin';
 // Far from the ranges the other rental specs use.
 const ARRIVAL = isoDaysFromNow(330);
 const DEPARTURE = isoDaysFromNow(332);
+
+const RENTER_ADDRESS = 'Rue Haute 12, 1000 Bruxelles';
 
 const DONE = 'Fait :';
 
@@ -211,8 +213,8 @@ function milestone(page, label) {
 }
 
 /**
- * Ask for the farm as a stranger would, give the renter's address, and
- * hand back the reference — the renter's tracking page left open.
+ * Ask for the farm as a stranger would, with the renter's address, name
+ * who is responsible on site, and hand back the reference — the renter's tracking page left open.
  *
  * @param {import('@playwright/test').Page} renter
  * @returns {Promise<string>}
@@ -227,6 +229,7 @@ async function requestTheFarm(renter) {
     await renter.locator('input[name="email"]').fill('lucie.renard@example.be');
     await renter.locator('input[name="phone"]').fill('0470 11 22 33');
     await renter.locator('input[name="purpose"]').fill('Week-end de patrouille');
+    await fillRenterAddress(renter, RENTER_ADDRESS);
     await renter.locator('input[name="accept_conditions"]').check();
     await renter.locator('input[name="accept_privacy"]').check();
     await waitOutHumanCheckDelay(renter);
@@ -235,7 +238,7 @@ async function requestTheFarm(renter) {
     const heading = renter.getByRole('heading', { name: /Votre demande LOC-[2-9A-HJKMNP-Z]{6}/ });
     await expect(heading).toBeVisible();
     const reference = (await heading.textContent()).match(/LOC-[2-9A-HJKMNP-Z]{6}/)[0];
-    await giveRenterAddress(renter, 'Rue Haute 12, 1000 Bruxelles');
+    await giveOnSiteContact(renter, RENTER_ADDRESS);
 
     return reference;
 }
