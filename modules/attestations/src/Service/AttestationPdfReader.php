@@ -52,7 +52,7 @@ class AttestationPdfReader
 {
     /**
      * How many of a page's text fields are considered when looking for a
-     * name. A certificate's identity block is at the top; reading the whole
+     * name (the fields past it can only add a conflict, never make a match). A certificate's identity block is at the top; reading the whole
      * page would eventually meet a street name or a section name that
      * happens to fold onto somebody's name, and a wrong match here is a
      * wrong family. The first match wins, so a low ceiling also keeps the
@@ -166,11 +166,15 @@ class AttestationPdfReader
         // fields naming different ones are the conflict this method exists to
         // surface.
         $found = [];
+        // The same, for the fields past the ceiling: they never make a match
+        // by themselves (a street name far down a page must not name a
+        // family), but a member named there is still a member the
+        // certificate names, so it counts against a single match.
+        $beyondCeiling = [];
 
         for ($page = $firstPage; $page <= $lastPage; $page++) {
-            $fields = array_slice($pages[$page - 1], 0, self::MAX_FIELDS_PER_PAGE);
-
-            foreach ($fields as $field) {
+            foreach ($pages[$page - 1] as $position => $field) {
+                $withinCeiling = $position < self::MAX_FIELDS_PER_PAGE;
                 $text = self::clean($field);
                 if ($text === '') {
                     continue;
@@ -179,7 +183,12 @@ class AttestationPdfReader
                 foreach (self::candidates($text) as $candidate) {
                     $memberIds = $directory->lookup($candidate);
                     if ($memberIds !== []) {
-                        $found[implode(',', $memberIds)] ??= [$candidate, $memberIds];
+                        $key = implode(',', $memberIds);
+                        if ($withinCeiling) {
+                            $found[$key] ??= [$candidate, $memberIds];
+                        } else {
+                            $beyondCeiling[$key] ??= [$candidate, $memberIds];
+                        }
                         continue 2;
                     }
                 }
@@ -189,7 +198,7 @@ class AttestationPdfReader
                 // sees WHAT was read rather than an empty cell they cannot
                 // act on. Two words or more, no digits — the shape of a
                 // name rather than of a reference or an amount.
-                if ($fallback === null && self::looksLikeAName($text)) {
+                if ($withinCeiling && $fallback === null && self::looksLikeAName($text)) {
                     $fallback = $text;
                 }
             }
@@ -198,6 +207,8 @@ class AttestationPdfReader
         if ($found === []) {
             return new ReadAttestation($firstPage, $lastPage, $fallback, []);
         }
+
+        $found += $beyondCeiling;
 
         $names = array_column($found, 0);
         if (count($found) === 1) {

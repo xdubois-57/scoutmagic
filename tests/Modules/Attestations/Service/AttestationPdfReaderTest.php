@@ -264,6 +264,52 @@ class AttestationPdfReaderTest extends TestCase
         }
     }
 
+    /**
+     * The per-page ceiling on fields limits where a name can be MATCHED, not
+     * where a second member can be noticed: a certificate that names Margaux
+     * in its second field and Sacha in its forty-first is a conflict.
+     */
+    public function testASecondMemberPastTheFieldCeilingStillMakesAConflict(): void
+    {
+        $fields = ['ATTESTATION FISCALE', 'VANDENBRANDE Margaux'];
+        for ($i = 0; $i < 38; $i++) {
+            $fields[] = 'Ligne ' . $i;
+        }
+        $fields[] = 'Sacha MEUNIER';
+        $this->assertSame('Sacha MEUNIER', $fields[40]);
+
+        $path = AttestationsTestHelper::writeTemporaryPdf([$fields]);
+
+        try {
+            $line = $this->reader->analyze($path, $this->directory())->attestations[0];
+
+            $this->assertSame(MatchState::Conflict, $line->state());
+            $this->assertSame([1, 2], $line->memberIds);
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    /** …but a name that only appears past the ceiling never makes a match on its own. */
+    public function testANameOnlyPastTheFieldCeilingMatchesNobody(): void
+    {
+        $fields = ['ATTESTATION FISCALE'];
+        for ($i = 0; $i < 40; $i++) {
+            $fields[] = 'Ligne ' . $i;
+        }
+        $fields[] = 'Sacha MEUNIER';
+
+        $path = AttestationsTestHelper::writeTemporaryPdf([$fields]);
+
+        try {
+            $line = $this->reader->analyze($path, $this->directory())->attestations[0];
+
+            $this->assertSame(MatchState::Unmatched, $line->state());
+        } finally {
+            @unlink($path);
+        }
+    }
+
     /** The same member named on several pages of one certificate is not a conflict. */
     public function testTheSameNameOnEveryPageOfACertificateIsNotAConflict(): void
     {

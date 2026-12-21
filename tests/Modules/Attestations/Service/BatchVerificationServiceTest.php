@@ -156,6 +156,22 @@ class BatchVerificationServiceTest extends TestCase
     }
 
     /**
+     * Two requests resolving one line onto different candidates at once: both
+     * passed the draft and candidate checks, only the first write may land,
+     * and the second must be told so — otherwise it would go on to hand the
+     * file to a member the line does not name.
+     */
+    public function testAResolvedLineCannotBeResolvedAgainOntoAnotherCandidate(): void
+    {
+        $lineId = $this->lineIds['ambiguous'];
+
+        $this->assertTrue($this->lines->assignMember($lineId, $this->memberIds['zoe_a']));
+        $this->assertFalse($this->lines->assignMember($lineId, $this->memberIds['zoe_b']));
+
+        $this->assertSame($this->memberIds['zoe_a'], $this->lines->findById($lineId)?->memberId);
+    }
+
+    /**
      * The certificate becomes readable by its family the moment the line
      * has one — not later, at publication.
      */
