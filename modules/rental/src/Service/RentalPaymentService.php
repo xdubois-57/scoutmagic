@@ -1039,7 +1039,7 @@ class RentalPaymentService
      * so a loop over amounts reads the account: a person looking for one
      * renter's transfer needs a handful, never this many.
      */
-    public const SEARCHES_PER_HOUR = 20;
+    public const SEARCHES_PER_HOUR = 50;
 
     /** The journal entry a search writes, and what refuseWhenSearchedTooOften() counts. */
     public const SEARCH_JOURNAL_TYPE = 'rental_transfer_searched';
@@ -1050,7 +1050,7 @@ class RentalPaymentService
      * a manager who searched as often as allowed can still attach what the
      * last search found.
      */
-    public const REFUSED_ATTEMPTS_PER_HOUR = 20;
+    public const REFUSED_ATTEMPTS_PER_HOUR = 50;
 
     /** The journal entry a refused attachment writes, and what refuseWhenAttemptedTooOften() counts. */
     public const REFUSED_JOURNAL_TYPE = 'rental_transfer_refused';
@@ -1117,7 +1117,6 @@ class RentalPaymentService
         if ($amountCents <= 0) {
             throw new RentalException('Indiquez le montant reçu.');
         }
-        $this->refuseWhenSearchedTooOften($actorUserAccountId);
         $payerName = $payerName !== null && trim($payerName) !== '' ? trim($payerName) : null;
         if ($payerName !== null && mb_strlen($payerName) > self::PAYER_NAME_MAX_LENGTH) {
             throw new RentalException(
@@ -1125,33 +1124,79 @@ class RentalPaymentService
             );
         }
 
-        try {
-            $candidates = $this->receivables->findPaymentCandidates(
-                self::SOURCE_MODULE,
-                $receivableId,
-                $amountCents,
-                $payerName,
-                $since,
-                $actorRole
+        // Counting the searches and writing this one is a single step under
+        // the account's lock: parallel requests cannot all read the same count.
+        return $this->underTransferBudgetLock($actorUserAccountId, function () use (
+            $booking,
+            $receivableId,
+            $amountCents,
+            $payerName,
+            $since,
+            $actorUserAccountId,
+            $actorRole
+        ): array {
+            $this->refuseWhenSearchedTooOften($actorUserAccountId);
+
+            try {
+                $candidates = $this->receivables->findPaymentCandidates(
+                    self::SOURCE_MODULE,
+                    $receivableId,
+                    $amountCents,
+                    $payerName,
+                    $since,
+                    $actorRole
+                );
+            } catch (\Throwable $e) {
+                throw new RentalException(
+                    UserFacingMessage::from($e, "La recherche n'a pas abouti — rechargez la page et réessayez."),
+                    0,
+                    $e
+                );
+            }
+
+            $this->journal->log(
+                'rental',
+                self::SEARCH_JOURNAL_TYPE,
+                'info',
+                'Recherche d\'un virement pour ' . $booking->reference,
+                ['booking_id' => $booking->id, 'candidates' => count($candidates)],
+                $actorUserAccountId
             );
-        } catch (\Throwable $e) {
+
+            return $candidates;
+        });
+    }
+
+    /**
+     * Runs $work holding the lock of this account's transfer budget
+     * (RentalPaymentRepository::lockTransferBudget()), so that counting what
+     * the journal holds and writing the next entry cannot interleave with
+     * another request of the same account. A request that cannot have the
+     * lock is told so — it is one of a burst, and retrying costs nothing.
+     * Nobody to attribute to takes no lock: the budget refuses it anyway.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     * @throws RentalException
+     */
+    private function underTransferBudgetLock(?int $actorUserAccountId, callable $work): mixed
+    {
+        if ($actorUserAccountId === null) {
+            return $work();
+        }
+        if (!$this->paymentRepository->lockTransferBudget($actorUserAccountId)) {
             throw new RentalException(
-                UserFacingMessage::from($e, "La recherche n'a pas abouti — rechargez la page et réessayez."),
-                0,
-                $e
+                'Une autre recherche ou un autre rapprochement de votre compte est en cours : réessayez dans un '
+                . 'instant.'
             );
         }
 
-        $this->journal->log(
-            'rental',
-            self::SEARCH_JOURNAL_TYPE,
-            'info',
-            'Recherche d\'un virement pour ' . $booking->reference,
-            ['booking_id' => $booking->id, 'candidates' => count($candidates)],
-            $actorUserAccountId
-        );
-
-        return $candidates;
+        try {
+            return $work();
+        } finally {
+            $this->paymentRepository->unlockTransferBudget($actorUserAccountId);
+        }
     }
 
     /**
@@ -1240,41 +1285,54 @@ class RentalPaymentService
         if ($receivableId === null || $this->receivables === null) {
             throw new RentalException("Les paiements de cette réservation ne sont pas suivis dans les Finances.");
         }
-        $this->refuseWhenAttemptedTooOften($actorUserAccountId);
 
-        try {
-            $this->receivables->reconcilePayment(
-                self::SOURCE_MODULE,
-                $receivableId,
-                $transactionId,
-                $amountCents,
-                $since,
-                $actorUserAccountId,
-                $actorRole
-            );
-        } catch (\Throwable $e) {
-            // A refused attempt counts against an hourly budget of its own:
-            // Finance's refusals tell a credit that is reconciled, of the
-            // wrong direction or gone apart, and guessing ids must not be
-            // free. Ids only (SECURITY.md §5).
-            $this->journal->log(
-                'rental',
-                self::REFUSED_JOURNAL_TYPE,
-                'info',
-                'Rapprochement refusé pour ' . $booking->reference,
-                ['booking_id' => $booking->id, 'refused' => true],
-                $actorUserAccountId
-            );
+        // Counting the refused attempts and writing the next one is a single
+        // step under the account's lock, as for the search.
+        $this->underTransferBudgetLock($actorUserAccountId, function () use (
+            $booking,
+            $receivableId,
+            $transactionId,
+            $amountCents,
+            $since,
+            $actorUserAccountId,
+            $actorRole
+        ): void {
+            $this->refuseWhenAttemptedTooOften($actorUserAccountId);
 
-            throw new RentalException(
-                UserFacingMessage::from(
-                    $e,
-                    "Ce virement n'a pas pu être rapproché — rechargez la page et réessayez."
-                ),
-                0,
-                $e
-            );
-        }
+            try {
+                $this->receivables->reconcilePayment(
+                    self::SOURCE_MODULE,
+                    $receivableId,
+                    $transactionId,
+                    $amountCents,
+                    $since,
+                    $actorUserAccountId,
+                    $actorRole
+                );
+            } catch (\Throwable $e) {
+                // A refused attempt counts against an hourly budget of its own:
+                // Finance's refusals tell a credit that is reconciled, of the
+                // wrong direction or gone apart, and guessing ids must not be
+                // free. Ids only (SECURITY.md §5).
+                $this->journal->log(
+                    'rental',
+                    self::REFUSED_JOURNAL_TYPE,
+                    'info',
+                    'Rapprochement refusé pour ' . $booking->reference,
+                    ['booking_id' => $booking->id, 'refused' => true],
+                    $actorUserAccountId
+                );
+
+                throw new RentalException(
+                    UserFacingMessage::from(
+                        $e,
+                        "Ce virement n'a pas pu être rapproché — rechargez la page et réessayez."
+                    ),
+                    0,
+                    $e
+                );
+            }
+        });
 
         $this->bookingAudit->record(
             $booking->id,

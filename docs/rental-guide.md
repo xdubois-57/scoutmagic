@@ -261,7 +261,7 @@ virement d'une autre famille de ce même montant) ; le nom du payeur n'apparaît
 s'il correspond à celui qu'il a saisi, et le libellé de la banque n'est
 jamais affiché. La recherche est refusée quand la réservation n'attend
 plus d'argent, ou pour un montant qui dépasse le restant dû de plus d'un
-euro, et limitée à vingt recherches par heure et par personne (les rapprochements refusés ont leur propre plafond horaire) ; un virement
+euro, et limitée à cinquante recherches par heure et par personne (les rapprochements refusés ont leur propre plafond horaire) ; un virement
 qui doit tout de même être attribué (l'assurance du locataire qui paie un
 dégât) est rapproché, depuis la même fenêtre, par un trésorier ou un
 administrateur qui peut aussi gérer ce bien (le Staff d'U le peut toujours),

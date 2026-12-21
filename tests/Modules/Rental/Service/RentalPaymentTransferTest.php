@@ -294,6 +294,43 @@ final class RentalPaymentTransferTest extends TestCase
         $this->assertSame([], $this->service->paymentCandidates($this->booking, 100100, null, $this->since(), 8));
     }
 
+    /**
+     * Counting the searches and writing the next one is one step under the
+     * account's lock: a request that cannot have it is one of a burst, and
+     * neither reaches Finance nor writes anything.
+     */
+    public function testARequestThatCannotHaveTheAccountsLockIsToldToRetryAndReachesNothing(): void
+    {
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $locked = new class ($this->pdo, $encryption) extends RentalPaymentRepository {
+            public function lockTransferBudget(int $userAccountId): bool
+            {
+                return false;
+            }
+        };
+        $this->receivables->expects($this->never())->method('findPaymentCandidates');
+        $this->receivables->expects($this->never())->method('reconcilePayment');
+        $service = new RentalPaymentService(
+            $locked,
+            RentalTestHelper::bookingAudit($this->pdo, $encryption),
+            $this->journal,
+            $this->receivables
+        );
+
+        foreach ([
+            fn () => $service->paymentCandidates($this->booking, 100000, null, $this->since(), 7),
+            fn () => $service->reconcilePayment($this->booking, 91, 100000, $this->since(), 7),
+        ] as $request) {
+            try {
+                $request();
+                $this->fail('the request was served without the account\'s lock');
+            } catch (RentalException $e) {
+                $this->assertStringContainsString('en cours', $e->getMessage());
+            }
+        }
+        $this->assertSame([], $this->journalEntries());
+    }
+
     public function testASearchOlderThanAnHourDoesNotCount(): void
     {
         $this->receivables->method('findPaymentCandidates')->willReturn([]);

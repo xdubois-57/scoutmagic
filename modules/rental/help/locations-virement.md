@@ -34,7 +34,7 @@ proposé.
 Pour chacun : la date et le montant. Le nom du payeur n'apparaît que s'il
 correspond au « Nom du payeur » que vous avez saisi (majuscules, accents
 et ponctuation ignorés ; chaque mot d'au moins trois lettres doit s'y
-trouver en entier) ; la communication libre de la banque n'est jamais
+trouver en entier ; un seul mot suffit) ; la communication libre de la banque n'est jamais
 affichée. Un virement n'apparaît qu'après l'import, dans les Finances, de
 l'extrait qui le contient ; sans extrait récent, la fenêtre dit « Aucun
 extrait importé depuis le … ».
@@ -43,15 +43,14 @@ La recherche n'est possible que **tant que la réservation attend encore
 de l'argent**, et pour un montant qui ne dépasse pas le restant dû de plus
 d'un euro. Sinon elle est refusée : un virement qui doit tout de même être
 attribué — l'assurance du locataire qui paie un dégât — se rapproche, depuis
-cette fenêtre, par un trésorier ou un administrateur qui gère aussi ce bien
-(le Staff d'U le peut toujours). Les recherches sont limitées à vingt par
+cette fenêtre par un trésorier ou un administrateur qui gère aussi ce bien
+(le Staff d'U le peut toujours). Les recherches sont limitées à cinquante par
 heure et par personne.
 
 ## Rapprocher
 
 « Rapprocher », puis confirmez. Le virement compte comme un paiement de la
-réservation, dans la limite de ce qu'elle attend encore. Le restant dû et les étapes de la réservation
-suivent. Aucun e-mail n'est envoyé.
+réservation, dans la limite de ce qu'elle attend encore. Aucun e-mail n'est envoyé.
 
 Dans « Mouvements du compte », le virement porte « Rapproché à la main
 par … », avec la date et le montant, sans le nom du payeur ni le libellé.
