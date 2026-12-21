@@ -20,12 +20,13 @@ use Modules\Rental\Booking\BookingPage;
 use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Document\CountersignedContract;
 use Modules\Rental\Document\DocumentType;
+use Modules\Rental\Document\PdfBeyondLimits;
+use Modules\Rental\Document\PdfStructure;
+use Modules\Rental\Document\PdfStructureUnreadable;
 use Modules\Rental\Document\RentalDocument;
 use Modules\Rental\Repository\RentalAsset;
 use Modules\Rental\Repository\RentalDocumentRepository;
 use Modules\Rental\Support;
-use setasign\Fpdi\Fpdi;
-use setasign\Fpdi\PdfParser\StreamReader;
 
 /**
  * The contract's two signatures (#708, IT-16).
@@ -127,6 +128,11 @@ class RentalSignedContractService
     /** What the manager is told when a copy cannot be made into pages to countersign. */
     private const UNREADABLE_PDF = "Ce PDF n'a pas pu être repris pour y ajouter la contresignature. Refusez la copie "
         . 'en demandant au locataire une photo ou un scan du contrat signé.';
+
+    /** A PDF beyond CountersignedContract's limits (issue #1955), said with them. */
+    private const PDF_BEYOND_LIMITS = 'Ce PDF dépasse ce que ScoutMagic reprend pour un contrat : '
+        . CountersignedContract::MAX_PAGES . ' pages au plus, de 3 m de côté au plus. Refusez la copie en demandant '
+        . 'au locataire le contrat seul, signé.';
 
     public function __construct(
         private RentalDocumentService $documents,
@@ -852,6 +858,10 @@ class RentalSignedContractService
         if ($review !== null) {
             try {
                 $document->addPdfPages($review['path']);
+            } catch (PdfBeyondLimits $e) {
+                // A review copy kept before the limits existed (#1955): the
+                // message says to refuse the copy and ask for a new one.
+                throw new RentalException(self::PDF_BEYOND_LIMITS, 0, $e);
             } catch (\Throwable $e) {
                 // @catch-unreachable the review copy was written by CountersignedContract itself (FPDF), a
                 // classic PDF this FPDI always reads; only a file altered on disk since would land here.
@@ -1080,7 +1090,7 @@ class RentalSignedContractService
         if (
             strlen($bytes) > self::MAX_SIGNED_CONTRACT_BYTES
             || !str_starts_with($bytes, '%PDF-')
-            || str_contains($bytes, '/OCProperties')
+            || !self::carriesNothingActive($bytes)
         ) {
             throw new RentalException(self::BROWSER_REVIEW_UNUSABLE);
         }
@@ -1102,7 +1112,7 @@ class RentalSignedContractService
         } catch (RentalException $e) {
             throw new RentalException(self::BROWSER_REVIEW_UNUSABLE, 0, $e);
         }
-        $this->assertSamePageCount($this->copyPath($copy), $pdf);
+        $this->assertSamePages($this->copyPath($copy), $bytes);
 
         $review = $this->keepReview($booking, $copy, $pdf, true, self::REVIEW_BROWSER);
         $this->journal->log(
@@ -1433,6 +1443,8 @@ class RentalSignedContractService
             $pages = new CountersignedContract();
             $pages->addPdfPages((string) $path);
             $pdf = $pages->render();
+        } catch (PdfBeyondLimits $e) {
+            throw new RentalException(self::PDF_BEYOND_LIMITS, 0, $e);
         } catch (\Throwable $e) {
             // A PDF FPDI's free parser refuses — the compressed
             // cross-references of a phone's scanner — that Ghostscript did
@@ -1449,37 +1461,80 @@ class RentalSignedContractService
     }
 
     /**
-     * The browser's pages are as many as the original's, where FPDI can
-     * count those: a worker that dropped a page, or a POST made without
-     * one, is refused. An original FPDI cannot read — why Ghostscript was
-     * needed — is not counted, and the manager's comparison remains.
+     * How far a page's side may move between the original and the
+     * browser's copy, in points (issue #1955): rounding of a box written
+     * again, never a different paper size (A4 and Letter differ by 17).
+     */
+    private const PAGE_SIZE_TOLERANCE = 1.0;
+
+    /**
+     * The browser's pages are as many as the original's, and each of the
+     * same size, where FPDI can read the original: a worker that dropped,
+     * added or resized a page, or a POST made without one, is refused. An
+     * original FPDI cannot read — why Ghostscript was needed — is not
+     * compared, and the manager's comparison remains. Neither check says
+     * the pages show the same thing: that is what the manager compares.
      *
      * @throws RentalException
      */
-    private function assertSamePageCount(string $originalPath, string $pdf): void
+    private function assertSamePages(string $originalPath, string $copy): void
     {
-        $original = self::pageCount(fn(Fpdi $fpdi): int => $fpdi->setSourceFile($originalPath));
-        if ($original === null) {
+        try {
+            $original = PdfStructure::pageSizesOf(
+                (string) file_get_contents($originalPath),
+                CountersignedContract::MAX_PAGES
+            );
+        } catch (PdfStructureUnreadable) {
+            // FPDI cannot read the original — the case the browser exists
+            // for. The copy's own count and sides were limited when FPDI
+            // re-imported it (CountersignedContract); nothing compares it
+            // with an original nobody here can read.
             return;
+        } catch (PdfBeyondLimits $e) {
+            throw new RentalException(self::PDF_BEYOND_LIMITS, 0, $e);
         }
-        $stream = StreamReader::createByString($pdf);
-        if (self::pageCount(fn(Fpdi $fpdi): int => $fpdi->setSourceFile($stream)) !== $original) {
+        try {
+            $sizes = PdfStructure::pageSizesOf($copy);
+        } catch (PdfStructureUnreadable $e) {
+            throw new RentalException(self::BROWSER_REVIEW_UNUSABLE, 0, $e);
+        }
+        if (count($sizes) !== count($original)) {
             throw new RentalException(
                 "La copie préparée par votre navigateur n'a pas le même nombre de pages que la copie reçue. "
                     . 'Réessayez, ou contresignez la copie sans ses annotations.'
             );
         }
+        foreach ($original as $index => [$width, $height]) {
+            if (
+                abs($sizes[$index][0] - $width) > self::PAGE_SIZE_TOLERANCE
+                || abs($sizes[$index][1] - $height) > self::PAGE_SIZE_TOLERANCE
+            ) {
+                throw new RentalException(
+                    'La page ' . ($index + 1) . " de la copie préparée par votre navigateur n'a pas les dimensions "
+                        . 'de celle de la copie reçue. Réessayez, ou contresignez la copie sans ses annotations.'
+                );
+            }
+        }
     }
 
     /**
-     * @param \Closure(Fpdi): int $open
+     * Whether the browser's copy carries none of what a flattened copy
+     * must not (PdfStructure::activeEntriesOf()): layers, a form, actions,
+     * scripts, attached files, annotations. A copy FPDI's parser cannot
+     * read is not taken for a clean one, and one beyond
+     * CountersignedContract::MAX_PAGES is refused with the limits named
+     * before any of its pages is read.
+     *
+     * @throws RentalException beyond the page limit
      */
-    private static function pageCount(\Closure $open): ?int
+    private static function carriesNothingActive(string $bytes): bool
     {
         try {
-            return $open(new Fpdi());
-        } catch (\Throwable) {
-            return null;
+            return PdfStructure::activeEntriesOf($bytes, CountersignedContract::MAX_PAGES) === [];
+        } catch (PdfStructureUnreadable) {
+            return false;
+        } catch (PdfBeyondLimits $e) {
+            throw new RentalException(self::PDF_BEYOND_LIMITS, 0, $e);
         }
     }
 

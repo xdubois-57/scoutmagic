@@ -126,13 +126,22 @@ const INVENTORY_VENDORED_LIBRARIES = [
  * Keep this map and FETCHED_ASSETS in scripts/fetch-vendored-assets.sh in
  * step — DependencyInventoryTest compares them.
  *
- * @var array<string, array{name: string, licence: string, npm: string}>
+ * `native` names the file of the npm package that carries a compiled
+ * engine, when there is one: MuPDF.js is a thin JavaScript layer over the
+ * C library MuPDF compiled to WebAssembly (issue #1955), and the advisories
+ * that matter are filed against that engine, not against the npm package —
+ * so the inventory names its version too, read from the WebAssembly module
+ * itself by inventoryNativeEngineVersion(). scripts/check-native-advisories.php
+ * checks that version against the published advisories at every release.
+ *
+ * @var array<string, array{name: string, licence: string, npm: string, native?: string}>
  */
 const INVENTORY_FETCHED_LIBRARIES = [
     'mupdf' => [
         'name' => 'MuPDF.js',
         'licence' => 'AGPL-3.0-or-later',
         'npm' => 'mupdf',
+        'native' => 'dist/mupdf-wasm.wasm',
     ],
 ];
 
@@ -326,6 +335,7 @@ function inventoryRender(string $root, ?array $released = null, ?DateTimeImmutab
         $released,
         $now,
     );
+    $out .= inventoryNativeEnginesNote($root, $packageJson);
 
     $out .= "\n### Compatibilité avec la licence du projet\n\n";
     $out .= "ScoutMagic est publié sous **AGPL-3.0-or-later**. Pour chaque licence rencontrée ci-dessus, "
@@ -583,6 +593,87 @@ function inventoryVendoredEntries(string $vendorDir, array $packageJson, array $
     }
 
     return $entries;
+}
+
+/**
+ * One line per downloaded library that carries a compiled engine: the
+ * engine's own version, read from node_modules/ — npm ci installed there
+ * the same tarball the lock pins, integrity checked, as
+ * fetch-vendored-assets.sh does (issue #1955). Empty when none does.
+ *
+ * @param array<string, mixed> $packageJson
+ */
+function inventoryNativeEnginesNote(string $root, array $packageJson): string
+{
+    $declared = is_array($packageJson['dependencies'] ?? null) ? $packageJson['dependencies'] : [];
+    $out = '';
+    foreach (INVENTORY_FETCHED_LIBRARIES as $library) {
+        if (!isset($library['native']) || !array_key_exists($library['npm'], $declared)) {
+            continue;
+        }
+        $version = inventoryInstalledNativeEngine($root, $library);
+        $out .= "\n" . $library['name'] . ' embarque le moteur C **MuPDF '
+            . ($version ?? '(version illisible — `npm ci` n\'a pas installé la version du lock)')
+            . "** compilé en WebAssembly. Ses avis de sécurité (NVD, suivi Debian) sont vérifiés à chaque release "
+            . "par `scripts/check-native-advisories.php`, avec le registre d'applicabilité "
+            . "`scripts/native-advisories.json`.\n";
+    }
+
+    return $out;
+}
+
+/**
+ * The engine version of a downloaded library as npm installed it, or null
+ * unless node_modules/ holds exactly the version package-lock.json pins —
+ * the one scripts/build-artifact.sh downloads and ships. An installation
+ * left from another revision of the lock is not taken for it (#1955).
+ *
+ * @param array{npm: string, native?: string} $library
+ */
+function inventoryInstalledNativeEngine(string $root, array $library): ?string
+{
+    if (!isset($library['native'])) {
+        return null;
+    }
+    $installed = $root . '/node_modules/' . $library['npm'];
+    $lock = is_file($root . '/package-lock.json')
+        ? json_decode((string) file_get_contents($root . '/package-lock.json'), true)
+        : null;
+    $manifest = is_file($installed . '/package.json')
+        ? json_decode((string) file_get_contents($installed . '/package.json'), true)
+        : null;
+    $pinned = is_array($lock) ? ($lock['packages']['node_modules/' . $library['npm']]['version'] ?? null) : null;
+    if (!is_string($pinned) || !is_array($manifest) || ($manifest['version'] ?? null) !== $pinned) {
+        return null;
+    }
+
+    return inventoryNativeEngineVersion($installed . '/' . $library['native']);
+}
+
+/**
+ * The version of the C library MuPDF compiled into a WebAssembly module, or
+ * null when the file is missing or names none (issue #1955).
+ *
+ * Read from the module's own bytes, not from the npm package's version: the
+ * two have always been equal so far, but the advisories are about the
+ * engine, and the engine says what it is. MuPDF writes its FZ_VERSION into
+ * every file it saves — the comment `% Written by MuPDF 1.28.6` — so that
+ * string is in the compiled data of any build; the bare `MuPDF 1.28.6`
+ * (its producer string) is the fallback.
+ */
+function inventoryNativeEngineVersion(string $file): ?string
+{
+    if (!is_file($file)) {
+        return null;
+    }
+    $bytes = (string) file_get_contents($file);
+    foreach (['/Written by MuPDF ([0-9]+\.[0-9]+\.[0-9]+)/', '/MuPDF ([0-9]+\.[0-9]+\.[0-9]+)/'] as $pattern) {
+        if (preg_match($pattern, $bytes, $match) === 1) {
+            return $match[1];
+        }
+    }
+
+    return null;
 }
 
 /**

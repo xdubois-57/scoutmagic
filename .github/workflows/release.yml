@@ -281,12 +281,71 @@ jobs:
           path: evidence/
           retention-days: 7
 
+  # The C engine inside MuPDF.js against the NVD and the Debian tracker
+  # (issue #1955) — the security gate's scripts/check-native-advisories.php,
+  # run a second time here on the tagged commit with the engine `npm ci`
+  # installs from its lock, so the pack records the verdict about the engine
+  # the artifact ships. It refuses as the gate does: a CVE that needs a
+  # decision, or a source that did not answer (« not verified »), fails
+  # this job after its output is uploaded.
+  native-engine-evidence:
+    name: MuPDF engine advisories evidence
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2.37.2
+        with:
+          php-version: '8.4'
+          coverage: none
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Install the pinned MuPDF.js
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Check the engine against the NVD and the Debian tracker
+        id: native
+        run: |
+          set -uo pipefail
+          mkdir -p evidence
+          status=0
+          php scripts/check-native-advisories.php > evidence/native-advisories.txt 2>&1 || status=$?
+          echo "exit: ${status}" >> evidence/native-advisories.txt
+          cat evidence/native-advisories.txt
+          echo "status=${status}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload the evidence (MuPDF engine advisories)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-native-engine
+          path: evidence/
+          retention-days: 7
+
+      - name: Refuse a release with a CVE of the engine left undecided
+        env:
+          STATUS: ${{ steps.native.outputs.status }}
+        run: |
+          if [ "${STATUS}" != "0" ]; then
+            echo "::error::the MuPDF engine's advisories refused the release (exit ${STATUS}: 1 = a CVE needs a decision, 2 = not verified) — see evidence/native-advisories.txt."
+            exit 1
+          fi
+
   # Nothing above this line has published anything. Everything below runs
   # only if every gate went green.
   release:
     name: Evidence pack and draft Release
     runs-on: ubuntu-26.04
-    needs: [checks, github-security-evidence, sonar-evidence]
+    needs: [checks, github-security-evidence, native-engine-evidence, sonar-evidence]
     permissions:
       contents: write
       # Both are required by actions/attest-build-provenance: id-token to get
@@ -372,6 +431,7 @@ jobs:
             evidence-dast-passive/dast-severity-summary.json \
             evidence-security/composer-audit.txt \
             evidence-github-security/codeql-open-alerts.json \
+            evidence-native-engine/native-advisories.txt \
             evidence-sonarcloud/sonarcloud-report.md \
             manifest.json; do
             if [ ! -s "evidence-raw/${expected}" ]; then

@@ -207,9 +207,16 @@ export function findFloatingPromises(tsconfigPath, include) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     const repoRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
     const jsRoot = path.join(repoRoot, 'public', 'assets', 'js') + path.sep;
+    // A module's own scripts, served through PHP (issue #1955).
+    const modulesRoot = path.join(repoRoot, 'modules') + path.sep;
+    const moduleScript = /^[^\\/]+[\\/]assets[\\/]js[\\/]/;
     const found = findFloatingPromises(
         path.join(repoRoot, 'tsconfig.json'),
-        (fileName) => path.resolve(fileName).startsWith(jsRoot)
+        (fileName) => {
+            const file = path.resolve(fileName);
+            return file.startsWith(jsRoot)
+                || (file.startsWith(modulesRoot) && moduleScript.test(file.slice(modulesRoot.length)));
+        }
     );
 
     for (const { file, line, text } of found) {

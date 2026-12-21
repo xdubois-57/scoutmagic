@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// Isolated JavaScript unit test of public/assets/js/pdf-flatten-worker.js
+// Isolated JavaScript unit test of modules/rental/assets/js/pdf-flatten-worker.js
 // (#1947), run against the REAL MuPDF.js from node_modules — the very
 // library scripts/fetch-vendored-assets.sh downloads for the browser, at
 // the version package-lock.json pins. Node, not jsdom: MuPDF.js loads its
@@ -12,7 +12,14 @@
 // what FPDI imports and the countersigned contract shows.
 import { describe, expect, it } from 'vitest';
 import * as mupdf from 'mupdf';
-import { flattenPdf } from '../../public/assets/js/pdf-flatten-worker.js';
+import {
+    flattenPdf,
+    MAX_ANNOTATIONS,
+    MAX_ORIGINAL_BYTES,
+    MAX_PAGE_SIDE,
+    MAX_PAGES,
+    MUPDF_URL,
+} from '../../modules/rental/assets/js/pdf-flatten-worker.js';
 
 const BLUE = [0, 0, 255];
 const WHITE = [255, 255, 255];
@@ -115,6 +122,86 @@ function membershipOf(policy) {
 }
 
 /**
+ * A one-page PDF that acts as well as shows (#1955): a text field filled
+ * with « Lucie Renard » whose keystroke script would rewrite it, a link
+ * whose action is a script, an action when the page opens, and in the
+ * catalog an opening script, a closing one, a document-level script, an
+ * attached-files tree and the form itself. Every script would set the
+ * field to « PIRATE » or raise an alert, were it ever run.
+ *
+ * @returns {Uint8Array}
+ */
+function actingPdf() {
+    const doc = new mupdf.PDFDocument();
+    const script = (/** @type {string} */ source) => doc.addObject({ S: doc.newName('JavaScript'), JS: source });
+    const helvetica = doc.addObject({
+        Type: doc.newName('Font'), Subtype: doc.newName('Type1'), BaseFont: doc.newName('Helvetica'),
+    });
+    doc.insertPage(-1, doc.addPage([0, 0, 595, 842], 0, doc.newDictionary(), ''));
+    const page = doc.findPage(0);
+    const field = doc.addObject({
+        Type: doc.newName('Annot'), Subtype: doc.newName('Widget'), FT: doc.newName('Tx'), T: 'nom',
+        V: 'Lucie Renard', Rect: [100, 600, 400, 630], DA: '/Helv 14 Tf 0 0 1 rg', F: 4, P: page,
+        AA: { K: script("event.value = 'PIRATE';") },
+    });
+    const link = doc.addObject({
+        Type: doc.newName('Annot'), Subtype: doc.newName('Link'), Rect: [100, 100, 200, 120],
+        A: script("app.alert('lien');"),
+    });
+    page.put('Annots', [field, link]);
+    page.put('AA', { O: script("app.alert('page');") });
+    const root = doc.getTrailer().get('Root');
+    root.put('AcroForm', { Fields: [field], NeedAppearances: true, DR: { Font: { Helv: helvetica } } });
+    root.put('OpenAction', script("this.getField('nom').value = 'PIRATE';"));
+    root.put('AA', { WC: script("app.alert('fermeture');") });
+    root.put('Names', {
+        JavaScript: doc.addObject({ Names: ['init', script("this.getField('nom').value = 'PIRATE';")] }),
+        EmbeddedFiles: doc.addObject({ Names: [] }),
+    });
+
+    return doc.saveToBuffer('').asUint8Array().slice();
+}
+
+/**
+ * A one-page PDF of the given media box.
+ *
+ * @param {number[]} box
+ * @returns {Uint8Array}
+ */
+function pageOf(box) {
+    const doc = new mupdf.PDFDocument();
+    doc.insertPage(-1, doc.addPage(box, 0, doc.newDictionary(), ''));
+
+    return doc.saveToBuffer('').asUint8Array().slice();
+}
+
+/**
+ * A one-page PDF carrying that many small text annotations.
+ *
+ * @param {number} count
+ * @returns {Uint8Array}
+ */
+function annotated(count) {
+    const doc = new mupdf.PDFDocument();
+    doc.insertPage(-1, doc.addPage([0, 0, 595, 842], 0, doc.newDictionary(), ''));
+    const page = doc.findPage(0);
+    const annots = doc.newArray();
+    for (let i = 0; i < count; i++) {
+        annots.push(doc.addObject({
+            Type: doc.newName('Annot'), Subtype: doc.newName('Square'), Rect: [10, 10, 20, 20], F: 4,
+        }));
+    }
+    page.put('Annots', annots);
+
+    return doc.saveToBuffer('').asUint8Array().slice();
+}
+
+/** The refusal of a file beyond the limits, as the manager reads it. */
+function beyondLimits() {
+    return /dépasse ce que votre navigateur prépare pour un contrat : 100 pages au plus, de 3 m de côté au plus/;
+}
+
+/**
  * The colour of one pixel of the first page, as a viewer shows it
  * (`extras`: annotations drawn) or as its content alone draws it.
  *
@@ -139,6 +226,106 @@ function opened(bytes) {
 }
 
 describe('pdf-flatten-worker.js', () => {
+    it('loads MuPDF.js from the directory its policy allows, never from a message', () => {
+        expect(MUPDF_URL).toBe('/assets/vendor/mupdf/mupdf.js');
+    });
+
+    it('cannot run a PDF\'s JavaScript: the library has no engine for it, and the worker switches it off anyway', () => {
+        // The build Artifact publishes carries no JavaScript engine: were
+        // a version to bring one, this fails and the disableJS() calls
+        // below are what keep it off (#1955).
+        expect(new mupdf.PDFDocument().isJSSupported()).toBe(false);
+
+        /** @type {string[]} */
+        const calls = [];
+        const disable = mupdf.PDFDocument.prototype.disableJS;
+        const load = mupdf.PDFDocument.prototype.loadPage;
+        mupdf.PDFDocument.prototype.disableJS = function () {
+            calls.push('disableJS');
+            return disable.call(this);
+        };
+        mupdf.PDFDocument.prototype.loadPage = function (/** @type {number} */ index) {
+            calls.push('loadPage');
+            return load.call(this, index);
+        };
+        try {
+            flattenPdf(mupdf, actingPdf());
+        } finally {
+            mupdf.PDFDocument.prototype.disableJS = disable;
+            mupdf.PDFDocument.prototype.loadPage = load;
+        }
+
+        // The original, then the result re-opened for its check: switched
+        // off each time before a page is read.
+        expect(calls[0]).toBe('disableJS');
+        expect(calls.filter((call) => call === 'disableJS')).toHaveLength(2);
+        const second = calls.indexOf('disableJS', 1);
+        expect(calls.slice(1, second).every((call) => call === 'loadPage')).toBe(true);
+        expect(calls[second + 1]).toBe('loadPage');
+    });
+
+    it('draws a filled field into the page and keeps nothing that acts: no script, form, action or link', () => {
+        const source = actingPdf();
+
+        const result = flattenPdf(mupdf, source);
+        const doc = opened(result.pdf);
+        const root = doc.getTrailer().get('Root');
+        const page = doc.findPage(0);
+
+        // What the screen showed is in the page; what would have rewritten it never ran.
+        const text = mupdf.Document.openDocument(result.pdf, 'application/pdf').loadPage(0).toStructuredText().asText();
+        expect(text).toContain('Lucie Renard');
+        expect(text).not.toContain('PIRATE');
+        for (const key of ['OpenAction', 'AA', 'AcroForm', 'JavaScript']) {
+            expect(root.get(key).isNull(), `the catalog's ${key}`).toBe(true);
+        }
+        expect(root.get('Names').isNull() || root.get('Names').get('JavaScript').isNull()).toBe(true);
+        expect(root.get('Names').isNull() || root.get('Names').get('EmbeddedFiles').isNull()).toBe(true);
+        expect(page.get('AA').isNull()).toBe(true);
+        expect(page.get('Annots').isNull()).toBe(true);
+        expect(doc.loadPage(0).getWidgets()).toHaveLength(0);
+        // The original is the caller's, untouched.
+        expect(opened(source).getTrailer().get('Root').get('OpenAction').isNull()).toBe(false);
+    });
+
+    it('holds the limits the server holds too: pages, page size, bytes', () => {
+        // The same as CountersignedContract::MAX_PAGES and MAX_PAGE_SIDE_MM (3000 mm).
+        expect(MAX_PAGES).toBe(100);
+        expect(MAX_PAGE_SIDE).toBe(Math.round(3000 / 25.4 * 72));
+        expect(MAX_ORIGINAL_BYTES).toBe(15 * 1024 * 1024);
+        expect(MAX_ANNOTATIONS).toBe(2000);
+    });
+
+    it('takes a real contract\'s length, and refuses a document beyond the pages a contract can have', () => {
+        expect(flattenPdf(mupdf, fixture({ pages: MAX_PAGES })).pages).toBe(MAX_PAGES);
+
+        expect(() => flattenPdf(mupdf, fixture({ pages: MAX_PAGES + 1 }))).toThrow(beyondLimits());
+    });
+
+    it('refuses a page beyond 3 m of side, before drawing anything', () => {
+        expect(() => flattenPdf(mupdf, pageOf([0, 0, MAX_PAGE_SIDE + 10, 595]))).toThrow(beyondLimits());
+        expect(flattenPdf(mupdf, pageOf([0, 0, 3370, 2384])).pages).toBe(1); // A0, landscape
+    });
+
+    it('refuses more annotations than any signed contract carries', () => {
+        expect(() => flattenPdf(mupdf, annotated(MAX_ANNOTATIONS + 1))).toThrow(beyondLimits());
+        expect(flattenPdf(mupdf, annotated(50)).pages).toBe(1);
+    });
+
+    it('refuses an original heavier than the server takes, without opening it', () => {
+        const heavy = new Uint8Array(MAX_ORIGINAL_BYTES + 1);
+
+        expect(() => flattenPdf(mupdf, heavy)).toThrow(beyondLimits());
+    });
+
+    it('keeps nothing that acts in a document re-drawn for its layers either', () => {
+        const result = flattenPdf(mupdf, fixture({ layer: true }));
+        const doc = opened(result.pdf);
+
+        expect(doc.getTrailer().get('Root').get('AcroForm').isNull()).toBe(true);
+        expect(doc.findPage(0).get('Annots').isNull()).toBe(true);
+    });
+
     it('draws an annotation into the page, which then carries none', () => {
         const source = fixture();
         expect(pixel(source, 200, 150, false)).toEqual(WHITE);

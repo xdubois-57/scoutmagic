@@ -32,7 +32,12 @@ export default defineConfig({
             // so its coverage is a real number, where leaving it out made
             // SonarCloud count every line of it as untested. Same for
             // scripts/e2e-summary-reporter.mjs (tests/js/e2e-summary-reporter.test.js).
-            include: ['public/assets/js/**/*.js', 'public/sw.js', 'scripts/js-floating-promises.mjs', 'scripts/e2e-summary-reporter.mjs'],
+            //
+            // modules/*/assets/js/ holds the first-party scripts a module
+            // serves through PHP rather than as static files — the PDF
+            // flattening worker, which needs its own response headers
+            // (modules/rental/assets/js/pdf-flatten-worker.js, issue #1955).
+            include: ['public/assets/js/**/*.js', 'modules/*/assets/js/**/*.js', 'public/sw.js', 'scripts/js-floating-promises.mjs', 'scripts/e2e-summary-reporter.mjs'],
             exclude: [
                 // Third-party vendored libraries (Bootstrap, Chart.js, ...)
                 // are never first-party coverage — see AGENTS.md.

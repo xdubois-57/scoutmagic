@@ -83,8 +83,10 @@ final class CountersignStepTemplateTest extends TestCase
         $this->assertStringContainsString('data-review-copy data-document-id="41"', $html);
         $this->assertStringContainsString('data-prepare-url="/mes-locations/copie-preparer"', $html);
         $this->assertStringContainsString('data-flatten-url="/mes-locations/copie-aplatie"', $html);
-        $this->assertStringContainsString('data-mupdf-url="/assets/vendor/mupdf/mupdf.js"', $html);
-        $this->assertMatchesRegularExpression('#data-worker-url="/assets/js/pdf-flatten-worker\.js\?v=[^"]+"#', $html);
+        // The worker comes with its own policy, from its route (#1955), and
+        // the page no longer names MuPDF.js: the worker does.
+        $this->assertStringNotContainsString('data-mupdf-url', $html);
+        $this->assertMatchesRegularExpression('#data-worker-url="/mes-locations/aplatissement-pdf\.js\?v=[^"]+"#', $html);
         $this->assertStringContainsString('data-dialog="countersign-41"', $html);
         $this->assertStringContainsString('Réessayer', $html);
         $this->assertStringContainsString('Contresigner sans les annotations', $html);

@@ -37,6 +37,23 @@ final class CountersignedContract extends UnicodePdf
     /** The margin around a photographed copy and around the added page. */
     private const MARGIN = 15.0;
 
+    /**
+     * The most pages a renter's PDF may have (issue #1955). A rental
+     * contract is a few pages, its annexes scanned with it a few more:
+     * a hundred is far above any real one, and bounds what a crafted
+     * file makes FPDI parse and re-write. The browser's worker
+     * (modules/rental/assets/js/pdf-flatten-worker.js, MAX_PAGES) refuses
+     * the same, earlier.
+     */
+    public const MAX_PAGES = 100;
+
+    /**
+     * The longest side a page may have, in millimetres (this document's
+     * unit): 3 m, well beyond an A0 (1189 mm). Same limit as the worker's
+     * MAX_PAGE_SIDE, in points.
+     */
+    public const MAX_PAGE_SIDE_MM = 3000.0;
+
     public function __construct()
     {
         parent::__construct('P', 'mm', 'A4');
@@ -53,13 +70,21 @@ final class CountersignedContract extends UnicodePdf
      *
      * @throws \setasign\Fpdi\PdfParser\PdfParserException when this build
      *   of FPDI cannot read the file — the caller decides what to try next
+     * @throws PdfBeyondLimits beyond MAX_PAGES pages, or with a page whose
+     *   side exceeds MAX_PAGE_SIDE_MM — checked before that page is added
      */
     public function addPdfPages(string $path): int
     {
         $count = $this->setSourceFile($path);
+        if ($count > self::MAX_PAGES) {
+            throw new PdfBeyondLimits('More than ' . self::MAX_PAGES . ' pages.');
+        }
         for ($page = 1; $page <= $count; $page++) {
             $template = $this->importPage($page);
             $size = $this->getTemplateSize($template);
+            if (max((float) $size['width'], (float) $size['height']) > self::MAX_PAGE_SIDE_MM) {
+                throw new PdfBeyondLimits('Page ' . $page . ' is larger than ' . self::MAX_PAGE_SIDE_MM . ' mm.');
+            }
             $this->AddPage($size['orientation'], [$size['width'], $size['height']]);
             $this->useTemplate($template);
         }

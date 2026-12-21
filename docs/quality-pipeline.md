@@ -758,6 +758,7 @@ comments on the one already open for it, found by a hidden
 wording stops a weekly repeat of a divergence the issue already reports —
 unless the earlier report had no analysis and this week's has one, which
 is then added.
+
 The split is issue-backlog-scan's: the agent holds read tools only (the
 checkout, the web, GitHub's read tools), the source ids come from the
 script and not the model, and if the agent returns nothing the issue still
@@ -772,6 +773,19 @@ keeps the register honest: a federation or console URL in shipped code that
 it does not list, a listed file that no longer names its URL, or a
 `module.json`/`schema/core.sql` default that differs from it fails the
 build.
+
+The same workflow's second job, `native-engine` (issue #1955), runs the
+security gate's `scripts/check-native-advisories.php` every Monday too: the
+C engine inside MuPDF.js, its version read from the WebAssembly module that
+`npm ci` installs, against the NVD's version ranges and the Debian security
+tracker, with the applicability register `scripts/native-advisories.json`.
+It opens no issue — an applicable, unpatched flaw of a shipped component is
+reported as `SECURITY.md` says, not in the public tracker. A CVE that needs a
+decision, or a source that did not answer, turns the job red, and the
+scheduled run's failure notice is the signal. It checks the default branch's pin, which is the next release's: a CVE that hits only the engine of a release already out is seen here only while `main` still pins that engine. The tag workflow runs the same check (`release.yml`, job `native-engine-evidence`) and files its output in the evidence pack. What to do then:
+`SECURITY.md` (update MuPDF.js first; otherwise write the analysis into the
+register). Blind to: a CVE neither source has published yet, and a flaw in
+the engine's own bundled libraries that is filed only under their names.
 
 `.github/workflows/claude-review.yml` is the AI reviewer; see below. It
 carries two jobs: `Claude review`, which reads the diff, and `Claude review
@@ -1326,7 +1340,7 @@ meeting for what makes that safe:
 |---|---|
 | **Deployment** | production is on the previous release and answers `GET /api/version` |
 | **Continuous integration** | `All checks` is green on the commit being released — or on its first parent when the commit differs from it by `VERSION` alone — and the working tree is clean |
-| **Security** | `composer audit`, `npm audit`, open CodeQL findings, open Dependabot alerts |
+| **Security** | `composer audit`, `npm audit`, the C engine inside MuPDF.js against the NVD and the Debian tracker (`scripts/check-native-advisories.php`, register `scripts/native-advisories.json`; a source that does not answer refuses too — issue #1955), open CodeQL findings, open Dependabot alerts |
 | **Dependency freshness** | `composer outdated --direct`, and every vendored front-end library against its upstream release — GitHub releases for the committed ones, the npm registry for MuPDF.js, which is downloaded at build time and whose `package-lock.json` pin must match the registry's own tarball integrity; a newer version released less than 24 hours ago (`DEPENDENCY_GRACE_HOURS`) does not refuse and is named in the notes |
 | **Dependency age** | `scripts/check-dependency-age.php` — the date of each dependency's most recent release, a column of the notes' inventory with a one-sentence assessment for any silent over a year; a warning for any that has published nothing for more than a year. Never refuses |
 | **Deprecated browser API** | `scripts/check-deprecated-api.php` — whether any engine has removed `document.execCommand`, generic entry and per-command entries alike. Does not fail closed (with Dependency age, which only warns) |

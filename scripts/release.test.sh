@@ -907,6 +907,61 @@ else
 fi
 unset -f gh
 
+# ---------------------------------------------------------------
+# The MuPDF engine's advisories in the security gate (issue #1955). The
+# script's own decisions — affected, fixed, settled by the register, a
+# source that did not answer — are tested with simulated advisories by
+# tests/Core/System/NativeAdvisoryCheckTest.php; what is pinned here is
+# what the gate does with its three exits: only 0 lets the release on, and
+# the sentence it printed is what the notes report.
+# ---------------------------------------------------------------
+echo ""
+echo "MuPDF engine advisories in the security gate:"
+eval "$(sed -n '/^check_security_gate() {/,/^}/p' "${RELEASE_SH}")"
+security_scratch="$(mktemp -d)"
+mkdir -p "${security_scratch}/node_modules"
+composer() { return 0; }
+npm() { return 0; }
+gh() { return 0; }
+NATIVE_EXIT=0
+native_engine_advisories() {
+    case "${NATIVE_EXIT}" in
+        0) echo "moteur natif MuPDF 1.28.6 de MuPDF.js : 3 CVE examinées (NVD et suivi de sécurité Debian), aucune applicable." ;;
+        1) echo "  CVE-2099-0001 — la NVD inclut cette version" >&2; return 1 ;;
+        *) echo "check-native-advisories: NOT VERIFIED — the NVD did not answer" >&2; return 2 ;;
+    esac
+}
+security() {
+    ( cd "${security_scratch}" && export GATE_REPORT_FILE="${security_scratch}/security.report" && : > "${GATE_REPORT_FILE}" \
+        && set +e && check_security_gate ) 2>&1
+}
+
+NATIVE_EXIT=0
+output="$(security)"; status=$?
+if [[ "${status}" -eq 0 ]] && grep -q "moteur natif MuPDF 1.28.6 de MuPDF.js : 3 CVE examinées" "${security_scratch}/security.report"; then
+    ok "no CVE needing a decision lets the gate pass, and the notes say which engine was checked and against what"
+else
+    fail "a clean engine did not pass the gate or was not reported (status ${status}): ${output}"
+fi
+
+NATIVE_EXIT=1
+output="$(security)"; status=$?
+if [[ "${status}" -ne 0 ]] && grep -q "CVE-2099-0001" <<< "${output}" && grep -q "needs a decision" <<< "${output}"; then
+    ok "a CVE of the engine with no decision refuses the release and is named"
+else
+    fail "an applicable engine CVE did not refuse the release (status ${status}): ${output}"
+fi
+
+NATIVE_EXIT=2
+output="$(security)"; status=$?
+if [[ "${status}" -ne 0 ]] && grep -q "could not be checked" <<< "${output}" && grep -q "NOT VERIFIED" <<< "${output}"; then
+    ok "a source that did not answer refuses the release: not verified is not clean"
+else
+    fail "an unverified engine check let the release through (status ${status}): ${output}"
+fi
+unset -f composer npm gh native_engine_advisories
+rm -rf "${security_scratch}"
+
 echo ""
 if [[ "${FAILURES}" -eq 0 ]]; then
     echo "release.sh self-tests: all passed."

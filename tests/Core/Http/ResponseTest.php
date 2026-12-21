@@ -72,6 +72,17 @@ class ResponseTest extends TestCase
         $this->assertStringContainsString("img-src 'self' data: blob:;", $csp);
     }
 
+    public function testAWholePolicyOfTheCallersReplacesThePagesOne(): void
+    {
+        // A worker's script (issue #1955): its policy is its own, whole —
+        // nothing of the page's (nonce, img-src, worker-src) is mixed in.
+        $response = (new Response())->setCspNonce('abc')->addImgSrcOrigin('https://s3.example.org');
+        $response->setContentSecurityPolicy("default-src 'none'");
+
+        $this->assertSame("default-src 'none'", $response->getSecurityHeaders()['Content-Security-Policy']);
+        $this->assertSame('nosniff', $response->getSecurityHeaders()['X-Content-Type-Options']);
+    }
+
     public function testAddImgSrcOriginExtendsTheImgSrcDirective(): void
     {
         $response = new Response();

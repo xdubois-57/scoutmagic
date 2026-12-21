@@ -15,6 +15,7 @@ class Response
     private bool $cameraAllowed = false;
     /** @var string[] */
     private array $extraImgSrc = [];
+    private ?string $ownCsp = null;
     private ?string $bodyFilePath = null;
     private bool $deleteBodyFileAfterSend = false;
     /** @var (\Closure(Response): ?Response)|null */
@@ -48,6 +49,18 @@ class Response
         if ($origin !== '' && !in_array($origin, $this->extraImgSrc, true)) {
             $this->extraImgSrc[] = $origin;
         }
+        return $this;
+    }
+
+    /**
+     * Replaces the page policy with a whole one of the caller's, for a
+     * response that is not a page: the script of a Web Worker, whose own
+     * policy is the one its response carries (issue #1955). A page never
+     * calls this — its policy is buildCsp()'s, nonce included.
+     */
+    public function setContentSecurityPolicy(string $policy): self
+    {
+        $this->ownCsp = $policy;
         return $this;
     }
 
@@ -279,7 +292,7 @@ class Response
             'X-Content-Type-Options' => 'nosniff',
             'X-Frame-Options' => 'DENY',
             'Referrer-Policy' => 'strict-origin-when-cross-origin',
-            'Content-Security-Policy' => $this->buildCsp(),
+            'Content-Security-Policy' => $this->ownCsp ?? $this->buildCsp(),
             'Permissions-Policy' => ($this->cameraAllowed ? 'camera=(self)' : 'camera=()')
                 . ', microphone=(), geolocation=()',
         ];

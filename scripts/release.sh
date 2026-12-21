@@ -123,8 +123,9 @@ set -euo pipefail
 #                               instead of the auto-generated commit list.
 #                               See AGENTS.md "Releases" for what a
 #                               Claude-authored notes file must contain.
-#   --skip-security-gate       Bypass composer audit, npm audit, AND the
-#                               CodeQL/Dependabot check. Emergency use
+#   --skip-security-gate       Bypass composer audit, npm audit, the
+#                               MuPDF engine's advisories (issue #1955)
+#                               AND the CodeQL/Dependabot check. Emergency use
 #                               only — prints a warning. Note that a
 #                               permission gap on the CodeQL/Dependabot
 #                               query alone (this session's GitHub access
@@ -473,7 +474,9 @@ check_deployment_gate() {
 # leaves no partial state behind.
 #
 # A release is refused while any GitHub CodeQL scanning finding or any
-# Dependabot alert is still open (state != fixed/dismissed). The version
+# Dependabot alert is still open (state != fixed/dismissed), and while a
+# CVE of the MuPDF engine inside MuPDF.js needs a decision
+# (scripts/check-native-advisories.php, issue #1955). The version
 # bump commit and tag below must only ever be created once this gate is
 # green. gh api expands {owner}/{repo} from the current repo's default
 # remote. Fail-closed: any query error (auth, rate limit, endpoint
@@ -485,7 +488,7 @@ check_security_gate() {
     command -v npm &> /dev/null || { echo "ERROR: npm is required for the security gate (npm audit) — see package.json/docs/developpement.md § Développement." >&2; exit 1; }
     [[ -d node_modules ]] || { echo "ERROR: node_modules/ not found — run 'npm ci' first (see docs/developpement.md § Développement) before the security gate can run npm audit." >&2; exit 1; }
 
-    local err codeql_lines dependabot_lines codeql_count dependabot_count
+    local err native_summary codeql_lines dependabot_lines codeql_count dependabot_count
     local codeql_status dependabot_status permission_gap=""
     local audit_output audit_exit
 
@@ -512,6 +515,25 @@ check_security_gate() {
         echo "${audit_output}" >&2
         exit 1
     fi
+
+    # The C engine compiled into MuPDF.js (issue #1955): its CVEs are filed
+    # against MuPDF, not against the npm package, so npm audit never sees
+    # them. Same rule as the pair above — always blocking, and a source that
+    # does not answer blocks too (exit 2): the script never prints a clean
+    # line it did not establish. Its one stdout line joins the report.
+    echo "Checking the MuPDF engine inside MuPDF.js against the NVD and the Debian security tracker..."
+    err="$(mktemp)"
+    native_summary="$(native_engine_advisories 2>"${err}")"; audit_exit=$?
+    if [[ "${audit_exit}" -ne 0 ]]; then
+        if [[ "${audit_exit}" -eq 2 ]]; then
+            echo "ERROR: the MuPDF engine's advisories could not be checked — release blocked by the security gate (not verified is not clean)." >&2
+        else
+            echo "ERROR: a CVE of the MuPDF engine inside MuPDF.js needs a decision — release blocked by the security gate." >&2
+        fi
+        cat "${err}" >&2; rm -f "${err}"
+        exit 1
+    fi
+    rm -f "${err}"
 
     # CodeQL / Dependabot: fail-closed on any error EXCEPT the specific
     # case of a permission gap — GitHub's own "Resource not accessible by
@@ -572,10 +594,10 @@ check_security_gate() {
 
     if [[ -n "${permission_gap}" ]]; then
         permission_gap="${permission_gap%, }"
-        echo "vérifié — composer audit et npm audit : aucune vulnérabilité connue. ${permission_gap} non vérifié(s) depuis cette session (permission GitHub manquante) — vérifié manuellement à la place (voir la remarque associée)." > "${GATE_REPORT_FILE}"
+        echo "vérifié — composer audit et npm audit : aucune vulnérabilité connue ; ${native_summary%.}. ${permission_gap} non vérifié(s) depuis cette session (permission GitHub manquante) — vérifié manuellement à la place (voir la remarque associée)." > "${GATE_REPORT_FILE}"
         echo "Security gate OK (partial): composer audit and npm audit clean; ${permission_gap} could not be checked from this session (permission gap, not a finding — see warning above)." >&2
     else
-        echo "vérifié — composer audit et npm audit : aucune vulnérabilité connue ; aucun signalement CodeQL ni alerte Dependabot ouvert." > "${GATE_REPORT_FILE}"
+        echo "vérifié — composer audit et npm audit : aucune vulnérabilité connue ; ${native_summary%.} ; aucun signalement CodeQL ni alerte Dependabot ouvert." > "${GATE_REPORT_FILE}"
         echo "Security gate OK: composer audit and npm audit clean; no open CodeQL findings, no open Dependabot alerts."
     fi
 }
@@ -786,6 +808,15 @@ github_release_versions() {
 npm_registry_document() {
     local package="$1"
     curl -fsS --max-time 30 "https://registry.npmjs.org/${package/\//%2F}"
+}
+
+# The advisories against the MuPDF engine compiled into MuPDF.js (issue
+# #1955) — scripts/check-native-advisories.php, which reads the engine's
+# version from node_modules and asks the NVD and the Debian tracker. Exit 0
+# with the report sentence on stdout, 1 for a CVE needing a decision, 2 when
+# it could not check. A function so scripts/release.test.sh can stand in.
+native_engine_advisories() {
+    php "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-native-advisories.php" "$(pwd)"
 }
 
 # How many published advisories affect one npm package at one version.
@@ -1295,7 +1326,7 @@ else
 fi
 
 if [[ "${SKIP_SECURITY_GATE}" -eq 1 ]]; then
-    echo "WARNING: --skip-security-gate used — composer audit, npm audit, open CodeQL findings and open Dependabot alerts were NONE of them checked for this release. Emergency use only: verify and resolve them immediately after publishing." >&2
+    echo "WARNING: --skip-security-gate used — composer audit, npm audit, the MuPDF engine's advisories, open CodeQL findings and open Dependabot alerts were NONE of them checked for this release. Emergency use only: verify and resolve them immediately after publishing." >&2
     SECURITY_GATE_REPORT_LINE="ignoré (\`--skip-security-gate\`) — à vérifier manuellement."
 else
     run_gate security "Security" check_security_gate

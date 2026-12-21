@@ -12,8 +12,7 @@ const MARKUP = `
        data-review-copy-open data-document-id="41">Ouvrir la copie reçue</a>
     <div data-review-copy data-document-id="41" data-asset-id="3" data-booking-id="9"
          data-dialog="countersign-41" data-prepare-url="/mes-locations/copie-preparer"
-         data-flatten-url="/mes-locations/copie-aplatie" data-worker-url="/assets/js/pdf-flatten-worker.js?v=1"
-         data-mupdf-url="/assets/vendor/mupdf/mupdf.js"
+         data-flatten-url="/mes-locations/copie-aplatie" data-worker-url="/mes-locations/aplatissement-pdf.js?v=1"
          data-confirm-pages="Phrase des pages sans annotations." data-confirm-browser="Phrase du navigateur.">
         <input type="hidden" name="_csrf_token" value="jeton">
         <output data-review-copy-status hidden></output>
@@ -192,9 +191,10 @@ describe('rental-review-copy.js', () => {
 
         expect(tab.close).toHaveBeenCalled();
         expect(workers).toHaveLength(1);
-        expect(workers[0].url).toBe('/assets/js/pdf-flatten-worker.js?v=1');
+        expect(workers[0].url).toBe('/mes-locations/aplatissement-pdf.js?v=1');
         expect(workers[0].options).toEqual({ type: 'module' });
-        expect(workers[0].received.mupdfUrl).toBe('http://localhost:3000/assets/vendor/mupdf/mupdf.js');
+        // No address of MuPDF.js travels in the message: the worker has its own (#1955).
+        expect(Object.keys(workers[0].received)).toEqual(['bytes']);
         expect(workers[0].terminated).toBe(true);
         expect(posts[1].url).toBe('/mes-locations/copie-aplatie');
         const sent = fields(posts[1].body);

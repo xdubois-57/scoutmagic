@@ -142,6 +142,51 @@ class DependencyInventoryTest extends TestCase
      * gate checks it. Any one missing is how a library ends up shipped by
      * one channel and not the other, or never checked again.
      */
+    /**
+     * Issue #1955: the advisories that matter for MuPDF.js are filed against
+     * the C engine it compiles, so the notes name that engine's version —
+     * read from the module, which is what the release check asks about —
+     * and the file it is read from is one the build actually ships.
+     */
+    public function testADownloadedLibraryWithACompiledEngineNamesTheEngineVersion(): void
+    {
+        $root = sys_get_temp_dir() . '/scoutmagic-native-note-' . bin2hex(random_bytes(6));
+        mkdir($root . '/node_modules/mupdf/dist', 0700, true);
+        $wasm = $root . '/node_modules/mupdf/dist/mupdf-wasm.wasm';
+        file_put_contents($wasm, "\0asm\x01\0\0\0% Written by MuPDF 1.28.6\0");
+        file_put_contents($root . '/node_modules/mupdf/package.json', '{"version":"1.28.6"}');
+        file_put_contents($root . '/package-lock.json', '{"packages":{"node_modules/mupdf":{"version":"1.28.6"}}}');
+        $declared = ['dependencies' => ['mupdf' => '1.28.6']];
+        try {
+            $note = \inventoryNativeEnginesNote($root, $declared);
+            file_put_contents($root . '/package-lock.json', '{"packages":{"node_modules/mupdf":{"version":"1.29.0"}}}');
+            $stale = \inventoryNativeEnginesNote($root, $declared);
+            unlink($wasm);
+            $missing = \inventoryNativeEngineVersion($wasm);
+            $undeclared = \inventoryNativeEnginesNote($root, []);
+        } finally {
+            @unlink($wasm);
+            @unlink($root . '/node_modules/mupdf/package.json');
+            @unlink($root . '/package-lock.json');
+            foreach (['/node_modules/mupdf/dist', '/node_modules/mupdf', '/node_modules', ''] as $dir) {
+                @rmdir($root . $dir);
+            }
+        }
+
+        $this->assertStringContainsString('MuPDF.js embarque le moteur C **MuPDF 1.28.6**', $note);
+        $this->assertStringContainsString('scripts/check-native-advisories.php', $note);
+        $this->assertNull($missing);
+        $this->assertStringContainsString('version illisible', $stale, 'an installation from another lock is not named as the shipped engine');
+        $this->assertSame('', $undeclared, 'a library package.json does not declare ships no engine');
+
+        $fetch = (string) file_get_contents(self::repoRoot() . '/scripts/fetch-vendored-assets.sh');
+        foreach (\INVENTORY_FETCHED_LIBRARIES as $library) {
+            if (isset($library['native'])) {
+                $this->assertStringContainsString($library['native'], $fetch, 'the engine read is one the build ships');
+            }
+        }
+    }
+
     public function testEveryDownloadedLibraryIsPinnedFetchedIgnoredAndCheckedAtRelease(): void
     {
         $root = self::repoRoot();

@@ -34,6 +34,11 @@
 # IF THE AGENT FAILS, THE ISSUE STILL OPENS, with the script's own report
 # for that source as its body. A divergence left unreported because a
 # model timed out is the silence this workflow exists to end.
+#
+# A SECOND, INDEPENDENT JOB (`native-engine`, issue #1955) checks the C
+# engine inside MuPDF.js against the NVD and the Debian security tracker
+# with scripts/check-native-advisories.php — the release's security gate,
+# run weekly between releases. It goes red instead of opening an issue.
 name: External sources check
 
 permissions: {}
@@ -288,3 +293,46 @@ jobs:
             echo "::error title=Divergences left unreported::${failed# }"
             exit 1
           fi
+
+  # The C engine inside MuPDF.js (issue #1955), between releases. The
+  # release's security gate runs the same script; this run is how a CVE
+  # published the week after a release is not left to wait for the next
+  # one. No agent and no issue: a CVE that needs a decision, or a source
+  # that did not answer, turns this job red — the scheduled run's failure
+  # notice goes to the maintainer — and SECURITY.md § MuPDF.js says what
+  # to do next (update MuPDF.js first, or record the applicability analysis
+  # in scripts/native-advisories.json). A public issue naming an applicable,
+  # unpatched flaw of a shipped component is what SECURITY.md keeps out of
+  # the tracker, so none is opened here.
+  native-engine:
+    name: Check the MuPDF engine's advisories
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2.37.2
+        with:
+          php-version: '8.4'
+          coverage: none
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      # Only to have the engine the lock pins, integrity checked: its
+      # version is read from node_modules/mupdf/dist/mupdf-wasm.wasm.
+      - name: Install the pinned MuPDF.js
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # Exit 1: a CVE needs a decision. Exit 2: not verified (a source did
+      # not answer). Both fail the job; neither is a green week.
+      - name: Check the engine against the NVD and the Debian tracker
+        run: php scripts/check-native-advisories.php
