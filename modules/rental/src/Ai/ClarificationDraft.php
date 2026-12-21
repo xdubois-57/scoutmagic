@@ -40,7 +40,7 @@ final class ClarificationDraft
     /** @param list<string> $items */
     public static function message(array $items): string
     {
-        return "Bonjour,\n\nMerci pour votre demande. Pour pouvoir y répondre, pourriez-vous nous préciser :\n"
+        return "Bonjour,\n\nPour compléter votre demande, pourriez-vous nous préciser :\n"
             . implode("\n", array_map(static fn(string $item): string => '- ' . $item, $items))
             . "\n\nMerci d'avance et bien cordialement,";
     }

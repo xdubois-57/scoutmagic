@@ -9,7 +9,7 @@ declare(strict_types=1);
 namespace Modules\Rental\Mail;
 
 /**
- * One e-mail the site sent the renter about a booking, as the « Courrier »
+ * One e-mail the site sent the renter about a booking, as the « Messages »
  * page shows it (#720, `rental_booking_sent_emails`): decrypted, with the
  * tracking link still masked.
  */

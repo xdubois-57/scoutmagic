@@ -111,7 +111,7 @@ class NewMessageNotifier
         $this->notifications->dispatch(self::TYPE, $recipients, [
             'title' => $titlePrefix . $asset->name,
             'body' => $body,
-            'url' => '/mes-locations/' . rawurlencode($asset->slug) . '/reservations/' . $booking->id . '/courrier',
+            'url' => '/mes-locations/' . rawurlencode($asset->slug) . '/reservations/' . $booking->id . '/messages',
         ]);
     }
 }

@@ -1,0 +1,23 @@
+{#
+  What a failed e-mail of the thread offers (#720, #1966 D12 b): « Renvoyer »,
+  or — once it asks for what is done or no longer possible — the reason in
+  its place (`entry.resend_refusal`, Mail\ResendRelevance). The server
+  refuses the request the same way. Expects entry, sent, asset, booking and
+  booking_page.
+#}
+{% if entry.resend_refusal|default(null) %}
+    <span data-resend-refused>plus à renvoyer : {{ entry.resend_refusal }}</span>
+{% else %}
+    <form method="post" action="/mes-locations/courrier/renvoyer" class="d-inline"
+          data-confirm="Renvoyer cet e-mail au locataire, {{ sent.recipient }} ?{{ sent.carriesTheTrackingLink ? ' Il partira avec le lien de suivi actuel de la réservation.' : '' }}">
+        {{ csrf_field()|raw }}
+        <input type="hidden" name="asset_id" value="{{ asset.id }}">
+        <input type="hidden" name="booking_id" value="{{ booking.id }}">
+        <input type="hidden" name="booking_page" value="{{ booking_page.value }}">
+        <input type="hidden" name="sent_email_id" value="{{ sent.id }}">
+        <button type="submit" class="rental-thread-link"
+                aria-label="Renvoyer « {{ sent.subject }} »">
+            <i class="bi bi-arrow-repeat" aria-hidden="true"></i> Renvoyer
+        </button>
+    </form>
+{% endif %}

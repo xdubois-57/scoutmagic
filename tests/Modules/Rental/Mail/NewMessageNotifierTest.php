@@ -63,7 +63,7 @@ class NewMessageNotifierTest extends TestCase
             $this->callback(static fn(array $payload): bool
                 => $payload['title'] === 'Nouveau message du locataire — Local Saint-Georges'
                 && str_contains($payload['body'], 'LOC-K7Q2MX')
-                && $payload['url'] === '/mes-locations/local-saint-georges/reservations/' . $booking->id . '/courrier')
+                && $payload['url'] === '/mes-locations/local-saint-georges/reservations/' . $booking->id . '/messages')
         );
 
         $this->notifier($notifications)->messageFiled($booking, true);

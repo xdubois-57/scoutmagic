@@ -28,6 +28,21 @@
   opening the new one is the answer, not a lost place.
 #}
 {% block booking_content %}
+        {# ── 0. What the renter wrote and nobody read (#1966, D7) ──── #}
+        {% set messages_url = booking_url ~ '/messages' %}
+        <div data-booking-panel="unread-messages">
+            {% if unread_messages.count|default(0) > 0 %}
+                <div class="alert alert-info d-flex flex-wrap gap-2 align-items-center py-2 mb-3" data-unread-banner>
+                    <i class="bi bi-chat-left-text" aria-hidden="true"></i>
+                    <span class="small">
+                        {{ unread_messages.count }} {{ unread_messages.count > 1 ? 'nouveaux messages' : 'nouveau message' }} du locataire
+                        {%- if unread_messages.latest %}, {{ unread_messages.count > 1 ? 'le dernier le' : 'le' }} {{ unread_messages.latest|date_fr }}{% endif %}.
+                    </span>
+                    <a href="{{ messages_url }}" class="small ms-auto">Lire</a>
+                </div>
+            {% endif %}
+        </div>
+
         {# ── 1. Où en est cette réservation ────────────────────────── #}
         {% include '@rental/management/_journey.html.twig' %}
 
@@ -36,9 +51,8 @@
           Before answering a request, a manager asks the model whether it
           says everything needed to accept it. On demand, only while the
           request is still open, never saved: the points disappear on
-          reload. « Demander ces précisions » stays hidden while no form
-          takes the draft: « Demander une précision » is gone (#1966, D2),
-          and the booking's messages are where a question goes.
+          reload. The question itself is written from Messages, whose wand
+          drafts it (#1966, lot E).
         #}
         {# Always present, so a refresh after an answer or a refusal removes the card. #}
         <div data-booking-panel="ai-missing">
@@ -62,7 +76,6 @@
                         <p class="small text-body-secondary mb-0" data-ai-by hidden>
                             Écrit automatiquement à partir de la demande — à vérifier.
                         </p>
-                        <button type="button" class="btn btn-outline-secondary btn-sm mt-1" data-ai-ask hidden>Demander ces précisions</button>
                     </div>
                 </div>
             {% endif %}

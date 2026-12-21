@@ -94,6 +94,30 @@ class RentalUnreadMessageRepository
     }
 
     /**
+     * How many messages of one booking are unread, and when the latest of
+     * them became so: when it arrived, or when somebody marked it unread
+     * again.
+     *
+     * @return array{count: int, latest: ?\DateTimeImmutable}
+     */
+    public function summaryFor(int $bookingId): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT COUNT(*) AS unread, MAX(created_at) AS latest FROM rental_booking_unread_messages
+              WHERE booking_id = ?'
+        );
+        $stmt->execute([$bookingId]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        return [
+            'count' => is_array($row) ? (int) $row['unread'] : 0,
+            'latest' => is_array($row) && $row['latest'] !== null
+                ? \Core\Service\DateInput::fromStorage((string) $row['latest'])
+                : null,
+        ];
+    }
+
+    /**
      * How many unread messages each of these bookings has; a booking with
      * none is absent. One query for a whole list.
      *

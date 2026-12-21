@@ -8,7 +8,7 @@ discovery: off
 question: Le site lit-il les e-mails envoyés depuis la boîte ?
 question: Que faire si le dossier des envoyés n'est pas reconnu ?
 paths: /config/courrier-entrant/boites/nouvelle, /config/courrier-entrant/boites/*/modification
-related: courrier-entrant, locations-courrier
+related: courrier-entrant, locations-messages
 ---
 
 Les Locations lisent aussi le dossier des envoyés d'une boîte ouverte à

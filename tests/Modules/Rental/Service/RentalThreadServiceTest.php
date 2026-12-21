@@ -259,6 +259,29 @@ final class RentalThreadServiceTest extends TestCase
         $this->assertContains('page:' . (int) $this->pdo->query('SELECT id FROM rental_booking_renter_messages')->fetchColumn(), array_column($thread, 'key'));
     }
 
+    /** Oldest first (#1966, D9): the Messages page reads like a conversation. */
+    public function testTheManagersThreadReadsOldestFirst(): void
+    {
+        $booking = $this->booking();
+        $this->service()->postRenterMessage($booking, 'Plus tard', new \DateTimeImmutable('2026-12-19 10:00:00'));
+        $this->service()->postRenterMessage($booking, 'Avant', new \DateTimeImmutable('2026-12-11 10:00:00'));
+
+        $this->assertSame(['Avant', 'Plus tard'], array_column($this->service()->managerThread($booking), 'text'));
+    }
+
+    public function testTheSummaryCountsWhatWaitsForTheUnit(): void
+    {
+        $booking = $this->booking();
+        $this->service()->postRenterMessage($booking, 'Bonjour', new \DateTimeImmutable('2026-12-19 10:00:00'));
+
+        $summary = $this->service()->unreadSummary($booking);
+        $this->assertSame(1, $summary['count']);
+        $this->assertSame('19/12/2026', $summary['latest']?->format('d/m/Y'));
+
+        $this->service()->markAllRead($booking);
+        $this->assertSame(['count' => 0, 'latest' => null], $this->service()->unreadSummary($booking));
+    }
+
     private function service(): RentalThreadService
     {
         $journal = new JournalService(new JournalRepository($this->pdo));

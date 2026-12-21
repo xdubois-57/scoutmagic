@@ -368,29 +368,39 @@ test.describe('Rentals — running an asset', () => {
         await expect(page.getByText('Réservation confirmée.')).toBeVisible();
         await expect(page.getByText('Le locataire a été prévenu par email.')).toBeVisible();
 
-        // « Courrier » is on every booking (#720), whatever the mailboxes:
-        // the booking's own mail, nothing to sort — and what the site sent
-        // the renter is there, the acknowledgement and the confirmation
-        // among it, opened like any message.
-        await page.locator('a[href*="/reservations/"][href$="/courrier"]').first().click();
-        await expect(page).toHaveURL(/\/reservations\/\d+\/courrier$/);
-        const sent = page.locator('[data-sent-entry]');
+        // « Messages » is on every booking (#720, #1966 D8), right after the
+        // dashboard, whatever the mailboxes: the booking's own exchange,
+        // nothing to sort — and what the site sent the renter is there,
+        // the acknowledgement and the confirmation among it, as grey lines
+        // opened like any message.
+        await page.locator('a[href*="/reservations/"][href$="/messages"]').first().click();
+        await expect(page).toHaveURL(/\/reservations\/\d+\/messages$/);
+        const sent = page.locator('[data-sent-entry][data-thread-auto]');
         // A retrying assertion: the page may still be arriving when the
         // URL already matches.
         await expect(sent.nth(1)).toBeVisible();
         await expect(sent.filter({ hasText: 'Votre demande de location' }).first()).toBeVisible();
+        // « Messages seulement » hides them; « Tout » brings them back. The
+        // filter is the script's: it shows only once rental-messages.js ran.
+        await expect(page.locator('[data-thread-filter]')).toBeVisible();
+        await page.getByLabel('Messages seulement').check();
+        await expect(sent.first()).toBeHidden();
+        await page.getByLabel('Tout', { exact: true }).check();
+        await expect(sent.first()).toBeVisible();
         // The dialog's script is deferred: its listener may not be bound
         // yet when Bootstrap already is.
         await page.waitForFunction(() => document.documentElement.classList.contains('mail-message-js'));
         const dialog = await openModal(page, 'mail-message-modal', () =>
-            sent.first().getByRole('button', { name: 'Lire le message' }).click()
+            sent.first().getByRole('button', { name: /^Voir « / }).click()
         );
         await expect(dialog.locator('#mail-message-modal-body')).not.toContainText(/[0-9a-f]{64}/);
         await closeModal(page, 'mail-message-modal', () =>
             dialog.locator('.modal-footer').getByRole('button', { name: 'Fermer' }).click());
 
-        // « Autres adresses du locataire » (#720, step 5): added and
-        // removed in place, through the page's own asynchronous forms.
+        // « Adresses du locataire » (#720, step 5), folded (#1966, D9):
+        // added and removed in place, through the page's own asynchronous
+        // forms.
+        await page.locator('[data-renter-addresses] > summary').click();
         await page.getByLabel('Ajouter une adresse').fill('tresorier@groupe.example');
         await page.getByRole('button', { name: 'Ajouter', exact: true }).click();
         await expect(page.getByText('Adresse ajoutée.')).toBeVisible();
@@ -404,7 +414,7 @@ test.describe('Rentals — running an asset', () => {
         // ── The hall keeps no inventory: its walk-through is a minimal
         //    one, signed from the dashboard's step (#989, lot G). ─────────
         // No disc ticks it; the step's link opens the signing screen.
-        const dashboard = page.url().replace(/\/courrier$/, '');
+        const dashboard = page.url().replace(/\/messages$/, '');
         await page.goto(dashboard, { waitUntil: 'load' });
         const arrivalStep = page.locator('[data-milestone="arrival_inventory"]');
         await expect(arrivalStep.locator('form[action="/mes-locations/etape"]')).toHaveCount(0);

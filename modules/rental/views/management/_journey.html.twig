@@ -53,14 +53,25 @@
                 <p class="text-body-secondary small mb-0">{{ journey.next.explanation }}</p>
             {% endif %}
 
-            {% if primary or others is not empty %}
+            {% set writes = can_write_to_renter|default(false) %}
+            {% if primary %}
                 <div class="d-flex flex-wrap gap-2 mt-3">
-                    {% if primary %}
-                        {% include '@rental/management/_milestone_action.html.twig' with {
-                            action: primary, primary: true,
-                            asset: asset, booking: booking, booking_url: booking_url, renter_decisions: renter_decisions,
-                            contract_step: contract_step|default(null),
-                        } only %}
+                    {% include '@rental/management/_milestone_action.html.twig' with {
+                        action: primary, primary: true,
+                        asset: asset, booking: booking, booking_url: booking_url, renter_decisions: renter_decisions,
+                        contract_step: contract_step|default(null),
+                    } only %}
+                </div>
+            {% endif %}
+            {% if writes or others is not empty %}
+                {# What is not the next step: writing to the renter, at any
+                   step (#1966, D3) — on the writing field of Messages — and
+                   the other decisions. #}
+                <div class="d-flex flex-wrap gap-2 mt-3{{ primary ? ' pt-3 border-top' : '' }}">
+                    {% if writes %}
+                        <a href="{{ booking_url }}/messages#ecrire-au-locataire" class="btn btn-outline-secondary" data-write-to-renter-link>
+                            <i class="bi bi-pencil me-1" aria-hidden="true"></i>Écrire au locataire
+                        </a>
                     {% endif %}
                     {% if others is not empty %}
                         <button type="button" class="btn btn-outline-secondary collapsed"
@@ -70,6 +81,8 @@
                         </button>
                     {% endif %}
                 </div>
+            {% endif %}
+            {% if primary or others is not empty %}
                 {% if others is not empty %}
                     <div class="collapse" id="other-decisions">
                         <div class="d-flex flex-wrap gap-2 mt-2">
@@ -85,8 +98,7 @@
                 {% endif %}
                 <p class="form-text mb-0 mt-2">
                     Une seule action est mise en avant : celle qui fait avancer la réservation. Le locataire est
-                    prévenu par email d'une confirmation, d'un refus, d'une annulation ou d'une demande de
-                    précision.
+                    prévenu par email d'une confirmation, d'un refus ou d'une annulation.
                 </p>
             {% endif %}
             {# What still stands in the way of the closure, and closing with a

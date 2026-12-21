@@ -35,7 +35,7 @@ final class BookingPageTest extends TestCase
         $this->assertSame([BookingBox::DOCUMENTS], BookingPage::DOCUMENTS->boxes());
         $this->assertSame([BookingBox::INVENTORY], BookingPage::INVENTORY->boxes());
         $this->assertSame([BookingBox::INVOICE], BookingPage::INVOICE->boxes());
-        $this->assertSame([BookingBox::MAIL], BookingPage::MAIL->boxes());
+        $this->assertSame([BookingBox::MESSAGES], BookingPage::MESSAGES->boxes());
     }
 
     /**
@@ -85,11 +85,26 @@ final class BookingPageTest extends TestCase
         );
     }
 
-    public function testEachPageHasAFrenchLabel(): void
+    /**
+     * « Messages », formerly « Courrier », right after the dashboard
+     * (#1966, D8): the rail follows the order of the cases.
+     */
+    public function testEachPageHasAFrenchLabelInTheRailsOrder(): void
     {
         $this->assertSame(
-            ['Tableau de bord', 'Modifications', 'Finances', 'Documents', 'État des lieux', 'Facture', 'Courrier'],
+            ['Tableau de bord', 'Messages', 'Modifications', 'Finances', 'Documents', 'État des lieux', 'Facture'],
             array_map(static fn(BookingPage $page): string => $page->label(), BookingPage::cases())
         );
+        $this->assertSame(self::BOOKING . '/messages', BookingPage::MESSAGES->url(self::BOOKING));
+        $this->assertSame(self::BOOKING . '/messages#dossier-messages', BookingBox::MESSAGES->href(self::BOOKING));
+    }
+
+    /** A page opened before the rename still posts `mail`, and lands on Messages. */
+    public function testTheFormValueOfThePageBeforeTheRenameStillNamesMessages(): void
+    {
+        $this->assertSame(BookingPage::MESSAGES, BookingPage::fromForm('mail'));
+        $this->assertSame(BookingPage::MESSAGES, BookingPage::fromForm('messages'));
+        $this->assertSame(BookingPage::FINANCES, BookingPage::fromForm('finances'));
+        $this->assertNull(BookingPage::fromForm('https://example.test'));
     }
 }

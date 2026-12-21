@@ -10,7 +10,7 @@ question: Pourquoi ne puis-je plus modifier le texte de ma facture ?
 question: Comment envoyer le contrat de location au locataire ?
 question: Pourquoi le contrat de location ne se génère-t-il pas ?
 paths: /mes-locations/*/reservations/*/document/*, /mes-locations/*/reservations/*/documents
-related: gerer-les-locations, locations-modifications, locations-signatures, locations-reglages, locations-courrier, locations-facture
+related: gerer-les-locations, locations-modifications, locations-signatures, locations-reglages, locations-messages, locations-facture
 ---
 
 La page « Documents » d'une réservation réunit ses documents — contrat,

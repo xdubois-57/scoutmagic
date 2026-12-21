@@ -155,7 +155,7 @@ class RentalThreadService
     }
 
     /**
-     * The managers' view: everything, most recent first.
+     * The managers' view: everything, oldest first — a conversation (D9).
      *
      * @param array<int, string> $documentNames
      * @param (\Closure(list<SentEmail>): array<int, string>)|null $authorNames
@@ -197,6 +197,17 @@ class RentalThreadService
     public function unreadCount(RentalBooking $booking): int
     {
         return $this->unreadCounts([$booking])[$booking->id] ?? 0;
+    }
+
+    /**
+     * How many of the renter's messages wait for the unit, and since when
+     * the latest one does — the dashboard's banner (D7).
+     *
+     * @return array{count: int, latest: ?\DateTimeImmutable}
+     */
+    public function unreadSummary(RentalBooking $booking): array
+    {
+        return $this->unread->summaryFor($booking->id);
     }
 
     /** Opening the booking's messages reads them, for the whole unit. */

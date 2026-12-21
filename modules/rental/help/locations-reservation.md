@@ -10,13 +10,13 @@ question: Comment bloquer les dates d'une réservation jusqu'à une échéance ?
 question: Comment revenir au bien depuis une réservation ?
 question: Pourquoi ne puis-je pas clôturer une location ?
 paths: /mes-locations/*/reservations/*
-related: locations-modifications, locations-parcours, locations-etat-des-lieux, locations-facture, locations-finances, gerer-les-locations, locations-documents, locations-courrier, locations-suivi, locations-conformite
+related: locations-modifications, locations-parcours, locations-etat-des-lieux, locations-facture, locations-finances, gerer-les-locations, locations-documents, locations-messages, locations-suivi, locations-conformite
 ---
 
 Une réservation tient en plusieurs pages, reliées par les onglets sous
-son titre : **Tableau de bord**, **Modifications**, **Finances**,
-**Documents**, **État des lieux**, **Facture** et **Courrier**. Les
-pastilles « État des lieux » (au moins pour les incidents) et « Courrier »
+son titre : **Tableau de bord**, **Messages**, **Modifications**,
+**Finances**, **Documents**, **État des lieux** et **Facture**. Les
+onglets « Messages » et « État des lieux » (au moins pour les incidents)
 sont toujours là.
 
 Le fil d'Ariane, en haut de la page, ramène au bien ou à la liste de ses
@@ -74,6 +74,6 @@ qu'il est en cours, l'onglet s'affiche « Modifications (1) ».
 
 Les paiements sont sur « Finances », le contrat et les
 fichiers sur « Documents », le décompte final et la facture sur
-« Facture », les e-mails sur « Courrier » ;
+« Facture », les échanges avec le locataire sur « Messages » ;
 chacune a son sujet d'aide, et une étape du parcours qui s'y règle y
 conduit, la bonne boîte ouverte.

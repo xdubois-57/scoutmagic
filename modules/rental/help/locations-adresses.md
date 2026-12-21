@@ -1,21 +1,21 @@
 ---
 id: locations-adresses
 title: Les autres adresses du locataire
-summary: Les adresses du trésorier, d'un conjoint ou du travail, que le site reconnaît comme celle du locataire sur la page Courrier.
+summary: Les adresses du trésorier, d'un conjoint ou du travail, que le site reconnaît comme celle du locataire sur la page Messages.
 category: Espace membres
 role_min: identified
 discovery: off
 question: Le trésorier écrit depuis son adresse : comment rattacher ses e-mails ?
 question: Que veut dire « ajoutée automatiquement » à côté d'une adresse ?
 question: Que se passe-t-il quand je retire une adresse ?
-paths: /mes-locations/*/reservations/*/courrier
-related: locations-courrier, courrier-unite
+paths: /mes-locations/*/reservations/*/messages
+related: locations-messages, courrier-unite
 ---
 
 Le locataire n'écrit pas toujours depuis l'adresse de sa demande : le
 trésorier du groupe, un conjoint ou une adresse de travail répondent
-aussi. La page « Courrier » d'une réservation liste ces « Autres adresses
-du locataire ».
+aussi. La page « Messages » d'une réservation les liste, repliées sous
+« Adresses du locataire », après l'adresse de la demande.
 
 Un e-mail venant de l'une d'elles, ou que l'unité leur écrit depuis sa
 boîte, est reconnu exactement comme s'il venait du locataire : la

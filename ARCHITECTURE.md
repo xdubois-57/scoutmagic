@@ -2669,7 +2669,7 @@ The edited quote is stored as `agreed_price_snapshot`, a **second column** besid
 
 **The booking file acts without reloading.** Its sixteen POST forms all funnel through `RentalManagementController::bookingAction()`, so one branch there — `X-Requested-With: XMLHttpRequest` answers `{success, type, message}` (the flash, consumed, since nothing is going to render it) instead of redirecting — makes the whole page asynchronous with no per-handler change. `public/assets/js/rental-booking.js` posts each form with `fetch`, toasts that message, then **re-fetches the page and swaps the contents of every `[data-booking-panel]` wrapper**. Re-rendering rather than patching is deliberate: one action moves several panels at once — sending the contract also ticks a milestone and writes a history line — and a client-side guess about which is how a page starts lying. The wrappers are always present even when what they hold is conditional, so a card that appears or disappears swaps like any other. Without JavaScript every form still posts, redirects and renders its flash exactly as before.
 
-**The booking is several pages, not one long file** (issue #462). `Booking\BookingPage` names them — « Tableau de bord » (the booking's own URL), « Modifications », « Finances », « Documents », « État des lieux », « Facture », « Courrier » — and `_booking_nav.html.twig` renders them as a rail under a frame (`_booking_frame.html.twig`) that every one of them shares: the reference, the renter and the dates, once, and « En cours » while the stay is under way. Where the booking stands is not repeated there: the dashboard's journey header says it. `Booking\BookingBox::page()` says which page each box lives on (payments on Finances, contracts and documents on Documents, mail on Courrier, comments and history on the dashboard; the price box lives on a modification's own page, §8.53bis) and `href()` builds a link into a box from anywhere on the booking — the page's URL and the box's anchor — so a journey line pointing at the contract lands on the Documents page with that box open, and the link and the card it aims at cannot become two strings. The stay keeps its own page one level deeper, deliberately not a chip of its own. `RentalManagementController::bookingFilePage()` serves them all and loads only what the page it renders shows; `bookingPagesOffered()` is the one place deciding which exist (Courrier always, whatever the mailboxes, §8.59), and a page not offered answers **404**, never an empty page. A form posts a hidden `booking_page` so a submission without JavaScript comes back to the page it was on.
+**The booking is several pages, not one long file** (issue #462). `Booking\BookingPage` names them — « Tableau de bord » (the booking's own URL), « Messages » (right after it, #1966 D8; « Courrier » at `/courrier` before, which now answers a 301), « Modifications », « Finances », « Documents », « État des lieux », « Facture » — and `_booking_nav.html.twig` renders them as a rail under a frame (`_booking_frame.html.twig`) that every one of them shares: the reference, the renter and the dates, once, and « En cours » while the stay is under way. Where the booking stands is not repeated there: the dashboard's journey header says it. `Booking\BookingBox::page()` says which page each box lives on (payments on Finances, contracts and documents on Documents, the exchange with the renter on Messages, comments and history on the dashboard; the price box lives on a modification's own page, §8.53bis) and `href()` builds a link into a box from anywhere on the booking — the page's URL and the box's anchor — so a journey line pointing at the contract lands on the Documents page with that box open, and the link and the card it aims at cannot become two strings. The stay keeps its own page one level deeper, deliberately not a chip of its own. `RentalManagementController::bookingFilePage()` serves them all and loads only what the page it renders shows; `bookingPagesOffered()` is the one place deciding which exist (Messages always, whatever the mailboxes, §8.59), and a page not offered answers **404**, never an empty page. A form posts a hidden `booking_page` so a submission without JavaScript comes back to the page it was on.
 
 **The dashboard leads with the journey, and the journey is the checklist staged** (`Booking\BookingJourney`). It takes what `BookingMilestones::for()` produced and adds no fact of its own, which is the whole point: the phases and their lines cannot tell different stories because there is only one derivation. Its header states where the booking stands (`headline()`), offers the one step that moves it on (`primaryAction()`) and the status's other decisions beside it (`otherDecisions()`) — **every status decision is rendered once on the page**, in that header, because a page offering « Confirmer la réservation » twice is one where pressing either is a guess. Below it the phases are listed step by step; a phase after the current one whose booking is not yet confirmed is shown as future and offers nothing.
 
@@ -2898,7 +2898,7 @@ What does protect the files is the ordinary mechanism: `File\RentalDocumentOwner
 
 **The box's sent mail is read for the consumers that ask for it, and kept only when one of them files it** (#720). `Api\MessageDirection` (received / sent) is on `CandidateMessage` and `InboundMessage` and in `inbound_messages.direction`. A consumer declares `Api\HandlesOutboundMail` — an empty marker, the same optional-companion shape as `PruningConsumerInterface` — to be handed sent messages; `MessageConsumerRegistry` never offers one to any other consumer, on the arrival pass and the stored one alike, because their rules read the sender as the person writing to the unit and on a sent message the sender is the unit. Only when a box is opened to such a consumer does the synchronisation look for its sent folder: the one the operator named (`inbound_mailboxes.sent_folder`, « Dossier des envoyés »), otherwise the one the server marks with the RFC 6154 attribute `\Sent` on the LIST `listFolders()` already sends (`Client\RemoteFolder`; the raw listing, because the library's `Folder` keeps only the attributes it knows). Names are never guessed, and a folder already watched is never read a second time from the other side. The reverse of received mail: a sent message no consumer files is not written to `inbound_messages` — the unit's sent mail is its own business, and only what concerns one of a module's objects belongs on the site. It is never pruned, never handed to the payload pass, never counted among an object's unread messages (`countLinksAfter()` reads received mail only), and a message the unit sent to its own box is kept once, as received. `wasSentByThisSite()` answers whether a Message-ID is one the consumer recorded as sent by the site, so a copy the provider filed in « Envoyés » is not shown twice.
 
-**One triage screen for every consumer that has one** (`views/partials/triage.html.twig`, issue #462). The list a consumer's users sort is `InboundMailInterface::triageRows()` — `findForTriage()`'s messages with this consumer's own links and propositions, written once in `Service\TriageRowBuilder` so that every implementation of the interface answers it the same way — so it inherits that interface's scoping and adds none of its own. `Api\TriageScreen` (an immutable value object) makes one tab of it, with `Api\TriageFilter` for the tabs and their counts, and `Api\ReanalysisReport` says what « Relancer l'analyse » found; nothing in `Api\` computes on its own (§7.5). A consumer whose users are narrower than the module filters the rows further; the partial renders it with the reading dialog (`public/assets/js/mail-message-dialog.js`, one document-level listener, so a list re-rendered in place still opens). A consumer passes what is its own in `triage_ui`: the noun for its objects, its action URLs, its picker template. The camps' unsorted mail is its caller today; the rentals' « Courrier » page shows one booking's own mail instead (§8.59). `dedicatedMailboxesFor()` tells a consumer which enabled boxes are dedicated to it — `Api\DedicatedMailbox`, an id, a name and an address, never a host or an account — and the mailbox list warns when two are dedicated to the same module, since a consumer with two has none of its own.
+**One triage screen for every consumer that has one** (`views/partials/triage.html.twig`, issue #462). The list a consumer's users sort is `InboundMailInterface::triageRows()` — `findForTriage()`'s messages with this consumer's own links and propositions, written once in `Service\TriageRowBuilder` so that every implementation of the interface answers it the same way — so it inherits that interface's scoping and adds none of its own. `Api\TriageScreen` (an immutable value object) makes one tab of it, with `Api\TriageFilter` for the tabs and their counts, and `Api\ReanalysisReport` says what « Relancer l'analyse » found; nothing in `Api\` computes on its own (§7.5). A consumer whose users are narrower than the module filters the rows further; the partial renders it with the reading dialog (`public/assets/js/mail-message-dialog.js`, one document-level listener, so a list re-rendered in place still opens). A consumer passes what is its own in `triage_ui`: the noun for its objects, its action URLs, its picker template. The camps' unsorted mail is its caller today; the rentals' « Messages » page shows one booking's own mail instead (§8.59). `dedicatedMailboxesFor()` tells a consumer which enabled boxes are dedicated to it — `Api\DedicatedMailbox`, an id, a name and an address, never a host or an account — and the mailbox list warns when two are dedicated to the same module, since a consumer with two has none of its own.
 
 **The inter-module API is scoped to one consumer and one business reference on every call** (`Api\InboundMailInterface`). There is no `findAll()`, no `findByMailbox()` and no `search()`, and that absence is the enforcement: a manager who may open a booking must not thereby gain a window onto the unit's whole mailbox. Detaching removes **one association**, and stops there. It used to destroy the message once the last association went, which meant that correcting a mis-filing destroyed the thing being corrected — the message could never reach the right booking. It now falls back into the general mail and lives out the retention. `purgeReference()` is the one that still destroys, and the distinction is the point: it is a consumer's RGPD erasure of a business object, where the promise made to the person concerned is that the mail attached to their file goes with the file. A file the consumer re-classified is *released* from the message (`AttachmentOmission::RECLASSIFIED`) rather than left pointing at it, so the retention purge ninety days on cannot take a booking's signed contract away with the email it arrived in; the consumer that names it takes over `files.owner_id` with it. What this module cannot check is whether the *user* may reach the reference — only the consumer knows its own authorisation rules, so that check stays in the consumer's controller and the interface says so.
 
@@ -3049,7 +3049,7 @@ The booking's other addresses — the treasurer, a partner, a work address —
 count wherever the renter's own does: for the reference of level 1, for
 the sender of level 3, and for the recipients of a sent message
 (`RentalBookingRepository::isAddressOfBooking()`, which every one of those
-reads). The Courrier page lists them; a manager adds or removes one
+reads). The Messages page lists them, folded under « Adresses du locataire »; a manager adds or removes one
 (`POST /mes-locations/courrier/adresse-ajouter` and `adresse-retirer`,
 through `bookingAction()` and `RentalBookingService`, recorded in the
 booking's history as `other_email_changed`). **Which address may be
@@ -3125,10 +3125,22 @@ their address, with their state, never a host or a port and never another
 module's box: `listMailboxSummariesFor('rental')` is the whole of what crosses
 that boundary (issue #748).
 
-**The « Courrier » page is one booking's own mail** (#720). It lists what
-the rules filed under that booking — `findForReference()`, nothing wider —
-most recent first (`Mail\BookingMailTimeline`), each entry marked by its
-direction and opened in the same dialog as the inbound mail screens. It is
+**The « Messages » page is one booking's own exchange** (#720; « Courrier »
+until #1966, D8 — `/mes-locations/{slug}/reservations/{id}/messages`, the
+old `/courrier` a 301 to it, while the POST routes under
+`/mes-locations/courrier/` keep their names). It lists what the rules filed
+under that booking — `findForReference()`, nothing wider — **oldest first**
+(`Mail\BookingMailTimeline`), a conversation that opens at the bottom
+(`rental-messages.js`, D9): the renter's side on the left, the unit's on the
+right, the site's automatic e-mails as grey lines that « Messages seulement »
+hides, « Nouveaux messages » before what was unread until this opening, and
+each original opened in the same dialog as the inbound mail screens. The
+text is plain and escaped; `Mail\MessageText` folds what it quotes of the
+earlier exchange and the rest of a long message. « Écrire au locataire »
+sits at the bottom (`#ecrire-au-locataire`, where the dashboard's button
+leads), with the wand of #1836 (`RentalAiAdvisor::missingInformation()`,
+at any status since #1966 — the clarification hooked on « Demander des
+précisions » is gone). It is
 offered on every booking, whatever the mailboxes: dedicated or shared makes
 no difference to the rentals any more, while the configuration keeps the
 distinction for the other modules. `RentalCommunicationService::collects()`
@@ -3162,7 +3174,16 @@ claim abandoned by a request that died counts as failed again after
 `SentEmail::STALE_CLAIM_MINUTES`. A resend is the first send that worked,
 so it records what that send would have: its documents are marked sent, a
 contract takes the booking to « Contrat envoyé » — and a contract voided
-since is refused, as on the Documents page. The page shows the plain
+since is refused, as on the Documents page. **A failed e-mail that has
+become pointless is not resent** (#1966, D12 b): `Mail\ResendRelevance` is
+the one rule — a contract, a signed-copy reminder or a refused-copy notice
+once the copy it asks for has arrived or the booking ended, a decision once
+the booking ended after it — read by the page, which shows the reason in
+place of « Renvoyer », and by both server paths, `resendEmail()` and
+`RentalBookingMailService::resend()`. Every other kind is informative and
+stays resendable, double-send claim and fresh tracking link included. The
+rule judges the e-mail against the booking; the controller's own guards
+on what the resend would do (a voided contract above) compose with it. The page shows the plain
 text, never the stored HTML, in its own dialog — so the sent half needs
 nothing of `inbound_mail` and is there without it.
 
@@ -3171,16 +3192,18 @@ nothing of `inbound_mail` and is there without it.
 managers (`Mail\NewMessageNotifier`, `rental.new_message`, through
 `ManagerRecipientResolver` like a new request) once per message-level
 association, whichever path wrote it; the booking and the link to its
-« Courrier », never the sender or the subject, and a notification that
-fails never stops the filing. The badge — « Courrier (2) » on the rail,
-« Nouveaux messages » on the overview, a reason on the « À traiter » row —
+« Messages », never the sender or the subject, and a notification that
+fails never stops the filing. The badge — a red pill on the rail's « Messages », a banner « N nouveaux
+messages du locataire — Lire » on the dashboard
+(`RentalThreadService::unreadSummary()`), « Nouveaux messages » on the
+overview, a reason on the « À traiter » row —
 is `rental_booking_unread_messages`: one **unread marker** per message from
 the renter's side, keyed `(booking, source, id)` — `page` for a message
 written on the tracking page, `inbound` for one `inbound_mail` filed, whose
 contract is not touched. A marker is written when the message arrives
 (`onLinked()` on both the web and the scheduled path, a page message when
 it is posted) and removed when somebody of the unit reads it — opening
-« Courrier » reads them all — or when the message is detached
+« Messages » reads them all — or when the message is detached
 (`onUnlinked()`). Read for one is read for all: the question is whether the
 unit answered. Only markers are stored, so the mail filed before 1.62.0
 counts as read rather than every booking lighting up on deployment. « Marquer
@@ -3215,7 +3238,7 @@ rentals have no box of their own to fall back on (#720), and a reply quoting
 the reference is still matched wherever it lands. The mass mail module never
 goes through `RentalBookingMailService` and is untouched.
 
-**Without `inbound_mail` the « Courrier » page says so and shows no
+**Without `inbound_mail` the « Messages » page says so and shows no
 received e-mail.** `RentalCommunicationService` takes the API as a nullable
 dependency and answers as though no message ever arrived, which is exactly
 true; the site's own e-mails and the renter's page messages are there

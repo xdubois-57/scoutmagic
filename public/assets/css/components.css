@@ -1620,3 +1620,152 @@
 .staff-contact-row--phone {
     align-items: center;
 }
+
+/* Modules\Rental — a booking's « Messages » page (#1966, D9,
+   views/management/booking_messages.html.twig, _thread_entry.html.twig):
+   a conversation, the renter's side on the left, the unit's on the right,
+   the site's own e-mails as grey lines between them. As drawn by
+   docs/chantiers/maquettes/locations-parcours-exception.html. */
+.rental-thread {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+.rental-thread-msg {
+    max-width: 92%;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.rental-thread-msg.is-theirs {
+    align-self: flex-start;
+}
+.rental-thread-msg.is-ours {
+    align-self: flex-end;
+    align-items: flex-end;
+}
+.rental-thread-bubble {
+    border-radius: 14px;
+    padding: 0.6rem 0.85rem;
+    overflow-wrap: anywhere;
+    max-width: 100%;
+}
+.rental-thread-msg.is-theirs .rental-thread-bubble {
+    background: var(--bs-tertiary-bg);
+    border: 1px solid var(--bs-border-color);
+    border-bottom-left-radius: 4px;
+}
+.rental-thread-msg.is-ours .rental-thread-bubble {
+    background: var(--bs-primary-bg-subtle);
+    border: 1px solid var(--bs-primary-border-subtle);
+    border-bottom-right-radius: 4px;
+}
+/* The words as written: their line breaks are the writer's. */
+.rental-thread-text {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+.rental-thread-meta {
+    font-size: 12px;
+    color: var(--bs-secondary-color);
+    display: flex;
+    gap: 0.35rem;
+    align-items: center;
+    flex-wrap: wrap;
+}
+.rental-thread-msg.is-ours .rental-thread-meta {
+    justify-content: flex-end;
+}
+.rental-thread-failure {
+    font-size: 12px;
+    color: var(--bs-danger-text-emphasis);
+}
+.rental-thread-auto {
+    align-self: center;
+    font-size: 12px;
+    color: var(--bs-secondary-color);
+    background: var(--bs-tertiary-bg);
+    border-radius: 999px;
+    padding: 3px 12px;
+    text-align: center;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+.rental-thread-auto.is-failed {
+    background: var(--bs-danger-bg-subtle);
+    color: var(--bs-danger-text-emphasis);
+}
+.rental-thread-new {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--bs-danger-text-emphasis);
+}
+.rental-thread-new::before,
+.rental-thread-new::after {
+    content: "";
+    flex: 1;
+    border-top: 1px solid var(--bs-danger-border-subtle);
+}
+.rental-thread-quote {
+    font-size: 12px;
+    color: var(--bs-secondary-color);
+    border-left: 2px solid var(--bs-border-color);
+    padding-left: 0.5rem;
+    margin-top: 0.35rem;
+}
+.rental-thread-quote > summary,
+.rental-thread-more > summary {
+    cursor: pointer;
+    list-style: none;
+}
+.rental-thread-quote > summary::-webkit-details-marker,
+.rental-thread-more > summary::-webkit-details-marker {
+    display: none;
+}
+.rental-thread-more > summary {
+    color: var(--bs-link-color);
+    font-size: 0.875rem;
+    margin-top: 0.25rem;
+}
+/* Once open, the rest simply follows: the link has done its job. */
+.rental-thread-more[open] > summary {
+    display: none;
+}
+.rental-thread-attachments {
+    font-size: 0.875rem;
+    max-width: 100%;
+}
+/* The writing field stays at the bottom of the screen while the thread
+   scrolls (Bootstrap's .sticky-bottom places it). */
+.rental-composer {
+    background: var(--bs-body-bg);
+    border-top: 1px solid var(--bs-border-color);
+    padding: 0.75rem 0;
+}
+.rental-composer:empty {
+    display: none;
+}
+@media (min-width: 768px) {
+    .rental-thread-msg {
+        max-width: 78%;
+    }
+}
+/* « Voir », « Renvoyer », « … »: plain text controls inside a 12px line,
+   at its size — not buttons beside the words, words among them. */
+.rental-thread-link,
+.rental-thread-menu {
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    color: var(--bs-link-color);
+    text-decoration: underline;
+}
+.rental-thread-menu {
+    color: var(--bs-secondary-color);
+    text-decoration: none;
+    line-height: 1;
+}

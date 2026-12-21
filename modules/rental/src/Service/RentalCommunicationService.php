@@ -19,7 +19,7 @@ use Modules\Rental\Repository\RentalBookingRepository;
 use Modules\Rental\Repository\RentalDocumentRepository;
 
 /**
- * A booking's « Courrier » page (§7.7, #720).
+ * A booking's « Messages » page (§7.7, #720).
  *
  * A thin layer over `Modules\InboundMail\Api\InboundMailInterface`, and
  * thin on purpose: everything about reading a mailbox lives in that module,

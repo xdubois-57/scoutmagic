@@ -212,6 +212,10 @@ class RentalHardeningAuditTest extends TestCase
                 // The renter's reminder to send their signed copy links back
                 // to their page (#708, IT-16) — an email addressed to them.
                 'RentalReminderService.php',
+                // « Écrire au locataire » (#1966, lot C): the e-mail to the
+                // renter carries the link to their page, handed straight to
+                // RentalBookingMailService::sendWrittenMessage().
+                'RentalThreadService.php',
             ],
             $callers,
             'Reading a tracking token back is for building a renter email and nothing else.'

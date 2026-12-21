@@ -194,7 +194,7 @@ class SendRentalRemindersHandler implements TaskHandlerInterface
                     // (#927, chantier §2.4).
                     new \Modules\Rental\Repository\RentalModificationRepository($pdo)
                 ),
-                // The booking's « Courrier » shows what this pass sent
+                // The booking's « Messages » shows what this pass sent
                 // (#720, step 2).
                 sentEmails: new \Modules\Rental\Repository\RentalSentEmailRepository($pdo, $context->encryption)
             ),

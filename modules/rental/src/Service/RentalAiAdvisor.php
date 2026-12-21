@@ -12,7 +12,6 @@ use Modules\Rental\Ai\ClarificationDraft;
 use Modules\Rental\Ai\RentalAiAssistant;
 use Modules\Rental\Ai\RequestSummary;
 use Modules\Rental\Ai\ThreadTranscript;
-use Modules\Rental\Booking\BookingStatus;
 use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Mail\BookingMailTimeline;
 use Modules\Rental\Repository\RentalAsset;
@@ -29,13 +28,6 @@ use Modules\Rental\Repository\RentalSentEmailRepository;
  */
 final class RentalAiAdvisor
 {
-    /**
-     * The statuses in which the request still waits for an answer. Not
-     * « Informations demandées » any more (#1966, D2): no booking is left
-     * in it, and a question goes through the booking's messages.
-     */
-    private const ASKABLE_STATUSES = [BookingStatus::RECEIVED];
-
     public function __construct(
         private RentalAiAssistant $assistant,
         private RentalPricingRepository $pricingRepository,
@@ -44,23 +36,16 @@ final class RentalAiAdvisor
     ) {
     }
 
-    /** Whether the booking's request still waits for an answer, so a precision can be asked. */
-    public static function canAskForPrecisions(BookingStatus $status): bool
-    {
-        return in_array($status, self::ASKABLE_STATUSES, true);
-    }
-
     /**
-     * What the request leaves out, and the draft of the message asking for it.
+     * What the request leaves out, and the draft of the message asking for
+     * it — the wand of « Écrire au locataire » (#1966, lot E), whatever the
+     * booking's status: a question is a message like any other now (D1, D2),
+     * and the manager asks it when they choose.
      *
      * @return array{items: list<string>, draft: string}|null
      */
     public function missingInformation(RentalAsset $asset, RentalBooking $booking): ?array
     {
-        if (!self::canAskForPrecisions($booking->status)) {
-            return null;
-        }
-
         $summary = RequestSummary::of($booking, $asset->name, $this->categoryLabel($asset, $booking));
         $items = ClarificationDraft::items($this->assistant->missingRequestInformation($summary)->value ?? '');
         if ($items === []) {
