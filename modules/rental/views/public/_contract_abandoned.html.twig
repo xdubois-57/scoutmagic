@@ -1,0 +1,24 @@
+{#
+  « Votre contrat » on a refused, cancelled or expired booking (#1966, C7,
+  N12): nothing waits for the renter's signature nor for the unit's check,
+  whatever copy was still pending — and the box is never left empty. A
+  contract signed by both parties stays theirs to download (#927).
+#}
+{% set ended = {
+    cancelled: 'Cette réservation est annulée',
+    refused: 'Cette demande a été refusée',
+    expired: 'Cette demande a expiré',
+}[booking.status.value]|default('Cette réservation est terminée') %}
+{% if contract.final %}
+    <p class="mb-2" data-contract-abandoned>
+        {{ ended }} : votre contrat, signé par les deux parties, reste téléchargeable ici.
+    </p>
+    <a class="btn btn-outline-secondary"
+       href="/locations/suivi/{{ booking.id }}/{{ tracking_token }}/contrat-signe.pdf">
+        <i class="bi bi-download me-1" aria-hidden="true"></i>Télécharger le contrat signé
+    </a>
+{% else %}
+    <p class="mb-0" data-contract-abandoned>
+        {{ ended }} : aucun contrat n'attend votre signature ni notre vérification.
+    </p>
+{% endif %}

@@ -48,10 +48,10 @@
                             <a href="#contrat">Déposer ma copie signée</a>
                         {% endif %}
                     </p>
-                {% elseif booking.holdUntil and not booking.holdsFirmly %}
+                {% elseif held_until %}
                     <p class="mb-0">
                         {{ booking.holdLabel }} jusqu'au
-                        <strong>{{ booking.holdUntil|date_fr }}</strong>.
+                        <strong>{{ held_until|date_fr }}</strong>.
                     </p>
                 {% endif %}
             </div>
@@ -77,6 +77,10 @@
           sent from the same form.
         #}
         {% set replacement = contract ? contract.replacement|default(null) : null %}
+        {# An abandoned booking promises no check and no countersignature
+           (#1966, C7): only its contract signed by both parties, if any,
+           stays to download. #}
+        {% set abandoned = booking.status.isAbandoned %}
         {% if contract and (contract.sent or contract.final or replacement) %}
             {# While a replacement is on its way, the contract in force stays
                the renter's to download until the replacement is
@@ -95,7 +99,9 @@
             <div class="card mb-4" id="contrat">
                 <div class="card-body">
                     <h2 class="h5 mb-3">Votre contrat</h2>
-                    {% if replacement %}
+                    {% if abandoned %}
+                        {% include '@rental/public/_contract_abandoned.html.twig' %}
+                    {% elseif replacement %}
                         {% if replacement.stage.value == 'copy_received' %}
                             <p class="mb-0" data-replacement-copy-received>
                                 Copie signée du nouveau contrat reçue le {{ replacement.pendingCopy.createdAt|date_fr }}.
@@ -122,9 +128,15 @@
                         <p class="mb-0" data-replacement-not-received>{{ contract.replacement_not_received }}</p>
                         {{ final_in_force }}
                     {% elseif contract.final %}
-                        <p class="mb-2">
-                            Votre contrat est signé par les deux parties. Vous l'avez reçu par e-mail ; vous pouvez
-                            aussi le télécharger ici.
+                        {# Said only once its e-mail left (#1966, C6). #}
+                        <p class="mb-2" data-final-contract>
+                            {% if contract.final.sentAt %}
+                                Votre contrat est signé par les deux parties. Vous l'avez reçu par e-mail ; vous pouvez
+                                aussi le télécharger ici.
+                            {% else %}
+                                Votre contrat est signé par les deux parties. Téléchargez-le ici : nous n'avons pas pu
+                                vous l'envoyer par e-mail.
+                            {% endif %}
                         </p>
                         <a class="btn btn-primary" href="/locations/suivi/{{ booking.id }}/{{ tracking_token }}/contrat-signe.pdf">
                             <i class="bi bi-download me-1" aria-hidden="true"></i>Télécharger le contrat signé
@@ -146,11 +158,14 @@
                             Imprimez-le, signez-le, puis déposez ici votre copie signée : un PDF, un scan ou une photo
                             lisible de chaque page.
                             {# Not for dates held firmly: those no longer lapse (#927, chantier §2.1). #}
-                            {% if booking.holdUntil and not booking.holdsFirmly %}
-                                Vos dates restent bloquées jusqu'au <strong>{{ booking.holdUntil|date_fr }}</strong>.
+                            {% if held_until %}
+                                Vos dates restent bloquées jusqu'au <strong>{{ held_until|date_fr }}</strong>.
                             {% endif %}
                         </p>
                         {% include '@rental/public/_signed_copy_form.html.twig' %}
+                    {% elseif contract.why_no_copy|default(null) %}
+                        {# Never an empty box: why no copy is taken now. #}
+                        <p class="mb-0" data-no-copy>{{ contract.why_no_copy }}</p>
                     {% endif %}
                 </div>
             </div>

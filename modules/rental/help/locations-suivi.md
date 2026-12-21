@@ -34,7 +34,8 @@ lisible de chaque page, avec « Envoyer ma copie signée ». Dès qu'elle est
 reçue, et tant que l'unité ne la refuse pas, vos dates ne se libèrent
 plus. Si elle la refuse, la page dit pourquoi et vos dates restent
 bloquées quelques jours : déposez-en une autre. Signé par les deux
-parties, il se garde avec « Télécharger le contrat signé ».
+parties, il se garde avec « Télécharger le contrat signé », même après
+une annulation.
 
 ## Votre paiement
 

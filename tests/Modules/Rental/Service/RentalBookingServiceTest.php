@@ -1187,8 +1187,9 @@ class RentalBookingServiceTest extends TestCase
     public function testTheCapKeysAreForgottenWhenAnAutomaticHoldLapses(): void
     {
         $booking = $this->submit(['source' => self::SOURCE_V4])['booking'];
+        $this->assertNotNull($booking->holdUntil);
 
-        $this->repository->releaseLapsedHold($booking->id);
+        $this->assertTrue($this->repository->releaseLapsedHold($booking->id, $booking->holdUntil));
 
         $row = $this->bookingRow($booking->id);
         $this->assertNull($row['request_source_blind_index']);
@@ -1391,6 +1392,52 @@ class RentalBookingServiceTest extends TestCase
         $this->assertSame(BookingStatus::EXPIRED, $reloaded?->status);
         $this->assertNull($reloaded?->holdUntil);
         $this->assertNotNull($reloaded?->finalAt, 'Expiry is final, and starts the retention clock.');
+    }
+
+    /**
+     * The expiry is in the booking's history like any other end (#1966,
+     * N3), and nobody decided it: the deadline did, so it reads automatic.
+     */
+    public function testAnExpiryIsWrittenInTheBookingsHistory(): void
+    {
+        $booking = $this->submit()['booking'];
+        $this->repository->setHold($booking->id, $this->now('2027-06-02 18:00:00'), HoldOrigin::MANAGER);
+
+        $this->service->expireLapsedHolds($this->now('2027-06-04 10:00:00'));
+        $this->service->expireLapsedHolds($this->now('2027-06-05 10:00:00'));
+
+        $entries = array_values(array_filter(
+            RentalTestHelper::bookingHistory($this->pdo, $this->encryption, $booking->id),
+            static fn (\Core\Audit\AuditEntry $entry): bool => $entry->fieldKey === BookingAudit::STATUS_CHANGED
+        ));
+        $this->assertCount(1, $entries);
+        $this->assertSame('Demande reçue', $entries[0]->fromValue);
+        $this->assertSame('Expirée', $entries[0]->toValue);
+        $this->assertTrue($entries[0]->isAutomatic());
+    }
+
+    /**
+     * The sweep reads its list without the lock, then decides on the
+     * booking read again under it (#1966, N1): a confirmation landing in
+     * between wins, and the option is not expired over it. The race itself,
+     * with two connections, is `HoldExpiryOnMysqlTest`'s.
+     */
+    public function testAConfirmationBetweenTheSweepsReadAndItsWriteWins(): void
+    {
+        $booking = $this->submit()['booking'];
+        $this->repository->setHold($booking->id, $this->now('2027-06-02 18:00:00'), HoldOrigin::MANAGER);
+        $stale = $this->repository->findWithLapsedHold($this->now('2027-06-04 10:00:00'));
+        $this->assertCount(1, $stale);
+
+        $this->repository->setStatus($booking->id, BookingStatus::CONFIRMED, $this->now());
+        $this->assertFalse($this->repository->expireLapsedOption(
+            $booking->id,
+            BookingStatus::RECEIVED,
+            $this->now('2027-06-02 18:00:00'),
+            $this->now('2027-06-04 10:00:00')
+        ));
+        $this->assertSame(['released' => 0, 'expired' => 0], $this->service->expireLapsedHolds($this->now('2027-06-04 10:00:00')));
+        $this->assertSame(BookingStatus::CONFIRMED, $this->repository->findById($booking->id)?->status);
     }
 
     /**

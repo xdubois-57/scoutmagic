@@ -2508,4 +2508,117 @@ class RentalSignedContractServiceTest extends TestCase
             new \DateTimeImmutable('2027-01-20 10:00:00')
         ));
     }
+
+    // ── An abandoned booking (#1966, N2) ────────────────────────────────
+
+    /**
+     * Cancelled after its copy arrived — a page opened before the
+     * cancellation still posts: neither a refusal nor a countersignature
+     * goes through, and no e-mail leaves. The copy stays as it was.
+     */
+    public function testACopyOfAnAbandonedBookingIsNeitherRefusedNorCountersigned(): void
+    {
+        $booking = $this->booking();
+        $copy = $this->service->receiveCopy($booking, $this->asset(), $this->storedPhoto());
+        $account = $this->account();
+        $this->signatures->save($account, SignatureImage::fromBytes(self::signaturePng()), new \DateTimeImmutable());
+        $this->bookingRepository->setStatus($booking->id, BookingStatus::CANCELLED, new \DateTimeImmutable());
+
+        foreach ([
+            fn() => $this->service->refuseCopy(
+                $booking,
+                $this->asset(),
+                $copy->id,
+                'Illisible.',
+                null,
+                new \DateTimeImmutable()
+            ),
+            fn() => $this->service->countersign(
+                $booking,
+                $this->asset(),
+                $copy->id,
+                $this->stored($account),
+                null,
+                new \DateTimeImmutable()
+            ),
+            fn() => $this->service->countersign(
+                $this->reload($booking),
+                $this->asset(),
+                $copy->id,
+                $this->stored($account),
+                null,
+                new \DateTimeImmutable()
+            ),
+        ] as $gesture) {
+            try {
+                $gesture();
+                $this->fail('a copy of a cancelled booking was answered');
+            } catch (RentalException $e) {
+                $this->assertSame('Cette réservation est annulée : sa copie signée ne se traite plus.', $e->getMessage());
+            }
+        }
+
+        $this->assertSame([], $this->mails);
+        $this->assertFalse((bool) $this->documentRepository->findById($copy->id)?->isRefused());
+        $this->assertNull($this->service->finalContract($booking->id));
+    }
+
+    /** Nor does a manager file a signed copy on one — uploaded, or an attachment reclassified. */
+    public function testAManagerFilesNoSignedCopyOnAnAbandonedBooking(): void
+    {
+        $booking = $this->booking();
+        $this->bookingRepository->setStatus($booking->id, BookingStatus::REFUSED, new \DateTimeImmutable());
+        $before = count($this->documentRepository->findForBooking($booking->id));
+
+        $this->expectException(RentalException::class);
+        $this->expectExceptionMessage('Cette réservation est refusée');
+        try {
+            $this->service->fileCopyFromManager($booking, $this->asset(), $this->storedPhoto(), null, false, null);
+        } finally {
+            $this->assertCount($before, $this->documentRepository->findForBooking($booking->id));
+        }
+    }
+
+    /**
+     * A closed booking is not abandoned: its paper copy still comes in
+     * after the stay and is countersigned (#1966, analysis §2.1).
+     */
+    public function testAClosedBookingsCopyIsStillCountersigned(): void
+    {
+        $booking = $this->booking();
+        $this->bookingRepository->setStatus($booking->id, BookingStatus::CLOSED, new \DateTimeImmutable());
+        $booking = $this->reload($booking);
+        $copy = $this->service->fileCopyFromManager($booking, $this->asset(), $this->storedPhoto(), null, false, null);
+        $account = $this->account();
+        $this->signatures->save($account, SignatureImage::fromBytes(self::signaturePng()), new \DateTimeImmutable());
+
+        $final = $this->service->countersign($booking, $this->asset(), $copy, $this->stored($account), null, new \DateTimeImmutable());
+
+        $this->assertSame($final->id, $this->service->finalContract($booking->id)?->id);
+        $this->assertSame('signed', $this->mails[0]['kind'] ?? null);
+    }
+
+    // ── One contract at a time (#1966, N6) ──────────────────────────────
+
+    /**
+     * While a copy waits for an answer, no new version of the contract in
+     * force may be prepared: the copy answers the one before. Answered —
+     * refused here — it may.
+     */
+    public function testNoNewContractWhileACopyWaitsForItsAnswer(): void
+    {
+        $booking = $this->booking();
+        $this->service->assertNoNewContractWhileACopyWaits($booking->id);
+        $copy = $this->service->receiveCopy($booking, $this->asset(), $this->storedPhoto());
+
+        try {
+            $this->service->assertNoNewContractWhileACopyWaits($booking->id);
+            $this->fail('a new contract was let through while a copy waits');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString('passez par Modifications', $e->getMessage());
+        }
+
+        $this->service->refuseCopy($booking, $this->asset(), $copy->id, 'Page 2 manquante.', null, new \DateTimeImmutable());
+        $this->service->assertNoNewContractWhileACopyWaits($booking->id);
+    }
 }

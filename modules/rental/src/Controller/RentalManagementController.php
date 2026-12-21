@@ -1586,8 +1586,10 @@ class RentalManagementController extends AbstractController
                             return null;
                         }
                         // The same check as a first send (sendDocument()),
-                        // before anything leaves (#927, chantier §2.1).
-                        if ($document->type === DocumentType::CONTRACT) {
+                        // before anything leaves (#927, chantier §2.1). Not
+                        // for a replacement contract: its project holds its
+                        // own dates (chantier §2.3).
+                        if (self::isContractInForce($document)) {
                             $this->operationsService->assertContractMayHold(
                                 $booking,
                                 $asset,
@@ -1622,11 +1624,14 @@ class RentalManagementController extends AbstractController
             // What a first send that worked would have recorded
             // (sendDocument()): the document went out, and a contract makes
             // the booking « Contrat envoyé » — without it the renter could
-            // not hand in the copy the e-mail asks them to sign.
+            // not hand in the copy the e-mail asks them to sign. A
+            // replacement contract only goes out, as its own « Renvoyer »
+            // does (resendReplacementContract(), #1966, N5): the effects of
+            // the first contract on the booking are not its own.
             $now = new \DateTimeImmutable();
             foreach ($documents as $document) {
                 $this->documentService?->markSent($document->id, $now);
-                if ($document->type === DocumentType::CONTRACT) {
+                if (self::isContractInForce($document)) {
                     $this->operationsService->contractSent(
                         $booking,
                         $asset,
@@ -1639,6 +1644,15 @@ class RentalManagementController extends AbstractController
 
             FlashMessage::set('success', 'E-mail renvoyé.');
         });
+    }
+
+    /**
+     * A contract of the booking itself — not the replacement contract of
+     * a modification (#927, chantier §2.3), which carries its project.
+     */
+    private static function isContractInForce(\Modules\Rental\Document\RentalDocument $document): bool
+    {
+        return $document->type === DocumentType::CONTRACT && $document->modificationId === null;
     }
 
     /**
@@ -1786,7 +1800,8 @@ class RentalManagementController extends AbstractController
             $milestones,
             $booking->status,
             $this->modificationService?->progress($booking->id),
-            $booking->holdIsActive($now) ? $booking->holdUntil : null,
+            // « Dates bloquées jusqu'au … » from the one source (#1966, C4).
+            $booking->heldUntil($now),
             $lateSince,
             $booking->holdLapsedSince($now),
             $booking->holdsFirmly() ? $booking->signedCopyReceivedAt : null
@@ -2330,6 +2345,7 @@ class RentalManagementController extends AbstractController
             // contract that cannot be generated leaves nothing behind.
             if ($type === DocumentType::CONTRACT) {
                 $this->documentService->assertContractCanBeGenerated($booking, $asset);
+                $this->signedContractService?->assertNoNewContractWhileACopyWaits($booking->id);
             }
 
             $settings = $this->paymentService?->settingsFor($asset->id) ?? new PaymentSettings();
@@ -2418,6 +2434,13 @@ class RentalManagementController extends AbstractController
             }
 
             $now = new \DateTimeImmutable();
+            if ($document->type === DocumentType::CONTRACT && $document->modificationId === null
+                && !$document->hasBeenSent()
+            ) {
+                // A version the renter never had, while they wait on the
+                // answer to their copy of the one before (#1966, N6).
+                $this->signedContractService?->assertNoNewContractWhileACopyWaits($booking->id);
+            }
             if ($document->type === DocumentType::CONTRACT) {
                 // Never a contract for dates somebody else holds since this
                 // booking's hold lapsed (#927, chantier §2.1).
@@ -4549,7 +4572,14 @@ class RentalManagementController extends AbstractController
             $until = (string) $request->getBody('until', '');
 
             if ($until === '') {
-                $this->operationsService->clearHold($booking, $this->actorMemberId());
+                // The deadline the page showed (#1966, N14): a hold changed
+                // since is not the one the manager meant to lift.
+                $shown = $request->getBody('shown_hold_until');
+                $this->operationsService->clearHold(
+                    $booking,
+                    $this->actorMemberId(),
+                    is_string($shown) ? DateInput::fromStorage($shown) : $booking->holdUntil
+                );
                 FlashMessage::set('success', 'Blocage levé.');
 
                 return;

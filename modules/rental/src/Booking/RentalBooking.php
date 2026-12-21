@@ -180,6 +180,27 @@ final class RentalBooking
     }
 
     /**
+     * « Dates garanties jusqu'au … »: the deadline the dates are held to at
+     * `$now`, or null when there is none to announce (#1966, C4).
+     *
+     * **The one source** for that date, read by the renter's next step
+     * (`RenterNextStep`), their tracking page and the manager's journey
+     * (`BookingJourney`). Null for a hold that has lapsed — even before the
+     * expiry task has run, the deadline being past is enough — for dates
+     * held firmly (confirmed, closed, or a signed copy received: they no
+     * longer lapse, so no deadline is true of them), and for a booking that
+     * holds nothing any more.
+     */
+    public function heldUntil(\DateTimeImmutable $now): ?\DateTimeImmutable
+    {
+        if (!$this->status->occupiesTheAsset() || $this->holdsFirmly() || !$this->holdIsActive($now)) {
+            return null;
+        }
+
+        return $this->holdUntil;
+    }
+
+    /**
      * Whether this booking holds its dates against everyone else at $now.
      *
      * Three cases, and the middle one is the whole reason this takes a

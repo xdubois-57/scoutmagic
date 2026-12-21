@@ -585,7 +585,12 @@ class RentalRequestController extends AbstractController
         }
 
         $scoutYearId = (int) $this->scoutYearService->getCurrentYear()['id'];
-        $showsContacts = $booking->showsRenterContacts(new \DateTimeImmutable());
+        $now = new \DateTimeImmutable();
+        $showsContacts = $booking->showsRenterContacts($now);
+        // Asked with the asset, as the upload asks it (#1966): the page never
+        // invites a copy the upload would refuse — dates gone to somebody
+        // else since the hold lapsed.
+        $whyNoCopy = $this->signedContractService?->whyNoCopy($booking, $asset, $now);
 
         return $this->render('@rental/public/tracking.html.twig', [
             'booking' => $booking,
@@ -598,6 +603,9 @@ class RentalRequestController extends AbstractController
             // negotiated total, and the manager was being told "le locataire
             // le voit immédiatement sur sa page de suivi".
             'quote' => $booking->effectivePrice(),
+            // « jusqu'au … » from the one source (#1966, C4): none for dates
+            // held firmly, nor for a hold already lapsed.
+            'held_until' => $booking->heldUntil($now),
             // What they have to do next, the sentence their e-mails end
             // with (#708, IT-15): one source, so the two never disagree.
             'next_step' => $this->mailService->renterNextStep($booking, $asset),
@@ -656,10 +664,12 @@ class RentalRequestController extends AbstractController
             // both parties to download (#708, IT-16).
             'contract' => $this->signedContractService !== null ? [
                 'sent' => $this->signedContractService->sentContract($booking->id),
-                'accepts_copy' => $this->signedContractService->acceptsCopy($booking),
+                'accepts_copy' => $whyNoCopy === null,
+                // Why not, said in the contract box rather than leaving it empty.
+                'why_no_copy' => $whyNoCopy,
                 // A replacement contract whose e-mail failed: no copy is
                 // taken until it reaches the renter, and the page says why.
-                'replacement_not_received' => $this->signedContractService->whyNoCopy($booking)
+                'replacement_not_received' => $whyNoCopy
                     === \Modules\Rental\Service\RentalSignedContractService::REPLACEMENT_NOT_RECEIVED
                     ? \Modules\Rental\Service\RentalSignedContractService::REPLACEMENT_NOT_RECEIVED
                     : null,

@@ -151,6 +151,10 @@
                                     {{ csrf_field()|raw }}
                                     <input type="hidden" name="asset_id" value="{{ asset.id }}">
                                     <input type="hidden" name="booking_id" value="{{ booking.id }}">
+                                    {# The hold this page shows: lifting it never wipes one
+                                       placed since by somebody else (#1966). #}
+                                    <input type="hidden" name="shown_hold_until"
+                                           value="{{ booking.holdUntil ? booking.holdUntil|date('Y-m-d H:i:s') : '' }}">
                                     <div class="col-12 col-sm-7">
                                         {% include 'partials/form_field.html.twig' with {
                                             field_id: 'option-until', field_name: 'until', type: 'datetime-local',
