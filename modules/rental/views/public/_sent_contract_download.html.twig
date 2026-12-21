@@ -1,0 +1,17 @@
+{#
+  The contract to sign, exactly as it was sent (#1945): downloaded from
+  the renter's page rather than looked for in their mailbox. Secondary to
+  the copy form below it. Shown only when the controller found one
+  (`contract.to_sign`, RentalSignedContractService::contractToSign()), the
+  same rule as the route that serves it.
+
+  Parameters: `label` — what the button says.
+#}
+{% if contract.to_sign|default(null) %}
+    <p class="mb-3">
+        <a class="btn btn-outline-secondary" data-contract-to-sign
+           href="/locations/suivi/{{ booking.id }}/{{ tracking_token }}/contrat.pdf">
+            <i class="bi bi-download me-1" aria-hidden="true"></i>{{ label }}
+        </a>
+    </p>
+{% endif %}

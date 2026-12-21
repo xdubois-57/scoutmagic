@@ -716,6 +716,7 @@ final class UxConventionsTest extends TestCase
         // The contract signed by both parties, downloaded by the renter
         // from their tracking page (#708, IT-16) — a PDF, no page.
         '/locations/suivi/{id}/{token}/contrat-signe.pdf',
+        '/locations/suivi/{id}/{token}/contrat.pdf',
         '/locations/{slug}/apercu',
         // The blank inventory checklist to print (#989, lot F) — a PDF
         // made on request, no page.
