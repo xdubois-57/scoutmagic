@@ -3768,6 +3768,56 @@ class RentalManagementControllerTest extends TestCase
         $this->assertStringContainsString('<span class="visually-hidden">Fait :</span>', self::step($body, 'signed_copy_received'));
     }
 
+    /**
+     * « Demander une nouvelle copie » sits beside the countersignature and
+     * opens the copy refusal's dialog: the same route, fields and reason as
+     * before, no longer folded away (#1966, D11).
+     */
+    public function testANewCopyIsRequestedBesideTheCountersignatureThroughADialog(): void
+    {
+        $this->loginAsManager();
+        [$booking, $copy] = $this->bookingWithASignedCopy();
+
+        $body = $this->bookingPage('local-saint-georges', $booking->id)->getBody();
+        $step = self::step($body, 'contract_countersigned');
+        $this->assertStringContainsString(
+            'data-bs-toggle="modal" data-bs-target="#new-copy-' . $copy->id . '">Demander une nouvelle copie</button>',
+            $step
+        );
+        $this->assertStringContainsString(
+            'passez par <a href="/mes-locations/local-saint-georges/reservations/' . $booking->id . '/modifications">Modifications</a>',
+            $step
+        );
+        $this->assertStringNotContainsString('<details', $step);
+        $this->assertStringNotContainsString('<summary>Refuser la copie</summary>', $body);
+
+        $dialog = self::newCopyDialog($body, $copy->id);
+        $this->assertStringContainsString('aria-labelledby="new-copy-' . $copy->id . '-title"', $dialog);
+        $this->assertStringContainsString('>Demander une nouvelle copie</h2>', $dialog);
+        $this->assertStringContainsString('action="/mes-locations/copie-refuser"', $dialog);
+        $this->assertStringContainsString('data-async="off"', $dialog);
+        $this->assertStringNotContainsString('data-confirm', $dialog);
+        $this->assertStringContainsString('name="booking_page" value="dashboard"', $dialog);
+        $this->assertStringContainsString('name="document_id" value="' . $copy->id . '"', $dialog);
+        $this->assertStringContainsString('name="reason" rows="3"', $dialog);
+        $this->assertStringContainsString('maxlength="300" required', $dialog);
+        $this->assertStringContainsString('Les dates restent bloquées comme après tout refus de copie.', html_entity_decode($dialog, ENT_QUOTES));
+        $this->assertStringContainsString('form="new-copy-' . $copy->id . '-form"', $dialog);
+
+        // What the dialog posts refuses the copy, as the fold did.
+        $this->post('/mes-locations/copie-refuser', 'refuseSignedCopy', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'booking_page' => 'dashboard',
+            'document_id' => (string) $copy->id,
+            'reason' => 'La deuxième page n\'est pas signée.',
+        ]);
+        $this->assertNull($this->signedContractService->pendingCopy($booking->id));
+        $body = $this->bookingPage('local-saint-georges', $booking->id)->getBody();
+        $this->assertStringNotContainsString('id="new-copy-' . $copy->id . '"', $body);
+        $this->assertStringContainsString('pas signée', html_entity_decode(self::step($body, 'contract_countersigned')));
+    }
+
     /** With a stored signature, the dialog says it will be used — and never carries it. */
     public function testWithAStoredSignatureTheDialogSaysSoAndOffersToManageIt(): void
     {
@@ -4914,6 +4964,17 @@ class RentalManagementControllerTest extends TestCase
         self::assertNotFalse($end);
 
         return substr($body, $start, $end - $start + strlen('Signer le document</button>'));
+    }
+
+    /** « Demander une nouvelle copie »: the dialog, from its frame to its submit button. */
+    private static function newCopyDialog(string $body, int $copyId): string
+    {
+        $start = strpos($body, '<div class="modal fade" id="new-copy-' . $copyId . '"');
+        self::assertNotFalse($start, 'no dialog new-copy-' . $copyId . ' on the page');
+        $end = strpos($body, 'Refuser la copie et en demander une nouvelle</button>', $start);
+        self::assertNotFalse($end);
+
+        return substr($body, $start, $end - $start + strlen('Refuser la copie et en demander une nouvelle</button>'));
     }
 
     private static function step(string $body, string $key): string
@@ -9612,6 +9673,12 @@ class RentalManagementControllerTest extends TestCase
         // #926): a signature for this contract while none is kept…
         $documents = (string) $this->filePage(BookingPage::DOCUMENTS, 'local-saint-georges', $booking->id)->getBody();
         $this->assertStringContainsString('data-bs-target="#countersign-' . $copy->id . '">Contresigner</button>', $documents);
+        // … and « Demander une nouvelle copie » beside it, its own dialog (#1966, D11).
+        $this->assertStringContainsString('data-bs-target="#new-copy-' . $copy->id . '">Demander une nouvelle copie</button>', $documents);
+        $newCopy = self::newCopyDialog($documents, $copy->id);
+        $this->assertStringContainsString('name="booking_page" value="documents"', $newCopy);
+        $this->assertStringContainsString('La modification reste en cours, ses dates restent bloquées.', html_entity_decode($newCopy, ENT_QUOTES));
+        $this->assertStringContainsString('reprenez <a href="/mes-locations/local-saint-georges/reservations/' . $booking->id . '/modifications/' . $project->id . '">la modification</a>', $documents);
         $dialog = self::dialog($documents, 'countersign-' . $copy->id);
         $this->assertStringContainsString('data-signature-mode="new" data-async="off"', $dialog);
         $this->assertStringContainsString('name="booking_page" value="documents"', $dialog);

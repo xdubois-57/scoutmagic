@@ -12,9 +12,11 @@
   result. The dialog posts without rental-booking.js (`data-async: off`):
   an open dialog would not survive the panels being re-rendered.
 
-  The refusal is a field rather than a question in a dialog: its reason is
-  what the renter reads, it is required, and it has a length the field can
-  say (300 characters, checked again on the server).
+  « Demander une nouvelle copie » (#1966, D11) sits beside it and opens the
+  copy refusal's dialog (_request_new_copy.html.twig): a reason the renter
+  reads, required, 300 characters at most (checked again on the server).
+  A copy badly signed, unreadable or incomplete is refused; terms that must
+  change go through Modifications, which the note under the buttons says.
 
   « Ouvrir la copie reçue » opens the copy as it will be countersigned
   (#1532, RentalManagementController::signedCopyForReview()): the renter's
@@ -57,7 +59,13 @@
             <div class="d-flex flex-wrap gap-2 align-items-start">
                 <button type="button" class="btn btn-sm btn-primary"
                         data-bs-toggle="modal" data-bs-target="#countersign-{{ copy.id }}">Valider et contresigner</button>
+                <button type="button" class="btn btn-sm btn-outline-danger" data-request-new-copy
+                        data-bs-toggle="modal" data-bs-target="#new-copy-{{ copy.id }}">Demander une nouvelle copie</button>
             </div>
+            <p class="form-text mb-0">
+                Pour une copie mal signée, illisible ou incomplète du même contrat. Pour changer les conditions,
+                passez par <a href="{{ booking_url }}/modifications">Modifications</a>.
+            </p>
             {% include 'partials/signature_dialog.html.twig' with {
                 id: 'countersign-' ~ copy.id,
                 title: 'Valider et contresigner la copie',
@@ -74,27 +82,11 @@
                 confirmation_name: 'review_confirmed',
                 confirmation_disabled: not contract_step.review_confirmation|default(null),
             } only %}
-            <details class="mt-2">
-                <summary>Refuser la copie</summary>
-                <form method="post" action="/mes-locations/copie-refuser" class="mt-2"
-                      data-confirm="Refuser cette copie ? Le locataire reçoit votre motif par e-mail et peut en déposer une autre."
-                      data-confirm-label="Refuser la copie">
-                    {{ csrf_field()|raw }}
-                    <input type="hidden" name="asset_id" value="{{ asset.id }}">
-                    <input type="hidden" name="booking_id" value="{{ booking.id }}">
-                    <input type="hidden" name="booking_page" value="dashboard">
-                    <input type="hidden" name="document_id" value="{{ copy.id }}">
-                    <label class="form-label" for="refusal-reason-{{ copy.id }}">Motif envoyé au locataire</label>
-                    <textarea class="form-control form-control-sm" id="refusal-reason-{{ copy.id }}" name="reason"
-                              rows="3" maxlength="{{ contract_step.max_refusal_length }}" required
-                              aria-describedby="refusal-reason-help-{{ copy.id }}"></textarea>
-                    <p class="form-text" id="refusal-reason-help-{{ copy.id }}">
-                        {{ contract_step.max_refusal_length }} caractères au plus — par exemple : « La deuxième page
-                        n'est pas signée. »
-                    </p>
-                    <button type="submit" class="btn btn-sm btn-outline-danger">Refuser la copie</button>
-                </form>
-            </details>
+            {% include '@rental/management/_request_new_copy.html.twig' with {
+                id: 'new-copy-' ~ copy.id, copy: copy, asset: asset, booking: booking, booking_page: 'dashboard',
+                max_length: contract_step.max_refusal_length,
+                consequence: "Le locataire reçoit votre motif par e-mail et peut déposer une nouvelle copie du même contrat. Les dates restent bloquées comme après tout refus de copie.",
+            } only %}
         {% elseif contract_step.refused_copy %}
             <p class="text-body-secondary mb-0">
                 Dernière copie refusée le {{ contract_step.refused_copy.refusedAt|date_fr }} :

@@ -408,11 +408,11 @@ test.describe('Rentals — one booking from the request to the deposit back', ()
 
         await page.goto(`${dashboard}/documents`, { waitUntil: 'load' });
         await expect(replacement).toContainText('à vérifier');
-        await page.locator('details', { has: page.locator('form[action="/mes-locations/copie-refuser"]') })
-            .locator('summary').click();
-        const refusal = page.locator('form[action="/mes-locations/copie-refuser"]');
-        await refusal.locator('textarea[name="reason"]').fill("La deuxième page n'est pas signée.");
-        await refusal.getByRole('button', { name: 'Refuser la copie' }).click();
+        // « Demander une nouvelle copie » opens the copy refusal's dialog (#1966, D11).
+        await replacement.getByRole('button', { name: 'Demander une nouvelle copie' }).click();
+        const refusal = page.getByRole('dialog', { name: 'Demander une nouvelle copie' });
+        await refusal.getByLabel('Motif envoyé au locataire').fill("La deuxième page n'est pas signée.");
+        await refusal.getByRole('button', { name: 'Refuser la copie et en demander une nouvelle' }).click();
         await expect(replacement).toContainText("La deuxième page n'est pas signée.");
 
         // Refused, the project is still the one running and the booking has
