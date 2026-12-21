@@ -1994,7 +1994,7 @@ class RentalManagementController extends AbstractController
      * POST /mes-locations/copie-preparer — prepares the renter's copy for
      * its review (#1947): `ready` with the review copy to open, or
      * `browser` with the original the page flattens with MuPDF.js because
-     * Ghostscript is absent or failed. `sans_annotations=1` is the
+     * Ghostscript is absent or failed. `without_annotations=1` is the
      * manager's last resort once both failed: the pages as they are,
      * countersigned after a confirmation. Answered in JSON to the page's
      * script, through bookingAction() like every gesture on a booking
@@ -2012,14 +2012,14 @@ class RentalManagementController extends AbstractController
             return self::preparedCopyAsJson($this->signedContractService->prepareForReview(
                 $booking,
                 (int) $request->getBody('document_id', 0),
-                (string) $request->getBody('sans_annotations', '') === '1'
+                (string) $request->getBody('without_annotations', '') === '1'
             ));
         });
     }
 
     /**
      * POST /mes-locations/copie-aplatie — the review copy the manager's
-     * browser flattened with MuPDF.js (#1947), posted as `copie` with the
+     * browser flattened with MuPDF.js (#1947), posted as `flattened_copy` with the
      * original it was made from (`original_file_id`). Untrusted bytes:
      * RentalSignedContractService::keepBrowserReview() says what it checks
      * and why that is not proof — the manager opens the result before
@@ -2045,13 +2045,13 @@ class RentalManagementController extends AbstractController
     }
 
     /**
-     * The bytes of the flattened copy posted as `copie`.
+     * The bytes of the flattened copy posted as `flattened_copy`.
      *
      * @throws RentalException when none came, PHP refused it, or it is too heavy
      */
     private static function uploadedFlattenedCopy(Request $request): string
     {
-        $file = $request->getFile('copie');
+        $file = $request->getFile('flattened_copy');
         $error = is_array($file) ? (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) : UPLOAD_ERR_NO_FILE;
         $path = is_array($file) ? (string) ($file['tmp_name'] ?? '') : '';
         $limit = \Modules\Rental\Service\RentalSignedContractService::MAX_SIGNED_CONTRACT_BYTES;

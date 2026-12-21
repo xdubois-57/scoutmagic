@@ -20,7 +20,7 @@
 //
 // When the browser fails too, the area says so plainly and offers
 // « Réessayer » and, as a last resort, « Contresigner sans les annotations »
-// (the same endpoint, `sans_annotations=1`): the signature dialog then
+// (the same endpoint, `without_annotations=1`): the signature dialog then
 // shows the confirmation the template rendered hidden and disabled, which
 // the server checks again. Refusing the copy stays where it always was.
 //
@@ -372,7 +372,8 @@
                         say(area, STAGES.saving);
                         var body = bodyOf(area);
                         body.append('original_file_id', String(prepared.original_file_id));
-                        body.append('copie', new Blob([pdf], { type: 'application/pdf' }), 'copie-preparee.pdf');
+                        var file = new Blob([pdf], { type: 'application/pdf' });
+                        body.append('flattened_copy', file, 'copie-preparee.pdf');
                         return post(area.getAttribute('data-flatten-url') || '', body);
                     })
                     .then(function (kept) {
@@ -419,7 +420,7 @@
         setBusy(area, true);
         say(area, 'Préparation des pages sans leurs annotations…');
         var body = bodyOf(area);
-        body.append('sans_annotations', '1');
+        body.append('without_annotations', '1');
         post(area.getAttribute('data-prepare-url') || '', body).then(function (prepared) {
             ready(area, prepared, prepared.flattened === false
                 ? 'La copie sera contresignée sans ses annotations ni ses champs remplis. Ouvrez-la, puis '

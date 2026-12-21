@@ -193,8 +193,8 @@ describe('rental-review-copy.js', () => {
         const sent = fields(posts[1].body);
         expect(sent.original_file_id).toBe('140');
         expect(sent.document_id).toBe('41');
-        expect(sent.copie).toBeInstanceOf(Blob);
-        expect(sent.copie.type).toBe('application/pdf');
+        expect(sent.flattened_copy).toBeInstanceOf(Blob);
+        expect(sent.flattened_copy.type).toBe('application/pdf');
 
         const status = /** @type {HTMLElement} */ (document.querySelector('[data-review-copy-status]'));
         expect(status.hidden).toBe(false);
@@ -309,7 +309,7 @@ describe('rental-review-copy.js', () => {
         click('[data-review-copy-without]');
         await settle();
 
-        expect(fields(posts[0].body).sans_annotations).toBe('1');
+        expect(fields(posts[0].body).without_annotations).toBe('1');
         const confirmation = /** @type {HTMLElement} */ (document.querySelector('[data-signature-confirmation]'));
         const box = /** @type {HTMLInputElement} */ (confirmation.querySelector('input'));
         expect(confirmation.hidden).toBe(false);

@@ -4125,6 +4125,52 @@ class RentalManagementControllerTest extends TestCase
         $this->assertSame(\Core\File\FilePublicIds::urlFor($review), $response->getHeaders()['Location'] ?? null);
     }
 
+    /**
+     * The last resort, once both engines failed: `without_annotations=1`
+     * keeps the pages as FPDI imports them, which the dialog then asks the
+     * manager to confirm.
+     */
+    public function testPreparingWithoutAnnotationsKeepsThePagesAsTheyAre(): void
+    {
+        $this->loginAsManager();
+        [$booking] = $this->bookingWithASignedCopy();
+        $photo = $this->signedContractService->pendingCopy($booking->id);
+        $this->assertNotNull($photo);
+        $this->refuse($booking, $photo->id);
+        $bytes = \Tests\AnnotatedPdf::signatureAsAnnotation('Lu et approuve');
+        $relative = 'rental/documents/' . bin2hex(random_bytes(8)) . '.pdf';
+        file_put_contents($this->storagePath . '/' . $relative, $bytes);
+        $copy = $this->signedContractService->receiveCopy(
+            $this->bookingRepository->findById($booking->id) ?? $booking,
+            $this->asset(),
+            $this->fileRepository->create(
+                $relative,
+                'copie.pdf',
+                'application/pdf',
+                strlen($bytes),
+                'identified',
+                'rental',
+                null
+            )
+        );
+
+        $response = $this->postAsync('/mes-locations/copie-preparer', 'prepareSignedCopy', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'document_id' => (string) $copy->id,
+            'without_annotations' => '1',
+        ]);
+
+        $decoded = json_decode($response->getBody(), true);
+        $this->assertTrue($decoded['success']);
+        $this->assertSame('ready', $decoded['state']);
+        $this->assertFalse($decoded['flattened']);
+        $this->assertSame(
+            \Modules\Rental\Service\RentalSignedContractService::REVIEW_PAGES,
+            $this->signedContractService->pendingCopy($booking->id)?->reviewSource
+        );
+    }
+
     public function testSomeoneWhoManagesNothingCannotOpenTheCopy(): void
     {
         $this->loginAsManager();
