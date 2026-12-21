@@ -71,6 +71,22 @@
     }
 
     /**
+     * The area of this copy on the page now: a panel re-rendered while the
+     * copy was being prepared replaced it, and the preparation goes on in
+     * the new one — still busy, so a click there starts nothing twice.
+     *
+     * @param {HTMLElement} area
+     * @returns {HTMLElement}
+     */
+    function current(area) {
+        var now = areaOf(area.getAttribute('data-document-id') || '') || area;
+        if (now !== area && area.hasAttribute('data-review-copy-busy')) {
+            now.setAttribute('data-review-copy-busy', '');
+        }
+        return now;
+    }
+
+    /**
      * @param {HTMLElement} area
      * @param {string} name
      * @returns {HTMLElement|null}
@@ -86,6 +102,7 @@
      * @param {string|Node|null} content
      */
     function say(area, content) {
+        area = current(area);
         var status = part(area, 'data-review-copy-status');
         if (!status) return;
         status.textContent = '';
@@ -102,19 +119,21 @@
     }
 
     /**
-     * Shows the failure with what to do next, or hides it.
+     * Shows the failure with what to do next, the preparation over, or
+     * hides it — leaving a preparation that starts to go on.
      *
      * @param {HTMLElement} area
      * @param {string|null} message
      */
     function fail(area, message) {
+        area = current(area);
         var failed = part(area, 'data-review-copy-failed');
         var error = part(area, 'data-review-copy-error');
         if (!failed || !error) return;
         error.textContent = message || '';
         failed.hidden = message === null;
-        area.removeAttribute('data-review-copy-busy');
         if (message !== null) {
+            area.removeAttribute('data-review-copy-busy');
             say(area, null);
         }
     }
@@ -254,6 +273,7 @@
      * @param {string} how what made it, said to the manager
      */
     function ready(area, prepared, how) {
+        area = current(area);
         var documentId = area.getAttribute('data-document-id') || '';
         area.setAttribute('data-review-copy-ready', '');
         area.removeAttribute('data-review-copy-busy');

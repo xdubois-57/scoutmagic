@@ -207,6 +207,39 @@ describe('rental-review-copy.js', () => {
         expect(/** @type {HTMLInputElement} */ (document.querySelector('[name="review_file_id"]')).value).toBe('88');
     });
 
+    it('starts one preparation however often the link is clicked while it runs', async () => {
+        await load();
+        answers.push(BROWSER, { ...READY, review_file_id: 88, review_url: '/files/aplatie' });
+
+        click('[data-review-copy-open]');
+        const area = /** @type {HTMLElement} */ (document.querySelector('[data-review-copy]'));
+        expect(area.hasAttribute('data-review-copy-busy')).toBe(true);
+        click('[data-review-copy-open]');
+        await settle();
+
+        expect(window.open).toHaveBeenCalledTimes(1);
+        expect(posts.map((p) => p.url)).toEqual(['/mes-locations/copie-preparer', '/mes-locations/copie-aplatie']);
+        expect(area.hasAttribute('data-review-copy-busy')).toBe(false);
+    });
+
+    it('finishes in the panel the page re-rendered while the copy was being prepared', async () => {
+        await load();
+        answers.push(BROWSER, { ...READY, review_file_id: 88, review_url: '/files/aplatie' });
+
+        click('[data-review-copy-open]');
+        // rental-booking.js replaces the panel meanwhile.
+        document.body.innerHTML = MARKUP;
+        const area = /** @type {HTMLElement} */ (document.querySelector('[data-review-copy]'));
+        await settle();
+
+        expect(area.hasAttribute('data-review-copy-ready')).toBe(true);
+        expect(area.hasAttribute('data-review-copy-busy')).toBe(false);
+        expect(/** @type {HTMLElement} */ (area.querySelector('[data-review-copy-status]')).textContent)
+            .toContain('Votre navigateur a préparé la copie');
+        expect(/** @type {HTMLInputElement} */ (document.querySelector('[name="review_file_id"]')).value).toBe('88');
+        expect(document.querySelector('[data-review-copy-open]')?.getAttribute('href')).toBe('/files/aplatie');
+    });
+
     it('says the browser failed, and retries on « Réessayer »', async () => {
         await load();
         answers.push(BROWSER);

@@ -572,7 +572,7 @@ class RentalSignedContractService
         $pending = $this->pendingCopyOf($booking, $documentId);
         $pendingPath = $this->copyPath($pending);
         if (self::isPdf($pendingPath) && $this->usableReview($pending) === null) {
-            $this->ghostscriptReview($pending, $pendingPath);
+            $this->ghostscriptReview($booking, $pending, $pendingPath);
         }
 
         // Decided, assembled and filed under the booking's lock: a second
@@ -997,9 +997,15 @@ class RentalSignedContractService
 
         $review = $this->usableReview($copy);
         if ($review === null && $withoutAnnotations) {
-            $review = $this->keepReview($copy, $this->importedPages(null, $path), false, self::REVIEW_PAGES);
+            $review = $this->keepReview(
+                $booking,
+                $copy,
+                $this->importedPages(null, $path),
+                false,
+                self::REVIEW_PAGES
+            );
         }
-        $review ??= $this->ghostscriptReview($copy, $path);
+        $review ??= $this->ghostscriptReview($booking, $copy, $path);
         if ($review === null) {
             return ['state' => 'browser', 'fileId' => null, 'flattened' => false, 'originalFileId' => $copy->fileId];
         }
@@ -1062,7 +1068,7 @@ class RentalSignedContractService
             throw new RentalException(self::BROWSER_REVIEW_UNUSABLE, 0, $e);
         }
 
-        $review = $this->keepReview($copy, $pdf, true, self::REVIEW_BROWSER);
+        $review = $this->keepReview($booking, $copy, $pdf, true, self::REVIEW_BROWSER);
         $this->journal->log(
             'rental',
             'rental_signed_copy_flattened_in_browser',
@@ -1098,12 +1104,18 @@ class RentalSignedContractService
     {
         $path = $this->documents->readablePath($copy);
         $pdf = $path !== null && self::isPdf($path);
-        $usable = $pdf && $copy->reviewFileId !== null && self::isUsableReview($copy);
+        try {
+            $review = $pdf ? $this->usableReview($copy) : null;
+        } catch (RentalException) {
+            // Stored but unreadable for now: not prepared again over it —
+            // opening it or countersigning says what is wrong.
+            $review = ['fileId' => (int) $copy->reviewFileId, 'flattened' => $copy->reviewFlattened];
+        }
 
         return [
             'pdf' => $pdf,
-            'reviewFileId' => $usable ? $copy->reviewFileId : null,
-            'flattened' => $usable && $copy->reviewFlattened,
+            'reviewFileId' => $review !== null ? $review['fileId'] : null,
+            'flattened' => $review !== null && $review['flattened'],
         ];
     }
 
@@ -1147,7 +1159,7 @@ class RentalSignedContractService
      * @return array{fileId: int, path: string, flattened: bool}|null
      * @throws RentalException
      */
-    private function ghostscriptReview(RentalDocument $copy, string $path): ?array
+    private function ghostscriptReview(RentalBooking $booking, RentalDocument $copy, string $path): ?array
     {
         if (!$this->pdfRewriter->ghostscriptAvailable()) {
             return null;
@@ -1159,20 +1171,28 @@ class RentalSignedContractService
             return null;
         }
 
-        return $this->keepReview($copy, $this->importedPages($drawn), true, self::REVIEW_GHOSTSCRIPT);
+        return $this->keepReview($booking, $copy, $this->importedPages($drawn), true, self::REVIEW_GHOSTSCRIPT);
     }
 
     /**
      * Stores a review copy made outside every lock, then keeps it under the
      * booking's: two managers preparing the copy at once keep the first
      * flattened one, and the other's file goes. A flattened copy replaces
-     * an unflattened one; an unflattened one replaces nothing usable.
+     * an unflattened one; an unflattened one replaces nothing usable. The
+     * copy must still be waiting for its answer then — a countersignature,
+     * a refusal or a change of the booking finished meanwhile leaves the
+     * review it had alone.
      *
      * @return array{fileId: int, path: string, flattened: bool}
      * @throws RentalException
      */
-    private function keepReview(RentalDocument $copy, string $pdf, bool $flattened, string $source): array
-    {
+    private function keepReview(
+        RentalBooking $booking,
+        RentalDocument $copy,
+        string $pdf,
+        bool $flattened,
+        string $source
+    ): array {
         $fileId = $this->documents->storeReviewCopy($pdf, 'copie-relue-' . $copy->id . '.pdf', $copy->bookingId);
 
         // Every file stored here ends up linked to its copy or removed: a
@@ -1182,10 +1202,19 @@ class RentalSignedContractService
         try {
             $kept = $this->documentRepository->withBookingLocked(
                 $copy->bookingId,
-                function () use ($copy, $fileId, $flattened, $source, &$replaced): ?array {
+                function () use ($booking, $copy, $fileId, $flattened, $source, &$replaced): ?array {
+                    // Still waiting for its answer, checked again: the work
+                    // before this lock took seconds. A copy moved to another
+                    // booking meanwhile (RentalCommunicationService) keeps
+                    // the checks that need no booking.
                     $fresh = $this->documentRepository->findById($copy->id);
                     if ($fresh === null || $fresh->type !== DocumentType::SIGNED_COPY || $fresh->isRefused()) {
                         throw new RentalException("Cette copie n'existe pas.");
+                    }
+                    if ($fresh->bookingId === $booking->id) {
+                        $fresh = $this->pendingCopyOf($booking, $copy->id);
+                    } elseif ($fresh->isSuperseded() || $this->finalContract($fresh->bookingId) !== null) {
+                        throw new RentalException('Cette copie a déjà reçu une réponse.');
                     }
                     if ($fresh->fileId !== $copy->fileId) {
                         throw new RentalException(self::COPY_CHANGED);
@@ -1280,7 +1309,16 @@ class RentalSignedContractService
                     : "Ouvrez d'abord la copie reçue : vous contresignez la copie telle qu'elle s'affiche alors."
             );
         }
-        if ($expectedReviewFileId !== null && $expectedReviewFileId !== $review['fileId']) {
+        // A review copy the manager's browser made, or the pages without
+        // their annotations, is countersigned only from the page that
+        // opened it: a form loaded before it was prepared carries no id.
+        // Ghostscript's is the server's own drawing of the original, made
+        // by countersign() itself where nobody opened it.
+        $boundToThePage = in_array($copy->reviewSource, [self::REVIEW_BROWSER, self::REVIEW_PAGES], true);
+        if (
+            ($expectedReviewFileId === null && $boundToThePage)
+            || ($expectedReviewFileId !== null && $expectedReviewFileId !== $review['fileId'])
+        ) {
             throw new RentalException(
                 "La copie à contresigner a changé depuis que vous l'avez ouverte : rechargez la page, rouvrez-la et "
                     . 'relisez-la avant de signer.'

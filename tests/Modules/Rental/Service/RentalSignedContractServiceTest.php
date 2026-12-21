@@ -1044,6 +1044,10 @@ class RentalSignedContractServiceTest extends TestCase
         return $this->buildService(null, null, $rewriter);
     }
 
+    /**
+     * Countersigned the way the page does: with the review copy it opened —
+     * the one the copy has now (`review_file_id`, #1947).
+     */
     private function countersignWithANewSignature(
         RentalBooking $booking,
         int $copyId,
@@ -1057,7 +1061,8 @@ class RentalSignedContractServiceTest extends TestCase
             $this->drawnNow($this->account(), false),
             null,
             new \DateTimeImmutable('2027-01-05 12:00:00'),
-            $reviewConfirmed
+            $reviewConfirmed,
+            $this->documentRepository->findById($copyId)?->reviewFileId
         );
     }
 
@@ -1673,6 +1678,113 @@ class RentalSignedContractServiceTest extends TestCase
 
         $this->assertSame($review, $this->documentRepository->findById($copy->id)?->reviewFileId);
         $this->assertSame(999, $this->fileRepository->findById($review)?->ownerId);
+    }
+
+    /**
+     * A review made while the copy was answered (#1947, review of #1952):
+     * another manager countersigned the pages without their annotations
+     * while Ghostscript worked. The late flattened copy must not replace
+     * the one the countersignature was made from, nor delete its file.
+     */
+    public function testAReviewCopyFinishedAfterTheCountersignatureLeavesItsReviewAlone(): void
+    {
+        $booking = $this->booking();
+        $copy = $this->service->receiveCopy(
+            $booking,
+            $this->asset(),
+            $this->storedPdf(\Tests\AnnotatedPdf::signatureAsAnnotation('Lu et approuve'))
+        );
+        $other = $this->withoutGhostscript();
+        $meanwhile = function () use ($other, $booking, $copy): void {
+            $other->prepareForReview($booking, $copy->id, true);
+            $this->countersignWithANewSignature($booking, $copy->id, $other, true);
+        };
+        $late = $this->buildService(null, null, $this->rewriterThatMeanwhile($meanwhile));
+
+        try {
+            $late->reviewFileOf($booking, $copy->id);
+            $this->fail('a review copy replaced the one a countersignature was made from');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString('déjà reçu une réponse', $e->getMessage());
+        }
+
+        $kept = $this->documentRepository->findById($copy->id);
+        $this->assertNotNull($kept?->reviewFileId);
+        $this->assertSame(RentalSignedContractService::REVIEW_PAGES, $kept->reviewSource);
+        $this->assertNotNull($this->documents->readableFilePath($kept->reviewFileId), 'its file is still there');
+    }
+
+    /**
+     * The browser's copy, or the pages without their annotations, are
+     * countersigned only from the page that opened them: a form loaded
+     * before they were prepared posts no review id, and is refused.
+     */
+    public function testACopyTheBrowserPreparedIsNotCountersignedFromAFormThatNeverSawIt(): void
+    {
+        $service = $this->withoutGhostscript();
+        $booking = $this->booking();
+        $copy = $service->receiveCopy(
+            $booking,
+            $this->asset(),
+            $this->storedPdf(\Tests\AnnotatedPdf::signatureAsAnnotation('Lu et approuve'))
+        );
+        $kept = $service->keepBrowserReview(
+            $booking,
+            $copy->id,
+            $copy->fileId,
+            \Tests\AnnotatedPdf::signatureFlattened('Lu et approuve')
+        );
+
+        try {
+            $service->countersign(
+                $booking,
+                $this->asset(),
+                $copy->id,
+                $this->drawnNow($this->account(), false),
+                null,
+                new \DateTimeImmutable('2027-01-05 12:00:00'),
+                false,
+                null
+            );
+            $this->fail('a copy the browser prepared was countersigned from a form that never saw it');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString('a changé depuis que vous l\'avez ouverte', $e->getMessage());
+        }
+        $this->assertNull($service->finalContract($booking->id));
+
+        $this->assertSame($kept['fileId'], $this->documentRepository->findById($copy->id)?->reviewFileId);
+        $this->countersignWithANewSignature($booking, $copy->id, $service);
+        $this->assertNotNull($service->finalContract($booking->id));
+    }
+
+    /**
+     * A review copy whose file is gone is no review copy: the step offers
+     * to prepare it again rather than a link that leads nowhere.
+     */
+    public function testAReviewCopyWhoseFileIsGoneIsPreparedAgain(): void
+    {
+        $service = $this->withoutGhostscript();
+        $booking = $this->booking();
+        $copy = $service->receiveCopy(
+            $booking,
+            $this->asset(),
+            $this->storedPdf(\Tests\AnnotatedPdf::signatureAsAnnotation('Lu et approuve'))
+        );
+        $kept = $service->keepBrowserReview(
+            $booking,
+            $copy->id,
+            $copy->fileId,
+            \Tests\AnnotatedPdf::signatureFlattened('Lu et approuve')
+        );
+        $file = $this->fileRepository->findById($kept['fileId']);
+        $this->assertNotNull($file);
+        unlink($this->storagePath . '/' . $file->relativePath);
+        $this->documents->releaseReadablePaths();
+
+        $fresh = $this->documentRepository->findById($copy->id);
+        $this->assertNotNull($fresh);
+        $this->assertSame(['pdf' => true, 'reviewFileId' => null, 'flattened' => false], $service->reviewState($fresh));
+        $this->assertSame('browser', $service->prepareForReview($booking, $copy->id)['state']);
     }
 
     /** A copy gone meanwhile is refused, and the file made for it removed. */
