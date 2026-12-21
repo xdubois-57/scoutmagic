@@ -123,6 +123,7 @@ final class FamilyAbsenceFixture
             ),
             PresencesTestHelper::sectionService($this->pdo, $this->encryption),
             PresencesTestHelper::calendarService($this->pdo, $this->encryption),
+            PresencesTestHelper::eventAudience($this->pdo, $this->encryption),
             new FamilyNoteRepository($this->pdo, $this->encryption),
             $this->rules,
             new JournalService(new JournalRepository($this->pdo)),
@@ -135,7 +136,6 @@ final class FamilyAbsenceFixture
     {
         return new FamilyAbsencePageService(
             $absences ?? $this->absences(),
-            PresencesTestHelper::calendarService($this->pdo, $this->encryption),
             PresencesTestHelper::sectionService($this->pdo, $this->encryption),
             new UserAccountRepository($this->pdo, $this->encryption)
         );

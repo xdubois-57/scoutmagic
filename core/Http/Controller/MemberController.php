@@ -17,6 +17,7 @@ use Core\Member\MemberPageService;
 use Core\Member\MemberService;
 use Core\Member\MemberYearService;
 use Core\Member\SectionStaffAuthorizationService;
+use Core\ScoutYear\ScoutYearResolver;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Core\Security\Role;
@@ -31,7 +32,8 @@ class MemberController extends AbstractController
         private JournalService $journalService,
         private MemberPageService $memberPageService,
         private DepartureService $departureService,
-        private SectionStaffAuthorizationService $sectionStaffAuthorizationService
+        private SectionStaffAuthorizationService $sectionStaffAuthorizationService,
+        private ScoutYearResolver $scoutYearResolver
     ) {
     }
 
@@ -109,22 +111,27 @@ class MemberController extends AbstractController
      * Core\Member\Controller\MemberSearchController::show() calls the
      * same one to decide whether to render the card at all.
      *
-     * The year asked about is the member-year's OWN scout year, not the
-     * effective one: this row is the thing being written, and whoever
-     * animates its section that year is who may write it.
+     * Two years (#1933): the row's own scout year says which section it
+     * is an animé of, and the AUTHORIZATION year says whether that
+     * section is the caller's — as for every other write since #1124 —
+     * unless the record belongs to a later year, which is judged in its
+     * own (ScoutYearResolver::staffYearForRecordOf()).
+     * Asking both in the row's year let a former animateur keep writing
+     * on the older records of a section they had left.
      */
     private function accountStaffsMemberYear(int $memberYearId): bool
     {
-        $scoutYearId = $this->memberService->getScoutYearIdForMemberYear($memberYearId);
-        if ($scoutYearId === null) {
+        $recordYearId = $this->memberService->getScoutYearIdForMemberYear($memberYearId);
+        if ($recordYearId === null) {
             return false;
         }
 
         return $this->sectionStaffAuthorizationService->staffsAnimeMemberYear(
             AuthSession::getEmail() ?? '',
             AuthSession::getRole(),
-            $scoutYearId,
-            $memberYearId
+            $this->scoutYearResolver->staffYearForRecordOf($recordYearId),
+            $memberYearId,
+            $recordYearId
         );
     }
 

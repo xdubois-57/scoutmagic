@@ -470,14 +470,15 @@ class ScoutYearTransitionAccessTest extends TestCase
     }
 
     /**
-     * **A caller that can derive a year from the record it judges asks in
-     * THAT year, and the staff year changes nothing for it.**
+     * **The record names the year of its section; the staff year changes
+     * nothing for it.**
      * `Core\Http\Controller\MemberController::accountStaffsMemberYear()`
      * and `MemberSearchController::canEditScoutYearOffset()` both read the
-     * scout year off the `member_year` they are about to write, then ask
-     * whoever animates that section that year. Widening either of them
-     * would be a bug rather than an improvement: the row being written is
-     * the thing that names the year.
+     * scout year off the `member_year` they are about to write to find
+     * which section it is an animé of. Whose section that is, they ask in
+     * the authorization year (#1933) — the same year here, since the
+     * record belongs to the year served; MemberControllerScoutYearOffsetTest
+     * covers an older record.
      */
     public function testACallerDerivingItsYearFromTheRecordIsUnaffectedByTheStaffYear(): void
     {

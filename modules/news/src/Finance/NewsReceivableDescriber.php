@@ -15,6 +15,7 @@ use Modules\Finance\Api\ReceivableSourceDestinationInterface;
 use Modules\Finance\Api\ReceivableViewer;
 use Modules\News\Repository\ArticleRepository;
 use Modules\News\Repository\FormRepository;
+use Modules\News\Service\ArticleService;
 
 /**
  * What « Contrôle des créances » calls this module's expectations, and
@@ -71,12 +72,16 @@ class NewsReceivableDescriber implements ReceivableSourceDescriberInterface, Rec
     public function destinationFor(int $sourceReferenceId, ReceivableViewer $viewer): ?ReceivableDestination
     {
         $form = $this->forms->findById($sourceReferenceId);
-        if ($form === null || $this->articles->findById($form->newsArticleId) === null) {
+        $article = $form !== null ? $this->articles->findById($form->newsArticleId) : null;
+        if ($form === null || $article === null) {
             return null;
         }
 
+        // The destination's own rule, both halves (issue #1933): the
+        // article's visibility and the form's floor. A link the page
+        // would refuse is not offered.
         if (!$viewer->role->hasAccess(self::RESPONSES_ROUTE_ROLE_MIN)
-            || !$viewer->role->hasAccess(Role::fromString($form->responseRoleMin))
+            || !ArticleService::mayReadResponses($article, $form, $viewer->role)
         ) {
             return null;
         }

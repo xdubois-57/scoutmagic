@@ -145,15 +145,17 @@ class ScanService
             // `chief` that an admin-only evening exists and how many seats
             // it sold. Controller\ScanController::requireTicketedForm()
             // applies the same rule to every action reached from this list.
-            if (!$viewerRole->hasAccess(Role::fromString($form->responseRoleMin))) {
+            // The article's visibility too (issue #1933), as for every
+            // read of its responses: ArticleService::mayReadResponses().
+            $article = $this->articles->findById($form->newsArticleId);
+            if ($article === null || !ArticleService::mayReadResponses($article, $form, $viewerRole)) {
                 continue;
             }
 
-            $article = $this->articles->findById($form->newsArticleId);
             // An article that is not online offers no event to control
             // (issue #845) — back in draft, its tickets stay valid, and the
             // event returns to this list with its republication.
-            if ($article === null || !ArticleService::isOnline($article)) {
+            if (!ArticleService::isOnline($article)) {
                 continue;
             }
 

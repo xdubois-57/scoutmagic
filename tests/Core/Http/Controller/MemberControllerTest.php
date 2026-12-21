@@ -13,7 +13,6 @@ use Core\Member\MemberPageService;
 use Core\Member\MemberProfile;
 use Core\Member\MemberService;
 use Core\Member\MemberYearService;
-use Core\Member\SectionService;
 use Core\Member\SectionStaffAuthorizationService;
 use Core\Security\AuthSession;
 use PHPUnit\Framework\TestCase;
@@ -79,7 +78,7 @@ class MemberControllerTest extends TestCase
             $memberPageService,
             $this->createStub(DepartureService::class),
             $this->createStub(SectionStaffAuthorizationService::class),
-            $this->createStub(SectionService::class)
+            $this->createStub(\Core\ScoutYear\ScoutYearResolver::class)
         );
     }
 

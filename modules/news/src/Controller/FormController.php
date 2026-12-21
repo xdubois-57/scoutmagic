@@ -393,7 +393,7 @@ class FormController extends AbstractController
         }
 
         $role = Role::fromString(AuthSession::getRole());
-        if (!$role->hasAccess(Role::fromString($form->responseRoleMin))) {
+        if (!ArticleService::mayReadResponses($article, $form, $role)) {
             return $this->forbidden(self::RESPONSES_RESERVED_MESSAGE, $request);
         }
 
@@ -642,7 +642,7 @@ class FormController extends AbstractController
         }
 
         $role = Role::fromString(AuthSession::getRole());
-        if (!$role->hasAccess(Role::fromString($form->responseRoleMin))) {
+        if (!ArticleService::mayReadResponses($article, $form, $role)) {
             return $this->forbidden(self::RESPONSES_RESERVED_MESSAGE, $request);
         }
 
@@ -856,7 +856,7 @@ class FormController extends AbstractController
         }
 
         $role = Role::fromString(AuthSession::getRole());
-        if (!$role->hasAccess(Role::fromString($form->responseRoleMin))) {
+        if (!ArticleService::mayReadResponses($article, $form, $role)) {
             return $this->forbidden(self::RESPONSES_RESERVED_MESSAGE, $request);
         }
 

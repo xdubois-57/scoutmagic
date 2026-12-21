@@ -11,8 +11,8 @@ related: publier-une-actualite, modifier-une-reponse, suivi-apres-un-evenement, 
 ---
 
 Cette page rassemble les réponses reçues au formulaire d'un article :
-une ligne par réponse, une colonne par question. Son accès dépend du
-réglage « qui peut consulter les réponses » choisi à la création du
+une ligne par réponse, une colonne par question. Y accède qui voit
+l'article et passe le réglage « qui peut consulter les réponses » du
 formulaire.
 
 ## Lire les réponses

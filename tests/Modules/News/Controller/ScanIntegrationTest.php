@@ -130,15 +130,53 @@ class ScanIntegrationTest extends TestCase
         string $title,
         bool $issuesTicket = true,
         ?string $eventDate = null,
-        string $responseRoleMin = 'chief'
+        string $responseRoleMin = 'chief',
+        string $visibility = Article::VISIBILITY_PUBLIC
     ): array {
-        $articleId = NewsTestHelper::publish($this->pdo, $this->articles->create($title, Article::VISIBILITY_PUBLIC, true, null, null, $this->accountId));
+        $articleId = NewsTestHelper::publish($this->pdo, $this->articles->create($title, $visibility, true, null, null, $this->accountId));
         $formId = $this->forms->create(
             $articleId, NewsForm::ACCESS_PUBLIC, NewsForm::RESPONSE_LIMIT_UNLIMITED,
             null, null, false, $responseRoleMin, null, null, $issuesTicket, $eventDate, null
         );
 
         return [$articleId, $formId];
+    }
+
+    /**
+     * #1933. The form's floor alone is `chief`, but the article is
+     * reserved to the Staff d'U: an animateur who cannot open the article
+     * cannot reach its door either, nor see it named in the picker.
+     */
+    public function testAnEventOfAnArticleReservedToTheUnitChiefIsClosedToASectionChief(): void
+    {
+        [, $formId] = $this->event('Souper du staff', true, null, 'chief', Article::VISIBILITY_ADMIN);
+        $this->booking($formId, 'Chamois', 'chamois@test.com');
+
+        AuthSession::login($this->accountId, 'chief@test.com', 'chief');
+
+        $this->assertSame(404, $this->controller()->event(
+            new Request('GET', '/news/scan/' . $formId, [], [], [], []),
+            ['form_id' => (string) $formId]
+        )->getStatusCode());
+        $lookup = $this->controller()->lookup(
+            new Request('GET', '/news/scan/' . $formId . '/lookup', ['q' => 'Chamois'], [], [], []),
+            ['form_id' => (string) $formId]
+        );
+        $this->assertSame(404, $lookup->getStatusCode());
+        $this->assertStringNotContainsString('Chamois', $lookup->getBody());
+
+        // 200, not a redirect: the picker, with only one event to offer,
+        // would otherwise send this session straight to it.
+        $index = $this->controller()->index(new Request('GET', '/news/scan', [], [], [], []), []);
+        $this->assertSame(200, $index->getStatusCode());
+        $this->assertStringNotContainsString('Souper du staff', $index->getBody());
+
+        // The Staff d'U still holds the door.
+        AuthSession::login($this->accountId, 'chief@test.com', 'admin');
+        $this->assertSame(200, $this->controller()->event(
+            new Request('GET', '/news/scan/' . $formId, [], [], [], []),
+            ['form_id' => (string) $formId]
+        )->getStatusCode());
     }
 
     /**

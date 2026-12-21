@@ -140,17 +140,30 @@ class SectionStaffAuthorizationService
      * and guaranteed to fail. Core\Member\Controller\
      * MemberSearchController::show() now asks this the same question the
      * write asks, and hides the card when the answer is no.
+     *
+     * **Two years, which coincide except on an older record** (#1933).
+     * $staffYearId is the year in which the caller must staff the section
+     * — the AUTHORIZATION year for a record of that year or an older one,
+     * the record's own year for a later one
+     * (ScoutYearResolver::staffYearForRecordOf()). $recordYearId is the year the
+     * member-year belongs to, in which it is an animé of that section;
+     * null means the same year. Asking "is it my section" in the record's
+     * own year instead let a former animateur keep writing on the older
+     * records of a section they had left. Now whoever staffs the section
+     * today may write on its older records, and nobody else.
      */
     public function staffsAnimeMemberYear(
         string $email,
         string $accountRole,
-        int $scoutYearId,
-        int $memberYearId
+        int $staffYearId,
+        int $memberYearId,
+        ?int $recordYearId = null
     ): bool {
-        foreach ($this->getStaffedSections($email, $accountRole, $scoutYearId) as $section) {
+        $recordYearId ??= $staffYearId;
+        foreach ($this->getStaffedSections($email, $accountRole, $staffYearId) as $section) {
             if (in_array(
                 $memberYearId,
-                $this->sectionService->getSectionAnimeMemberYearIds((int) $section['id'], $scoutYearId),
+                $this->sectionService->getSectionAnimeMemberYearIds((int) $section['id'], $recordYearId),
                 true
             )) {
                 return true;

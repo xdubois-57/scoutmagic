@@ -443,8 +443,14 @@ class ScanController extends AbstractController
         // write that marks a ticket used. Controller\FormController's
         // responses(), exportResponses() and createMailDraft() all apply
         // it; the scanner did not, so a `chief` read through /news/scan
-        // what /news/{id}/form/responses answered 403 to.
-        return Role::fromString(AuthSession::getRole())->hasAccess(Role::fromString($form->responseRoleMin))
+        // what /news/{id}/form/responses answered 403 to. And the article's
+        // visibility with it (issue #1933): the floor alone let an
+        // animateur scan the tickets of an article reserved to the Staff
+        // d'U, which they could not open.
+        $article = $this->articleService->findById($form->newsArticleId);
+
+        return $article !== null
+            && ArticleService::mayReadResponses($article, $form, Role::fromString(AuthSession::getRole()))
             ? $form
             : null;
     }

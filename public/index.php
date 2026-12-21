@@ -8063,7 +8063,8 @@ $frontController->registerController(
         $journalService,
         $memberPageService,
         $departureService,
-        $sectionStaffAuthorizationService
+        $sectionStaffAuthorizationService,
+        $scoutYearResolver
     )
 );
 $frontController->registerController(
@@ -8785,6 +8786,7 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
         $memberService,
         $sectionService,
         $calendarSectionEventLookupForOthers,
+        $calendarEventAudienceForOthers,
         $presenceFamilyNoteRepository,
         \Modules\Presences\Family\FamilyAbsenceRules::fromSettings($settingService),
         $journalService,
@@ -8866,7 +8868,6 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
             $presenceFamilyAbsenceService,
             new \Modules\Presences\Family\FamilyAbsencePageService(
                 $presenceFamilyAbsenceService,
-                $calendarSectionEventLookupForOthers,
                 $sectionService,
                 $userAccountRepo
             ),
@@ -15191,7 +15192,8 @@ if (
             $journalService,
             $memberPageService,
             $departureService,
-            $sectionStaffAuthorizationService
+            $sectionStaffAuthorizationService,
+            $scoutYearResolver
         )
     );
 }

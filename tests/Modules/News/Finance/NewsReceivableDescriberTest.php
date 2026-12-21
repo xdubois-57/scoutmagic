@@ -19,7 +19,12 @@ use PHPUnit\Framework\TestCase;
  */
 class NewsReceivableDescriberTest extends TestCase
 {
-    private function describer(bool $formExists = true, bool $articleExists = true, string $responseRoleMin = 'chief'): NewsReceivableDescriber
+    private function describer(
+        bool $formExists = true,
+        bool $articleExists = true,
+        string $responseRoleMin = 'chief',
+        string $visibility = 'public'
+    ): NewsReceivableDescriber
     {
         $forms = $this->createStub(FormRepository::class);
         $forms->method('findById')->willReturn($formExists ? new NewsForm(
@@ -29,7 +34,7 @@ class NewsReceivableDescriberTest extends TestCase
         ) : null);
         $articles = $this->createStub(ArticleRepository::class);
         $articles->method('findById')->willReturn($articleExists
-            ? new Article(5, 'Week-end Louveteaux', 'public', true, true, null, null, null, 1, '2026-01-01', '2026-01-01')
+            ? new Article(5, 'Week-end Louveteaux', $visibility, true, true, null, null, null, 1, '2026-01-01', '2026-01-01')
             : null);
 
         return new NewsReceivableDescriber($forms, $articles);
@@ -57,6 +62,19 @@ class NewsReceivableDescriberTest extends TestCase
 
         $this->assertNull($describer->destinationFor(12, new ReceivableViewer('m@example.org', Role::IDENTIFIED)));
         $this->assertNotNull($describer->destinationFor(12, new ReceivableViewer('i@example.org', Role::INTENDANT)));
+    }
+
+    /**
+     * #1933. The responses page asks the article's visibility too: a chief
+     * is not offered the answers of an article reserved to the Staff d'U,
+     * whatever floor the form was saved with.
+     */
+    public function testNoLinkForAViewerWhoCannotSeeTheArticle(): void
+    {
+        $describer = $this->describer(visibility: Article::VISIBILITY_ADMIN);
+
+        $this->assertNull($describer->destinationFor(12, new ReceivableViewer('c@example.org', Role::CHIEF)));
+        $this->assertNotNull($describer->destinationFor(12, new ReceivableViewer('a@example.org', Role::ADMIN)));
     }
 
     public function testAFormOrArticleThatIsGoneHasNoLink(): void

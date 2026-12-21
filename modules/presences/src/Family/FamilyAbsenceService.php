@@ -11,6 +11,8 @@ namespace Modules\Presences\Family;
 use Core\Journal\JournalService;
 use Core\Member\MemberService;
 use Core\Member\SectionService;
+use Modules\Calendar\Api\EventAudienceLookupInterface;
+use Modules\Calendar\Api\SectionEvent;
 use Modules\Calendar\Api\SectionEventLookupInterface;
 use Modules\Presences\Repository\FamilyNote;
 use Modules\Presences\Repository\FamilyNoteRepository;
@@ -67,6 +69,15 @@ class FamilyAbsenceService
         private MemberService $memberService,
         private SectionService $sectionService,
         private SectionEventLookupInterface $sectionEvents,
+        /**
+         * Who an event concerns (issue #1933). The section lookup above
+         * answers a structural question and leaves authorization to its
+         * consumer: without this, a meeting on a section calendar reserved
+         * to the animateurs was listed, searched and accepted an excuse
+         * on this page, while the calendar, the personal feed and the
+         * carpools hid it from the same parent.
+         */
+        private EventAudienceLookupInterface $audience,
         private FamilyNoteRepository $notes,
         private FamilyAbsenceRules $rules,
         private JournalService $journal,
@@ -132,7 +143,7 @@ class FamilyAbsenceService
      */
     public function resolve(string $email, int $scoutYearId, int $eventId, int $memberId): ?FamilyMeeting
     {
-        $event = $this->sectionEvents->findSectionEvent($eventId);
+        $event = $this->meetingConcerning($email, $scoutYearId, $eventId);
         if ($event === null) {
             return null;
         }
@@ -146,14 +157,31 @@ class FamilyAbsenceService
     }
 
     /**
-     * Every meeting of each child that is not over yet, soonest first, one
-     * FamilyMeeting per (meeting, child). One calendar read per section,
-     * however many children share it.
+     * The section meeting $eventId, if it concerns this account — the
+     * question the calendar page, the personal feed and the carpools ask
+     * (Calendar\Api\EventAudienceLookupInterface, issue #1933): a meeting
+     * on a calendar the account may not see does not exist here either.
+     */
+    public function meetingConcerning(string $email, int $scoutYearId, int $eventId): ?SectionEvent
+    {
+        $event = $this->sectionEvents->findSectionEvent($eventId);
+        if ($event === null || $this->audience->eventsConcerning([$event->id], $email, $scoutYearId) === []) {
+            return null;
+        }
+
+        return $event;
+    }
+
+    /**
+     * Every meeting of each child that is not over yet and concerns this
+     * account (issue #1933), soonest first, one FamilyMeeting per (meeting,
+     * child). One calendar read per section, however many children share
+     * it, and one audience question for the lot.
      *
      * @param list<FamilyChild> $children
      * @return list<FamilyMeeting>
      */
-    public function upcomingMeetings(array $children, \DateTimeImmutable $now): array
+    public function upcomingMeetings(string $email, int $scoutYearId, array $children, \DateTimeImmutable $now): array
     {
         $bySection = [];
         foreach ($children as $child) {
@@ -173,6 +201,18 @@ class FamilyAbsenceService
                     $meetings[] = new FamilyMeeting($child, $event, $window);
                 }
             }
+        }
+
+        if ($meetings !== []) {
+            $concerning = array_flip($this->audience->eventsConcerning(
+                array_values(array_unique(array_map(static fn(FamilyMeeting $m): int => $m->event->id, $meetings))),
+                $email,
+                $scoutYearId
+            ));
+            $meetings = array_values(array_filter(
+                $meetings,
+                static fn(FamilyMeeting $m): bool => isset($concerning[$m->event->id])
+            ));
         }
 
         usort(
