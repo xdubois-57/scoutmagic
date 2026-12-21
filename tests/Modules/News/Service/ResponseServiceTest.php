@@ -1254,7 +1254,42 @@ class ResponseServiceTest extends TestCase
 
         $state = $this->responseRepository->confirmationState($response->id);
         $this->assertSame(3600, $state['amount_cents']);
-        $this->assertNotNull($state['sent_at']);
+        // The pause between two confirmations does not run from this one.
+        $this->assertNull($state['sent_at']);
+    }
+
+    /**
+     * A family that registers and corrects its order a minute later is told
+     * what it now owes: only an edit's confirmation starts the pause.
+     */
+    public function testAnEditRightAfterTheSubmissionIsStillConfirmed(): void
+    {
+        $this->makeFormPaying();
+        $fieldId = $this->fieldRepository->create(
+            $this->formId, 0, FormField::TYPE_NUMBER, 'Adultes', false, null, null, null, 18.0, null
+        );
+        $field = $this->fieldRepository->findById($fieldId);
+        $due = 3600;
+        $finance = $this->createStub(ExpectedReceivableInterface::class);
+        $finance->method('getReceivableStanding')->willReturnCallback(
+            static fn (): ReceivableStanding => self::standing($due, 0)
+        );
+        $finance->method('createReceivable')->willReturn(55);
+        $finance->method('updateReceivableAmount')->willReturnCallback(
+            static function (int $id, int $cents) use (&$due): void {
+                $due = $cents;
+            }
+        );
+        $this->mailService->expects($this->exactly(2))->method('send')->with($this->identicalTo('a@test.com'));
+
+        $service = $this->payingService($finance);
+        $response = $service->submit(
+            $this->article, $this->form(), [$field], null, null, 1, 'a@test.com', [$fieldId => '2'], null
+        );
+        $this->editResponse($finance, $field, $response->id, '3');
+        // The edit's own confirmation starts the pause: the next one waits.
+        $this->editResponse($finance, $field, $response->id, '4');
+        $this->assertSame(5400, $this->responseRepository->confirmationState($response->id)['amount_cents']);
     }
 
     /** An edit that changes nothing owed sends nothing. */

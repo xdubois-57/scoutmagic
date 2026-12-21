@@ -845,7 +845,7 @@ class ResponseService
         // convention as everywhere else in the app.
         try {
             $this->sendConfirmationEmail($article, $form, $fields, $response, $total);
-            $this->responseRepository->markConfirmationSent($response->id, (int) round($total * 100));
+            $this->responseRepository->markConfirmationSent($response->id, (int) round($total * 100), false);
         } catch (MailException $e) {
             // `error`: the respondent was not told, and nothing resends
             // the confirmation on its own (issue #1450).

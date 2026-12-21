@@ -345,13 +345,19 @@ class FormResponseRepository
         ];
     }
 
-    /** A confirmation announcing this amount has just been sent (#1914). */
-    public function markConfirmationSent(int $responseId, int $amountCents): void
+    /**
+     * A confirmation announcing this amount has just been sent (#1914).
+     * `$startsInterval` is false for the one a submission sends: it records
+     * the amount, but the pause between two confirmations only runs from an
+     * EDIT's, so a family correcting its order right after registering is
+     * still told what it now owes.
+     */
+    public function markConfirmationSent(int $responseId, int $amountCents, bool $startsInterval = true): void
     {
         $stmt = $this->pdo->prepare(
             'UPDATE news_form_responses SET confirmation_amount_cents = ?, confirmation_sent_at = ? WHERE id = ?'
         );
-        $stmt->execute([$amountCents, date('Y-m-d H:i:s'), $responseId]);
+        $stmt->execute([$amountCents, $startsInterval ? date('Y-m-d H:i:s') : null, $responseId]);
     }
 
     public function setReceivable(int $responseId, string $structuredCommunication, int $receivableId): void
