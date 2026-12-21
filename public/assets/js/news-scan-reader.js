@@ -145,7 +145,7 @@
             // A refusal the user can undo is not a camera that is missing:
             // the two ask for different things (issue #1939).
             const name = e && typeof e === 'object' && 'name' in e ? String(e.name) : String(e);
-            if (name.indexOf('NotAllowed') !== -1 || name.indexOf('Permission') !== -1) {
+            if (name.includes('NotAllowed') || name.includes('Permission')) {
                 showError("L'accès à la caméra est refusé : autorisez-la dans le navigateur, ou saisissez la référence ci-dessous.");
             } else {
                 showError("La caméra n'est pas disponible sur cet appareil : saisissez la référence ci-dessous.");
