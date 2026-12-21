@@ -786,7 +786,9 @@ environment makes that table wrong — update it in the same change.
 
 ## Code review
 
-Three readers, none of which blocks a merge on its own judgement.
+Three readers, none of which blocks a merge on its own judgement. The
+Claude review carries a second, security pass on sensitive diffs — see
+§ The security pass below.
 
 **CodeRabbit** — configured in `.coderabbit.yaml`, free on this public
 repository. Reviews **once, when a pull request opens**;
@@ -1225,6 +1227,77 @@ the diff — the run has to be read before either is treated as one.
 **SonarQube Cloud** — posts a Quality Gate on each pull request. It is
 skipped entirely on pull requests from forks, because `SONAR_TOKEN` is not
 exposed to those runs. Absence of the comment there is not a failure.
+
+### The security pass
+
+**What it is.** A second Claude pass in `.github/workflows/claude-review.yml`
+(issue #1926), after the same twelve quiet minutes as the review, that reads
+the diff against `.claude/skills/security-checklist/SKILL.md`: sixteen
+questions drawn from the five audits of November and December 2026, each
+with the issue that shows it going wrong. The review hunts bugs and
+departures from `CLAUDE.md`, and `CLAUDE.md` points at `SECURITY.md` without
+summarising it, so until this pass security was reviewed by chance — and
+two audit findings, #1900 and part B of #1914, came in through pull
+requests that review had read. Agents that **write** code are sent to the
+same file by `AGENTS.md` § Security checklist: preventing beats reviewing.
+
+**When it runs.** Only when the diff touches a sensitive zone. The
+`Security scope` job reads the list of changed files and their patches and
+tests them against `SECURITY_SENSITIVE_PATHS` (routes, controllers,
+`core/Security`, `core/Http`, `core/File`, `core/Mail`, `core/Notification`,
+`core/Maintenance`, `core/Scheduler`, inbound-mail consumers, the three entry
+points, the workflows, `SECURITY.md`) and `SECURITY_SENSITIVE_CONTENT` (the
+AI connector, an external program or a library that starts one, `|raw`,
+`innerHTML`), both at the top of the workflow. A pull request that touches
+none skips the three security jobs and is not lengthened. A file whose diff
+GitHub is too large to show counts as touched, since its content cannot be
+tested. `Tests\Architecture\SecurityReviewIsWiredTest` holds the two
+expressions to the zones the checklist names.
+
+**How it reports.** `Claude security review` runs one agent — no subagents,
+`Task` and `Agent` refused on purpose — with the review's read-only
+allowlist. Each finding is **one inline comment** on the line concerned:
+the abuse scenario in one sentence and the number of the question. Its last
+message opens on `SECURITY-VERDICT: none` or `SECURITY-VERDICT: N findings`
+and names the questions it actually asked. `Claude security review status`
+then posts one comment, rewritten in place, with the verdict, what sent the
+pull request there, the turns, the refusals, the cost and the duration —
+read off the transcript by the review's own reader (a YAML anchor, so the
+two cannot drift) — and the pass's last message in a fenced block. It goes
+red only when no pass can be shown to have happened: never started (the
+workflow differs from `main`), no transcript, an error, a tool refused that
+was not decided, no code opened, or no verdict line. A pass that does not
+say what it found has not found nothing.
+
+**What « non-blocking » means here, exactly.** Neither check is required:
+the ruleset names `Claude review` and `All checks` only. But the findings
+are review threads, and § Branch ruleset on `main` requires every thread
+resolved before a merge, so **each finding holds its pull request until it
+is answered**. That was the maintainer's choice over a summary-only trial.
+A security thread is closed by the maintainer, never by the agent that
+wrote the fix — so a false alert costs the maintainer a reply, and the false
+alert rate is what the trial measures.
+
+**What it does not replace.**
+
+- **It sees the diff, and only the diff.** #1901 was a neighbouring path
+  nobody had modified; no pull request review would have found it. A full
+  audit is still needed before each major release.
+- **The author and the reviewer are the same model**, with the same blind
+  spots.
+- **It costs a second run** on every sensitive pull request, and its
+  duration is reported on the comment so the cost is seen, not guessed.
+- **The pull request that changes `claude-review.yml` gets no pass**, for
+  the reason the review gets none: the action refuses to run a workflow that
+  differs from `main`, and the status comment says « Skipped by the
+  action ». That pull request has to be read by a person, or by an agent
+  asked to, before it merges.
+
+**Promotion to a required check** is the maintainer's decision, on the
+evidence of a few weeks of runs: the number of findings, the share of them
+that were false alerts, and the time added. That record is kept on issue
+#1926, together with the replay of the pass on the diffs that introduced
+#1900 and #1914 B.
 
 ## Releases
 
