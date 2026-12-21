@@ -22,11 +22,11 @@
               are flagged on their own row — that is where a cut that went
               wrong would show (issue #1931).
             #}
-            <div class="alert alert-info" role="status" id="attestations-size-deviations">
+            <output class="alert alert-info d-block" id="attestations-size-deviations">
                 {{ size_deviations }} attestation{{ size_deviations > 1 ? 's ont' : ' a' }} une longueur différente des autres
                 ({{ batch.pagesPerDocument }} page{{ batch.pagesPerDocument > 1 ? 's' : '' }} le plus souvent) :
                 ouvrez leur PDF découpé pour vérifier que chacune ne contient que son propre nom.
-            </div>
+            </output>
         {% endif %}
 
         {% if is_editable %}
