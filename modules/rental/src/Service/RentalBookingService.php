@@ -828,6 +828,8 @@ class RentalBookingService implements OccupancyProvider
                     $this->bookingRepository->setStatus($booking->id, BookingStatus::EXPIRED, $now);
                     $this->bookingRepository->clearHold($booking->id);
                     $this->cancelModificationInProgress($booking->id, $now);
+                    // Pending from this commit on (#1966, N8).
+                    $this->paymentService?->expectReceivableAt($booking->id, 0);
                 });
                 // Nothing is owed for an expired option any more; what came
                 // in shows as an overpayment. Never throws.

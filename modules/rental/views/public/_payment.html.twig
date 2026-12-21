@@ -11,8 +11,14 @@
 
   Included from tracking.html.twig with one line, so the page around it
   stays whose it is. Requires `renter_payment`
-  (RentalPaymentService::paymentInstructions(), or null).
+  (RentalPaymentService::paymentInstructions(), or null) and `booking`.
+
+  An abandoned booking is asked for nothing, whatever Finance still reads
+  (#1966, D12 a): the service gives it no amount and no QR, and the box
+  neither says « pour l'instant » nor explains which communication a
+  later payment would carry.
 #}
+{% set abandoned = booking.status.isAbandoned() %}
 {% if renter_payment %}
     <div class="card mb-4" id="paiement">
         <div class="card-body">
@@ -23,7 +29,9 @@
                     attendu : l'unité vous les rembourse par virement.
                 </p>
             {% elseif renter_payment.amount_cents <= 0 %}
-                <p class="mb-2" data-renter-payment-nothing-due>Aucun paiement n'est attendu pour l'instant.</p>
+                <p class="mb-2" data-renter-payment-nothing-due>
+                    {{- abandoned ? "Aucun paiement n'est attendu." : "Aucun paiement n'est attendu pour l'instant." -}}
+                </p>
             {% else %}
                 {% include '@rental/_payment_details.html.twig' with {
                     instructions: renter_payment, qr_dialog_id: 'qr-paiement', amount_label: 'À verser',
@@ -31,7 +39,7 @@
             {% endif %}
             {# Not to a renter who is owed money: there is nothing for them
                to pay, and a footnote on how to pay would say otherwise. #}
-            {% if renter_payment.overpaid_cents <= 0 %}
+            {% if renter_payment.overpaid_cents <= 0 and not abandoned %}
                 <p class="small text-body-secondary mt-3 mb-0" data-renter-payment-communication>
                     Utilisez toujours la communication
                     <span class="font-monospace text-nowrap">{{ renter_payment.communication }}</span>, pour

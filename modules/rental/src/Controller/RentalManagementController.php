@@ -1170,6 +1170,14 @@ class RentalManagementController extends AbstractController
         $modifications = $this->modificationService?->progressForBookings(
             array_map(static fn(RentalBooking $b): int => $b->id, $bookings)
         ) ?? [];
+        // A receivable Finance has not confirmed, on any booking, final
+        // ones included, in one query (#1966, D12 a).
+        $pending = $this->paymentService?->pendingReceivables(
+            array_map(static fn(RentalBooking $b): int => $b->id, $bookings)
+        ) ?? [];
+        foreach ($pending as $bookingId => $cents) {
+            $steps[$bookingId] = ['next' => null, 'deadline' => null, 'pending_receivable' => $cents];
+        }
         foreach ($bookings as $booking) {
             $asset = $assetsById[$booking->assetId] ?? null;
             if ($asset === null || $booking->status->isFinal()) {
@@ -1206,6 +1214,7 @@ class RentalManagementController extends AbstractController
                 'next' => $next,
                 'deadline' => $deadline,
                 'modification' => $modifications[$booking->id] ?? null,
+                'pending_receivable' => $pending[$booking->id] ?? null,
             ];
         }
 
@@ -1417,6 +1426,9 @@ class RentalManagementController extends AbstractController
             'is_in_progress' => $booking->isInProgress($now),
             'nav_page' => 'bookings',
             'boxes' => $boxes,
+            // A receivable Finance has not confirmed (#1966, D12 a), on
+            // every page of the file.
+            'pending_receivable' => $this->paymentService?->pendingReceivable($booking),
             // « Modifications (1) » in the rail, on every page of the file,
             // while a modification is in progress (#927, chantier §2.4).
             'booking_page_counts' => [
@@ -2130,6 +2142,30 @@ class RentalManagementController extends AbstractController
         };
 
         return $this->bookingAction($request, $work);
+    }
+
+    /**
+     * POST /mes-locations/creance-reessayer — « Réessayer » (#1966, D12 a):
+     * asks Finance again for the amount it did not confirm. Idempotent:
+     * nothing pending is a success, the same amount asked twice the same
+     * receivable. The flash says what Finance now reads, never more.
+     *
+     * @param array<string, string> $params
+     */
+    public function retryReceivable(Request $request, array $params): Response
+    {
+        return $this->bookingAction($request, function (RentalBooking $booking): void {
+            if ($this->paymentService === null) {
+                throw new RentalException("Les Finances ne sont pas disponibles.");
+            }
+            if (!$this->paymentService->retryPendingReceivable($booking, $this->actorMemberId())) {
+                throw new RentalException(
+                    "La créance n'a toujours pas pu être mise à jour dans les Finances — vérifiez le compte "
+                    . 'financier configuré pour les locations, puis réessayez.'
+                );
+            }
+            FlashMessage::set('success', 'Créance mise à jour dans les Finances.');
+        });
     }
 
     /**
@@ -4462,8 +4498,9 @@ class RentalManagementController extends AbstractController
             }
 
             $this->operationsService->changeStatus($booking, $target, $this->actorMemberId(), $now);
+            $pending = $target->isAbandoned() && $this->paymentService?->pendingReceivable($booking) !== null;
             FlashMessage::set(
-                'success',
+                $pending ? 'warning' : 'success',
                 'Réservation « ' . $target->label() . ' ».'
                 . $this->tellRenter($booking, $asset, RenterDecision::forStatus($target), $word)
                 . $this->outstandingMoneyWarning($booking, $asset, $target)
@@ -4521,6 +4558,12 @@ class RentalManagementController extends AbstractController
     ): string {
         if (!$target->isAbandoned() || $this->paymentService === null) {
             return '';
+        }
+
+        // Said only once Finance read it back (#1966, D12 a).
+        if ($this->paymentService->pendingReceivable($booking) !== null) {
+            return " La créance n'a pas pu être ramenée à 0 € dans les Finances : « Réessayer » sur la "
+                . 'réservation, ou corrigez-la depuis Finances.';
         }
 
         return ($this->paymentStatus($booking, $asset)['communication'] ?? null) !== null
