@@ -43,6 +43,9 @@ final class Recommendation
      * @param ?int $capacity its slot's capacity, null = no limit
      * @param ?\DateTimeImmutable $receivedAt when a queued request was filed —
      *        what the automatic acceptance compares with its date of effect
+     * @param ?\DateTimeImmutable $earlierRefusalAt when another request of the
+     *        same child was refused in this year (issue #1936): the automatic
+     *        acceptance leaves it to a person
      */
     public function __construct(
         public readonly int $requestId,
@@ -58,7 +61,8 @@ final class Recommendation
         public readonly ?int $occupiedBefore = null,
         public readonly ?int $capacity = null,
         public readonly ?int $duplicateOfRequestId = null,
-        public readonly ?\DateTimeImmutable $receivedAt = null
+        public readonly ?\DateTimeImmutable $receivedAt = null,
+        public readonly ?\DateTimeImmutable $earlierRefusalAt = null
     ) {
     }
 

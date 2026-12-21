@@ -173,7 +173,8 @@ class RegistrationRbacTest extends TestCase
             $twig,
             $requestRepository,
             $emailService,
-            $scoutYearService
+            $scoutYearService,
+            $decisionService
         );
         $this->decisionController = new RequestDecisionController($twig, $requestRepository, $decisionService);
         $this->requestRepository = $requestRepository;
