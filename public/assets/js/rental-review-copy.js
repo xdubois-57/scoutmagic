@@ -308,7 +308,7 @@
      * @param {HTMLElement} dialog
      * @param {string|null} kind what the server says the copy asks to confirm
      */
-    function confirm(area, dialog, kind) {
+    function showConfirmation(area, dialog, kind) {
         var confirmation = /** @type {HTMLElement|null} */ (dialog.querySelector('[data-signature-confirmation]'));
         if (!confirmation) return;
         var box = /** @type {HTMLInputElement|null} */ (confirmation.querySelector('input[type="checkbox"]'));
@@ -342,7 +342,7 @@
         if (dialog) {
             var field = /** @type {HTMLInputElement|null} */ (dialog.querySelector('input[name="review_file_id"]'));
             if (field) field.value = String(prepared.review_file_id);
-            confirm(area, dialog, prepared.confirmation || null);
+            showConfirmation(area, dialog, prepared.confirmation || null);
         }
         withDocument('[data-review-copy-open]', documentId).forEach(function (opener) {
             /** @type {HTMLAnchorElement} */ (opener).href = prepared.review_url;
