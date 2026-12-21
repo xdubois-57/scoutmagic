@@ -105,6 +105,37 @@ class GeoPointStoreOnMysqlTest extends TestCase
         $this->assertNull($row['geocoded_at']);
     }
 
+    /**
+     * Issue #1911 on the real engine: the `+ INTERVAL 1 SECOND` branch is
+     * MySQL's own syntax, which the SQLite test cannot run.
+     */
+    public function testAWriteInTheSecondTheRowWasReadStillFencesTheAnswer(): void
+    {
+        $read = date('Y-m-d H:i:s');
+        $this->pdo->exec("UPDATE carpools SET updated_at = '{$read}'");
+
+        $this->store->forgetGeocoding($this->id);
+
+        $this->assertFalse($this->store->recordGeocoding(
+            $this->id,
+            new GeoPoint(50.44, 5.0),
+            new \DateTimeImmutable('2026-09-24 10:00'),
+            $read
+        ));
+        $moved = (string) $this->pdo->query("SELECT updated_at FROM carpools WHERE id = {$this->id}")->fetchColumn();
+        $this->assertGreaterThan($read, $moved);
+    }
+
+    public function testAWriteAfterTheStoredSecondStampsItsOwnTime(): void
+    {
+        $this->store->copy($this->id, new GeoPoint(50.0, 4.0), false, new \DateTimeImmutable('2026-09-24 09:00:00'));
+
+        $this->assertSame(
+            '2026-09-24 09:00:00',
+            $this->pdo->query("SELECT updated_at FROM carpools WHERE id = {$this->id}")->fetchColumn()
+        );
+    }
+
     public function testAHandPlacedRowIsNotRecordedEvenWithTheRightToken(): void
     {
         $this->pdo->exec("UPDATE carpools SET coordinates_are_manual = 1 WHERE id = {$this->id}");

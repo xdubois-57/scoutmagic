@@ -54,6 +54,17 @@ namespace Core\Geo;
  * `release()`, `setManual()`, `copy()`) moves `updated_at`, so the fence is
  * in the statement and not in a caller's discipline.
  *
+ * **…even within the same second (#1911).** `updated_at` is a `DATETIME`
+ * to the second, so a write landing in the second the task read the row in
+ * would store the very value the task holds, and the fence would let the
+ * old answer through. Each of those writes therefore moves `updated_at`
+ * STRICTLY forward — to `$at`, or one second past the stored value when
+ * that is not already behind it (`movedUpdatedAt()`). The stamp can run a
+ * second ahead of the clock for a moment; nothing reads it as a time, only
+ * as a token that has to change. The text of the address is not compared
+ * instead: camps keep theirs encrypted, and a counter would need a column
+ * in every table that carries a point.
+ *
  * The table name is a constant of the calling repository, checked here
  * against a strict pattern before it is ever written into a statement;
  * every VALUE is bound.
@@ -123,10 +134,11 @@ final class GeoPointStore
     {
         $stmt = $this->pdo->prepare(
             "UPDATE {$this->table}
-                SET latitude = NULL, longitude = NULL, geocoded_at = NULL, updated_at = ?
+                SET latitude = NULL, longitude = NULL, geocoded_at = NULL, updated_at = {$this->movedUpdatedAt()}
               WHERE id = ? AND coordinates_are_manual = 0"
         );
-        $stmt->execute([date('Y-m-d H:i:s'), $id]);
+        $stamp = date('Y-m-d H:i:s');
+        $stmt->execute([$stamp, $stamp, $id]);
     }
 
     /**
@@ -163,10 +175,11 @@ final class GeoPointStore
     {
         $stmt = $this->pdo->prepare(
             "UPDATE {$this->table}
-                SET latitude = ?, longitude = ?, coordinates_are_manual = 1, updated_at = ?
+                SET latitude = ?, longitude = ?, coordinates_are_manual = 1, updated_at = {$this->movedUpdatedAt()}
               WHERE id = ?"
         );
-        $stmt->execute([$point?->latitude, $point?->longitude, $at->format('Y-m-d H:i:s'), $id]);
+        $stamp = $at->format('Y-m-d H:i:s');
+        $stmt->execute([$point?->latitude, $point?->longitude, $stamp, $stamp, $id]);
     }
 
     /**
@@ -181,11 +194,12 @@ final class GeoPointStore
     {
         $stmt = $this->pdo->prepare(
             "UPDATE {$this->table}
-                SET latitude = ?, longitude = ?, coordinates_are_manual = 0, geocoded_at = ?, updated_at = ?
+                SET latitude = ?, longitude = ?, coordinates_are_manual = 0, geocoded_at = ?,
+                    updated_at = {$this->movedUpdatedAt()}
               WHERE id = ?"
         );
         $stamp = $at->format('Y-m-d H:i:s');
-        $stmt->execute([$found?->latitude, $found?->longitude, $found !== null ? $stamp : null, $stamp, $id]);
+        $stmt->execute([$found?->latitude, $found?->longitude, $found !== null ? $stamp : null, $stamp, $stamp, $id]);
     }
 
     /**
@@ -198,8 +212,28 @@ final class GeoPointStore
     {
         $lock = $manual ? ', coordinates_are_manual = 1' : '';
         $stmt = $this->pdo->prepare(
-            "UPDATE {$this->table} SET latitude = ?, longitude = ?{$lock}, updated_at = ? WHERE id = ?"
+            "UPDATE {$this->table}
+                SET latitude = ?, longitude = ?{$lock}, updated_at = {$this->movedUpdatedAt()}
+              WHERE id = ?"
         );
-        $stmt->execute([$point->latitude, $point->longitude, $at->format('Y-m-d H:i:s'), $id]);
+        $stamp = $at->format('Y-m-d H:i:s');
+        $stmt->execute([$point->latitude, $point->longitude, $stamp, $stamp, $id]);
+    }
+
+    /**
+     * The `updated_at` a write that changes what the row means must leave
+     * behind: the stamp it was given, unless the stored value is already
+     * that or later — then one second past the stored value. The result
+     * therefore always DIFFERS from the value a task read before the write
+     * (#1911), which `$at` alone does not guarantee when both fall in the
+     * same second. Takes the stamp twice, as bound parameters.
+     */
+    private function movedUpdatedAt(): string
+    {
+        $next = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite'
+            ? "datetime(updated_at, '+1 second')"
+            : 'updated_at + INTERVAL 1 SECOND';
+
+        return "CASE WHEN updated_at >= ? THEN {$next} ELSE ? END";
     }
 }

@@ -554,7 +554,9 @@ uses the core's map rather than a copy of it (ARCHITECTURE.md §8.119):
   that row's `updated_at` to `recordGeocoding()`** (#1701): the lookup takes
   seconds, and an address saved meanwhile must not receive the answer for the
   old one — the call records nothing, returns false, and leaves the row in
-  the queue. Say nothing about a refused answer (no « unknown address » line
+  the queue — even when the change fell in the same second as the read
+  (#1911: the store's writes always move `updated_at` strictly forward, so
+  a module need not do anything for that). Say nothing about a refused answer (no « unknown address » line
   for an address the row no longer has). Parse a form's two boxes with `GeoPoint::fromInput()`
   and let its `GeoPointException` reach the reader.
 - **Geocode in a scheduled task, one row per run**, re-arming itself while
