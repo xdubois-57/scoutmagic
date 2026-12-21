@@ -79,6 +79,15 @@
       "label": ""
     },
     {
+      "path": "/locations/suivi/{id}/{token}/contrat.pdf",
+      "method": "GET",
+      "controller": "Modules\\Rental\\Controller\\RentalRequestController",
+      "action": "downloadSentContract",
+      "menu": "notre_unite",
+      "role_min": "public",
+      "label": ""
+    },
+    {
       "path": "/locations/suivi/{id}/{token}/calendrier.ics",
       "method": "GET",
       "controller": "Modules\\Rental\\Controller\\RentalRequestController",

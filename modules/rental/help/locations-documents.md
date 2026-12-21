@@ -65,8 +65,8 @@ précédente**. Le contrat renvoie aux conditions acceptées avec la demande.
 Envoyer le contrat ne verrouille que le contrat : la facture reste
 modifiable tant qu'elle n'est pas partie elle-même.
 
-Le locataire ne télécharge que le contrat signé par les deux parties : ses
-autres documents lui parviennent par e-mail, et un e-mail perdu se renvoie.
+Sur sa page de suivi, le locataire télécharge le contrat à signer et le
+contrat signé par les deux parties ; le reste lui parvient par e-mail.
 Un état des lieux signé ne se supprime pas.
 
 ## Le contrat de remplacement

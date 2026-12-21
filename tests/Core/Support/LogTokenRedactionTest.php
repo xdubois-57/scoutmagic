@@ -84,6 +84,7 @@ class LogTokenRedactionTest extends TestCase
             'payment QR' => ['/finance/qr/12/abcdef', '/finance/qr/12/[jeton]'],
             'registration follow-up' => ['/inscriptions/suivi/12/abcdef', '/inscriptions/suivi/12/[jeton]'],
             'rental follow-up' => ['/locations/suivi/12/abcdef/contrat-signe.pdf', '/locations/suivi/12/[jeton]/contrat-signe.pdf'],
+            'rental contract to sign' => ['/locations/suivi/12/abcdef/contrat.pdf', '/locations/suivi/12/[jeton]/contrat.pdf'],
             'news QR' => ['/news/qr/7/abcdef', '/news/qr/7/[jeton]'],
             'shared card' => ['/partage/carte/abcdef', '/partage/carte/[jeton]'],
             'shared page' => ['/partage/abcdef/carte.jpg', '/partage/[jeton]/carte.jpg'],
