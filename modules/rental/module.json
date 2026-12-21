@@ -439,6 +439,15 @@
       "label": ""
     },
     {
+      "path": "/mes-locations/creance-reessayer",
+      "method": "POST",
+      "controller": "Modules\\Rental\\Controller\\RentalManagementController",
+      "action": "retryReceivable",
+      "menu": "espace_animes",
+      "role_min": "identified",
+      "label": ""
+    },
+    {
       "path": "/mes-locations/copie-refuser",
       "method": "POST",
       "controller": "Modules\\Rental\\Controller\\RentalManagementController",

@@ -176,6 +176,8 @@ class RentalTestHelper
             security_deposit_withheld_cents INTEGER,
             security_deposit_returned_at TEXT,
             security_deposit_note_encrypted BLOB,
+            receivable_pending_cents INTEGER,
+            receivable_pending_since TEXT,
             settlement_last_version INTEGER NOT NULL DEFAULT 0,
             inventory_snapshotted INTEGER NOT NULL DEFAULT 0,
             billing_name_encrypted BLOB,
