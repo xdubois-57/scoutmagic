@@ -455,6 +455,17 @@ function nativeAdvisoryDebianPackage(callable $fetch): array
             && is_array($entry) && nativeAdvisoryDebianRecords($entry) !== [],
         ARRAY_FILTER_USE_BOTH
     ) : [];
+    $cves = is_array($package) ? array_filter(
+        $package,
+        static fn (mixed $id): bool => is_string($id) && str_starts_with($id, 'CVE-'),
+        ARRAY_FILTER_USE_KEY
+    ) : [];
+    if ($usable !== [] && count($usable) !== count($cves)) {
+        // One CVE the tracker names but whose state it does not give is a
+        // CVE this check would otherwise skip and call clean.
+        throw new NativeAdvisoryUnverified('the Debian security tracker names '
+            . implode(', ', array_keys(array_diff_key($cves, $usable))) . ' without a readable state');
+    }
     if ($usable === []) {
         // An entry for the package with no CVE this script can judge
         // (`{"error": …}`) is no more an answer than none at all.

@@ -93,6 +93,10 @@ class NativeAdvisoryCheckTest extends TestCase
         yield 'an error instead of CVEs' => [['error' => 'unavailable']];
         yield 'CVEs whose releases say nothing' => [['CVE-2026-1234' => ['releases' => ['sid' => 'unavailable']]]];
         yield 'CVEs whose releases have no status' => [['CVE-2026-1234' => ['releases' => ['sid' => ['urgency' => 'low']]]]];
+        yield 'one readable CVE beside one that is not' => [[
+            'CVE-2020-0001' => ['releases' => ['sid' => ['status' => 'resolved', 'fixed_version' => '1.20.0+ds1-1']]],
+            'CVE-2026-1234' => ['releases' => ['sid' => 'unavailable']],
+        ]];
     }
 
     /**
