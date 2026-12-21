@@ -318,7 +318,9 @@ vérifie le résultat avant de le garder comme copie à contresigner. La page
 propose alors « Ouvrir la copie à contresigner » et « Ouvrir la copie
 reçue telle quelle » : comparez-les avant de contresigner — le fichier
 vient du navigateur, le site vérifie qu'il est un PDF lisible, pas qu'il
-dit la même chose que l'original.
+dit la même chose que l'original. La fenêtre de signature demande donc de
+confirmer que vous l'avez ouverte et comparée à la copie reçue, même si
+c'est le navigateur d'un autre gestionnaire qui l'a préparée.
 
 Si le navigateur échoue aussi, la page le dit et propose « Réessayer » et,
 en dernier recours, « Contresigner sans les annotations » : la copie est

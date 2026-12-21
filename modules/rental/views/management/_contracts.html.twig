@@ -13,6 +13,7 @@
   `final_contract`, `progress` (a Booking\ModificationProgress or null),
   `has_signature` and `max_refusal_length`.
 #}
+{% import '@rental/management/_review_confirmation.html.twig' as confirmations %}
 {% if contract_in_force or progress %}
     <div class="card mb-3" id="contrat">
         <div class="card-body">
@@ -134,9 +135,9 @@
                     has_stored_signature: has_signature,
                     manage_return: booking_url ~ '/documents',
                     form_attributes: { 'data-async': 'off' },
-                    confirmation: (review|default(null) and review.pdf) or needs_review_confirmation|default(false) ? "J'ai ouvert la copie à contresigner et je la contresigne telle qu'elle s'affiche : ni le serveur ni mon navigateur n'ont pu y dessiner les annotations et les champs remplis de la copie reçue, qui n'y figurent pas." : '',
+                    confirmation: (review|default(null) and review.pdf) or review_confirmation|default(null) ? confirmations.text(review_confirmation|default(null)) : '',
                     confirmation_name: 'review_confirmed',
-                    confirmation_disabled: not needs_review_confirmation|default(false),
+                    confirmation_disabled: not review_confirmation|default(null),
                 } only %}
                 <details class="mb-2">
                     <summary>Refuser la copie</summary>

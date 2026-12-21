@@ -1838,11 +1838,13 @@ class RentalManagementController extends AbstractController
             // The countersignature (#708, IT-16): the copy waiting for an
             // answer, and whether THIS manager has a signature to sign with.
             'pending_copy' => $pendingCopy,
-            // Unflattened by the manager's choice once neither Ghostscript
-            // nor their browser could draw it, the copy is countersigned
-            // without its annotations, once confirmed (#1532, #1947).
-            'needs_review_confirmation' => $pendingCopy !== null
-                && $this->signedContractService->reviewNeedsConfirmation($pendingCopy),
+            // What the countersignature asks the manager to confirm: the
+            // pages without their annotations, by their choice once neither
+            // Ghostscript nor their browser could draw them, or pages a
+            // browser drew (#1532, #1947). Null when nothing.
+            'review_confirmation' => $pendingCopy !== null
+                ? $this->signedContractService->reviewConfirmation($pendingCopy)
+                : null,
             // Whether it is a PDF to prepare, and the review copy it already
             // has (#1947) — what the step's script starts from.
             'review' => $pendingCopy !== null ? $this->signedContractService->reviewState($pendingCopy) : null,
@@ -2079,7 +2081,7 @@ class RentalManagementController extends AbstractController
      * — the file as the renter sent it, opened beside the review copy and
      * flattened by the browser when the state is `browser`.
      *
-     * @param array{state: string, fileId: ?int, flattened: bool, originalFileId: int} $prepared
+     * @param array{state: string, fileId: ?int, flattened: bool, confirmation: ?string, originalFileId: int} $prepared
      * @return array<string, mixed>
      */
     private static function preparedCopyAsJson(array $prepared): array
@@ -2089,6 +2091,7 @@ class RentalManagementController extends AbstractController
             'review_file_id' => $prepared['fileId'],
             'review_url' => $prepared['fileId'] !== null ? \Core\File\FilePublicIds::urlFor($prepared['fileId']) : null,
             'flattened' => $prepared['flattened'],
+            'confirmation' => $prepared['confirmation'],
             'original_file_id' => $prepared['originalFileId'],
             'original_url' => \Core\File\FilePublicIds::urlFor($prepared['originalFileId']),
         ];
@@ -4908,11 +4911,11 @@ class RentalManagementController extends AbstractController
             'final_contract' => $this->signedContractService?->finalContract($booking->id),
             'progress' => $progress,
             'has_signature' => $account !== null && ($this->personalSignatures?->has($account) ?? false),
-            // Unflattened by the manager's choice once neither Ghostscript
-            // nor their browser could draw it, the copy is countersigned
-            // without its annotations, once confirmed (#1532, #1947).
-            'needs_review_confirmation' => $progress?->pendingCopy !== null
-                && ($this->signedContractService?->reviewNeedsConfirmation($progress->pendingCopy) ?? false),
+            // What the countersignature asks the manager to confirm, as on
+            // the dashboard's step (#1532, #1947). Null when nothing.
+            'review_confirmation' => $progress?->pendingCopy !== null
+                ? $this->signedContractService?->reviewConfirmation($progress->pendingCopy)
+                : null,
             // What the replacement's countersignature script starts from (#1947).
             'review' => $progress?->pendingCopy !== null
                 ? $this->signedContractService?->reviewState($progress->pendingCopy)

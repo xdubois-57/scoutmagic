@@ -105,6 +105,14 @@ class RentalSignedContractService
     /** Both engines failed: the pages without their annotations, by the manager's choice. */
     public const REVIEW_PAGES = 'pages';
 
+    /**
+     * What countersigning a review copy asks the manager to confirm
+     * (reviewConfirmation()): the pages without their annotations, or pages
+     * a browser drew.
+     */
+    public const CONFIRM_PAGES = 'pages';
+    public const CONFIRM_BROWSER = 'browser';
+
     /** What the manager is told on opening a PDF only their browser can flatten (#1947). */
     private const NEEDS_BROWSER_FLATTENING = "Cette copie doit d'abord être préparée dans votre navigateur, "
         . 'avec JavaScript activé : sur la page de la réservation, cliquez sur « Ouvrir la copie reçue ».';
@@ -827,7 +835,7 @@ class RentalSignedContractService
      * fitted on a page otherwise — and the page the unit signs on, as one
      * PDF.
      *
-     * @param array{fileId: int, path: string, flattened: bool}|null $review
+     * @param array{fileId: int, path: string, flattened: bool, source: ?string}|null $review
      * @throws RentalException when the copy cannot be read, or the result is too heavy to send
      */
     private function assemble(
@@ -981,7 +989,9 @@ class RentalSignedContractService
      * both engines failed — are the pages imported as they are, kept
      * unflattened (`REVIEW_PAGES`) and countersigned after a confirmation.
      *
-     * @return array{state: 'ready'|'browser', fileId: ?int, flattened: bool, originalFileId: int}
+     * @return array{
+     *     state: 'ready'|'browser', fileId: ?int, flattened: bool, confirmation: ?string, originalFileId: int
+     * }
      * @throws RentalException
      */
     public function prepareForReview(RentalBooking $booking, int $documentId, bool $withoutAnnotations = false): array
@@ -993,6 +1003,7 @@ class RentalSignedContractService
                 'state' => 'ready',
                 'fileId' => $copy->fileId,
                 'flattened' => true,
+                'confirmation' => null,
                 'originalFileId' => $copy->fileId,
             ];
         }
@@ -1011,13 +1022,20 @@ class RentalSignedContractService
             );
         }
         if ($review === null) {
-            return ['state' => 'browser', 'fileId' => null, 'flattened' => false, 'originalFileId' => $copy->fileId];
+            return [
+                'state' => 'browser',
+                'fileId' => null,
+                'flattened' => false,
+                'confirmation' => null,
+                'originalFileId' => $copy->fileId,
+            ];
         }
 
         return [
             'state' => 'ready',
             'fileId' => $review['fileId'],
             'flattened' => $review['flattened'],
+            'confirmation' => self::confirmationOf($review),
             'originalFileId' => $copy->fileId,
         ];
     }
@@ -1043,7 +1061,7 @@ class RentalSignedContractService
      * replaced: the countersignature then refuses a page that opened the
      * previous one (`$expectedReviewFileId`).
      *
-     * @return array{state: 'ready', fileId: int, flattened: bool, originalFileId: int}
+     * @return array{state: 'ready', fileId: int, flattened: bool, confirmation: ?string, originalFileId: int}
      * @throws RentalException
      */
     public function keepBrowserReview(
@@ -1075,6 +1093,7 @@ class RentalSignedContractService
                 'state' => 'ready',
                 'fileId' => $drawn['fileId'],
                 'flattened' => true,
+                'confirmation' => self::confirmationOf($drawn),
                 'originalFileId' => $copy->fileId,
             ];
         }
@@ -1104,6 +1123,7 @@ class RentalSignedContractService
             'state' => 'ready',
             'fileId' => $review['fileId'],
             'flattened' => $review['flattened'],
+            'confirmation' => self::confirmationOf($review),
             'originalFileId' => $copy->fileId,
         ];
     }
@@ -1137,14 +1157,35 @@ class RentalSignedContractService
     }
 
     /**
-     * Whether countersigning this copy asks the manager to confirm the
-     * review copy they opened (#1532): its review copy is the pages without
-     * their annotations and fields, which the manager chose once neither
-     * Ghostscript nor their browser could draw them (#1947).
+     * What countersigning this copy asks the manager to confirm about the
+     * review copy they opened (#1532, #1947), or null when nothing:
+     * `CONFIRM_PAGES` for the pages without their annotations and fields,
+     * which the manager chose once neither Ghostscript nor their browser
+     * could draw them; `CONFIRM_BROWSER` for pages a manager's browser
+     * drew — bytes the server cannot check against the renter's, which
+     * another manager may have sent.
      */
-    public function reviewNeedsConfirmation(RentalDocument $copy): bool
+    public function reviewConfirmation(RentalDocument $copy): ?string
     {
-        return $copy->reviewFileId !== null && !$copy->reviewFlattened && $copy->reviewSource === self::REVIEW_PAGES;
+        if ($copy->reviewFileId === null || !self::isUsableReview($copy)) {
+            return null;
+        }
+
+        return self::confirmationOf(['flattened' => $copy->reviewFlattened, 'source' => $copy->reviewSource]);
+    }
+
+    /**
+     * What a review copy asks to be confirmed, as reviewConfirmation() says.
+     *
+     * @param array{flattened: bool, source: ?string} $review
+     */
+    private static function confirmationOf(array $review): ?string
+    {
+        if (!$review['flattened']) {
+            return self::CONFIRM_PAGES;
+        }
+
+        return $review['source'] === self::REVIEW_BROWSER ? self::CONFIRM_BROWSER : null;
     }
 
     /**
@@ -1161,7 +1202,7 @@ class RentalSignedContractService
     /**
      * The usable review copy a copy has, when its file is still there.
      *
-     * @return array{fileId: int, path: string, flattened: bool}|null
+     * @return array{fileId: int, path: string, flattened: bool, source: ?string}|null
      * @throws RentalException
      */
     private function usableReview(RentalDocument $copy): ?array
@@ -1173,7 +1214,7 @@ class RentalSignedContractService
      * A review copy drawn by Ghostscript and kept, or null when the host
      * has none or it failed on this file — said in the journal then.
      *
-     * @return array{fileId: int, path: string, flattened: bool}|null
+     * @return array{fileId: int, path: string, flattened: bool, source: ?string}|null
      * @throws RentalException
      */
     private function ghostscriptReview(RentalBooking $booking, RentalDocument $copy, string $path): ?array
@@ -1201,7 +1242,7 @@ class RentalSignedContractService
      * a refusal or a change of the booking finished meanwhile leaves the
      * review it had alone.
      *
-     * @return array{fileId: int, path: string, flattened: bool}
+     * @return array{fileId: int, path: string, flattened: bool, source: ?string}
      * @throws RentalException
      */
     private function keepReview(
@@ -1277,13 +1318,14 @@ class RentalSignedContractService
             'fileId' => $fileId,
             'path' => (string) $this->documents->readableFilePath($fileId),
             'flattened' => $flattened,
+            'source' => $source,
         ];
     }
 
     /**
      * The review copy a copy has, when its file is still there.
      *
-     * @return array{fileId: int, path: string, flattened: bool}|null
+     * @return array{fileId: int, path: string, flattened: bool, source: ?string}|null
      */
     private function existingReview(RentalDocument $copy): ?array
     {
@@ -1300,7 +1342,12 @@ class RentalSignedContractService
         }
 
         return $path !== null
-            ? ['fileId' => $copy->reviewFileId, 'path' => $path, 'flattened' => $copy->reviewFlattened]
+            ? [
+                'fileId' => $copy->reviewFileId,
+                'path' => $path,
+                'flattened' => $copy->reviewFlattened,
+                'source' => $copy->reviewSource,
+            ]
             : null;
     }
 
@@ -1311,9 +1358,10 @@ class RentalSignedContractService
      * opened (`$expectedReviewFileId`, when the page says), so a review copy
      * replaced meanwhile — a browser's flattening of a copy another manager
      * had opened unflattened — is never signed unseen. Unflattened, it is
-     * countersigned only once confirmed. Null for a photo or a scan.
+     * countersigned only once confirmed, as is one a browser drew. Null for
+     * a photo or a scan.
      *
-     * @return array{fileId: int, path: string, flattened: bool}|null
+     * @return array{fileId: int, path: string, flattened: bool, source: ?string}|null
      * @throws RentalException
      */
     private function reviewToCountersign(
@@ -1348,10 +1396,14 @@ class RentalSignedContractService
                     . 'relisez-la avant de signer.'
             );
         }
-        if (!$review['flattened'] && !$confirmed) {
+        $confirmation = self::confirmationOf($review);
+        if ($confirmation !== null && !$confirmed) {
             throw new RentalException(
-                "Confirmez avoir relu la copie telle qu'elle sera contresignée : ni le serveur ni votre navigateur "
-                    . "n'ont pu y dessiner ses annotations et ses champs remplis, qui n'y figurent pas."
+                $confirmation === self::CONFIRM_BROWSER
+                    ? "Confirmez avoir ouvert la copie préparée par votre navigateur et l'avoir comparée à la "
+                        . "copie reçue : c'est elle qui sera contresignée."
+                    : "Confirmez avoir relu la copie telle qu'elle sera contresignée : ni le serveur ni votre "
+                        . "navigateur n'ont pu y dessiner ses annotations et ses champs remplis, qui n'y figurent pas."
             );
         }
 

@@ -148,12 +148,12 @@ test.describe('Rentals — a signed PDF flattened in the manager\'s browser', ()
         expect(wasm.headers()['content-type']).toContain('application/wasm');
         const kept = await flattened;
         expect(kept.request().postData()?.length ?? kept.request().postDataBuffer()?.length).toBeGreaterThan(0);
-        expect(await kept.json()).toMatchObject({ success: true, state: 'ready', flattened: true });
+        expect(await kept.json()).toMatchObject({ success: true, state: 'ready', flattened: true, confirmation: null });
         expect(rewritten).toBe(true);
 
         const area = page.locator('[data-review-copy]');
         await expect(area.locator('[data-review-copy-status]'))
-            .toContainText('Votre navigateur a préparé la copie à contresigner', { timeout: scaled(60_000) });
+            .toContainText('La copie à contresigner est prête', { timeout: scaled(60_000) });
         await expect(area.locator('[data-review-copy-failed]')).toBeHidden();
         const review = area.getByRole('link', { name: 'Ouvrir la copie à contresigner' });
         const opened = await page.request.get(String(await review.getAttribute('href')));
@@ -166,7 +166,9 @@ test.describe('Rentals — a signed PDF flattened in the manager\'s browser', ()
         const target = String(await trigger.getAttribute('data-bs-target'));
         const dialog = await openModal(page, target.slice(1), () => trigger.click());
         expect(Number(await dialog.locator('input[name="review_file_id"]').inputValue())).toBeGreaterThan(0);
-        // Flattened: the confirmation for the pages without annotations stays out of the way.
+        // Ghostscript's drawing, not the browser's pages: nothing to confirm.
+        // The confirmation pages a browser drew ask for is the service's and
+        // the script's unit tests' (the host here always has Ghostscript).
         await expect(dialog.locator('[data-signature-confirmation]')).toBeHidden();
         // The account's own signature when an earlier spec left one on the
         // shared account, a file otherwise: this spec assumes neither.

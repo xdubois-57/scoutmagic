@@ -4244,6 +4244,11 @@ class RentalManagementControllerTest extends TestCase
         $this->assertSame('ready', $decoded['state']);
         $this->assertFalse($decoded['flattened']);
         $this->assertSame(
+            \Modules\Rental\Service\RentalSignedContractService::CONFIRM_PAGES,
+            $decoded['confirmation'],
+            'the page shows the confirmation in the words that fit'
+        );
+        $this->assertSame(
             \Modules\Rental\Service\RentalSignedContractService::REVIEW_PAGES,
             $this->signedContractService->pendingCopy($booking->id)?->reviewSource
         );

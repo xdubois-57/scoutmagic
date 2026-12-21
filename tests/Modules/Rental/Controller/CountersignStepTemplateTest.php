@@ -27,8 +27,9 @@ final class CountersignStepTemplateTest extends TestCase
 {
     /**
      * @param array{pdf: bool, reviewFileId: ?int, flattened: bool} $review
+     * @param ?string $confirmation RentalSignedContractService::reviewConfirmation()
      */
-    private function render(array $review, bool $needsConfirmation = false): string
+    private function render(array $review, ?string $confirmation = null): string
     {
         $twig = TestTwig::create(['rental'], ['csrf_field' => static fn(): string => '']);
         $copy = new RentalDocument(
@@ -53,7 +54,7 @@ final class CountersignStepTemplateTest extends TestCase
                 'pending_copy' => $copy,
                 'refused_copy' => null,
                 'has_signature' => false,
-                'needs_review_confirmation' => $needsConfirmation,
+                'review_confirmation' => $confirmation,
                 'review' => $review,
                 'max_refusal_length' => 300,
             ],
@@ -96,6 +97,17 @@ final class CountersignStepTemplateTest extends TestCase
             $html
         );
         $this->assertStringNotContainsString('data-review-without-annotations', $html);
+        // Both sentences, for the script to put in the box's label.
+        $decoded = html_entity_decode($html, ENT_QUOTES);
+        $this->assertStringContainsString(
+            "data-confirm-pages=\"J'ai ouvert la copie à contresigner et je la contresigne telle qu'elle",
+            $decoded
+        );
+        $this->assertStringContainsString(
+            "data-confirm-browser=\"J'ai ouvert la copie à contresigner, préparée par un navigateur, et je l'ai"
+                . ' comparée à la copie reçue',
+            $decoded
+        );
     }
 
     public function testAPreparedPdfOpensThroughTheLinkAloneAndPostsTheCopyOpened(): void
@@ -109,7 +121,7 @@ final class CountersignStepTemplateTest extends TestCase
 
     public function testThePagesWithoutTheirAnnotationsAreCountersignedOnlyOnceConfirmed(): void
     {
-        $html = $this->render(['pdf' => true, 'reviewFileId' => 200, 'flattened' => false], true);
+        $html = $this->render(['pdf' => true, 'reviewFileId' => 200, 'flattened' => false], 'pages');
 
         $this->assertStringContainsString('data-review-without-annotations', $html);
         $this->assertStringContainsString("Cette copie s'ouvre sans ses annotations ni ses champs remplis", $html);
@@ -124,5 +136,25 @@ final class CountersignStepTemplateTest extends TestCase
                 . ' mon navigateur',
             html_entity_decode($html, ENT_QUOTES)
         );
+    }
+
+    public function testPagesABrowserDrewAreCountersignedOnlyOnceComparedWithTheCopyReceived(): void
+    {
+        $html = $this->render(['pdf' => true, 'reviewFileId' => 200, 'flattened' => true], 'browser');
+
+        $this->assertStringNotContainsString('data-review-without-annotations', $html);
+        $this->assertStringContainsString('<input type="hidden" name="review_file_id" value="200">', $html);
+        $this->assertMatchesRegularExpression(
+            '#<div class="form-check mb-3" data-signature-confirmation> <input class="form-check-input"'
+                . ' type="checkbox" name="review_confirmed" value="1" id="countersign-41-confirmation" required>#',
+            $html
+        );
+        $decoded = html_entity_decode($html, ENT_QUOTES);
+        $this->assertStringContainsString(
+            "J'ai ouvert la copie à contresigner, préparée par un navigateur, et je l'ai comparée à la copie"
+                . ' reçue',
+            $decoded
+        );
+        $this->assertStringNotContainsString('ni le serveur ni mon navigateur', $decoded);
     }
 }

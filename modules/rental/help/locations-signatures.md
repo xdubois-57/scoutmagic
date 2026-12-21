@@ -41,7 +41,7 @@ signatures posées à l'écran et champs remplis compris. Puis choisissez :
   ses dates restent bloquées au moins trois jours.
 
 Sans Ghostscript, votre navigateur prépare la copie : comparez-la à
-l'originale. S'il échoue : « Réessayer », ou « Contresigner sans les
+l'originale, puis cochez-le dans la fenêtre de signature. S'il échoue : « Réessayer », ou « Contresigner sans les
 annotations ».
 
 ## Avec ou sans signature enregistrée

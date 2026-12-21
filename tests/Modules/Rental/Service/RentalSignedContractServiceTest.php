@@ -1172,7 +1172,7 @@ class RentalSignedContractServiceTest extends TestCase
 
         $this->assertSame($copy->fileId, $this->service->reviewFileOf($booking, $copy->id));
         $this->assertNull($this->documentRepository->findById($copy->id)?->reviewFileId);
-        $this->assertFalse($this->withoutGhostscript()->reviewNeedsConfirmation($copy));
+        $this->assertNull($this->withoutGhostscript()->reviewConfirmation($copy));
     }
 
     /**
@@ -1255,7 +1255,9 @@ class RentalSignedContractServiceTest extends TestCase
      * No Ghostscript on the host (#1947): the copy is flattened in the
      * manager's browser. Until it is, nothing opens it on the server and
      * nothing countersigns it; once the browser's copy is kept, it is the
-     * one opened, flattened, and countersigned without a confirmation.
+     * one opened, flattened, and countersigned once the manager confirms
+     * they compared it with the copy received: its pages are bytes a
+     * browser sent, which the server cannot check against the renter's.
      */
     public function testWithoutGhostscriptTheBrowsersFlatteningIsReviewedAndCountersigned(): void
     {
@@ -1266,12 +1268,18 @@ class RentalSignedContractServiceTest extends TestCase
             $this->asset(),
             $this->storedPdf(\Tests\AnnotatedPdf::signatureAsAnnotation('Lu et approuve, Jeanne Martin'))
         );
-        $this->assertFalse($service->reviewNeedsConfirmation($copy));
+        $this->assertNull($service->reviewConfirmation($copy));
         $this->assertSame(['pdf' => true, 'reviewFileId' => null, 'flattened' => false], $service->reviewState($copy));
 
         $prepared = $service->prepareForReview($booking, $copy->id);
         $this->assertSame(
-            ['state' => 'browser', 'fileId' => null, 'flattened' => false, 'originalFileId' => $copy->fileId],
+            [
+                'state' => 'browser',
+                'fileId' => null,
+                'flattened' => false,
+                'confirmation' => null,
+                'originalFileId' => $copy->fileId,
+            ],
             $prepared
         );
         try {
@@ -1301,7 +1309,8 @@ class RentalSignedContractServiceTest extends TestCase
         $this->assertSame($kept['fileId'], $fresh->reviewFileId);
         $this->assertTrue($fresh->reviewFlattened);
         $this->assertSame(RentalSignedContractService::REVIEW_BROWSER, $fresh->reviewSource);
-        $this->assertFalse($service->reviewNeedsConfirmation($fresh));
+        $this->assertSame(RentalSignedContractService::CONFIRM_BROWSER, $kept['confirmation']);
+        $this->assertSame(RentalSignedContractService::CONFIRM_BROWSER, $service->reviewConfirmation($fresh));
         $this->assertSame(
             $kept['fileId'],
             $service->reviewFileOf($booking, $copy->id),
@@ -1312,6 +1321,23 @@ class RentalSignedContractServiceTest extends TestCase
         $this->assertStringContainsString('Lu et approuve', self::textOf($reviewPath));
         $this->assertSame([], $this->mails, 'nothing was sent');
 
+        try {
+            $service->countersign(
+                $booking,
+                $this->asset(),
+                $copy->id,
+                $this->drawnNow($this->account(), false),
+                null,
+                new \DateTimeImmutable('2027-01-05 12:00:00'),
+                false,
+                $kept['fileId']
+            );
+            $this->fail('pages a browser drew were countersigned unconfirmed');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString('copie préparée par votre navigateur', $e->getMessage());
+        }
+        $this->assertSame([], $this->mails, 'nothing was sent');
+
         $final = $service->countersign(
             $booking,
             $this->asset(),
@@ -1319,7 +1345,7 @@ class RentalSignedContractServiceTest extends TestCase
             $this->drawnNow($this->account(), false),
             null,
             new \DateTimeImmutable('2027-01-05 12:00:00'),
-            false,
+            true,
             $kept['fileId']
         );
 
@@ -1366,7 +1392,7 @@ class RentalSignedContractServiceTest extends TestCase
         $fresh = $this->documentRepository->findById($copy->id);
         $this->assertNotNull($fresh);
         $this->assertSame(RentalSignedContractService::REVIEW_PAGES, $fresh->reviewSource);
-        $this->assertTrue($service->reviewNeedsConfirmation($fresh));
+        $this->assertSame(RentalSignedContractService::CONFIRM_PAGES, $service->reviewConfirmation($fresh));
         $this->assertSame(
             ['pdf' => true, 'reviewFileId' => $pages['fileId'], 'flattened' => false],
             $service->reviewState($fresh)
@@ -1491,7 +1517,7 @@ class RentalSignedContractServiceTest extends TestCase
         $this->assertNotNull($legacy);
         $this->assertNull($legacy->reviewSource);
 
-        $this->assertFalse($service->reviewNeedsConfirmation($legacy));
+        $this->assertNull($service->reviewConfirmation($legacy));
         $this->assertSame(['pdf' => true, 'reviewFileId' => null, 'flattened' => false], $service->reviewState($legacy));
         $this->assertSame('browser', $service->prepareForReview($booking, $copy->id)['state']);
         try {
@@ -1565,7 +1591,13 @@ class RentalSignedContractServiceTest extends TestCase
         $copy = $service->receiveCopy($booking, $this->asset(), $this->storedPhoto());
 
         $this->assertSame(
-            ['state' => 'ready', 'fileId' => $copy->fileId, 'flattened' => true, 'originalFileId' => $copy->fileId],
+            [
+                'state' => 'ready',
+                'fileId' => $copy->fileId,
+                'flattened' => true,
+                'confirmation' => null,
+                'originalFileId' => $copy->fileId,
+            ],
             $service->prepareForReview($booking, $copy->id)
         );
         $this->assertFalse($service->reviewState($copy)['pdf']);
@@ -1605,7 +1637,7 @@ class RentalSignedContractServiceTest extends TestCase
             \Tests\AnnotatedPdf::signatureFlattened('Jeanne Martin')
         );
         $this->assertTrue($kept['flattened']);
-        $final = $this->countersignWithANewSignature($booking, $copy->id, $service);
+        $final = $this->countersignWithANewSignature($booking, $copy->id, $service, true);
         $this->assertStringContainsString('Jeanne Martin', self::textOf($this->pathOf($final)));
     }
 
@@ -1619,7 +1651,7 @@ class RentalSignedContractServiceTest extends TestCase
         $booking = $this->booking();
         $copy = $this->service->receiveCopy($booking, $this->asset(), $this->storedPdf(self::twoPagePdf()));
 
-        $this->assertFalse($this->service->reviewNeedsConfirmation($copy));
+        $this->assertNull($this->service->reviewConfirmation($copy));
         $this->countersignWithANewSignature($booking, $copy->id);
 
         $this->assertNotNull($this->documentRepository->findById($copy->id)?->reviewFileId);
@@ -1865,7 +1897,7 @@ class RentalSignedContractServiceTest extends TestCase
         $this->assertNull($service->finalContract($booking->id));
 
         $this->assertSame($kept['fileId'], $this->documentRepository->findById($copy->id)?->reviewFileId);
-        $this->countersignWithANewSignature($booking, $copy->id, $service);
+        $this->countersignWithANewSignature($booking, $copy->id, $service, true);
         $this->assertNotNull($service->finalContract($booking->id));
     }
 
@@ -2001,7 +2033,7 @@ class RentalSignedContractServiceTest extends TestCase
             $copy->fileId,
             \Tests\AnnotatedPdf::signatureFlattened('Lu et approuve, Jeanne Martin')
         );
-        $final = $this->countersignWithANewSignature($booking, $copy->id, $service);
+        $final = $this->countersignWithANewSignature($booking, $copy->id, $service, true);
 
         $this->assertTrue($kept['flattened']);
         $this->assertStringContainsString('Lu et approuve, Jeanne Martin', self::textOf($this->pathOf($final)));

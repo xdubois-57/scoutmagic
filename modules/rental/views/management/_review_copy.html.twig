@@ -12,7 +12,10 @@
   original. When the browser fails too, « Réessayer » starts again, and
   « Contresigner sans les annotations » keeps the pages as they are: the
   signature dialog then asks for the stronger confirmation it renders
-  hidden and disabled here (`confirmation_disabled`).
+  hidden and disabled here (`confirmation_disabled`). A copy the browser
+  prepared asks for a confirmation too, in its own words: the script puts
+  the sentence that fits (`data-confirm-pages`, `data-confirm-browser`,
+  _review_confirmation.html.twig) in the box's label.
 
   Rendered only for a PDF the review copy is not made of yet
   (`review.pdf` and no `review.reviewFileId`): a photo opens as it came,
@@ -23,6 +26,7 @@
   Requires `copy`, `review` (RentalSignedContractService::reviewState()),
   `asset`, `booking` and `dialog_id` (the countersignature dialog's id).
 #}
+{% import '@rental/management/_review_confirmation.html.twig' as confirmations %}
 {% if review and review.pdf and review.reviewFileId is null %}
     <div class="small mt-2" data-review-copy
          data-document-id="{{ copy.id }}"
@@ -32,7 +36,9 @@
          data-prepare-url="/mes-locations/copie-preparer"
          data-flatten-url="/mes-locations/copie-aplatie"
          data-worker-url="{{ asset('/assets/js/pdf-flatten-worker.js') }}"
-         data-mupdf-url="/assets/vendor/mupdf/mupdf.js">
+         data-mupdf-url="/assets/vendor/mupdf/mupdf.js"
+         data-confirm-pages="{{ confirmations.text('pages')|e('html_attr') }}"
+         data-confirm-browser="{{ confirmations.text('browser')|e('html_attr') }}">
         {{ csrf_field()|raw }}
         <output class="d-block mb-0" data-review-copy-status aria-live="polite" hidden></output>
         <div class="alert alert-warning py-2 px-3 mt-2 mb-0" data-review-copy-failed hidden>

@@ -300,9 +300,32 @@
     }
 
     /**
+     * Shows the dialog's confirmation in the words that fit the review copy
+     * — `pages` for the pages without their annotations, `browser` for pages
+     * a browser drew — or hides and disables it when there is none to give.
+     *
+     * @param {HTMLElement} area
+     * @param {HTMLElement} dialog
+     * @param {string|null} kind what the server says the copy asks to confirm
+     */
+    function confirm(area, dialog, kind) {
+        var confirmation = /** @type {HTMLElement|null} */ (dialog.querySelector('[data-signature-confirmation]'));
+        if (!confirmation) return;
+        var box = /** @type {HTMLInputElement|null} */ (confirmation.querySelector('input[type="checkbox"]'));
+        var label = confirmation.querySelector('label');
+        var text = kind === 'browser' ? area.dataset.confirmBrowser : area.dataset.confirmPages;
+        if (label && kind !== null && text) label.textContent = text;
+        confirmation.hidden = kind === null;
+        if (box) {
+            box.disabled = kind === null;
+            box.checked = false;
+        }
+    }
+
+    /**
      * The copy is ready: the dialog posts its id, the page's links open it,
      * and the confirmation appears when it is the pages without their
-     * annotations.
+     * annotations, or pages a browser drew.
      *
      * @param {HTMLElement} area
      * @param {any} prepared the server's answer
@@ -319,15 +342,7 @@
         if (dialog) {
             var field = /** @type {HTMLInputElement|null} */ (dialog.querySelector('input[name="review_file_id"]'));
             if (field) field.value = String(prepared.review_file_id);
-            var confirmation = /** @type {HTMLElement|null} */ (dialog.querySelector('[data-signature-confirmation]'));
-            if (confirmation) {
-                var box = /** @type {HTMLInputElement|null} */ (confirmation.querySelector('input[type="checkbox"]'));
-                confirmation.hidden = prepared.flattened !== false;
-                if (box) {
-                    box.disabled = prepared.flattened !== false;
-                    box.checked = false;
-                }
-            }
+            confirm(area, dialog, prepared.confirmation || null);
         }
         withDocument('[data-review-copy-open]', documentId).forEach(function (opener) {
             /** @type {HTMLAnchorElement} */ (opener).href = prepared.review_url;
@@ -363,8 +378,10 @@
                 return post(area.dataset.flattenUrl || '', body);
             })
             .then(function (kept) {
-                ready(area, kept, 'Votre navigateur a préparé la copie à contresigner : ouvrez-la et '
-                    + 'comparez-la à la copie reçue avant de contresigner.');
+                ready(area, kept, kept.confirmation === 'browser'
+                    ? 'Votre navigateur a préparé la copie à contresigner : ouvrez-la, comparez-la à la copie '
+                        + 'reçue, puis confirmez-le dans la fenêtre de contresignature.'
+                    : 'La copie à contresigner est prête.');
                 return null;
             });
     }

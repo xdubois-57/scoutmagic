@@ -13,7 +13,8 @@ const MARKUP = `
     <div data-review-copy data-document-id="41" data-asset-id="3" data-booking-id="9"
          data-dialog="countersign-41" data-prepare-url="/mes-locations/copie-preparer"
          data-flatten-url="/mes-locations/copie-aplatie" data-worker-url="/assets/js/pdf-flatten-worker.js?v=1"
-         data-mupdf-url="/assets/vendor/mupdf/mupdf.js">
+         data-mupdf-url="/assets/vendor/mupdf/mupdf.js"
+         data-confirm-pages="Phrase des pages sans annotations." data-confirm-browser="Phrase du navigateur.">
         <input type="hidden" name="_csrf_token" value="jeton">
         <output data-review-copy-status hidden></output>
         <div data-review-copy-failed hidden>
@@ -27,6 +28,7 @@ const MARKUP = `
             <input type="hidden" name="review_file_id" value="">
             <div data-signature-confirmation hidden>
                 <input type="checkbox" name="review_confirmed" value="1" required disabled>
+                <label>Phrase des pages sans annotations.</label>
             </div>
         </form>
     </div>`;
@@ -34,6 +36,11 @@ const MARKUP = `
 const READY = {
     success: true, state: 'ready', review_file_id: 77, review_url: '/files/revue',
     flattened: true, original_file_id: 140, original_url: '/files/original',
+};
+/** The copy the browser drew, kept: confirmed before it is countersigned. */
+const KEPT = {
+    success: true, state: 'ready', review_file_id: 88, review_url: '/files/aplatie',
+    flattened: true, confirmation: 'browser', original_file_id: 140, original_url: '/files/original',
 };
 const BROWSER = {
     success: true, state: 'browser', review_file_id: null, review_url: null,
@@ -178,7 +185,7 @@ describe('rental-review-copy.js', () => {
 
     it('flattens in the browser what the server cannot, sends it, and shows it beside the original', async () => {
         await load();
-        answers.push(BROWSER, { ...READY, review_file_id: 88, review_url: '/files/aplatie' });
+        answers.push(BROWSER, KEPT);
 
         click('[data-review-copy-open]');
         await settle();
@@ -205,11 +212,33 @@ describe('rental-review-copy.js', () => {
             ['Ouvrir la copie reçue telle quelle', '/files/original'],
         ]);
         expect(/** @type {HTMLInputElement} */ (document.querySelector('[name="review_file_id"]')).value).toBe('88');
+        // Pages a browser drew are confirmed before they are countersigned, in their own words.
+        const confirmation = /** @type {HTMLElement} */ (document.querySelector('[data-signature-confirmation]'));
+        const box = /** @type {HTMLInputElement} */ (confirmation.querySelector('input'));
+        expect(confirmation.hidden).toBe(false);
+        expect(box.disabled).toBe(false);
+        expect(box.checked).toBe(false);
+        expect(confirmation.querySelector('label')?.textContent).toBe('Phrase du navigateur.');
+        expect(status.textContent).toContain('confirmez-le dans la fenêtre de contresignature');
+    });
+
+    it('keeps the confirmation hidden when the server drew the copy the browser sent it', async () => {
+        await load();
+        answers.push(BROWSER, { ...READY, review_file_id: 66, review_url: '/files/ghostscript', confirmation: null });
+
+        click('[data-review-copy-open]');
+        await settle();
+
+        const confirmation = /** @type {HTMLElement} */ (document.querySelector('[data-signature-confirmation]'));
+        expect(confirmation.hidden).toBe(true);
+        expect(/** @type {HTMLInputElement} */ (confirmation.querySelector('input')).disabled).toBe(true);
+        expect(/** @type {HTMLElement} */ (document.querySelector('[data-review-copy-status]')).textContent)
+            .toContain('La copie à contresigner est prête.');
     });
 
     it('starts one preparation however often the link is clicked while it runs', async () => {
         await load();
-        answers.push(BROWSER, { ...READY, review_file_id: 88, review_url: '/files/aplatie' });
+        answers.push(BROWSER, KEPT);
 
         click('[data-review-copy-open]');
         const area = /** @type {HTMLElement} */ (document.querySelector('[data-review-copy]'));
@@ -224,7 +253,7 @@ describe('rental-review-copy.js', () => {
 
     it('finishes in the panel the page re-rendered while the copy was being prepared', async () => {
         await load();
-        answers.push(BROWSER, { ...READY, review_file_id: 88, review_url: '/files/aplatie' });
+        answers.push(BROWSER, KEPT);
 
         click('[data-review-copy-open]');
         // rental-booking.js replaces the panel meanwhile.
@@ -242,7 +271,7 @@ describe('rental-review-copy.js', () => {
 
     it('starts nothing twice from a panel re-rendered while the browser prepares the copy', async () => {
         await load();
-        answers.push(BROWSER, { ...READY, review_file_id: 88, review_url: '/files/aplatie' });
+        answers.push(BROWSER, KEPT);
         // The worker keeps working until it is told to answer below.
         workerAnswer = { type: 'progress', stage: 'flattening' };
 
@@ -304,7 +333,9 @@ describe('rental-review-copy.js', () => {
 
     it('countersigns the pages without their annotations only once the dialog\'s confirmation is given', async () => {
         await load();
-        answers.push({ ...READY, review_file_id: 99, review_url: '/files/pages', flattened: false });
+        answers.push({
+            ...READY, review_file_id: 99, review_url: '/files/pages', flattened: false, confirmation: 'pages',
+        });
 
         click('[data-review-copy-without]');
         await settle();
@@ -318,6 +349,7 @@ describe('rental-review-copy.js', () => {
         expect(/** @type {HTMLInputElement} */ (document.querySelector('[name="review_file_id"]')).value).toBe('99');
         expect(/** @type {HTMLElement} */ (document.querySelector('[data-review-copy-status]')).textContent)
             .toContain('sans ses annotations ni ses champs remplis');
+        expect(confirmation.querySelector('label')?.textContent).toBe('Phrase des pages sans annotations.');
     });
 
     it('says the server is unreachable rather than failing silently', async () => {

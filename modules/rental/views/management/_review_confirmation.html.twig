@@ -1,0 +1,15 @@
+{#
+  The sentence the countersignature dialog asks the manager to tick about
+  the review copy they opened (#1532, #1947), by what
+  RentalSignedContractService::reviewConfirmation() says it needs:
+  `pages` for the pages without their annotations, `browser` for pages a
+  browser drew. The script (rental-review-copy.js) switches between them
+  when the copy is prepared on the page.
+#}
+{% macro text(kind) -%}
+    {%- if kind == 'browser' -%}
+        J'ai ouvert la copie à contresigner, préparée par un navigateur, et je l'ai comparée à la copie reçue : je la contresigne telle qu'elle s'affiche.
+    {%- else -%}
+        J'ai ouvert la copie à contresigner et je la contresigne telle qu'elle s'affiche : ni le serveur ni mon navigateur n'ont pu y dessiner les annotations et les champs remplis de la copie reçue, qui n'y figurent pas.
+    {%- endif -%}
+{%- endmacro %}
