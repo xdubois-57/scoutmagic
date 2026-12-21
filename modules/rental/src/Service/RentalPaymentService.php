@@ -1045,6 +1045,17 @@ class RentalPaymentService
     public const SEARCH_JOURNAL_TYPE = 'rental_transfer_searched';
 
     /**
+     * How many attachments Finance may refuse an account in an hour before
+     * Rental stops asking: its own budget, apart from the searches', so that
+     * a manager who searched as often as allowed can still attach what the
+     * last search found.
+     */
+    public const REFUSED_ATTEMPTS_PER_HOUR = 20;
+
+    /** The journal entry a refused attachment writes, and what refuseWhenAttemptedTooOften() counts. */
+    public const REFUSED_JOURNAL_TYPE = 'rental_transfer_refused';
+
+    /**
      * Since when a credit can be this booking's payment (Q10): the day a
      * contract first went out — nobody pays a rental before being asked
      * to — and, before any, the day the request came in. Worked out from
@@ -1171,6 +1182,31 @@ class RentalPaymentService
     }
 
     /**
+     * The budget of refused attachments, counted from the journal like the
+     * searches' (refuseWhenSearchedTooOften()). Nobody to attribute the
+     * attempt to is refused.
+     *
+     * @throws RentalException
+     */
+    private function refuseWhenAttemptedTooOften(?int $actorUserAccountId): void
+    {
+        $refused = $actorUserAccountId === null
+            ? self::REFUSED_ATTEMPTS_PER_HOUR
+            : $this->journal->countForAccountSince(
+                'rental',
+                self::REFUSED_JOURNAL_TYPE,
+                $actorUserAccountId,
+                (new \DateTimeImmutable('-1 hour'))->format('Y-m-d H:i:s')
+            );
+        if ($refused >= self::REFUSED_ATTEMPTS_PER_HOUR) {
+            throw new RentalException(
+                'Trop de rapprochements refusés pour le moment : patientez une heure, ou adressez-vous à un '
+                . 'trésorier.'
+            );
+        }
+    }
+
+    /**
      * « Rapprocher un virement »: records one candidate credit as a
      * payment of this booking — **what it still expects**, and for a
      * treasurer or an administrator the whole transfer, even beyond what is
@@ -1184,9 +1220,10 @@ class RentalPaymentService
      * No e-mail: the renter is not necessarily the one who paid, and the
      * booking's page says the rest.
      *
-     * A refused attempt counts against the account's hourly budget of
-     * searches, as does the search itself — guessing credit ids to read what
-     * Finance refuses is the trial and error that budget exists for.
+     * Attempts Finance refuses count against an hourly budget of their own
+     * (REFUSED_ATTEMPTS_PER_HOUR) — guessing credit ids to read what Finance
+     * refuses is the trial and error the searches' budget exists for, and
+     * the attachment of what a search found is never held back by it.
      *
      * @throws RentalException
      */
@@ -1203,7 +1240,7 @@ class RentalPaymentService
         if ($receivableId === null || $this->receivables === null) {
             throw new RentalException("Les paiements de cette réservation ne sont pas suivis dans les Finances.");
         }
-        $this->refuseWhenSearchedTooOften($actorUserAccountId);
+        $this->refuseWhenAttemptedTooOften($actorUserAccountId);
 
         try {
             $this->receivables->reconcilePayment(
@@ -1216,13 +1253,13 @@ class RentalPaymentService
                 $actorRole
             );
         } catch (\Throwable $e) {
-            // A refused attempt counts against the same hourly budget as a
-            // search: Finance's refusals tell a credit that is reconciled, of
-            // the wrong direction or gone apart, and guessing ids must not be
+            // A refused attempt counts against an hourly budget of its own:
+            // Finance's refusals tell a credit that is reconciled, of the
+            // wrong direction or gone apart, and guessing ids must not be
             // free. Ids only (SECURITY.md §5).
             $this->journal->log(
                 'rental',
-                self::SEARCH_JOURNAL_TYPE,
+                self::REFUSED_JOURNAL_TYPE,
                 'info',
                 'Rapprochement refusé pour ' . $booking->reference,
                 ['booking_id' => $booking->id, 'refused' => true],

@@ -392,7 +392,7 @@ final class RentalPaymentTransferTest extends TestCase
         // No payment is recorded; the refused attempt is journaled, ids only, to be counted.
         $entries = $this->journalEntries();
         $this->assertCount(1, $entries);
-        $this->assertSame('rental_transfer_searched', $entries[0]['event_type']);
+        $this->assertSame('rental_transfer_refused', $entries[0]['event_type']);
         $this->assertSame(
             ['booking_id' => $this->booking->id, 'refused' => true],
             json_decode($entries[0]['context'], true)
@@ -402,13 +402,13 @@ final class RentalPaymentTransferTest extends TestCase
         )->fetchColumn());
     }
 
-    public function testRefusedAttemptsToReconcileUseUpTheHourlyBudgetOfSearches(): void
+    public function testRefusedAttemptsToReconcileHaveAnHourlyBudgetOfTheirOwn(): void
     {
-        $this->receivables->expects($this->exactly(RentalPaymentService::SEARCHES_PER_HOUR))
+        $this->receivables->expects($this->exactly(RentalPaymentService::REFUSED_ATTEMPTS_PER_HOUR))
             ->method('reconcilePayment')
             ->willThrowException(new FinanceException('Ce virement est déjà rapproché.'));
 
-        for ($i = 0; $i < RentalPaymentService::SEARCHES_PER_HOUR; $i++) {
+        for ($i = 0; $i < RentalPaymentService::REFUSED_ATTEMPTS_PER_HOUR; $i++) {
             try {
                 $this->service->reconcilePayment($this->booking, 100 + $i, 100000, $this->since(), 7);
                 $this->fail('Finance refused every attempt.');
@@ -420,8 +420,21 @@ final class RentalPaymentTransferTest extends TestCase
             $this->service->reconcilePayment($this->booking, 999, 100000, $this->since(), 7);
             $this->fail('the attempt beyond the limit reached Finance');
         } catch (RentalException $e) {
-            $this->assertStringContainsString('Trop de recherches', $e->getMessage());
+            $this->assertStringContainsString('Trop de rapprochements refusés', $e->getMessage());
         }
+    }
+
+    /** The last search of the hour is answered, and what it found can still be attached. */
+    public function testTheTwentiethSearchOfTheHourCanStillBeFollowedByItsAttachment(): void
+    {
+        $this->receivables->method('findPaymentCandidates')->willReturn([]);
+        $this->receivables->expects($this->once())->method('reconcilePayment');
+
+        for ($i = 0; $i < RentalPaymentService::SEARCHES_PER_HOUR; $i++) {
+            $this->service->paymentCandidates($this->booking, 100000 + $i, null, $this->since(), 7);
+        }
+
+        $this->service->reconcilePayment($this->booking, 91, 100000, $this->since(), 7);
     }
 
     public function testAReconciliationWithNobodyToAttributeItToIsRefused(): void
