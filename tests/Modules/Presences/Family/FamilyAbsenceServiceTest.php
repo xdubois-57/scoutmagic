@@ -267,7 +267,9 @@ final class FamilyAbsenceServiceTest extends TestCase
                 self::PARENT, $this->year, 42, $this->meeting, $this->basile, 'Mot', $this->at('2026-03-12 10:00')
             )->outcome
         );
-        self::assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM presences_family_notes')->fetchColumn());
+        $count = $this->pdo->prepare('SELECT COUNT(*) FROM presences_family_notes');
+        $count->execute();
+        self::assertSame(0, (int) $count->fetchColumn());
 
         $this->pdo->prepare("UPDATE calendar_calendars SET visibility = 'chief' WHERE id = ?")
             ->execute([$this->louveteauxCalendar]);

@@ -143,8 +143,9 @@ class SectionStaffAuthorizationService
      *
      * **Two years, which coincide except on an older record** (#1933).
      * $staffYearId is the year in which the caller must staff the section
-     * — the AUTHORIZATION year (ScoutYearResolver::getAuthorizationYear()),
-     * as for every other write since #1124. $recordYearId is the year the
+     * — the AUTHORIZATION year for a record of that year or an older one,
+     * the record's own year for a later one
+     * (ScoutYearResolver::staffYearForRecordOf()). $recordYearId is the year the
      * member-year belongs to, in which it is an animé of that section;
      * null means the same year. Asking "is it my section" in the record's
      * own year instead let a former animateur keep writing on the older

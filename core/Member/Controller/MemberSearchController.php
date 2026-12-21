@@ -215,7 +215,7 @@ class MemberSearchController extends AbstractController
         return $this->sectionStaffAuthorizationService->staffsAnimeMemberYear(
             AuthSession::getEmail() ?? '',
             AuthSession::getRole(),
-            $this->resolver->getAuthorizationYear()->id,
+            $this->resolver->staffYearForRecordOf($recordYearId),
             $memberYearId,
             $recordYearId
         );

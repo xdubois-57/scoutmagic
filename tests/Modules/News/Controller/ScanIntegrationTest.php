@@ -165,7 +165,10 @@ class ScanIntegrationTest extends TestCase
         $this->assertSame(404, $lookup->getStatusCode());
         $this->assertStringNotContainsString('Chamois', $lookup->getBody());
 
+        // 200, not a redirect: the picker, with only one event to offer,
+        // would otherwise send this session straight to it.
         $index = $this->controller()->index(new Request('GET', '/news/scan', [], [], [], []), []);
+        $this->assertSame(200, $index->getStatusCode());
         $this->assertStringNotContainsString('Souper du staff', $index->getBody());
 
         // The Staff d'U still holds the door.

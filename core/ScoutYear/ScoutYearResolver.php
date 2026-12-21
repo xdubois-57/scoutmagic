@@ -185,6 +185,29 @@ class ScoutYearResolver
     }
 
     /**
+     * The year a write on a member-year's record asks "is this section
+     * mine" in (issue #1933): the authorization year for a record of that
+     * year or an older one — whoever staffs the section today may correct
+     * its past — and the record's own year for a later one, so outgoing
+     * staff gain nothing over next year's roster. An unknown year is
+     * treated as later: the record's own year, the narrower question.
+     */
+    public function staffYearForRecordOf(int $recordYearId): int
+    {
+        $authorization = $this->getAuthorizationYear()->id;
+        if ($recordYearId === $authorization) {
+            return $authorization;
+        }
+        $record = $this->scoutYearService->findById($recordYearId);
+        $current = $this->scoutYearService->findById($authorization);
+        if ($record === null || $current === null || $record['start_date'] > $current['start_date']) {
+            return $recordYearId;
+        }
+
+        return $authorization;
+    }
+
+    /**
      * Whether the account behind this request may be served the staff
      * year, asked in that year rather than about the caller in general.
      *

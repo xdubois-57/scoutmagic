@@ -46,6 +46,7 @@ class MemberControllerScoutYearOffsetTest extends TestCase
     private EncryptionService $encryption;
     private int $scoutYearId;
     private int $pastYearId;
+    private int $nextYearId;
     private SettingService $settingService;
     private int $sectionId;
     private int $otherSectionId;
@@ -91,11 +92,16 @@ class MemberControllerScoutYearOffsetTest extends TestCase
             $this->resolver($memberYearRepo)
         );
 
-        // A past year first, then the one served: 2025-2026 → reference year 2025.
-        $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES ('2023-2024', '2023-09-01', '2024-08-31', 0)");
+        // A past year first, then the one served: 2025-2026 → reference
+        // year 2025, then the next one, prepared ahead of the transition.
+        $this->pdo->prepare('INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES (?, ?, ?, 0)')
+            ->execute(['2023-2024', '2023-09-01', '2024-08-31']);
         $this->pastYearId = (int) $this->pdo->lastInsertId();
         $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES ('2025-2026', '2025-09-01', '2026-08-31', 1)");
         $this->scoutYearId = (int) $this->pdo->lastInsertId();
+        $this->pdo->prepare('INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES (?, ?, ?, 0)')
+            ->execute(['2026-2027', '2026-09-01', '2027-08-31']);
+        $this->nextYearId = (int) $this->pdo->lastInsertId();
         $this->settingService->setInternal(ScoutYearResolver::SETTING_PUBLIC_YEAR, (string) $this->scoutYearId);
 
         $this->pdo->exec("INSERT INTO age_branches (desk_code, label, sort_order) VALUES ('LOU', 'Louveteaux', 2)");
@@ -378,6 +384,30 @@ class MemberControllerScoutYearOffsetTest extends TestCase
         $stmt = $this->pdo->prepare('SELECT scout_year_offset FROM member_years WHERE id = ?');
         $stmt->execute([$memberYearId]);
         $this->assertSame(1, (int) $stmt->fetchColumn());
+    }
+
+    /**
+     * #1933, the other direction: a record of a LATER year is still judged
+     * in its own year, so today's animateur of a section gains nothing over
+     * next year's roster, which its own staff keep.
+     */
+    public function testANextYearRecordIsJudgedInItsOwnYear(): void
+    {
+        $memberYearId = $this->createMemberYear('2014-01-01', $this->sectionId, $this->nextYearId);
+
+        $token = $this->startSessionWithCsrfToken();
+        $refused = $this->controller->updateScoutYearOffset(
+            $this->jsonRequest(['_csrf_token' => $token, 'offset' => 1]),
+            ['id' => (string) $memberYearId]
+        );
+        $this->assertSame(403, $refused->getStatusCode(), 'staffing the section only this year');
+
+        $this->staffMemberYear(self::CHIEF_EMAIL, $this->sectionId, $this->nextYearId);
+        $accepted = $this->controller->updateScoutYearOffset(
+            $this->jsonRequest(['_csrf_token' => $token, 'offset' => 1]),
+            ['id' => (string) $memberYearId]
+        );
+        $this->assertSame(200, $accepted->getStatusCode(), $accepted->getBody());
     }
 
     public function testAStaffMemberYearIsRefused(): void
