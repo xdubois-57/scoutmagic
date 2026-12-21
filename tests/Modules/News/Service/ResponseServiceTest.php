@@ -1237,6 +1237,57 @@ class ResponseServiceTest extends TestCase
         $this->editResponse($finance, $field, $responseId, '10', 'A@Test.com');
     }
 
+    /**
+     * Issue #1914, concurrent edits: the right to send is reserved by one
+     * conditional UPDATE. An edit that finds another request's reservation
+     * already made — however it got there — sends nothing.
+     */
+    public function testAnEditThatLosesTheRaceForTheConfirmationSendsNothing(): void
+    {
+        [$field, $responseId, $finance] = $this->payingResponseOfOneAdult();
+        $this->mailService->expects($this->never())->method('send');
+
+        // A concurrent edit of the same response has just reserved it.
+        $this->assertTrue($this->responseRepository->claimConfirmation(
+            $responseId,
+            5400,
+            ResponseService::CONFIRMATION_MIN_INTERVAL_SECONDS
+        ));
+        $this->editResponse($finance, $field, $responseId, '3');
+        $this->editResponse($finance, $field, $responseId, '10');
+    }
+
+    public function testTheReservationOfAConfirmationIsGrantedOnce(): void
+    {
+        [, $responseId] = $this->payingResponseOfOneAdult();
+        $interval = ResponseService::CONFIRMATION_MIN_INTERVAL_SECONDS;
+
+        $this->assertTrue($this->responseRepository->claimConfirmation($responseId, 3600, $interval));
+        $this->assertFalse($this->responseRepository->claimConfirmation($responseId, 3600, $interval));
+        $this->assertFalse($this->responseRepository->claimConfirmation($responseId, 5400, $interval));
+
+        $past = date('Y-m-d H:i:s', time() - $interval - 5);
+        $this->pdo->exec("UPDATE news_form_responses SET confirmation_sent_at = '{$past}'");
+        $this->assertTrue($this->responseRepository->claimConfirmation($responseId, 5400, $interval));
+    }
+
+    public function testAConfirmationThatDidNotLeaveGivesItsReservationBack(): void
+    {
+        [$field, $responseId, $finance] = $this->payingResponseOfOneAdult();
+        $this->mailService->expects($this->exactly(2))->method('send')
+            ->with($this->identicalTo('a@test.com'))
+            ->willReturnOnConsecutiveCalls(
+                $this->throwException(new MailException('down')),
+                null
+            );
+
+        $this->editResponse($finance, $field, $responseId, '10');
+        $this->assertNull($this->responseRepository->confirmationState($responseId)['amount_cents']);
+        // Nothing was announced, so the next edit is not held back by it.
+        $this->editResponse($finance, $field, $responseId, '3');
+        $this->assertSame(5400, $this->responseRepository->confirmationState($responseId)['amount_cents']);
+    }
+
     public function testASubmissionRecordsWhatItsConfirmationAnnounced(): void
     {
         $this->makeFormPaying();

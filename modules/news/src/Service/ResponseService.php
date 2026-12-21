@@ -1176,9 +1176,21 @@ class ResponseService
         // edit — never again within CONFIRMATION_MIN_INTERVAL_SECONDS of
         // the previous one, and never to announce the amount the previous
         // one already announced (an edit that flips a quantity back and
-        // forth would otherwise send one message per flip).
+        // forth would otherwise send one message per flip). The right to
+        // send is reserved by ONE conditional UPDATE before the message
+        // leaves, so edits racing each other cannot all pass the check.
         $cents = (int) round($total * 100);
-        if ($amountChanged && $article !== null && $this->confirmationIsDue($updated->id, $cents)) {
+        $before = $amountChanged && $article !== null
+            ? $this->responseRepository->confirmationState($updated->id)
+            : null;
+        if (
+            $before !== null
+            && $this->responseRepository->claimConfirmation(
+                $updated->id,
+                $cents,
+                self::CONFIRMATION_MIN_INTERVAL_SECONDS
+            )
+        ) {
             try {
                 $changedContact = EncryptionService::normalizeEmailForIndex($contactEmail)
                     !== EncryptionService::normalizeEmailForIndex($response->contactEmail);
@@ -1190,8 +1202,9 @@ class ResponseService
                     $total,
                     $changedContact ? $response->contactEmail : null
                 );
-                $this->responseRepository->markConfirmationSent($updated->id, $cents);
             } catch (MailException $e) {
+                // Nothing left: the next edit may try again.
+                $this->responseRepository->releaseConfirmation($updated->id, $cents, $before);
                 $this->journalService?->log(
                     'news',
                     'confirmation_email_failed',
@@ -1481,25 +1494,6 @@ class ResponseService
         }
 
         return MemberAnswer::encode($deskIds);
-    }
-
-    /**
-     * Whether an edit that moved the amount due may send a new confirmation
-     * (issue #1914): the last one is old enough, and announced another
-     * amount than the one now due.
-     */
-    private function confirmationIsDue(int $responseId, int $amountCents): bool
-    {
-        $last = $this->responseRepository->confirmationState($responseId);
-        if ($last['amount_cents'] === $amountCents) {
-            return false;
-        }
-        if ($last['sent_at'] === null) {
-            return true;
-        }
-        $sentAt = strtotime($last['sent_at']);
-
-        return $sentAt === false || time() - $sentAt >= self::CONFIRMATION_MIN_INTERVAL_SECONDS;
     }
 
     /**
