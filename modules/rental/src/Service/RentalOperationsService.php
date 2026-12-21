@@ -179,6 +179,13 @@ class RentalOperationsService
             }
 
             $this->recordStatusChange($booking, $target, $actorMemberId);
+
+            // Pending from this commit on, so a request that dies before
+            // Finance is told still leaves the booking on « À traiter »
+            // (#1966, N8).
+            if ($target->isAbandoned()) {
+                $this->paymentService?->expectReceivableAt($booking->id, 0);
+            }
         });
 
         // Refused, cancelled or expired: nothing is owed any more, and what

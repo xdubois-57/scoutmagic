@@ -97,6 +97,29 @@ class BookingAttentionTest extends TestCase
         }
     }
 
+    /**
+     * A receivable Finance has not confirmed puts even a final booking on
+     * the list, beside whatever else applies (#1966, D12 a).
+     */
+    public function testAPendingReceivableIsWorkOnAnyBooking(): void
+    {
+        $cancelled = BookingAttention::of($this->booking(BookingStatus::CANCELLED), pendingReceivableCents: 0);
+        $this->assertNotNull($cancelled);
+        $this->assertSame([AttentionReason::RECEIVABLE_PENDING], $cancelled->reasons);
+        $this->assertSame(['À faire : créance à ramener à 0,00 € dans les Finances'], $cancelled->lines());
+
+        $received = BookingAttention::of($this->booking(BookingStatus::RECEIVED), pendingReceivableCents: 30000);
+        $this->assertNotNull($received);
+        $this->assertSame([AttentionReason::STATUS, AttentionReason::RECEIVABLE_PENDING], $received->reasons);
+        $this->assertSame('À faire : créance à ramener à 300,00 € dans les Finances', $received->lines()[1]);
+
+        $listed = BookingAttention::from(
+            [$this->booking(BookingStatus::CLOSED, 7)],
+            [7 => ['next' => null, 'deadline' => null, 'pending_receivable' => 0]]
+        );
+        $this->assertCount(1, $listed);
+    }
+
     // ── The list, and the figure above it ───────────────────────────────
 
     public function testTheListKeepsTheOrderItWasGivenAndDropsWhatIsNotWaiting(): void

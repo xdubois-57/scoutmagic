@@ -870,6 +870,8 @@ class RentalBookingService implements OccupancyProvider
         // in progress land together (#927, chantier §2.3), and the booking's
         // history says it like any other end (#1966, N3).
         $this->cancelModificationInProgress($booking->id, $now);
+        // Pending from this commit on (#1966, N8).
+        $this->paymentService?->expectReceivableAt($booking->id, 0);
         $this->bookingAudit?->record(
             $booking->id,
             BookingAudit::STATUS_CHANGED,

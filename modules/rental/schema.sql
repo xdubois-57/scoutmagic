@@ -574,6 +574,14 @@ CREATE TABLE IF NOT EXISTS rental_bookings (
     -- group and their damage, so it is personal data in practice and is
     -- encrypted like every other such field.
     security_deposit_note_encrypted BLOB NULL,
+    -- The amount the receivable was to be brought to — 0 after an
+    -- abandon, the kept amount after a settlement — when Finance did not
+    -- confirm it (#1966, D12 a), and since when. Set by
+    -- RentalPaymentService::bringTo() on a failure, cleared once Finance
+    -- reads that amount back; while set, the booking is on « À traiter »
+    -- and its page offers « Réessayer ».
+    receivable_pending_cents INT UNSIGNED NULL,
+    receivable_pending_since DATETIME NULL,
 
     -- ── The stay (§6.21, §6.23) ──────────────────────────────────────
     -- The version counter for this booking's settlements. Forward-only,

@@ -378,4 +378,48 @@ class RentalTrackingPaymentTest extends TestCase
         $this->assertStringNotContainsString('data-renter-payment-communication', $body);
         $this->assertStringNotContainsString('Utilisez toujours la communication', $body);
     }
+    /**
+     * Cancelled, and Finance did not follow: the renter is asked for
+     * nothing — no amount, no QR, no « pour l'instant », no communication
+     * to use — and what they paid is still owed back (#1966, D12 a).
+     */
+    public function testACancelledBookingIsAskedNothingEvenWhenFinanceDidNotFollow(): void
+    {
+        $booking = $this->createBooking();
+        $communication = $this->raiseReceivable($booking['id']);
+        $this->pdo->exec(
+            "CREATE TRIGGER refuse_amount BEFORE UPDATE OF amount_due_cents ON finance_expected_receivables
+             BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        );
+        $this->bookingRepository->setStatus(
+            $booking['id'],
+            \Modules\Rental\Booking\BookingStatus::CANCELLED,
+            new \DateTimeImmutable()
+        );
+        $fresh = $this->bookingRepository->findById($booking['id']);
+        $this->assertNotNull($fresh);
+        $this->assertFalse($this->payments->abandonAmount($fresh));
+
+        $body = $this->track($booking);
+        $this->assertStringContainsString("Aucun paiement n'est attendu.</p>", $body);
+        $this->assertStringNotContainsString("pour l'instant", $body);
+        $this->assertStringNotContainsString('data:image/png', $body);
+        $this->assertStringNotContainsString('data-renter-payment-communication', $body);
+
+        (new TransactionRepository($this->pdo, $this->encryption))->create(
+            $this->accountId,
+            FinanceTestHelper::createScoutYear($this->pdo, '2026-2027', '2026-09-01', '2027-08-31'),
+            null,
+            '2027-01-20',
+            'Virement ' . $communication,
+            250.00,
+            null,
+            null,
+            'import',
+            null
+        );
+        $body = $this->track($booking);
+        $this->assertStringContainsString('Vous avez versé 250,00 € de plus que le montant attendu', $body);
+        $this->assertStringNotContainsString('data:image/png', $body);
+    }
 }

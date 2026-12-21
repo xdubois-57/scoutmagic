@@ -244,6 +244,83 @@ class RentalPaymentRepository
     }
 
     /**
+     * The receivable did not reach $cents in Finance (#1966, D12 a): kept
+     * until it does, so « À traiter » and the booking's page can say so.
+     * The first failure's date stays on a repeated one.
+     */
+    public function recordPendingReceivable(int $bookingId, int $cents, \DateTimeImmutable $at): void
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE rental_bookings
+                SET receivable_pending_cents = ?,
+                    receivable_pending_since = COALESCE(receivable_pending_since, ?),
+                    updated_at = ?
+              WHERE id = ?'
+        );
+        $stmt->execute([$cents, $at->format('Y-m-d H:i:s'), $at->format('Y-m-d H:i:s'), $bookingId]);
+    }
+
+    /** Finance read the amount back: nothing is pending any more. */
+    public function clearPendingReceivable(int $bookingId): void
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE rental_bookings SET receivable_pending_cents = NULL, receivable_pending_since = NULL,
+                    updated_at = ?
+              WHERE id = ? AND receivable_pending_cents IS NOT NULL'
+        );
+        $stmt->execute([(new \DateTimeImmutable())->format('Y-m-d H:i:s'), $bookingId]);
+    }
+
+    /**
+     * The amount Finance has not confirmed for this booking, and since
+     * when, or null when nothing is pending.
+     *
+     * @return array{cents: int, since: string}|null
+     */
+    public function pendingReceivable(int $bookingId): ?array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT receivable_pending_cents, receivable_pending_since FROM rental_bookings WHERE id = ?'
+        );
+        $stmt->execute([$bookingId]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if ($row === false || $row['receivable_pending_cents'] === null) {
+            return null;
+        }
+
+        return [
+            'cents' => (int) $row['receivable_pending_cents'],
+            'since' => (string) $row['receivable_pending_since'],
+        ];
+    }
+
+    /**
+     * The same, for many bookings in one query — what « À traiter » reads.
+     *
+     * @param list<int> $bookingIds
+     * @return array<int, int> pending amount by booking id, only those pending
+     */
+    public function pendingReceivables(array $bookingIds): array
+    {
+        if ($bookingIds === []) {
+            return [];
+        }
+        $stmt = $this->pdo->prepare(
+            'SELECT id, receivable_pending_cents FROM rental_bookings
+              WHERE receivable_pending_cents IS NOT NULL
+                AND id IN (' . implode(',', array_fill(0, count($bookingIds), '?')) . ')'
+        );
+        $stmt->execute($bookingIds);
+
+        $pending = [];
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $pending[(int) $row['id']] = (int) $row['receivable_pending_cents'];
+        }
+
+        return $pending;
+    }
+
+    /**
      * Records a return, by hand — Finance reconciles incoming transfers,
      * not outgoing ones, so nothing can detect this from a bank statement
      * (§6.20).
