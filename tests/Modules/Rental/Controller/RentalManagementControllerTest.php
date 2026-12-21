@@ -7890,9 +7890,11 @@ class RentalManagementControllerTest extends TestCase
         $this->assertStringContainsString('Rapproché à la main par Marie Dubois, le', $page);
         $this->assertStringContainsString('action="/mes-locations/virement-detacher"', $page);
         $this->assertStringContainsString(
-            'data-confirm="Détacher ce virement de 367,50 € (ETHIAS SA, 05/10/2030) de LOC-A2B3C4 ?',
+            'data-confirm="Détacher ce virement de 367,50 € du 05/10/2030 de LOC-A2B3C4 ?',
             $page
         );
+        // Attached by hand, the movement shows neither the payer nor the bank's text (issue #1930).
+        $this->assertStringNotContainsString('ETHIAS', $page);
         // The automatic payment carries no « Détacher ».
         $this->assertSame(1, substr_count($page, 'action="/mes-locations/virement-detacher"'));
 
