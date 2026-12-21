@@ -63,8 +63,11 @@ if (!baseURL) {
 /**
  * Chromium launch overrides, assembled from the environment opt-ins
  * (E2E_CHROMIUM_EXECUTABLE, E2E_PROXY_SERVER, E2E_IGNORE_HTTPS_ERRORS).
- * Returns an empty object when none is set, so the project definition is
- * byte-identical to what it was before any existed.
+ * The fake camera (`--use-fake-device-for-media-stream`, and the fake prompt
+ * that grants it) is always on: the door screen's scenario opens a real
+ * `getUserMedia` stream against the site's real Permissions-Policy (issue
+ * #1939), and no scenario depends on a camera being absent — those that
+ * need a refusal stub `getUserMedia` themselves.
  *
  * @returns {{launchOptions?: import('@playwright/test').LaunchOptions, proxy?: {server: string}}}
  */
@@ -79,7 +82,7 @@ function launchArguments() {
     }
 
     /** @type {string[]} */
-    const args = [];
+    const args = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'];
 
     if (process.env.E2E_PROXY_SERVER) {
         use.proxy = { server: process.env.E2E_PROXY_SERVER };
@@ -112,9 +115,7 @@ function launchArguments() {
         args.push('--ignore-certificate-errors');
     }
 
-    if (args.length > 0) {
-        launchOptions.args = args;
-    }
+    launchOptions.args = args;
 
     if (Object.keys(launchOptions).length > 0) {
         use.launchOptions = launchOptions;

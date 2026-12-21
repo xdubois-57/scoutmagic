@@ -153,6 +153,63 @@ final class MailAuthenticationResults
     }
 
     /**
+     * Why a sender is, or is not, verified (issue #1964): the reading kept
+     * beside {@see self::senderVerified()}, for a screen to say.
+     *
+     * **It decides nothing.** It is {@see SenderAuthentication::Verified}
+     * exactly when senderVerified() answers true — it asks it — so the trust
+     * rules live in one place and the two can never disagree. For everything
+     * else it reads the same topmost `Authentication-Results`, and only
+     * that one, for the same reason (the lines below it may be the sender's
+     * own):
+     *
+     * - no such header, a readable one that names no SPF, DKIM or DMARC
+     *   result (a bare `auth=pass` is the SMTP login, not the sender's
+     *   domain), or one whose SPF/DKIM/DMARC results are all absent:
+     *   {@see SenderAuthentication::Unreported};
+     * - an SPF, DKIM or DMARC result of `fail`, `softfail` or `permerror`,
+     *   with no sufficient proof beside it (senderVerified() is false by
+     *   then): {@see SenderAuthentication::Failed}. A secondary signature
+     *   failing while another proof is sufficient never gets here — the
+     *   sender is verified;
+     * - results that are there but prove nothing — `none`, `neutral`, a
+     *   `pass` not aligned with the `From:` domain, `temperror` — or a
+     *   header that cannot be read the way its writer wrote it:
+     *   {@see SenderAuthentication::Inconclusive}.
+     */
+    public static function senderAuthentication(?string $rawHeaders, string $fromEmail): SenderAuthentication
+    {
+        if (self::senderVerified($rawHeaders, $fromEmail)) {
+            return SenderAuthentication::Verified;
+        }
+
+        $topmost = self::unfoldAll((string) $rawHeaders, 'Authentication-Results')[0] ?? null;
+        if ($topmost === null) {
+            return SenderAuthentication::Unreported;
+        }
+        $results = self::resultsOf($topmost);
+        if ($results === null) {
+            return SenderAuthentication::Inconclusive;
+        }
+
+        $about = array_values(array_filter(
+            $results,
+            static fn(array $r): bool => in_array($r['method'], ['spf', 'dkim', 'dmarc'], true)
+        ));
+        if ($about === []) {
+            return SenderAuthentication::Unreported;
+        }
+
+        foreach ($about as $result) {
+            if (in_array($result['verdict'], ['fail', 'softfail', 'permerror'], true)) {
+                return SenderAuthentication::Failed;
+            }
+        }
+
+        return SenderAuthentication::Inconclusive;
+    }
+
+    /**
      * The `method=result` entries of one header, with their `ptype.property=value`
      * pairs (RFC 8601).
      *

@@ -85,8 +85,7 @@ class BatchDepositService
      *
      * @return int the new batch's id
      *
-     * @throws PageCountMismatchException when the arithmetic does not fall right
-     * @throws AttestationsException      on anything else the reader or the cut refuses
+     * @throws AttestationsException when the reader or the cut refuses the file
      */
     public function deposit(
         string $pdfPath,

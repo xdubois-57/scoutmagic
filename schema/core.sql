@@ -2055,6 +2055,11 @@ CREATE TABLE IF NOT EXISTS mail_providers (
     -- link, the token lives fifteen minutes.
     batch_size INT UNSIGNED NOT NULL DEFAULT 50,
     batch_interval_minutes INT UNSIGNED NOT NULL DEFAULT 10,
+    -- 1 when this relay signs the message itself and the site adds no
+    -- DKIM signature of its own to what it hands it (issue #1962). 0 by
+    -- default, so a relay stored before the column keeps the site's
+    -- signature. Read per attempt by TransportConfigurator.
+    dkim_delegated TINYINT(1) NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uniq_mail_providers_secret_prefix (secret_prefix)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

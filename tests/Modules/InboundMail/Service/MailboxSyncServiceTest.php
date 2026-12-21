@@ -10,6 +10,7 @@ use Core\File\UploadHandler;
 use Core\Image\PhotoNormalizer;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
+use Core\Mail\SenderAuthentication;
 use Core\Security\EncryptionService;
 use Core\Security\HtmlSanitizer;
 use Modules\InboundMail\Api\AnalysisResult;
@@ -151,7 +152,8 @@ class MailboxSyncServiceTest extends TestCase
         string $from = 'jeanne@example.be',
         string $messageId = 'msg-1@example.be',
         string $folder = 'INBOX',
-        string $body = 'Bonjour, est-ce libre ?'
+        string $body = 'Bonjour, est-ce libre ?',
+        array $extraHeaders = []
     ): void {
         $this->client->addRawMessage($folder, $uid, InboundMailTestHelper::rawMessage([
             'From' => 'Jeanne Martin <' . $from . '>',
@@ -160,7 +162,7 @@ class MailboxSyncServiceTest extends TestCase
             'Message-ID' => '<' . $messageId . '>',
             'Date' => 'Mon, 12 Jul 2027 09:30:00 +0200',
             'Content-Type' => 'text/plain; charset=UTF-8',
-        ], $body));
+        ] + $extraHeaders, $body));
     }
 
     /**
@@ -198,6 +200,63 @@ class MailboxSyncServiceTest extends TestCase
     private function countMessages(): int
     {
         return (int) $this->pdo->query('SELECT COUNT(*) FROM inbound_messages')->fetchColumn();
+    }
+
+    /**
+     * Issue #1964: the reading is decided once, on arrival, from the header
+     * block, and stored beside the flag — « non renseignée », « non
+     * concluante » and « échec » do not collapse into one « non vérifié », and
+     * none of them is ever trusted.
+     */
+    public function testTheReasonASenderIsNotVerifiedIsStoredWithTheMessage(): void
+    {
+        $this->registry->register($this->claimEverything());
+        $this->service = $this->createSyncService(journal: new JournalService(new JournalRepository($this->pdo)));
+        $cases = [
+            'verifie@example.be' => ['dmarc=pass header.from=example.be', true, SenderAuthentication::Verified],
+            'rien@example.be' => ['auth=pass smtp.auth=sonde@example.be', false, SenderAuthentication::Unreported],
+            'neutre@example.be' => [
+                'spf=neutral smtp.mailfrom=x@example.be',
+                false,
+                SenderAuthentication::Inconclusive,
+            ],
+            'echec@example.be' => ['dmarc=fail header.from=example.be', false, SenderAuthentication::Failed],
+        ];
+        $uid = 10;
+        foreach ($cases as $messageId => [$result]) {
+            $this->addMessage($uid++, messageId: $messageId, extraHeaders: [
+                'Authentication-Results' => 'mx.unite.be; ' . $result,
+            ]);
+        }
+
+        $this->sync();
+
+        foreach ($cases as $messageId => [, $verified, $reading]) {
+            $id = (int) $this->messageRepository->findIdByMessageId($this->mailboxId, $messageId);
+            $message = $this->messageRepository->findAnyForAnalysis($id);
+            $this->assertNotNull($message, $messageId);
+            $this->assertSame($verified, $message->senderVerified, $messageId);
+            $this->assertSame($reading, $message->senderAuthentication, $messageId);
+            $this->assertSame(!$verified, $message->senderUnverified(), $messageId);
+        }
+    }
+
+    /** A message stored before the reading existed: no cause is deduced from the old flag. */
+    public function testAMessageStoredBeforeTheReadingExistedIsUnknownAndNeverAFailure(): void
+    {
+        $this->registry->register($this->claimEverything());
+        $this->service = $this->createSyncService(journal: new JournalService(new JournalRepository($this->pdo)));
+        $this->addMessage(10, messageId: 'ancien@example.be');
+        $this->sync();
+        $id = (int) $this->messageRepository->findIdByMessageId($this->mailboxId, 'ancien@example.be');
+        $this->pdo->exec('UPDATE inbound_messages SET sender_auth = NULL, sender_verified = 0');
+
+        $message = $this->messageRepository->findAnyForAnalysis($id);
+
+        $this->assertNotNull($message);
+        $this->assertSame(SenderAuthentication::Unknown, $message->senderAuthentication);
+        $this->assertTrue($message->senderUnverified());
+        $this->assertSame('Expéditeur non vérifié', $message->senderAuthenticationLabel());
     }
 
     public function testScheduledFailuresJournalOnlyTransitionsAndRecovery(): void
@@ -511,7 +570,8 @@ class MailboxSyncServiceTest extends TestCase
                 bool $senderVerified = false,
                 ?\DateTimeImmutable $receivedAt = null,
                 bool $attachmentsPending = false,
-                ?\DateTimeImmutable $claimedAt = null
+                ?\DateTimeImmutable $claimedAt = null,
+                ?\Core\Mail\SenderAuthentication $senderAuthentication = null
             ): int {
                 if ($messageId === 'refuse@example.be') {
                     throw new \PDOException(
@@ -522,7 +582,7 @@ class MailboxSyncServiceTest extends TestCase
                 return parent::create(
                     $mailboxId, $folder, $uidValidity, $imapUid, $messageId, $inReplyTo, $subject, $fromEmail,
                     $fromName, $bodyText, $bodyHtml, $sentAt, $toEmails, $isBulk, $rawHeaders, $direction,
-                    $senderVerified, $receivedAt, $attachmentsPending, $claimedAt
+                    $senderVerified, $receivedAt, $attachmentsPending, $claimedAt, $senderAuthentication
                 );
             }
         };
@@ -768,7 +828,8 @@ class MailboxSyncServiceTest extends TestCase
                 bool $senderVerified = false,
                 ?\DateTimeImmutable $receivedAt = null,
                 bool $attachmentsPending = false,
-                ?\DateTimeImmutable $claimedAt = null
+                ?\DateTimeImmutable $claimedAt = null,
+                ?\Core\Mail\SenderAuthentication $senderAuthentication = null
             ): int {
                 if ($this->busy) {
                     $e = new \PDOException('SQLSTATE[' . $this->errorInfo[0] . ']: ' . $this->errorInfo[2]);
@@ -779,7 +840,7 @@ class MailboxSyncServiceTest extends TestCase
                 return parent::create(
                     $mailboxId, $folder, $uidValidity, $imapUid, $messageId, $inReplyTo, $subject, $fromEmail,
                     $fromName, $bodyText, $bodyHtml, $sentAt, $toEmails, $isBulk, $rawHeaders, $direction,
-                    $senderVerified, $receivedAt, $attachmentsPending, $claimedAt
+                    $senderVerified, $receivedAt, $attachmentsPending, $claimedAt, $senderAuthentication
                 );
             }
         };

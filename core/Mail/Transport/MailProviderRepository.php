@@ -13,7 +13,8 @@ use PDO;
 /**
  * `mail_providers` — the stored half of a relay (ARCHITECTURE.md §8.106).
  *
- * Name, quota and cadence. Never a host, never a credential: those live
+ * Name, quota, cadence and whether the relay signs for the site (issue
+ * #1962). Never a host, never a credential: those live
  * in `secrets.enc` and are read by `ProviderConnections`.
  */
 final class MailProviderRepository
@@ -24,12 +25,12 @@ final class MailProviderRepository
 
     /**
      * @return array<int, array{id: int, name: string, secret_prefix: string, daily_quota: int|null,
-     *     batch_size: int, batch_interval_minutes: int}>
+     *     batch_size: int, batch_interval_minutes: int, dkim_delegated: bool}>
      */
     public function findAll(): array
     {
         $statement = $this->pdo->query(
-            'SELECT id, name, secret_prefix, daily_quota, batch_size, batch_interval_minutes
+            'SELECT id, name, secret_prefix, daily_quota, batch_size, batch_interval_minutes, dkim_delegated
              FROM mail_providers ORDER BY id'
         );
 
@@ -40,12 +41,12 @@ final class MailProviderRepository
 
     /**
      * @return array{id: int, name: string, secret_prefix: string, daily_quota: int|null,
-     *     batch_size: int, batch_interval_minutes: int}|null
+     *     batch_size: int, batch_interval_minutes: int, dkim_delegated: bool}|null
      */
     public function findById(int $id): ?array
     {
         $statement = $this->pdo->prepare(
-            'SELECT id, name, secret_prefix, daily_quota, batch_size, batch_interval_minutes
+            'SELECT id, name, secret_prefix, daily_quota, batch_size, batch_interval_minutes, dkim_delegated
              FROM mail_providers WHERE id = ?'
         );
         $statement->execute([$id]);
@@ -65,12 +66,12 @@ final class MailProviderRepository
      * empty for the life of the installation.
      *
      * @return array{id: int, name: string, secret_prefix: string, daily_quota: int|null,
-     *     batch_size: int, batch_interval_minutes: int}|null
+     *     batch_size: int, batch_interval_minutes: int, dkim_delegated: bool}|null
      */
     public function findBySecretPrefix(string $secretPrefix): ?array
     {
         $statement = $this->pdo->prepare(
-            'SELECT id, name, secret_prefix, daily_quota, batch_size, batch_interval_minutes
+            'SELECT id, name, secret_prefix, daily_quota, batch_size, batch_interval_minutes, dkim_delegated
              FROM mail_providers WHERE secret_prefix = ?'
         );
         $statement->execute([$secretPrefix]);
@@ -101,11 +102,13 @@ final class MailProviderRepository
         ?int $dailyQuota,
         int $batchSize,
         int $batchIntervalMinutes,
-        ?string $secretPrefix = null
+        ?string $secretPrefix = null,
+        bool $dkimDelegated = false
     ): int {
         $statement = $this->pdo->prepare(
-            'INSERT INTO mail_providers (name, secret_prefix, daily_quota, batch_size, batch_interval_minutes)
-             VALUES (?, ?, ?, ?, ?)'
+            'INSERT INTO mail_providers
+                (name, secret_prefix, daily_quota, batch_size, batch_interval_minutes, dkim_delegated)
+             VALUES (?, ?, ?, ?, ?, ?)'
         );
         $statement->execute([
             $name,
@@ -113,6 +116,7 @@ final class MailProviderRepository
             $dailyQuota,
             $batchSize,
             $batchIntervalMinutes,
+            $dkimDelegated ? 1 : 0,
         ]);
         $id = (int) $this->pdo->lastInsertId();
 
@@ -125,14 +129,38 @@ final class MailProviderRepository
         return $id;
     }
 
-    public function update(int $id, string $name, ?int $dailyQuota, int $batchSize, int $batchIntervalMinutes): void
-    {
+    /**
+     * Save a provider's stored half.
+     *
+     * A null `$dkimDelegated` leaves the stored choice as it is: a caller
+     * that does not ask about the signature must not turn a relay's
+     * delegation off by omission (issue #1962).
+     */
+    public function update(
+        int $id,
+        string $name,
+        ?int $dailyQuota,
+        int $batchSize,
+        int $batchIntervalMinutes,
+        ?bool $dkimDelegated = null
+    ): void {
+        if ($dkimDelegated === null) {
+            $statement = $this->pdo->prepare(
+                'UPDATE mail_providers
+                 SET name = ?, daily_quota = ?, batch_size = ?, batch_interval_minutes = ?
+                 WHERE id = ?'
+            );
+            $statement->execute([$name, $dailyQuota, $batchSize, $batchIntervalMinutes, $id]);
+
+            return;
+        }
+
         $statement = $this->pdo->prepare(
             'UPDATE mail_providers
-             SET name = ?, daily_quota = ?, batch_size = ?, batch_interval_minutes = ?
+             SET name = ?, daily_quota = ?, batch_size = ?, batch_interval_minutes = ?, dkim_delegated = ?
              WHERE id = ?'
         );
-        $statement->execute([$name, $dailyQuota, $batchSize, $batchIntervalMinutes, $id]);
+        $statement->execute([$name, $dailyQuota, $batchSize, $batchIntervalMinutes, $dkimDelegated ? 1 : 0, $id]);
     }
 
     public function delete(int $id): void
@@ -144,7 +172,7 @@ final class MailProviderRepository
     /**
      * @param array<string, mixed> $row
      * @return array{id: int, name: string, secret_prefix: string, daily_quota: int|null,
-     *     batch_size: int, batch_interval_minutes: int}
+     *     batch_size: int, batch_interval_minutes: int, dkim_delegated: bool}
      */
     private function hydrate(array $row): array
     {
@@ -155,6 +183,7 @@ final class MailProviderRepository
             'daily_quota' => $row['daily_quota'] === null ? null : (int) $row['daily_quota'],
             'batch_size' => (int) $row['batch_size'],
             'batch_interval_minutes' => (int) $row['batch_interval_minutes'],
+            'dkim_delegated' => (int) $row['dkim_delegated'] === 1,
         ];
     }
 }

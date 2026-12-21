@@ -3600,6 +3600,58 @@ class OutboundMailControllerTest extends TestCase
         $this->assertSame(2, $row['batch_interval_minutes']);
     }
 
+    /**
+     * The relay's DKIM delegation (issue #1962): offered on a relay's form
+     * with its help sentence, ticked or not as stored, and saved both ways —
+     * an unticked box is absent from the POST, which must read as « no ».
+     */
+    public function testTheDkimDelegationIsOfferedAndSavedBothWays(): void
+    {
+        $id = $this->providers->create('Brevo', null, 50, 10);
+        $form = fn(): string => html_entity_decode(
+            (string) $this->controller->editForm($this->getRequest(), ['id' => (string) $id])->getBody()
+        );
+
+        $this->assertStringContainsString('Déléguer la signature DKIM au fournisseur SMTP', $form());
+        $this->assertStringContainsString(
+            "Activez cette option si votre fournisseur signe déjà les messages avec une clé DKIM valide pour",
+            $form()
+        );
+        $this->assertDoesNotMatchRegularExpression('/name="dkim_delegated"[^>]*checked/', $form());
+
+        $fields = ['name' => 'Brevo', 'host' => 'smtp.brevo.test', 'port' => '587'];
+        $this->controller->update($this->formRequest($fields + ['dkim_delegated' => '1']), ['id' => (string) $id]);
+        $this->assertTrue($this->providers->findById($id)['dkim_delegated'] ?? null);
+        $this->assertMatchesRegularExpression('/name="dkim_delegated"[^>]*checked/', $form());
+
+        $this->controller->update($this->formRequest($fields), ['id' => (string) $id]);
+        $this->assertFalse($this->providers->findById($id)['dkim_delegated'] ?? null);
+    }
+
+    public function testTheLocalSendOffersNoDkimDelegation(): void
+    {
+        $body = (string) $this->controller->editForm($this->getRequest(), ['id' => '0'])->getBody();
+
+        $this->assertStringNotContainsString('dkim_delegated', $body);
+    }
+
+    /**
+     * The page that shows the key says which relays it does not sign for —
+     * and does not claim they sign (issue #1962).
+     */
+    public function testTheAuthenticationPageNamesTheRelaysThatSignThemselves(): void
+    {
+        $this->providers->create('Brevo', null, 50, 10, dkimDelegated: true);
+        $this->providers->create('Relais école', null, 50, 10);
+
+        $body = html_entity_decode((string) $this->controller->authentication($this->getRequest(), [])->getBody());
+
+        $this->assertStringContainsString('Signature déléguée au fournisseur pour', $body);
+        $this->assertStringContainsString('<strong>Brevo</strong>', $body);
+        $this->assertStringNotContainsString('<strong>Relais école</strong>', $body);
+        $this->assertStringContainsString('ne vérifie pas que ces fournisseurs signent', $body);
+    }
+
     public function testSavingAProviderThatIsGoneIsRefusedRatherThanRecreatingIt(): void
     {
         $response = $this->controller->update(

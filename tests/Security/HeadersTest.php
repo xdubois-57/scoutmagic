@@ -28,6 +28,18 @@ class HeadersTest extends TestCase
         $this->assertSame('camera=(), microphone=(), geolocation=()', $headers['Permissions-Policy']);
     }
 
+    public function testAPageThatReadsCodesWithTheCameraOpensItAndNothingElse(): void
+    {
+        $headers = (new Response('scan'))->allowCamera()->getSecurityHeaders();
+
+        $this->assertSame('camera=(self), microphone=(), geolocation=()', $headers['Permissions-Policy']);
+        // The opt-in is per response: a fresh one is closed again.
+        $this->assertSame(
+            'camera=(), microphone=(), geolocation=()',
+            (new Response('other'))->getSecurityHeaders()['Permissions-Policy']
+        );
+    }
+
     public function testCspIsRestrictive(): void
     {
         $response = new Response('test');

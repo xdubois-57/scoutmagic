@@ -8,11 +8,18 @@
   domains publish no DMARC — but it must not be presented as coming from
   that person. Nothing is shown for a verified sender or a sent message.
 
+  Since #1964 the badge says WHY, in one of three colours' worth of words:
+  yellow « Authentification non renseignée » (the server gave no usable
+  verdict) or « non concluante » (results that prove nothing), red « Échec
+  d'authentification » (an explicit failure), and the generic yellow
+  « Expéditeur non vérifié » for a message stored before the cause was kept.
+  All of them are « not verified » for every decision: the colour is
+  wording, never trust.
+
   Parameters:
     message -- the Modules\InboundMail\Api\InboundMessage
 #}
 {% if message.senderUnverified %}
-    {% set why = "Le serveur de réception n'a pas confirmé que ce message vient bien de cette adresse : "
-        ~ "n'importe qui peut écrire une adresse d'expéditeur." %}
-    <span class="badge text-bg-warning" title="{{ why }}">Expéditeur non vérifié</span>
+    {% set state = message.senderAuthentication %}
+    <span class="badge {{ state.badgeClass }}" title="{{ state.explanation }}">{{ state.label }}</span>
 {% endif %}

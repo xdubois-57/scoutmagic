@@ -197,7 +197,7 @@
                                 <div class="d-flex flex-wrap gap-2 mt-3">
                                     {% if entry.has_body %}
                                         {% set dialog_meta = counterpart ~ ' · ' ~ message.sentAt|datetime_fr
-                                            ~ (message.senderUnverified ? ' · Expéditeur non vérifié' : '') %}
+                                            ~ (message.senderUnverified ? ' · ' ~ message.senderAuthenticationLabel : '') %}
                                         <button type="button" class="btn btn-outline-secondary btn-sm"
                                                 data-mail-message-open="mail-message-body-{{ message.id }}"
                                                 data-mail-message-title="{{ message.subject ?: 'Sans objet' }}"

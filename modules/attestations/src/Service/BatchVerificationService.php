@@ -74,7 +74,11 @@ class BatchVerificationService
             );
         }
 
-        $this->lines->assignMember($lineId, $memberId);
+        if (!$this->lines->assignMember($lineId, $memberId)) {
+            throw new AttestationsException(
+                'Cette ligne vient d\'être rattachée à un membre. Rechargez la page pour voir son état actuel.'
+            );
+        }
 
         // The certificate becomes readable by its owner and by nobody else
         // the moment it has one — not later, at publication. Both halves

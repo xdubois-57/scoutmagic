@@ -499,8 +499,11 @@ la page « Courrier ».
 **« Expéditeur non vérifié ».** N'importe qui peut écrire l'adresse d'un
 locataire comme expéditeur d'un e-mail. Quand le serveur qui reçoit le
 courrier de l'unité n'a pas pu confirmer que le message vient bien de
-cette adresse, le message est quand même rattaché, mais il porte ce
-marquage sur la page Courrier, et la notification devient « Message non
+cette adresse, le message est quand même rattaché, mais il porte un
+marquage sur la page Courrier — « Authentification non renseignée » ou
+« non concluante » (jaune : le serveur n'a rien dit de probant) ou « Échec
+d'authentification » (rouge : il a signalé un échec) ; « Expéditeur non
+vérifié » pour un ancien message —, et la notification devient « Message non
 vérifié se présentant comme le locataire ». Beaucoup de messages
 légitimes le portent (de petits fournisseurs de messagerie ne publient pas
 de quoi le vérifier) : ce n'est pas une preuve de fraude, c'est une raison

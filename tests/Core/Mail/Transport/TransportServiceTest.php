@@ -600,6 +600,74 @@ class TransportServiceTest extends TestCase
         }
     }
 
+    // ── DKIM delegation (issue #1962) ─────────────────────────────────
+
+    public function testANewRelaySignsUnlessTheDelegationIsAskedFor(): void
+    {
+        $plain = $this->service->addProvider('Relais', 'smtp.relais.test', 587, 'u', 'p', null, 50, 10);
+        $brevo = $this->service->addProvider(
+            'Brevo',
+            'smtp.brevo.test',
+            587,
+            'u',
+            'p',
+            null,
+            50,
+            10,
+            dkimDelegated: true
+        );
+
+        $this->assertFalse($this->providers->findById($plain)['dkim_delegated'] ?? null);
+        $this->assertTrue($this->providers->findById($brevo)['dkim_delegated'] ?? null);
+    }
+
+    public function testTheDelegationIsSavedBothWaysAndJournalled(): void
+    {
+        $relay = $this->service->addProvider('Brevo', 'smtp.brevo.test', 587, 'u', 'p', null, 50, 10);
+
+        $this->service->updateProvider($relay, 'Brevo', 'smtp.brevo.test', 587, 'u', null, null, 50, 10, null, true);
+        $this->assertTrue($this->providers->findById($relay)['dkim_delegated'] ?? null);
+        $this->assertSame(true, $this->lastContext('mail_provider_updated')['dkim_delegated'] ?? null);
+
+        $this->service->updateProvider($relay, 'Brevo', 'smtp.brevo.test', 587, 'u', null, null, 50, 10, null, false);
+        $this->assertFalse($this->providers->findById($relay)['dkim_delegated'] ?? null);
+        $this->assertSame(false, $this->lastContext('mail_provider_updated')['dkim_delegated'] ?? null);
+    }
+
+    /** A caller that does not ask about the signature leaves the stored choice alone. */
+    public function testAnUpdateThatDoesNotMentionTheDelegationKeepsIt(): void
+    {
+        $relay = $this->service->addProvider(
+            'Brevo',
+            'smtp.brevo.test',
+            587,
+            'u',
+            'p',
+            null,
+            50,
+            10,
+            dkimDelegated: true
+        );
+
+        $this->service->updateProvider($relay, 'Renommé', 'smtp.brevo.test', 587, 'u', null, null, 50, 10);
+
+        $this->assertTrue($this->providers->findById($relay)['dkim_delegated'] ?? null);
+    }
+
+    /** @return array<string, mixed> */
+    private function lastContext(string $type): array
+    {
+        foreach ($this->journalRepository->search(limit: 50) as $entry) {
+            if ($entry['event_type'] === $type) {
+                $context = json_decode((string) ($entry['context'] ?? '{}'), true);
+
+                return is_array($context) ? $context : [];
+            }
+        }
+
+        return [];
+    }
+
     // ── reordering ────────────────────────────────────────────────────
 
     public function testReorderingIgnoresAnIdThatIsNotInThatLane(): void

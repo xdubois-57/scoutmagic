@@ -282,6 +282,15 @@
         {% endif %}
 
         <h3 class="h6 mt-3">Clé DKIM</h3>
+        {% if dkim_delegated_relays is not empty %}
+            <p class="text-body-secondary small">
+                Signature déléguée au fournisseur pour
+                {% for name in dkim_delegated_relays %}<strong>{{ name }}</strong>{% if not loop.last %}, {% endif %}{% endfor %} :
+                le site n'ajoute pas sa propre signature aux messages qu'il leur confie. La clé ci-dessous signe
+                tous les autres envois, l'envoi local compris. Cette page ne vérifie pas que ces fournisseurs signent
+                bien pour votre domaine : seul un message reçu le montre.
+            </p>
+        {% endif %}
         {% if has_dkim_key %}
             <div class="input-group input-group-sm mb-2">
                 <input type="text" class="form-control font-monospace" value="{{ dkim_public_key }}" readonly

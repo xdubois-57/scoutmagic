@@ -10,6 +10,7 @@ namespace Modules\InboundMail\Repository;
 
 use Core\Database\TransactionScope;
 use Core\Mail\RawHeaderBlock;
+use Core\Mail\SenderAuthentication;
 use Core\Security\EncryptionService;
 use Core\Service\DateInput;
 use Modules\InboundMail\Api\AttachmentOmission;
@@ -123,7 +124,8 @@ class InboundMessageRepository
         bool $senderVerified = false,
         ?\DateTimeImmutable $receivedAt = null,
         bool $attachmentsPending = false,
-        ?\DateTimeImmutable $claimedAt = null
+        ?\DateTimeImmutable $claimedAt = null,
+        ?SenderAuthentication $senderAuthentication = null
     ): int {
         $stmt = $this->pdo->prepare(
             'INSERT INTO inbound_messages
@@ -132,8 +134,8 @@ class InboundMessageRepository
                  subject_encrypted, from_email_encrypted, from_name_encrypted, message_id_encrypted,
                  in_reply_to_encrypted, to_emails_encrypted, body_text_encrypted, body_html_encrypted,
                  raw_headers_encrypted, sent_at, received_at, is_bulk, direction, sender_verified,
-                 attachments_pending, attachments_claimed_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                 sender_auth, attachments_pending, attachments_claimed_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $mailboxId,
@@ -163,6 +165,7 @@ class InboundMessageRepository
             $isBulk ? 1 : 0,
             $direction->value,
             $senderVerified ? 1 : 0,
+            self::senderAuthColumn($senderVerified, $senderAuthentication),
             $attachmentsPending ? 1 : 0,
             // Claimed by the pass creating it, which writes them next, at
             // the moment it creates it (`MailboxSyncService::claimTime()`).
@@ -1216,14 +1219,19 @@ class InboundMessageRepository
      * was « verified » only because the box itself sent it, which says
      * nothing about the copy the box received.
      */
-    public function markReceived(int $messageId, bool $senderVerified): void
-    {
+    public function markReceived(
+        int $messageId,
+        bool $senderVerified,
+        ?SenderAuthentication $senderAuthentication = null
+    ): void {
         $stmt = $this->pdo->prepare(
-            'UPDATE inbound_messages SET direction = ?, sender_verified = ? WHERE id = ? AND direction = ?'
+            'UPDATE inbound_messages SET direction = ?, sender_verified = ?, sender_auth = ?'
+            . ' WHERE id = ? AND direction = ?'
         );
         $stmt->execute([
             MessageDirection::RECEIVED->value,
             $senderVerified ? 1 : 0,
+            self::senderAuthColumn($senderVerified, $senderAuthentication),
             $messageId,
             MessageDirection::SENT->value,
         ]);
@@ -2663,6 +2671,24 @@ class InboundMessageRepository
      * so it is indexed through the same keyed blind index as everything
      * else rather than a bare hash.
      */
+    /**
+     * The `sender_auth` value to write. The flag decides trust, so a
+     * verified message is always written 'verified' and a reading that
+     * claims it for an unverified one is dropped (stored as unknown, NULL);
+     * no reading at all is NULL.
+     */
+    private static function senderAuthColumn(bool $senderVerified, ?SenderAuthentication $reading): ?string
+    {
+        if ($senderVerified) {
+            return SenderAuthentication::Verified->value;
+        }
+
+        return $reading === null || $reading === SenderAuthentication::Verified
+            || $reading === SenderAuthentication::Unknown
+            ? null
+            : $reading->value;
+    }
+
     private function messageIdIndex(string $messageId): string
     {
         return $this->encryption->blindIndex(strtolower(trim($messageId, "<> \t")), 'inbound_message_id');
@@ -2721,6 +2747,10 @@ class InboundMessageRepository
             isBulk: (bool) ($row['is_bulk'] ?? false),
             direction: MessageDirection::tryFrom((string) ($row['direction'] ?? '')) ?? MessageDirection::RECEIVED,
             senderVerified: (bool) ($row['sender_verified'] ?? false),
+            senderAuthentication: SenderAuthentication::fromStorage(
+                (bool) ($row['sender_verified'] ?? false),
+                isset($row['sender_auth']) ? (string) $row['sender_auth'] : null
+            ),
             // The server's reception date (issue #1534); `created_at` for a
             // row the reprise has not dated yet, which is what it will get.
             receivedAt: isset($row['received_at'])

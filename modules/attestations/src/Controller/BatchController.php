@@ -115,6 +115,8 @@ class BatchController extends AbstractController
             ),
             'match_state_matched' => MatchState::Matched,
             'match_state_ambiguous' => MatchState::Ambiguous,
+            'match_state_conflict' => MatchState::Conflict,
+            'size_deviations' => $this->countSizeDeviations($batch->pagesPerDocument, $lines),
         ]);
     }
 
@@ -448,5 +450,16 @@ class BatchController extends AbstractController
     private function countPending(array $lines): int
     {
         return count(array_filter($lines, static fn($line): bool => $line->needsAttention()));
+    }
+
+    /**
+     * How many certificates have a length other than the batch's usual one
+     * (issue #1931) — the ones the screen asks to be opened.
+     *
+     * @param list<\Modules\Attestations\Repository\BatchLine> $lines
+     */
+    private function countSizeDeviations(int $usualPages, array $lines): int
+    {
+        return count(array_filter($lines, static fn($line): bool => $line->pageCount() !== $usualPages));
     }
 }

@@ -48,7 +48,16 @@ final class MailProvider
         public readonly ?int $dailyQuota,
         public readonly int $batchSize,
         public readonly int $batchIntervalMinutes,
-        public readonly string $secretPrefix = ''
+        public readonly string $secretPrefix = '',
+        /**
+         * Whether this relay signs the message itself, so the site adds no
+         * DKIM signature of its own to what it hands this relay (issue
+         * #1962). False unless an operator ticked it — a relay that rewrites
+         * the message after it left (open or click tracking) breaks the
+         * site's signature and adds its own. Never true for the local send,
+         * which has nobody to delegate to.
+         */
+        public readonly bool $delegatesDkim = false
     ) {
     }
 

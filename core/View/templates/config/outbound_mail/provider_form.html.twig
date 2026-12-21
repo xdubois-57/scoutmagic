@@ -130,6 +130,22 @@
                     help: "Nombre de messages que ce relais accepte par jour, toutes voies confondues. Laissez vide si vous ne le connaissez pas : la voie ne passera alors jamais au suivant pour une raison de quota.",
                 } only %}
             </div>
+
+            {# Per relay, never for the local send, which has nobody to
+               delegate to (issue #1962). #}
+            <div class="form-check mt-3 mb-0">
+                <input class="form-check-input" type="checkbox" name="dkim_delegated" value="1"
+                       id="provider-dkim-delegated" aria-describedby="provider-dkim-delegated-help"
+                       {{ provider is not null and provider.dkim_delegated ? 'checked' : '' }}>
+                <label class="form-check-label" for="provider-dkim-delegated">
+                    Déléguer la signature DKIM au fournisseur SMTP
+                </label>
+                <div class="form-text" id="provider-dkim-delegated-help">
+                    Activez cette option si votre fournisseur signe déjà les messages avec une clé DKIM valide pour
+                    votre domaine, notamment s'il les modifie après leur envoi par le site (suivi des ouvertures ou
+                    des clics).
+                </div>
+            </div>
         {% endif %}
     </fieldset>
 
