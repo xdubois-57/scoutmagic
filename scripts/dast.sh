@@ -356,6 +356,15 @@ if [[ "${PROFILE}" != "standard" ]]; then
         exit 1
     }
     [[ -f "${PLAN_FILE}" ]] || { echo "ERROR: no ZAP plan for profile '${PROFILE}' at ${PLAN_FILE}." >&2; exit 1; }
+    # The libraries downloaded rather than committed (MuPDF.js, #1947):
+    # the same scenarios as scripts/e2e.sh load them from
+    # public/assets/vendor/, so the same step as there — verified against
+    # package-lock.json, skipped when the pinned version is already there.
+    # Only for the profiles that drive a browser.
+    "${REPO_ROOT}/scripts/fetch-vendored-assets.sh" || {
+        echo "ERROR: the downloaded browser libraries could not be fetched — see the message above." >&2
+        exit 1
+    }
 fi
 
 php -r 'exit(extension_loaded("openssl") && extension_loaded("pcntl") ? 0 : 1);' || {
