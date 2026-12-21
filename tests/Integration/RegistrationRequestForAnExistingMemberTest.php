@@ -188,7 +188,8 @@ class RegistrationRequestForAnExistingMemberTest extends TestCase
             new ImportedMemberRepository($this->pdo, $this->encryption),
             $this->requests,
             $migration,
-            $journal
+            $journal,
+            static fn(): bool => true
         ))->reconcileForYear($this->nextYearId);
 
         $this->assertSame('accepted', $this->requireRequest($requestId)->status);

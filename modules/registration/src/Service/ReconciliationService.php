@@ -47,6 +47,11 @@ use Modules\Registration\Repository\RegistrationRequestRepository;
  * in some other way — filed before that refusal existed, reopened by a
  * chief, or naming a child whose only earlier row is not active. Left to a
  * person, who links it from the fiche if it is genuine.
+ *
+ * A request of a past scout year is never linked here either (issue #1936):
+ * that year is consultation only, and encoding a request changes its state.
+ * The year check is a closure — RequestDecisionService::isDecidableYear() in
+ * production — so this class does not depend on the decision service.
  */
 class ReconciliationService implements ReconciliationTrigger
 {
@@ -54,7 +59,8 @@ class ReconciliationService implements ReconciliationTrigger
         private ImportedMemberRepository $importedMembers,
         private RegistrationRequestRepository $requestRepository,
         private MigrationService $migrationService,
-        private JournalService $journalService
+        private JournalService $journalService,
+        private \Closure $isDecidableYear
     ) {
     }
 
@@ -111,6 +117,11 @@ class ReconciliationService implements ReconciliationTrigger
             // nothing left to link, and migrate() would refuse it anyway.
             $request = $this->requestRepository->findById($requestIds[0]);
             if ($request === null) {
+                continue;
+            }
+            // A request of a past scout year is consultation only: linking it
+            // would encode it, a change of state like any decision (issue #1936).
+            if (!($this->isDecidableYear)($request->scoutYearId)) {
                 continue;
             }
             // Ordinarily never true: a new child's member record is created
