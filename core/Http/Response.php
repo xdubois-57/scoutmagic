@@ -12,6 +12,7 @@ class Response
 {
     private string $cspNonce = '';
     private ?bool $forceHttps = null;
+    private bool $cameraAllowed = false;
     /** @var string[] */
     private array $extraImgSrc = [];
     private ?string $bodyFilePath = null;
@@ -47,6 +48,20 @@ class Response
         if ($origin !== '' && !in_array($origin, $this->extraImgSrc, true)) {
             $this->extraImgSrc[] = $origin;
         }
+        return $this;
+    }
+
+    /**
+     * Lets THIS page open the camera (`Permissions-Policy: camera=(self)`).
+     *
+     * Every other page keeps `camera=()`: the default stays closed and a
+     * page that needs the camera says so on its own response (issue #1939,
+     * the ticket scanner). Nothing else is ever opened: microphone and
+     * geolocation stay denied everywhere.
+     */
+    public function allowCamera(): self
+    {
+        $this->cameraAllowed = true;
         return $this;
     }
 
@@ -265,7 +280,8 @@ class Response
             'X-Frame-Options' => 'DENY',
             'Referrer-Policy' => 'strict-origin-when-cross-origin',
             'Content-Security-Policy' => $this->buildCsp(),
-            'Permissions-Policy' => 'camera=(), microphone=(), geolocation=()',
+            'Permissions-Policy' => ($this->cameraAllowed ? 'camera=(self)' : 'camera=()')
+                . ', microphone=(), geolocation=()',
         ];
 
         // While HTTPS is required (the default, #751) HSTS goes out on

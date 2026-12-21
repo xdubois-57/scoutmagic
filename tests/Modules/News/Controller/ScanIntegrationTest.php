@@ -267,6 +267,19 @@ class ScanIntegrationTest extends TestCase
         $this->assertStringContainsString('Référence, nom ou adresse e-mail', $body);
     }
 
+    public function testOnlyTheDoorScreenOpensTheCamera(): void
+    {
+        [, $formId] = $this->event('Souper spaghetti', true, '2026-03-14');
+        $request = new Request('GET', '/news/scan/' . $formId, [], [], [], []);
+
+        $door = $this->controller()->event($request, ['form_id' => (string) $formId]);
+        $this->assertSame('camera=(self), microphone=(), geolocation=()', $door->getSecurityHeaders()['Permissions-Policy']);
+
+        // The rest of the scanner keeps the site-wide policy.
+        $index = $this->controller()->index($request, []);
+        $this->assertSame('camera=(), microphone=(), geolocation=()', $index->getSecurityHeaders()['Permissions-Policy']);
+    }
+
     public function testAFormThatIssuesNoTicketHasNoDoorToHold(): void
     {
         [, $formId] = $this->event('Réunion de section', false);

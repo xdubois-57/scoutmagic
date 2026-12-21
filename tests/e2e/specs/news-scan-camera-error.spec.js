@@ -72,7 +72,10 @@ test('the camera error box takes no room until the camera is refused, then says 
 
     const event = await seedTicketedEvent(Date.now().toString(36));
     await loginAsAdmin(page);
-    await page.goto(`/news/scan/${event.form_id}`, { waitUntil: 'domcontentloaded' });
+    const door = await page.goto(`/news/scan/${event.form_id}`, { waitUntil: 'domcontentloaded' });
+    // Issue #1939: `camera=()` made Chromium refuse the camera before the user
+    // was asked. The door screen, and only it, opens the camera to itself.
+    expect(door?.headers()['permissions-policy']).toContain('camera=(self)');
 
     const openCamera = page.getByRole('button', { name: 'Scanner un billet' });
     const error = page.locator('#news-scan-camera-error');

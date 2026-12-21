@@ -33,7 +33,7 @@ function buildScreen() {
     `;
 }
 
-function stubEnvironment({ startRejects = false, libraryMissing = false } = {}) {
+function stubEnvironment({ startRejects = false, libraryMissing = false, startError = new DOMException('Permission denied', 'NotAllowedError') } = {}) {
     // @ts-ignore — only pageData is reached from this file.
     window.ScoutMagicApi = { pageData: (id) => JSON.parse(document.getElementById(id).textContent) };
 
@@ -42,7 +42,7 @@ function stubEnvironment({ startRejects = false, libraryMissing = false } = {}) 
     window.ScoutMagicNewsScan = scan;
 
     scannerInstance = {
-        start: startRejects ? vi.fn().mockRejectedValue(new Error('NotAllowedError')) : vi.fn().mockResolvedValue(undefined),
+        start: startRejects ? vi.fn().mockRejectedValue(startError) : vi.fn().mockResolvedValue(undefined),
         stop: vi.fn().mockResolvedValue(undefined),
         clear: vi.fn(),
     };
@@ -172,6 +172,28 @@ describe('the camera', () => {
         expect(document.getElementById('news-scan-camera-error').textContent).toContain('saisissez la référence');
         // Back to the button, not stuck on a black frame.
         expect(document.getElementById('news-scan-camera').hidden).toBe(true);
+    });
+
+    it('tells a camera the user refused from one the device does not have (issue #1939)', async () => {
+        stubEnvironment({ startRejects: true });
+        await load();
+        document.getElementById('news-scan-open-camera').dispatchEvent(new Event('click'));
+        await vi.waitFor(() => {
+            expect(document.getElementById('news-scan-camera-error').hidden).toBe(false);
+        });
+        expect(document.getElementById('news-scan-camera-error').textContent).toContain('refusé');
+    });
+
+    it('says the camera is unavailable when no camera can be opened (issue #1939)', async () => {
+        stubEnvironment({ startRejects: true, startError: new DOMException('No camera', 'NotFoundError') });
+        await load();
+        document.getElementById('news-scan-open-camera').dispatchEvent(new Event('click'));
+        await vi.waitFor(() => {
+            expect(document.getElementById('news-scan-camera-error').hidden).toBe(false);
+        });
+        const text = document.getElementById('news-scan-camera-error').textContent;
+        expect(text).toContain('pas disponible');
+        expect(text).not.toContain('refusé');
     });
 
     it('hides the previous error again when the camera is asked for once more (issue #1774)', async () => {

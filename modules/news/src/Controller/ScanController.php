@@ -130,6 +130,8 @@ class ScanController extends AbstractController
         // (issue #1621) — a link to a 403 is worse than no link.
         $canManage = Role::fromString(AuthSession::getRole())->hasAccess(Role::CHIEF);
 
+        // The one page that reads a QR code with the camera: every other
+        // response keeps `camera=()` (issue #1939).
         return $this->render('@news/scan/event.html.twig', [
             'form' => $form,
             'article' => $article,
@@ -145,7 +147,7 @@ class ScanController extends AbstractController
             'counters' => $this->scanService->counters($form),
             'expects_payment' => $this->scanService->expectsPayment($form),
             'csrf_token' => CsrfGuard::generateToken(),
-        ]);
+        ])->allowCamera();
     }
 
     /**
