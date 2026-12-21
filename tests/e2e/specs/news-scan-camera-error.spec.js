@@ -115,3 +115,34 @@ test('the camera error box takes no room until the camera is refused, then says 
     expect(pageErrors, 'the door screen raised JavaScript errors').toEqual([]);
     expect(serverErrors, 'the server answered with an error').toEqual([]);
 });
+
+test('the door screen opens a (simulated) camera under the real Permissions-Policy (issue #1939)', async ({ page }) => {
+    /** @type {string[]} */
+    const pageErrors = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+
+    const event = await seedTicketedEvent(Date.now().toString(36));
+    await loginAsAdmin(page);
+    const door = await page.goto(`/news/scan/${event.form_id}`, { waitUntil: 'domcontentloaded' });
+    expect(door?.headers()['permissions-policy']).toContain('camera=(self)');
+
+    // The browser's own verdict, not a stub: with `camera=()` this rejects
+    // with NotAllowedError before anything is asked of the user.
+    const verdict = await page.evaluate(async () => {
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+            stream.getTracks().forEach((track) => track.stop());
+            return 'granted';
+        } catch (e) {
+            return e instanceof Error ? e.name : String(e);
+        }
+    });
+    expect(verdict).toBe('granted');
+
+    // And the screen itself starts the scanner: the frame opens, no error.
+    await page.getByRole('button', { name: 'Scanner un billet' }).click();
+    await expect(page.locator('#news-scan-camera')).toBeVisible();
+    await expect(page.locator('#news-scan-reader video')).toBeVisible();
+    await expect(page.locator('#news-scan-camera-error')).toBeHidden();
+    expect(pageErrors, 'the door screen raised JavaScript errors').toEqual([]);
+});
