@@ -241,8 +241,8 @@ function nativeAdvisoryDebianVerdicts(array $package, string $version): array
         if (!is_string($id) || !str_starts_with($id, 'CVE-') || !is_array($entry)) {
             continue;
         }
-        $releases = is_array($entry['releases'] ?? null) ? $entry['releases'] : [];
-        $considered = isset($releases['sid']) && is_array($releases['sid']) ? ['sid' => $releases['sid']] : $releases;
+        $releases = nativeAdvisoryDebianRecords($entry);
+        $considered = isset($releases['sid']) ? ['sid' => $releases['sid']] : $releases;
 
         $status = 'fixed-before';
         $fixed = null;
@@ -279,6 +279,26 @@ function nativeAdvisoryDebianVerdicts(array $package, string $version): array
     }
 
     return $verdicts;
+}
+
+/**
+ * The release records of one tracker entry that say something: an array
+ * with a status. Anything else (`"sid": "unavailable"`) is not a record,
+ * and a CVE left with none is judged open — never fixed by default.
+ *
+ * @param array<mixed> $entry
+ * @return array<string, array<string, mixed>>
+ */
+function nativeAdvisoryDebianRecords(array $entry): array
+{
+    $records = [];
+    foreach ((array) ($entry['releases'] ?? []) as $release => $record) {
+        if (is_string($release) && is_array($record) && is_string($record['status'] ?? null) && $record['status'] !== '') {
+            $records[$release] = $record;
+        }
+    }
+
+    return $records;
 }
 
 /** The upstream part of a Debian version: `1:1.28.2+ds1-3` → `1.28.2`. */
@@ -432,7 +452,7 @@ function nativeAdvisoryDebianPackage(callable $fetch): array
     $usable = is_array($package) ? array_filter(
         $package,
         static fn (mixed $entry, mixed $id): bool => is_string($id) && str_starts_with($id, 'CVE-')
-            && is_array($entry) && is_array($entry['releases'] ?? null) && $entry['releases'] !== [],
+            && is_array($entry) && nativeAdvisoryDebianRecords($entry) !== [],
         ARRAY_FILTER_USE_BOTH
     ) : [];
     if ($usable === []) {

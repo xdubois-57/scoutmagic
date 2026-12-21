@@ -85,9 +85,23 @@ class NativeAdvisoryCheckTest extends TestCase
         $this->assertStringContainsString('is not the version package-lock.json pins', $result['stderr']);
     }
 
-    public function testADebianEntryWithNoCveToJudgeIsNotVerified(): void
+    /**
+     * @return iterable<string, array{0: array<string, mixed>}>
+     */
+    public static function unjudgeableTrackers(): iterable
     {
-        $this->answers[\NATIVE_ADVISORY_DEBIAN_URL] = (string) json_encode(['mupdf' => ['error' => 'unavailable']]);
+        yield 'an error instead of CVEs' => [['error' => 'unavailable']];
+        yield 'CVEs whose releases say nothing' => [['CVE-2026-1234' => ['releases' => ['sid' => 'unavailable']]]];
+        yield 'CVEs whose releases have no status' => [['CVE-2026-1234' => ['releases' => ['sid' => ['urgency' => 'low']]]]];
+    }
+
+    /**
+     * @param array<string, mixed> $package
+     */
+    #[DataProvider('unjudgeableTrackers')]
+    public function testADebianEntryWithNoCveToJudgeIsNotVerified(array $package): void
+    {
+        $this->answers[\NATIVE_ADVISORY_DEBIAN_URL] = (string) json_encode(['mupdf' => $package]);
 
         $this->assertSame(\NATIVE_ADVISORY_UNVERIFIED, $this->check()['exit']);
     }
