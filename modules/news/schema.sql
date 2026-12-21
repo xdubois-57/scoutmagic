@@ -268,6 +268,13 @@ CREATE TABLE IF NOT EXISTS news_form_responses (
     -- response, which the current validation guarantees is clean. A date
     -- rather than a flag only so a reader can tell when it was found.
     invalid_quantity_flagged_at DATETIME NULL,
+    -- The amount (in cents) the last confirmation e-mail announced, and
+    -- when it left (issue #1914): an edit that moves the amount due sends
+    -- a new one, and without these an account could make the site mail an
+    -- address of its choosing for as long as it kept alternating a
+    -- quantity. NULL before the first one, and for responses stored before.
+    confirmation_amount_cents INT NULL,
+    confirmation_sent_at DATETIME NULL,
     submitted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     -- No "ON UPDATE CURRENT_TIMESTAMP" — see news_articles.updated_at's
     -- doc comment; set explicitly by Repository\FormResponseRepository.

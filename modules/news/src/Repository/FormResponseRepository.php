@@ -322,6 +322,38 @@ class FormResponseRepository
         $stmt->fetchAll();
     }
 
+    /**
+     * What the last confirmation e-mail of this response announced (#1914).
+     *
+     * @return array{amount_cents: ?int, sent_at: ?string}
+     */
+    public function confirmationState(int $responseId): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT confirmation_amount_cents, confirmation_sent_at FROM news_form_responses WHERE id = ?'
+        );
+        $stmt->execute([$responseId]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if ($row === false) {
+            return ['amount_cents' => null, 'sent_at' => null];
+        }
+
+        return [
+            'amount_cents' => $row['confirmation_amount_cents'] !== null
+                ? (int) $row['confirmation_amount_cents'] : null,
+            'sent_at' => $row['confirmation_sent_at'] !== null ? (string) $row['confirmation_sent_at'] : null,
+        ];
+    }
+
+    /** A confirmation announcing this amount has just been sent (#1914). */
+    public function markConfirmationSent(int $responseId, int $amountCents): void
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE news_form_responses SET confirmation_amount_cents = ?, confirmation_sent_at = ? WHERE id = ?'
+        );
+        $stmt->execute([$amountCents, date('Y-m-d H:i:s'), $responseId]);
+    }
+
     public function setReceivable(int $responseId, string $structuredCommunication, int $receivableId): void
     {
         $stmt = $this->pdo->prepare('UPDATE news_form_responses SET structured_communication = ?, receivable_id = ? '

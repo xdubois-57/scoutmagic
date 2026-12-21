@@ -292,4 +292,95 @@ class NewsFormHumanCheckTest extends TestCase
             html_entity_decode($response->getBody(), ENT_QUOTES)
         );
     }
+
+    /**
+     * @return array{0: int, 1: int, 2: int} [$articleId, $fieldId, $responseId] — the chief's own response
+     */
+    private function chiefsOwnResponse(): array
+    {
+        [$articleId, $fieldId] = $this->createOpenPublicForm();
+        $formId = (int) $this->pdo->query('SELECT id FROM news_forms')->fetchColumn();
+        $responses = new FormResponseRepository(
+            $this->pdo,
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        );
+        $responseId = $responses->create($formId, $this->chiefAccountId, null, 'chief@test.com', [$fieldId => 'Alice'], null, null);
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            ini_set('session.use_cookies', '0');
+            ini_set('session.cache_limiter', '');
+            session_start();
+        }
+        \Core\Security\AuthSession::login($this->chiefAccountId, 'chief@test.com', 'identified');
+
+        return [$articleId, $fieldId, $responseId];
+    }
+
+    private function editRequest(int $articleId, int $fieldId, string $contact): Request
+    {
+        return new Request('POST', '/news/' . $articleId . '/form/responses/1/edit', [], [
+            '_csrf_token' => CsrfGuard::generateToken(),
+            'contact_email' => $contact,
+            'field_' . $fieldId => 'Bob',
+        ], [], []);
+    }
+
+    /**
+     * Issue #1914: the edit of a response can send a confirmation to the
+     * address it carries, and had no ceiling at all. Past the ceiling of a
+     * submission it is refused with a French sentence and changes nothing.
+     */
+    public function testASignedInAccountPastItsCeilingCannotEditAResponse(): void
+    {
+        [$articleId, $fieldId, $responseId] = $this->chiefsOwnResponse();
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $accountHash = $encryption->blindIndex((string) $this->chiefAccountId, 'human_check_account');
+        $insert = $this->pdo->prepare(
+            'INSERT INTO human_check_rate_limits (ip_hash, form_key, created_at) VALUES (?, ?, ?)'
+        );
+        for ($i = 0; $i < FormController::MAX_RESPONSES_PER_ACCOUNT_PER_HOUR; $i++) {
+            $insert->execute([$accountHash, 'news_form_response_edit', date('Y-m-d H:i:s')]);
+        }
+
+        $storedBefore = $this->pdo->query(
+            "SELECT contact_email_blind_index, updated_at FROM news_form_responses WHERE id = {$responseId}"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $valueBefore = $this->pdo->query(
+            "SELECT value FROM news_form_response_values WHERE response_id = {$responseId}"
+        )->fetchColumn();
+
+        $response = $this->formController->updateResponse(
+            $this->editRequest($articleId, $fieldId, 'other@test.com'),
+            ['id' => (string) $articleId, 'response_id' => (string) $responseId]
+        );
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertStringContainsString(
+            'Trop de modifications envoyées depuis votre compte cette dernière heure.',
+            html_entity_decode($response->getBody(), ENT_QUOTES)
+        );
+        $this->assertSame($storedBefore, $this->pdo->query(
+            "SELECT contact_email_blind_index, updated_at FROM news_form_responses WHERE id = {$responseId}"
+        )->fetch(\PDO::FETCH_ASSOC), 'the refused edit changed nothing');
+        $this->assertSame($valueBefore, $this->pdo->query(
+            "SELECT value FROM news_form_response_values WHERE response_id = {$responseId}"
+        )->fetchColumn());
+    }
+
+    public function testAnEditUnderTheCeilingGoesThroughAndIsCounted(): void
+    {
+        [$articleId, $fieldId, $responseId] = $this->chiefsOwnResponse();
+
+        $response = $this->formController->updateResponse(
+            $this->editRequest($articleId, $fieldId, 'chief@test.com'),
+            ['id' => (string) $articleId, 'response_id' => (string) $responseId]
+        );
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame(
+            1,
+            (int) $this->pdo->query(
+                "SELECT COUNT(*) FROM human_check_rate_limits WHERE form_key = 'news_form_response_edit'"
+            )->fetchColumn()
+        );
+    }
 }

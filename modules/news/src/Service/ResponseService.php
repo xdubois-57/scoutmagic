@@ -13,6 +13,7 @@ use Core\Mail\MailException;
 use Core\Mail\MailService;
 use Core\Mail\Template\EmailTemplateRenderer;
 use Core\Member\SectionService;
+use Core\Security\EncryptionService;
 use Core\Security\Role;
 use Core\Security\RoleResolver;
 use Core\Service\IntegerInput;
@@ -570,6 +571,13 @@ class ResponseService
     private const DUPLICATE_WINDOW_SECONDS = 120;
 
     /**
+     * Between two confirmation e-mails of one response, whatever the edits
+     * do to the amount (issue #1914): an edit is free, a message to an
+     * address the account typed is not.
+     */
+    public const CONFIRMATION_MIN_INTERVAL_SECONDS = 300;
+
+    /**
      * The response this submission would duplicate, or null.
      *
      * @param array<int, string> $normalizedAnswers the answers as they would be stored
@@ -837,6 +845,7 @@ class ResponseService
         // convention as everywhere else in the app.
         try {
             $this->sendConfirmationEmail($article, $form, $fields, $response, $total);
+            $this->responseRepository->markConfirmationSent($response->id, (int) round($total * 100));
         } catch (MailException $e) {
             // `error`: the respondent was not told, and nothing resends
             // the confirmation on its own (issue #1450).
@@ -1160,9 +1169,28 @@ class ResponseService
         // What the respondent owes changed: they are told, with what is
         // left to pay and how — the same confirmation as at submission,
         // and the same rule that a mail failure never undoes the save.
-        if ($amountChanged && $article !== null) {
+        //
+        // Not at any price (issue #1914): never to an address typed in THIS
+        // edit — the one the response held before is the one the site has
+        // already been writing to, and the new one hears from the next
+        // edit — never again within CONFIRMATION_MIN_INTERVAL_SECONDS of
+        // the previous one, and never to announce the amount the previous
+        // one already announced (an edit that flips a quantity back and
+        // forth would otherwise send one message per flip).
+        $cents = (int) round($total * 100);
+        if ($amountChanged && $article !== null && $this->confirmationIsDue($updated->id, $cents)) {
             try {
-                $this->sendConfirmationEmail($article, $form, $fields, $updated, $total);
+                $changedContact = EncryptionService::normalizeEmailForIndex($contactEmail)
+                    !== EncryptionService::normalizeEmailForIndex($response->contactEmail);
+                $this->sendConfirmationEmail(
+                    $article,
+                    $form,
+                    $fields,
+                    $updated,
+                    $total,
+                    $changedContact ? $response->contactEmail : null
+                );
+                $this->responseRepository->markConfirmationSent($updated->id, $cents);
             } catch (MailException $e) {
                 $this->journalService?->log(
                     'news',
@@ -1456,16 +1484,39 @@ class ResponseService
     }
 
     /**
+     * Whether an edit that moved the amount due may send a new confirmation
+     * (issue #1914): the last one is old enough, and announced another
+     * amount than the one now due.
+     */
+    private function confirmationIsDue(int $responseId, int $amountCents): bool
+    {
+        $last = $this->responseRepository->confirmationState($responseId);
+        if ($last['amount_cents'] === $amountCents) {
+            return false;
+        }
+        if ($last['sent_at'] === null) {
+            return true;
+        }
+        $sentAt = strtotime($last['sent_at']);
+
+        return $sentAt === false || time() - $sentAt >= self::CONFIRMATION_MIN_INTERVAL_SECONDS;
+    }
+
+    /**
      * @param FormField[] $fields
+     * @param ?string $to the address to write to, when it is not the one the
+     *        response holds now (an edit that changed the contact, #1914)
      */
     private function sendConfirmationEmail(
         Article $article,
         NewsForm $form,
         array $fields,
         FormResponse $response,
-        float $total
+        float $total,
+        ?string $to = null
     ): void
     {
+        $recipient = $to ?? $response->contactEmail;
         // Readable: a « Membres » answer is Desk ids, and the e-mail names
         // the members instead (readableAnswers()).
         $answers = $this->readableAnswersOf($fields, $response->id);
@@ -1542,7 +1593,7 @@ class ResponseService
             $this->ticketMail->sendWithIcs(
                 $article,
                 $form,
-                $response->contactEmail,
+                $recipient,
                 $email->subject,
                 $email->bodyHtml,
                 $email->bodyText
@@ -1552,7 +1603,7 @@ class ResponseService
         }
 
         $this->mailService->send(
-            to: $response->contactEmail,
+            to: $recipient,
             subject: $email->subject,
             bodyHtml: $email->bodyHtml,
             bodyText: $email->bodyText

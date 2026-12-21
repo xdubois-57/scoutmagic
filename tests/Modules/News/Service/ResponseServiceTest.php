@@ -1116,6 +1116,141 @@ class ResponseServiceTest extends TestCase
         );
     }
 
+    /**
+     * A paying form with a response at one adult (18 €), and a finance
+     * stand-in whose amount due follows `updateReceivableAmount()` — what
+     * the edit tests below flip back and forth (issue #1914).
+     *
+     * @return array{0: FormField, 1: int, 2: ExpectedReceivableInterface}
+     */
+    private function payingResponseOfOneAdult(): array
+    {
+        $this->makeFormPaying();
+        $fieldId = $this->fieldRepository->create($this->formId, 0, FormField::TYPE_NUMBER, 'Adultes', false, null, null, null, 18.0, null);
+        $field = $this->fieldRepository->findById($fieldId);
+        $responseId = $this->responseRepository->create($this->formId, 42, null, 'a@test.com', [$fieldId => '1'], '+++090/9337/55493+++', 55);
+
+        $due = 1800;
+        $finance = $this->createStub(ExpectedReceivableInterface::class);
+        $finance->method('getReceivableStanding')->willReturnCallback(
+            static function () use (&$due): ReceivableStanding {
+                return self::standing($due, 1800);
+            }
+        );
+        $finance->method('updateReceivableAmount')->willReturnCallback(
+            static function (int $id, int $cents) use (&$due): void {
+                $due = $cents;
+            }
+        );
+
+        return [$field, $responseId, $finance];
+    }
+
+    private function editResponse(
+        ExpectedReceivableInterface $finance,
+        FormField $field,
+        int $responseId,
+        string $quantity,
+        string $contact = 'a@test.com'
+    ): void {
+        $this->payingService($finance)->update(
+            $this->responseRepository->findById($responseId),
+            $this->form(),
+            [$field],
+            $contact,
+            [$field->id => $quantity],
+            null,
+            1,
+            $this->article
+        );
+    }
+
+    /**
+     * Issue #1914: an account flipping a quantity back and forth made the
+     * site send one confirmation per flip, to an address of its choosing.
+     * One goes out; a flip back to the amount it announced, or any other
+     * within the interval, does not.
+     */
+    public function testEditsFlippingTheAmountBackAndForthSendOneConfirmation(): void
+    {
+        [$field, $responseId, $finance] = $this->payingResponseOfOneAdult();
+        $this->mailService->expects($this->once())->method('send')->with($this->identicalTo('a@test.com'));
+
+        $this->editResponse($finance, $field, $responseId, '10');
+        $this->editResponse($finance, $field, $responseId, '1');
+        $this->editResponse($finance, $field, $responseId, '10');
+        $this->editResponse($finance, $field, $responseId, '3');
+
+        $state = $this->responseRepository->confirmationState($responseId);
+        $this->assertSame(18000, $state['amount_cents']);
+    }
+
+    public function testAnotherAmountIsAnnouncedAgainOnceTheIntervalHasPassed(): void
+    {
+        [$field, $responseId, $finance] = $this->payingResponseOfOneAdult();
+        $this->mailService->expects($this->exactly(2))->method('send')->with($this->identicalTo('a@test.com'));
+
+        $this->editResponse($finance, $field, $responseId, '10');
+        $past = date('Y-m-d H:i:s', time() - ResponseService::CONFIRMATION_MIN_INTERVAL_SECONDS - 5);
+        $this->pdo->exec("UPDATE news_form_responses SET confirmation_sent_at = '{$past}'");
+        $this->editResponse($finance, $field, $responseId, '3');
+
+        $this->assertSame(5400, $this->responseRepository->confirmationState($responseId)['amount_cents']);
+    }
+
+    public function testTheAmountAlreadyAnnouncedIsNeverAnnouncedAgain(): void
+    {
+        [$field, $responseId, $finance] = $this->payingResponseOfOneAdult();
+        $this->mailService->expects($this->once())->method('send')->with($this->identicalTo('a@test.com'));
+
+        $this->editResponse($finance, $field, $responseId, '10');
+        $this->editResponse($finance, $field, $responseId, '3');
+        $past = date('Y-m-d H:i:s', time() - 3600);
+        $this->pdo->exec("UPDATE news_form_responses SET confirmation_sent_at = '{$past}'");
+        // Back to what the one confirmation announced: nothing to say.
+        $this->editResponse($finance, $field, $responseId, '10');
+    }
+
+    /**
+     * Issue #1914: the address typed in the edit is not written to by the
+     * edit — the one the response held until then is.
+     */
+    public function testAnEditThatChangesTheContactWritesToThePreviousAddressOnly(): void
+    {
+        [$field, $responseId, $finance] = $this->payingResponseOfOneAdult();
+        $this->mailService->expects($this->once())->method('send')->with($this->identicalTo('a@test.com'));
+
+        $this->editResponse($finance, $field, $responseId, '10', 'victim@test.com');
+
+        $this->assertSame('victim@test.com', $this->responseRepository->findById($responseId)?->contactEmail);
+    }
+
+    public function testAnEditThatKeepsTheContactWritesToIt(): void
+    {
+        [$field, $responseId, $finance] = $this->payingResponseOfOneAdult();
+        $this->mailService->expects($this->once())->method('send')->with($this->identicalTo('a@test.com'));
+
+        $this->editResponse($finance, $field, $responseId, '10', 'A@Test.com');
+    }
+
+    public function testASubmissionRecordsWhatItsConfirmationAnnounced(): void
+    {
+        $this->makeFormPaying();
+        $fieldId = $this->fieldRepository->create($this->formId, 0, FormField::TYPE_NUMBER, 'Adultes', false, null, null, null, 18.0, null);
+        $field = $this->fieldRepository->findById($fieldId);
+        $finance = $this->createStub(ExpectedReceivableInterface::class);
+        $finance->method('getReceivableStanding')->willReturn(self::standing(3600, 0));
+        $finance->method('createReceivable')->willReturn(55);
+
+        $response = $this->payingService($finance)->submit(
+            $this->article, $this->form(), [$field], null, null, 1, 'a@test.com', [$fieldId => '2'], null
+        );
+
+        $state = $this->responseRepository->confirmationState($response->id);
+        $this->assertSame(3600, $state['amount_cents']);
+        $this->assertNotNull($state['sent_at']);
+    }
+
     /** An edit that changes nothing owed sends nothing. */
     public function testAnEditThatLeavesTheAmountAloneSendsNoMail(): void
     {
