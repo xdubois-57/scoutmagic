@@ -1715,6 +1715,87 @@ class RentalSignedContractServiceTest extends TestCase
     }
 
     /**
+     * « Contresigner sans les annotations » is offered after any failure,
+     * a network one included (review of #1952): where Ghostscript draws the
+     * copy, the last resort keeps its drawing, never the bare pages.
+     */
+    public function testTheLastResortStillLetsGhostscriptDrawTheCopy(): void
+    {
+        $service = $this->buildService(null, null, $this->rewriterThatMeanwhile(static function (): void {
+        }));
+        $booking = $this->booking();
+        $copy = $service->receiveCopy(
+            $booking,
+            $this->asset(),
+            $this->storedPdf(\Tests\AnnotatedPdf::signatureAsAnnotation('Lu et approuve'))
+        );
+
+        $prepared = $service->prepareForReview($booking, $copy->id, true);
+
+        $this->assertTrue($prepared['flattened']);
+        $this->assertSame(
+            RentalSignedContractService::REVIEW_GHOSTSCRIPT,
+            $this->documentRepository->findById($copy->id)?->reviewSource
+        );
+    }
+
+    /**
+     * The browser's pages are kept only where the server cannot draw its
+     * own (review of #1952): posted to a host where Ghostscript draws the
+     * copy, they are set aside for Ghostscript's.
+     */
+    public function testABrowserCopyIsNotKeptWhereGhostscriptDrawsTheCopy(): void
+    {
+        $service = $this->buildService(null, null, $this->rewriterThatMeanwhile(static function (): void {
+        }));
+        $booking = $this->booking();
+        $copy = $service->receiveCopy(
+            $booking,
+            $this->asset(),
+            $this->storedPdf(\Tests\AnnotatedPdf::signatureAsAnnotation('Lu et approuve'))
+        );
+        $before = $this->storedFileCount();
+
+        $kept = $service->keepBrowserReview(
+            $booking,
+            $copy->id,
+            $copy->fileId,
+            \Tests\AnnotatedPdf::signatureFlattened('Lu et approuve')
+        );
+
+        $this->assertTrue($kept['flattened']);
+        $fresh = $this->documentRepository->findById($copy->id);
+        $this->assertSame(RentalSignedContractService::REVIEW_GHOSTSCRIPT, $fresh?->reviewSource);
+        $this->assertSame($fresh->reviewFileId, $kept['fileId']);
+        $this->assertSame($before + 1, $this->storedFileCount(), 'the bytes posted are not stored');
+    }
+
+    /**
+     * A browser's copy with a page less than the original — a worker that
+     * dropped one, or a POST made without the worker — is refused on the
+     * server, whatever the page's script checked.
+     */
+    public function testABrowserCopyWithAPageMissingIsRefused(): void
+    {
+        $service = $this->withoutGhostscript();
+        $booking = $this->booking();
+        $copy = $service->receiveCopy($booking, $this->asset(), $this->storedPdf(self::twoPagePdf()));
+
+        try {
+            $service->keepBrowserReview(
+                $booking,
+                $copy->id,
+                $copy->fileId,
+                \Tests\AnnotatedPdf::signatureFlattened('Lu et approuve')
+            );
+            $this->fail('a copy with a page missing was kept');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString('même nombre de pages', $e->getMessage());
+        }
+        $this->assertNull($this->documentRepository->findById($copy->id)?->reviewFileId);
+    }
+
+    /**
      * Ghostscript finished drawing the copy after the manager chose the
      * pages without their annotations (review of #1952): its copy does not
      * replace them, so a form that posts no review id cannot countersign

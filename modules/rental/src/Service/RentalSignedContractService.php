@@ -24,6 +24,8 @@ use Modules\Rental\Document\RentalDocument;
 use Modules\Rental\Repository\RentalAsset;
 use Modules\Rental\Repository\RentalDocumentRepository;
 use Modules\Rental\Support;
+use setasign\Fpdi\Fpdi;
+use setasign\Fpdi\PdfParser\StreamReader;
 
 /**
  * The contract's two signatures (#708, IT-16).
@@ -104,8 +106,8 @@ class RentalSignedContractService
     public const REVIEW_PAGES = 'pages';
 
     /** What the manager is told on opening a PDF only their browser can flatten (#1947). */
-    private const NEEDS_BROWSER_FLATTENING = "Cette copie doit d'abord être préparée dans votre navigateur : "
-        . 'utilisez « Préparer la copie à relire » sur la page de la réservation.';
+    private const NEEDS_BROWSER_FLATTENING = "Cette copie doit d'abord être préparée dans votre navigateur, "
+        . 'avec JavaScript activé : sur la page de la réservation, cliquez sur « Ouvrir la copie reçue ».';
 
     /** What the manager is told when the flattening their browser sent back cannot be used (#1947). */
     private const BROWSER_REVIEW_UNUSABLE = "La copie préparée par votre navigateur n'est pas exploitable. "
@@ -995,7 +997,10 @@ class RentalSignedContractService
             ];
         }
 
-        $review = $this->usableReview($copy);
+        // Ghostscript first, even for the last resort: the page offers it
+        // after any failure, a network one included, and the pages kept
+        // without their annotations are never replaced by a drawing.
+        $review = $this->usableReview($copy) ?? $this->ghostscriptReview($booking, $copy, $path);
         if ($review === null && $withoutAnnotations) {
             $review = $this->keepReview(
                 $booking,
@@ -1005,7 +1010,6 @@ class RentalSignedContractService
                 self::REVIEW_PAGES
             );
         }
-        $review ??= $this->ghostscriptReview($booking, $copy, $path);
         if ($review === null) {
             return ['state' => 'browser', 'fileId' => null, 'flattened' => false, 'originalFileId' => $copy->fileId];
         }
@@ -1062,11 +1066,24 @@ class RentalSignedContractService
         ) {
             throw new RentalException(self::BROWSER_REVIEW_UNUSABLE);
         }
+        // The browser's pages only where the server cannot draw its own:
+        // on a host where Ghostscript draws this copy, its drawing is kept
+        // and the bytes posted are not.
+        $drawn = $this->usableReview($copy) ?? $this->ghostscriptReview($booking, $copy, $this->copyPath($copy));
+        if ($drawn !== null && $drawn['flattened']) {
+            return [
+                'state' => 'ready',
+                'fileId' => $drawn['fileId'],
+                'flattened' => true,
+                'originalFileId' => $copy->fileId,
+            ];
+        }
         try {
             $pdf = $this->importedPages($bytes);
         } catch (RentalException $e) {
             throw new RentalException(self::BROWSER_REVIEW_UNUSABLE, 0, $e);
         }
+        $this->assertSamePageCount($this->copyPath($copy), $pdf);
 
         $review = $this->keepReview($booking, $copy, $pdf, true, self::REVIEW_BROWSER);
         $this->journal->log(
@@ -1377,6 +1394,41 @@ class RentalSignedContractService
         self::assertSendable($pdf);
 
         return $pdf;
+    }
+
+    /**
+     * The browser's pages are as many as the original's, where FPDI can
+     * count those: a worker that dropped a page, or a POST made without
+     * one, is refused. An original FPDI cannot read — why Ghostscript was
+     * needed — is not counted, and the manager's comparison remains.
+     *
+     * @throws RentalException
+     */
+    private function assertSamePageCount(string $originalPath, string $pdf): void
+    {
+        $original = self::pageCount(fn(Fpdi $fpdi): int => $fpdi->setSourceFile($originalPath));
+        if ($original === null) {
+            return;
+        }
+        $stream = StreamReader::createByString($pdf);
+        if (self::pageCount(fn(Fpdi $fpdi): int => $fpdi->setSourceFile($stream)) !== $original) {
+            throw new RentalException(
+                "La copie préparée par votre navigateur n'a pas le même nombre de pages que la copie reçue. "
+                    . 'Réessayez, ou contresignez la copie sans ses annotations.'
+            );
+        }
+    }
+
+    /**
+     * @param \Closure(Fpdi): int $open
+     */
+    private static function pageCount(\Closure $open): ?int
+    {
+        try {
+            return $open(new Fpdi());
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /**

@@ -85,6 +85,13 @@ use Core\Member\Repository\MemberProfileRepository;
 class RentalManagementControllerTest extends TestCase
 {
 
+    /**
+     * Whether the host has no Ghostscript, for the copy-preparation tests
+     * that need the browser's path (#1947). Public: the rewriter below is
+     * an anonymous class, which cannot read a private one.
+     */
+    public static bool $withoutGhostscript = false;
+
     private \PDO $pdo;
     private Environment $twig;
     private RentalManagementController $controller;
@@ -123,6 +130,7 @@ class RentalManagementControllerTest extends TestCase
 
     protected function setUp(): void
     {
+        self::$withoutGhostscript = false;
         $this->pdo = DatabaseTestHelper::createTestDatabase();
         RentalTestHelper::createTables($this->pdo);
         $this->encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
@@ -363,7 +371,19 @@ class RentalManagementControllerTest extends TestCase
                 ),
                 $bookingAudit,
                 $this->recordingMailService(),
-                new \Core\Pdf\PdfCompressor($this->storagePath . '/temp'),
+                new class ($this->storagePath . '/temp') extends \Core\Pdf\PdfCompressor {
+                    public function ghostscriptAvailable(): bool
+                    {
+                        return !RentalManagementControllerTest::$withoutGhostscript && parent::ghostscriptAvailable();
+                    }
+
+                    public function rewriteForImport(string $content): ?string
+                    {
+                        return RentalManagementControllerTest::$withoutGhostscript
+                            ? null
+                            : parent::rewriteForImport($content);
+                    }
+                },
                 $journal,
                 // Records what the signer is told (issue #926, decision Q1).
                 $this->recordingNotifications(),
@@ -4064,6 +4084,63 @@ class RentalManagementControllerTest extends TestCase
         $this->assertSame(404, $response->getStatusCode());
     }
 
+    /** @return array<string, array{string}> */
+    public static function copyPreparationRoutes(): array
+    {
+        return [
+            'prepare' => ['/mes-locations/copie-preparer'],
+            'keep the browser\'s copy' => ['/mes-locations/copie-aplatie'],
+        ];
+    }
+
+    /**
+     * The RBAC boundary of both routes (#1947): an anonymous visitor —
+     * one level below the `identified` module.json declares — is refused
+     * through the router, and nothing is prepared or kept for them.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('copyPreparationRoutes')]
+    public function testAnAnonymousVisitorCannotPrepareACopy(string $path): void
+    {
+        $this->loginAsManager();
+        [$booking, $copy] = $this->bookingWithASignedCopy();
+        AuthSession::logout();
+        $_SESSION = [];
+
+        $declared = null;
+        $manifest = json_decode(
+            (string) file_get_contents(dirname(__DIR__, 4) . '/modules/rental/module.json'),
+            true
+        );
+        foreach ($manifest['routes'] as $route) {
+            if ($route['path'] === $path && $route['method'] === 'POST') {
+                $declared = $route;
+            }
+        }
+        $this->assertNotNull($declared, "module.json declares no POST {$path}");
+        $router = new Router();
+        $router->addRoute(
+            'POST',
+            $path,
+            RentalManagementController::class,
+            (string) $declared['action'],
+            (string) $declared['role_min']
+        );
+        $body = [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'document_id' => (string) $copy->id,
+            'original_file_id' => (string) $copy->fileId,
+            'without_annotations' => '1',
+            '_csrf_token' => CsrfGuard::generateToken(),
+        ];
+        $_POST = $body;
+        $response = $this->dispatch($router, new Request('POST', $path, [], $body, [], []));
+
+        $this->assertContains($response->getStatusCode(), [302, 401, 403]);
+        $this->assertStringNotContainsString('"state"', $response->getBody());
+        $this->assertNull($this->signedContractService->pendingCopy($booking->id)?->reviewFileId);
+    }
+
     /**
      * Both routes are declared for an identified member, under the
      * renter-space menu, as POSTs — what the page's script calls.
@@ -4132,6 +4209,7 @@ class RentalManagementControllerTest extends TestCase
      */
     public function testPreparingWithoutAnnotationsKeepsThePagesAsTheyAre(): void
     {
+        self::$withoutGhostscript = true;
         $this->loginAsManager();
         [$booking] = $this->bookingWithASignedCopy();
         $photo = $this->signedContractService->pendingCopy($booking->id);

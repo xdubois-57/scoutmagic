@@ -12,18 +12,18 @@
 // MuPDF.js in Node; the controller and service tests the endpoints). What
 // only a real browser on a running install decides is whether they meet:
 // the worker starts as a module from the page's origin, the library and its
-// WebAssembly load under the headers the server sends, the bytes the
-// worker produces are a PDF the server re-imports with FPDI, and the
-// countersignature then goes through with the review copy the manager
-// opened.
+// WebAssembly load under the headers the server sends, the worker's PDF
+// reaches the server, and the countersignature then goes through with the
+// review copy the manager opened.
 //
 // Ghostscript is installed where this suite runs, so the server would
 // prepare the copy itself. The one stand-in is therefore the server's FIRST
 // answer to « Ouvrir la copie reçue », rewritten to say the browser must do
 // it — the request itself still reaches the server, and everything after
-// it is real. The server keeps the copy Ghostscript made over the
-// browser's, both being flattened (RentalSignedContractService::
-// keepReview()), which is the server's rule, asserted by its own tests.
+// it is real. On this host the server then keeps its own drawing rather
+// than the bytes posted (RentalSignedContractService::keepBrowserReview()):
+// the server's rule, asserted by its own tests, which also re-import the
+// browser's PDF with FPDI where Ghostscript is absent.
 //
 // What this does NOT cover: iPhone and Safari, where the issue says the
 // fallback matters most. Chromium only — the checks owed on a real device
