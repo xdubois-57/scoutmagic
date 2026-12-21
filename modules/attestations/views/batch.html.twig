@@ -225,7 +225,7 @@
                                     {% if line.state == match_state_conflict %}
                                         Plusieurs noms — les pages de cette attestation citent plusieurs membres.
                                         Ouvrez le PDF découpé : ne rattachez la ligne que si toutes ses pages concernent
-                                        ce membre, sinon décochez-la (le découpage s'est peut-être décalé).
+                                        ce membre ; sinon ne la rattachez pas (le découpage s'est peut-être décalé).
                                     {% elseif line.candidateMemberIds is not empty %}
                                         Homonymie — plusieurs membres portent ce nom.
                                     {% else %}

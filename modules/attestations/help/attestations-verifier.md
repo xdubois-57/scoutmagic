@@ -44,7 +44,7 @@ jamais à votre place — choisissez le bon membre dans la liste, puis
 **Plusieurs noms** : les pages citent plusieurs membres, le découpage est
 peut-être décalé. Jamais cochée d'avance : ouvrez le PDF. Si toutes ses pages
 concernent le même membre, choisissez-le puis « Rattacher » ; sinon
-décochez la ligne et redéposez un fichier aux attestations séparées.
+ne la rattachez pas (elle ne sera pas distribuée) et redéposez un fichier aux attestations séparées.
 
 **Non apparié** : aucun membre de ce nom. Sans membre, il n'y a ni page où
 déposer le document, ni destinataire.
