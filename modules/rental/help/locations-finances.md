@@ -15,12 +15,10 @@ La page « Finances » d'une réservation montre, dans l'ordre, le
 « Résumé » des paiements, les « Mouvements du compte » et les
 « Informations de paiement ».
 
-Le prix lui-même se change sur la page « Modifications » : les lignes du
-tarif y suivent les dates et les participants, et une remise s'y ajoute
-comme sa propre ligne. Une fois un contrat envoyé, le nouveau prix ne
-s'applique qu'à la contresignature du contrat de remplacement ; la
-créance passe alors au nouveau montant. Les paiements déjà reçus ne
-bougent pas ; seul le solde change.
+Le prix se change sur la page « Modifications » : les lignes du tarif y
+suivent les dates et les participants, une remise s'y ajoute comme sa
+ligne. Après l'envoi d'un contrat, le nouveau prix ne s'applique qu'à la
+contresignature du contrat de remplacement ; seul le solde change.
 
 ## Les paiements
 
@@ -36,6 +34,8 @@ est un seuil sur la créance : il passe à « Acompte reçu » dès que les
 virements l'atteignent. Une réservation refusée, annulée ou expirée
 garde sa créance, ramenée à 0 € ; le décompte final validé la ramène au
 montant conservé. Ce qui a été versé en plus apparaît en trop-perçu.
+Si les Finances ne l'ont pas pris, la réservation le dit, aussi dans
+« À traiter » : « Réessayer ».
 
 Clôturée avec « Clôturer avec un solde non recouvré », la réservation
 garde aussi sa créance, ramenée à ce qui a été reçu : les rappels
@@ -47,9 +47,8 @@ sans la communication s'y ajoute avec « Rapprocher un virement ».
 
 « Informations de paiement » reprend le bénéficiaire, l'IBAN, la
 communication et le montant à verser maintenant, avec son QR code
-SEPA : « Agrandir le QR code » l'affiche en grand, à scanner avec une
-application bancaire. Le locataire voit le même bloc sur sa page de
-suivi.
+SEPA (« Agrandir le QR code »). Le locataire voit le même bloc sur sa
+page de suivi, sans montant si la réservation est abandonnée.
 
 ## Rembourser la caution
 

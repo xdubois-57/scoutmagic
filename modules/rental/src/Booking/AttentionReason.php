@@ -35,12 +35,20 @@ enum AttentionReason: string
      */
     case RENTER_LATE = 'renter_late';
 
+    /**
+     * Finance has not confirmed the amount its receivable was to reach —
+     * 0 after an abandon, the kept amount after a settlement (#1966, D12
+     * a). On a final booking too: that is where it happens.
+     */
+    case RECEIVABLE_PENDING = 'receivable_pending';
+
     public function label(): string
     {
         return match ($this) {
             self::STATUS => 'Une décision est attendue de vous',
             self::UNIT_STEP => 'Une étape est à faire par vous',
             self::RENTER_LATE => 'Le locataire est en retard',
+            self::RECEIVABLE_PENDING => 'La créance n\'est pas à jour dans les Finances',
         };
     }
 }

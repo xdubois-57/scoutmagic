@@ -2593,6 +2593,94 @@ class RentalManagementControllerTest extends TestCase
         ));
     }
 
+    /**
+     * Finance refusing the 0: the flash says so instead of « ramenée à 0 »,
+     * the file alerts with « Réessayer », « À traiter » lists it, and a
+     * retry that Finance takes clears all three (#1966, D12 a).
+     */
+    public function testACancellationWhoseReceivableFinanceRefusesIsAlertedAndRetried(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->bookingOwedFor();
+        $this->pdo->exec(
+            "CREATE TRIGGER refuse_amount BEFORE UPDATE OF amount_due_cents ON finance_expected_receivables
+             BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        );
+
+        $this->post('/mes-locations/statut', 'changeStatus', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'status' => 'cancelled',
+        ]);
+        $flash = \Core\Http\FlashMessage::get();
+        $this->assertSame('warning', $flash['type'] ?? null);
+        $message = html_entity_decode((string) ($flash['message'] ?? ''), ENT_QUOTES);
+        $this->assertStringContainsString("La créance n'a pas pu être ramenée à 0 €", $message);
+        $this->assertStringNotContainsString('est ramenée à 0', (string) ($flash['message'] ?? ''));
+
+        $body = (string) $this->bookingPage('local-saint-georges', $booking->id)->getBody();
+        $this->assertStringContainsString('data-receivable-pending', $body);
+        $this->assertStringContainsString("n'a pas pu être ramenée à 0,00", html_entity_decode($body, ENT_QUOTES));
+        $this->assertStringContainsString('action="/mes-locations/creance-reessayer"', $body);
+        $overview = html_entity_decode((string) $this->overview('local-saint-georges')->getBody(), ENT_QUOTES);
+        $this->assertStringContainsString('À faire : créance à ramener à 0,00 € dans les Finances', $overview);
+
+        // Still refused: said, and still pending.
+        $this->post('/mes-locations/creance-reessayer', 'retryReceivable', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+        ]);
+        $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertNotNull($this->paymentService->pendingReceivable($booking));
+
+        $this->pdo->exec('DROP TRIGGER refuse_amount');
+        $this->post('/mes-locations/creance-reessayer', 'retryReceivable', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+        ]);
+        $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertSame(0, (int) $this->fetchScalar(
+            'SELECT amount_due_cents FROM finance_expected_receivables WHERE source_module = ?',
+            ['rental']
+        ));
+        $body = (string) $this->bookingPage('local-saint-georges', $booking->id)->getBody();
+        $this->assertStringNotContainsString('data-receivable-pending', $body);
+        $overview = html_entity_decode((string) $this->overview('local-saint-georges')->getBody(), ENT_QUOTES);
+        $this->assertStringNotContainsString('créance à ramener', $overview);
+    }
+
+    /** « Réessayer » is the booking's manager's, and posts only with a valid token. */
+    public function testARetryOfTheReceivableIsRefusedWithoutTheAssetOrTheToken(): void
+    {
+        $this->addManager($this->assetId, 'manager@test.be');
+        $foreign = $this->createBooking($this->otherAssetId, 'LOC-W9Y8X7');
+        $this->paymentService->expectReceivableAt($foreign->id, 0);
+        AuthSession::login(1, 'manager@test.be', 'identified');
+
+        $response = $this->post('/mes-locations/creance-reessayer', 'retryReceivable', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $foreign->id,
+        ]);
+        $this->assertSame(404, $response->getStatusCode());
+        $response = $this->post('/mes-locations/creance-reessayer', 'retryReceivable', [
+            'asset_id' => (string) $this->otherAssetId,
+            'booking_id' => (string) $foreign->id,
+        ]);
+        $this->assertSame(404, $response->getStatusCode());
+
+        $booking = $this->createBooking();
+        $response = $this->post('/mes-locations/creance-reessayer', 'retryReceivable', [
+            '_csrf_token' => 'forged',
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+        ]);
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame(
+            \Core\Http\Controller\AbstractController::SESSION_EXPIRED_MESSAGE,
+            \Core\Http\FlashMessage::get()['message'] ?? null
+        );
+    }
+
     public function testAnOrdinaryTransitionSaysNothingAboutMoney(): void
     {
         $this->loginAsManager();
