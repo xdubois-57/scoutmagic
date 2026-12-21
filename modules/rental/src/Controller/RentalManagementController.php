@@ -19,6 +19,7 @@ use Core\Http\Request;
 use Core\Http\Response;
 use Core\Member\MemberService;
 use Core\Security\AuthSession;
+use Core\Security\SessionStore;
 use Core\Security\Role;
 use Core\Security\UserAccountRepository;
 use Core\Security\CsrfGuard;
@@ -109,6 +110,9 @@ use Twig\Environment;
  */
 class RentalManagementController extends AbstractController
 {
+    /** The refused « Écrire au locataire » message, kept for the composer. */
+    private const WRITTEN_DRAFT_KEY = 'rental_written_draft';
+
     /** How far the private calendar pages, in months, either way. */
     private const MONTHS_BACK = 24;
     private const MONTHS_AHEAD = 36;
@@ -1714,6 +1718,7 @@ class RentalManagementController extends AbstractController
                 ),
             'can_write_to_renter' => $this->threadService !== null && trim($booking->renterEmail) !== '',
             'written_max_length' => \Modules\Rental\Service\RentalThreadService::MAX_WRITTEN_LENGTH,
+            'written_draft' => $this->takeWrittenDraft($booking),
             'mail_module_active' => $this->communicationService !== null,
             'mail_collected' => $this->communicationService?->collects() ?? false,
             // Listed whether or not a box collects: they are the renter's
@@ -4689,6 +4694,12 @@ class RentalManagementController extends AbstractController
                     new \DateTimeImmutable()
                 );
             } catch (RentalException $e) {
+                // Refused before anything left (an empty message, the hourly
+                // ceiling): the words come back in the composer.
+                SessionStore::set(self::WRITTEN_DRAFT_KEY, [
+                    'booking_id' => $booking->id,
+                    'body' => (string) $request->getBody('body', ''),
+                ]);
                 throw $e;
             } catch (\Throwable) {
                 // Recorded as « Non envoyé », with « Renvoyer », on Courrier.
@@ -4699,6 +4710,21 @@ class RentalManagementController extends AbstractController
             }
             FlashMessage::set('success', 'Message envoyé au locataire.');
         });
+    }
+
+    /**
+     * The message « Écrire au locataire » refused for this booking, read
+     * once: the composer shows it again instead of an empty field.
+     */
+    private function takeWrittenDraft(RentalBooking $booking): string
+    {
+        $draft = SessionStore::get(self::WRITTEN_DRAFT_KEY);
+        if (!is_array($draft) || ($draft['booking_id'] ?? null) !== $booking->id) {
+            return '';
+        }
+        SessionStore::remove(self::WRITTEN_DRAFT_KEY);
+
+        return is_string($draft['body'] ?? null) ? $draft['body'] : '';
     }
 
     /**

@@ -129,7 +129,7 @@
                 <input type="hidden" name="booking_page" value="{{ booking_page.value }}">
                 <label for="write-to-renter-body" class="form-label small mb-1">Message</label>
                 <textarea class="form-control" id="write-to-renter-body" name="body" rows="4" required
-                          maxlength="{{ written_max_length }}"></textarea>
+                          maxlength="{{ written_max_length }}">{{ written_draft|default('') }}</textarea>
                 <p class="small text-body-secondary mt-1 mb-2">
                     Envoyé par e-mail à {{ booking.renterEmail }} et visible sur sa page de suivi.
                 </p>

@@ -2377,6 +2377,33 @@ class RentalManagementControllerTest extends TestCase
         $this->assertSame([], $this->writtenMails);
     }
 
+    public function testARefusedMessageComesBackInTheComposer(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $this->withThread();
+        $tooLong = 'Les clés sont chez le voisin. '
+            . str_repeat('x', \Modules\Rental\Service\RentalThreadService::MAX_WRITTEN_LENGTH);
+
+        $this->post('/mes-locations/messages/ecrire', 'writeToRenter', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'booking_page' => 'mail',
+            'body' => $tooLong,
+        ]);
+
+        $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertSame([], $this->writtenMails);
+        $page = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id)->getBody();
+        $this->assertMatchesRegularExpression(
+            '#id="write-to-renter-body"[^>]*>Les clés sont chez le voisin\. x#',
+            $page
+        );
+        // Read once: the next visit shows an empty field again.
+        $again = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id)->getBody();
+        $this->assertDoesNotMatchRegularExpression('#id="write-to-renter-body"[^>]*>Les clés#', $again);
+    }
+
     public function testAFailedSendIsSaidAndKeptForRenvoyer(): void
     {
         $this->loginAsManager();
