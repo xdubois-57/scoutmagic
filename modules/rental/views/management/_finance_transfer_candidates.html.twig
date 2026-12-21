@@ -44,7 +44,7 @@
                     {% set question = 'Rapprocher ce virement de ' ~ candidate.amountCents|money_cents ~ ' ('
                         ~ (candidate.counterpartyName ? candidate.counterpartyName ~ ', ' : '')
                         ~ candidate.date|date_fr ~ ') de ' ~ booking.reference
-                        ~ ' ? Il compte comme un paiement de la réservation, à hauteur de ce qu\'elle attend encore. '
+                        ~ ' ? Il compte comme un paiement de la réservation, dans la limite de ce qu\'elle attend encore (un trésorier ou un administrateur le rattache en entier). '
                         ~ 'Aucun e-mail n\'est envoyé.' %}
                     <tr data-transfer-candidate>
                         <td class="text-nowrap">{{ candidate.date|date_fr }}</td>

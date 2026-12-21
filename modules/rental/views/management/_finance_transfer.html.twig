@@ -34,7 +34,7 @@
                 <p class="small">
                     Le site cherche parmi les virements entrants du compte de ce bien qui ne sont rapprochés de
                     rien, reçus depuis le {{ transfer_since|date_fr }}, ceux du montant exact que vous indiquez.
-                    Celui que vous choisissez compte comme un paiement de {{ booking.reference }}, à hauteur de ce qu'elle attend encore.
+                    Celui que vous choisissez compte comme un paiement de {{ booking.reference }}, dans la limite de ce qu'elle attend encore ; un trésorier ou un administrateur le rattache en entier.
                 </p>
                 {% include '@rental/management/_finance_transfer_statement.html.twig' %}
                 <form method="post" action="/mes-locations/virement-chercher" id="transfer-search-form"
