@@ -176,7 +176,7 @@ env:
   #            `exec(` is matched only where it is not a method — PDO's
   #            `->exec(` is everywhere and starts no program.
   SECURITY_SENSITIVE_PATHS: '^(modules/[^/]+/module\.json|core/Http/Router\.php|.*RouteRegistrar\.php|(.*/)?Controller/.*|core/(Security|Http|File|Mail|Notification|Maintenance|Scheduler)/.*|modules/.+/Mail/.*|public/(index|cron|scheduler-bootstrap)\.php|\.github/workflows/.*|SECURITY\.md)$'
-  SECURITY_SENSITIVE_CONTENT: 'LlmConnectorInterface|LlmRequest|proc_open|(^|[^>:A-Za-z_])exec\(|shell_exec|passthru|popen\(|ShellExecutor|Imagick|Ghostscript|ffmpeg|\|raw|innerHTML'
+  SECURITY_SENSITIVE_CONTENT: 'LlmConnectorInterface|LlmRequest|proc_open|(^|[^>:.?A-Za-z_])exec\(|shell_exec|passthru|popen\(|ShellExecutor|Imagick|Ghostscript|ffmpeg|\|raw|innerHTML'
 
 on:
   pull_request:
@@ -1367,7 +1367,7 @@ jobs:
           page=1
           while true; do
             batch="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100&page=${page}")"
-            jq -r '.[].filename' <<< "${batch}" >> files.txt
+            jq -r '.[] | .filename, (.previous_filename // empty)' <<< "${batch}" >> files.txt
             jq -r '.[] | (.patch // "")' <<< "${batch}" >> lines.txt
             jq -r '.[] | select(.patch == null and .changes > 0) | .filename' <<< "${batch}" >> unread.txt
             if [[ "$(jq 'length' <<< "${batch}")" -lt 100 ]]; then
@@ -1426,6 +1426,8 @@ jobs:
       models: ${{ steps.evidence.outputs.models }}
       cost: ${{ steps.evidence.outputs.cost }}
       summary: ${{ steps.summary.outputs.summary }}
+      code_reads: ${{ steps.summary.outputs.code_reads }}
+      posted: ${{ steps.summary.outputs.posted }}
 
     # Exactly the review job's, for exactly its reasons: read the pull
     # request, and let the action post inline comments through its own
@@ -1505,10 +1507,31 @@ jobs:
         run: |
           set -euo pipefail
           text=""
+          code_reads=-1
+          posted=-1
           if [[ -n "${EXECUTION_FILE}" && -f "${EXECUTION_FILE}" ]]; then
             text="$(jq -r '[.[]? | select(.type == "result")] | last | (.result // "") | tostring' "${EXECUTION_FILE}" 2>/dev/null || true)"
+            # The shared reader counts any Read as reading the code, and
+            # this pass is told to Read the checklist first: so count here
+            # only the reads of something else, and the git/gh diff calls.
+            code_reads="$(jq '[.[]? | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")
+                | select(
+                    ((.name == "Read" or .name == "Grep" or .name == "Glob")
+                      and ((((.input.file_path // .input.path // "") | tostring) | test("\\.claude/skills/")) | not))
+                    or (.name == "Bash" and (((.input.command // "") | tostring) | test("^ *(gh pr diff|git diff|git show)( |$)")))
+                  )] | length' "${EXECUTION_FILE}" 2>/dev/null || echo -1)"
+            # The inline comments that were actually posted: a call whose
+            # result is not an error. The verdict's count must match it.
+            posted="$(jq '([.[]? | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")
+                  | select(.name == "mcp__github_inline_comment__create_inline_comment") | .id]) as $ids
+                | [.[]? | select(.type == "user") | .message.content[]? | select(type == "object" and .type == "tool_result")
+                  | select((.tool_use_id as $id | $ids | index($id)) and ((.is_error // false) | not))] | length' "${EXECUTION_FILE}" 2>/dev/null || echo -1)"
           fi
-          echo "summary=$(printf '%s' "${text}" | head -c 6000 | base64 -w 0)" >> "${GITHUB_OUTPUT}"
+          {
+            echo "summary=$(printf '%s' "${text}" | head -c 6000 | base64 -w 0)"
+            echo "code_reads=${code_reads}"
+            echo "posted=${posted}"
+          } >> "${GITHUB_OUTPUT}"
 
   # WHAT THE SECURITY PASS DID, said on the pull request — the status job
   # above, for the second pass. It reads the same evidence the same way and
@@ -1549,6 +1572,8 @@ jobs:
           MODELS: ${{ needs.security.outputs.models }}
           COST: ${{ needs.security.outputs.cost }}
           SUMMARY_B64: ${{ needs.security.outputs.summary }}
+          CODE_READS: ${{ needs.security.outputs.code_reads }}
+          POSTED: ${{ needs.security.outputs.posted }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           MARKER: "<!-- claude-security-review-status -->"
         run: |
@@ -1567,8 +1592,16 @@ jobs:
           if [[ -n "${SUMMARY_B64}" ]]; then
             summary="$(printf '%s' "${SUMMARY_B64}" | base64 -d 2>/dev/null || true)"
           fi
-          verdict_line="$(printf '%s\n' "${summary}" | head -n 1 | tr -d '\r')"
-          checked="$(printf '%s\n' "${summary}" | grep -m 1 -E '^Checked:' | cut -c 1-200 || true)"
+          # Backticks, bold and surrounding blanks are a model's habit,
+          # not a different verdict.
+          verdict_line="$(printf '%s\n' "${summary}" | head -n 1 | tr -d '\r`*' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+          # Model text, so a code span: no mention, link or markup.
+          checked="$(printf '%s\n' "${summary}" | grep -m 1 -E '^Checked:' | tr -d '`\r' | cut -c 1-200 || true)"
+          if [[ -n "${checked}" ]]; then
+            checked="\`${checked}\`"
+          fi
+          # A `|` in a reason (« |raw », a path) would split the table cell.
+          SCOPE_REASONS="${SCOPE_REASONS//|/\\|}"
 
           # Each test rules out one way to be green over nothing, as in the
           # status job above; only the last two branches say a pass happened.
@@ -1583,13 +1616,18 @@ jobs:
             verdict="**The pass stopped on an error** (\`${SUBTYPE:-unknown}\`) before it finished reading the diff."
           elif [[ "${DENIALS_OTHER}" != "0" ]]; then
             verdict="**A tool was refused** (\`${DENIED_TOOLS:-unnamed}\`) that this job did not decide to refuse, so the pass concluded without something it judged it needed."
-          elif [[ "${DIFF_READS}" == "-1" || "${DIFF_READS}" == "0" ]]; then
-            verdict="**The pass never opened the code** — no Read, Grep, Glob, \`git diff\` or \`git show\` in its transcript — so it reviewed nothing."
+          elif [[ "${DIFF_READS}" == "-1" || "${DIFF_READS}" == "0" || "${CODE_READS:--1}" == "-1" || "${CODE_READS:--1}" == "0" ]]; then
+            verdict="**The pass never opened the code** — no Read, Grep or Glob beyond the checklist, and no \`git diff\`, \`git show\` or \`gh pr diff\`, in its transcript — so it reviewed nothing."
           elif ! [[ "${verdict_line}" =~ ^SECURITY-VERDICT:\ (none|([0-9]+)\ findings?)$ ]]; then
             verdict="**Unverified.** The pass ended without its verdict line, so it has not said what it found — and its silence is not « no finding ». Read its last message below and the run log."
-          elif [[ "${BASH_REMATCH[1]}" == "none" ]]; then
+          elif [[ "${BASH_REMATCH[1]}" == "none" || "${BASH_REMATCH[2]:-}" == "0" ]] && [[ "${POSTED:--1}" == "0" ]]; then
             verdict="**No security finding.** The diff was read against \`.claude/skills/security-checklist/SKILL.md\`. ${checked}"
             unreviewed=0
+          elif [[ "${BASH_REMATCH[1]}" == "none" || "${BASH_REMATCH[2]:-}" != "${POSTED:--1}" ]]; then
+            # The count said and the threads posted disagree: a finding
+            # that failed to post holds nothing, and a thread not counted
+            # was not reported.
+            verdict="**Unverified.** The pass reported \`${verdict_line}\` but ${POSTED:-an unknown number of} inline comment(s) were actually posted. Read its last message below and the run log."
           else
             verdict="**${BASH_REMATCH[2]} security finding(s)**, posted inline on the diff. Each one holds the merge until its thread is resolved; a security thread is closed by the maintainer. ${checked}"
             unreviewed=0

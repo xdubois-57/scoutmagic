@@ -1266,8 +1266,10 @@ read off the transcript by the review's own reader (a YAML anchor, so the
 two cannot drift) — and the pass's last message in a fenced block. It goes
 red only when no pass can be shown to have happened: never started (the
 workflow differs from `main`), no transcript, an error, a tool refused that
-was not decided, no code opened, or no verdict line. A pass that does not
-say what it found has not found nothing.
+was not decided, no code opened (reading the checklist itself does not
+count), no verdict line, or a verdict whose finding count differs from the
+inline comments that were actually posted. A pass that does not say what
+it found has not found nothing.
 
 **What « non-blocking » means here, exactly.** Neither check is required:
 the ruleset names `Claude review` and `All checks` only. But the findings

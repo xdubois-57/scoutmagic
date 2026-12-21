@@ -149,6 +149,8 @@ final class SecurityReviewIsWiredTest extends TestCase
         yield 'innerHTML' => ['+    node.innerHTML = html;', true];
         yield "PDO's exec" => ['+        $this->pdo->exec(\'DELETE FROM sessions\');', false];
         yield 'a static exec' => ['+        Database::exec($sql);', false];
+        yield 'a nullsafe exec' => ['+        $statement?->exec($sql);', false];
+        yield 'a JS regex exec' => ['+    const match = pattern.exec(text);', false];
         yield 'an ordinary line' => ['+        $total = $price * $nights;', false];
     }
 
@@ -195,6 +197,25 @@ final class SecurityReviewIsWiredTest extends TestCase
         foreach (['Task', 'Agent', 'Write', 'Edit', 'WebFetch', 'WebSearch', 'Bash'] as $refused) {
             $this->assertNotContains($refused, $tools, "{$refused} is granted to the security pass.");
         }
+    }
+
+    public function testAGreenVerdictNeedsTheCodeReadAndTheThreadsPosted(): void
+    {
+        $security = self::job('security');
+        $status = self::job('security-status');
+
+        // The pass is told to Read the checklist, which the shared reader
+        // counts as reading the code: the job counts reads of anything else.
+        $this->assertStringContainsString('code_reads=', $security);
+        $this->assertStringContainsString('.claude/skills/', $security);
+        $this->assertStringContainsString('"${CODE_READS:--1}" == "0"', $status);
+        // The count the pass says must be the threads that were posted:
+        // a finding that failed to post holds nothing.
+        $this->assertStringContainsString('posted=', $security);
+        $this->assertStringContainsString('(.is_error // false) | not', $security);
+        $this->assertStringContainsString('"${BASH_REMATCH[2]:-}" != "${POSTED:--1}"', $status);
+        // A renamed file is judged by where it came from too.
+        $this->assertStringContainsString('.previous_filename // empty', self::job('security-scope'));
     }
 
     public function testThePassIsReadByTheReviewsOwnReader(): void
