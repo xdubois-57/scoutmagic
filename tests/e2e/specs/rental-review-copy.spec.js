@@ -16,14 +16,14 @@
 // reaches the server, and the countersignature then goes through with the
 // review copy the manager opened.
 //
-// Ghostscript is installed where this suite runs, so the server would
-// prepare the copy itself. The one stand-in is therefore the server's FIRST
+// Ghostscript is installed where this suite usually runs, so the server
+// would prepare the copy itself. The one stand-in is therefore the server's FIRST
 // answer to « Ouvrir la copie reçue », rewritten to say the browser must do
 // it — the request itself still reaches the server, and everything after
-// it is real. On this host the server then keeps its own drawing rather
-// than the bytes posted (RentalSignedContractService::keepBrowserReview()):
-// the server's rule, asserted by its own tests, which also re-import the
-// browser's PDF with FPDI where Ghostscript is absent.
+// it is real. With Ghostscript the server then keeps its own drawing rather
+// than the bytes posted (RentalSignedContractService::keepBrowserReview());
+// without it — the dynamic scan's host — it keeps the browser's pages, and
+// the countersignature asks the manager to confirm they compared them.
 //
 // What this does NOT cover: iPhone and Safari, where the issue says the
 // fallback matters most. Chromium only — the checks owed on a real device
@@ -148,12 +148,19 @@ test.describe('Rentals — a signed PDF flattened in the manager\'s browser', ()
         expect(wasm.headers()['content-type']).toContain('application/wasm');
         const kept = await flattened;
         expect(kept.request().postData()?.length ?? kept.request().postDataBuffer()?.length).toBeGreaterThan(0);
-        expect(await kept.json()).toMatchObject({ success: true, state: 'ready', flattened: true, confirmation: null });
+        const keptAnswer = await kept.json();
+        expect(keptAnswer).toMatchObject({ success: true, state: 'ready', flattened: true });
+        // The browser's pages where the host has no Ghostscript (the
+        // dynamic scan's), Ghostscript's own drawing where it has one.
+        const drawnByTheBrowser = keptAnswer.confirmation === 'browser';
+        expect([null, 'browser']).toContain(keptAnswer.confirmation);
         expect(rewritten).toBe(true);
 
         const area = page.locator('[data-review-copy]');
         await expect(area.locator('[data-review-copy-status]'))
-            .toContainText('La copie à contresigner est prête', { timeout: scaled(60_000) });
+            .toContainText(drawnByTheBrowser
+                ? 'Votre navigateur a préparé la copie à contresigner'
+                : 'La copie à contresigner est prête', { timeout: scaled(60_000) });
         await expect(area.locator('[data-review-copy-failed]')).toBeHidden();
         const review = area.getByRole('link', { name: 'Ouvrir la copie à contresigner' });
         const opened = await page.request.get(String(await review.getAttribute('href')));
@@ -166,10 +173,16 @@ test.describe('Rentals — a signed PDF flattened in the manager\'s browser', ()
         const target = String(await trigger.getAttribute('data-bs-target'));
         const dialog = await openModal(page, target.slice(1), () => trigger.click());
         expect(Number(await dialog.locator('input[name="review_file_id"]').inputValue())).toBeGreaterThan(0);
-        // Ghostscript's drawing, not the browser's pages: nothing to confirm.
-        // The confirmation pages a browser drew ask for is the service's and
-        // the script's unit tests' (the host here always has Ghostscript).
-        await expect(dialog.locator('[data-signature-confirmation]')).toBeHidden();
+        // Pages a browser drew are confirmed as compared with the copy
+        // received, and the server checks it; Ghostscript's ask nothing.
+        const confirmation = dialog.locator('[data-signature-confirmation]');
+        if (drawnByTheBrowser) {
+            await expect(confirmation).toBeVisible();
+            await expect(confirmation).toContainText('préparée par un navigateur');
+            await confirmation.locator('input[type="checkbox"]').check();
+        } else {
+            await expect(confirmation).toBeHidden();
+        }
         // The account's own signature when an earlier spec left one on the
         // shared account, a file otherwise: this spec assumes neither.
         if (await dialog.locator('form[data-signature-mode]').getAttribute('data-signature-mode') !== 'stored') {
