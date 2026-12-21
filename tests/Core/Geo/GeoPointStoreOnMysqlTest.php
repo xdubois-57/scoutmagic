@@ -105,34 +105,27 @@ class GeoPointStoreOnMysqlTest extends TestCase
         $this->assertNull($row['geocoded_at']);
     }
 
-    /**
-     * Issue #1911 on the real engine: the `+ INTERVAL 1 SECOND` branch is
-     * MySQL's own syntax, which the SQLite test cannot run.
-     */
+    /** Issue #1911 on the real engine: the column the schema file declares, and the `+ 1` on it. */
     public function testAWriteInTheSecondTheRowWasReadStillFencesTheAnswer(): void
     {
         $read = date('Y-m-d H:i:s');
         $this->pdo->exec("UPDATE carpools SET updated_at = '{$read}'");
+        $revision = (int) $this->pdo->query("SELECT geocoding_revision FROM carpools WHERE id = {$this->id}")
+            ->fetchColumn();
 
         $this->store->forgetGeocoding($this->id);
+        $this->pdo->exec("UPDATE carpools SET updated_at = '{$read}'");
 
         $this->assertFalse($this->store->recordGeocoding(
             $this->id,
             new GeoPoint(50.44, 5.0),
             new \DateTimeImmutable('2026-09-24 10:00'),
-            $read
+            $read,
+            $revision
         ));
-        $moved = (string) $this->pdo->query("SELECT updated_at FROM carpools WHERE id = {$this->id}")->fetchColumn();
-        $this->assertGreaterThan($read, $moved);
-    }
-
-    public function testAWriteAfterTheStoredSecondStampsItsOwnTime(): void
-    {
-        $this->store->copy($this->id, new GeoPoint(50.0, 4.0), false, new \DateTimeImmutable('2026-09-24 09:00:00'));
-
         $this->assertSame(
-            '2026-09-24 09:00:00',
-            $this->pdo->query("SELECT updated_at FROM carpools WHERE id = {$this->id}")->fetchColumn()
+            $revision + 1,
+            (int) $this->pdo->query("SELECT geocoding_revision FROM carpools WHERE id = {$this->id}")->fetchColumn()
         );
     }
 

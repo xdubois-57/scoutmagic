@@ -29,6 +29,7 @@ final class GeoPointStoreTest extends TestCase
             longitude REAL NULL,
             coordinates_are_manual INTEGER NOT NULL DEFAULT 0,
             geocoded_at TEXT NULL,
+            geocoding_revision INTEGER NOT NULL DEFAULT 0,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )');
         $this->pdo->exec('INSERT INTO pins (id) VALUES (1)');
@@ -127,65 +128,72 @@ final class GeoPointStoreTest extends TestCase
     }
 
     /**
-     * Issue #1911: `updated_at` is to the second, so a write landing in the
-     * very second the task read the row in used to store the value the task
-     * already holds — and the answer for the old address went through.
+     * Issue #1911: `updated_at` is to the second and the modules' own saves
+     * set it to the clock, so a save in the second the task read the row in
+     * leaves the very value the task holds. The revision is what moves.
      */
-    #[\PHPUnit\Framework\Attributes\DataProvider('writesThatInvalidateAnInFlightLookupInTheSameSecond')]
+    #[\PHPUnit\Framework\Attributes\DataProvider('writesThatInvalidateAnInFlightLookup')]
     public function testAWriteInTheSecondTheRowWasReadStillFencesTheAnswer(\Closure $write): void
     {
         $read = date('Y-m-d H:i:s');
         $this->pdo->exec("UPDATE pins SET updated_at = '{$read}' WHERE id = 1");
+        $revision = $this->revision();
 
-        $write($this->store, new \DateTimeImmutable($read));
+        $write($this->store);
+        // The module's own save then writes the clock again: the very value the task read.
+        $this->pdo->exec("UPDATE pins SET updated_at = '{$read}' WHERE id = 1");
 
         $this->assertFalse($this->store->recordGeocoding(
             1,
             new GeoPoint(50.44, 5.0),
             new \DateTimeImmutable('2026-09-24 10:00'),
-            $read
+            $read,
+            $revision
         ));
         $this->assertNotSame(50.44, (float) $this->row()['latitude']);
     }
 
-    /** @return array<string, array{\Closure}> */
-    public static function writesThatInvalidateAnInFlightLookupInTheSameSecond(): array
+    public function testTheRevisionOnlyMovesWithTheWritesThatChangeTheRow(): void
     {
-        return [
-            'the address changed' => [static fn(GeoPointStore $s) => $s->forgetGeocoding(1)],
-            'a point reset to the address' => [
-                static fn(GeoPointStore $s, \DateTimeImmutable $at) => $s->release(1, null, $at),
-            ],
-            'a point copied over' => [
-                static fn(GeoPointStore $s, \DateTimeImmutable $at) => $s->copy(1, new GeoPoint(50.0, 4.0), false, $at),
-            ],
-        ];
-    }
+        $before = $this->revision();
 
-    public function testTheTokenKeepsMovingWhenSeveralWritesFallInTheSameSecond(): void
-    {
-        $now = date('Y-m-d H:i:s');
-        $this->pdo->exec("UPDATE pins SET updated_at = '{$now}' WHERE id = 1");
+        $this->store->recordGeocoding(1, new GeoPoint(50.44, 5.0), new \DateTimeImmutable('2026-09-24 10:00'));
+        $this->pdo->exec("UPDATE pins SET updated_at = '2026-10-01 00:00:00' WHERE id = 1");
+        $this->assertSame($before, $this->revision(), 'recording an answer, or a module save, does not move it');
 
         $this->store->forgetGeocoding(1);
-        $first = (string) $this->pdo->query('SELECT updated_at FROM pins WHERE id = 1')->fetchColumn();
-        $this->store->forgetGeocoding(1);
-        $second = (string) $this->pdo->query('SELECT updated_at FROM pins WHERE id = 1')->fetchColumn();
-
-        $this->assertGreaterThan($now, $first);
-        $this->assertGreaterThan($first, $second);
+        $this->assertSame($before + 1, $this->revision());
     }
 
-    public function testAWriteAfterTheStoredSecondStampsItsOwnTime(): void
+    public function testAnAnswerForAnUnmovedRevisionIsRecorded(): void
     {
         $this->pdo->exec("UPDATE pins SET updated_at = '2026-01-01 00:00:00' WHERE id = 1");
 
-        $this->store->copy(1, new GeoPoint(50.0, 4.0), false, new \DateTimeImmutable('2026-09-24 09:00:00'));
+        $this->assertTrue($this->store->recordGeocoding(
+            1,
+            new GeoPoint(50.44, 5.0),
+            new \DateTimeImmutable('2026-09-24 10:00'),
+            '2026-01-01 00:00:00',
+            $this->revision()
+        ));
+    }
+
+    public function testTheModificationTimeIsNeverPushedAhead(): void
+    {
+        $this->pdo->exec("UPDATE pins SET updated_at = '2026-01-01 00:00:00' WHERE id = 1");
+
+        $this->store->copy(1, new GeoPoint(50.0, 4.0), false, new \DateTimeImmutable('2026-01-01 00:00:00'));
 
         $this->assertSame(
-            '2026-09-24 09:00:00',
-            $this->pdo->query('SELECT updated_at FROM pins WHERE id = 1')->fetchColumn()
+            '2026-01-01 00:00:00',
+            $this->pdo->query('SELECT updated_at FROM pins WHERE id = 1')->fetchColumn(),
+            'merging two places and the ICS feeds read updated_at as a time'
         );
+    }
+
+    private function revision(): int
+    {
+        return (int) $this->pdo->query('SELECT geocoding_revision FROM pins WHERE id = 1')->fetchColumn();
     }
 
     public function testARowPlacedByHandDuringTheLookupIsNotOverwrittenEvenWithoutAFence(): void

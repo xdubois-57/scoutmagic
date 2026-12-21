@@ -578,6 +578,39 @@ final class CarpoolServiceTest extends TestCase
         $this->assertNull($this->carpools->findNextToGeocode(), 'already found: the task has nothing left to do');
     }
 
+    /**
+     * Issue #1911, the whole module save and not only the store: a task
+     * reads the carpool, the address is changed twice in the same second
+     * (each save writes the clock into updated_at), and the answer for the
+     * first address must not be recorded for the last one.
+     */
+    public function testAnAddressSavedInTheSecondTheTaskReadTheCarpoolFencesItsAnswer(): void
+    {
+        $id = $this->service->create(
+            $this->input(['address' => 'Place de la Gare 1, Namur']),
+            H::viewer(1, Role::CHIEF)
+        );
+        $read = $this->carpools->findNextToGeocode();
+        $this->assertNotNull($read);
+
+        $this->service->update(
+            $this->carpools->findById($id) ?? $read,
+            $this->input(['address' => 'Rue des Grottes 12, Han-sur-Lesse']),
+            H::viewer(1, Role::CHIEF)
+        );
+        // Whatever the clock says, the save left the row at the value the task read.
+        $this->pdo->exec("UPDATE carpools SET updated_at = '{$read->updatedAt}' WHERE id = {$id}");
+
+        $this->assertFalse($this->carpools->points()->recordGeocoding(
+            $id,
+            new \Core\Geo\GeoPoint(50.7, 4.6),
+            new \DateTimeImmutable(),
+            $read->updatedAt,
+            $read->geocodingRevision
+        ));
+        $this->assertNotNull($this->carpools->findNextToGeocode(), 'still waiting in the queue');
+    }
+
     public function testANewAddressFoundOnThePageReplacesTheAutomaticPoint(): void
     {
         $id = $this->service->create($this->input(), H::viewer(1, Role::CHIEF));

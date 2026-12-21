@@ -24,6 +24,9 @@ CREATE TABLE IF NOT EXISTS carpools (
     longitude DECIMAL(9, 6) NULL,
     coordinates_are_manual BOOLEAN NOT NULL DEFAULT FALSE,
     geocoded_at DATETIME NULL,
+    -- Moved by every Core\Geo\GeoPointStore write that changes what the row
+    -- means; the geocoding task hands back the value it read (issue #1911).
+    geocoding_revision INT UNSIGNED NOT NULL DEFAULT 0,
     outbound_date DATE NOT NULL,
     -- Null for an outing with a single trip.
     return_date DATE NULL,

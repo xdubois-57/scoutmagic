@@ -31,6 +31,7 @@ final class PointSubmissionWriteTest extends TestCase
             longitude REAL NULL,
             coordinates_are_manual INTEGER NOT NULL DEFAULT 0,
             geocoded_at TEXT NULL,
+            geocoding_revision INTEGER NOT NULL DEFAULT 0,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )');
         $this->pdo->exec('INSERT INTO pins (id) VALUES (1)');

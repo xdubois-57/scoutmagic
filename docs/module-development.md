@@ -539,10 +539,11 @@ Three things the component does that a copy would forget:
 A module whose rows have a location — a camp field, a carpool destination —
 uses the core's map rather than a copy of it (ARCHITECTURE.md §8.119):
 
-- **Declare the four point columns** in your table, under exactly these
+- **Declare the point columns** in your table, under exactly these
   names: `latitude DECIMAL(9, 6) NULL`, `longitude DECIMAL(9, 6) NULL`,
   `coordinates_are_manual BOOLEAN NOT NULL DEFAULT FALSE`,
-  `geocoded_at DATETIME NULL` (plus `updated_at`).
+  `geocoded_at DATETIME NULL` and `geocoding_revision INT UNSIGNED NOT NULL
+  DEFAULT 0` (plus `updated_at`).
 - **Write them only through `Core\Geo\GeoPointStore`**, built with your
   table name: `setManual()` for a point a human typed or dragged (it locks
   the row against every automatic write), `release()` for « Réinitialiser »
@@ -551,12 +552,14 @@ uses the core's map rather than a copy of it (ARCHITECTURE.md §8.119):
   (a failure is stamped and erases nothing), `forgetGeocoding()` when the
   address changed (it also drops the automatic point found for the old
   one). **A task that looked an address up for a row it read earlier passes
-  that row's `updated_at` to `recordGeocoding()`** (#1701): the lookup takes
+  that row's `updated_at` and `geocoding_revision` to `recordGeocoding()`**
+  (#1701, #1911 — declare `geocoding_revision INT UNSIGNED NOT NULL DEFAULT 0`
+  next to the four point columns, and carry it on the entity the task reads;
+  it is what refuses an answer when the address was saved in the same second
+  the task read the row): the lookup takes
   seconds, and an address saved meanwhile must not receive the answer for the
   old one — the call records nothing, returns false, and leaves the row in
-  the queue — even when the change fell in the same second as the read
-  (#1911: the store's writes always move `updated_at` strictly forward, so
-  a module need not do anything for that). Say nothing about a refused answer (no « unknown address » line
+  the queue. Say nothing about a refused answer (no « unknown address » line
   for an address the row no longer has). Parse a form's two boxes with `GeoPoint::fromInput()`
   and let its `GeoPointException` reach the reader.
 - **Geocode in a scheduled task, one row per run**, re-arming itself while

@@ -143,7 +143,8 @@ class GeocodePlacesHandler implements TaskHandlerInterface
             $result->point?->latitude,
             $result->point?->longitude,
             new \DateTimeImmutable(),
-            $place->updatedAt
+            $place->updatedAt,
+            $place->geocodingRevision
         );
 
         // « Unknown » is stamped and never retried, so without this line a

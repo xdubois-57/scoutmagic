@@ -189,9 +189,6 @@ class SqlInjectionAuditTest extends TestCase
         'core/Geo/GeoPointStore.php' => [
             '{$this->table}' => 'The table carrying the four point columns, a literal of the calling repository, '
                 . 'checked against a strict identifier pattern in the constructor.',
-            '{$this->movedUpdatedAt()}' => 'A PRIVATE method returning one of two fixed SQL fragments (#1911: '
-                . 'SQLite or MySQL spelling of "one second past the stored value"), chosen by the PDO driver name '
-                . 'and containing only `?` placeholders — no input reaches it.',
         ],
 
         // The member-merge listeners' shared statements (issue #1462): the

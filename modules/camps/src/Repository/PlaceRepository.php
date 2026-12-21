@@ -610,22 +610,25 @@ class PlaceRepository
      * stamped either way, a failure leaves an existing point alone, and a
      * manually-placed point is never touched.
      *
-     * The task passes the place's `updated_at` as read, so an answer for an
-     * address changed while the lookup was in flight is not recorded (#1701);
-     * the return value says whether it was.
+     * The task passes the place's `updated_at` and `geocoding_revision` as
+     * read, so an answer for an address changed while the lookup was in
+     * flight is not recorded (#1701, #1911); the return value says whether
+     * it was.
      */
     public function recordGeocoding(
         int $id,
         ?float $latitude,
         ?float $longitude,
         \DateTimeImmutable $at,
-        ?string $ifUnchangedSince = null
+        ?string $ifUnchangedSince = null,
+        ?int $ifRevision = null
     ): bool {
         return $this->points()->recordGeocoding(
             $id,
             $latitude !== null && $longitude !== null ? new GeoPoint($latitude, $longitude) : null,
             $at,
-            $ifUnchangedSince
+            $ifUnchangedSince,
+            $ifRevision
         );
     }
 
@@ -815,6 +818,7 @@ class PlaceRepository
             aiSummaryIsStale: (bool) ($row['ai_summary_is_stale'] ?? false),
             createdAt: (string) $row['created_at'],
             updatedAt: (string) $row['updated_at'],
+            geocodingRevision: (int) ($row['geocoding_revision'] ?? 0),
         );
     }
 }

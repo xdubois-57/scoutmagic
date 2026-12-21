@@ -118,7 +118,8 @@ class GeocodeEventsHandler implements TaskHandlerInterface
                 $event->id,
                 $result->point,
                 new \DateTimeImmutable(),
-                $event->updatedAt
+                $event->updatedAt,
+                $event->geocodingRevision
             );
             if ($recorded && $result->point !== null) {
                 $events->markRevised($event->id);

@@ -34,7 +34,9 @@ final class Carpool
          * geocoding task hands back so that an answer for an address changed
          * meanwhile is not recorded (#1701).
          */
-        public readonly ?string $updatedAt = null
+        public readonly ?string $updatedAt = null,
+        /** The `geocoding_revision` the task read, handed back with its answer (#1911). */
+        public readonly int $geocodingRevision = 0
     ) {
     }
 
@@ -140,7 +142,8 @@ final class Carpool
             $this->sectionId,
             $this->createdBy,
             $events,
-            $this->updatedAt
+            $this->updatedAt,
+            $this->geocodingRevision
         );
     }
 }
