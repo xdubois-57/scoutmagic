@@ -526,26 +526,11 @@ final class RentalBookingMailServiceTest extends TestCase
         $this->assertStringNotContainsString('Répondez à cet e-mail', $mail['text']);
     }
 
-    public function testWithABoxGatheringRepliesTheEmailItselfIsNamedToo(): void
+    public function testWithTheSignedReplyAddressTheEmailItselfIsNamedToo(): void
     {
-        $inboundMail = new class implements \Modules\InboundMail\Api\InboundMailInterface {
-            use \Tests\Modules\InboundMail\InertInboundMail;
-
-            public function listMailboxSummariesFor(string $consumerId): array
-            {
-                return [3 => ['name' => 'Locations', 'state' => 'OK', 'is_enabled' => true]];
-            }
-        };
-        $settings = $this->createStub(SettingService::class);
-        $settings->method('get')->willReturnCallback(
-            static fn(string $key): ?string => $key === 'base_url' ? 'https://unite.test' : null
-        );
-        $service = new RentalBookingMailService(
-            $this->recordingMailService(),
-            EmailTemplateRendererFactory::shippedOnlyForModule($this->twig, 'rental'),
-            $settings,
-            $this->createStub(JournalService::class),
-            $inboundMail
+        $service = $this->serviceReplyingThrough(
+            'locations+rental.LOC-K7Q2M4.abcdef012345@unite.test',
+            [3 => ['name' => 'Locations', 'state' => 'OK', 'is_enabled' => true]]
         );
 
         $service->sendDecision($this->booking(), $this->asset(), RenterDecision::CONFIRMED, str_repeat('a', 64), null);
@@ -553,6 +538,63 @@ final class RentalBookingMailServiceTest extends TestCase
         $mail = $this->onlyMail();
         $this->assertStringContainsString(\Modules\Rental\Mail\ReplyCall::EMAIL_OR_PAGE, $mail['text']);
         $this->assertStringContainsString(\Modules\Rental\Mail\ReplyCall::EMAIL_OR_PAGE, $mail['html']);
+    }
+
+    /**
+     * An enabled box is not enough: with reply addressing turned off the
+     * e-mail goes out with the site's ordinary Reply-To, which may reach
+     * no mailbox anybody collects — so the page is the one way named.
+     */
+    public function testAnEnabledBoxWithoutASignedReplyAddressNamesThePageAlone(): void
+    {
+        $service = $this->serviceReplyingThrough(
+            null,
+            [3 => ['name' => 'Locations', 'state' => 'OK', 'is_enabled' => true]]
+        );
+
+        $service->sendDecision($this->booking(), $this->asset(), RenterDecision::CONFIRMED, str_repeat('a', 64), null);
+
+        $mail = $this->onlyMail();
+        $this->assertStringContainsString(\Modules\Rental\Mail\ReplyCall::PAGE_ONLY, $mail['text']);
+        $this->assertStringContainsString(\Modules\Rental\Mail\ReplyCall::PAGE_ONLY, $mail['html']);
+        $this->assertStringNotContainsString('Répondez à cet e-mail', $mail['text'] . $mail['html']);
+    }
+
+    /**
+     * @param array<int, array{name: string, state: string, is_enabled: bool}> $boxes
+     */
+    private function serviceReplyingThrough(?string $replyAddress, array $boxes): RentalBookingMailService
+    {
+        $inboundMail = new class ($replyAddress, $boxes) implements \Modules\InboundMail\Api\InboundMailInterface {
+            use \Tests\Modules\InboundMail\InertInboundMail;
+
+            /** @param array<int, array{name: string, state: string, is_enabled: bool}> $boxes */
+            public function __construct(private ?string $replyAddress, private array $boxes)
+            {
+            }
+
+            public function listMailboxSummariesFor(string $consumerId): array
+            {
+                return $this->boxes;
+            }
+
+            public function replyAddressFor(string $consumerId, string $businessReference): ?string
+            {
+                return $this->replyAddress;
+            }
+        };
+        $settings = $this->createStub(SettingService::class);
+        $settings->method('get')->willReturnCallback(
+            static fn(string $key): ?string => $key === 'base_url' ? 'https://unite.test' : null
+        );
+
+        return new RentalBookingMailService(
+            $this->recordingMailService(),
+            EmailTemplateRendererFactory::shippedOnlyForModule($this->twig, 'rental'),
+            $settings,
+            $this->createStub(JournalService::class),
+            $inboundMail
+        );
     }
 
     // ── The tracking link ───────────────────────────────────────────────

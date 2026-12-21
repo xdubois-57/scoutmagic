@@ -117,10 +117,12 @@
     {% if can_write_to_renter|default(false) %}
         {# « Écrire au locataire » (#1966): an e-mail of the module, with the
            booking's reply address; no attachment — a document goes through
-           « Documents ». #}
+           « Documents ». Posted without rental-booking.js (`data-async: off`):
+           the page comes back whole, its field empty, so a message sent once
+           cannot be sent a second time by a second click. #}
         <section class="mb-4" aria-labelledby="write-to-renter-title">
             <h2 class="h6" id="write-to-renter-title">Écrire au locataire</h2>
-            <form method="post" action="/mes-locations/messages/ecrire" data-write-to-renter>
+            <form method="post" action="/mes-locations/messages/ecrire" data-write-to-renter data-async="off">
                 {{ csrf_field()|raw }}
                 <input type="hidden" name="asset_id" value="{{ asset.id }}">
                 <input type="hidden" name="booking_id" value="{{ booking.id }}">

@@ -41,7 +41,9 @@ use Modules\Rental\Repository\RentalUnreadMessageRepository;
  * a capability link, the « Écrire » form by any manager of the asset, and
  * each one ends in a notification or an e-mail. Both are bounded per
  * booking and per hour, counted in their own tables so that the bound
- * holds across sessions and addresses.
+ * holds across sessions and addresses — and counted and reserved under the
+ * booking's row lock (`BookingLock`), so that it holds across concurrent
+ * requests too.
  */
 class RentalThreadService
 {
@@ -80,19 +82,30 @@ class RentalThreadService
                 'Votre message dépasse ' . self::MAX_RENTER_MESSAGE_LENGTH . ' caractères : raccourcissez-le.'
             );
         }
-        $lastHour = $this->renterMessages->countSince($booking->id, $now->modify('-1 hour'));
-        if ($lastHour >= self::MAX_RENTER_MESSAGES_PER_HOUR) {
-            throw new RentalException(
-                'Vous avez envoyé beaucoup de messages en peu de temps : réessayez dans une heure.'
-            );
-        }
+        // Counted and written under the booking's lock, the message and its
+        // « non lu » marker in one transaction: two requests at once cannot
+        // both take the last place of the hour, and a message is never kept
+        // without the marker that makes the unit see it — nor the other way
+        // round. Every repository here shares the one connection.
+        $this->bookingRepository->withBookingLocked($booking->id, function () use ($booking, $body, $now): void {
+            $lastHour = $this->renterMessages->countSince($booking->id, $now->modify('-1 hour'));
+            if ($lastHour >= self::MAX_RENTER_MESSAGES_PER_HOUR) {
+                throw new RentalException(
+                    'Vous avez envoyé beaucoup de messages en peu de temps : réessayez dans une heure.'
+                );
+            }
 
-        $id = $this->renterMessages->create($booking->id, $body, $now);
-        $this->unread->markUnread($booking->id, MessageSource::PAGE, $id, $now);
+            $id = $this->renterMessages->create($booking->id, $body, $now);
+            $this->unread->markUnread($booking->id, MessageSource::PAGE, $id, $now);
+        });
+
+        // Told once it is committed: a notification about a message the
+        // rollback took back would point at nothing.
         $this->notifier?->messageWritten($booking);
 
-        // The reference, never the words.
-        $this->journal->log(
+        // The reference, never the words — nor the address of whoever wrote
+        // them: no IP is kept for a page message (#1966, lot C).
+        $this->journal->logWithoutClient(
             'rental',
             'rental_renter_message_received',
             'info',
@@ -123,7 +136,11 @@ class RentalThreadService
             $asset,
             new WrittenBy($text, $writtenBy->memberId, $writtenBy->accountId),
             $authorName,
-            $this->bookingRepository->trackingTokenOf($booking->id)
+            $this->bookingRepository->trackingTokenOf($booking->id),
+            // Checked again where the place is taken: under the booking's
+            // lock, just before the message's row is written — the check in
+            // writableText() only spares a refused message its rendering.
+            fn() => $this->requireWrittenRoom($booking, $now)
         );
     }
 
@@ -144,14 +161,20 @@ class RentalThreadService
                 'Le message dépasse ' . self::MAX_WRITTEN_LENGTH . ' caractères : raccourcissez-le.'
             );
         }
+        $this->requireWrittenRoom($booking, $now);
+
+        return $text;
+    }
+
+    /** @throws RentalException the hour's ceiling of « Écrire au locataire » is reached */
+    private function requireWrittenRoom(RentalBooking $booking, \DateTimeImmutable $now): void
+    {
         $lastHour = $this->sentEmails->countSince($booking->id, SentEmail::KIND_WRITTEN, $now->modify('-1 hour'));
         if ($lastHour >= self::MAX_WRITTEN_PER_HOUR) {
             throw new RentalException(
                 'Beaucoup de messages ont déjà été écrits à ce locataire cette heure-ci : réessayez plus tard.'
             );
         }
-
-        return $text;
     }
 
     /**

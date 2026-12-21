@@ -925,6 +925,21 @@ class RentalBookingRepository
     }
 
     /**
+     * Runs `$work` holding the booking's own row, as one transaction
+     * (`BookingLock`): what one booking decides and writes in several
+     * statements — a ceiling counted then reserved, a status moved with its
+     * history — commits whole or not at all.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public function withBookingLocked(int $bookingId, callable $work): mixed
+    {
+        return BookingLock::run($this->pdo, $bookingId, $work);
+    }
+
+    /**
      * The renter's billing identity (§6.27), decrypted.
      *
      * Its own read rather than part of `hydrate()`: these seven columns are

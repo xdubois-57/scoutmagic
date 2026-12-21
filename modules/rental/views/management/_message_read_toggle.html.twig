@@ -2,8 +2,15 @@
   « Marquer comme lu / non lu » on one renter message (#1966, D7): the state
   is the unit's, not the person's. Expects asset, booking, booking_page,
   source ('page' or 'inbound'), message_id and unread.
+
+  « Marquer comme non lu » posts without rental-booking.js (`data-async: off`):
+  the script would reload this page in place, and opening the messages
+  marks them all read again. The controller answers with the dashboard,
+  where the unread banner shows the marker took.
 #}
-<form method="post" action="{{ unread ? '/mes-locations/messages/marquer-lu' : '/mes-locations/messages/marquer-non-lu' }}">
+<form method="post"
+      action="{{ unread ? '/mes-locations/messages/marquer-lu' : '/mes-locations/messages/marquer-non-lu' }}"
+      {%- if not unread %} data-async="off"{% endif %}>
     {{ csrf_field()|raw }}
     <input type="hidden" name="asset_id" value="{{ asset.id }}">
     <input type="hidden" name="booking_id" value="{{ booking.id }}">

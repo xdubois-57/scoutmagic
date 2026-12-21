@@ -59,7 +59,9 @@ final class RentalThreadRepositoriesTest extends TestCase
     {
         $this->messages->create($this->bookingId, 'Notre code est 4521', new \DateTimeImmutable());
 
-        $raw = (string) $this->pdo->query('SELECT body_encrypted FROM rental_booking_renter_messages')->fetchColumn();
+        $stmt = $this->pdo->prepare('SELECT body_encrypted FROM rental_booking_renter_messages WHERE booking_id = ?');
+        $stmt->execute([$this->bookingId]);
+        $raw = (string) $stmt->fetchColumn();
         $this->assertStringNotContainsString('4521', $raw);
     }
 
@@ -90,7 +92,7 @@ final class RentalThreadRepositoriesTest extends TestCase
         $id = $this->messages->create($this->bookingId, 'Bonjour', new \DateTimeImmutable());
         $this->unread->markUnread($this->bookingId, MessageSource::PAGE, $id, new \DateTimeImmutable());
 
-        $this->pdo->exec('DELETE FROM rental_bookings WHERE id = ' . $this->bookingId);
+        $this->pdo->prepare('DELETE FROM rental_bookings WHERE id = ?')->execute([$this->bookingId]);
 
         $this->assertSame([], $this->messages->findForBooking($this->bookingId));
         $this->assertSame([], $this->unread->unreadKeys($this->bookingId));

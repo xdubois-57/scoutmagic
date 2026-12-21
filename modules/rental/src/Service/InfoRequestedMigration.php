@@ -76,34 +76,42 @@ final class InfoRequestedMigration
         return $moved;
     }
 
+    /**
+     * One booking, in one transaction under its row lock: the move, its
+     * history line and its journal line commit together or not at all. A
+     * failure half-way leaves the booking « Informations demandées », and
+     * the next run — the flag is not set while one throws — moves it whole.
+     */
     private function move(int $id, \DateTimeImmutable $now): bool
     {
-        $booking = $this->bookingRepository->findById($id);
-        if ($booking === null || !$this->bookingRepository->compareAndSetStatus(
-            $id,
-            BookingStatus::INFO_REQUESTED,
-            BookingStatus::RECEIVED,
-            $now
-        )) {
-            return false;
-        }
+        return $this->bookingRepository->withBookingLocked($id, function () use ($id, $now): bool {
+            $booking = $this->bookingRepository->findById($id);
+            if ($booking === null || !$this->bookingRepository->compareAndSetStatus(
+                $id,
+                BookingStatus::INFO_REQUESTED,
+                BookingStatus::RECEIVED,
+                $now
+            )) {
+                return false;
+            }
 
-        $this->bookingAudit->record(
-            $id,
-            BookingAudit::STATUS_CHANGED,
-            BookingStatus::INFO_REQUESTED->label(),
-            BookingStatus::RECEIVED->label(),
-            'Remise en attente automatique : « Demander une précision » passe désormais par les messages '
-                . 'de la réservation.'
-        );
-        $this->journalService->log(
-            'rental',
-            'rental_info_requested_migrated',
-            'info',
-            $booking->reference . ' : info_requested → received (#1966)',
-            ['booking_id' => $id, 'asset_id' => $booking->assetId]
-        );
+            $this->bookingAudit->record(
+                $id,
+                BookingAudit::STATUS_CHANGED,
+                BookingStatus::INFO_REQUESTED->label(),
+                BookingStatus::RECEIVED->label(),
+                'Remise en attente automatique : « Demander une précision » passe désormais par les messages '
+                    . 'de la réservation.'
+            );
+            $this->journalService->log(
+                'rental',
+                'rental_info_requested_migrated',
+                'info',
+                $booking->reference . ' : info_requested → received (#1966)',
+                ['booking_id' => $id, 'asset_id' => $booking->assetId]
+            );
 
-        return true;
+            return true;
+        });
     }
 }

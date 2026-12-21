@@ -1390,6 +1390,53 @@ class RentalMessageConsumerTest extends TestCase
         $this->assertSame([], $unread->unreadKeys($booking->id));
     }
 
+    /**
+     * A « lu » marker that cannot be written stops nothing else: the
+     * filing goes on, the managers are told, and the journal says why the
+     * count may be wrong.
+     */
+    public function testAMarkerThatCannotBeWrittenIsJournaledAndTheFilingGoesOn(): void
+    {
+        $booking = $this->createBooking();
+        $unread = new class ($this->pdo) extends \Modules\Rental\Repository\RentalUnreadMessageRepository {
+            public function markUnread(
+                int $bookingId,
+                \Modules\Rental\Mail\MessageSource $source,
+                int $messageId,
+                \DateTimeImmutable $at
+            ): void {
+                throw new \PDOException('table gone');
+            }
+
+            public function markRead(int $bookingId, \Modules\Rental\Mail\MessageSource $source, int $messageId): void
+            {
+                throw new \PDOException('table gone');
+            }
+        };
+        $announced = 0;
+        $notifier = $this->createStub(\Modules\Rental\Mail\NewMessageNotifier::class);
+        $notifier->method('messageFiled')->willReturnCallback(static function () use (&$announced): void {
+            $announced++;
+        });
+        $consumer = new RentalMessageConsumer(
+            $this->bookingRepository,
+            $this->inboundMail,
+            $this->documentService,
+            newMessageNotifier: $notifier,
+            journalService: new JournalService(new JournalRepository($this->pdo)),
+            unreadMessages: $unread
+        );
+        $link = new MessageLink(RentalMessageConsumer::CONSUMER_ID, $booking->reference, LinkOrigin::SENDER);
+
+        $consumer->onLinked($this->storedUnattached(), $link);
+        $consumer->onUnlinked($this->storedUnattached(), $link);
+
+        $this->assertSame(1, $announced);
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM event_log WHERE event_type = ?');
+        $stmt->execute(['rental_message_marker_not_written']);
+        $this->assertSame(2, (int) $stmt->fetchColumn());
+    }
+
     private function storedUnattached(): \Modules\InboundMail\Api\InboundMessage
     {
         return new \Modules\InboundMail\Api\InboundMessage(

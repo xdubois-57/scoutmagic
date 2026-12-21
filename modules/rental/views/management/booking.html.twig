@@ -28,7 +28,7 @@
   opening the new one is the answer, not a lost place.
 #}
 {% block booking_content %}
-        {# ── 1. Où en est cette réservation ────────────────────────── #}
+        {# ── 1. Where the booking stands ───────────────────────────── #}
         {% include '@rental/management/_journey.html.twig' %}
 
         {# ── 1 bis. What might be missing (#1836) ─────────────────── #}
@@ -36,9 +36,10 @@
           Before answering a request, a manager asks the model whether it
           says everything needed to accept it. On demand, only while the
           request is still open, never saved: the points disappear on
-          reload. « Demander ces précisions » stays hidden while no form
-          takes the draft: « Demander une précision » is gone (#1966, D2),
-          and the booking's messages are where a question goes.
+          reload. The button that would hand the points on as a draft
+          stays hidden while no form takes one: the question dialog is gone
+          (#1966, D2), and a question now goes through the booking's
+          messages.
         #}
         {# Always present, so a refresh after an answer or a refusal removes the card. #}
         <div data-booking-panel="ai-missing">
@@ -68,7 +69,7 @@
             {% endif %}
         </div>
 
-        {# ── 2. Les détails de la réservation ──────────────────────── #}
+        {# ── 2. The booking's details ─────────────────────────────── #}
         {#
           Who, what, when, how much — and no status badge: the journey above
           already answers « où en est cette réservation ? », and two answers
@@ -139,7 +140,7 @@
         </div>
         </div>
 
-        {# ── 3. Le dossier ─────────────────────────────────────────── #}
+        {# ── 3. The file (« Le dossier ») ──────────────────────────── #}
         {#
           What the booking gathered that is neither money, papers nor mail:
           the internal comments and the history. Folded, each line carrying

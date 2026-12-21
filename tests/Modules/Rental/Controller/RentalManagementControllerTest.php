@@ -2334,6 +2334,9 @@ class RentalManagementControllerTest extends TestCase
         $page = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id)->getBody();
         $this->assertStringContainsString('Les clés sont chez le voisin.', $page);
         $this->assertStringContainsString('écrit par', $page);
+        // The form posts as a page, which comes back with its field empty:
+        // a message sent once is not on screen to be sent twice.
+        $this->assertStringContainsString('data-write-to-renter data-async="off"', $page);
     }
 
     public function testAManagerOfAnotherAssetCannotWriteToThisRenter(): void
@@ -2419,6 +2422,14 @@ class RentalManagementControllerTest extends TestCase
             'message_id' => '9',
         ]);
         $this->assertStringContainsString('<span>Courrier</span>', $this->dashboardOf($mine));
+
+        // Posted as a page, not by rental-booking.js: the script would load
+        // Courrier again in place, and opening it reads everything again.
+        $page = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $mine->id)->getBody();
+        $this->assertMatchesRegularExpression(
+            '#action="/mes-locations/messages/marquer-non-lu"\s+data-async="off">#',
+            $page
+        );
     }
 
     public function testAMessageOfAnotherBookingIsNotThisOnesToMark(): void

@@ -3200,11 +3200,29 @@ the unit's box to anybody but the renter's addresses, never a stranger or
 an unverified sender as the renter, never an internal comment (not even a
 source), an automatic e-mail as its subject alone, and a written message
 even when its e-mail failed. Both forms are bounded per booking and hour
-(`RentalThreadService::MAX_*`), in their own tables. Every e-mail to the
+(`RentalThreadService::MAX_*`), in their own tables, **counted and reserved
+under the booking's row lock** (`Repository\BookingLock`, the lock
+`RentalDocumentRepository::withBookingLocked()` takes too), so two requests
+at once cannot both take the last place (`RentalThreadCeilingOnMysqlTest`,
+two real connections). A page message and its « non lu » marker are one
+transaction, and the managers are told after the commit; its journal line
+is written without the client (`JournalService::logWithoutClient()`). **A
+written message is kept before it is sent**
+(`RentalBookingMailService::deliverWritten()`): its row — the only copy of
+the words, their author and their place in both threads — is written as
+`sending` under that lock, then updated sent or failed; a row that cannot be
+written refuses the message in French with nothing sent. The site's own
+e-mails keep their best-effort log. A marker the inbound consumer cannot
+write is journaled and stops nothing else of the filing. Every e-mail to the
 renter ends with how to answer (`Mail\ReplyCall`, D5, in the core e-mail
-frame): « Répondez depuis votre page de suivi » without a box gathering the
-rentals' replies, « Répondez à cet e-mail ou depuis votre page de suivi »
-with one.
+frame), decided from **that e-mail's reply route**: « Répondez à cet e-mail
+ou depuis votre page de suivi » when it carries the booking's signed reply
+address (`InboundMailInterface::replyAddressFor()`), « Répondez depuis
+votre page de suivi » otherwise — an enabled box alone is not enough, since
+without the signed address the mail goes out with the site's ordinary
+Reply-To. « Renvoyer » decides again for its own attempt
+(`ReplyCall::retarget()`). An e-mail received as HTML alone reads, in both
+views, as the text of its HTML (`Core\Template\HtmlTextExtractor`).
 
 **A renter's « Répondre » names the booking.** Every booking mail carries
 the signed reply address when the operator allows it
