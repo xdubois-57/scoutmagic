@@ -43,6 +43,9 @@ final class ClaudeReviewIsVerifiableTest extends TestCase
 {
     private const WORKFLOW = '.github/workflows/claude-review.yml';
 
+    /** Where the security pass's jobs begin, after the status job. */
+    private const SECURITY_SECTION = "\n  # ─── THE SECURITY PASS (issue #1926)";
+
     private static function workflow(): string
     {
         $path = dirname(__DIR__, 2) . '/' . self::WORKFLOW;
@@ -74,7 +77,21 @@ final class ClaudeReviewIsVerifiableTest extends TestCase
             . 'one to start, so the permission assertions below would read the wrong job.',
         );
 
-        return [$halves[0], $halves[1]];
+        // The security pass (issue #1926) follows the status job in the same
+        // file, and has a status job of its own. Everything this test says
+        // about « the status job » is about the first one, so the second
+        // half stops where that section starts —
+        // Tests\Architecture\SecurityReviewIsWiredTest reads the rest.
+        $status = explode(self::SECURITY_SECTION, $halves[1], 2);
+
+        self::assertCount(
+            2,
+            $status,
+            'The security pass is no longer introduced by its section heading, so this test cannot tell '
+            . 'where the status job ends and would read the security jobs as part of it.',
+        );
+
+        return [$halves[0], $status[0]];
     }
 
     /**
@@ -1193,12 +1210,30 @@ final class ClaudeReviewIsVerifiableTest extends TestCase
             $blocks,
         );
 
+        // Five since the security pass (issue #1926): review, status, then
+        // security-scope, security and security-status, in that order.
         $this->assertSame(
-            2,
+            5,
             $matched,
-            'This workflow no longer declares exactly two `permissions:` blocks, one per job. Either a job '
-            . 'lost its block — in which case it silently inherits the repository default — or a third job '
+            'This workflow no longer declares exactly five `permissions:` blocks, one per job. Either a job '
+            . 'lost its block — in which case it silently inherits the repository default — or a new job '
             . 'appeared that this test has never looked at.',
+        );
+
+        // The same split for the security pass: the job that runs Claude
+        // writes nothing, the one that reads the file list writes nothing,
+        // and only the one that runs no model posts the comment.
+        foreach ([2 => 'security-scope', 3 => 'security'] as $index => $job) {
+            $this->assertStringNotContainsString(
+                'write',
+                str_replace('id-token: write', '', $blocks[1][$index]),
+                "The {$job} job has been granted a write permission; only security-status may write.",
+            );
+        }
+        $this->assertStringContainsString(
+            'pull-requests: write',
+            $blocks[1][4],
+            'The security status job can no longer write the comment that says what the pass did.',
         );
 
         $review = $blocks[1][0];

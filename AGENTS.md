@@ -62,6 +62,18 @@ Before submitting any code:
 12. ☐ A change under `public/assets/js/` had its CodeQL results checked after pushing — see § CodeQL below. Nothing run locally sees `js/xss-through-dom`, and a value is not safe for having come from your own template.
 13. ☐ No unit data in a help-assistant prompt — not a member, not a section, not an amount, not aggregated, not anonymised. The assistant answers from help topics only (ARCHITECTURE.md §8.87), it has no tool-calling and no SQL, and the day it can reach the data every prompt injection in a topic or a member's name becomes an exfiltration path.
 
+**Then the questions this repository keeps getting wrong.** A change that
+touches a route, a controller, `core/Security`, `core/Http`, `core/File`,
+`core/Mail`, `core/Notification`, `core/Maintenance`, `core/Scheduler`, an
+inbound-mail consumer, the AI connector, an external program, a `|raw`
+template, an `innerHTML` script, an entry point, a workflow or `SECURITY.md`
+is checked against `.claude/skills/security-checklist/SKILL.md` — sixteen
+questions drawn from the audits of November and December 2026, each with
+the issue that shows it going wrong. Read it **before** writing such a
+change: the `Claude security review` job reads the same file against the
+diff afterwards (`docs/quality-pipeline.md` § The security pass), and
+preventing beats reviewing.
+
 ## A problem you decide not to fix now becomes a GitHub issue
 
 The moment a real problem is identified and the decision is taken **not** to

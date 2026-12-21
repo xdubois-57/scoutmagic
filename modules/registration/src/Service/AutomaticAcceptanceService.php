@@ -238,6 +238,11 @@ class AutomaticAcceptanceService
                 if ($request === null) {
                     return self::NOT_PENDING;
                 }
+                // A refusal of the same child committed since the queue was
+                // computed: a person decides this one (issue #1936).
+                if ($this->requestRepository->findEarlierRefusal($request) !== null) {
+                    return self::NOT_PENDING;
+                }
 
                 // Taken by the site: no account (#1456).
                 $dueAt = $this->decisionService->apply(

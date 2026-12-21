@@ -162,6 +162,21 @@ permissions: {}
 # verdict — a tool refused silently costs turns nobody gets back.
 env:
   DELIBERATE_DENIALS: "Bash,Write,Edit,WebFetch,WebSearch,ScheduleWakeup,Monitor"
+  # WHAT SENDS A PULL REQUEST TO THE SECURITY PASS (issue #1926), as two
+  # extended regular expressions the `security-scope` job reads with
+  # `grep -E`. The zones are the ones `.claude/skills/security-checklist/
+  # SKILL.md` lists, and Tests\Architecture\SecurityReviewIsWiredTest holds
+  # the two to each other with sample paths and lines.
+  #
+  #   PATHS    a changed file's path: routes, controllers, the sensitive
+  #            core directories, the inbound-mail consumers, the three entry
+  #            points, the workflows and the policy.
+  #   CONTENT  a changed line, added or removed: the AI connector, an
+  #            external program or a library that starts one, raw output.
+  #            `exec(` is matched only where it is not a method — PDO's
+  #            `->exec(` is everywhere and starts no program.
+  SECURITY_SENSITIVE_PATHS: '^(modules/[^/]+/module\.json|core/Http/Router\.php|.*RouteRegistrar\.php|(.*/)?Controller/.*|core/(Security|Http|File|Mail|Notification|Maintenance|Scheduler)/.*|modules/.+/Mail/.*|public/(index|cron|scheduler-bootstrap)\.php|\.github/workflows/.*|SECURITY\.md)$'
+  SECURITY_SENSITIVE_CONTENT: 'LlmConnectorInterface|LlmRequest|proc_open|(^|[^>:.?A-Za-z_])exec\(|shell_exec|passthru|popen\(|ShellExecutor|Imagick|Ghostscript|ffmpeg|\|raw|innerHTML'
 
 on:
   pull_request:
@@ -632,7 +647,10 @@ jobs:
         if: always()
         env:
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
-        run: |
+        # Anchored: the security pass below reads its own transcript with
+        # this very script (`run: *read-run-evidence`), so the two jobs can
+        # never disagree about what a run did.
+        run: &read-run-evidence |
           set -euo pipefail
 
           # WHICH PROCEDURE RAN, because this workflow cannot pin it and
@@ -1278,5 +1296,363 @@ jobs:
           # survive the failure it is reporting.
           if [[ "${unreviewed}" -ne 0 ]]; then
             echo "::error::No review can be shown to have happened on this commit — see the Claude review status comment on the pull request."
+            exit 1
+          fi
+
+  # ─── THE SECURITY PASS (issue #1926) ──────────────────────────────────
+  #
+  # The review above hunts bugs and departures from CLAUDE.md. CLAUDE.md
+  # points at SECURITY.md without summarising it, so that reviewer has no
+  # security instruction of this project's own, and security was reviewed
+  # only by chance. Five audits in November and December 2026 found the
+  # same families of mistake coming back, and two of them arrived through
+  # pull requests that this very review had read: #1900 with the fix for
+  # #1529, part B of #1914 with the fix for #1525.
+  #
+  # So a second pass reads the diff against `.claude/skills/security-
+  # checklist/SKILL.md` — sixteen questions, each with the issue that shows
+  # it going wrong — and ONLY on a pull request that touches a sensitive
+  # zone: a pull request that touches none is not lengthened by a second.
+  #
+  # IT IS NOT A REQUIRED CHECK, and the ruleset on `main` names only
+  # `Claude review` and `All checks`. Its findings are inline comments,
+  # and the ruleset's « every review thread resolved » rule makes each of
+  # them hold the merge until it is answered — that is what the maintainer
+  # chose over a summary-only trial. What stays non-blocking is the check
+  # itself: a pass that could not run, or ran badly, warns without
+  # stopping a merge. Promoting it is the maintainer's decision, once its
+  # false alerts and its duration have a few weeks of runs behind them
+  # (docs/quality-pipeline.md § The security pass).
+  #
+  # THE THREE JOBS MIRROR THE TWO ABOVE, for the same reasons. Which files
+  # changed is read by a job that holds nothing but `pull-requests: read`;
+  # Claude runs in a job that holds the subscription token and can write
+  # nothing; and the comment that says what the run did is written by a
+  # third job that holds the write permission and never runs Claude.
+
+  # WHETHER THE DIFF TOUCHES A SENSITIVE ZONE, read from the list of
+  # changed files and their patches — never from a checkout of the pull
+  # request, which this job does not need and therefore does not make.
+  #
+  # GitHub leaves out the patch of a file whose diff is too large to show.
+  # A file like that, with changed lines and no patch, counts as touched:
+  # the content test cannot be run on it, and a reviewer that skips what it
+  # could not read is the failure this whole workflow is about.
+  security-scope:
+    name: Security scope
+    if: >-
+      github.event.pull_request.draft == false &&
+      (github.event.action != 'labeled' || github.event.label.name == 'claude-review')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      touched: ${{ steps.scope.outputs.touched }}
+      reasons: ${{ steps.scope.outputs.reasons }}
+    steps:
+      - name: Does the diff touch a sensitive zone?
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+
+          : > files.txt
+          : > lines.txt
+          : > unread.txt
+          # Paged by hand: `--paginate` has been seen to stop after the
+          # first page, and the files endpoint lists at most 3000 files.
+          page=1
+          while true; do
+            batch="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100&page=${page}")"
+            jq -r '.[] | .filename, (.previous_filename // empty)' <<< "${batch}" >> files.txt
+            jq -r '.[] | (.patch // "")' <<< "${batch}" >> lines.txt
+            jq -r '.[] | select(.patch == null and .changes > 0) | .filename' <<< "${batch}" >> unread.txt
+            if [[ "$(jq 'length' <<< "${batch}")" -lt 100 ]]; then
+              break
+            fi
+            page=$((page + 1))
+          done
+
+          reasons=()
+          while IFS= read -r file; do
+            reasons+=("${file}")
+          done < <(grep -E "${SECURITY_SENSITIVE_PATHS}" files.txt | head -n 8 || true)
+
+          while IFS= read -r term; do
+            reasons+=("a changed line with ${term}")
+          done < <(grep -E '^[+-]' lines.txt | grep -oE "${SECURITY_SENSITIVE_CONTENT}" \
+            | sed -E 's/^[^A-Za-z_|]//' | sort -u | head -n 8 || true)
+
+          while IFS= read -r file; do
+            reasons+=("${file} (diff too large to read)")
+          done < <(head -n 4 unread.txt)
+
+          if [[ "${#reasons[@]}" -gt 0 ]]; then
+            echo "touched=true" >> "${GITHUB_OUTPUT}"
+            joined="$(printf '%s; ' "${reasons[@]}")"
+            echo "reasons=${joined%; }" | cut -c 1-600 >> "${GITHUB_OUTPUT}"
+            printf 'Sensitive: %s\n' "${reasons[@]}"
+          else
+            echo "touched=false" >> "${GITHUB_OUTPUT}"
+            echo "reasons=" >> "${GITHUB_OUTPUT}"
+            echo "No sensitive zone in this diff: the security pass is skipped."
+          fi
+
+  security:
+    name: Claude security review
+    # After the same quiet twelve minutes as the review — a push during
+    # them cancels this run before anything is spent — and only when the
+    # scope job found a sensitive zone.
+    needs: [settle, security-scope]
+    if: needs.security-scope.outputs.touched == 'true'
+    runs-on: ubuntu-latest
+    # One agent reading a part of the diff, not a dozen reading all of it:
+    # half the review's ceiling, which still leaves a long diff room.
+    timeout-minutes: 30
+
+    outputs:
+      conclusion: ${{ steps.claude.outputs.conclusion }}
+      evidence: ${{ steps.evidence.outputs.evidence }}
+      subtype: ${{ steps.evidence.outputs.subtype }}
+      is_error: ${{ steps.evidence.outputs.is_error }}
+      turns: ${{ steps.evidence.outputs.turns }}
+      denials: ${{ steps.evidence.outputs.denials }}
+      denied_tools: ${{ steps.evidence.outputs.denied_tools }}
+      denials_other: ${{ steps.evidence.outputs.denials_other }}
+      diff_reads: ${{ steps.evidence.outputs.diff_reads }}
+      models: ${{ steps.evidence.outputs.models }}
+      cost: ${{ steps.evidence.outputs.cost }}
+      summary: ${{ steps.summary.outputs.summary }}
+      code_reads: ${{ steps.summary.outputs.code_reads }}
+      posted: ${{ steps.summary.outputs.posted }}
+
+    # Exactly the review job's, for exactly its reasons: read the pull
+    # request, and let the action post inline comments through its own
+    # GitHub App rather than a token this job holds.
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The same pinned action as the review. It refuses to run when this
+      # file differs from `main`, so the pull request that changes this
+      # file gets no security pass either — the status job says so.
+      #
+      # NO SUBAGENTS, on purpose: `Task` and `Agent` are not granted, and
+      # the evidence step below counts them among this job's decided
+      # refusals. The pass reads the sensitive part of one diff against one
+      # list, which one agent does in the foreground — with no background
+      # agent to lose, which is the failure the review job spends a hundred
+      # lines guarding against.
+      #
+      # The allowlist is otherwise the review's read-only one, for the
+      # reasons written there: no interpreter, no shell operator, no
+      # outbound request, nothing that writes to the checkout.
+      - uses: anthropics/claude-code-action@d9a44dc489924665d246f0fd0508d102211be397 # v1
+        id: claude
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          show_full_output: true
+          prompt: >-
+            You are the security pass of the review of pull request
+            ${{ github.repository }}#${{ github.event.pull_request.number }}.
+            First read .claude/skills/security-checklist/SKILL.md in full: its
+            sixteen questions are what you review against, and nothing else is.
+            The workflow sent this pull request to you because of: ${{ needs.security-scope.outputs.reasons }}.
+            Read the diff (git diff origin/${{ github.event.pull_request.base.ref }}...HEAD, by path)
+            and the code it calls, and ask each question of it that applies.
+            For each finding, post ONE inline comment with
+            mcp__github_inline_comment__create_inline_comment on the line concerned. Begin it with
+            « Security, question N: », then give the abuse scenario in one sentence, then what would fix it.
+            Report only what is in the diff or made false by it: an old defect the diff does not touch is not
+            a finding, and neither is style, praise or a summary. Do not post anything else.
+            Your last message is read by the workflow. Its first line must be exactly
+            `SECURITY-VERDICT: none` or `SECURITY-VERDICT: N findings`, N being the number of inline comments
+            you posted. The second line is `Checked: ` followed by the numbers of the questions you actually
+            asked of this diff. Then write one line per finding: `- path:line — question N — scenario`.
+          claude_args: >-
+            --allowedTools "Read,Glob,Grep,TodoWrite,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(git rev-parse:*),Bash(git log:*),Bash(git show:*),Bash(git diff:*),Bash(git fetch:*),Bash(grep:*),Bash(ls:*),Bash(find:*),Bash(wc:*),Bash(sort:*),Bash(uniq:*),Bash(head:*),Bash(tail:*),Bash(cat:*),Bash(jq:*),mcp__github_inline_comment__create_inline_comment"
+            --append-system-prompt "This is a one-shot non-interactive run: nothing will wake it up, so finish the work in this turn. Task and Agent are not granted: read the diff yourself. The workspace is already a full clone checked out for this pull request: run git from it plainly, without -C and a path, which is not granted. A redirection, a pipe, a heredoc, python3 -c, php -r and shell loops are not granted and will not be; read the diff in pieces with git diff for a path, git diff --name-only for the list of files, then Read and Grep on the files themselves, which are granted whole. Write, Edit, WebFetch, WebSearch, ScheduleWakeup and Monitor are refused on purpose: you are reading this checkout, not changing it, and no answer you need is outside it."
+
+      # The review job's reader, word for word through the anchor. Only the
+      # decided refusals differ: this job adds `Task` and `Agent`, which it
+      # does not grant on purpose.
+      - name: Read what the run actually did
+        id: evidence
+        if: always()
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          DELIBERATE_DENIALS: ${{ env.DELIBERATE_DENIALS }},Task,Agent
+        run: *read-run-evidence
+
+      # THE PASS'S OWN WORDS, for the status comment: its last message,
+      # which the prompt asks to open on the verdict line. Base64 so a
+      # message of any shape travels as one output line; cut so a long one
+      # cannot crowd the comment.
+      - name: Keep the pass's last message
+        id: summary
+        if: always()
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          set -euo pipefail
+          text=""
+          code_reads=-1
+          posted=-1
+          if [[ -n "${EXECUTION_FILE}" && -f "${EXECUTION_FILE}" ]]; then
+            text="$(jq -r '[.[]? | select(.type == "result")] | last | (.result // "") | tostring' "${EXECUTION_FILE}" 2>/dev/null || true)"
+            # The shared reader counts any Read as reading the code, and
+            # this pass is told to Read the checklist first: so count here
+            # only the reads of something else, and the git/gh diff calls.
+            code_reads="$(jq '[.[]? | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")
+                | select(
+                    ((.name == "Read" or .name == "Grep" or .name == "Glob")
+                      and ((((.input.file_path // .input.path // "") | tostring) | test("\\.claude/skills/")) | not))
+                    or (.name == "Bash" and (((.input.command // "") | tostring) | test("^ *(gh pr diff|git diff|git show)( |$)")))
+                  )] | length' "${EXECUTION_FILE}" 2>/dev/null || echo -1)"
+            # The inline comments that were actually posted: a call whose
+            # result is not an error. The verdict's count must match it.
+            posted="$(jq '([.[]? | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")
+                  | select(.name == "mcp__github_inline_comment__create_inline_comment") | .id]) as $ids
+                | [.[]? | select(.type == "user") | .message.content[]? | select(type == "object" and .type == "tool_result")
+                  | select((.tool_use_id as $id | $ids | index($id)) and ((.is_error // false) | not))] | length' "${EXECUTION_FILE}" 2>/dev/null || echo -1)"
+          fi
+          {
+            echo "summary=$(printf '%s' "${text}" | head -c 6000 | base64 -w 0)"
+            echo "code_reads=${code_reads}"
+            echo "posted=${posted}"
+          } >> "${GITHUB_OUTPUT}"
+
+  # WHAT THE SECURITY PASS DID, said on the pull request — the status job
+  # above, for the second pass. It reads the same evidence the same way and
+  # refuses the same greens: a pass the action never started, one that
+  # never opened the code, one refused a tool it was not meant to be
+  # refused. And one more, of its own: a pass whose last message does not
+  # open on the verdict line has not said what it found, so its silence is
+  # not « no finding ».
+  #
+  # Red only when no pass can be shown to have happened. A finding is not a
+  # red check: it is an inline thread, which already holds the merge.
+  security-status:
+    name: Claude security review status
+    needs: [security-scope, security]
+    if: always() && needs.security.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+      actions: read
+    steps:
+      - name: Post or update the security review comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SCOPE_REASONS: ${{ needs.security-scope.outputs.reasons }}
+          RESULT: ${{ needs.security.result }}
+          CONCLUSION: ${{ needs.security.outputs.conclusion }}
+          EVIDENCE: ${{ needs.security.outputs.evidence }}
+          SUBTYPE: ${{ needs.security.outputs.subtype }}
+          IS_ERROR: ${{ needs.security.outputs.is_error }}
+          TURNS: ${{ needs.security.outputs.turns }}
+          DENIALS: ${{ needs.security.outputs.denials }}
+          DENIED_TOOLS: ${{ needs.security.outputs.denied_tools }}
+          DENIALS_OTHER: ${{ needs.security.outputs.denials_other }}
+          DIFF_READS: ${{ needs.security.outputs.diff_reads }}
+          MODELS: ${{ needs.security.outputs.models }}
+          COST: ${{ needs.security.outputs.cost }}
+          SUMMARY_B64: ${{ needs.security.outputs.summary }}
+          CODE_READS: ${{ needs.security.outputs.code_reads }}
+          POSTED: ${{ needs.security.outputs.posted }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          MARKER: "<!-- claude-security-review-status -->"
+        run: |
+          set -euo pipefail
+
+          jobs_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?per_page=100")"
+          started="$(jq -r '[.jobs[] | select(.name == "Claude security review")][0].started_at // ""' <<< "${jobs_json}")"
+          finished="$(jq -r '[.jobs[] | select(.name == "Claude security review")][0].completed_at // ""' <<< "${jobs_json}")"
+          elapsed="unknown"
+          if [[ -n "${started}" && -n "${finished}" && "${finished}" != "null" ]]; then
+            seconds=$(( $(date -u -d "${finished}" +%s) - $(date -u -d "${started}" +%s) ))
+            elapsed="$(printf '%dm %02ds' $((seconds / 60)) $((seconds % 60)))"
+          fi
+
+          summary=""
+          if [[ -n "${SUMMARY_B64}" ]]; then
+            summary="$(printf '%s' "${SUMMARY_B64}" | base64 -d 2>/dev/null || true)"
+          fi
+          # Backticks, bold and surrounding blanks are a model's habit,
+          # not a different verdict.
+          verdict_line="$(printf '%s\n' "${summary}" | head -n 1 | tr -d '\r`*' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+          # Model text, so a code span: no mention, link or markup.
+          checked="$(printf '%s\n' "${summary}" | grep -m 1 -E '^Checked:' | tr -d '`\r' | cut -c 1-200 || true)"
+          if [[ -n "${checked}" ]]; then
+            checked="\`${checked}\`"
+          fi
+          # A `|` in a reason (« |raw », a path) would split the table cell.
+          SCOPE_REASONS="${SCOPE_REASONS//|/\\|}"
+
+          # Each test rules out one way to be green over nothing, as in the
+          # status job above; only the last two branches say a pass happened.
+          unreviewed=1
+          if [[ "${RESULT}" != "success" ]]; then
+            verdict="**The security pass did not complete** (\`${RESULT}\`). Treat the diff as unread for security."
+          elif [[ -z "${CONCLUSION}" ]]; then
+            verdict="**Skipped by the action.** It declines to run when \`.github/workflows/claude-review.yml\` differs from the copy on \`main\`, so this pull request got no security pass. Read its sensitive files against \`.claude/skills/security-checklist/SKILL.md\` yourself."
+          elif [[ "${EVIDENCE}" != "present" ]]; then
+            verdict="**Unverified.** The action reported success but left no readable transcript. Read the run log."
+          elif [[ "${IS_ERROR}" == "true" || "${SUBTYPE}" != "success" ]]; then
+            verdict="**The pass stopped on an error** (\`${SUBTYPE:-unknown}\`) before it finished reading the diff."
+          elif [[ "${DENIALS_OTHER}" != "0" ]]; then
+            verdict="**A tool was refused** (\`${DENIED_TOOLS:-unnamed}\`) that this job did not decide to refuse, so the pass concluded without something it judged it needed."
+          elif [[ "${DIFF_READS}" == "-1" || "${DIFF_READS}" == "0" || "${CODE_READS:--1}" == "-1" || "${CODE_READS:--1}" == "0" ]]; then
+            verdict="**The pass never opened the code** — no Read, Grep or Glob beyond the checklist, and no \`git diff\`, \`git show\` or \`gh pr diff\`, in its transcript — so it reviewed nothing."
+          elif ! [[ "${verdict_line}" =~ ^SECURITY-VERDICT:\ (none|([0-9]+)\ findings?)$ ]]; then
+            verdict="**Unverified.** The pass ended without its verdict line, so it has not said what it found — and its silence is not « no finding ». Read its last message below and the run log."
+          elif [[ "${BASH_REMATCH[1]}" == "none" || "${BASH_REMATCH[2]:-}" == "0" ]] && [[ "${POSTED:--1}" == "0" ]]; then
+            verdict="**No security finding.** The diff was read against \`.claude/skills/security-checklist/SKILL.md\`. ${checked}"
+            unreviewed=0
+          elif [[ "${BASH_REMATCH[1]}" == "none" || "${BASH_REMATCH[2]:-}" != "${POSTED:--1}" ]]; then
+            # The count said and the threads posted disagree: a finding
+            # that failed to post holds nothing, and a thread not counted
+            # was not reported.
+            verdict="**Unverified.** The pass reported \`${verdict_line}\` but ${POSTED:-an unknown number of} inline comment(s) were actually posted. Read its last message below and the run log."
+          else
+            verdict="**${BASH_REMATCH[2]} security finding(s)**, posted inline on the diff. Each one holds the merge until its thread is resolved; a security thread is closed by the maintainer. ${checked}"
+            unreviewed=0
+          fi
+
+          # The pass's own words in a fenced block, so nothing in them —
+          # written by a model that read an untrusted diff — renders as
+          # markup, a mention or a link.
+          quoted="$(printf '%s' "${summary:-(no message)}" | sed 's/```/ʼʼʼ/g')"
+
+          body="$(printf '%s\n\n## Claude security review\n\n%s\n\n| | |\n|---|---|\n| Commit | `%s` |\n| Sent here by | %s |\n| Job result | `%s` |\n| Turns | %s |\n| Tool calls refused | %s (%s) — %s outside the decided refusals |\n| Models | %s |\n| Cost | %s USD |\n| Took | %s |\n| Run | %s |\n\n<details><summary>The pass'"'"'s last message</summary>\n\n```text\n%s\n```\n\n</details>\n\nPosted by `.github/workflows/claude-review.yml` (issue #1926), rewritten in place on every run. Not a required check: see `docs/quality-pipeline.md` § The security pass.\n' \
+            "${MARKER}" "${verdict}" "${HEAD_SHA}" "${SCOPE_REASONS:--}" "${RESULT}" "${TURNS:--}" "${DENIALS:--}" "${DENIED_TOOLS:-none}" "${DENIALS_OTHER:--}" "${MODELS:--}" "${COST:--}" "${elapsed}" "${RUN_URL}" "${quoted}")"
+
+          jq -n --arg body "${body}" '{body: $body}' > payload.json
+
+          existing="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate \
+            --jq ".[] | select(.user.type == \"Bot\") | select(.body | contains(\"${MARKER}\")) | .id" | head -n 1 || true)"
+          if [[ -n "${existing}" ]]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${existing}" --input payload.json >/dev/null
+          else
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --input payload.json >/dev/null
+          fi
+
+          # The comment first, then the failure — as in the status job.
+          if [[ "${unreviewed}" -ne 0 ]]; then
+            echo "::error::No security pass can be shown to have happened on this commit — see the Claude security review comment."
             exit 1
           fi

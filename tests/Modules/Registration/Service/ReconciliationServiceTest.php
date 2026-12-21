@@ -53,7 +53,8 @@ class ReconciliationServiceTest extends TestCase
             new ImportedMemberRepository($this->pdo, $this->encryption),
             $this->requestRepository,
             $migrationService,
-            $journalService
+            $journalService,
+            static fn(): bool => true
         );
 
         $this->scoutYearId = RegistrationTestHelper::insertScoutYear($this->pdo, '2026-2027', '2026-09-01', '2027-08-31');
@@ -106,6 +107,33 @@ class ReconciliationServiceTest extends TestCase
         $updated = $this->requestRepository->findById($requestId);
         $this->assertSame('encoded', $updated->status);
         $this->assertSame($memberId, $updated->linkedMemberId);
+    }
+
+    /**
+     * A request of a past scout year is consultation only (issue #1936): the
+     * automatic match leaves it accepted, as it does for a decision.
+     */
+    public function testARequestOfAPastYearIsNeverLinkedAutomatically(): void
+    {
+        $requestId = $this->createAcceptedRequest('Dupont', 'Léa', '2019-01-01');
+        $this->insertImportedMember('D1', 'Dupont', 'Léa', '2019-01-01');
+        $service = new ReconciliationService(
+            new ImportedMemberRepository($this->pdo, $this->encryption),
+            $this->requestRepository,
+            new MigrationService(
+                $this->pdo,
+                $this->requestRepository,
+                new RegistrationSecondaryEmailRepository($this->pdo, $this->encryption),
+                new MemberEmailRepository($this->pdo, $this->encryption),
+                new JournalService($this->journalRepository)
+            ),
+            new JournalService($this->journalRepository),
+            static fn(): bool => false
+        );
+
+        $service->reconcileForYear($this->scoutYearId);
+
+        $this->assertSame('accepted', $this->requestRepository->findById($requestId)->status);
     }
 
     /**
@@ -296,7 +324,8 @@ class ReconciliationServiceTest extends TestCase
             new ImportedMemberRepository($this->pdo, $this->encryption),
             $this->requestRepository,
             $racing,
-            $journalService
+            $journalService,
+            static fn(): bool => true
         );
 
         $service->reconcileForYear($this->scoutYearId);
@@ -397,7 +426,8 @@ class ReconciliationServiceTest extends TestCase
             new ImportedMemberRepository($this->pdo, $this->encryption),
             $this->requestRepository,
             $migration,
-            $journalService
+            $journalService,
+            static fn(): bool => true
         );
     }
 

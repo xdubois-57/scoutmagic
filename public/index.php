@@ -13395,7 +13395,8 @@ if ($isEnabled('registration')) {
         $registrationImportedMemberRepo,
         $registrationRequestRepo,
         $registrationMigrationService,
-        $journalService
+        $journalService,
+        static fn(int $scoutYearId): bool => $registrationDecisionService->isDecidableYear($scoutYearId)
     );
     $frontController->registerController(
         \Modules\Registration\Controller\TrackingController::class,
@@ -13502,7 +13503,8 @@ if ($isEnabled('registration')) {
             $twig,
             $registrationRequestRepo,
             $registrationEmailService,
-            $scoutYearService
+            $scoutYearService,
+            $registrationDecisionService
         )
     );
 

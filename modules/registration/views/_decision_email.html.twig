@@ -9,7 +9,8 @@
    Controller\RequestDecisionEmailController; each asks first, since an
    e-mail that has left cannot be recalled (design.md §7.5).
 
-   Expects `panel` (DecisionEmailPanel), `r` (the request) and
+   Expects `panel` (DecisionEmailPanel), `r` (the request), `decidable` (false
+   for a past year: no button, issue #1936) and
    `auto_send_enabled` — whether new decisions plan their e-mail (IT-09),
    which is what the sentence under « Prévu le … », « Annulé … » and « Non
    planifié » depends on: an e-mail planned before the automatic sending
@@ -58,6 +59,8 @@
                 Un envoi de cet e-mail est en cours : rechargez la page dans quelques instants pour voir son résultat.
             {% elseif panel.state == 'failed' and panel.interrupted %}
                 L'envoi lancé le {{ panel.at|datetime_fr }} a été interrompu avant d'aboutir : il n'est pas certain que la famille ait reçu cet e-mail. Elle voit toujours « en attente ».
+            {% elseif not decidable %}
+                Cette demande appartient à une année passée, qui se consulte seulement : aucun e-mail de décision n'en part.
             {% elseif panel.state == 'failed' %}
                 L'e-mail n'a pas pu être envoyé. La famille voit toujours « en attente ».
             {% elseif panel.state == 'cancelled' and auto_send_enabled %}
@@ -76,7 +79,7 @@
             {% endif %}
         </p>
 
-        {% if panel.actions is not empty %}
+        {% if panel.actions is not empty and decidable %}
             <div class="d-flex flex-wrap gap-2 mb-3">
                 {% if 'send_now' in panel.actions %}
                     <form method="post" action="/config/inscriptions/demandes/{{ r.id }}/e-mail/envoyer"
