@@ -1396,6 +1396,7 @@ class OutboundMailController extends AbstractController
                 'name' => $provider->name,
                 'host' => $provider->hostSummary(),
                 'is_local' => $provider->isLocal(),
+                'dkim_delegated' => $provider->delegatesDkim,
                 'daily_quota' => $provider->dailyQuota,
                 'used_today' => $usedToday[$provider->id] ?? 0,
                 'batch_size' => $provider->batchSize,
@@ -1455,6 +1456,7 @@ class OutboundMailController extends AbstractController
                 'daily_quota' => $provider->dailyQuota,
                 'batch_size' => $provider->batchSize,
                 'batch_interval_minutes' => $provider->batchIntervalMinutes,
+                'dkim_delegated' => $provider->delegatesDkim,
                 'is_local' => $provider->isLocal(),
             ],
             'page_url' => self::PROVIDERS_URL,
@@ -1482,7 +1484,10 @@ class OutboundMailController extends AbstractController
                 $this->optionalInt($request->getBody('daily_quota', '')),
                 (int) $request->getBody('batch_size', 50),
                 (int) $request->getBody('batch_interval_minutes', 10),
-                AuthSession::getUserAccountId()
+                AuthSession::getUserAccountId(),
+                // A checkbox: absent when unticked, so its absence is a « no »
+                // and never « keep » (issue #1962).
+                self::isTicked($request->getBody('dkim_delegated', ''))
             );
         } catch (TransportException $e) {
             FlashMessage::set('error', $e->getMessage());
@@ -1531,7 +1536,10 @@ class OutboundMailController extends AbstractController
                 $this->optionalInt($request->getBody('daily_quota', '')),
                 (int) $request->getBody('batch_size', 50),
                 (int) $request->getBody('batch_interval_minutes', 10),
-                AuthSession::getUserAccountId()
+                AuthSession::getUserAccountId(),
+                // A checkbox: absent when unticked, so its absence is a « no »
+                // and never « keep » (issue #1962).
+                self::isTicked($request->getBody('dkim_delegated', ''))
             );
         } catch (TransportException $e) {
             FlashMessage::set('error', $e->getMessage());
@@ -2947,6 +2955,7 @@ class OutboundMailController extends AbstractController
             'sending_hosts_unreadable' => $hosts === null,
             'has_dkim_key' => $this->dkim->hasKey(),
             'dkim_public_key' => $this->dkim->hasKey() ? $this->dkim->getPublicKey() : '',
+            'dkim_delegated_relays' => $this->dkimDelegatedRelays(),
             'dns' => $this->rememberedDns(),
             'dns_check_url' => self::DNS_CHECK_URL,
             'dkim_regenerate_url' => self::DKIM_REGENERATE_URL,
@@ -3104,6 +3113,33 @@ class OutboundMailController extends AbstractController
     }
 
     /**
+     * The names of the relays the site leaves the DKIM signature to (issue
+     * #1962), so the page that shows the key says which messages it does not
+     * sign. Said as a fact of the configuration, never as a verdict: nothing
+     * here has seen what the relay sends. Unreadable is an empty list — the
+     * note is an aside, and the page must not fail on it.
+     *
+     * @return list<string>
+     */
+    private function dkimDelegatedRelays(): array
+    {
+        try {
+            $relays = $this->directory->relays();
+        } catch (\Throwable) {
+            return [];
+        }
+
+        $names = [];
+        foreach ($relays as $relay) {
+            if ($relay->delegatesDkim) {
+                $names[] = $relay->name;
+            }
+        }
+
+        return $names;
+    }
+
+    /**
      * Every relay a message may actually leave through — what the SPF
      * record has to authorise.
      *
@@ -3152,6 +3188,11 @@ class OutboundMailController extends AbstractController
         }
 
         return $labels;
+    }
+
+    private static function isTicked(mixed $value): bool
+    {
+        return (string) $value === '1';
     }
 
     /**

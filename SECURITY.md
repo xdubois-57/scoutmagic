@@ -446,7 +446,7 @@ Answering a request (chantier RGPD IT-11) adds two things that leave or destroy 
 
 ## 8. Email
 
-- DKIM signing on every outgoing email.
+- DKIM signing on every outgoing email — **except through a relay an operator marked as signing for the site** (« Déléguer la signature DKIM au fournisseur SMTP », per provider, off by default and on no relay after an upgrade; issue #1962). A relay that rewrites the message after it left (open or click tracking) breaks the site's signature and adds its own, so the site's would only travel as an invalid one. The decision is taken **per attempt, on the relay that will carry it** (`Core\Mail\Transport\TransportConfigurator::applySignature()`): a fallback from a delegating relay to one that is not signs again, the reverse leaves no signature behind, and the local send always signs. The site never infers that a relay signs: it is the operator's declaration, journalled at `security` level on `mail_provider_added`/`mail_provider_updated` (`dkim_delegated`), and the Authentification page names the delegating relays without claiming that they sign or that DMARC passes — only a received message shows that. The key, its DNS record and their checks are unchanged: every other send still uses them.
 - SPF, DKIM, DMARC verified live and displayed in configuration.
 - Multipart mandatory (HTML + plain text).
 - Rate limiting on magic link sends.

@@ -73,7 +73,8 @@ final class MailProviderDirectory
                 dailyQuota: $row['daily_quota'],
                 batchSize: $row['batch_size'],
                 batchIntervalMinutes: $row['batch_interval_minutes'],
-                secretPrefix: $prefix
+                secretPrefix: $prefix,
+                delegatesDkim: $row['dkim_delegated']
             );
         }
 

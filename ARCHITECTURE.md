@@ -5248,6 +5248,27 @@ deliberately has no property for one — so a provider object can be handed
 to a template, a journal context or the support collector without a
 credential being one careless `dump()` away.
 
+**A relay may sign for the site** (issue #1962). `mail_providers.dkim_delegated`
+(0 by default, so every relay stored before it keeps the site's signature)
+reaches `MailProvider::$delegatesDkim`, and `TransportConfigurator::apply()`
+— called for every attempt of the chain and by the probe's
+`PinnedProviderTransport` — decides the signature for that attempt alone:
+through a delegating relay the PHPMailer DKIM settings `MailService` set
+are cleared, through any other relay and the local send they are put back.
+They are kept beside the message in a `WeakMap`, read from it whenever it
+arrives with them, because the chain reuses one PHPMailer instance from
+relay to relay and a cleared property is otherwise the only copy;
+`preSend()` rebuilds the headers on each attempt, so no signature outlives
+the attempt it was made for. `MailService` is untouched and still sets the
+site's key: a message sent with no chain at all, the setup page's test
+send (which goes through the wizard's own SMTP values, never a provider
+row) and a message `MailService` left unsigned keep their behaviour. The
+sandbox capture sits under the chain, so what it stores — and its
+« Sans DKIM » badge — is what that relay was handed. The Authentification
+page lists the delegating relays as configuration, never as a verdict.
+`Tests\Core\Mail\Transport\DkimDelegationTest` reads the assembled
+message of each attempt.
+
 **Quota and cadence belong to the provider, not to the lane** (D6): they
 describe the same thing, what that relay accepts. The **cadence applies
 to the mailing lane only** — authentication and transactional messages
