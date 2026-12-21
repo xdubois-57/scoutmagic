@@ -13,7 +13,6 @@ use Core\Mail\MailException;
 use Core\Mail\MailService;
 use Core\Mail\Template\EmailTemplateRenderer;
 use Core\Member\SectionService;
-use Core\Security\EncryptionService;
 use Core\Security\Role;
 use Core\Security\RoleResolver;
 use Core\Service\IntegerInput;
@@ -1192,16 +1191,10 @@ class ResponseService
             )
         ) {
             try {
-                $changedContact = EncryptionService::normalizeEmailForIndex($contactEmail)
-                    !== EncryptionService::normalizeEmailForIndex($response->contactEmail);
-                $this->sendConfirmationEmail(
-                    $article,
-                    $form,
-                    $fields,
-                    $updated,
-                    $total,
-                    $changedContact ? $response->contactEmail : null
-                );
+                // Always the address THIS edit found: re-read after the
+                // commit, the response may already carry the one a
+                // concurrent edit has just typed.
+                $this->sendConfirmationEmail($article, $form, $fields, $updated, $total, $response->contactEmail);
             } catch (MailException $e) {
                 // Nothing left: the next edit may try again.
                 $this->responseRepository->releaseConfirmation($updated->id, $cents, $before);
@@ -1499,7 +1492,8 @@ class ResponseService
     /**
      * @param FormField[] $fields
      * @param ?string $to the address to write to, when it is not the one the
-     *        response holds now (an edit that changed the contact, #1914)
+     *        given response holds (an edit writes to the one the response
+     *        held BEFORE it, #1914)
      */
     private function sendConfirmationEmail(
         Article $article,
