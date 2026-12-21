@@ -65,7 +65,7 @@ final class RentalFlattenWorkerControllerTest extends TestCase
 
     public function testASiteReachedOverHttpIsNamedWithTheSchemeItWasReachedThrough(): void
     {
-        $response = $this->get(['HTTP_HOST' => 'localhost:8080']);
+        $response = $this->get(['HTTP_HOST' => 'localhost:8080'], 'https://localhost:8080/');
 
         $this->assertStringContainsString(
             'script-src http://localhost:8080/assets/vendor/mupdf/ ',
@@ -83,6 +83,40 @@ final class RentalFlattenWorkerControllerTest extends TestCase
         yield 'a directive smuggled in' => ["unite.example.org; script-src *"];
         yield 'a space' => ['unite.example.org *'];
         yield 'a path' => ['unite.example.org/evil'];
+        yield 'another site\'s name' => ['attacker.example'];
+        yield 'the configured host on another port' => ['unite.example.org:8443'];
+    }
+
+    /**
+     * @return iterable<string, array{0: string}>
+     */
+    public static function baseUrlsNotNamed(): iterable
+    {
+        yield 'empty' => [''];
+        yield 'no host' => ['unite'];
+        yield 'an IPv6 address' => ['https://[::1]:8443/'];
+    }
+
+    /**
+     * The policy never names a host because the request said so: with no
+     * usable `base_url`, even a request for the configured-looking name
+     * gets `'self'`.
+     */
+    #[DataProvider('baseUrlsNotNamed')]
+    public function testABaseUrlThisCannotNameFallsBackToTheSiteItself(string $baseUrl): void
+    {
+        $policy = $this->get(['HTTP_HOST' => 'unite.example.org', 'HTTPS' => 'on'], $baseUrl)
+            ->getSecurityHeaders()['Content-Security-Policy'];
+
+        $this->assertStringContainsString("script-src 'self' 'wasm-unsafe-eval'; connect-src 'self';", $policy);
+    }
+
+    public function testTheHostIsMatchedWithoutRegardToCaseAndNamedInLowerCase(): void
+    {
+        $policy = $this->get(['HTTP_HOST' => 'Unite.Example.ORG', 'HTTPS' => 'on'])
+            ->getSecurityHeaders()['Content-Security-Policy'];
+
+        $this->assertStringContainsString('script-src https://unite.example.org/assets/vendor/mupdf/ ', $policy);
     }
 
     #[DataProvider('hostsNotTrusted')]
@@ -105,7 +139,8 @@ final class RentalFlattenWorkerControllerTest extends TestCase
      */
     public function testABracketedAddressGetsTheSelfPolicyRatherThanAnUnmatchableSource(): void
     {
-        $policy = $this->get(['HTTP_HOST' => '[::1]:8443', 'HTTPS' => 'on'])->getSecurityHeaders()['Content-Security-Policy'];
+        $policy = $this->get(['HTTP_HOST' => '[::1]:8443', 'HTTPS' => 'on'], 'https://[::1]:8443/')
+            ->getSecurityHeaders()['Content-Security-Policy'];
 
         $this->assertStringContainsString("script-src 'self' 'wasm-unsafe-eval'; connect-src 'self';", $policy);
         $this->assertStringNotContainsString('[', $policy);
@@ -129,9 +164,9 @@ final class RentalFlattenWorkerControllerTest extends TestCase
     /**
      * @param array<string, mixed> $server
      */
-    private function get(array $server): \Core\Http\Response
+    private function get(array $server, string $baseUrl = 'https://unite.example.org'): \Core\Http\Response
     {
-        $controller = new RentalFlattenWorkerController(new Environment(new ArrayLoader()));
+        $controller = new RentalFlattenWorkerController(new Environment(new ArrayLoader()), $baseUrl);
 
         return $controller->script(new Request('GET', '/mes-locations/aplatissement-pdf.js', [], [], [], $server), []);
     }

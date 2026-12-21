@@ -11,6 +11,7 @@ namespace Modules\Rental\Controller;
 use Core\Http\Controller\AbstractController;
 use Core\Http\Request;
 use Core\Http\Response;
+use Twig\Environment;
 
 /**
  * GET /mes-locations/aplatissement-pdf.js — the module Web Worker that
@@ -47,6 +48,15 @@ final class RentalFlattenWorkerController extends AbstractController
     public const MUPDF_WASM = self::MUPDF_DIRECTORY . 'mupdf-wasm.wasm';
 
     /**
+     * @param string $baseUrl the configured `base_url` setting — the only
+     *                        host the policy ever names
+     */
+    public function __construct(Environment $twig, private readonly string $baseUrl)
+    {
+        parent::__construct($twig);
+    }
+
+    /**
      * @param array<string, string> $params
      */
     public function script(Request $request, array $params): Response
@@ -62,7 +72,7 @@ final class RentalFlattenWorkerController extends AbstractController
             // for it with the asset version (asset()); private because the
             // policy names the host it was asked through.
             ->setHeader('Cache-Control', 'private, max-age=86400')
-            ->setContentSecurityPolicy(self::policyFor(self::originOf($request)));
+            ->setContentSecurityPolicy(self::policyFor(self::originOf($request, $this->baseUrl)));
     }
 
     /**
@@ -81,20 +91,36 @@ final class RentalFlattenWorkerController extends AbstractController
     }
 
     /**
-     * The origin this request reached, or an empty string when its Host is
-     * absent or not a plain host name or IPv4 address with an optional port
-     * — anything else could carry a `;` or a space into the policy. A
-     * bracketed IPv6 address is a valid Host but not a CSP host-source (the
-     * grammar has no literal IPv6), so a site reached that way gets the
-     * `'self'` policy rather than one that blocks MuPDF.js. The scheme is the one PHP saw: behind a TLS terminator
-     * that is `http://`, which a browser also matches on `https://` (a
-     * source upgrades, never downgrades), while `https://` on a site
-     * reached over HTTP would match nothing.
+     * The site's origin as `base_url` names it, or an empty string — the
+     * `'self'` policy — when that cannot be said for this request.
+     *
+     * The host named is the configured one, never the request's: the Host
+     * header is whatever the caller sent (ARCHITECTURE.md § `Http\SelfRequest`,
+     * removed: « the rule outlives the class »), so it is only compared with
+     * `base_url`'s host and port,
+     * and a request that reached the site under another name gets `'self'`.
+     * So does a `base_url` that is empty or not a plain host name or IPv4
+     * address with an optional port: anything else could carry a `;` or a
+     * space into the policy, and a bracketed IPv6 address is not a CSP
+     * host-source (the grammar has no literal IPv6), so a policy naming one
+     * would block MuPDF.js. The scheme is the one PHP saw: behind a TLS
+     * terminator that is `http://`, which a browser also matches on
+     * `https://` (a source upgrades, never downgrades), while `https://` on
+     * a site reached over HTTP would match nothing.
      */
-    public static function originOf(Request $request): string
+    public static function originOf(Request $request, string $baseUrl): string
     {
-        $host = $request->getServer('HTTP_HOST');
-        if (!is_string($host) || preg_match('/^[A-Za-z0-9.-]+(?::\d{1,5})?$/D', $host) !== 1) {
+        $configured = parse_url(trim($baseUrl));
+        $host = is_array($configured) ? ($configured['host'] ?? '') : '';
+        if (isset($configured['port'])) {
+            $host .= ':' . $configured['port'];
+        }
+        if (preg_match('/^[A-Za-z0-9.-]+(?::\d{1,5})?$/D', $host) !== 1) {
+            return '';
+        }
+
+        $reached = $request->getServer('HTTP_HOST');
+        if (!is_string($reached) || strcasecmp($reached, $host) !== 0) {
             return '';
         }
 

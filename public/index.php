@@ -14282,7 +14282,10 @@ if ($isEnabled('rental')) {
     // (#1947), served with its own Content-Security-Policy (#1955).
     $frontController->registerController(
         \Modules\Rental\Controller\RentalFlattenWorkerController::class,
-        new \Modules\Rental\Controller\RentalFlattenWorkerController($twig)
+        new \Modules\Rental\Controller\RentalFlattenWorkerController(
+            $twig,
+            (string) ($settingService->get('base_url') ?? '')
+        )
     );
     // The asset's photo album: its management page, its public page, and
     // the one route its photos are served on (issue #1891).
