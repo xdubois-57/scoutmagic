@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Locations — parcours d'exception</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<!-- The site's own Bootstrap and icons, from this checkout: open this file from the repository. -->
+<link rel="stylesheet" href="../../../public/assets/vendor/bootstrap/css/bootstrap.min.css">
+<link rel="stylesheet" href="../../../public/assets/vendor/bootstrap-icons/bootstrap-icons.min.css">
+<style>
+/* Mockup chrome only: control bar, phone frame, annotation boxes, inline dialogs. Everything inside .frame is plain Bootstrap 5, as on the site. */
+:root{--mk-bg:#eef0f4;--mk-bar:#f8f9fb;--mk-line:#cfd5df;--mk-note:#fff8e1;--mk-note-line:#e0c26a;--mk-note-fg:#5c4710;--mk-accent:#2f5bd3;--mk-accent-fg:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--mk-bg:#101216;--mk-bar:#1a1d23;--mk-line:#3a3f4a;--mk-note:#2d2612;--mk-note-line:#7a6326;--mk-note-fg:#f0d99a;--mk-accent:#7196f3;--mk-accent-fg:#0e1220;color-scheme:dark}}
+:root[data-theme="dark"]{--mk-bg:#101216;--mk-bar:#1a1d23;--mk-line:#3a3f4a;--mk-note:#2d2612;--mk-note-line:#7a6326;--mk-note-fg:#f0d99a;--mk-accent:#7196f3;--mk-accent-fg:#0e1220;color-scheme:dark}
+body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:16px}
+.mk-bar{max-width:1080px;margin:0 auto 12px;background:var(--mk-bar);border:1px dashed var(--mk-line);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;font-size:13px}
+.mk-row{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.mk-lbl{font-weight:700;text-transform:uppercase;letter-spacing:.06em;font-size:11px;opacity:.7;min-width:62px}
+.mk-seg{display:inline-flex;flex-wrap:wrap;border:1px solid var(--mk-line);border-radius:6px;overflow:hidden}
+.mk-seg button{border:0;background:transparent;color:inherit;padding:4px 10px;font-size:13px}
+.mk-seg button[aria-pressed="true"]{background:var(--mk-accent);color:var(--mk-accent-fg)}
+.frame{max-width:1080px;margin:0 auto;border:1px solid var(--mk-line);border-radius:10px;overflow:hidden;transition:max-width .2s;position:relative;min-height:420px}
+.frame.phone{max-width:390px}
+.mk-note{background:var(--mk-note);border:1px dashed var(--mk-note-line);color:var(--mk-note-fg);border-radius:8px;padding:8px 10px;font-size:13px}
+.mk-note b{font-weight:700}
+.mk-note ul{margin:4px 0 0;padding-left:18px}
+.page-medium{max-width:760px}
+.tabs-scroll{overflow-x:auto;white-space:nowrap}
+.tabs-scroll .nav{flex-wrap:nowrap}
+.mk-modal-back{position:absolute;inset:0;background:rgb(0 0 0 / .45);z-index:20;display:flex;align-items:flex-start;justify-content:center;padding:40px 16px}
+.mk-modal-back .modal-content{max-width:540px;width:100%}
+.mk-modal-back .modal-header,.mk-modal-back .modal-body,.mk-modal-back .modal-footer{padding:1rem}
+.mk-modal-back .modal-header{border-bottom:1px solid var(--bs-border-color)}
+.mk-modal-back .modal-footer{border-top:1px solid var(--bs-border-color);gap:.5rem}
+.mk-modal-back .modal-footer>*{margin:0}
+.frame.phone .mk-modal-back{padding:0;align-items:stretch}
+.frame.phone .mk-modal-back .modal-content{border-radius:0;max-width:none}
+.qa{border-left:3px solid var(--bs-border-color);padding-left:.75rem}
+.qa.answer{border-left-color:var(--bs-success)}
+.attention-row{display:flex;gap:.75rem;align-items:flex-start}
+</style>
+
+<style>
+.thread{display:flex;flex-direction:column;gap:.75rem}
+.msg{max-width:78%;display:flex;flex-direction:column;gap:2px}
+.msg.them{align-self:flex-start}
+.msg.us{align-self:flex-end;align-items:flex-end}
+.bubble{border-radius:14px;padding:.6rem .85rem;white-space:pre-line;overflow-wrap:anywhere}
+.msg.them .bubble{background:var(--bs-tertiary-bg);border:1px solid var(--bs-border-color);border-bottom-left-radius:4px}
+.msg.us .bubble{background:var(--bs-primary-bg-subtle);border:1px solid var(--bs-primary-border-subtle);border-bottom-right-radius:4px}
+.msg .meta{font-size:12px;color:var(--bs-secondary-color);display:flex;gap:.35rem;align-items:center;flex-wrap:wrap}
+.msg.us .meta{justify-content:flex-end}
+.sys{align-self:center;font-size:12px;color:var(--bs-secondary-color);background:var(--bs-tertiary-bg);border-radius:999px;padding:3px 12px;text-align:center;max-width:100%}
+.sys.failed{background:var(--bs-danger-bg-subtle);color:var(--bs-danger-text-emphasis)}
+.unread-sep{display:flex;align-items:center;gap:.5rem;font-size:12px;font-weight:600;color:var(--bs-danger-text-emphasis)}
+.unread-sep::before,.unread-sep::after{content:"";flex:1;border-top:1px solid var(--bs-danger-border-subtle)}
+.quoted{font-size:12px;color:var(--bs-secondary-color);border-left:2px solid var(--bs-border-color);padding-left:.5rem;margin-top:.35rem}
+.composer{position:sticky;bottom:0;background:var(--bs-body-bg);border-top:1px solid var(--bs-border-color);padding:.75rem 0 0}
+.frame.phone .msg{max-width:92%}
+.msg-menu{border:0;background:none;padding:0 .25rem;color:var(--bs-secondary-color)}
+</style>
+</head>
+<body>
+<div class="mk-bar" role="group" aria-label="Commandes de la maquette">
+  <div class="mk-row"><span class="mk-lbl">Écran</span>
+    <span class="mk-seg" id="seg-screen">
+      <button type="button" data-v="renter" aria-pressed="true">Locataire — page de suivi</button>
+      <button type="button" data-v="manager" aria-pressed="false">Gestionnaire — tableau de bord</button>
+      <button type="button" data-v="messages" aria-pressed="false">Gestionnaire — Messages</button>
+      <button type="button" data-v="abandon" aria-pressed="false">Gestionnaire — annulée, Finances en échec</button>
+    </span></div>
+  <div class="mk-row" data-variants-for="renter"><span class="mk-lbl">Cas</span>
+    <span class="mk-seg" data-variant-seg="renter">
+      <button type="button" data-v="copy" aria-pressed="true">Copie reçue</button>
+      <button type="button" data-v="final-failed" aria-pressed="false">Contrat final — e-mail en échec</button>
+      <button type="button" data-v="replacement" aria-pressed="false">Nouveau contrat non reçu</button>
+      <button type="button" data-v="cancelled" aria-pressed="false">Annulée</button>
+    </span></div>
+  <div class="mk-row" data-variants-for="messages" hidden><span class="mk-lbl">Filtre</span>
+    <span class="mk-seg" data-variant-seg="messages">
+      <button type="button" data-v="all" aria-pressed="true">Tout</button>
+      <button type="button" data-v="human" aria-pressed="false">Messages seulement</button>
+    </span></div>
+  <div class="mk-row"><span class="mk-lbl">Largeur</span>
+    <span class="mk-seg" id="seg-width">
+      <button type="button" data-v="desk" aria-pressed="true">Ordinateur</button>
+      <button type="button" data-v="phone" aria-pressed="false">Téléphone</button>
+    </span>
+    <span class="mk-lbl" style="min-width:0;margin-left:8px">Notes</span>
+    <span class="mk-seg" id="seg-notes">
+      <button type="button" data-v="on" aria-pressed="true">Visibles</button>
+      <button type="button" data-v="off" aria-pressed="false">Masquées</button>
+    </span></div>
+</div>
+
+<div class="frame bg-body" id="frame">
+
+  <!-- ================= LOCATAIRE ================= -->
+  <section data-screen="renter">
+    <div class="border-bottom bg-body-tertiary px-3 py-2 small"><strong>25 SV</strong> · Locations</div>
+    <div class="p-3 page-medium mx-auto">
+      <h1 class="h4 mb-0">Votre demande LOC-2027-014</h1>
+      <p class="text-body-secondary mb-3">Local Saint-Vincent</p>
+
+      <div class="card mb-4">
+        <div class="card-body">
+          <h2 class="h5 mb-3">Où en est votre demande</h2>
+          <p class="mb-2"><span class="badge text-bg-info" data-r-badge>Contrat envoyé</span></p>
+          <p class="mb-0" data-rv="copy">Rien à faire de votre côté pour l'instant : nous vérifions votre copie signée.</p>
+          <p class="mb-0" data-rv="final-failed">Rien à faire de votre côté : tout est en ordre.</p>
+          <p class="mb-0" data-rv="replacement">Rien à faire de votre côté pour l'instant : un nouveau contrat va vous être envoyé.</p>
+          <p class="mb-0" data-rv="cancelled">Rien à faire de votre côté : cette réservation est annulée.</p>
+        </div>
+      </div>
+
+      <div class="card mb-4" id="contract">
+        <div class="card-body">
+          <h2 class="h5 mb-3">Votre contrat</h2>
+          <p class="mb-0" data-rv="copy">Votre copie signée est bien reçue, le 16/12/2026. Nous la vérifions, puis vous renvoyons le contrat signé par les deux parties.</p>
+          <div data-rv="final-failed">
+            <p class="mb-2">Votre contrat est signé par les deux parties. Téléchargez-le ici : nous n'avons pas pu vous l'envoyer par e-mail.</p>
+            <a class="btn btn-primary" href="#" tabindex="-1"><i class="bi bi-download me-1" aria-hidden="true"></i>Télécharger le contrat signé</a>
+          </div>
+          <div data-rv="replacement">
+            <p class="mb-2">Le nouveau contrat ne vous est pas encore parvenu : nous vous l'envoyons dès que possible. Rien à signer pour l'instant.</p>
+            <p class="mt-3 mb-2">Votre contrat actuel, signé par les deux parties, reste valable jusqu'à la signature du nouveau par les deux parties.</p>
+            <a class="btn btn-outline-secondary" href="#" tabindex="-1"><i class="bi bi-download me-1" aria-hidden="true"></i>Télécharger le contrat signé</a>
+          </div>
+          <p class="mb-0" data-rv="cancelled">Cette réservation est annulée : aucun contrat n'attend votre signature ni notre vérification.</p>
+        </div>
+      </div>
+
+      <div class="card mb-4" data-rv="cancelled">
+        <div class="card-body">
+          <h2 class="h5 mb-3">Paiement</h2>
+          <p class="mb-0">Rien à payer. Si vous nous avez déjà versé un montant, nous vous le rembourserons.</p>
+        </div>
+      </div>
+
+      <div class="card mb-4" id="messages">
+        <div class="card-body">
+          <h2 class="h5 mb-3">Vos échanges avec nous</h2>
+          <div class="thread mb-3" data-renter-thread>
+            <div class="sys">Contrat envoyé par e-mail · 03/12/2026</div>
+            <div class="msg them"><div class="bubble">Bonjour, est-ce qu'on peut faire un petit feu le samedi soir ?</div><div class="meta">Vous · e-mail · 09/12/2026</div></div>
+            <div class="msg us"><div class="bubble">Bonjour, oui, dans le brasero derrière le local, avec le bois fourni. Combien serez-vous ?</div><div class="meta">Xavier, 25 SV · 10/12/2026</div></div>
+            <div class="msg them"><div class="bubble">Nous serons 14. Merci !</div><div class="meta">Vous · page de suivi · 11/12/2026</div></div>
+            <div class="sys">Copie signée reçue · 16/12/2026</div>
+          </div>
+          <form onsubmit="return false" data-renter-form>
+            <label class="form-label" for="renter-msg">Envoyer un message</label>
+            <textarea class="form-control" id="renter-msg" rows="3" maxlength="2000" required aria-describedby="renter-msg-help"></textarea>
+            <p class="form-text" id="renter-msg-help">2 000 caractères au plus. Vous pouvez aussi répondre à nos e-mails.</p>
+            <button type="submit" class="btn btn-primary">Envoyer</button>
+          </form>
+        </div>
+      </div>
+
+      <div class="mk-note" data-note data-rv="copy">
+        <b>Ce qui change.</b>
+        <ul>
+          <li>Plus de « Informations demandées » ni de question : un fil de messages, des deux côtés, quand on veut. La prochaine étape du locataire ne parle jamais des messages.</li>
+          <li>Le fil montre seulement ce que l'unité a écrit au locataire et ce qu'il a écrit (e-mail ou page), plus les e-mails automatiques en lignes grises. Jamais un message de la boîte de l'unité adressé à quelqu'un d'autre.</li>
+          <li>Plus de « réservées jusqu'au … » : une copie signée bloque les dates fermement (#927).</li>
+          <li>Sans Courrier entrant, l'aide dit « Répondez depuis cette page » : une réponse par e-mail n'arriverait pas dans le fil.</li>
+        </ul>
+      </div>
+      <div class="mk-note" data-note data-rv="final-failed"><b>Contresigné, e-mail en échec (3.7).</b> Plus de « Vous l'avez reçu par e-mail » ; le téléchargement reste ; un renvoi par le gestionnaire ne crée pas de nouveau document.</div>
+      <div class="mk-note" data-note data-rv="replacement"><b>Remplacement non reçu (3.5).</b> « Où en est votre demande » et la boîte contrat disent la même chose : rien à signer tant que l'envoi n'a pas abouti.</div>
+      <div class="mk-note" data-note data-rv="cancelled"><b>Abandonnée (3.1, 3.4).</b> Aucune vérification promise, aucun montant ni QR. Le locataire peut toujours écrire tant que le lien de suivi vit (remboursement, caution…) : son message arrive en « À traiter ».</div>
+    </div>
+  </section>
+
+  <!-- ================= GESTIONNAIRE — TABLEAU DE BORD ================= -->
+  <section data-screen="manager" hidden>
+    <div class="border-bottom bg-body-tertiary px-3 py-2 small text-truncate"><strong>25 SV</strong> <span class="text-body-secondary">Mes locations › Local Saint-Vincent › LOC-2027-014</span></div>
+    <div class="px-3 pt-3">
+      <h1 class="h4 mb-1">Patro Sainte-Gertrude — 12 → 14 mars 2027</h1>
+      <p class="small text-body-secondary mb-2">Local Saint-Vincent · <span class="badge text-bg-info">Contrat envoyé</span></p>
+      <div class="tabs-scroll border-bottom"><ul class="nav nav-underline small">
+        <li class="nav-item"><a class="nav-link active" href="#" aria-current="page">Tableau de bord</a></li>
+        <li class="nav-item"><a class="nav-link" href="#" data-goto="messages">Messages <span class="badge rounded-pill text-bg-danger">2</span></a></li>
+        <li class="nav-item"><a class="nav-link" href="#" tabindex="-1">Modifications</a></li>
+        <li class="nav-item"><a class="nav-link" href="#" tabindex="-1">Finances</a></li>
+        <li class="nav-item"><a class="nav-link" href="#" tabindex="-1">Documents</a></li>
+        <li class="nav-item"><a class="nav-link" href="#" tabindex="-1">État des lieux</a></li>
+        <li class="nav-item"><a class="nav-link" href="#" tabindex="-1">Facture</a></li>
+      </ul></div>
+    </div>
+    <div class="p-3 d-flex flex-column gap-3">
+      <div class="alert alert-info d-flex flex-wrap gap-2 align-items-center mb-0 py-2">
+        <i class="bi bi-chat-left-text" aria-hidden="true"></i>
+        <span class="small">2 nouveaux messages du locataire, le dernier le 20/12/2026.</span>
+        <a href="#" class="small ms-auto" data-goto="messages">Lire</a>
+      </div>
+      <div class="card" id="next-action">
+        <div class="card-body">
+          <h2 class="h5 mb-3">Prochaine action</h2>
+          <p class="fw-semibold mb-1">La copie signée du locataire attend votre contresignature.</p>
+          <p class="text-body-secondary small mb-1">Dates bloquées fermement : la copie signée est reçue.</p>
+          <p class="mb-2 mt-3 small">Copie signée reçue le 16/12/2026. <a href="#" tabindex="-1">Ouvrir la copie reçue</a></p>
+          <div class="d-flex flex-wrap gap-2">
+            <button type="button" class="btn btn-sm btn-primary" tabindex="-1">Valider et contresigner</button>
+            <button type="button" class="btn btn-sm btn-outline-danger" data-open="dlg-copy">Demander une nouvelle copie</button>
+          </div>
+          <p class="form-text mb-0">Pour une copie mal signée, illisible ou incomplète du même contrat. Pour changer les conditions, passez par <a href="#" tabindex="-1">Modifications</a>.</p>
+          <div class="d-flex flex-wrap gap-2 mt-3 pt-3 border-top">
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-goto="messages"><i class="bi bi-pencil me-1" aria-hidden="true"></i>Écrire au locataire</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" tabindex="-1">Autres décisions <i class="bi bi-chevron-down" aria-hidden="true"></i></button>
+          </div>
+        </div>
+      </div>
+      <div class="mk-note" data-note>
+        <b>Ce qui change.</b>
+        <ul>
+          <li>« Demander une précision » disparaît, comme le statut « Informations demandées » (les lignes existantes repassent à « Demande reçue »). On écrit au locataire quand on veut, à toute étape.</li>
+          <li>Des messages du locataire non lus : bandeau ici, pastille sur l'onglet <b>Messages</b> (ex-Courrier, désormais juste après le tableau de bord), ligne « À traiter ». Ils sont marqués lus pour toute l'équipe à l'ouverture de l'onglet.</li>
+          <li>« Demander une nouvelle copie » = le refus de copie existant (motif, e-mail, nouveau dépôt), sorti de son repli.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= GESTIONNAIRE — MESSAGES ================= -->
+  <section data-screen="messages" hidden>
+    <div class="border-bottom bg-body-tertiary px-3 py-2 small text-truncate"><strong>25 SV</strong> <span class="text-body-secondary">Mes locations › Local Saint-Vincent › LOC-2027-014</span></div>
+    <div class="px-3 pt-3">
+      <h1 class="h4 mb-1">Patro Sainte-Gertrude — 12 → 14 mars 2027</h1>
+      <p class="small text-body-secondary mb-2">Local Saint-Vincent · <span class="badge text-bg-info">Contrat envoyé</span></p>
+      <div class="tabs-scroll border-bottom"><ul class="nav nav-underline small">
+        <li class="nav-item"><a class="nav-link" href="#" data-goto="manager">Tableau de bord</a></li>
+        <li class="nav-item"><a class="nav-link active" href="#" aria-current="page">Messages</a></li>
+        <li class="nav-item"><a class="nav-link" href="#" tabindex="-1">Modifications</a></li>
+        <li class="nav-item"><a class="nav-link" href="#" tabindex="-1">Finances</a></li>
+        <li class="nav-item"><a class="nav-link" href="#" tabindex="-1">Documents</a></li>
+        <li class="nav-item"><a class="nav-link" href="#" tabindex="-1">État des lieux</a></li>
+        <li class="nav-item"><a class="nav-link" href="#" tabindex="-1">Facture</a></li>
+      </ul></div>
+    </div>
+    <div class="p-3 d-flex flex-column gap-3">
+      <details class="border rounded px-3 py-2 small">
+        <summary>Adresses du locataire (2)</summary>
+        <ul class="list-unstyled my-2">
+          <li>claire.vandamme@example.be <span class="text-body-secondary">— adresse de la demande</span></li>
+          <li>tresorier@patro-sg.be <span class="badge bg-body-tertiary border text-body-secondary">ajoutée automatiquement</span> <button type="button" class="btn btn-sm btn-outline-secondary py-0" aria-label="Retirer tresorier@patro-sg.be"><i class="bi bi-x-lg" aria-hidden="true"></i></button></li>
+        </ul>
+        <p class="text-body-secondary mb-1">Un message de ou vers ces adresses rejoint cette discussion.</p>
+      </details>
+
+      <div class="card bg-body-tertiary">
+        <div class="card-body py-2 d-flex justify-content-between align-items-center gap-2">
+          <div class="small text-uppercase text-body-secondary fw-semibold"><i class="bi bi-stars" aria-hidden="true"></i> Résumé automatique</div>
+          <button type="button" class="btn btn-sm btn-outline-secondary" title="Résumer l'échange" aria-label="Résumer l'échange"><i class="bi bi-magic" aria-hidden="true"></i></button>
+        </div>
+      </div>
+
+      <div class="thread" data-thread>
+        <div class="sys" data-auto>Demande reçue depuis le site · 28/11/2026</div>
+        <div class="msg us"><div class="bubble">Bonjour, merci pour votre demande. Le local est libre ce week-end-là. Pouvez-vous nous dire combien vous serez ?</div>
+          <div class="meta">Xavier · e-mail · 29/11/2026 <button type="button" class="msg-menu" aria-label="Actions du message"><i class="bi bi-three-dots" aria-hidden="true"></i></button></div></div>
+        <div class="sys" data-auto>Contrat envoyé par e-mail · 03/12/2026 · <a href="#" tabindex="-1">Voir</a></div>
+        <div class="msg them"><div class="bubble">Bonjour, est-ce qu'on peut faire un petit feu le samedi soir ?<div class="quoted">Le 29/11/2026, 25 SV a écrit : … <a href="#" tabindex="-1">afficher</a></div></div>
+          <div class="meta">Claire Vandamme · e-mail · 09/12/2026 <button type="button" class="msg-menu" aria-label="Actions du message"><i class="bi bi-three-dots" aria-hidden="true"></i></button></div></div>
+        <div class="msg us"><div class="bubble">Bonjour, oui, dans le brasero derrière le local, avec le bois fourni. Combien serez-vous ?</div>
+          <div class="meta">Xavier · e-mail · 10/12/2026</div></div>
+        <div class="msg us"><div class="bubble">Paul, peux-tu vérifier le brasero avant le 12/03 ?</div>
+          <div class="meta"><span class="badge text-bg-secondary">Non visible par le locataire</span> Xavier · boîte de l'unité, à paul@25sv.be · 10/12/2026</div></div>
+        <div class="msg them"><div class="bubble">Nous serons 14. Merci !</div>
+          <div class="meta">Claire Vandamme · page de suivi · 11/12/2026</div></div>
+        <div class="sys failed" data-auto><i class="bi bi-x-circle me-1" aria-hidden="true"></i>« Votre copie signée n'a pas pu être acceptée » — échec d'envoi · 12/12/2026 · plus à renvoyer : une nouvelle copie est arrivée le 16/12</div>
+        <div class="sys" data-auto>Copie signée reçue · 16/12/2026</div>
+        <div class="unread-sep" role="separator">Nouveaux messages</div>
+        <div class="msg them"><div class="bubble">Petite question : peut-on arriver vers 17 h plutôt que 19 h ?</div>
+          <div class="meta">Claire Vandamme · page de suivi · 19/12/2026</div></div>
+        <div class="msg them"><div class="bubble">Bonjour, je vous ai versé l'acompte ce matin (80 €). Bonne journée !</div>
+          <div class="meta">tresorier@patro-sg.be · e-mail · 20/12/2026 <span class="badge text-bg-warning">Rattachement incertain</span> <button type="button" class="msg-menu" aria-label="Actions du message"><i class="bi bi-three-dots" aria-hidden="true"></i></button></div></div>
+      </div>
+
+      <form class="composer" onsubmit="return false" data-composer>
+        <div class="d-flex justify-content-between align-items-end gap-2 mb-1">
+          <label class="form-label mb-0" for="composer-text">Écrire au locataire</label>
+          <button type="button" class="btn btn-sm btn-outline-secondary" title="Écrire un brouillon avec l'IA" aria-label="Écrire un brouillon avec l'IA"><i class="bi bi-magic" aria-hidden="true"></i></button>
+        </div>
+        <textarea class="form-control" id="composer-text" rows="3" maxlength="5000" aria-describedby="composer-help"></textarea>
+        <div class="d-flex flex-wrap gap-2 align-items-center mt-2">
+          <span class="form-text m-0 me-auto" id="composer-help">Part par e-mail à claire.vandamme@example.be et s'affiche sur sa page de suivi.</span>
+          <button type="submit" class="btn btn-primary btn-sm">Envoyer</button>
+        </div>
+      </form>
+
+      <div class="mk-note" data-note>
+        <b>Page Messages (ex-Courrier).</b>
+        <ul>
+          <li><b>Conversation</b> : du plus ancien au plus récent, la page s'ouvre en bas ; locataire à gauche, unité à droite ; auteur et canal (e-mail, page de suivi, boîte de l'unité) sous chaque bulle ; texte complet, citations repliées, « Lire la suite » au-delà de 15 lignes.</li>
+          <li><b>Automatiques</b> en lignes grises (« Voir » ouvre l'e-mail) ; le filtre « Messages seulement » les cache.</li>
+          <li><b>Non lus</b> : séparateur « Nouveaux messages » ; marqués lus pour toute l'équipe à l'ouverture ; « Marquer comme non lu » dans le menu « … ».</li>
+          <li><b>Échecs</b> dans le fil, avec « Renvoyer » ou la raison pour laquelle l'e-mail n'est plus renvoyable (3.6).</li>
+          <li><b>« Non visible par le locataire »</b> : un message de la boîte de l'unité adressé à quelqu'un d'autre ; jamais montré sur la page de suivi.</li>
+          <li><b>Menu « … »</b> : Détacher, Voir l'original, pièces jointes, Marquer comme non lu. « Rattachement incertain » reste visible.</li>
+          <li><b>Écrire</b> : baguette IA de #1836 pour un brouillon ; pas de pièce jointe dans un premier temps.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= ANNULÉE — FINANCES ================= -->
+  <section data-screen="abandon" hidden>
+    <div class="border-bottom bg-body-tertiary px-3 py-2 small text-truncate"><strong>25 SV</strong> <span class="text-body-secondary">Mes locations › Local Saint-Vincent › LOC-2027-009</span></div>
+    <div class="p-3 d-flex flex-column gap-3">
+      <div>
+        <h1 class="h4 mb-1">Unité Saint-Jean — 5 → 7 février 2027</h1>
+        <p class="small text-body-secondary mb-0">Local Saint-Vincent · <span class="badge text-bg-secondary">Annulée</span></p>
+      </div>
+      <div class="alert alert-warning mb-0">
+        <div class="fw-semibold mb-1"><i class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i>La créance n'a pas pu être ramenée à 0 € dans les Finances.</div>
+        <p class="small mb-2">Les Finances attendent toujours 240,00 € (communication +++123/4567/89012+++). Le locataire ne voit aucun montant à payer. Un acompte de 80,00 € a été reçu : il reste à rembourser.</p>
+        <button type="button" class="btn btn-sm btn-outline-secondary">Réessayer</button>
+        <span class="small text-body-secondary ms-2">Ou corrigez la créance depuis <a href="#" tabindex="-1">Finances</a>, puis réessayez pour vérifier.</span>
+      </div>
+      <div class="card">
+        <div class="card-body">
+          <h2 class="h6 text-uppercase text-body-secondary small fw-semibold mb-2">À traiter — Mes locations</h2>
+          <div class="attention-row border-bottom py-2">
+            <i class="bi bi-exclamation-circle text-warning" aria-hidden="true"></i>
+            <div class="small"><a href="#" tabindex="-1">LOC-2027-009</a> · Unité Saint-Jean — créance non ramenée à 0 € dans les Finances</div>
+          </div>
+          <div class="attention-row py-2">
+            <i class="bi bi-chat-left-text text-info" aria-hidden="true"></i>
+            <div class="small"><a href="#" tabindex="-1">LOC-2027-014</a> · Patro Sainte-Gertrude — 2 nouveaux messages du locataire</div>
+          </div>
+        </div>
+      </div>
+      <div class="mk-note" data-note>
+        <b>Échec de la mise à zéro (3.4).</b> Aujourd'hui l'échec est seulement journalisé, et la page affirme « ramenée à 0 € ». Désormais :
+        <ul>
+          <li>l'état réel est relu dans Finances : pas de succès annoncé sans l'avoir vérifié ;</li>
+          <li>« Réessayer » relance la même opération, idempotente, et l'alerte disparaît quand Finances confirme 0 € ;</li>
+          <li>une ligne « À traiter » tant que l'écart existe ; la communication, l'historique et les paiements ne sont jamais supprimés ;</li>
+          <li>les règles comptables de #927 (créance à 0, reçu = trop-perçu) ne changent pas. Même vérification pour un changement de montant, le solde et la caution, si l'analyse y trouve le même risque.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="mk-modal-back" id="dlg-copy" hidden>
+    <div class="modal-content bg-body shadow" role="dialog" aria-modal="true" aria-labelledby="dc-title">
+      <div class="modal-header"><h2 class="h5 modal-title" id="dc-title">Demander une nouvelle copie</h2>
+        <button type="button" class="btn-close" aria-label="Fermer" data-close></button></div>
+      <div class="modal-body">
+        <p class="mb-3">La copie reçue le 16/12/2026 est refusée : elle reste dans l'historique. Le locataire reçoit votre motif par e-mail et peut déposer une nouvelle copie <b>du même contrat</b>. Les dates restent bloquées comme après tout refus de copie.</p>
+        <label class="form-label" for="dc-reason">Motif envoyé au locataire</label>
+        <textarea class="form-control" id="dc-reason" rows="3" maxlength="300" required aria-describedby="dc-help"></textarea>
+        <p class="form-text" id="dc-help">300 caractères au plus — par exemple : « La deuxième page n'est pas signée. »</p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-close>Annuler</button>
+        <button type="button" class="btn btn-danger" data-close>Refuser la copie et en demander une nouvelle</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var state = { screen: 'renter', renter: 'copy', messages: 'all', width: 'desk', notes: 'on' };
+  var root = document.documentElement;
+  function syncTheme() {
+    var t = root.getAttribute('data-theme');
+    var dark = t ? t === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+    root.setAttribute('data-bs-theme', dark ? 'dark' : 'light');
+  }
+  syncTheme();
+  try { window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncTheme); } catch (e) {}
+  new MutationObserver(syncTheme).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+
+  var SCREENS = ['renter', 'manager', 'messages', 'abandon'];
+  var RENTER = ['copy', 'final-failed', 'replacement', 'cancelled'];
+  function pick(list, v, fallback) { var i = list.indexOf(v); return i >= 0 ? list[i] : fallback; }
+  function press(el, v) { el.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-pressed', x.dataset.v === v ? 'true' : 'false'); }); }
+  function bindSeg(el, apply) {
+    el.addEventListener('click', function (ev) {
+      var b = ev.target.closest('button'); if (!b) return;
+      press(el, String(b.dataset.v || ''));
+      apply(String(b.dataset.v || ''));
+      render();
+    });
+  }
+  var segScreen = document.getElementById('seg-screen');
+  bindSeg(segScreen, function (v) { state.screen = pick(SCREENS, v, 'renter'); });
+  bindSeg(document.querySelector('[data-variant-seg="renter"]'), function (v) { state.renter = pick(RENTER, v, 'copy'); });
+  bindSeg(document.querySelector('[data-variant-seg="messages"]'), function (v) { state.messages = v === 'human' ? 'human' : 'all'; });
+  bindSeg(document.getElementById('seg-width'), function (v) { state.width = v === 'phone' ? 'phone' : 'desk'; });
+  bindSeg(document.getElementById('seg-notes'), function (v) { state.notes = v === 'off' ? 'off' : 'on'; });
+
+  document.querySelectorAll('[data-goto]').forEach(function (a) {
+    a.addEventListener('click', function (e) {
+      e.preventDefault();
+      state.screen = a.dataset.goto === 'messages' ? 'messages' : 'manager';
+      press(segScreen, state.screen);
+      render();
+      if (state.screen === 'messages') {
+        var c = document.getElementById('composer-text');
+        c.scrollIntoView({ block: 'end' });
+      }
+    });
+  });
+
+  function render() {
+    closeAll();
+    document.querySelectorAll('[data-screen]').forEach(function (s) { s.hidden = s.dataset.screen !== state.screen; });
+    document.querySelectorAll('[data-variants-for]').forEach(function (r) { r.hidden = r.dataset.variantsFor !== state.screen; });
+    document.querySelectorAll('[data-rv]').forEach(function (el) { el.hidden = String(el.getAttribute('data-rv')).split(' ').indexOf(state.renter) < 0; });
+    document.querySelectorAll('[data-thread] [data-auto]').forEach(function (el) { el.hidden = state.messages === 'human'; });
+    var badge = document.querySelector('[data-r-badge]');
+    var cancelled = state.renter === 'cancelled';
+    var confirmed = state.renter === 'final-failed' || state.renter === 'replacement';
+    badge.textContent = cancelled ? 'Annulée' : confirmed ? 'Confirmée' : 'Contrat envoyé';
+    badge.className = 'badge ' + (cancelled ? 'text-bg-secondary' : confirmed ? 'text-bg-success' : 'text-bg-info');
+    document.getElementById('frame').classList.toggle('phone', state.width === 'phone');
+    document.querySelectorAll('[data-note]').forEach(function (n) { if (state.notes !== 'on') n.hidden = true; else if (!n.hasAttribute('data-rv')) n.hidden = false; });
+  }
+
+  function append(thread, side, text, meta) {
+    var m = document.createElement('div'); m.className = 'msg ' + (side === 'us' ? 'us' : 'them');
+    var b = document.createElement('div'); b.className = 'bubble'; b.textContent = text;
+    var t = document.createElement('div'); t.className = 'meta'; t.textContent = meta;
+    m.appendChild(b); m.appendChild(t); thread.appendChild(m);
+  }
+  document.querySelector('[data-renter-form]').addEventListener('submit', function () {
+    var f = document.getElementById('renter-msg'); var v = f.value.trim();
+    if (v === '') { f.focus(); return; }
+    append(document.querySelector('[data-renter-thread]'), 'them', v, 'Vous · page de suivi · à l\u2019instant');
+    f.value = '';
+  });
+  document.querySelector('[data-composer]').addEventListener('submit', function () {
+    var f = document.getElementById('composer-text'); var v = f.value.trim();
+    if (v === '') { f.focus(); return; }
+    var sep = document.querySelector('.unread-sep'); if (sep) sep.remove();
+    append(document.querySelector('[data-thread]'), 'us', v, 'Xavier · e-mail · à l\u2019instant');
+    f.value = '';
+  });
+
+  function closeAll() { document.querySelectorAll('.mk-modal-back').forEach(function (d) { d.hidden = true; }); }
+  document.querySelectorAll('[data-open]').forEach(function (b) {
+    b.addEventListener('click', function () { var d = document.getElementById('dlg-copy'); d.hidden = false; d.querySelector('textarea').focus(); });
+  });
+  document.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', closeAll); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeAll(); });
+
+  render();
+})();
+</script>
+
+</body>
+</html>
