@@ -33,13 +33,12 @@ import * as mupdf from 'mupdf';
 
 import { answerCookieBanner } from '../support/cookie-banner.js';
 import { autoConfirm } from '../support/confirm-dialog.js';
-import { loginAsAdmin } from '../support/admin-login.js';
+import { loginAsAdmin, loginAsMember } from '../support/admin-login.js';
 import { openModal } from '../support/modal.js';
 import { openSectionEditor } from '../support/section-editor.js';
 import { pngBuffer } from '../support/png.js';
 import { fillRenterAddress, giveAssetAddress, giveOnSiteContact } from '../support/rental-contract.js';
 import { scaled } from '../support/timeouts.js';
-import { waitOutHumanCheckDelay } from '../support/human-check.js';
 
 /** A date far enough out to clear any notice period the asset declares. */
 function isoDaysFromNow(days) {
@@ -169,11 +168,15 @@ test.describe('Rentals — a signed PDF flattened in the manager\'s browser', ()
         expect(Number(await dialog.locator('input[name="review_file_id"]').inputValue())).toBeGreaterThan(0);
         // Flattened: the confirmation for the pages without annotations stays out of the way.
         await expect(dialog.locator('[data-signature-confirmation]')).toBeHidden();
-        await dialog.locator('input[name="signature_file"]').setInputFiles({
-            name: 'signature.png',
-            mimeType: 'image/png',
-            buffer: pngBuffer(600, 200),
-        });
+        // The account's own signature when an earlier spec left one on the
+        // shared account, a file otherwise: this spec assumes neither.
+        if (await dialog.locator('form[data-signature-mode]').getAttribute('data-signature-mode') !== 'stored') {
+            await dialog.locator('input[name="signature_file"]').setInputFiles({
+                name: 'signature.png',
+                mimeType: 'image/png',
+                buffer: pngBuffer(600, 200),
+            });
+        }
         await dialog.getByRole('button', { name: 'Signer le document' }).click();
         await expect(milestone(page, 'Contrat contresigné')).toContainText(DONE);
 
@@ -213,13 +216,19 @@ function milestone(page, label) {
 }
 
 /**
- * Ask for the farm as a stranger would, with the renter's address, name
- * who is responsible on site, and hand back the reference — the renter's tracking page left open.
+ * Ask for the farm, with the renter's address, name who is responsible on
+ * site, and hand back the reference — the renter's tracking page left open.
+ *
+ * Signed in as the ordinary member: HumanCheck lets five public requests
+ * through per address in ten minutes, and the four other rental specs
+ * submit those five (rental-journey.spec.js). An identified visitor
+ * clears it without that count, under a ceiling of their own account's.
  *
  * @param {import('@playwright/test').Page} renter
  * @returns {Promise<string>}
  */
 async function requestTheFarm(renter) {
+    await loginAsMember(renter);
     await renter.goto(`/locations/${ASSET_SLUG}/demande`, { waitUntil: 'load' });
     await answerCookieBanner(renter);
     await renter.locator('input[name="arrival"]').fill(ARRIVAL);
@@ -232,7 +241,6 @@ async function requestTheFarm(renter) {
     await fillRenterAddress(renter, RENTER_ADDRESS);
     await renter.locator('input[name="accept_conditions"]').check();
     await renter.locator('input[name="accept_privacy"]').check();
-    await waitOutHumanCheckDelay(renter);
     await renter.getByRole('button', { name: 'Envoyer ma demande' }).click();
 
     const heading = renter.getByRole('heading', { name: /Votre demande LOC-[2-9A-HJKMNP-Z]{6}/ });

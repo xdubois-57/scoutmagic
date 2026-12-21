@@ -1178,7 +1178,8 @@ class RentalSignedContractService
      * Stores a review copy made outside every lock, then keeps it under the
      * booking's: two managers preparing the copy at once keep the first
      * flattened one, and the other's file goes. A flattened copy replaces
-     * an unflattened one; an unflattened one replaces nothing usable. The
+     * an unflattened one — the browser's, not Ghostscript's over the pages
+     * the manager chose; an unflattened one replaces nothing usable. The
      * copy must still be waiting for its answer then — a countersignature,
      * a refusal or a change of the booking finished meanwhile leaves the
      * review it had alone.
@@ -1220,7 +1221,13 @@ class RentalSignedContractService
                         throw new RentalException(self::COPY_CHANGED);
                     }
                     $theirs = $this->usableReview($fresh);
-                    if ($theirs !== null && ($theirs['flattened'] || !$flattened)) {
+                    // Ghostscript's drawing, begun before the manager chose
+                    // the pages without their annotations, does not replace
+                    // them: a form that never saw it, which posts no review
+                    // id, would countersign it unseen.
+                    $chosenOnThePage = $source === self::REVIEW_GHOSTSCRIPT
+                        && $fresh->reviewSource === self::REVIEW_PAGES;
+                    if ($theirs !== null && ($theirs['flattened'] || !$flattened || $chosenOnThePage)) {
                         return $theirs;
                     }
                     // The file was stored for the booking the copy had when

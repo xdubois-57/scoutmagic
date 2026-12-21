@@ -240,6 +240,32 @@ describe('rental-review-copy.js', () => {
         expect(document.querySelector('[data-review-copy-open]')?.getAttribute('href')).toBe('/files/aplatie');
     });
 
+    it('starts nothing twice from a panel re-rendered while the browser prepares the copy', async () => {
+        await load();
+        answers.push(BROWSER, { ...READY, review_file_id: 88, review_url: '/files/aplatie' });
+        // The worker keeps working until it is told to answer below.
+        workerAnswer = { type: 'progress', stage: 'flattening' };
+
+        click('[data-review-copy-open]');
+        await settle();
+        expect(workers).toHaveLength(1);
+        document.body.innerHTML = MARKUP;
+        const event = click('[data-review-copy-open]');
+        await settle();
+
+        expect(event.defaultPrevented).toBe(true);
+        expect(window.open).toHaveBeenCalledTimes(1);
+        expect(workers).toHaveLength(1);
+        expect(posts).toHaveLength(1);
+
+        workers[0].listeners.message({ data: { type: 'done', pdf: new ArrayBuffer(8), pages: 1 } });
+        await settle();
+        const area = /** @type {HTMLElement} */ (document.querySelector('[data-review-copy]'));
+        expect(area.hasAttribute('data-review-copy-ready')).toBe(true);
+        expect(area.hasAttribute('data-review-copy-busy')).toBe(false);
+        expect(posts.map((p) => p.url)).toEqual(['/mes-locations/copie-preparer', '/mes-locations/copie-aplatie']);
+    });
+
     it('says the browser failed, and retries on « Réessayer »', async () => {
         await load();
         answers.push(BROWSER);

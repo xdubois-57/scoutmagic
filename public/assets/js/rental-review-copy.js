@@ -44,6 +44,14 @@
     /** How long the browser may take before it is told to stop, in milliseconds. */
     var WORKER_TIMEOUT_MS = 180000;
 
+    /**
+     * The copies being prepared, by document id: kept here rather than on
+     * their area alone, which a panel re-rendered meanwhile replaces.
+     *
+     * @type {Record<string, boolean>}
+     */
+    var preparing = {};
+
     var GENERIC_FAILURE = 'Votre navigateur n\'a pas pu dessiner les annotations et les champs remplis de cette '
         + 'copie.';
 
@@ -73,17 +81,44 @@
     /**
      * The area of this copy on the page now: a panel re-rendered while the
      * copy was being prepared replaced it, and the preparation goes on in
-     * the new one — still busy, so a click there starts nothing twice.
+     * the new one.
      *
      * @param {HTMLElement} area
      * @returns {HTMLElement}
      */
     function current(area) {
         var now = areaOf(area.getAttribute('data-document-id') || '') || area;
-        if (now !== area && area.hasAttribute('data-review-copy-busy')) {
+        if (isBusy(now)) {
             now.setAttribute('data-review-copy-busy', '');
         }
         return now;
+    }
+
+    /**
+     * Whether this copy is being prepared, whichever area shows it.
+     *
+     * @param {HTMLElement} area
+     * @returns {boolean}
+     */
+    function isBusy(area) {
+        return preparing[area.getAttribute('data-document-id') || ''] === true;
+    }
+
+    /**
+     * Marks the copy as being prepared, or no longer.
+     *
+     * @param {HTMLElement} area
+     * @param {boolean} busy
+     */
+    function setBusy(area, busy) {
+        var documentId = area.getAttribute('data-document-id') || '';
+        if (busy) {
+            preparing[documentId] = true;
+            area.setAttribute('data-review-copy-busy', '');
+        } else {
+            delete preparing[documentId];
+            area.removeAttribute('data-review-copy-busy');
+        }
     }
 
     /**
@@ -133,7 +168,7 @@
         error.textContent = message || '';
         failed.hidden = message === null;
         if (message !== null) {
-            area.removeAttribute('data-review-copy-busy');
+            setBusy(area, false);
             say(area, null);
         }
     }
@@ -276,7 +311,7 @@
         area = current(area);
         var documentId = area.getAttribute('data-document-id') || '';
         area.setAttribute('data-review-copy-ready', '');
-        area.removeAttribute('data-review-copy-busy');
+        setBusy(area, false);
         fail(area, null);
 
         var dialog = document.getElementById(area.getAttribute('data-dialog') || '');
@@ -314,8 +349,8 @@
      * @param {Window|null} tab the tab the click opened, to show the copy in
      */
     function prepare(area, tab) {
-        if (area.hasAttribute('data-review-copy-busy')) return;
-        area.setAttribute('data-review-copy-busy', '');
+        if (isBusy(area)) return;
+        setBusy(area, true);
         fail(area, null);
         say(area, 'Préparation de la copie à contresigner…');
 
@@ -380,8 +415,8 @@
      * @param {HTMLElement} area
      */
     function withoutAnnotations(area) {
-        if (area.hasAttribute('data-review-copy-busy')) return;
-        area.setAttribute('data-review-copy-busy', '');
+        if (isBusy(area)) return;
+        setBusy(area, true);
         say(area, 'Préparation des pages sans leurs annotations…');
         var body = bodyOf(area);
         body.append('sans_annotations', '1');
@@ -407,7 +442,7 @@
             // once it is ready: a tab opened after the answer is a pop-up
             // the browser blocks.
             event.preventDefault();
-            var tab = area.hasAttribute('data-review-copy-busy') ? null : window.open('', '_blank');
+            var tab = isBusy(area) ? null : window.open('', '_blank');
             prepare(area, tab);
             return;
         }

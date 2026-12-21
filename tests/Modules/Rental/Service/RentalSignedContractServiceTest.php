@@ -1715,6 +1715,37 @@ class RentalSignedContractServiceTest extends TestCase
     }
 
     /**
+     * Ghostscript finished drawing the copy after the manager chose the
+     * pages without their annotations (review of #1952): its copy does not
+     * replace them, so a form that posts no review id cannot countersign
+     * a copy nobody opened.
+     */
+    public function testGhostscriptFinishingLateDoesNotReplaceThePagesTheManagerChose(): void
+    {
+        $booking = $this->booking();
+        $copy = $this->service->receiveCopy(
+            $booking,
+            $this->asset(),
+            $this->storedPdf(\Tests\AnnotatedPdf::signatureAsAnnotation('Lu et approuve'))
+        );
+        $other = $this->withoutGhostscript();
+        $pages = null;
+        $meanwhile = function () use ($other, $booking, $copy, &$pages): void {
+            $pages = $other->prepareForReview($booking, $copy->id, true);
+        };
+        $late = $this->buildService(null, null, $this->rewriterThatMeanwhile($meanwhile));
+
+        $answer = $late->prepareForReview($booking, $copy->id);
+
+        $this->assertIsArray($pages);
+        $this->assertSame($pages['fileId'], $answer['fileId']);
+        $this->assertFalse($answer['flattened']);
+        $kept = $this->documentRepository->findById($copy->id);
+        $this->assertSame(RentalSignedContractService::REVIEW_PAGES, $kept?->reviewSource);
+        $this->assertSame($pages['fileId'], $kept->reviewFileId);
+    }
+
+    /**
      * The browser's copy, or the pages without their annotations, are
      * countersigned only from the page that opened them: a form loaded
      * before they were prepared posts no review id, and is refused.

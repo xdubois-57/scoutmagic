@@ -184,8 +184,8 @@ describe('pdf-flatten-worker.js', () => {
     });
 
     // MuPDF's own renderer ignores an OCMD's policy on an annotation and
-    // shows it; the expectations are the policy's meaning in ISO 32000-1
-    // §8.11.2.2 (membership dictionaries) — one group on, one off.
+    // shows it; the expectations are the policy's meaning in ISO 32000-1,
+    // section 8.11.2.2 (membership dictionaries) — one group on, one off.
     it('reads a membership dictionary\'s policy over its groups, as the standard does', () => {
         for (const [policy, colour] of [['AllOn', WHITE], ['AnyOn', BLUE], ['AnyOff', BLUE], ['AllOff', WHITE]]) {
             const source = annotationOnLayer(membershipOf(policy));
