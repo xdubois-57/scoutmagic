@@ -1476,9 +1476,9 @@ jobs:
             « Security, question N: », then give the abuse scenario in one sentence, then what would fix it.
             Report only what is in the diff or made false by it: an old defect the diff does not touch is not
             a finding, and neither is style, praise or a summary. Do not post anything else.
-            Your last message is read by the workflow. Its first line must be exactly
+            Your last message is read by the workflow. It must contain, on a line of its own, exactly
             `SECURITY-VERDICT: none` or `SECURITY-VERDICT: N findings`, N being the number of inline comments
-            you posted. The second line is `Checked: ` followed by the numbers of the questions you actually
+            you posted. The next line is `Checked: ` followed by the numbers of the questions you actually
             asked of this diff. Then write one line per finding: `- path:line — question N — scenario`.
           claude_args: >-
             --allowedTools "Read,Glob,Grep,TodoWrite,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(git rev-parse:*),Bash(git log:*),Bash(git show:*),Bash(git diff:*),Bash(git fetch:*),Bash(grep:*),Bash(ls:*),Bash(find:*),Bash(wc:*),Bash(sort:*),Bash(uniq:*),Bash(head:*),Bash(tail:*),Bash(cat:*),Bash(jq:*),mcp__github_inline_comment__create_inline_comment"
@@ -1496,7 +1496,7 @@ jobs:
         run: *read-run-evidence
 
       # THE PASS'S OWN WORDS, for the status comment: its last message,
-      # which the prompt asks to open on the verdict line. Base64 so a
+      # which the prompt asks to carry the verdict line. Base64 so a
       # message of any shape travels as one output line; cut so a long one
       # cannot crowd the comment.
       - name: Keep the pass's last message
@@ -1538,7 +1538,7 @@ jobs:
   # refuses the same greens: a pass the action never started, one that
   # never opened the code, one refused a tool it was not meant to be
   # refused. And one more, of its own: a pass whose last message does not
-  # open on the verdict line has not said what it found, so its silence is
+  # carry the verdict line has not said what it found, so its silence is
   # not « no finding ».
   #
   # Red only when no pass can be shown to have happened. A finding is not a
@@ -1594,9 +1594,13 @@ jobs:
           fi
           # Backticks, bold and surrounding blanks are a model's habit,
           # not a different verdict.
-          verdict_line="$(printf '%s\n' "${summary}" | head -n 1 | tr -d '\r`*' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+          # Anywhere in the message, the last one if repeated: a pass that
+          # sums up its reading first and gives the verdict after it has
+          # still given it (the first run, on #1960, did exactly that).
+          verdict_line="$(printf '%s\n' "${summary}" | tr -d '\r`*' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' \
+            | grep -E '^SECURITY-VERDICT:' | tail -n 1 || true)"
           # Model text, so a code span: no mention, link or markup.
-          checked="$(printf '%s\n' "${summary}" | grep -m 1 -E '^Checked:' | tr -d '`\r' | cut -c 1-200 || true)"
+          checked="$(printf '%s\n' "${summary}" | tr -d '`\r' | grep -E '^[[:space:]]*Checked:' | tail -n 1 | sed -E 's/^[[:space:]]+//' | cut -c 1-200 || true)"
           if [[ -n "${checked}" ]]; then
             checked="\`${checked}\`"
           fi

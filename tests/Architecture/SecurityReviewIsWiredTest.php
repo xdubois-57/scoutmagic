@@ -182,6 +182,9 @@ final class SecurityReviewIsWiredTest extends TestCase
         $this->assertStringContainsString(self::CHECKLIST, $security);
         $this->assertStringContainsString('`SECURITY-VERDICT: none` or `SECURITY-VERDICT: N findings`', $security);
         $this->assertStringContainsString('^SECURITY-VERDICT:\ (none|([0-9]+)\ findings?)$', $status);
+        // Read wherever it stands in the message, not on its first line
+        // only: the first real run summed up first and concluded after.
+        $this->assertStringContainsString("grep -E '^SECURITY-VERDICT:' | tail -n 1", $status);
         // A pass that does not say what it found is not « no finding ».
         $this->assertStringContainsString('ended without its verdict line', $status);
     }

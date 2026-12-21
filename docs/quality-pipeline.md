@@ -1258,7 +1258,7 @@ expressions to the zones the checklist names.
 `Task` and `Agent` refused on purpose — with the review's read-only
 allowlist. Each finding is **one inline comment** on the line concerned:
 the abuse scenario in one sentence and the number of the question. Its last
-message opens on `SECURITY-VERDICT: none` or `SECURITY-VERDICT: N findings`
+message carries `SECURITY-VERDICT: none` or `SECURITY-VERDICT: N findings`
 and names the questions it actually asked. `Claude security review status`
 then posts one comment, rewritten in place, with the verdict, what sent the
 pull request there, the turns, the refusals, the cost and the duration —
