@@ -240,6 +240,7 @@ final class OfficialDocumentsRbacTest extends TestCase
 
         $memberService = $this->createStub(MemberService::class);
         $memberService->method('canAccess')->willReturn(true);
+        $memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
         $memberService->method('getMemberProfile')->willReturn(self::profile());
 
         $accounts = $this->createStub(UserAccountRepository::class);

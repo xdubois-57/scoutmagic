@@ -480,6 +480,51 @@ class AuthControllerTest extends TestCase
     }
 
     /**
+     * Issue #1932: signing out is one of the four ways out of the temporary
+     * member mode, and the journal says so — with the cause, and the
+     * account that was signed in, which is gone once the session is emptied.
+     */
+    public function testLogoutJournalsTheExitFromTheTemporaryMember(): void
+    {
+        $this->startTestSession();
+        $pdo = \Tests\DatabaseTestHelper::createTestDatabase();
+        $this->controller->setTemporaryMemberExitJournal(
+            new \Core\Member\TemporaryMemberExitJournal(
+                new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($pdo))
+            )
+        );
+        AuthSession::login(1, 'user@test.com', 'admin');
+        \Core\Member\TemporaryMemberSession::set(42);
+        $token = CsrfGuard::generateToken();
+
+        $this->controller->logout(new Request('POST', '/logout', [], ['_csrf_token' => $token], [], []), []);
+
+        $rows = $pdo->query("SELECT context FROM event_log WHERE event_type = 'temporary_member_removed'")
+            ->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertCount(1, $rows);
+        $context = json_decode((string) $rows[0], true);
+        $this->assertSame(42, $context['member_year_id']);
+        $this->assertSame('logout', $context['cause']);
+    }
+
+    public function testLogoutWithoutATemporaryMemberJournalsNoExit(): void
+    {
+        $this->startTestSession();
+        $pdo = \Tests\DatabaseTestHelper::createTestDatabase();
+        $this->controller->setTemporaryMemberExitJournal(
+            new \Core\Member\TemporaryMemberExitJournal(
+                new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($pdo))
+            )
+        );
+        AuthSession::login(1, 'user@test.com', 'admin');
+        $token = CsrfGuard::generateToken();
+
+        $this->controller->logout(new Request('POST', '/logout', [], ['_csrf_token' => $token], [], []), []);
+
+        $this->assertSame(0, (int) $pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'temporary_member_removed'")->fetchColumn());
+    }
+
+    /**
      * Issue #833: a page that needs a session sends its visitor to
      * /login?return=<path>, and the login goes back there.
      */

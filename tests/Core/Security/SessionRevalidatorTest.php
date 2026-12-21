@@ -310,6 +310,28 @@ class SessionRevalidatorTest extends TestCase
     }
 
     /**
+     * Issue #1932: a session revoked while an admin is acting as a member
+     * ends that mode, and the journal says so — it is the exit nobody
+     * chose, and the one a bound on the time spent as the member needs.
+     */
+    public function testARevokedSessionJournalsTheExitFromTheTemporaryMember(): void
+    {
+        $this->revalidator->setJournalService(new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo)));
+        $account = $this->userRepo->create('ghost2@test.com', true);
+        AuthSession::login($account->id, $account->email, 'superadmin', \Tests\SessionGenerationFixture::forPdo($this->pdo)->current());
+        \Core\Member\TemporaryMemberSession::set(42);
+        $this->pdo->prepare('DELETE FROM user_accounts WHERE id = ?')->execute([$account->id]);
+
+        $this->assertFalse($this->revalidator->revalidate(fn(): AuthorizationYears => $this->authorizationYears()));
+
+        $this->assertNull(\Core\Member\TemporaryMemberSession::get());
+        $rows = $this->pdo->query("SELECT context FROM event_log WHERE event_type = 'temporary_member_removed'")
+            ->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertCount(1, $rows);
+        $this->assertSame('session_revoked', json_decode((string) $rows[0], true)['cause']);
+    }
+
+    /**
      * Role staleness: the role was decided once at login and then trusted
      * for up to the 30-day session lifetime, so losing a function didn't
      * actually reduce anyone's access until they next signed in.

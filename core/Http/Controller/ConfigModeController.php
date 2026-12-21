@@ -12,6 +12,7 @@ use Core\Http\FlashMessage;
 use Core\Http\Request;
 use Core\Http\Response;
 use Core\Http\SafeRedirect;
+use Core\Member\TemporaryMemberExitJournal;
 use Core\Member\TemporaryMemberSession;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
@@ -19,6 +20,13 @@ use Core\View\ConfigurationMode;
 
 class ConfigModeController extends AbstractController
 {
+    private ?TemporaryMemberExitJournal $exitJournal = null;
+
+    public function setTemporaryMemberExitJournal(TemporaryMemberExitJournal $exitJournal): void
+    {
+        $this->exitJournal = $exitJournal;
+    }
+
     /**
      * POST /config-mode/activate — activate configuration mode.
      *
@@ -68,6 +76,10 @@ class ConfigModeController extends AbstractController
         // Core\Member\Controller\TemporaryMemberController::add(), so
         // leaving the override behind here would keep an admin acting on
         // someone's behalf with no banner left to tell them so.
+        $this->exitJournal?->record(
+            TemporaryMemberExitJournal::CAUSE_CONFIG_MODE_LEFT,
+            AuthSession::getUserAccountId()
+        );
         TemporaryMemberSession::clear();
 
         FlashMessage::set('success', 'Mode configuration désactivé.');

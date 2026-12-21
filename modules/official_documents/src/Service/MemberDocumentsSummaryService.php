@@ -35,23 +35,28 @@ final class MemberDocumentsSummaryService implements MemberOfficialDocumentsProv
     {
     }
 
-    public function summaryFor(int $memberYearId, int $memberId): OfficialDocumentsSummary
+    public function summaryFor(
+        int $memberYearId,
+        int $memberId,
+        bool $healthSheetOpen = true
+    ): OfficialDocumentsSummary
     {
-        return new OfficialDocumentsSummary(
-            [
-                new DocumentLink(
-                    'Autorisation parentale',
-                    'Formulaire de la fédération, pré-rempli',
-                    '/members/' . $memberYearId . '/autorisation-parentale'
-                ),
-                new DocumentLink(
-                    'Fiche santé',
-                    $this->healthSheetNote($memberId),
-                    '/members/' . $memberYearId . '/fiche-sante'
-                ),
-            ],
-            self::WARNING
-        );
+        $links = [
+            new DocumentLink(
+                'Autorisation parentale',
+                'Formulaire de la fédération, pré-rempli',
+                '/members/' . $memberYearId . '/autorisation-parentale'
+            ),
+        ];
+        if ($healthSheetOpen) {
+            $links[] = new DocumentLink(
+                'Fiche santé',
+                $this->healthSheetNote($memberId),
+                '/members/' . $memberYearId . '/fiche-sante'
+            );
+        }
+
+        return new OfficialDocumentsSummary($links, self::WARNING);
     }
 
     /**

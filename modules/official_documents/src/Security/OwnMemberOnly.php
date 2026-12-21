@@ -19,16 +19,18 @@ use Core\Security\AuthSession;
  * `role_min: identified` says only that somebody is signed in. What decides
  * is whether the account asking is linked to THIS member, and the chantier
  * makes that strict: no chief and no administrator bypass, whatever their
- * role. The one way staff reach these screens is the temporary member
- * override (ARCHITECTURE.md §8.42), which `MemberService::canAccess()`
- * honours deliberately and which shows on screen while it lasts.
+ * role. Not even the temporary member override (ARCHITECTURE.md §8.42)
+ * opens them: the notice promises families that no administrator reads the
+ * health sheet from the site, and an admin acting as the member is still an
+ * administrator (issue #1932).
  *
- * **The literal `'identified'` is the whole mechanism.** Handing
- * `canAccess()` the caller's real role instead would let its
- * chief-or-admin branch answer true for somebody else's child. It is a
- * one-word difference with no visible symptom, on five routes carrying a
- * family's health data — which is exactly why it lives here once rather
- * than being retyped in each controller.
+ * **`isOwnAddressOfMemberYear()` is the whole mechanism.** It asks only
+ * whether the signed-in address is one of this member's own, with no role
+ * and no override in the question. Asking `canAccess()` instead, even as
+ * `'identified'`, would let a temporary member through; asking it with the
+ * caller's real role would let its chief-or-admin branch answer true for
+ * somebody else's child. It lives here once rather than being retyped in
+ * each controller.
  *
  * Same shape as
  * `Core\Http\Controller\MemberEmailAddressController::requireOwnMemberId()`,
@@ -63,8 +65,8 @@ final class OwnMemberOnly
         try {
             return $this->memberService->getMemberProfile($memberYearId);
         } catch (MemberNotFoundException) {
-            // @catch-unreachable allows() asks canAccess() as 'identified', which answers true only after
-            // reading this member_years row; getMemberProfile() reads the same row next, in this request,
+            // @catch-unreachable allows() answers true only after reading this member_years row;
+            // getMemberProfile() reads the same row next, in this request,
             // so only a delete landing between the two reads ends here.
             return null;
         }
@@ -76,12 +78,9 @@ final class OwnMemberOnly
      */
     public function allows(int $memberYearId): bool
     {
-        return $this->memberService->canAccess(
+        return $this->memberService->isOwnAddressOfMemberYear(
             AuthSession::getEmail() ?? '',
-            $memberYearId,
-            // NOT AuthSession::getRole(). See the class docblock: this
-            // literal is what makes the rule self-only.
-            'identified'
+            $memberYearId
         );
     }
 }

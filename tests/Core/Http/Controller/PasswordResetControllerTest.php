@@ -561,6 +561,34 @@ class PasswordResetControllerTest extends TestCase
     private \Core\Security\WebAuthnCredentialRepository $passkeys;
     private \Core\Contact\Device\DeviceCredentialRepository $devices;
 
+    /**
+     * Issue #1932: a completed reset ends the session it was made from, and
+     * with it the temporary member mode — journaled with its cause, and not
+     * left in the session for the sign-in the reset points to.
+     */
+    public function testAResetJournalsAndDropsTheTemporaryMember(): void
+    {
+        $this->userRepo->create('parent@test.com');
+        $this->controller->setTemporaryMemberExitJournal(
+            new \Core\Member\TemporaryMemberExitJournal(
+                new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo))
+            )
+        );
+        [$id, $rawToken] = $this->createRawToken('parent@test.com');
+        \Core\Member\TemporaryMemberSession::set(42);
+
+        $response = $this->controller->submit($this->submitRequest($id, $rawToken, []), ['id' => (string) $id]);
+
+        $this->assertSame('/login', $response->getHeaders()['Location'] ?? null);
+        $this->assertNull(\Core\Member\TemporaryMemberSession::get());
+        $rows = $this->pdo->query("SELECT context FROM event_log WHERE event_type = 'temporary_member_removed'")
+            ->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertCount(1, $rows);
+        $context = json_decode((string) $rows[0], true);
+        $this->assertSame(42, $context['member_year_id']);
+        $this->assertSame('password_reset', $context['cause']);
+    }
+
     private function withRevoker(): void
     {
         $this->passkeys = new \Core\Security\WebAuthnCredentialRepository($this->pdo);

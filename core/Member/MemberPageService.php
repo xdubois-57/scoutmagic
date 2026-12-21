@@ -84,7 +84,8 @@ class MemberPageService
         int $scoutYearId,
         bool $isSelf,
         bool $isChiefOrAbove,
-        Role $viewerRole
+        Role $viewerRole,
+        bool $isOwnAddress = true
     ): array
     {
         // §3-§8 personal-data blocks: visible to the member themselves or
@@ -176,7 +177,10 @@ class MemberPageService
             // of the functional specification makes that an interdiction
             // rather than a preference.
             'official_documents' => $isSelf
-                ? $this->officialDocuments?->summaryFor($profile->memberYearId, $profile->memberId)
+                // $isOwnAddress is false for a temporary member, who is
+                // $isSelf without being the family: the health sheet stays
+                // closed to them (issue #1932).
+                ? $this->officialDocuments?->summaryFor($profile->memberYearId, $profile->memberId, $isOwnAddress)
                 : null,
             'trombinoscope_enabled' => $this->hooks?->getOptional(SectionResponsableProvider::class) !== null,
             'calendar_enabled' => $this->calendarEventLookup !== null,

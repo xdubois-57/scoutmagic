@@ -13,6 +13,7 @@ use Core\Http\FlashMessage;
 use Core\Http\Request;
 use Core\Http\Response;
 use Core\Http\SafeRedirect;
+use Core\Member\TemporaryMemberExitJournal;
 use Core\Member\TemporaryMemberSession;
 use Core\Notification\NotificationService;
 use Core\Privacy\PrivacyPolicyService;
@@ -98,6 +99,13 @@ class AuthController extends AbstractController
         // Snapshot before verifying credentials: a concurrent restoration
         // must not stamp an old authentication with the new database's epoch.
         $this->installationGeneration = $sessionGeneration->current();
+    }
+
+    private ?TemporaryMemberExitJournal $temporaryMemberExitJournal = null;
+
+    public function setTemporaryMemberExitJournal(TemporaryMemberExitJournal $exitJournal): void
+    {
+        $this->temporaryMemberExitJournal = $exitJournal;
     }
 
     public function setPasswordAuth(PasswordAuthMethod $passwordAuth): void
@@ -724,6 +732,11 @@ class AuthController extends AbstractController
         }
 
         $this->forgetPushDevice($request);
+        // Before the session is emptied: the line names the account.
+        $this->temporaryMemberExitJournal?->record(
+            TemporaryMemberExitJournal::CAUSE_LOGOUT,
+            AuthSession::getUserAccountId()
+        );
         AuthSession::logout();
         PendingMagicLink::forget();
         LoginReturn::forget();

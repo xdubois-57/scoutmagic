@@ -1000,6 +1000,23 @@ class MemberPageServiceTest extends TestCase
 
         $this->assertSame([$profile->memberYearId, $profile->memberId], $provider->asked);
     }
+
+    /**
+     * Issue #1932: a temporary member is `$isSelf` without being the family,
+     * and the provider is told so — the health sheet is not drawn for them.
+     */
+    public function testTheProviderIsToldWhenTheViewerIsNotTheFamily(): void
+    {
+        $profile = $this->createMemberInSection();
+        $provider = new FakeOfficialDocumentsProvider();
+        $service = $this->buildService(officialDocuments: $provider);
+
+        $service->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $this->assertTrue($provider->healthSheetOpen);
+
+        $service->buildPageData($profile, $this->scoutYearId, true, false, Role::ADMIN, false);
+        $this->assertFalse($provider->healthSheetOpen);
+    }
 }
 
 /**
@@ -1012,9 +1029,12 @@ final class FakeOfficialDocumentsProvider implements MemberOfficialDocumentsProv
     /** @var list<int> */
     public array $asked = [];
 
-    public function summaryFor(int $memberYearId, int $memberId): OfficialDocumentsSummary
+    public ?bool $healthSheetOpen = null;
+
+    public function summaryFor(int $memberYearId, int $memberId, bool $healthSheetOpen = true): OfficialDocumentsSummary
     {
         $this->asked = [$memberYearId, $memberId];
+        $this->healthSheetOpen = $healthSheetOpen;
 
         return new OfficialDocumentsSummary(
             [new DocumentLink('Autorisation parentale', '', '/members/' . $memberYearId . '/autorisation-parentale')],

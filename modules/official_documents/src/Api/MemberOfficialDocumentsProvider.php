@@ -35,6 +35,15 @@ interface MemberOfficialDocumentsProvider
      * Whether the caller MAY see this is settled before the call: the page
      * has already answered it, and a provider re-deriving its own audience
      * would be a second answer waiting to disagree with the router's.
+     *
+     * $healthSheetOpen is the one exception: false when the viewer is acting
+     * as the member without being them (a temporary member, §8.42). The
+     * health sheet is closed to that viewer, so the block neither links it
+     * nor says anything about it (issue #1932).
      */
-    public function summaryFor(int $memberYearId, int $memberId): OfficialDocumentsSummary;
+    public function summaryFor(
+        int $memberYearId,
+        int $memberId,
+        bool $healthSheetOpen = true
+    ): OfficialDocumentsSummary;
 }

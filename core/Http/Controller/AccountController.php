@@ -14,6 +14,8 @@ use Core\Http\FlashMessage;
 use Core\Http\Request;
 use Core\Http\Response;
 use Core\Member\AccountSecondaryEmailService;
+use Core\Member\TemporaryMemberExitJournal;
+use Core\Member\TemporaryMemberSession;
 use Core\Notification\NotificationService;
 use Core\Photo\AccountPhotoService;
 use Core\Security\AccountAccessRevoker;
@@ -35,6 +37,13 @@ use Twig\Environment;
 
 class AccountController extends AbstractController
 {
+    private ?TemporaryMemberExitJournal $temporaryMemberExitJournal = null;
+
+    public function setTemporaryMemberExitJournal(TemporaryMemberExitJournal $exitJournal): void
+    {
+        $this->temporaryMemberExitJournal = $exitJournal;
+    }
+
     public function __construct(
         protected Environment $twig,
         private UserAccountRepository $userAccountRepo,
@@ -391,6 +400,7 @@ class AccountController extends AbstractController
         // ran first (review of #1374).
         $stampedAt = $this->userAccountRepo->updatePasswordHashFromSession($userId, $hash, AuthSession::getIssuedAt());
         if ($stampedAt === null) {
+            $this->endTemporaryMember(TemporaryMemberExitJournal::CAUSE_SESSION_REVOKED);
             AuthSession::logout();
             FlashMessage::set(
                 'error',
@@ -592,6 +602,7 @@ class AccountController extends AbstractController
             $removePassword
         );
         $this->userAccountRepo->revokeSessions($userId);
+        $this->endTemporaryMember(TemporaryMemberExitJournal::CAUSE_SIGN_OUT_EVERYWHERE);
         AuthSession::logout();
 
         FlashMessage::set(
@@ -660,5 +671,17 @@ class AccountController extends AbstractController
         );
 
         return $this->json(['success' => true]);
+    }
+
+    /**
+     * A session this controller is about to end takes the temporary member
+     * (ARCHITECTURE.md §8.42) with it: journaled while the account is still
+     * known, then dropped — AuthSession::logout() leaves it in the session,
+     * where the next sign-in would find it again (issue #1932).
+     */
+    private function endTemporaryMember(string $cause): void
+    {
+        $this->temporaryMemberExitJournal?->record($cause, AuthSession::getUserAccountId());
+        TemporaryMemberSession::clear();
     }
 }

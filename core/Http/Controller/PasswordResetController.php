@@ -31,6 +31,13 @@ class PasswordResetController extends AbstractController
 
     private ?HumanCheckService $humanCheck = null;
 
+    private ?\Core\Member\TemporaryMemberExitJournal $temporaryMemberExitJournal = null;
+
+    public function setTemporaryMemberExitJournal(\Core\Member\TemporaryMemberExitJournal $exitJournal): void
+    {
+        $this->temporaryMemberExitJournal = $exitJournal;
+    }
+
     public function __construct(
         protected Environment $twig,
         private PasswordResetService $passwordResetService
@@ -209,6 +216,12 @@ class PasswordResetController extends AbstractController
             return $this->redirect('/login');
         }
 
+        // The session a reset ends takes the temporary member with it (issue #1932).
+        $this->temporaryMemberExitJournal?->record(
+            \Core\Member\TemporaryMemberExitJournal::CAUSE_PASSWORD_RESET,
+            AuthSession::getUserAccountId()
+        );
+        \Core\Member\TemporaryMemberSession::clear();
         AuthSession::logout();
         $message = $this->successMessage($before, $keepPasskeyIds, $keepDeviceIds);
         if ($removeSecondaryEmailIds !== [] && $this->passwordResetService->secondaryEmailRemovalFailed()) {
