@@ -46,9 +46,10 @@ final class RentalProcessingDeclarations implements ProcessingDeclarationProvide
                     'Données de facturation et contact sur place',
                     'Objet de la location, commentaires, contrat, factures, états des lieux et photos',
                     'Documents du dossier (contrat, factures, copie signée, pièces reçues), chiffrés ; photos en clair',
-                    'Courrier échangé à propos de la location',
+                    'Courrier échangé à propos de la location, y compris les messages écrits depuis la page de '
+                        . 'suivi et ceux écrits au locataire, avec le nom du gestionnaire qui les a écrits',
                 ],
-                'Le locataire, par le formulaire de réservation et par e-mail',
+                'Le locataire, par le formulaire de réservation, sa page de suivi et par e-mail',
                 ['Les gestionnaires du bien loué', 'Le Staff d\'unité', 'Les trésoriers, pour le paiement'],
                 [LegalBasis::Contract, LegalBasis::LegalObligation],
                 RetentionRule::fromSetting(

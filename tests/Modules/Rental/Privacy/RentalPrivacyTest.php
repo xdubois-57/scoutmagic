@@ -483,6 +483,44 @@ final class RentalPrivacyTest extends ModulePrivacyTestCase
         $this->assertSame(['0123456789ab', 'ba9876543210'], $cited);
     }
 
+    /**
+     * What the renter wrote on their tracking page (#1966, lot C) is in
+     * their copy, and goes with a booking that is deleted; who wrote
+     * « Écrire au locataire » is let go of like any other action.
+     */
+    public function testTheRentersPageMessagesAreCopiedAndGoWithTheirBooking(): void
+    {
+        $booking = $this->booking('LOC-1', 'renter@example.org', 'Léa Dupont', 'received');
+        (new \Modules\Rental\Repository\RentalRenterMessageRepository($this->pdo, $this->encryption))
+            ->create($booking, 'Peut-on arriver à 17h ?', new \DateTimeImmutable('2027-06-01 10:00:00'));
+        $subject = new PrivacySubject([], [], ['renter@example.org']);
+        $provider = new RentalPersonalDataProvider($this->context);
+
+        $messages = self::block($provider->export($subject), 'Messages écrits depuis votre page de suivi')->records;
+        $this->assertSame([['Référence' => 'LOC-1', 'Date' => '2027-06-01 10:00:00', 'Message' => 'Peut-on arriver à 17h ?']], $messages);
+
+        $this->eraseAsPreviewed($provider, $subject);
+        $this->assertSame(0, $this->countWhere('rental_booking_renter_messages', 'booking_id = ?', [$booking]));
+    }
+
+    public function testAWrittenMessageKeepsItsWordsAndLosesItsAuthor(): void
+    {
+        $tom = $this->member('DESK-2', 'Martin', 'Tom');
+        $booking = $this->booking('LOC-1', 'renter@example.org', 'Léa Dupont', 'confirmed');
+        $this->pdo->prepare(
+            "INSERT INTO rental_booking_sent_emails (booking_id, kind, recipient_encrypted, subject_encrypted,
+                body_text_encrypted, body_html_encrypted, document_ids, message_id, status, sent_at, author_member_id)
+             VALUES (?, 'rental.message', 'x', 'x', 'x', 'x', '', '<m@x>', 'sent', '2027-06-01 10:00:00', ?)"
+        )->execute([$booking, $tom]);
+        $subject = new PrivacySubject([$tom]);
+        $provider = new RentalPersonalDataProvider($this->context);
+
+        $this->assertSame(1, self::lineCount($provider->erasurePreview($subject, self::erasureContext()), 'recorded_actions'));
+        $this->eraseAsPreviewed($provider, $subject);
+
+        $this->assertSame(1, $this->countWhere('rental_booking_sent_emails', 'booking_id = ? AND author_member_id IS NULL', [$booking]));
+    }
+
     private function booking(string $reference, string $email, string $name, string $status): int
     {
         $normalized = EncryptionService::normalizeEmailForIndex($email);

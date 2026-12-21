@@ -180,9 +180,7 @@ class RentalAiControllerTest extends TestCase
                     new \Modules\Rental\Repository\RentalDocumentRepository($this->pdo),
                     $this->authorization,
                     new JournalService(new JournalRepository($this->pdo)),
-                    $mail,
-                    null,
-                    new \Modules\Rental\Repository\RentalMailReadRepository($this->pdo)
+                    $mail
                 )
             )
         );

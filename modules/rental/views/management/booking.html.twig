@@ -36,12 +36,13 @@
           Before answering a request, a manager asks the model whether it
           says everything needed to accept it. On demand, only while the
           request is still open, never saved: the points disappear on
-          reload. « Demander ces précisions » opens the usual dialog with
-          the draft already in it — rental-ai.js.
+          reload. « Demander ces précisions » stays hidden while no form
+          takes the draft: « Demander une précision » is gone (#1966, D2),
+          and the booking's messages are where a question goes.
         #}
         {# Always present, so a refresh after an answer or a refusal removes the card. #}
         <div data-booking-panel="ai-missing">
-            {% if rental_ai|default(false) and booking.status.value in ['received', 'info_requested'] %}
+            {% if rental_ai|default(false) and booking.status.value == 'received' %}
                 <div class="card bg-body-tertiary mb-4" data-ai-card="missing">
                     <div class="card-body">
                         <div class="d-flex justify-content-between align-items-center gap-2">

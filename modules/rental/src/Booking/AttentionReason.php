@@ -35,12 +35,20 @@ enum AttentionReason: string
      */
     case RENTER_LATE = 'renter_late';
 
+    /**
+     * Messages from the renter nobody of the unit has opened yet (#1966,
+     * D7) — on a final booking too: a cancelled or closed stay can still
+     * write. The line counts them.
+     */
+    case UNREAD_MESSAGES = 'unread_messages';
+
     public function label(): string
     {
         return match ($this) {
             self::STATUS => 'Une décision est attendue de vous',
             self::UNIT_STEP => 'Une étape est à faire par vous',
             self::RENTER_LATE => 'Le locataire est en retard',
+            self::UNREAD_MESSAGES => 'Nouveaux messages du locataire',
         };
     }
 }

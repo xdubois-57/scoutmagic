@@ -11,12 +11,24 @@ namespace Modules\Rental\Mail;
 use Modules\InboundMail\Api\InboundMessage;
 
 /**
- * The entries of a booking's « Courrier » page (#720), received and sent
- * mixed, most recent first.
+ * A booking's thread (#720, #1966): the one assembler of everything said
+ * between the unit and the renter, and its two views.
  *
- * One shape for every entry, whatever its origin, so that each one opens
- * the same way: a direction (« Reçu » / « Envoyé »), a date, a subject, who
- * wrote or to whom, a one-line excerpt and the whole message in a dialog.
+ * - **The managers'** (`forManager()`, and `of()` for callers that only
+ *   have the mail): every entry, received and sent mixed, each marked
+ *   with whether the renter sees it (« Non visible par le locataire ») and
+ *   whether it is still unread. One shape for every entry, whatever its
+ *   origin, so that each one opens the same way.
+ * - **The renter's** (`forRenter()`, decision D10): only what the unit
+ *   wrote to them — the module's e-mails that went out, the messages of
+ *   « Écrire au locataire », a message of the unit's box addressed to one
+ *   of their addresses — and what they wrote, on their page or by an
+ *   e-mail filed under the booking. Never a message of the unit's box to
+ *   anybody else, never a stranger's message, never an internal note
+ *   (comments are not even a source here). No headers, no addresses, no
+ *   attachments.
+ *
+ * Pure: everything comes in through `ThreadSources`.
  */
 final class BookingMailTimeline
 {
@@ -26,66 +38,240 @@ final class BookingMailTimeline
      */
     public const EXCERPT_LENGTH = 160;
 
+    public const CHANNEL_EMAIL = 'email';
+    public const CHANNEL_PAGE = 'page';
+    /** Written from the unit's own mailbox, read in its « Envoyés ». */
+    public const CHANNEL_BOX = 'box';
+
     /**
-     * @param InboundMessage[] $received the messages filed under the booking,
-     *     received or read in the box's « Envoyés »
-     * @param SentEmail[] $sent what the site sent the renter about it
-     * @param array<int, string> $documentNames the booking's documents, by id,
-     *     for the attachments a sent e-mail names
-     * @return list<array{
-     *     direction: string, at: \DateTimeImmutable, excerpt: string, has_body: bool,
-     *     message: ?InboundMessage, sent: ?SentEmail, attachment_names: list<string>
-     * }>
+     * The managers' view of the mail alone, most recent first.
+     *
+     * @param InboundMessage[] $received
+     * @param SentEmail[] $sent
+     * @param array<int, string> $documentNames
+     * @return list<array<string, mixed>>
      */
     public static function of(array $received, array $sent = [], array $documentNames = []): array
     {
+        return self::forManager(new ThreadSources($received, $sent, $documentNames));
+    }
+
+    /**
+     * Every entry, most recent first: the page is opened to see what came
+     * in last. Keys: key, direction (received|sent), channel, at, excerpt,
+     * has_body, text, automatic, from_renter, visible_to_renter, unread,
+     * author_name, message, sent, renter_message, attachment_names.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function forManager(ThreadSources $sources): array
+    {
         $entries = [];
-        foreach ($received as $message) {
-            $body = self::flatten($message->bodyText);
-            $entries[] = [
-                // Read in the box: received, or sent from its « Envoyés »
-                // by somebody of the unit — not by the site, whose own
-                // e-mails come from its log below and are never filed
-                // twice (`RentalMessageConsumer::analyzeSent()`).
-                'direction' => $message->isSent() ? 'sent' : 'received',
-                'at' => $message->sentAt,
-                'excerpt' => mb_substr($body, 0, self::EXCERPT_LENGTH),
-                'has_body' => $body !== '' || trim($message->bodyHtml) !== '',
-                'message' => $message,
-                'sent' => null,
-                'attachment_names' => [],
-            ];
+        foreach ($sources->received as $message) {
+            $entries[] = self::received($message, $sources);
+        }
+        foreach ($sources->sent as $email) {
+            $entries[] = self::sent($email, $sources);
+        }
+        foreach ($sources->renterMessages as $renterMessage) {
+            $entries[] = self::written($renterMessage, $sources);
         }
 
-        foreach ($sent as $email) {
-            $body = self::flatten($email->displayText());
-            $entries[] = [
-                'direction' => 'sent',
-                'at' => $email->sentAt,
-                'excerpt' => mb_substr($body, 0, self::EXCERPT_LENGTH),
-                'has_body' => $body !== '',
-                'message' => null,
-                'sent' => $email,
-                // A document deleted since keeps a line, so the entry still
-                // says something was attached.
-                'attachment_names' => array_map(
-                    static fn(int $id): string => $documentNames[$id] ?? 'Document supprimé depuis',
-                    $email->documentIds
-                ),
-            ];
-        }
-
-        // Most recent first: the page is opened to see what came in last.
-        usort(
-            $entries,
-            static fn(array $a, array $b): int => $b['at'] <=> $a['at']
-        );
+        usort($entries, static fn(array $a, array $b): int => $b['at'] <=> $a['at']);
 
         return $entries;
     }
 
-    private static function flatten(string $text): string
+    /**
+     * What the renter's page shows (D10), oldest first, as a conversation
+     * reads. Built from the same sources and the same visibility rules as
+     * the managers' « Non visible par le locataire ».
+     *
+     * @return list<array{
+     *     side: string, channel: string, at: \DateTimeImmutable, automatic: bool,
+     *     subject: ?string, text: string, author_name: ?string
+     * }>
+     */
+    public static function forRenter(ThreadSources $sources): array
     {
-        return trim((string) preg_replace('/\s+/u', ' ', $text));
+        $entries = [];
+        foreach ($sources->received as $message) {
+            if (self::receivedVisible($message, $sources)) {
+                $sentByUnit = $message->isSent();
+                $entries[] = self::renterEntry(
+                    $sentByUnit ? 'unit' : 'renter',
+                    self::CHANNEL_EMAIL,
+                    $message->sentAt,
+                    $message->bodyText,
+                    $sentByUnit ? $message->fromName : null
+                );
+            }
+        }
+        foreach ($sources->sent as $email) {
+            if (!self::sentVisible($email)) {
+                continue;
+            }
+            $entries[] = $email->isWritten()
+                ? self::renterEntry('unit', self::CHANNEL_EMAIL, $email->sentAt, (string) $email->writtenText,
+                    $sources->authorNames[$email->id] ?? null)
+                // An automatic e-mail is one line: what it was about.
+                : self::renterEntry('unit', self::CHANNEL_EMAIL, $email->sentAt, '', null, $email->subject);
+        }
+        foreach ($sources->renterMessages as $message) {
+            $entries[] = self::renterEntry('renter', self::CHANNEL_PAGE, $message->createdAt, $message->body, null);
+        }
+
+        usort($entries, static fn(array $a, array $b): int => $a['at'] <=> $b['at']);
+
+        return $entries;
+    }
+
+    /**
+     * @return array{
+     *     side: string, channel: string, at: \DateTimeImmutable, automatic: bool,
+     *     subject: ?string, text: string, author_name: ?string
+     * }
+     */
+    private static function renterEntry(
+        string $side,
+        string $channel,
+        \DateTimeImmutable $at,
+        string $text,
+        ?string $authorName,
+        ?string $automaticSubject = null
+    ): array {
+        return [
+            'side' => $side,
+            'channel' => $channel,
+            'at' => $at,
+            'automatic' => $automaticSubject !== null,
+            'subject' => $automaticSubject,
+            'text' => $text,
+            'author_name' => $authorName,
+        ];
+    }
+
+    /**
+     * What the renter wrote, and nobody else: a stranger quoting the
+     * reference, or a sender the receiving server did not vouch for, never
+     * speaks as the renter on their own page. A message of the unit's own
+     * box counts when one of its recipients is one of their addresses; to
+     * anybody else — the caretaker, a colleague — it stays the managers'.
+     */
+    private static function receivedVisible(InboundMessage $message, ThreadSources $sources): bool
+    {
+        if (!$message->isSent()) {
+            return $sources->isRenterAddress($message->fromEmail) && !$message->senderUnverified();
+        }
+        foreach ($message->toEmails as $address) {
+            if ($sources->isRenterAddress($address)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * A message somebody wrote is on the renter's page even when its
+     * e-mail failed — the page is the other way it reaches them. An
+     * automatic e-mail that never left told them nothing.
+     */
+    private static function sentVisible(SentEmail $email): bool
+    {
+        return $email->isWritten() || (!$email->failed() && !$email->beingResent());
+    }
+
+    /** @return array<string, mixed> */
+    private static function received(InboundMessage $message, ThreadSources $sources): array
+    {
+        $key = MessageSource::INBOUND->key($message->id);
+        $sentByUnit = $message->isSent();
+        $fromRenter = !$sentByUnit && $sources->isRenterAddress($message->fromEmail);
+
+        return self::entry([
+            'key' => $key,
+            // Read in the box: received, or sent from its « Envoyés » by
+            // somebody of the unit — not by the site, whose own e-mails
+            // come from its log and are never filed twice
+            // (`RentalMessageConsumer::analyzeSent()`).
+            'direction' => $sentByUnit ? 'sent' : 'received',
+            'channel' => $sentByUnit ? self::CHANNEL_BOX : self::CHANNEL_EMAIL,
+            'at' => $message->sentAt,
+            'text' => $message->bodyText,
+            'html_only' => trim($message->bodyHtml) !== '',
+            'from_renter' => $fromRenter,
+            'visible_to_renter' => self::receivedVisible($message, $sources),
+            'unread' => in_array($key, $sources->unreadKeys, true),
+            'author_name' => $sentByUnit ? $message->fromName : null,
+            'message' => $message,
+        ]);
+    }
+
+    /** @return array<string, mixed> */
+    private static function sent(SentEmail $email, ThreadSources $sources): array
+    {
+        $written = $email->isWritten();
+
+        return self::entry([
+            'key' => 'sent:' . $email->id,
+            'direction' => 'sent',
+            'channel' => self::CHANNEL_EMAIL,
+            'at' => $email->sentAt,
+            'text' => $written ? (string) $email->writtenText : $email->displayText(),
+            'automatic' => !$written,
+            'visible_to_renter' => self::sentVisible($email),
+            'author_name' => $written ? ($sources->authorNames[$email->id] ?? null) : null,
+            'sent' => $email,
+            // A document deleted since keeps a line, so the entry still
+            // says something was attached.
+            'attachment_names' => array_map(
+                static fn(int $id): string => $sources->documentNames[$id] ?? 'Document supprimé depuis',
+                $email->documentIds
+            ),
+        ]);
+    }
+
+    /** @return array<string, mixed> */
+    private static function written(RenterMessage $message, ThreadSources $sources): array
+    {
+        $key = MessageSource::PAGE->key($message->id);
+
+        return self::entry([
+            'key' => $key,
+            'direction' => 'received',
+            'channel' => self::CHANNEL_PAGE,
+            'at' => $message->createdAt,
+            'text' => $message->body,
+            'from_renter' => true,
+            'visible_to_renter' => true,
+            'unread' => in_array($key, $sources->unreadKeys, true),
+            'renter_message' => $message,
+        ]);
+    }
+
+    /**
+     * @param array<string, mixed> $fields
+     * @return array<string, mixed>
+     */
+    private static function entry(array $fields): array
+    {
+        $flat = trim((string) preg_replace('/\s+/u', ' ', (string) ($fields['text'] ?? '')));
+        $htmlOnly = ($fields['html_only'] ?? false) === true;
+        unset($fields['html_only']);
+
+        return $fields + [
+            'excerpt' => mb_substr($flat, 0, self::EXCERPT_LENGTH),
+            'has_body' => $flat !== '' || $htmlOnly,
+            'automatic' => false,
+            'from_renter' => false,
+            'visible_to_renter' => false,
+            'unread' => false,
+            'author_name' => null,
+            'message' => null,
+            'sent' => null,
+            'renter_message' => null,
+            'attachment_names' => [],
+        ];
     }
 }

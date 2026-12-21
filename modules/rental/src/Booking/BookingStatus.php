@@ -29,6 +29,13 @@ enum BookingStatus: string
     // label that sent the renter nothing and silenced the « sans réponse »
     // reminder. A row still carrying it reads back as RECEIVED — the
     // repository falls back to it for any value this enum does not know.
+    /**
+     * « Informations demandées » — no longer reached (#1966, D2): a
+     * question goes through the booking's messages.
+     * `Service\InfoRequestedMigration` moved every booking back to
+     * RECEIVED; the case stays so that migration, and an old row, can
+     * still be read.
+     */
     case INFO_REQUESTED = 'info_requested';
     case PROPOSED = 'proposed';
     /**
@@ -131,7 +138,7 @@ enum BookingStatus: string
     public function needsAttention(): bool
     {
         return match ($this) {
-            self::RECEIVED, self::INFO_REQUESTED => true,
+            self::RECEIVED => true,
             default => false,
         };
     }

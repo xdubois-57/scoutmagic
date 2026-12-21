@@ -1,0 +1,18 @@
+Un message à propos de votre réservation
+
+Bonjour {{ renter_name }},
+
+{{ written_message }}
+{% if author_name %}
+
+{{ author_name }}
+{% endif %}
+
+{{ asset_name }}, du {{ arrival_date }} au {{ departure_date }}
+Votre référence : {{ reference }}
+{% if tracking_url %}
+
+Voir ma réservation : {{ tracking_url }}
+{% endif %}
+
+{% include 'email/signature.text.twig' %}

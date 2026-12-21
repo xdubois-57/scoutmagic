@@ -14336,6 +14336,15 @@ if ($isEnabled('rental')) {
         $settingService,
         $journalService
     ))->runOnce();
+    // « Demander une précision » is gone (#1966, D2): the bookings still
+    // « Informations demandées » go back to « Demande reçue », once,
+    // behind an internal settings flag — see Service\InfoRequestedMigration.
+    (new \Modules\Rental\Service\InfoRequestedMigration(
+        $rentalBookingRepository,
+        $rentalBookingAudit,
+        $settingService,
+        $journalService
+    ))->runOnce();
     $rentalStayService = new \Modules\Rental\Service\RentalStayService(
         $rentalStayRepository,
         $rentalBookingAudit,
@@ -14515,7 +14524,10 @@ if ($isEnabled('rental')) {
                         $rentalAssetRepository,
                         $journalService
                     ),
-                    journalService: $journalService
+                    journalService: $journalService,
+                    // The unit-wide « lu » state (#1966, D7), on this path
+                    // as on the scheduled one.
+                    unreadMessages: new \Modules\Rental\Repository\RentalUnreadMessageRepository($pdo)
                 )
         );
     }
@@ -14545,9 +14557,7 @@ if ($isEnabled('rental')) {
             $rentalAuthorizationService,
             $journalService,
             $inboundMailForOthers,
-            $fileRepository,
-            // The « non lus » badges of the bookings' mail (#720).
-            new \Modules\Rental\Repository\RentalMailReadRepository($pdo)
+            $fileRepository
         );
     }
 
@@ -14560,6 +14570,25 @@ if ($isEnabled('rental')) {
             (string) ($settingService->get('base_url') ?: '')
         ));
     }
+
+    // The booking's message thread (#1966, lot C): what the renter writes
+    // on their tracking page, « Écrire au locataire », and the unit-wide
+    // « lu » state of what came from the renter.
+    $rentalThreadService = new \Modules\Rental\Service\RentalThreadService(
+        new \Modules\Rental\Repository\RentalRenterMessageRepository($pdo, $encryptionService),
+        new \Modules\Rental\Repository\RentalUnreadMessageRepository($pdo),
+        new \Modules\Rental\Repository\RentalSentEmailRepository($pdo, $encryptionService),
+        $rentalBookingRepository,
+        $rentalBookingMailService,
+        $journalService,
+        $rentalCommunicationService,
+        new \Modules\Rental\Mail\NewMessageNotifier(
+            $notificationService,
+            $rentalManagerRecipients,
+            $rentalAssetRepository,
+            $journalService
+        )
+    );
 
     // « Clôturer la location » is refused while anything is outstanding,
     // and « Clôturer avec un solde non recouvré » writes a balance off
@@ -14690,7 +14719,10 @@ if ($isEnabled('rental')) {
             $rentalBookingAudit,
             $userAccountRepo,
             // Whether the AI helpers are offered at all (#1836).
-            $rentalAiAssistant
+            $rentalAiAssistant,
+            // « Écrire au locataire », « Marquer comme lu / non lu » and the
+            // unread counts, unit-wide (#1966, lot C).
+            $rentalThreadService
         )
     );
     // The three AI helpers of the booking's managers (#1836): proposals
@@ -14754,7 +14786,9 @@ if ($isEnabled('rental')) {
             journalService: $journalService,
             // The privacy policy the renter takes note of, and its archived
             // version the booking cites (chantier RGPD, IT-06).
-            privacyPolicy: $privacyPolicyService
+            privacyPolicy: $privacyPolicyService,
+            // « Envoyer un message » from the tracking page (#1966, lot C).
+            threadService: $rentalThreadService
         )
     );
 

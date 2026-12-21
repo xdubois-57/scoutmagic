@@ -445,10 +445,13 @@ CREATE TABLE IF NOT EXISTS rental_bookings (
     renter_comment_encrypted BLOB NULL,
 
     -- ── Lifecycle (§6.15) ────────────────────────────────────────────
-    -- 'received' | 'info_requested' | 'proposed' | 'confirmed'
+    -- 'received' | 'proposed' | 'contract_sent' | 'confirmed'
     -- | 'refused' | 'cancelled' | 'expired' | 'closed'. A row still carrying
     -- the retired 'reviewing' reads back as 'received' (#708, IT-11), and
-    -- every repository filter on 'received' matches it too.
+    -- every repository filter on 'received' matches it too. Nothing writes
+    -- 'info_requested' any more (#1966, D2): the rows that held it were
+    -- moved back to 'received' once (Service\InfoRequestedMigration), and
+    -- the value stays readable in the history.
     -- "In progress" is deliberately NOT a stored status: it is derived from
     -- the dates, so it can never disagree with the calendar.
     status VARCHAR(30) NOT NULL DEFAULT 'received',
@@ -759,25 +762,45 @@ CREATE TABLE IF NOT EXISTS rental_booking_emails (
     CONSTRAINT fk_rental_booking_emails_booking FOREIGN KEY (booking_id) REFERENCES rental_bookings(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- How far each person has read a booking's mail (#720): the « non lus »
--- badge on its « Courrier » tab and on the asset's overview.
+-- What a renter wrote from their tracking page (#1966, D4): « Envoyer un
+-- message », plain text, 2 000 characters at most, while the tracking link
+-- is valid — after a cancellation or a closure too.
 --
--- Per person, not per booking: two managers of one hall each have their
--- own badge, and the one who opened the page must not clear the other's.
--- A position in inbound_mail's associations (`latestLinkPosition()`)
--- rather than a date, so « what came after » is decided by the order the
--- messages were filed in and never by comparing two clocks. Nothing
--- personal is stored; the row goes with the booking or the account.
-CREATE TABLE IF NOT EXISTS rental_booking_mail_reads (
+-- The text is **encrypted** like the renter's own fields and the mail the
+-- booking keeps (rental_booking_sent_emails): it is the renter writing
+-- about their group. **No IP address**, no user agent: the tracking token
+-- is the only thing that let it in, and the rate limit counts these rows
+-- per booking (RentalThreadService::MAX_RENTER_MESSAGES_PER_HOUR), never a
+-- source. Erased with the booking; no retention of its own.
+CREATE TABLE IF NOT EXISTS rental_booking_renter_messages (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     booking_id INT UNSIGNED NOT NULL,
-    user_account_id INT UNSIGNED NOT NULL,
-    read_up_to INT UNSIGNED NOT NULL DEFAULT 0,
-    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (booking_id, user_account_id),
-    CONSTRAINT fk_rental_booking_mail_reads_booking FOREIGN KEY (booking_id)
-        REFERENCES rental_bookings (id) ON DELETE CASCADE,
-    CONSTRAINT fk_rental_booking_mail_reads_account FOREIGN KEY (user_account_id)
-        REFERENCES user_accounts (id) ON DELETE CASCADE
+    body_encrypted BLOB NOT NULL,
+    created_at DATETIME NOT NULL,
+    KEY idx_rental_booking_renter_messages_booking (booking_id, created_at),
+    CONSTRAINT fk_rental_booking_renter_messages_booking FOREIGN KEY (booking_id)
+        REFERENCES rental_bookings (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- The renter's messages nobody of the unit has read yet (#1966, D7): one
+-- row per unread message, **for the whole team** — opening the booking's
+-- messages reads them for everybody, « Marquer comme non lu » puts one
+-- back.
+--
+-- Keyed by where the message lives and its id there: `page` for
+-- rental_booking_renter_messages, `inbound` for a message inbound_mail
+-- filed under the booking. inbound_mail's tables are never touched — its
+-- Api\ contract stays as it is — so the state is stored here, on the
+-- rentals' side. A row is written when the message arrives, which is why a
+-- message filed before this table existed counts as read. Ids only.
+CREATE TABLE IF NOT EXISTS rental_booking_unread_messages (
+    booking_id INT UNSIGNED NOT NULL,
+    source VARCHAR(10) NOT NULL,
+    message_id INT UNSIGNED NOT NULL,
+    created_at DATETIME NOT NULL,
+    PRIMARY KEY (booking_id, source, message_id),
+    CONSTRAINT fk_rental_booking_unread_messages_booking FOREIGN KEY (booking_id)
+        REFERENCES rental_bookings (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- What the site itself sent the renter about a booking (#720, step 2): the
@@ -799,6 +822,11 @@ CREATE TABLE IF NOT EXISTS rental_booking_mail_reads (
 -- Message-ID is kept in clear, the id the renter's reply will quote.
 -- « Renvoyer » updates the row it retries rather than adding one: one
 -- e-mail, that eventually went out or still did not.
+-- « Écrire au locataire » (#1966, D3) is one of these e-mails, of kind
+-- `rental.message`: its author is the member who wrote it (the account
+-- when no member did, a superadmin's, #1418), and the words they wrote are
+-- kept apart from the rendered e-mail, encrypted, for the thread of both
+-- sides.
 -- Erased with the booking; no retention of its own.
 CREATE TABLE IF NOT EXISTS rental_booking_sent_emails (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -816,6 +844,10 @@ CREATE TABLE IF NOT EXISTS rental_booking_sent_emails (
     -- 'sent', 'failed', or 'sending' while one « Renvoyer » retries it.
     status VARCHAR(10) NOT NULL,
     sent_at DATETIME NOT NULL,
+    -- « Écrire au locataire » only (#1966): who wrote it, and what.
+    author_member_id INT UNSIGNED NULL,
+    author_account_id INT UNSIGNED NULL,
+    written_text_encrypted BLOB NULL,
     KEY idx_rental_booking_sent_emails_booking (booking_id, sent_at),
     KEY idx_rental_booking_sent_emails_message (message_id),
     CONSTRAINT fk_rental_booking_sent_emails_booking FOREIGN KEY (booking_id)

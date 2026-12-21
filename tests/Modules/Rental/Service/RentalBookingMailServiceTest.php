@@ -514,12 +514,53 @@ final class RentalBookingMailServiceTest extends TestCase
         }
     }
 
+    // ── How the renter answers (#1966, D5) ──────────────────────────────
+
+    public function testWithoutInboundMailTheRenterIsToldToAnswerFromTheirPage(): void
+    {
+        $this->service->sendAcknowledgement($this->booking(), $this->asset(), str_repeat('a', 64));
+
+        $mail = $this->onlyMail();
+        $this->assertStringContainsString(\Modules\Rental\Mail\ReplyCall::PAGE_ONLY, $mail['text']);
+        $this->assertStringContainsString(\Modules\Rental\Mail\ReplyCall::PAGE_ONLY, $mail['html']);
+        $this->assertStringNotContainsString('Répondez à cet e-mail', $mail['text']);
+    }
+
+    public function testWithABoxGatheringRepliesTheEmailItselfIsNamedToo(): void
+    {
+        $inboundMail = new class implements \Modules\InboundMail\Api\InboundMailInterface {
+            use \Tests\Modules\InboundMail\InertInboundMail;
+
+            public function listMailboxSummariesFor(string $consumerId): array
+            {
+                return [3 => ['name' => 'Locations', 'state' => 'OK', 'is_enabled' => true]];
+            }
+        };
+        $settings = $this->createStub(SettingService::class);
+        $settings->method('get')->willReturnCallback(
+            static fn(string $key): ?string => $key === 'base_url' ? 'https://unite.test' : null
+        );
+        $service = new RentalBookingMailService(
+            $this->recordingMailService(),
+            EmailTemplateRendererFactory::shippedOnlyForModule($this->twig, 'rental'),
+            $settings,
+            $this->createStub(JournalService::class),
+            $inboundMail
+        );
+
+        $service->sendDecision($this->booking(), $this->asset(), RenterDecision::CONFIRMED, str_repeat('a', 64), null);
+
+        $mail = $this->onlyMail();
+        $this->assertStringContainsString(\Modules\Rental\Mail\ReplyCall::EMAIL_OR_PAGE, $mail['text']);
+        $this->assertStringContainsString(\Modules\Rental\Mail\ReplyCall::EMAIL_OR_PAGE, $mail['html']);
+    }
+
     // ── The tracking link ───────────────────────────────────────────────
 
     public function testAnEmailTheRenterCanActOnCarriesTheirLink(): void
     {
         $token = str_repeat('b', 64);
-        $this->service->sendDecision($this->booking(), $this->asset(), RenterDecision::INFO_REQUESTED, $token, null);
+        $this->service->sendDecision($this->booking(), $this->asset(), RenterDecision::CONFIRMED, $token, null);
 
         $expected = 'https://unite.test/locations/suivi/42/' . $token;
         $this->assertStringContainsString($expected, $this->onlyMail()['html']);

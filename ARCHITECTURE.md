@@ -2734,6 +2734,13 @@ project's own next step for its line (`ModificationStage::waitsOnTheUnit()`,
 fed by `RentalModificationService::progressForBookings()`, one query for
 the projects of the whole list); one waiting on the renter's copy does not.
 
+**Unread renter messages are a reason of their own** (#1966, D7,
+`AttentionReason::UNREAD_MESSAGES`, « 2 nouveaux messages du locataire »),
+beside whatever else applies and **on a final booking too**: a cancelled or
+closed stay can still write, and nobody would see it otherwise.
+`RentalManagementController::nextSteps()` hands the counts in, one query
+for the whole list.
+
 **Every row carries its reasons** (`Booking\AttentionReason`), and that is
 not decoration: while the list was a status filter, the status badge *was*
 the explanation. It is not any more, and a list that grew without saying why
@@ -3159,20 +3166,45 @@ since is refused, as on the Documents page. The page shows the plain
 text, never the stored HTML, in its own dialog — so the sent half needs
 nothing of `inbound_mail` and is there without it.
 
-**A filed message is announced, and counted until read — per person**
-(#720). `RentalMessageConsumer::onLinked()` tells the asset's managers
-(`Mail\NewMessageNotifier`, `rental.new_message`, through
+**A filed message is announced, and counted until read — by the unit**
+(#720, #1966 D7). `RentalMessageConsumer::onLinked()` tells the asset's
+managers (`Mail\NewMessageNotifier`, `rental.new_message`, through
 `ManagerRecipientResolver` like a new request) once per message-level
 association, whichever path wrote it; the booking and the link to its
 « Courrier », never the sender or the subject, and a notification that
 fails never stops the filing. The badge — « Courrier (2) » on the rail,
-« Nouveaux messages » on the overview, a count on the « À traiter » row —
-is `rental_booking_mail_reads`: per booking AND account, a position in
-inbound_mail's associations (`latestLinkPosition()`, `countLinksAfter()`)
-rather than a date, so « what came after » is the order the messages were
-filed in and never a comparison of two clocks. Opening the page reads up
-to the latest position, before the rail is counted, and never moves the
-position back.
+« Nouveaux messages » on the overview, a reason on the « À traiter » row —
+is `rental_booking_unread_messages`: one **unread marker** per message from
+the renter's side, keyed `(booking, source, id)` — `page` for a message
+written on the tracking page, `inbound` for one `inbound_mail` filed, whose
+contract is not touched. A marker is written when the message arrives
+(`onLinked()` on both the web and the scheduled path, a page message when
+it is posted) and removed when somebody of the unit reads it — opening
+« Courrier » reads them all — or when the message is detached
+(`onUnlinked()`). Read for one is read for all: the question is whether the
+unit answered. Only markers are stored, so the mail filed before 1.62.0
+counts as read rather than every booking lighting up on deployment. « Marquer
+comme non lu » / « Marquer comme lu » (`RentalThreadService`) keep a marker
+only for a page message of the booking or a received message filed under
+it, never on an id from the form alone.
+
+**One thread, two views** (#1966, lot C). `Mail\BookingMailTimeline` is the
+one assembler of everything said with the renter — inbound mail, the site's
+sent-mail log, « Écrire au locataire » (`SentEmail::KIND_WRITTEN`, its
+author and words kept beside the e-mail) and the renter's page messages
+(`rental_booking_renter_messages`, encrypted, no address and no IP), fed by
+`Mail\ThreadSources`. `forManager()` shows everything, each entry marked
+« Non visible par le locataire » or not; `forRenter()` (D10) shows only
+what the unit wrote to the renter and what they wrote: never a message of
+the unit's box to anybody but the renter's addresses, never a stranger or
+an unverified sender as the renter, never an internal comment (not even a
+source), an automatic e-mail as its subject alone, and a written message
+even when its e-mail failed. Both forms are bounded per booking and hour
+(`RentalThreadService::MAX_*`), in their own tables. Every e-mail to the
+renter ends with how to answer (`Mail\ReplyCall`, D5, in the core e-mail
+frame): « Répondez depuis votre page de suivi » without a box gathering the
+rentals' replies, « Répondez à cet e-mail ou depuis votre page de suivi »
+with one.
 
 **A renter's « Répondre » names the booking.** Every booking mail carries
 the signed reply address when the operator allows it
@@ -3183,9 +3215,11 @@ rentals have no box of their own to fall back on (#720), and a reply quoting
 the reference is still matched wherever it lands. The mass mail module never
 goes through `RentalBookingMailService` and is untouched.
 
-**Without `inbound_mail` the « Courrier » page says so and shows nothing
-else.** `RentalCommunicationService` takes the API as a nullable dependency
-and answers as though no message ever arrived, which is exactly true.
+**Without `inbound_mail` the « Courrier » page says so and shows no
+received e-mail.** `RentalCommunicationService` takes the API as a nullable
+dependency and answers as though no message ever arrived, which is exactly
+true; the site's own e-mails and the renter's page messages are there
+without it.
 
 ### 8.60 The paperwork register and the reminders (`Modules\Rental\Compliance`, `Modules\Rental\Reminder`)
 

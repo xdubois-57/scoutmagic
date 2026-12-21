@@ -1,0 +1,287 @@
+<?php
+/**
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Modules\Rental\Service;
+
+use Core\Journal\JournalService;
+use Modules\Rental\Booking\RentalBooking;
+use Modules\Rental\Mail\BookingMailTimeline;
+use Modules\Rental\Mail\MessageSource;
+use Modules\Rental\Mail\NewMessageNotifier;
+use Modules\Rental\Mail\SentEmail;
+use Modules\Rental\Mail\ThreadSources;
+use Modules\Rental\Mail\WrittenBy;
+use Modules\Rental\Repository\RentalAsset;
+use Modules\Rental\Repository\RentalBookingRepository;
+use Modules\Rental\Repository\RentalRenterMessageRepository;
+use Modules\Rental\Repository\RentalSentEmailRepository;
+use Modules\Rental\Repository\RentalUnreadMessageRepository;
+
+/**
+ * A booking's message thread (#1966, lot C): what the renter writes on
+ * their tracking page, what a manager writes them (« Écrire au
+ * locataire »), and the unit-wide « lu » state of what came from the
+ * renter (D7).
+ *
+ * **Read by the unit, not by a person.** A message one manager opened is
+ * read for all of them: the question is whether the unit answered, and a
+ * colleague who already did should not leave it counting on everybody
+ * else's screen. « Marquer comme non lu » puts it back for all.
+ *
+ * Only unread markers are stored — a row per message nobody opened yet —
+ * so the mail filed before this existed counts as read, rather than every
+ * booking lighting up the day it is deployed.
+ *
+ * **Ceilings** (SECURITY.md checklist, Q5): the page form is reached with
+ * a capability link, the « Écrire » form by any manager of the asset, and
+ * each one ends in a notification or an e-mail. Both are bounded per
+ * booking and per hour, counted in their own tables so that the bound
+ * holds across sessions and addresses.
+ */
+class RentalThreadService
+{
+    public const MAX_RENTER_MESSAGE_LENGTH = 2000;
+    public const MAX_RENTER_MESSAGES_PER_HOUR = 10;
+    public const MAX_WRITTEN_LENGTH = 10000;
+    public const MAX_WRITTEN_PER_HOUR = 20;
+
+    public function __construct(
+        private RentalRenterMessageRepository $renterMessages,
+        private RentalUnreadMessageRepository $unread,
+        private RentalSentEmailRepository $sentEmails,
+        private RentalBookingRepository $bookingRepository,
+        private RentalBookingMailService $mailService,
+        private JournalService $journal,
+        private ?RentalCommunicationService $communication = null,
+        private ?NewMessageNotifier $notifier = null
+    ) {
+    }
+
+    /**
+     * A message the renter wrote on their tracking page. Allowed whatever
+     * the booking's status — a cancelled or closed stay still has things
+     * to say — for as long as their link works.
+     *
+     * @throws RentalException empty, too long, or too many in the hour
+     */
+    public function postRenterMessage(RentalBooking $booking, string $text, \DateTimeImmutable $now): void
+    {
+        $body = self::cleaned($text);
+        if ($body === '') {
+            throw new RentalException('Écrivez votre message avant de l\'envoyer.');
+        }
+        if (mb_strlen($body) > self::MAX_RENTER_MESSAGE_LENGTH) {
+            throw new RentalException(
+                'Votre message dépasse ' . self::MAX_RENTER_MESSAGE_LENGTH . ' caractères : raccourcissez-le.'
+            );
+        }
+        $lastHour = $this->renterMessages->countSince($booking->id, $now->modify('-1 hour'));
+        if ($lastHour >= self::MAX_RENTER_MESSAGES_PER_HOUR) {
+            throw new RentalException(
+                'Vous avez envoyé beaucoup de messages en peu de temps : réessayez dans une heure.'
+            );
+        }
+
+        $id = $this->renterMessages->create($booking->id, $body, $now);
+        $this->unread->markUnread($booking->id, MessageSource::PAGE, $id, $now);
+        $this->notifier?->messageWritten($booking);
+
+        // The reference, never the words.
+        $this->journal->log(
+            'rental',
+            'rental_renter_message_received',
+            'info',
+            'Message du locataire reçu sur la page de suivi de ' . $booking->reference,
+            ['booking_id' => $booking->id]
+        );
+    }
+
+    /**
+     * « Écrire au locataire »: an e-mail of the module, with the booking's
+     * signed reply address, kept in its sent-mail log with who wrote it.
+     * No attachments: a document goes through « Documents ».
+     *
+     * @throws RentalException no address, empty, too long, or too many
+     * @throws \Throwable the mail failure, once recorded as « Non envoyé »
+     */
+    public function writeToRenter(
+        RentalBooking $booking,
+        RentalAsset $asset,
+        WrittenBy $writtenBy,
+        string $authorName,
+        \DateTimeImmutable $now
+    ): void {
+        $text = $this->writableText($booking, $writtenBy->text, $now);
+
+        $this->mailService->sendWrittenMessage(
+            $booking,
+            $asset,
+            new WrittenBy($text, $writtenBy->memberId, $writtenBy->accountId),
+            $authorName,
+            $this->bookingRepository->trackingTokenOf($booking->id)
+        );
+    }
+
+    /** @throws RentalException no address, empty, too long, or too many */
+    private function writableText(RentalBooking $booking, string $typed, \DateTimeImmutable $now): string
+    {
+        if (trim($booking->renterEmail) === '') {
+            throw new RentalException(
+                'Cette réservation n\'a pas d\'adresse e-mail pour le locataire : contactez-le par un autre moyen.'
+            );
+        }
+        $text = self::cleaned($typed);
+        if ($text === '') {
+            throw new RentalException('Écrivez le message avant de l\'envoyer.');
+        }
+        if (mb_strlen($text) > self::MAX_WRITTEN_LENGTH) {
+            throw new RentalException(
+                'Le message dépasse ' . self::MAX_WRITTEN_LENGTH . ' caractères : raccourcissez-le.'
+            );
+        }
+        $lastHour = $this->sentEmails->countSince($booking->id, SentEmail::KIND_WRITTEN, $now->modify('-1 hour'));
+        if ($lastHour >= self::MAX_WRITTEN_PER_HOUR) {
+            throw new RentalException(
+                'Beaucoup de messages ont déjà été écrits à ce locataire cette heure-ci : réessayez plus tard.'
+            );
+        }
+
+        return $text;
+    }
+
+    /**
+     * The managers' view: everything, most recent first.
+     *
+     * @param array<int, string> $documentNames
+     * @param (\Closure(list<SentEmail>): array<int, string>)|null $authorNames
+     *     who wrote each « Écrire au locataire » e-mail, by sent e-mail id
+     * @return list<array<string, mixed>>
+     */
+    public function managerThread(
+        RentalBooking $booking,
+        array $documentNames = [],
+        ?\Closure $authorNames = null
+    ): array
+    {
+        return BookingMailTimeline::forManager($this->sources($booking, $documentNames, $authorNames));
+    }
+
+    /**
+     * The renter's view (D10), oldest first.
+     *
+     * @param (\Closure(list<SentEmail>): array<int, string>)|null $authorNames
+     * @return list<array<string, mixed>>
+     */
+    public function renterThread(RentalBooking $booking, ?\Closure $authorNames = null): array
+    {
+        return BookingMailTimeline::forRenter($this->sources($booking, [], $authorNames));
+    }
+
+    /**
+     * Unread renter messages per booking, for the lists; a booking with
+     * none is absent.
+     *
+     * @param RentalBooking[] $bookings
+     * @return array<int, int>
+     */
+    public function unreadCounts(array $bookings): array
+    {
+        return $this->unread->countsFor(array_map(static fn(RentalBooking $b): int => $b->id, $bookings));
+    }
+
+    public function unreadCount(RentalBooking $booking): int
+    {
+        return $this->unreadCounts([$booking])[$booking->id] ?? 0;
+    }
+
+    /** Opening the booking's messages reads them, for the whole unit. */
+    public function markAllRead(RentalBooking $booking): void
+    {
+        $this->unread->markAllRead($booking->id);
+    }
+
+    /** @throws RentalException not a message from the renter of this booking */
+    public function markRead(RentalBooking $booking, MessageSource $source, int $messageId): void
+    {
+        $this->requireRenterSide($booking, $source, $messageId);
+        $this->unread->markRead($booking->id, $source, $messageId);
+    }
+
+    /** @throws RentalException not a message from the renter of this booking */
+    public function markUnread(
+        RentalBooking $booking,
+        MessageSource $source,
+        int $messageId,
+        \DateTimeImmutable $now
+    ): void
+    {
+        $this->requireRenterSide($booking, $source, $messageId);
+        $this->unread->markUnread($booking->id, $source, $messageId, $now);
+    }
+
+    /**
+     * A « lu » state is kept only for what reached the unit about this
+     * booking: a page message of its own, or a received e-mail filed under
+     * it — never an id taken from the form on another booking's word.
+     */
+    private function requireRenterSide(RentalBooking $booking, MessageSource $source, int $messageId): void
+    {
+        $belongs = match ($source) {
+            MessageSource::PAGE => $this->renterMessages->belongsTo($booking->id, $messageId),
+            MessageSource::INBOUND => ($message = $this->communication?->filedMessage($booking, $messageId)) !== null
+                && !$message->isSent(),
+        };
+        if (!$belongs) {
+            throw new RentalException('Ce message n\'appartient pas à cette réservation.');
+        }
+    }
+
+    /**
+     * @param array<int, string> $documentNames
+     * @param (\Closure(list<SentEmail>): array<int, string>)|null $authorNames
+     */
+    private function sources(RentalBooking $booking, array $documentNames, ?\Closure $authorNames): ThreadSources
+    {
+        $sent = $this->sentEmails->findForBooking($booking->id);
+        $written = array_values(array_filter($sent, static fn(SentEmail $e): bool => $e->isWritten()));
+
+        return new ThreadSources(
+            $this->communication?->timeline($booking) ?? [],
+            $sent,
+            $documentNames,
+            $this->renterMessages->findForBooking($booking->id),
+            $this->renterAddresses($booking),
+            $this->unread->unreadKeys($booking->id),
+            $authorNames !== null && $written !== [] ? $authorNames($written) : []
+        );
+    }
+
+    /** @return list<string> */
+    private function renterAddresses(RentalBooking $booking): array
+    {
+        $addresses = [$booking->renterEmail];
+        foreach ($this->bookingRepository->otherRenterEmails($booking->id) as $other) {
+            $addresses[] = $other->email;
+        }
+
+        return $addresses;
+    }
+
+    /**
+     * Plain text, as typed: line breaks kept and made uniform, control
+     * characters dropped, surrounding blanks trimmed. Escaped where it is
+     * printed — on a page and in an e-mail alike — never here.
+     */
+    private static function cleaned(string $text): string
+    {
+        $text = str_replace(["\r\n", "\r"], "\n", $text);
+        $text = (string) preg_replace('/[^\P{C}\n\t]/u', '', $text);
+
+        return trim($text);
+    }
+}

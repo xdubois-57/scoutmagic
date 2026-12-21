@@ -35,6 +35,9 @@ use Modules\Rental\Booking\BillingIdentity;
 use Modules\Rental\Booking\BookingBox;
 use Modules\Rental\Booking\BookingPage;
 use Modules\Rental\Mail\BookingMailTimeline;
+use Modules\Rental\Mail\MessageSource;
+use Modules\Rental\Mail\SentEmail;
+use Modules\Rental\Mail\WrittenBy;
 use Modules\Rental\Booking\BookingJourney;
 use Modules\Rental\Booking\BookingMilestones;
 use Modules\Rental\Booking\BookingStatus;
@@ -310,7 +313,14 @@ class RentalManagementController extends AbstractController
          * `isAvailable()` is read here, the calls go through
          * `RentalAiController`.
          */
-        private ?\Modules\Rental\Ai\RentalAiAssistant $aiAssistant = null
+        private ?\Modules\Rental\Ai\RentalAiAssistant $aiAssistant = null,
+        /**
+         * The booking's message thread (#1966, lot C): « Écrire au
+         * locataire », the renter's page messages, and the unit-wide
+         * « lu » state. Null: the Courrier page shows the mail alone, and
+         * nothing counts as unread.
+         */
+        private ?\Modules\Rental\Service\RentalThreadService $threadService = null
     ) {
         parent::__construct($twig);
     }
@@ -849,10 +859,9 @@ class RentalManagementController extends AbstractController
             $now
         );
 
-        // « Nouveaux messages », for the person looking (#720): what was
-        // filed under each booking since THEY last opened its Courrier.
-        $accountId = AuthSession::getUserAccountId();
-        $unread = $accountId === null ? [] : ($this->communicationService?->unreadCounts($accountId, $bookings) ?? []);
+        // « Nouveaux messages » (#720): what came from the renter that
+        // nobody of the unit has opened yet (#1966, D7).
+        $unread = $this->threadService?->unreadCounts($bookings) ?? [];
 
         return $this->render('@rental/management/overview.html.twig', [
             'asset' => $asset,
@@ -1146,14 +1155,16 @@ class RentalManagementController extends AbstractController
      * The step each live booking's page puts forward, and — when it is the
      * renter's — the deadline its reminder runs on (#708, IT-12): what « À
      * traiter » reads, from the very derivation the booking's page shows.
-     * Final bookings are skipped: they are never on the list.
+     * Final bookings have no step: only their unread renter messages can
+     * put them on the list (#1966, D7).
      *
      * @param RentalBooking[] $bookings
      * @param RentalAsset[] $assets the assets they belong to
      * @return array<int, array{
      *     next: ?\Modules\Rental\Booking\BookingMilestone,
      *     deadline: ?\Modules\Rental\Reminder\RenterDeadline,
-     *     modification: ?\Modules\Rental\Booking\ModificationProgress
+     *     modification?: ?\Modules\Rental\Booking\ModificationProgress,
+     *     unread: int
      * }>
      */
     private function nextSteps(array $bookings, array $assets, \DateTimeImmutable $now): array
@@ -1170,9 +1181,15 @@ class RentalManagementController extends AbstractController
         $modifications = $this->modificationService?->progressForBookings(
             array_map(static fn(RentalBooking $b): int => $b->id, $bookings)
         ) ?? [];
+        // Unread renter messages, in one query, final bookings included: a
+        // cancelled or closed stay can still write (#1966, D7).
+        $unread = $this->threadService?->unreadCounts($bookings) ?? [];
         foreach ($bookings as $booking) {
             $asset = $assetsById[$booking->assetId] ?? null;
             if ($asset === null || $booking->status->isFinal()) {
+                if (isset($unread[$booking->id])) {
+                    $steps[$booking->id] = ['next' => null, 'deadline' => null, 'unread' => $unread[$booking->id]];
+                }
                 continue;
             }
 
@@ -1206,6 +1223,7 @@ class RentalManagementController extends AbstractController
                 'next' => $next,
                 'deadline' => $deadline,
                 'modification' => $modifications[$booking->id] ?? null,
+                'unread' => $unread[$booking->id] ?? 0,
             ];
         }
 
@@ -1377,12 +1395,11 @@ class RentalManagementController extends AbstractController
 
         $now = new \DateTimeImmutable();
 
-        // Opening « Courrier » reads it, for this person only (#720) — and
-        // before the counts below, so its own chip does not still announce
-        // what is on the screen.
-        $accountId = AuthSession::getUserAccountId();
-        if ($page === BookingPage::MAIL && $accountId !== null) {
-            $this->communicationService?->markRead($booking, $accountId);
+        // Opening « Courrier » reads it, for the whole unit (#1966, D7) —
+        // and before the counts below, so its own chip does not still
+        // announce what is on the screen.
+        if ($page === BookingPage::MAIL) {
+            $this->threadService?->markAllRead($booking);
         }
 
         // Keyed by the enum's own value so the template writes
@@ -1421,10 +1438,9 @@ class RentalManagementController extends AbstractController
             // while a modification is in progress (#927, chantier §2.4).
             'booking_page_counts' => [
                 BookingPage::CHANGES->value => $this->modificationService?->active($booking->id) !== null ? 1 : 0,
-                // « Courrier (2) »: what was filed since this person last
-                // opened it (#720).
-                BookingPage::MAIL->value => $accountId === null ? 0
-                    : ($this->communicationService?->unreadCounts($accountId, [$booking])[$booking->id] ?? 0),
+                // « Courrier (2) »: what came from the renter that nobody
+                // of the unit has opened yet (#1966, D7).
+                BookingPage::MAIL->value => $this->threadService?->unreadCount($booking) ?? 0,
             ],
         ];
 
@@ -1668,11 +1684,22 @@ class RentalManagementController extends AbstractController
     private function mailContext(RentalBooking $booking): array
     {
         return [
-            'mail_entries' => BookingMailTimeline::of(
-                $this->communicationService?->timeline($booking) ?? [],
-                $this->sentEmails?->findForBooking($booking->id) ?? [],
-                $this->documentNames($booking)
-            ),
+            // The one assembler (#1966): the renter's page messages and
+            // « Écrire au locataire » among the mail, each said visible to
+            // the renter or not.
+            'mail_entries' => $this->threadService !== null
+                ? $this->threadService->managerThread(
+                    $booking,
+                    $this->documentNames($booking),
+                    fn(array $written): array => $this->writtenAuthorNames($written)
+                )
+                : BookingMailTimeline::of(
+                    $this->communicationService?->timeline($booking) ?? [],
+                    $this->sentEmails?->findForBooking($booking->id) ?? [],
+                    $this->documentNames($booking)
+                ),
+            'can_write_to_renter' => $this->threadService !== null && trim($booking->renterEmail) !== '',
+            'written_max_length' => \Modules\Rental\Service\RentalThreadService::MAX_WRITTEN_LENGTH,
             'mail_module_active' => $this->communicationService !== null,
             'mail_collected' => $this->communicationService?->collects() ?? false,
             // Listed whether or not a box collects: they are the renter's
@@ -4588,6 +4615,130 @@ class RentalManagementController extends AbstractController
             );
             FlashMessage::set('success', 'Commentaire enregistré. Il reste invisible du locataire.');
         });
+    }
+
+    /**
+     * POST /mes-locations/messages/ecrire — « Écrire au locataire » (#1966,
+     * lot C): an e-mail of the module, signed reply address, kept in the
+     * booking's mail with who wrote it.
+     *
+     * @param array<string, string> $params
+     */
+    public function writeToRenter(Request $request, array $params): Response
+    {
+        return $this->bookingAction($request, function (
+            RentalBooking $booking,
+            RentalAsset $asset
+        ) use ($request): void {
+            if ($this->threadService === null) {
+                throw new RentalException('L\'envoi de messages au locataire n\'est pas disponible.');
+            }
+            $memberId = $this->actorMemberId();
+            $accountId = $memberId === null ? AuthSession::getUserAccountId() : null;
+            try {
+                $this->threadService->writeToRenter(
+                    $booking,
+                    $asset,
+                    new WrittenBy((string) $request->getBody('body', ''), $memberId, $accountId),
+                    $this->authorNameOf($memberId, $accountId) ?? '',
+                    new \DateTimeImmutable()
+                );
+            } catch (RentalException $e) {
+                throw $e;
+            } catch (\Throwable) {
+                // Recorded as « Non envoyé », with « Renvoyer », on Courrier.
+                FlashMessage::set('error', 'Le message n\'a pas pu partir : il est gardé dans le courrier, '
+                    . 'vous pouvez le renvoyer.');
+
+                return;
+            }
+            FlashMessage::set('success', 'Message envoyé au locataire.');
+        });
+    }
+
+    /**
+     * POST /mes-locations/messages/marquer-lu — one renter message read,
+     * for the whole unit (#1966, D7).
+     *
+     * @param array<string, string> $params
+     */
+    public function markMessageRead(Request $request, array $params): Response
+    {
+        return $this->bookingAction($request, function (RentalBooking $booking) use ($request): void {
+            [$source, $messageId] = $this->messageOf($request);
+            $this->threadService?->markRead($booking, $source, $messageId);
+            FlashMessage::set('success', 'Message marqué comme lu.');
+        });
+    }
+
+    /**
+     * POST /mes-locations/messages/marquer-non-lu — one renter message back
+     * to unread, for the whole unit (#1966, D7). Back to the booking's
+     * dashboard rather than to Courrier, whose opening reads everything.
+     *
+     * @param array<string, string> $params
+     */
+    public function markMessageUnread(Request $request, array $params): Response
+    {
+        return $this->bookingAction($request, function (
+            RentalBooking $booking,
+            RentalAsset $asset
+        ) use ($request): string {
+            [$source, $messageId] = $this->messageOf($request);
+            $this->threadService?->markUnread($booking, $source, $messageId, new \DateTimeImmutable());
+            FlashMessage::set('success', 'Message marqué comme non lu.');
+
+            return BookingPage::DASHBOARD->url($this->bookingUrl($asset, $booking));
+        });
+    }
+
+    /**
+     * The message a « lu / non lu » form names — checked against the
+     * booking by the service, never trusted here.
+     *
+     * @return array{0: MessageSource, 1: int}
+     */
+    private function messageOf(Request $request): array
+    {
+        $source = MessageSource::tryFrom((string) $request->getBody('source', ''));
+        $messageId = (int) $request->getBody('message_id', 0);
+        if ($source === null || $messageId <= 0) {
+            throw new RentalException('Ce message n\'appartient pas à cette réservation.');
+        }
+
+        return [$source, $messageId];
+    }
+
+    /** Who wrote an « Écrire au locataire » e-mail, as the history names them. */
+    private function authorNameOf(?int $memberId, ?int $accountId): ?string
+    {
+        $rows = $this->decorateWithAuthors([['author_member_id' => $memberId, 'author_account_id' => $accountId]]);
+
+        return $rows[0]['author_name'] ?? null;
+    }
+
+    /**
+     * The authors of the « Écrire au locataire » e-mails, by sent e-mail id.
+     *
+     * @param list<SentEmail> $written
+     * @return array<int, string>
+     */
+    private function writtenAuthorNames(array $written): array
+    {
+        $rows = $this->decorateWithAuthors(array_map(static fn(SentEmail $e): array => [
+            'id' => $e->id,
+            'author_member_id' => $e->authorMemberId,
+            'author_account_id' => $e->authorAccountId,
+        ], $written));
+
+        $names = [];
+        foreach ($rows as $row) {
+            if (is_string($row['author_name'] ?? null)) {
+                $names[(int) $row['id']] = $row['author_name'];
+            }
+        }
+
+        return $names;
     }
 
     /**

@@ -11,6 +11,7 @@ namespace Modules\Rental\Repository;
 use Core\Security\EncryptionService;
 use Core\Service\DateInput;
 use Modules\Rental\Mail\SentEmail;
+use Modules\Rental\Mail\WrittenBy;
 
 /**
  * What the site sent the renter about each booking (#720,
@@ -24,6 +25,7 @@ class RentalSentEmailRepository
     private const CTX_SUBJECT = 'rental_booking_sent_emails.subject';
     private const CTX_TEXT = 'rental_booking_sent_emails.body_text';
     private const CTX_HTML = 'rental_booking_sent_emails.body_html';
+    private const CTX_WRITTEN = 'rental_booking_sent_emails.written_text';
 
     public function __construct(private \PDO $pdo, private EncryptionService $encryption)
     {
@@ -43,13 +45,15 @@ class RentalSentEmailRepository
         array $documentIds,
         string $messageId,
         string $status,
-        \DateTimeImmutable $sentAt
+        \DateTimeImmutable $sentAt,
+        ?WrittenBy $writtenBy = null
     ): int {
         $stmt = $this->pdo->prepare(
             'INSERT INTO rental_booking_sent_emails
                 (booking_id, kind, recipient_encrypted, subject_encrypted, body_text_encrypted,
-                 body_html_encrypted, document_ids, message_id, status, sent_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                 body_html_encrypted, document_ids, message_id, status, sent_at,
+                 author_member_id, author_account_id, written_text_encrypted)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $bookingId,
@@ -62,6 +66,9 @@ class RentalSentEmailRepository
             $messageId,
             $status,
             $sentAt->format('Y-m-d H:i:s'),
+            $writtenBy?->memberId,
+            $writtenBy?->accountId,
+            $writtenBy === null ? null : $this->encryption->encrypt($writtenBy->text, self::CTX_WRITTEN),
         ]);
 
         return (int) $this->pdo->lastInsertId();
@@ -80,6 +87,20 @@ class RentalSentEmailRepository
         $stmt->execute([$bookingId]);
 
         return array_map(fn(array $row): SentEmail => $this->hydrate($row), $stmt->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    /**
+     * How many e-mails of this kind were logged for the booking since
+     * `$since`, sent or not — the ceiling of « Écrire au locataire ».
+     */
+    public function countSince(int $bookingId, string $kind, \DateTimeImmutable $since): int
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT COUNT(*) FROM rental_booking_sent_emails WHERE booking_id = ? AND kind = ? AND sent_at > ?'
+        );
+        $stmt->execute([$bookingId, $kind, $since->format('Y-m-d H:i:s')]);
+
+        return (int) $stmt->fetchColumn();
     }
 
     public function findById(int $id): ?SentEmail
@@ -166,7 +187,12 @@ class RentalSentEmailRepository
             $documentIds,
             (string) $row['message_id'],
             (string) $row['status'],
-            DateInput::requireFromStorage((string) $row['sent_at'], 'rental_booking_sent_emails.sent_at')
+            DateInput::requireFromStorage((string) $row['sent_at'], 'rental_booking_sent_emails.sent_at'),
+            isset($row['author_member_id']) ? (int) $row['author_member_id'] : null,
+            isset($row['author_account_id']) ? (int) $row['author_account_id'] : null,
+            isset($row['written_text_encrypted'])
+                ? $this->encryption->decrypt((string) $row['written_text_encrypted'], self::CTX_WRITTEN)
+                : null
         );
     }
 }

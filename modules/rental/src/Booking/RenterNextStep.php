@@ -131,10 +131,6 @@ final class RenterNextStep
     public static function forStatus(RentalBooking $booking, \DateTimeImmutable $now): ?self
     {
         return match ($booking->status) {
-            BookingStatus::INFO_REQUESTED => new self(
-                'À vous : répondez à notre question depuis votre page de suivi.' . self::hold($booking, $now),
-                true
-            ),
             BookingStatus::REFUSED => new self("Rien à faire de votre côté : votre demande n'a pas pu être acceptée."),
             BookingStatus::CANCELLED => new self('Rien à faire de votre côté : cette réservation est annulée.'),
             BookingStatus::EXPIRED => new self(
@@ -144,8 +140,11 @@ final class RenterNextStep
             // A proposal is not answered from the renter's page any more
             // (#927, chantier §2.2): a row still `proposed` reads like a
             // request waiting on the unit.
-            BookingStatus::RECEIVED, BookingStatus::PROPOSED, BookingStatus::CONTRACT_SENT,
-            BookingStatus::CONFIRMED => null,
+            // Nor is a question (#1966, D2): no booking is left
+            // « Informations demandées », and an old row reads like a
+            // request waiting on the unit.
+            BookingStatus::RECEIVED, BookingStatus::INFO_REQUESTED, BookingStatus::PROPOSED,
+            BookingStatus::CONTRACT_SENT, BookingStatus::CONFIRMED => null,
         };
     }
 

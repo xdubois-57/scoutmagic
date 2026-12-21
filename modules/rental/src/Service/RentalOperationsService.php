@@ -241,7 +241,7 @@ class RentalOperationsService
                 return true;
             }
 
-            $answering = [BookingStatus::RECEIVED, BookingStatus::INFO_REQUESTED, BookingStatus::PROPOSED];
+            $answering = [BookingStatus::RECEIVED, BookingStatus::PROPOSED];
             if (in_array($current->status, $answering, true)
                 && $this->bookingRepository->compareAndSetStatus(
                     $current->id,

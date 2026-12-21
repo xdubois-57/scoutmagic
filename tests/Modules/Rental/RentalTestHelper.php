@@ -479,15 +479,27 @@ class RentalTestHelper
             message_id TEXT NOT NULL,
             status TEXT NOT NULL,
             sent_at TEXT NOT NULL,
+            author_member_id INTEGER NULL,
+            author_account_id INTEGER NULL,
+            written_text_encrypted BLOB NULL,
             FOREIGN KEY (booking_id) REFERENCES rental_bookings(id) ON DELETE CASCADE
         )');
 
-        $pdo->exec('CREATE TABLE rental_booking_mail_reads (
+        $pdo->exec('CREATE TABLE rental_booking_renter_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
             booking_id INTEGER NOT NULL,
-            user_account_id INTEGER NOT NULL,
-            read_up_to INTEGER NOT NULL DEFAULT 0,
-            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            PRIMARY KEY (booking_id, user_account_id)
+            body_encrypted BLOB NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (booking_id) REFERENCES rental_bookings(id) ON DELETE CASCADE
+        )');
+
+        $pdo->exec('CREATE TABLE rental_booking_unread_messages (
+            booking_id INTEGER NOT NULL,
+            source TEXT NOT NULL,
+            message_id INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (booking_id, source, message_id),
+            FOREIGN KEY (booking_id) REFERENCES rental_bookings(id) ON DELETE CASCADE
         )');
 
         $pdo->exec('CREATE TABLE rental_booking_emails (

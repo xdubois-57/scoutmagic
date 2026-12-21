@@ -78,10 +78,13 @@ final class BookingAttention
         ?BookingMilestone $next = null,
         ?\Modules\Rental\Reminder\RenterDeadline $renterDeadline = null,
         ?\DateTimeImmutable $today = null,
-        ?ModificationProgress $modification = null
+        ?ModificationProgress $modification = null,
+        int $unreadMessages = 0
     ): ?self {
         $reasons = [];
         $stepLines = [];
+        // Whatever else applies, and on a final booking too (#1966, D7).
+        $unread = self::unread($unreadMessages);
 
         if ($booking->status->needsAttention()) {
             $reasons[] = AttentionReason::STATUS;
@@ -97,7 +100,11 @@ final class BookingAttention
                 . mb_strtolower(mb_substr($modification->stage->nextStep(), 0, 1))
                 . mb_substr($modification->stage->nextStep(), 1);
 
-            return new self($booking, [AttentionReason::UNIT_STEP], $stepLines);
+            $reasons = $unread === []
+                ? [AttentionReason::UNIT_STEP]
+                : [AttentionReason::UNIT_STEP, AttentionReason::UNREAD_MESSAGES];
+
+            return new self($booking, $reasons, $stepLines + $unread);
         }
 
         // The step the booking's page puts forward (#708, IT-12). Never on
@@ -118,7 +125,29 @@ final class BookingAttention
             }
         }
 
+        if ($unread !== []) {
+            $reasons[] = AttentionReason::UNREAD_MESSAGES;
+            $stepLines += $unread;
+        }
+
         return $reasons === [] ? null : new self($booking, $reasons, $stepLines);
+    }
+
+    /**
+     * « 2 nouveaux messages du locataire », keyed by its reason's value;
+     * nothing when there is none.
+     *
+     * @return array<string, string>
+     */
+    private static function unread(int $count): array
+    {
+        if ($count <= 0) {
+            return [];
+        }
+
+        return [AttentionReason::UNREAD_MESSAGES->value => $count === 1
+            ? '1 nouveau message du locataire'
+            : $count . ' nouveaux messages du locataire'];
     }
 
     /** The unit's step as a thing to do. */
@@ -156,9 +185,9 @@ final class BookingAttention
     /**
      * @param RentalBooking[] $bookings
      * @param array<int, array{next: ?BookingMilestone, deadline: ?RenterDeadline,
-     *   modification?: ?ModificationProgress}> $stepsByBooking
+     *   modification?: ?ModificationProgress, unread?: int}> $stepsByBooking
      *   keyed by booking id — the step each booking's page puts forward,
-     *   and its modification in progress
+     *   its modification in progress, and its unread renter messages
      * @return list<self>
      */
     public static function from(
@@ -173,7 +202,8 @@ final class BookingAttention
                 $stepsByBooking[$booking->id]['next'] ?? null,
                 $stepsByBooking[$booking->id]['deadline'] ?? null,
                 $today,
-                $stepsByBooking[$booking->id]['modification'] ?? null
+                $stepsByBooking[$booking->id]['modification'] ?? null,
+                $stepsByBooking[$booking->id]['unread'] ?? 0
             );
             if ($one !== null) {
                 $attention[] = $one;
@@ -191,7 +221,7 @@ final class BookingAttention
      *
      * @param RentalBooking[] $bookings
      * @param array<int, array{next: ?BookingMilestone, deadline: ?RenterDeadline,
-     *   modification?: ?ModificationProgress}> $stepsByBooking
+     *   modification?: ?ModificationProgress, unread?: int}> $stepsByBooking
      */
     public static function countIn(
         array $bookings,

@@ -43,15 +43,15 @@ final class BookingTransition
         // would wait on an answer nobody can give. A row a past proposal
         // left in `proposed` still moves on, through its own line below.
         BookingStatus::RECEIVED->value => [
-            BookingStatus::INFO_REQUESTED,
             BookingStatus::CONFIRMED,
             BookingStatus::REFUSED,
             BookingStatus::CANCELLED,
         ],
+        // « Demander une précision » is gone (#1966, D2): a question goes
+        // through the booking's messages, and the status no longer moves.
+        // `Service\InfoRequestedMigration` took every booking out of it;
+        // the row stays only because the table covers every case.
         BookingStatus::INFO_REQUESTED->value => [
-            // « Remettre en attente »: back to waiting on the unit's
-            // decision, where the « sans réponse » reminder applies again
-            // (#708, IT-11 — this used to lead to « En cours d'examen »).
             BookingStatus::RECEIVED,
             BookingStatus::CONFIRMED,
             BookingStatus::REFUSED,
@@ -59,7 +59,6 @@ final class BookingTransition
         ],
         BookingStatus::PROPOSED->value => [
             BookingStatus::RECEIVED,
-            BookingStatus::INFO_REQUESTED,
             BookingStatus::CONFIRMED,
             BookingStatus::REFUSED,
             BookingStatus::CANCELLED,
@@ -143,8 +142,8 @@ final class BookingTransition
         $confirmed = $from === BookingStatus::CONFIRMED || $from === BookingStatus::CLOSED;
 
         return match ($to) {
-            BookingStatus::RECEIVED => 'Remettre en attente',
-            BookingStatus::INFO_REQUESTED => 'Demander une précision',
+            // INFO_REQUESTED is never a target any more (#1966, D2).
+            BookingStatus::RECEIVED, BookingStatus::INFO_REQUESTED => 'Remettre en attente',
             BookingStatus::PROPOSED => 'Faire une proposition',
             BookingStatus::CONTRACT_SENT => 'Envoyer le contrat',
             BookingStatus::CONFIRMED => 'Confirmer la réservation',

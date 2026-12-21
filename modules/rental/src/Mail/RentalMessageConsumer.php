@@ -140,7 +140,15 @@ class RentalMessageConsumer implements
          * (`learnFrom()`). Null on a build that has no journal: the server's
          * log gets the line instead.
          */
-        private ?\Core\Journal\JournalService $journalService = null
+        private ?\Core\Journal\JournalService $journalService = null,
+        /**
+         * The unit-wide « lu » state (#1966, D7): a message received under
+         * a booking counts as unread until somebody of the unit opens it.
+         * Wired on the web path and the scheduled one alike — the
+         * scheduled synchronisation is where most mail is filed. Null:
+         * nothing is ever counted unread.
+         */
+        private ?\Modules\Rental\Repository\RentalUnreadMessageRepository $unreadMessages = null
     ) {
     }
 
@@ -724,7 +732,13 @@ class RentalMessageConsumer implements
         }
 
         // What the unit sent is no news to its managers.
-        if (!$message->isSent()) {
+        if (!$message->isSent() && $link->attachmentId === 0) {
+            $this->unreadMessages?->markUnread(
+                $booking->id,
+                MessageSource::INBOUND,
+                $message->id,
+                new \DateTimeImmutable()
+            );
             $this->announce($booking, $link, $message);
         }
 
@@ -1027,6 +1041,11 @@ class RentalMessageConsumer implements
         // its filing taught it (#720, step 5). Only that one: an address a
         // manager typed in, or another message taught, stays.
         $this->forgetWhatItTaught($booking, $message);
+
+        // Not this booking's to count any more (#1966, D7).
+        if ($link->attachmentId === 0) {
+            $this->unreadMessages?->markRead($booking->id, MessageSource::INBOUND, $message->id);
+        }
 
         if ($message->attachments === []) {
             return;

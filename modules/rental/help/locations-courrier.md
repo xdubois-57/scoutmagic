@@ -57,11 +57,10 @@ en le signalant ; sinon le message n'apparaît sur aucune réservation.
 
 ## Être prévenu
 
-Un message rattaché à une réservation vous est signalé par la
-notification « Nouveau message du locataire ». L'onglet Courrier affiche
-alors entre parenthèses le nombre de messages à lire, et la vue d'ensemble
-du bien liste la réservation sous « Nouveaux messages ». Ce compte est le vôtre : il retombe quand vous
-ouvrez la page Courrier, pas quand un autre gestionnaire l'ouvre.
+Un message du locataire, par e-mail ou depuis sa page de suivi, est
+signalé par la notification « Nouveau message du locataire » et compté
+sur l'onglet Courrier. Ce compte est celui de l'équipe : il retombe dès
+qu'un gestionnaire ouvre la page.
 
 ## Détacher
 

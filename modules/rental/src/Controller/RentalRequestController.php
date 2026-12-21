@@ -141,7 +141,12 @@ class RentalRequestController extends AbstractController
          * booking cites. Null — a controller built without it — records
          * the empty text.
          */
-        private ?\Core\Privacy\PrivacyPolicyService $privacyPolicy = null
+        private ?\Core\Privacy\PrivacyPolicyService $privacyPolicy = null,
+        /**
+         * « Envoyer un message » from the tracking page, and the exchange
+         * the page shows (#1966, lot C, D10). Null offers neither.
+         */
+        private ?\Modules\Rental\Service\RentalThreadService $threadService = null
     ) {
         parent::__construct($twig);
     }
@@ -647,6 +652,11 @@ class RentalRequestController extends AbstractController
             // carries the capability. It is already in the address bar; it
             // is never journaled and never leaves this page.
             'tracking_token' => (string) ($params['token'] ?? ''),
+            // The exchange as the renter sees it (#1966, D10): never a
+            // message of the unit to somebody else, never an internal note.
+            'renter_thread' => $this->threadService?->renterThread($booking) ?? [],
+            'renter_message_max_length' => \Modules\Rental\Service\RentalThreadService::MAX_RENTER_MESSAGE_LENGTH,
+            'renter_messages_offered' => $this->threadService !== null,
             // Offered only when the calendar module is there to render it
             // (§6.32); its absence simply hides the link.
             'ics_available' => $this->icsBuilder !== null && $this->renterFeedBuilder !== null,
@@ -791,6 +801,52 @@ class RentalRequestController extends AbstractController
             && $progress->contract !== null && $progress->contract->sentAt !== null
             ? $progress
             : null;
+    }
+
+    /**
+     * POST /locations/suivi/{id}/{token}/message — « Envoyer un message »
+     * (#1966, lot C): the renter writes to the unit from their page.
+     *
+     * Whatever the booking's status — a cancelled or closed stay still has
+     * things to say — for as long as the link works: a token regenerated
+     * since, or another booking's, gets the same 404 as the page. Plain
+     * text, escaped wherever it is printed; bounded in length and in
+     * number per hour (`RentalThreadService`).
+     *
+     * @param array<string, string> $params
+     */
+    public function sendMessage(Request $request, array $params): Response
+    {
+        if (($guard = $this->guardCsrf(
+            $request,
+            '/locations/suivi/' . (int) ($params['id'] ?? 0) . '/' . (string) ($params['token'] ?? '')
+        )) !== null) {
+            return $guard;
+        }
+
+        $booking = $this->bookingService->findByTrackingToken(
+            (int) ($params['id'] ?? 0),
+            (string) ($params['token'] ?? '')
+        );
+        if ($booking === null || $this->threadService === null) {
+            return new Response('Not Found', 404);
+        }
+
+        try {
+            $this->threadService->postRenterMessage(
+                $booking,
+                (string) $request->getBody('body', ''),
+                new \DateTimeImmutable()
+            );
+            FlashMessage::set(
+                'success',
+                'Votre message a été envoyé à l\'unité. Sa réponse apparaîtra sur cette page.'
+            );
+        } catch (RentalException $e) {
+            FlashMessage::set('error', $e->getMessage());
+        }
+
+        return $this->backToTracking($params);
     }
 
     /**

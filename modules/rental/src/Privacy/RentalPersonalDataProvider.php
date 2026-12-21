@@ -69,7 +69,6 @@ final class RentalPersonalDataProvider implements PersonalDataProvider, CitesPol
     private const LEARNED_ADDRESSES = 'learned_addresses';
     private const MANAGERS = 'asset_managers';
     private const ACTIONS = 'recorded_actions';
-    private const MAIL_READS = 'mail_reads';
 
     private RentalPrivacyRepository $repository;
 
@@ -137,6 +136,14 @@ final class RentalPersonalDataProvider implements PersonalDataProvider, CitesPol
             ], $bookings), 'Les documents qui vous ont été remis (contrats, factures, états des lieux) et les copies '
                 . 'signées que vous avez renvoyées sont joints ; les documents de travail des gestionnaires ne le sont '
                 . 'pas.'),
+            new PersonalDataBlock('Messages écrits depuis votre page de suivi', array_map(
+                static fn(array $row): array => [
+                    'Référence' => $row['reference'],
+                    'Date' => $row['created_at'],
+                    'Message' => $row['body'],
+                ],
+                $this->repository->renterMessages($bookingIds)
+            )),
             new PersonalDataBlock('Réservations où votre adresse a été ajoutée', array_map(
                 static fn(array $row): array => ['Référence' => $row['reference']],
                 $this->repository->learnedAddressesOf($this->renterIndexes($subject), $bookingIds)
@@ -205,12 +212,6 @@ final class RentalPersonalDataProvider implements PersonalDataProvider, CitesPol
                 ErasureAction::Anonymise,
                 $this->repository->countActionsOf($members, $accounts)
             ),
-            new ErasurePreviewLine(
-                self::MAIL_READS,
-                'Suivi de votre lecture du courrier des réservations',
-                ErasureAction::Delete,
-                $this->repository->countMailReadsOf($accounts)
-            ),
         ], array_map(
             static fn(string $reference): BusinessReference
                 => new BusinessReference(RentalMessageConsumer::CONSUMER_ID, $reference),
@@ -244,9 +245,6 @@ final class RentalPersonalDataProvider implements PersonalDataProvider, CitesPol
         }
         if ($plan->covers(self::MANAGERS)) {
             $deleted += $this->repository->deleteManagersOf($members);
-        }
-        if ($plan->covers(self::MAIL_READS)) {
-            $deleted += $this->repository->deleteMailReadsOf($accounts);
         }
 
         return new ErasureResult($deleted, $anonymised, $files);

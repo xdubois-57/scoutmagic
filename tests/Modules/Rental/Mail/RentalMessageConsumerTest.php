@@ -1346,6 +1346,50 @@ class RentalMessageConsumerTest extends TestCase
         $this->assertSame($message->attachments[0]->fileId, $documents[0]->fileId);
     }
 
+    // ── The unit-wide « lu » state (#1966, D7) ──────────────────────────
+
+    public function testAReceivedMessageFiledUnderABookingIsUnreadUntilDetached(): void
+    {
+        $booking = $this->createBooking();
+        $unread = new \Modules\Rental\Repository\RentalUnreadMessageRepository($this->pdo);
+        $consumer = new RentalMessageConsumer(
+            $this->bookingRepository,
+            $this->inboundMail,
+            $this->documentService,
+            unreadMessages: $unread
+        );
+        $link = new MessageLink(RentalMessageConsumer::CONSUMER_ID, $booking->reference, LinkOrigin::SENDER);
+
+        $consumer->onLinked($this->storedUnattached(), $link);
+        $this->assertSame(['inbound:1'], $unread->unreadKeys($booking->id));
+
+        $consumer->onUnlinked($this->storedUnattached(), $link);
+        $this->assertSame([], $unread->unreadKeys($booking->id));
+    }
+
+    public function testNeitherAnAttachmentLinkNorWhatTheUnitSentCountsAsUnread(): void
+    {
+        $booking = $this->createBooking();
+        $unread = new \Modules\Rental\Repository\RentalUnreadMessageRepository($this->pdo);
+        $consumer = new RentalMessageConsumer(
+            $this->bookingRepository,
+            $this->inboundMail,
+            $this->documentService,
+            unreadMessages: $unread
+        );
+
+        $consumer->onLinked(
+            $this->storedUnattached(),
+            new MessageLink(RentalMessageConsumer::CONSUMER_ID, $booking->reference, LinkOrigin::SENDER, 12)
+        );
+        $consumer->onLinked(
+            \Tests\Modules\InboundMail\InMemoryTriageMail::aSentMessage(2),
+            new MessageLink(RentalMessageConsumer::CONSUMER_ID, $booking->reference, LinkOrigin::RECIPIENT)
+        );
+
+        $this->assertSame([], $unread->unreadKeys($booking->id));
+    }
+
     private function storedUnattached(): \Modules\InboundMail\Api\InboundMessage
     {
         return new \Modules\InboundMail\Api\InboundMessage(

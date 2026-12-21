@@ -119,8 +119,9 @@ class EmailTemplateRegistryTest extends TestCase
         // Five since the managers' new-request email became a notification
         // (#708, IT-05); nine with the contract to sign, its reminder, the
         // refused copy and the contract signed by both parties (IT-16);
-        // ten with the cancelled modification (#927, lot D).
-        self::assertCount(10, $grouped['rental']);
+        // ten with the cancelled modification (#927, lot D); eleven with
+        // « Écrire au locataire » (#1966, lot C).
+        self::assertCount(11, $grouped['rental']);
     }
 
     // ── manifest validation ───────────────────────────────────────────

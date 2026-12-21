@@ -109,12 +109,11 @@ final class RentalJourneyServiceTest extends TestCase
     public function testTheSentenceReadsTheBookingAsStoredNotAsHandedIn(): void
     {
         $stale = $this->booking();
-        $this->bookings->setStatus($stale->id, BookingStatus::INFO_REQUESTED, new \DateTimeImmutable('2027-01-02'));
+        $this->bookings->setStatus($stale->id, BookingStatus::CANCELLED, new \DateTimeImmutable('2027-01-02'));
 
         $step = $this->service->renterNextStep($stale, $this->asset, new \DateTimeImmutable('2027-01-02'));
 
-        $this->assertStringStartsWith('À vous : répondez à notre question', $step->sentence);
-        $this->assertTrue($step->onTrackingPage);
+        $this->assertSame('Rien à faire de votre côté : cette réservation est annulée.', $step->sentence);
     }
 
     /**

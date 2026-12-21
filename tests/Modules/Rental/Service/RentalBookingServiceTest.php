@@ -1744,7 +1744,7 @@ class RentalBookingServiceTest extends TestCase
         $booking = $this->submit()['booking'];
         $this->assertNull($booking->finalAt);
 
-        $this->repository->setStatus($booking->id, BookingStatus::INFO_REQUESTED, $this->now());
+        $this->repository->setStatus($booking->id, BookingStatus::PROPOSED, $this->now());
         $this->assertNull($this->repository->findById($booking->id)?->finalAt);
 
         $this->repository->setStatus($booking->id, BookingStatus::CLOSED, $this->now());
@@ -1815,7 +1815,8 @@ class RentalBookingServiceTest extends TestCase
     public function testStatusHelpersAgreeWithTheSpecsLifecycle(): void
     {
         $this->assertTrue(BookingStatus::RECEIVED->needsAttention());
-        $this->assertTrue(BookingStatus::INFO_REQUESTED->needsAttention());
+        // No booking is left « Informations demandées » (#1966, D2).
+        $this->assertFalse(BookingStatus::INFO_REQUESTED->needsAttention());
         $this->assertFalse(BookingStatus::CONFIRMED->needsAttention());
 
         $this->assertTrue(BookingStatus::CONFIRMED->occupiesTheAsset());

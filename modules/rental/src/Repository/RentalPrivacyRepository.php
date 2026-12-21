@@ -45,6 +45,7 @@ class RentalPrivacyRepository
         'SELECT COUNT(*) FROM rental_incident_photos WHERE created_by_member_id IN ({in})',
         'SELECT COUNT(*) FROM rental_settlements'
             . ' WHERE validated_by_member_id IN ({in}) OR created_by_member_id IN ({in})',
+        'SELECT COUNT(*) FROM rental_booking_sent_emails WHERE author_member_id IN ({in})',
     ];
 
     private const CLEAR_MEMBER_ACTIONS = [
@@ -62,6 +63,8 @@ class RentalPrivacyRepository
         'UPDATE rental_incident_photos SET created_by_member_id = NULL WHERE created_by_member_id IN ({in})',
         'UPDATE rental_settlements SET validated_by_member_id = NULL WHERE validated_by_member_id IN ({in})',
         'UPDATE rental_settlements SET created_by_member_id = NULL WHERE created_by_member_id IN ({in})',
+        // « Écrire au locataire » (#1966): the message stays the booking's, without its author.
+        'UPDATE rental_booking_sent_emails SET author_member_id = NULL WHERE author_member_id IN ({in})',
     ];
 
     private const COUNT_ACCOUNT_ACTIONS = [
@@ -81,6 +84,7 @@ class RentalPrivacyRepository
             . ' WHERE validated_by_account_id IN ({in}) OR created_by_account_id IN ({in})',
         'SELECT COUNT(*) FROM rental_inventory_validations WHERE validated_by_account_id IN ({in})',
         'SELECT COUNT(*) FROM rental_conditions_versions WHERE created_by_user_account_id IN ({in})',
+        'SELECT COUNT(*) FROM rental_booking_sent_emails WHERE author_account_id IN ({in})',
         // The kept bookings only (the condition of keptBookings()): the others are deleted.
         "SELECT COUNT(*) FROM rental_bookings b WHERE b.requested_by_account_id IN ({in})
             AND (b.status IN ('confirmed', 'closed') OR b.conditions_accepted_at IS NOT NULL
@@ -106,6 +110,7 @@ class RentalPrivacyRepository
             . ' WHERE validated_by_account_id IN ({in})',
         'UPDATE rental_conditions_versions SET created_by_user_account_id = NULL'
             . ' WHERE created_by_user_account_id IN ({in})',
+        'UPDATE rental_booking_sent_emails SET author_account_id = NULL WHERE author_account_id IN ({in})',
         // Only a kept booking is still there to carry it: the others are deleted.
         'UPDATE rental_bookings SET requested_by_account_id = NULL WHERE requested_by_account_id IN ({in})',
     ];
@@ -292,6 +297,26 @@ class RentalPrivacyRepository
     }
 
     /**
+     * What the renter wrote on their tracking page (#1966), oldest first.
+     *
+     * @param list<int> $bookingIds
+     * @return list<array{reference: string, created_at: string, body: ?string}>
+     */
+    public function renterMessages(array $bookingIds): array
+    {
+        return array_map(fn(array $row): array => [
+            'reference' => (string) $row['reference'],
+            'created_at' => (string) $row['created_at'],
+            'body' => $this->rows->decrypt($row['body_encrypted'], RentalRenterMessageRepository::CTX_BODY),
+        ], $this->rows->fetchAll(
+            'SELECT b.reference, m.created_at, m.body_encrypted FROM rental_booking_renter_messages m
+             JOIN rental_bookings b ON b.id = m.booking_id
+             WHERE m.booking_id IN ({in}) ORDER BY m.created_at, m.id',
+            $bookingIds
+        ));
+    }
+
+    /**
      * The files an erasure of $bookingIds releases: their documents (and
      * their review copies), the photos of their incidents and meter
      * readings, and whatever else is filed under one of them — those of
@@ -467,24 +492,6 @@ class RentalPrivacyRepository
     public function deleteManagersOf(array $memberIds): int
     {
         return $this->rows->execute('DELETE FROM rental_asset_managers WHERE member_id IN ({in})', $memberIds);
-    }
-
-    /** @param list<int> $accountIds */
-    public function countMailReadsOf(array $accountIds): int
-    {
-        return $this->rows->count(
-            'SELECT COUNT(*) FROM rental_booking_mail_reads WHERE user_account_id IN ({in})',
-            $accountIds
-        );
-    }
-
-    /** @param list<int> $accountIds */
-    public function deleteMailReadsOf(array $accountIds): int
-    {
-        return $this->rows->execute(
-            'DELETE FROM rental_booking_mail_reads WHERE user_account_id IN ({in})',
-            $accountIds
-        );
     }
 
     /**

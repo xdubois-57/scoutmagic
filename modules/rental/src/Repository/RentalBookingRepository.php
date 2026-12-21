@@ -685,6 +685,8 @@ class RentalBookingRepository
     {
         return self::storedValuesOf(
             BookingStatus::RECEIVED,
+            // Kept for an old row (#1966, D2): until
+            // `Service\InfoRequestedMigration` runs, it still holds dates.
             BookingStatus::INFO_REQUESTED,
             BookingStatus::PROPOSED,
             BookingStatus::CONTRACT_SENT
@@ -783,6 +785,22 @@ class RentalBookingRepository
             (new \DateTimeImmutable())->format('Y-m-d H:i:s'),
             $id,
         ]);
+    }
+
+    /**
+     * The ids of the bookings stored in this status, oldest first — what a
+     * one-shot migration walks (`Service\InfoRequestedMigration`).
+     *
+     * @return list<int>
+     */
+    public function idsInStatus(BookingStatus $status): array
+    {
+        $stored = self::storedValuesOf($status);
+        $placeholders = implode(',', array_fill(0, count($stored), '?'));
+        $stmt = $this->pdo->prepare("SELECT id FROM rental_bookings WHERE status IN ({$placeholders}) ORDER BY id");
+        $stmt->execute($stored);
+
+        return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
     }
 
     /**

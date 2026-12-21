@@ -19,7 +19,8 @@ class RentalAiAdvisorTest extends TestCase
     public function testOnlyARequestStillWaitingForAnAnswerCanBeAskedAbout(): void
     {
         foreach (BookingStatus::cases() as $status) {
-            $expected = $status === BookingStatus::RECEIVED || $status === BookingStatus::INFO_REQUESTED;
+            // « Informations demandées » is no longer reached (#1966, D2).
+            $expected = $status === BookingStatus::RECEIVED;
             $this->assertSame($expected, RentalAiAdvisor::canAskForPrecisions($status), $status->name);
         }
     }

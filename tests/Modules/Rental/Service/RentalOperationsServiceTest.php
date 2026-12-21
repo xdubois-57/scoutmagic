@@ -205,7 +205,7 @@ class RentalOperationsServiceTest extends TestCase
 
     public function testSendingTheContractAnswersAnyStateStillWaitingOnTheUnit(): void
     {
-        foreach ([BookingStatus::RECEIVED, BookingStatus::INFO_REQUESTED, BookingStatus::PROPOSED] as $i => $from) {
+        foreach ([BookingStatus::RECEIVED, BookingStatus::PROPOSED] as $i => $from) {
             $booking = $this->createBooking('LOC-2027-010' . $i);
             $this->bookingRepository->setStatus($booking->id, $from, $this->now());
 
@@ -355,9 +355,9 @@ class RentalOperationsServiceTest extends TestCase
     {
         $booking = $this->createBooking();
 
-        $this->service->changeStatus($booking, BookingStatus::INFO_REQUESTED, 1, $this->now());
+        $this->service->changeStatus($booking, BookingStatus::REFUSED, 1, $this->now());
 
-        $this->assertSame(BookingStatus::INFO_REQUESTED, $this->reload($booking)->status);
+        $this->assertSame(BookingStatus::REFUSED, $this->reload($booking)->status);
     }
 
     public function testAnInvalidTransitionIsRefusedWithAReasonAndChangesNothing(): void
@@ -368,7 +368,7 @@ class RentalOperationsServiceTest extends TestCase
         $this->expectException(RentalException::class);
         $this->expectExceptionMessageMatches('/nouvelle demande/');
 
-        $this->service->changeStatus($this->reload($booking), BookingStatus::INFO_REQUESTED, 1, $this->now());
+        $this->service->changeStatus($this->reload($booking), BookingStatus::REFUSED, 1, $this->now());
     }
 
     public function testConfirmationCannotGoThroughTheOrdinaryTransitionPath(): void
@@ -397,13 +397,13 @@ class RentalOperationsServiceTest extends TestCase
     public function testAStatusChangeIsRecordedInTheBookingsOwnHistory(): void
     {
         $booking = $this->createBooking();
-        $this->service->changeStatus($booking, BookingStatus::INFO_REQUESTED, 42, $this->now());
+        $this->service->changeStatus($booking, BookingStatus::REFUSED, 42, $this->now());
 
         $history = RentalTestHelper::bookingHistory($this->pdo, $this->encryption, $booking->id);
         $this->assertCount(1, $history);
         $this->assertSame(BookingAudit::STATUS_CHANGED, $history[0]->fieldKey);
         $this->assertSame('Demande reçue', $history[0]->fromValue);
-        $this->assertSame('Informations demandées', $history[0]->toValue);
+        $this->assertSame('Refusée', $history[0]->toValue);
         // A person moved it, even though this test wires no resolver to
         // say which account they log in with.
         $this->assertSame(AuditSource::Human, $history[0]->source);
@@ -412,7 +412,7 @@ class RentalOperationsServiceTest extends TestCase
     public function testTheHistoryCarriesNoRenterIdentity(): void
     {
         $booking = $this->createBooking();
-        $this->service->changeStatus($booking, BookingStatus::INFO_REQUESTED, 1, $this->now());
+        $this->service->changeStatus($booking, BookingStatus::REFUSED, 1, $this->now());
         $this->service->addComment($this->reload($booking), 1, 'Le groupe a laissé la cuisine sale.');
 
         $raw = (string) json_encode($this->pdo->query('SELECT * FROM entity_changes')->fetchAll(\PDO::FETCH_ASSOC));
@@ -425,7 +425,7 @@ class RentalOperationsServiceTest extends TestCase
     public function testNoRenterIdentityReachesTheJournalOnAStatusChange(): void
     {
         $booking = $this->createBooking();
-        $this->service->changeStatus($booking, BookingStatus::INFO_REQUESTED, 1, $this->now());
+        $this->service->changeStatus($booking, BookingStatus::REFUSED, 1, $this->now());
 
         $journal = (string) json_encode($this->pdo->query('SELECT * FROM event_log')->fetchAll(\PDO::FETCH_ASSOC));
 
@@ -512,14 +512,14 @@ class RentalOperationsServiceTest extends TestCase
     public function testAStaleCopyCannotWinOnAnOrdinaryTransitionEither(): void
     {
         $booking = $this->createBooking();
-        $this->service->changeStatus($booking, BookingStatus::INFO_REQUESTED, 1, $this->now());
+        $this->service->changeStatus($booking, BookingStatus::REFUSED, 1, $this->now());
 
         $this->expectException(RentalException::class);
         $this->expectExceptionMessageMatches('/Rechargez la page/');
 
         // $booking is the pre-change copy: it still believes it is
         // "received", so the compare-and-set matches no row.
-        $this->service->changeStatus($booking, BookingStatus::INFO_REQUESTED, 2, $this->now());
+        $this->service->changeStatus($booking, BookingStatus::CANCELLED, 2, $this->now());
     }
 
     public function testStockIsNotOverrunByConcurrentConfirmations(): void
