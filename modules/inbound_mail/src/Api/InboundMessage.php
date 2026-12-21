@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Modules\InboundMail\Api;
 
+use Core\Mail\SenderAuthentication;
+
 /**
  * A stored inbound message, as a consumer module sees it.
  *
@@ -98,7 +100,17 @@ class InboundMessage
          * read from storage (a test, a hand-built value): a caller then
          * uses its own « now ».
          */
-        public readonly ?\DateTimeImmutable $receivedAt = null
+        public readonly ?\DateTimeImmutable $receivedAt = null,
+        /**
+         * WHY the sender is or is not verified (issue #1964): what the
+         * receiving server said, read once on arrival — no verdict at all,
+         * a verdict that proves nothing, or an explicit failure. It only
+         * labels the badge; whether to trust the sender is still
+         * {@see $senderVerified} alone, and every state but `Verified` is
+         * « not verified » for every decision. `Unknown` for a message
+         * stored before the reading existed.
+         */
+        public readonly SenderAuthentication $senderAuthentication = SenderAuthentication::Unknown
     ) {
     }
 
@@ -110,6 +122,19 @@ class InboundMessage
     public function senderUnverified(): bool
     {
         return !$this->isSent() && !$this->senderVerified;
+    }
+
+    /**
+     * What a screen says about an unverified sender (issue #1964): the
+     * state's label — « Authentification non renseignée », « … non
+     * concluante », « Échec d'authentification », or the generic « Expéditeur
+     * non vérifié » for a message stored before the reading existed. Empty
+     * for a verified sender and for a message the box sent. Wording only:
+     * it never decides anything — {@see senderUnverified()} does.
+     */
+    public function senderAuthenticationLabel(): string
+    {
+        return $this->senderUnverified() ? $this->senderAuthentication->label() : '';
     }
 
     public function isSent(): bool

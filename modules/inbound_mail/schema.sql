@@ -234,6 +234,15 @@ CREATE TABLE IF NOT EXISTS inbound_messages (
     -- later. 0 is the safe default and what every message stored before
     -- the check existed carries: nobody checked, so nobody vouched.
     sender_verified TINYINT(1) NOT NULL DEFAULT 0,
+    -- WHY the sender is or is not verified (issue #1964,
+    -- Core\Mail\SenderAuthentication): 'verified', 'unreported' (the
+    -- server gave no usable SPF/DKIM/DMARC verdict), 'inconclusive'
+    -- (results that prove nothing) or 'failed' (an explicit failure). It
+    -- only labels the badge: `sender_verified` stays the one flag every
+    -- decision reads. NULL for every message stored before the reading
+    -- existed — the headers it came from are gone, so the cause is not
+    -- deduced from the old flag, and the badge says « non vérifié » alone.
+    sender_auth VARCHAR(16) NULL,
 
     -- When this message last stopped being associated with anything.
     --

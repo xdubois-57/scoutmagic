@@ -104,9 +104,17 @@ le serveur de réception de la boîte a écrit en tête du message (l'en-tête
 `Authentication-Results` : DMARC, ou à défaut SPF ou DKIM alignés sur le
 domaine de l'expéditeur), et **seulement le premier**, celui ajouté par
 votre fournisseur — ceux plus bas peuvent avoir été écrits par
-l'expéditeur. Un message que rien ne vérifie est marqué « Expéditeur non
-vérifié » partout où il s'affiche, ses notifications le disent, et aucune
-adresse n'est jamais apprise de lui. Gmail, Outlook/Microsoft 365 et OVH
+l'expéditeur. Un message que rien ne vérifie est marqué partout où il
+s'affiche, ses notifications le disent, et aucune adresse n'est jamais
+apprise de lui. La pastille dit pourquoi : **jaune « Authentification non
+renseignée »** (votre fournisseur n'a donné aucun verdict SPF, DKIM ou DMARC
+exploitable — un simple `auth=pass`, qui est la connexion SMTP, n'en est
+pas un), **jaune « Authentification non concluante »** (des résultats, mais
+aucun qui prouve l'adresse : neutre, sans lien avec le domaine de
+l'expéditeur, erreur temporaire) ou **rouge « Échec d'authentification »**
+(le fournisseur a signalé un échec). Les trois sont traités pareillement :
+aucune ne donne confiance. Un message reçu avant que la raison soit
+conservée garde la mention « Expéditeur non vérifié ». Gmail, Outlook/Microsoft 365 et OVH
 écrivent cet en-tête ; un fournisseur qui n'en écrit aucun laisse en tête
 celui que l'expéditeur aurait forgé, et la vérification ne protège alors
 plus de rien. Choisissez un fournisseur qui l'écrit.

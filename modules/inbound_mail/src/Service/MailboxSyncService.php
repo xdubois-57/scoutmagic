@@ -10,6 +10,7 @@ namespace Modules\InboundMail\Service;
 
 use Core\File\EncryptedFileStorageService;
 use Core\Mail\MailAuthenticationResults;
+use Core\Mail\SenderAuthentication;
 use Core\File\UploadException;
 use Core\File\UploadHandler;
 use Core\Journal\JournalService;
@@ -853,8 +854,12 @@ class MailboxSyncService
         // with (issue #1121): that block is usually not kept, so nothing
         // downstream could decide it again. A message read in « Envoyés »
         // was sent by the box itself, and there is nobody to doubt.
-        $senderVerified = $isSent
-            || MailAuthenticationResults::senderVerified($message->rawHeaders, $message->fromEmail);
+        // The reading beside it says WHY (issue #1964) and decides nothing:
+        // it is Verified exactly when senderVerified() is true.
+        $senderAuthentication = $isSent
+            ? SenderAuthentication::Verified
+            : MailAuthenticationResults::senderAuthentication($message->rawHeaders, $message->fromEmail);
+        $senderVerified = $senderAuthentication === SenderAuthentication::Verified;
         $candidate = new CandidateMessage(
             mailboxId: $mailbox->id,
             subject: $message->subject,
@@ -1066,7 +1071,7 @@ class MailboxSyncService
             // The other order of the same case: the sent copy was filed
             // first (the inbox read later, or past its cursor). The one row
             // becomes what the box received, as if read in this order.
-            $this->messageRepository->markReceived($existingId, $senderVerified);
+            $this->messageRepository->markReceived($existingId, $senderVerified, $senderAuthentication);
             $this->notifyApplied($existingId, $this->applier->applyAndReport($existingId, $results));
 
             // Nothing was *stored*: the message was already here, and its
@@ -1117,7 +1122,8 @@ class MailboxSyncService
             // Until every attachment is recorded (issue #1466): a pass
             // stopped before that leaves the flag up for the next one.
             attachmentsPending: $this->writesAttachmentsOf($message),
-            claimedAt: $this->claimTime($now)
+            claimedAt: $this->claimTime($now),
+            senderAuthentication: $senderAuthentication
         );
 
         // One line per message, whatever came of it — « personne ne l'a
