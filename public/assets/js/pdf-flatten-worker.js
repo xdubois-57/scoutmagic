@@ -164,12 +164,21 @@ function hiddenByLayer(doc, annotation) {
         return !groupIsOn(doc, content);
     }
 
+    // Only the groups the dictionary really names: a null, a dictionary
+    // written inline or a reference to an object gone is ignored, as the
+    // standard says (ISO 32000-1, section 8.11.2.2) — never scored as on,
+    // which would show what the layers hide.
     const groups = [];
+    const named = function (/** @type {any} */ group) {
+        if (group.isIndirect() && group.isDictionary()) {
+            groups.push(group);
+        }
+    };
     const listed = content.get('OCGs');
     if (listed.isArray()) {
-        listed.forEach(function (/** @type {any} */ group) { groups.push(group); });
-    } else if (!listed.isNull()) {
-        groups.push(listed);
+        listed.forEach(named);
+    } else {
+        named(listed);
     }
     if (groups.length === 0) {
         return false;

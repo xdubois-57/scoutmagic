@@ -210,6 +210,40 @@ describe('pdf-flatten-worker.js', () => {
         }
     });
 
+    // An entry that names no group — null, a dictionary written inline, a
+    // reference to an object gone — is ignored, never counted as on.
+    it('ignores the entries of a membership dictionary that name no group', () => {
+        /** @type {[string, (doc: any) => any][]} */
+        const ignorable = [
+            ['null', (doc) => doc.newNull()],
+            ['inline', (doc) => {
+                const group = doc.newDictionary();
+                group.put('Type', doc.newName('OCG'));
+                return group;
+            }],
+            ['gone', (doc) => {
+                const gone = doc.addObject(doc.newDictionary());
+                doc.deleteObject(gone);
+                return gone;
+            }],
+        ];
+        for (const [name, entry] of ignorable) {
+            for (const [policy, colour] of [['AnyOn', WHITE], ['AllOff', BLUE]]) {
+                const source = annotationOnLayer((doc, _on, off) => {
+                    const groups = doc.newArray();
+                    groups.push(entry(doc));
+                    groups.push(off);
+                    const ocmd = doc.newDictionary();
+                    ocmd.put('Type', doc.newName('OCMD'));
+                    ocmd.put('OCGs', groups);
+                    ocmd.put('P', doc.newName(policy));
+                    return doc.addObject(ocmd);
+                });
+                expect(pixel(flattenPdf(mupdf, source).pdf, 200, 150, false), name + ' ' + policy).toEqual(colour);
+            }
+        }
+    });
+
     it('refuses a visibility expression rather than guess it, in a sentence for the manager', () => {
         const source = annotationOnLayer((doc, on) => {
             const expression = doc.newArray();
