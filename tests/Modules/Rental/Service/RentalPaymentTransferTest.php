@@ -389,7 +389,47 @@ final class RentalPaymentTransferTest extends TestCase
         } catch (RentalException $e) {
             $this->assertSame("Ce virement n'est plus un candidat.", $e->getMessage());
         }
-        $this->assertSame([], $this->journalEntries());
+        // No payment is recorded; the refused attempt is journaled, ids only, to be counted.
+        $entries = $this->journalEntries();
+        $this->assertCount(1, $entries);
+        $this->assertSame('rental_transfer_searched', $entries[0]['event_type']);
+        $this->assertSame(
+            ['booking_id' => $this->booking->id, 'refused' => true],
+            json_decode($entries[0]['context'], true)
+        );
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM entity_changes WHERE field_key = 'payment_recorded'"
+        )->fetchColumn());
+    }
+
+    public function testRefusedAttemptsToReconcileUseUpTheHourlyBudgetOfSearches(): void
+    {
+        $this->receivables->expects($this->exactly(RentalPaymentService::SEARCHES_PER_HOUR))
+            ->method('reconcilePayment')
+            ->willThrowException(new FinanceException('Ce virement est déjà rapproché.'));
+
+        for ($i = 0; $i < RentalPaymentService::SEARCHES_PER_HOUR; $i++) {
+            try {
+                $this->service->reconcilePayment($this->booking, 100 + $i, 100000, $this->since(), 7);
+                $this->fail('Finance refused every attempt.');
+            } catch (RentalException $e) {
+                $this->assertSame('Ce virement est déjà rapproché.', $e->getMessage());
+            }
+        }
+        try {
+            $this->service->reconcilePayment($this->booking, 999, 100000, $this->since(), 7);
+            $this->fail('the attempt beyond the limit reached Finance');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString('Trop de recherches', $e->getMessage());
+        }
+    }
+
+    public function testAReconciliationWithNobodyToAttributeItToIsRefused(): void
+    {
+        $this->receivables->expects($this->never())->method('reconcilePayment');
+
+        $this->expectException(RentalException::class);
+        $this->service->reconcilePayment($this->booking, 91, 100000, $this->since(), null);
     }
 
     // ── Detaching (Q11) ─────────────────────────────────────────────────

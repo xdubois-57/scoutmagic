@@ -1184,6 +1184,10 @@ class RentalPaymentService
      * No e-mail: the renter is not necessarily the one who paid, and the
      * booking's page says the rest.
      *
+     * A refused attempt counts against the account's hourly budget of
+     * searches, as does the search itself — guessing credit ids to read what
+     * Finance refuses is the trial and error that budget exists for.
+     *
      * @throws RentalException
      */
     public function reconcilePayment(
@@ -1199,6 +1203,7 @@ class RentalPaymentService
         if ($receivableId === null || $this->receivables === null) {
             throw new RentalException("Les paiements de cette réservation ne sont pas suivis dans les Finances.");
         }
+        $this->refuseWhenSearchedTooOften($actorUserAccountId);
 
         try {
             $this->receivables->reconcilePayment(
@@ -1211,6 +1216,19 @@ class RentalPaymentService
                 $actorRole
             );
         } catch (\Throwable $e) {
+            // A refused attempt counts against the same hourly budget as a
+            // search: Finance's refusals tell a credit that is reconciled, of
+            // the wrong direction or gone apart, and guessing ids must not be
+            // free. Ids only (SECURITY.md §5).
+            $this->journal->log(
+                'rental',
+                self::SEARCH_JOURNAL_TYPE,
+                'info',
+                'Rapprochement refusé pour ' . $booking->reference,
+                ['booking_id' => $booking->id, 'refused' => true],
+                $actorUserAccountId
+            );
+
             throw new RentalException(
                 UserFacingMessage::from(
                     $e,
