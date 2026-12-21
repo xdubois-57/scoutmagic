@@ -657,6 +657,21 @@ final class ReceivablePaymentTest extends TestCase
         }
     }
 
+    /** The journal says what the ledger holds: the cents attached, not the amount the form carried. */
+    public function testTheJournalRecordsTheCentsActuallyAttachedWithinTheTolerance(): void
+    {
+        $id = $this->receivable(62200, '0909337554');
+        $credit = $this->movement('2027-03-14', 622.50, 'Pour la location', 'J. LAMBERT');
+
+        $this->api->reconcilePayment('rental', $id, $credit, 62250, $this->since, 7);
+
+        $context = $this->pdo->query(
+            "SELECT context FROM event_log WHERE category = 'finance' AND event_type = 'allocation_changed'"
+        )->fetchColumn();
+        $this->assertSame(62200, json_decode((string) $context, true)['amount_cents']);
+        $this->assertSame(62200, $this->allocations->findPair($credit, $id)?->amountCents);
+    }
+
     public function testDetachingTwiceRemovesItOnce(): void
     {
         $id = $this->receivable(62200, '0909337554');

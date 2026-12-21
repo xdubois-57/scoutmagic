@@ -323,7 +323,7 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
             throw new FinanceException("Cette créance n'existe pas.");
         }
 
-        $this->allocations->paymentFromCandidate(
+        $attachedCents = $this->allocations->paymentFromCandidate(
             $receivable,
             $transactionId,
             $amountCents,
@@ -337,7 +337,7 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
             FinanceJournal::ACTION_ALLOCATE,
             $transactionId,
             $receivable->id,
-            $amountCents,
+            $attachedCents,
             $actorUserAccountId
         );
     }
