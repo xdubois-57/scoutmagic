@@ -1326,6 +1326,164 @@ class InstallUpdateHandlerTest extends TestCase
     }
 
     /**
+     * Issue #1938 — runs the manifest step and the copy exactly as handle()
+     * chains them, on a throwaway live tree and a throwaway archive.
+     *
+     * @param array<string, string> $live files of the installed version
+     * @param array<string, string>|null $archive files of the new version; null manifest = none shipped
+     * @param array<string, string> $operatorFiles written to the live tree AFTER its manifest, so in none
+     * @return string the live root
+     */
+    private function updateTreeWith(array $live, ?array $archive, bool $liveHasManifest, string $sourceType = 'release', array $operatorFiles = []): string
+    {
+        $base = sys_get_temp_dir() . '/manifest_update_' . uniqid();
+        $src = $base . '/src';
+        $dest = $base . '/live';
+        foreach ([[$live, $dest], [$archive ?? [], $src]] as [$files, $root]) {
+            foreach ($files as $path => $content) {
+                @mkdir(dirname($root . '/' . $path), 0755, true);
+                file_put_contents($root . '/' . $path, $content);
+            }
+        }
+        @mkdir($src, 0755, true);
+        if ($liveHasManifest) {
+            \Core\Maintenance\FileManifest::write(
+                $dest,
+                \Core\Maintenance\FileManifest::serialize(\Core\Maintenance\FileManifest::build($dest))
+            );
+        }
+        foreach ($operatorFiles as $path => $content) {
+            @mkdir(dirname($dest . '/' . $path), 0755, true);
+            file_put_contents($dest . '/' . $path, $content);
+        }
+        if ($archive !== null && $sourceType === 'release') {
+            \Core\Maintenance\FileManifest::write(
+                $src,
+                \Core\Maintenance\FileManifest::serialize(\Core\Maintenance\FileManifest::build($src))
+            );
+        }
+        $id = $this->updateHistoryRepository->create('1.0.0', '1.1.0', false, $this->userId);
+        $history = $this->updateHistoryRepository->findById($id);
+
+        $prepare = new \ReflectionMethod(InstallUpdateHandler::class, 'prepareFileManifest');
+        $prepare->setAccessible(true);
+        $install = new \ReflectionMethod(InstallUpdateHandler::class, 'installFiles');
+        $install->setAccessible(true);
+        $obsolete = $prepare->invoke($this->handler, $src, $dest, $sourceType, $history, $this->context);
+        $install->invoke($this->handler, $src, $dest);
+        \Core\Maintenance\FileManifest::prune($dest, $obsolete);
+
+        return $dest;
+    }
+
+    public function testAnUpdateDeletesTheFilesAndModulesTheNewVersionNoLongerShips(): void
+    {
+        $dest = $this->updateTreeWith(
+            [
+                'core/App.php' => 'old',
+                'public/legacy.php' => 'x',
+                'modules/gone/module.json' => '{}',
+                'modules/gone/schema.sql' => 'CREATE TABLE gone (id INT);',
+                'storage/keys/master.key' => 'secret',
+            ],
+            ['core/App.php' => 'new'],
+            true
+        );
+
+        $this->assertSame('new', file_get_contents($dest . '/core/App.php'));
+        $this->assertFileDoesNotExist($dest . '/public/legacy.php');
+        $this->assertDirectoryDoesNotExist($dest . '/modules/gone');
+        $this->assertFileExists($dest . '/storage/keys/master.key');
+    }
+
+    /**
+     * The helper above chains the steps by hand; this pins that handle()
+     * chains them the same way — verified before the copy, pruned after it.
+     */
+    public function testHandleVerifiesTheManifestBeforeTheCopyAndPrunesAfterIt(): void
+    {
+        $source = (string) file_get_contents(dirname(__DIR__, 4) . '/core/Maintenance/Task/InstallUpdateHandler.php');
+        $prepare = strpos($source, '$this->prepareFileManifest(');
+        $copy = strpos($source, '$this->installFiles($sourceRoot');
+        $prune = strpos($source, 'FileManifest::prune($basePath');
+
+        $this->assertNotFalse($prepare);
+        $this->assertTrue($prepare < $copy && $copy < $prune, 'verify, then copy, then prune');
+    }
+
+    public function testAnOperatorsOwnFileIsNeverDeletedByAnUpdate(): void
+    {
+        $dest = $this->updateTreeWith(
+            ['core/App.php' => 'old', 'public/legacy.php' => 'x'],
+            ['core/App.php' => 'new'],
+            true,
+            'release',
+            ['public/operator.txt' => 'mine']
+        );
+
+        $this->assertFileDoesNotExist($dest . '/public/legacy.php');
+        $this->assertSame('mine', file_get_contents($dest . '/public/operator.txt'));
+    }
+
+    public function testTheFirstUpdateToAManifestVersionDeletesNothing(): void
+    {
+        $dest = $this->updateTreeWith(['core/App.php' => 'old', 'public/legacy.php' => 'x'], ['core/App.php' => 'new'], false);
+
+        $this->assertFileExists($dest . '/public/legacy.php');
+    }
+
+    public function testAnArchiveWithoutAManifestDeletesNothing(): void
+    {
+        $dest = $this->updateTreeWith(['core/App.php' => 'old', 'public/legacy.php' => 'x'], null, true);
+
+        $this->assertFileExists($dest . '/public/legacy.php');
+    }
+
+    public function testADevelopmentBranchArchiveGetsAManifestGeneratedFromItself(): void
+    {
+        $dest = $this->updateTreeWith(
+            ['core/App.php' => 'old', 'public/legacy.php' => 'x'],
+            ['core/App.php' => 'new'],
+            true,
+            'branch'
+        );
+
+        $this->assertFileDoesNotExist($dest . '/public/legacy.php');
+        $this->assertSame(['core/App.php'], array_keys(\Core\Maintenance\FileManifest::read($dest) ?? []));
+    }
+
+    public function testAnArchiveThatDoesNotMatchItsManifestIsRefusedBeforeAnythingIsCopied(): void
+    {
+        $base = sys_get_temp_dir() . '/manifest_tampered_' . uniqid();
+        mkdir($base . '/src/core', 0755, true);
+        mkdir($base . '/live/core', 0755, true);
+        file_put_contents($base . '/live/core/App.php', 'old');
+        file_put_contents($base . '/src/core/App.php', 'new');
+        \Core\Maintenance\FileManifest::write(
+            $base . '/src',
+            \Core\Maintenance\FileManifest::serialize(\Core\Maintenance\FileManifest::build($base . '/src'))
+        );
+        file_put_contents($base . '/src/core/App.php', 'tampered');
+        $id = $this->updateHistoryRepository->create('1.0.0', '1.1.0', false, $this->userId);
+        $history = $this->updateHistoryRepository->findById($id);
+        $prepare = new \ReflectionMethod(InstallUpdateHandler::class, 'prepareFileManifest');
+        $prepare->setAccessible(true);
+
+        try {
+            $prepare->invoke($this->handler, $base . '/src', $base . '/live', 'release', $history, $this->context);
+            $this->fail('A tampered archive must be refused.');
+        } catch (\Core\Maintenance\UpdateRefusedException $e) {
+            $this->assertStringContainsString('incomplète ou altérée', $e->getMessage());
+        }
+
+        $this->assertSame('old', file_get_contents($base . '/live/core/App.php'));
+        $logged = (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'update_failed' AND level = 'security'"
+        )->fetchColumn();
+        $this->assertSame(1, $logged);
+    }
+
+    /**
      * Issue #1271: an update gives a layout-B site's root `.htaccess` the
      * rules of the new release, and says so — and a site whose file cannot
      * be edited is told in the journal, never failed.

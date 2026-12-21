@@ -994,4 +994,44 @@ final class ReleasePipelineIsWiredTest extends TestCase
         $this->assertStringContainsString('gh attestation verify', $map, 'the map no longer says how the evidence pack is verified');
         $this->assertStringContainsString('never be a `.zip`', $map, 'the map no longer records why the evidence pack is a tarball');
     }
+    /**
+     * Issue #1938: every published archive — release and development channel
+     * alike, both built by scripts/build-artifact.sh — carries
+     * core/files.manifest, and the build refuses to finish without it.
+     */
+    public function testTheArtifactBuildWritesAndRequiresTheFileManifest(): void
+    {
+        $build = self::read('scripts/build-artifact.sh');
+        $this->assertStringContainsString('scripts/build-file-manifest.php', $build);
+        $this->assertStringContainsString('core/files.manifest', $build);
+        $this->assertMatchesRegularExpression(
+            '/missing core\/files\.manifest[^\n]*\n\s*rm -f "\$\{ARTIFACT\}"\n\s*exit 1/',
+            $build,
+            'the build no longer fails when the manifest is missing from the archive'
+        );
+        $this->assertStringContainsString('build-artifact.sh', self::read(self::RELEASE_SCRIPT));
+    }
+
+    public function testTheManifestScriptDescribesExactlyTheTreeItIsGiven(): void
+    {
+        $dir = sys_get_temp_dir() . '/manifest_script_' . uniqid();
+        mkdir($dir . '/core', 0755, true);
+        mkdir($dir . '/storage', 0755, true);
+        file_put_contents($dir . '/core/App.php', 'a');
+        file_put_contents($dir . '/storage/secret', 's');
+        file_put_contents($dir . '/VERSION', '1.0.0');
+
+        exec('php ' . escapeshellarg(dirname(__DIR__, 2) . '/scripts/build-file-manifest.php') . ' ' . escapeshellarg($dir), $out, $code);
+        $manifest = file_get_contents($dir . '/core/files.manifest');
+
+        $this->assertSame(0, $code);
+        $this->assertSame("scoutmagic-files-v1\n" . hash('sha256', 'a') . "  core/App.php\n", $manifest);
+
+        foreach (['core/files.manifest', 'core/App.php', 'storage/secret', 'VERSION'] as $f) {
+            unlink($dir . '/' . $f);
+        }
+        rmdir($dir . '/core');
+        rmdir($dir . '/storage');
+        rmdir($dir);
+    }
 }
