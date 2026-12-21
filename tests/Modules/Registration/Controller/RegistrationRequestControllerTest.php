@@ -466,6 +466,27 @@ class RegistrationRequestControllerTest extends TestCase
         $this->assertStringNotContainsString("demandes/{$id}/withdraw", $body);
     }
 
+    public function testAPastYearRequestCannotBeLinkedAndEncoded(): void
+    {
+        $id = $this->pastYearRequest();
+        RegistrationTestHelper::insertMember($this->pdo, 'M1');
+
+        $this->controller->link(
+            new Request(
+                'POST',
+                "/config/inscriptions/demandes/{$id}/link",
+                [],
+                $this->csrfBody(['desk_id' => 'M1']),
+                [],
+                []
+            ),
+            ['id' => (string) $id]
+        );
+
+        $this->assertSame('pending', $this->requestRepository->findById($id)->status);
+        $this->assertStringContainsString('année passée', \Core\Http\FlashMessage::get()['message'] ?? '');
+    }
+
     public function testNoDecisionEmailLeavesForAPastYearRequest(): void
     {
         $id = $this->pastYearRequest('accepted');
@@ -498,6 +519,8 @@ class RegistrationRequestControllerTest extends TestCase
         )->getBody();
 
         $this->assertStringContainsString('data-earlier-refusal', $withRefusal);
+        // No decision date is recorded for it: the filing date is never given as the refusal's.
+        $this->assertStringContainsString('a été refusée : cette demande', $withRefusal);
         $this->assertStringNotContainsString('data-earlier-refusal', $alone);
     }
 

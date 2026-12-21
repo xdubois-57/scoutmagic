@@ -1028,15 +1028,20 @@ class RegistrationRequestRepository
     }
 
     /**
-     * When a request of the same child, filed earlier in the same year, was
-     * refused (issue #1936): what the fiche says under a request the
-     * automatic acceptance leaves to a person. A refused later duplicate
-     * does not count. Null when none was.
+     * Whether a request of the same child, filed earlier in the same year,
+     * was refused (issue #1936): what the fiche says under a request the
+     * automatic acceptance leaves to a person, and what the acceptance
+     * re-checks once the request is locked. A refused later duplicate does
+     * not count. `at` is the date of that decision, null when none is
+     * recorded (an imported refusal): the filing date would be a wrong
+     * answer to « refusée le … ».
+     *
+     * @return array{at: ?\DateTimeImmutable}|null null when there is none
      */
-    public function findEarlierRefusalAt(RegistrationRequest $request): ?\DateTimeImmutable
+    public function findEarlierRefusal(RegistrationRequest $request): ?array
     {
         $stmt = $this->pdo->prepare(
-            "SELECT MAX(COALESCE(x.decided_at, x.received_at))
+            "SELECT COUNT(*), MAX(x.decided_at)
              FROM registration_requests r
              JOIN registration_requests x ON x.scout_year_id = r.scout_year_id
                  AND x.name_dob_blind_index = r.name_dob_blind_index AND x.status = 'refused'
@@ -1044,9 +1049,12 @@ class RegistrationRequestRepository
              WHERE r.id = ?"
         );
         $stmt->execute([$request->id]);
-        $value = $stmt->fetchColumn();
+        $row = $stmt->fetch(\PDO::FETCH_NUM);
+        if ($row === false || (int) $row[0] === 0) {
+            return null;
+        }
 
-        return DateInput::fromStorage(is_string($value) ? $value : null);
+        return ['at' => DateInput::fromStorage(is_string($row[1]) ? $row[1] : null)];
     }
 
     /**

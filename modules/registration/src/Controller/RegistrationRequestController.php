@@ -277,6 +277,14 @@ class RegistrationRequestController extends AbstractController
             return $guard;
         }
 
+        try {
+            // Encoding a request is a decision too: not on a past year (issue #1936).
+            $this->decisionService->assertDecidableYear($registrationRequest);
+        } catch (RegistrationException $e) {
+            FlashMessage::set('error', $e->getMessage());
+            return $this->redirectToFiche($registrationRequest->id);
+        }
+
         $deskId = trim((string) $request->getBody('desk_id', ''));
         $member = $deskId !== '' ? $this->memberRepository->findByDeskId($deskId) : null;
         if ($member === null) {
@@ -403,8 +411,8 @@ class RegistrationRequestController extends AbstractController
 
         // Only a request still waiting for a decision is concerned (issue #1936).
         $pending = \Modules\Registration\Repository\RegistrationRequest::STATUS_PENDING;
-        $earlierRefusalAt = $registrationRequest->status === $pending
-            ? $this->requestRepository->findEarlierRefusalAt($registrationRequest)
+        $earlierRefusal = $registrationRequest->status === $pending
+            ? $this->requestRepository->findEarlierRefusal($registrationRequest)
             : null;
 
         $linkedMemberYearId = null;
@@ -434,7 +442,7 @@ class RegistrationRequestController extends AbstractController
             'siblings' => $this->siblingDetails($registrationRequest, $scoutYearLabel),
             'visible_status' => $this->statusService->visibleStatus($registrationRequest),
             // A past year is consultation only (issue #1936): no button.
-            'earlier_refusal_at' => $earlierRefusalAt,
+            'earlier_refusal' => $earlierRefusal,
             'decidable' => $this->decisionService->isDecidableYear($registrationRequest->scoutYearId),
             // « E-mail de décision » (issue #843, IT-08): null while the
             // request holds no decision, and the block is then absent.

@@ -39,8 +39,8 @@
                     </p>
                 {% endif %}
 
-                {% if earlier_refusal_at %}
-                    <p class="small mb-3" data-earlier-refusal>Une demande précédente pour cet enfant a été refusée le {{ earlier_refusal_at|date_fr }} : cette demande n'est pas acceptée automatiquement, elle attend une décision.</p>
+                {% if earlier_refusal %}
+                    <p class="small mb-3" data-earlier-refusal>Une demande précédente pour cet enfant a été refusée{% if earlier_refusal.at %} le {{ earlier_refusal.at|date_fr }}{% endif %} : cette demande n'est pas acceptée automatiquement, elle attend une décision.</p>
                 {% endif %}
                 {% if not decidable %}
                     <p class="text-body-secondary small mb-0" data-past-year>Cette demande appartient à une année passée : elle se consulte seulement.</p>
@@ -217,7 +217,7 @@
 
         {% if email_panel %}{% include '@registration/_decision_email.html.twig' with { panel: email_panel, r: r, auto_send_enabled: auto_send_enabled, decidable: decidable } only %}{% endif %}
 
-        {% if r.status != 'encoded' %}
+        {% if r.status != 'encoded' and decidable %}
             <div class="card mb-4">
                 <div class="card-body">
                     <h2 class="h5 mb-3">Lier à un membre Desk</h2>
