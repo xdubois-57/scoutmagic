@@ -9,8 +9,9 @@
   asking first with the transfer it names; it posts without JavaScript's
   help (`data-async="off"`), so the page comes back whole, the dialog
   closed. The amount travels back as the search found it: Finance checks
-  again that the credit is of exactly that amount, and attaches it whole
-  (Q1).
+  again that the credit is of exactly that amount, and attaches what the
+  booking still expects (the whole transfer for a treasurer or an
+  administrator, Q1).
 
   Requires `asset`, `booking`, `booking_page`, `amount_cents`,
   `candidates` (list<Finance\Api\PaymentCandidate>), `transfer_since`
@@ -43,7 +44,7 @@
                     {% set question = 'Rapprocher ce virement de ' ~ candidate.amountCents|money_cents ~ ' ('
                         ~ (candidate.counterpartyName ? candidate.counterpartyName ~ ', ' : '')
                         ~ candidate.date|date_fr ~ ') de ' ~ booking.reference
-                        ~ ' ? Il compte en entier comme un paiement de la réservation. '
+                        ~ ' ? Il compte comme un paiement de la réservation, à hauteur de ce qu\'elle attend encore. '
                         ~ 'Aucun e-mail n\'est envoyé.' %}
                     <tr data-transfer-candidate>
                         <td class="text-nowrap">{{ candidate.date|date_fr }}</td>

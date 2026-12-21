@@ -1172,9 +1172,10 @@ class RentalPaymentService
 
     /**
      * « Rapprocher un virement »: records one candidate credit as a
-     * payment of this booking — **the whole transfer, even beyond what is
-     * still due** (Q1): the excess reads as an overpayment until a
-     * validated final settlement charges the damage it paid. Finance
+     * payment of this booking — **what it still expects**, and for a
+     * treasurer or an administrator the whole transfer, even beyond what is
+     * still due (Q1): the excess reads as an overpayment until a validated
+     * final settlement charges the damage it paid. Finance
      * checks everything again under its locks (account, direction,
      * amount, date, reconciled with nothing, no communication), and its
      * refusal, written for the person in front of the booking, is passed

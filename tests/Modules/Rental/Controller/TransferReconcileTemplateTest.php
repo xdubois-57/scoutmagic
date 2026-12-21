@@ -78,8 +78,9 @@ final class TransferReconcileTemplateTest extends TestCase
         $this->assertStringNotContainsString('Communication libre', $html);
         $this->assertSame(1, substr_count($html, 'Nom non affiché'));
         $this->assertStringContainsString(
-            'data-confirm="Rapprocher ce virement de 1 000,00 € (ETHIAS SA, 14/03/2027) de LOC-A2B3C4 ? Il compte en '
-            . 'entier comme un paiement de la réservation. Aucun e-mail n&#039;est envoyé."',
+            'data-confirm="Rapprocher ce virement de 1 000,00 € (ETHIAS SA, 14/03/2027) de LOC-A2B3C4 ? Il compte '
+            . 'comme un paiement de la réservation, à hauteur de ce qu&#039;elle attend encore. '
+            . 'Aucun e-mail n&#039;est envoyé."',
             $html
         );
         // Without a counterparty, the date alone.
