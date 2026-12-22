@@ -402,6 +402,19 @@ final class HostHealth
             $unbounded[] = 'le PHP du cron';
         }
 
+        // Never measured is not « all bounded »: the cron is where video runs.
+        $cron = $facts->cronExecution;
+        if ($unbounded === [] && ($cron === null || ($cron->shellWorks && $cron->commandsBounded === null))) {
+            return new HostCheck(
+                'command_time_limit',
+                $label,
+                HostCheck::STATE_DEGRADED,
+                'Pas encore vérifié pour le PHP du cron',
+                $consequence,
+                'Attendre le prochain passage du cron (ligne « Tâche cron » ci-dessus).'
+            );
+        }
+
         return new HostCheck(
             'command_time_limit',
             $label,

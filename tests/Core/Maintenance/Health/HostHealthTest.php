@@ -553,7 +553,8 @@ final class HostHealthTest extends TestCase
         ?bool $pdfProcOpen = true,
         ?string $pdfBackend = 'ghostscript',
         ?bool $pdfTextIsolated = true,
-        ?bool $pdfRasterBounded = true
+        ?bool $pdfRasterBounded = true,
+        ?bool $commandsBounded = true
     ): CronExecutionFacts {
         return new CronExecutionFacts(
             $probedAt,
@@ -568,7 +569,8 @@ final class HostHealthTest extends TestCase
             $pdfBackend,
             null,
             $pdfTextIsolated,
-            $pdfRasterBounded
+            $pdfRasterBounded,
+            $commandsBounded
         );
     }
 
@@ -632,6 +634,16 @@ final class HostHealthTest extends TestCase
 
         $this->assertSame(HostCheck::STATE_DEGRADED, $line->state);
         $this->assertStringContainsString('PHP du cron', $line->status);
+    }
+
+    public function testACronNeverMeasuredIsNotSaidToBeBounded(): void
+    {
+        foreach ([null, self::cron(commandsBounded: null)] as $cron) {
+            $line = $this->line('command_time_limit', $this->facts(cronExecution: $cron, defaultCron: false));
+
+            $this->assertSame(HostCheck::STATE_DEGRADED, $line->state);
+            $this->assertStringContainsString('Pas encore vérifié', $line->status);
+        }
     }
 
     public function testCommandsUnderATimeLimitAreNotReported(): void
