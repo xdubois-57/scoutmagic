@@ -36,7 +36,9 @@ use Modules\InboundMail\Api\MessageLink;
  * `Api\CandidateAttachment` carries metadata and no bytes, so if that part
  * ever became an attachment instead, this consumer would go silently
  * blind. The third part, the returned message or its headers, reaches the
- * body the same way, and with it the {@see SendMarker} a report must cite.
+ * body the same way, and with it the {@see SendMarker} a report must cite —
+ * a server that NAMES those parts included, which `MimeMessageParser`
+ * provides for inside a `multipart/report`.
  * `Tests\Core\Mail\Feedback\Bounce\BounceConsumerTest` pins it.
  *
  * **It claims nothing.** A bounce is recorded against an address and then

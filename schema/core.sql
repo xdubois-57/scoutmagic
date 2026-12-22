@@ -2434,10 +2434,11 @@ CREATE TABLE IF NOT EXISTS mail_dmarc_reports (
     -- interesting part when somebody has just changed it.
     policy VARCHAR(16) NOT NULL,
     received_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    -- Whether the receiving server vouched for whoever sent the report
-    -- (issue #1920): anybody can post one naming this domain. Shown, never
-    -- a condition. NULL for a report received before this was recorded.
-    sender_verified TINYINT(1) NULL,
+    -- The domain the receiving server proved the report came from, '' when
+    -- it proved none (issue #1920): anybody can post one naming this domain
+    -- and call themselves google.com. Shown, never a condition, and what the
+    -- day's ceiling is counted by. NULL for a report received before this.
+    sender_domain VARCHAR(255) NULL,
     UNIQUE INDEX idx_mdr_identity (organisation, report_id),
     -- The day's ceiling is counted on arrival (DmarcConsumer).
     INDEX idx_mdr_received (received_at),

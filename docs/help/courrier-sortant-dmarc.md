@@ -49,7 +49,7 @@ rien à faire. Un badge « Autre » veut dire que nous ne l'avons pas
 reconnu — ce qui ne veut pas dire malveillant.
 
 « Expéditeur non vérifié » : rien ne prouve que ce rapport vient du
-fournisseur annoncé. Un rapport sur un autre domaine est ignoré.
+fournisseur annoncé. « Envoyé depuis » donne le domaine prouvé. Un rapport sur un autre domaine est ignoré.
 
 ## Le piège, avant de durcir
 

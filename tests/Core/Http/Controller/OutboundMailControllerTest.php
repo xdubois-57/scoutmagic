@@ -1617,10 +1617,14 @@ class OutboundMailControllerTest extends TestCase
 
         $this->assertStringContainsString($badge, (string) $this->controller->dmarc($this->getRequest(), [])->getBody());
 
-        $this->pdo->exec('UPDATE mail_dmarc_reports SET sender_verified = 1');
+        $this->pdo->exec('UPDATE mail_dmarc_reports SET sender_domain = \'fournisseur.example\'');
 
         $this->assertStringNotContainsString(
             $badge,
+            (string) $this->controller->dmarc($this->getRequest(), [])->getBody()
+        );
+        $this->assertStringContainsString(
+            'Envoyé depuis fournisseur.example',
             (string) $this->controller->dmarc($this->getRequest(), [])->getBody()
         );
     }

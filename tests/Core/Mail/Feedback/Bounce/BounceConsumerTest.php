@@ -663,6 +663,30 @@ class BounceConsumerTest extends TestCase
         $this->assertNull($this->states->find('parent@exemple.be'));
     }
 
+    /**
+     * Exchange and others name the parts of their report, which makes
+     * attachments of them. Read as such, a genuine bounce would lose its
+     * marker — and be refused without a word.
+     */
+    public function testABounceWhosePartsAreNamedIsReadLikeAnyOther(): void
+    {
+        $named = str_replace(
+            ["Content-Type: message/rfc822\r\n", "Content-Type: message/delivery-status\r\n"],
+            [
+                "Content-Type: message/rfc822; name=\"message.eml\"\r\n",
+                "Content-Type: message/delivery-status; name=\"details.txt\"\r\n"
+                    . "Content-Disposition: attachment; filename=\"details.txt\"\r\n",
+            ],
+            $this->withMarkers(self::bounceMessage())
+        );
+        $parsed = (new MimeMessageParser(new BulkMailDetector()))->parse($named, 1, 'INBOX');
+        $this->assertCount(2, $parsed->attachments);
+
+        $this->consumer->analyze($this->candidateFrom($parsed->bodyText));
+
+        $this->assertSame(1, $this->states->find('parent@exemple.be')?->failures);
+    }
+
     /** A marker read in one's own mail is worth nothing against somebody else. */
     public function testAMarkerIssuedToAnotherRecipientProvesNothing(): void
     {

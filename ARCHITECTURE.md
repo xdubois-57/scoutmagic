@@ -5988,11 +5988,13 @@ question: **who sends in this unit's name, and does it authenticate.**
 kept only when `policy_published/domain` is the sending domain or a parent of
 it (`MailIdentity::isReportedDomain()` — a subdomain without a policy is
 reported under its parent). One report writes 1 000 lines at most, and a day
-5 000 from verified senders and 1 000 from the others, counted apart so that
-a stranger cannot use up the providers' share. And `sender_verified` keeps
-the receiving server's verdict on the sender (#1121), shown beside the
-report as « Expéditeur non vérifié » and never a condition: a mailbox
-provider that writes no verdict would lose the unit every report. Refusals
+1 000 per proven sending domain (its last two labels), 1 000 for all the
+unverified senders together and 10 000 in all. Per domain, because
+« verified » only says a sender writes from where they claim: any ordinary
+mailbox is verified, and a common share would be a stranger's to use up. And
+`sender_domain` keeps that proven domain (#1121), shown beside the name the
+report gives itself, or « Expéditeur non vérifié »; never a condition: a
+mailbox provider that writes no verdict would lose the unit every report. Refusals
 are journaled once a day per reason (`mail_dmarc_report_foreign`,
 `mail_dmarc_report_over_quota`).
 

@@ -75,12 +75,21 @@ final class DmarcConsumer implements MessageConsumerInterface, PayloadConsumerIn
     public const MAX_PAYLOAD_BYTES = 2 * 1024 * 1024;
 
     /**
-     * How many source lines a day may add, from verified senders and from
-     * the others (issue #1920). A unit receives a few dozen; the
-     * unverified share is the smaller one because anybody can fill it.
+     * How many source lines a day may add, per sending domain the receiving
+     * server vouched for, and for all the unverified senders together
+     * (issue #1920). A unit receives a few dozen.
+     *
+     * Per domain and not « verified » as a whole: a verified sender is only
+     * somebody who writes from where they say, so any ordinary mailbox is
+     * one, and a common share would be theirs to use up.
      */
-    public const DAILY_LINES_VERIFIED = 5000;
-    public const DAILY_LINES_UNVERIFIED = 1000;
+    public const DAILY_LINES_PER_SENDER = 1000;
+
+    /**
+     * And for everybody, so that the table stays bounded whatever the number
+     * of domains somebody owns: far above what real reporters send.
+     */
+    public const DAILY_LINES_TOTAL = 10000;
 
     /**
      * @param MailIdentity $identity which domain this site sends from. A
@@ -131,7 +140,7 @@ final class DmarcConsumer implements MessageConsumerInterface, PayloadConsumerIn
                     continue;
                 }
 
-                $this->keep($report, $message->senderVerified, $now);
+                $this->keep($report, self::provenDomainOf($message), $now);
             }
         }
 
@@ -147,7 +156,7 @@ final class DmarcConsumer implements MessageConsumerInterface, PayloadConsumerIn
      * nom » (issue #1920). Then the day's share, counted whole: a report cut
      * to what is left of it would show figures nobody sent.
      */
-    private function keep(DmarcReport $report, bool $senderVerified, \DateTimeImmutable $now): void
+    private function keep(DmarcReport $report, string $senderDomain, \DateTimeImmutable $now): void
     {
         if (!$this->identity->isReportedDomain($report->domain)) {
             $this->journalRefusal(
@@ -165,21 +174,24 @@ final class DmarcConsumer implements MessageConsumerInterface, PayloadConsumerIn
             return;
         }
 
-        $ceiling = $senderVerified ? self::DAILY_LINES_VERIFIED : self::DAILY_LINES_UNVERIFIED;
-        $received = $this->reports->linesReceivedSince($now->modify('-1 day'), $senderVerified);
-        if ($received + count($report->records) > $ceiling) {
+        $since = $now->modify('-1 day');
+        $lines = count($report->records);
+        if (
+            $this->reports->linesReceivedSince($since, $senderDomain) + $lines > self::DAILY_LINES_PER_SENDER
+            || $this->reports->linesReceivedSince($since) + $lines > self::DAILY_LINES_TOTAL
+        ) {
             $this->journalRefusal(
                 'mail_dmarc_report_over_quota',
                 'Rapport DMARC ignoré : trop de lignes reçues en vingt-quatre heures',
-                ['lines' => count($report->records), 'ceiling' => $ceiling, 'sender_verified' => $senderVerified],
+                ['lines' => $lines, 'sender_verified' => $senderDomain !== ''],
                 $now
             );
 
             return;
         }
 
-        if ($this->reports->record($report, $now, $senderVerified)) {
-            $this->journalReport($report, $senderVerified);
+        if ($this->reports->record($report, $now, $senderDomain)) {
+            $this->journalReport($report, $senderDomain !== '');
         }
     }
 
@@ -198,6 +210,24 @@ final class DmarcConsumer implements MessageConsumerInterface, PayloadConsumerIn
         }
 
         $this->journal?->log('core', $type, 'warning', $description, $context);
+    }
+
+    /**
+     * The domain the report really came from, or '' when the receiving
+     * server vouched for none.
+     *
+     * Its last two labels: whoever owns `exemple.net` can write from as many
+     * subdomains as they like, and each would otherwise be a new sender.
+     * Reporters under one shared suffix (`co.uk`) then share a ceiling,
+     * which is the harmless way to be wrong without a Public Suffix List.
+     */
+    private static function provenDomainOf(CandidateMessage $message): string
+    {
+        if (!$message->senderVerified) {
+            return '';
+        }
+
+        return implode('.', array_slice(explode('.', MailIdentity::domainOf($message->fromEmail)), -2));
     }
 
     /** The domain a stranger typed, only when it is one. */

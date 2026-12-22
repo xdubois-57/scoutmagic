@@ -94,7 +94,8 @@ class MimeMessageParser
         int $depth,
         string &$bodyText,
         string &$bodyHtml,
-        array &$attachments
+        array &$attachments,
+        bool $inReport = false
     ): void {
         if ($depth > self::MAX_DEPTH) {
             return;
@@ -120,7 +121,8 @@ class MimeMessageParser
                     $depth + 1,
                     $bodyText,
                     $bodyHtml,
-                    $attachments
+                    $attachments,
+                    str_starts_with($contentType, 'multipart/report')
                 );
             }
 
@@ -143,6 +145,9 @@ class MimeMessageParser
                 isInline: $disposition === 'inline',
                 contentId: self::nullIfEmpty(trim(self::header($headers, 'content-id'), '<> '))
             );
+            if ($inReport) {
+                self::appendBody($bodyText, self::reportTextOf($contentType, $headers, $body));
+            }
 
             return;
         }
@@ -158,6 +163,29 @@ class MimeMessageParser
         // Content-Type is text/plain, and treating an unknown one as text
         // keeps a badly-built message readable.
         self::appendBody($bodyText, $decoded);
+    }
+
+    /**
+     * What a bounce says in a part its server chose to name.
+     *
+     * `Content-Type: message/rfc822; name="message.eml"` is as common as the
+     * unnamed form, and it makes an attachment of the very part a bounce is
+     * read from: consumers see the text of a message and no attachment's
+     * bytes. So the report itself, and the HEADERS of the message returned —
+     * never its content — join the text like their unnamed twins (issue
+     * #1920). Inside a `multipart/report` only: a message somebody forwards
+     * as an attachment stays one.
+     *
+     * @param array<string, string> $headers
+     */
+    private static function reportTextOf(string $contentType, array $headers, string $body): string
+    {
+        return match (self::parameterlessValue($contentType)) {
+            'message/delivery-status' => self::decodeBody($headers, $body),
+            'message/rfc822', 'message/global', 'text/rfc822-headers'
+                => self::splitHeadersAndBody(ltrim(self::decodeBody($headers, $body)))[0],
+            default => '',
+        };
     }
 
     private static function appendBody(string &$target, string $addition): void

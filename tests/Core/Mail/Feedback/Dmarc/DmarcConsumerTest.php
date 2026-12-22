@@ -52,10 +52,10 @@ class DmarcConsumerTest extends TestCase
         return (int) $statement->fetchColumn();
     }
 
-    private function receive(string $xml, bool $senderVerified = false): void
+    private function receive(string $xml, bool $senderVerified = false, string $from = 'noreply@google.com'): void
     {
         $this->consumer->analyzePayloads(
-            $this->candidate($senderVerified),
+            $this->candidate($senderVerified, $from),
             [$this->payload($xml, 'application/xml')]
         );
     }
@@ -120,13 +120,12 @@ class DmarcConsumerTest extends TestCase
     }
 
     /**
-     * The day's share of the unverified senders is spent, and the providers'
-     * own is untouched: otherwise a stranger would only have to fill the day
-     * to have the genuine reports refused.
+     * A stranger's share is spent, and the providers' own is untouched:
+     * otherwise filling the day would have the genuine reports refused.
      */
-    public function testStrangersCannotUseUpTheDayOfTheVerifiedReporters(): void
+    public function testUnverifiedStrangersCannotUseUpTheShareOfTheReporters(): void
     {
-        $this->receive(self::xmlWithLines('r-1', DmarcConsumer::DAILY_LINES_UNVERIFIED));
+        $this->receive(self::xmlWithLines('r-1', DmarcConsumer::DAILY_LINES_PER_SENDER));
         $this->receive(self::xml('r-2'));
         $this->receive(self::xml('r-3'));
 
@@ -141,19 +140,45 @@ class DmarcConsumerTest extends TestCase
         $this->assertSame(2, $this->scalar('SELECT COUNT(*) FROM mail_dmarc_reports'));
     }
 
-    public function testTheReportRemembersWhetherItsSenderWasVerified(): void
+    /**
+     * **Nor can a verified one.** An ordinary authenticated mailbox is
+     * verified too, and whoever owns a domain owns its subdomains.
+     */
+    public function testAnAuthenticatedStrangerOnlyUsesUpTheirOwnDomainsShare(): void
+    {
+        $this->receive(self::xmlWithLines('r-1', DmarcConsumer::DAILY_LINES_PER_SENDER), true, 'x@a.pirate.example');
+        $this->receive(self::xml('r-2'), true, 'x@b.pirate.example');
+        $this->assertSame(1, $this->scalar('SELECT COUNT(*) FROM mail_dmarc_reports'));
+
+        $this->receive(self::xml('r-3'), true);
+
+        $this->assertSame(2, $this->scalar('SELECT COUNT(*) FROM mail_dmarc_reports'));
+    }
+
+    public function testTheTableStaysBoundedHoweverManyDomainsWrite(): void
+    {
+        $full = intdiv(DmarcConsumer::DAILY_LINES_TOTAL, DmarcConsumer::DAILY_LINES_PER_SENDER);
+        for ($i = 0; $i <= $full; $i++) {
+            $this->receive(
+                self::xmlWithLines("r-$i", DmarcConsumer::DAILY_LINES_PER_SENDER),
+                true,
+                "x@pirate-$i.example"
+            );
+        }
+
+        $this->assertSame($full, $this->scalar('SELECT COUNT(*) FROM mail_dmarc_reports'));
+    }
+
+    public function testTheReportRemembersWhereItWasProvenToComeFrom(): void
     {
         $this->receive(self::xml('r-1'));
-        $this->receive(self::xml('r-2'), true);
-        // Received before the column existed: accused of nothing.
-        $this->receive(self::xml('r-0'));
-        $this->pdo->exec("UPDATE mail_dmarc_reports SET sender_verified = NULL WHERE report_id = 'r-0'");
+        $this->receive(self::xml('r-2'), true, 'noreply@mail.google.com');
 
         $reports = (new DmarcReportRepository($this->pdo))->reportsSince(new \DateTimeImmutable('2026-01-01'));
 
-        $flags = array_column($reports, 'sender_unverified');
-        sort($flags);
-        $this->assertSame([false, false, true], $flags);
+        $domains = array_column($reports, 'sender_domain');
+        sort($domains);
+        $this->assertSame(['', 'google.com'], $domains);
     }
 
     private static function xml(string $reportId = 'r-1'): string
@@ -171,12 +196,15 @@ class DmarcConsumerTest extends TestCase
         XML;
     }
 
-    private function candidate(bool $senderVerified = false): CandidateMessage
+    private function candidate(
+        bool $senderVerified = false,
+        string $from = 'noreply-dmarc-support@google.com'
+    ): CandidateMessage
     {
         return new CandidateMessage(
             mailboxId: 1,
             subject: 'Report domain: unite.be',
-            fromEmail: 'noreply-dmarc-support@google.com',
+            fromEmail: $from,
             fromName: null,
             messageId: 'r@google.com',
             inReplyTo: null,
