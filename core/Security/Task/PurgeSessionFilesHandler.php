@@ -194,10 +194,12 @@ class PurgeSessionFilesHandler implements TaskHandlerInterface
             if ($stat === false || !$this->mayBeStale($stat['mtime'], $stat['size'], $now)) {
                 return false;
             }
-            if ($now - $stat['mtime'] <= SessionManager::COOKIE_LIFETIME_SECONDS
-                && !self::isPassing((string) stream_get_contents($file))
-            ) {
-                return false;
+            if ($now - $stat['mtime'] <= SessionManager::COOKIE_LIFETIME_SECONDS) {
+                // A file that could not be read whole proves nothing: kept.
+                $data = stream_get_contents($file);
+                if ($data === false || strlen($data) !== $stat['size'] || !self::isPassing($data)) {
+                    return false;
+                }
             }
 
             return @unlink($path);

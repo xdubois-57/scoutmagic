@@ -1829,7 +1829,8 @@ class NotificationService
      * the devices after it.
      *
      * @param array<string, PushSubscription> $queued plaintext endpoint => its device
-     * @param array<array-key, true> $reported filled with the endpoints answered
+     * @param array<array-key, bool> $reported filled with the endpoints answered,
+     *        true for those the push service accepted
      * @return OwedDevices|\Throwable|null the devices left for lack of budget, the
      *         library's refusal, or null when every device was answered
      */
@@ -1847,7 +1848,7 @@ class NotificationService
                     $takingOn = false;
                     continue;
                 }
-                $reported[$endpoint] = true;
+                $reported[$endpoint] = (bool) $report->isSuccess();
                 $this->recordPushReport($report, $subscription->id);
 
                 if (count($reported) < count($queued) && !$shouldContinue()) {
@@ -1869,9 +1870,10 @@ class NotificationService
     /**
      * The devices of a refused batch that no key explains, each alone: the
      * one the library refuses is then the one to blame. Only when another
-     * of them goes through, though — a refusal that hits every device is
-     * the installation's (a VAPID key, say), and counting it against them
-     * would purge every subscription of the site.
+     * of them is delivered, though — when nothing gets through, the fault
+     * may be the installation's (a VAPID key, say), and counting it against
+     * them would purge every subscription of the site. With a single device
+     * left there is nothing to compare it with: nothing is sent again.
      *
      * @param array<string, PushSubscription> $devices
      * @return OwedDevices|null the devices left for lack of budget
@@ -1889,7 +1891,7 @@ class NotificationService
         }
 
         $refused = [];
-        $answered = false;
+        $delivered = false;
         $owed = null;
         while ($devices !== []) {
             $device = array_splice($devices, 0, 1);
@@ -1900,8 +1902,8 @@ class NotificationService
             $outcome = $this->flushQueued($device, $reported, $shouldContinue);
             if ($outcome instanceof \Throwable) {
                 $refused[] = [reset($device), $outcome];
-            } else {
-                $answered = true;
+            } elseif (in_array(true, $reported, true)) {
+                $delivered = true;
             }
             if ($devices !== [] && !$shouldContinue()) {
                 $owed = self::owedFor($devices);
@@ -1909,7 +1911,7 @@ class NotificationService
             }
         }
 
-        if (!$answered) {
+        if (!$delivered) {
             $this->journalPushFlushFailed($failure);
 
             return $owed;

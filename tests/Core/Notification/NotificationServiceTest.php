@@ -822,15 +822,21 @@ class NotificationServiceTest extends TestCase
      * @param list<string> $badEndpoints
      * @param list<string> $sent filled with the endpoints that were sent
      * @param list<string> $queued the library's queue
+     * @param list<string> $rejectedEndpoints sent, but turned away by the push service
      */
-    private function libraryThatCannotDecode(array $badEndpoints, array &$sent, array &$queued): void
+    private function libraryThatCannotDecode(
+        array $badEndpoints,
+        array &$sent,
+        array &$queued,
+        array $rejectedEndpoints = []
+    ): void
     {
         $this->webPush->method('queueNotification')
             ->willReturnCallback(function ($subscription) use (&$queued): void {
                 $queued[] = $subscription->getEndpoint();
             });
         $this->webPush->method('flush')->willReturnCallback(
-            function () use (&$queued, &$sent, $badEndpoints): \Generator {
+            function () use (&$queued, &$sent, $badEndpoints, $rejectedEndpoints): \Generator {
                 $batch = $queued;
                 $queued = [];
                 if (array_intersect($batch, $badEndpoints) !== []) {
@@ -840,7 +846,7 @@ class NotificationServiceTest extends TestCase
                     $sent[] = $endpoint;
                     $report = $this->createStub(MessageSentReport::class);
                     $report->method('getEndpoint')->willReturn($endpoint);
-                    $report->method('isSuccess')->willReturn(true);
+                    $report->method('isSuccess')->willReturn(!in_array($endpoint, $rejectedEndpoints, true));
                     yield $report;
                 }
             }
@@ -988,6 +994,30 @@ class NotificationServiceTest extends TestCase
         $this->assertSame([], $sent);
         $this->assertSame(0, $this->subscriptionRepository->findById($first)?->failureCount);
         $this->assertSame(0, $this->subscriptionRepository->findById($second)?->failureCount);
+        $this->assertSame([], $this->journalContexts('push_subscription_unusable'));
+        $this->assertCount(1, $this->journalContexts('push_flush_failed'));
+    }
+
+    /** An answer is not a delivery: with nothing accepted, the refused device pays for nothing. */
+    public function testARefusalBesideADeviceThatIsNotDeliveredCountsAgainstNone(): void
+    {
+        $userId = $this->createUserAccount();
+        $rejected = $this->createUsableDevice($userId, 'https://93.184.216.34/rejected');
+        $bad = $this->createUsableDevice($userId, 'https://93.184.216.34/bad');
+        $notificationId = $this->notificationRepository->create($userId, null, 'core.system', 'A', 'B', null);
+        $sent = [];
+        $queued = [];
+        $this->libraryThatCannotDecode(
+            ['https://93.184.216.34/bad'],
+            $sent,
+            $queued,
+            ['https://93.184.216.34/rejected']
+        );
+
+        $this->service->sendPushForNotifications([$notificationId], fn() => true);
+
+        $this->assertSame(0, $this->subscriptionRepository->findById($bad)?->failureCount);
+        $this->assertSame(1, $this->subscriptionRepository->findById($rejected)?->failureCount);
         $this->assertSame([], $this->journalContexts('push_subscription_unusable'));
         $this->assertCount(1, $this->journalContexts('push_flush_failed'));
     }
