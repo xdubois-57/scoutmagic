@@ -5906,6 +5906,10 @@ class RentalManagementControllerTest extends TestCase
         $staff = $this->templateDocumentPage('contrat');
         $this->assertStringContainsString('Ancienne clause', $staff);
         $this->assertStringContainsString('Voir ce qui a changé', $staff);
+
+        // A superadmin who is on no staff list holds the same authority (#1355).
+        $this->loginAsSuperAdmin();
+        $this->assertStringContainsString('Ancienne clause', $this->templateDocumentPage('contrat'));
     }
 
     // ── The Gabarits page as a list (#708, IT-10) ───────────────────────

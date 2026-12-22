@@ -3454,7 +3454,7 @@ class RentalManagementController extends AbstractController
             return null;
         }
 
-        $readable = $this->authorizationService->isUnitStaff(AuthSession::getEmail(), $this->scoutYearId());
+        $readable = $this->authorizationService->hasUnitWideAuthority(AuthSession::getEmail(), $this->scoutYearId());
         $row = $this->decorateWithAuthors([$previous], 'replaced_by_member_id', 'replaced_by_account_id')[0];
 
         return [

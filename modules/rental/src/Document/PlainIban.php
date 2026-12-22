@@ -38,7 +38,7 @@ final class PlainIban
         // Block boundaries separate two numbers; inline markup does not.
         $broken = (string) preg_replace('~<\s*(?:br|/p|/div|/li|/td|/th|/tr|/h[1-6])\b[^>]*>~i', "\n", $html);
         $text = html_entity_decode(strip_tags($broken), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        $text = (string) preg_replace('/[\h.\-\x{2010}-\x{2015}\x{200B}]+/u', ' ', $text);
+        $text = (string) preg_replace('/[\h.\-\x{2010}-\x{2015}\p{Cf}]+/u', ' ', $text);
 
         preg_match_all('/(?<![A-Za-z0-9])(?=([A-Za-z]{2} ?\d ?\d(?: ?[A-Za-z0-9]){11,30}))/', $text, $matches);
 
