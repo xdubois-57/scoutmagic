@@ -131,7 +131,10 @@ class TicketMailService
         string $to,
         string $subject,
         string $bodyHtml,
-        string $bodyText
+        string $bodyText,
+        // Whether the message left or was only queued (issue #1974): the
+        // confirmation's record is kept for a message that left.
+        ?\Core\Mail\SendTracking $tracking = null
     ): void {
         $icsPath = $this->writeIcs($article, $form);
 
@@ -141,7 +144,8 @@ class TicketMailService
                 subject: $subject,
                 bodyHtml: $bodyHtml,
                 bodyText: $bodyText,
-                attachments: $icsPath !== null ? [['path' => $icsPath, 'name' => 'evenement.ics']] : []
+                attachments: $icsPath !== null ? [['path' => $icsPath, 'name' => 'evenement.ics']] : [],
+                tracking: $tracking
             );
         } finally {
             if ($icsPath !== null) {

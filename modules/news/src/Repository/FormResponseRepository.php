@@ -445,6 +445,29 @@ class FormResponseRepository
     }
 
     /**
+     * The contact address as COMMITTED now, read under a lock on the
+     * response's row — the address an edit's confirmation goes to (issue
+     * #1974, Service\ResponseService::update()). The caller's copy of the
+     * response was loaded before the transaction: a concurrent edit may
+     * have replaced the address since. Null when the row is gone. Same
+     * clause as lockReceivableLink(), for the same REPEATABLE READ reason.
+     */
+    public function lockContactEmail(int $responseId): ?string
+    {
+        $sql = 'SELECT contact_email FROM news_form_responses WHERE id = ?';
+        if ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $sql .= ' FOR UPDATE';
+        }
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute([$responseId]);
+        $value = $stmt->fetchColumn();
+
+        return is_string($value)
+            ? $this->encryption->decrypt($value, 'news_form_responses.contact_email')
+            : null;
+    }
+
+    /**
      * Unlinks the response from its receivable and its communication — the
      * receivable was deleted because the response no longer costs anything
      * (Service\ResponseService::update()).
