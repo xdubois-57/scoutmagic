@@ -1428,14 +1428,16 @@ class RentalManagementController extends AbstractController
 
         $now = new \DateTimeImmutable();
 
-        // Opening « Messages » reads it, for the whole unit (#1966, D7) —
-        // after the thread is put together, so « Nouveaux messages » still
-        // says where the new ones start, and before the counts below, so
-        // its own tab does not still announce what is on the screen.
+        // Opening « Messages » reads what it shows, for the whole unit
+        // (#1966, D7) — after the thread is put together, so « Nouveaux
+        // messages » still says where the new ones start, and before the
+        // counts below, so its own tab does not still announce what is on
+        // the screen. A message filed meanwhile is not on it, and stays
+        // unread.
         $messages = [];
         if ($page === BookingPage::MESSAGES) {
             $messages = $this->messagesContext($booking);
-            $this->threadService?->markAllRead($booking);
+            $this->threadService?->markShownRead($booking, self::unreadKeysOf($messages['mail_entries']));
         }
 
         // Keyed by the enum's own value so the template writes
@@ -1736,6 +1738,22 @@ class RentalManagementController extends AbstractController
         }
 
         return $names;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $entries
+     * @return list<string>
+     */
+    private static function unreadKeysOf(array $entries): array
+    {
+        $keys = [];
+        foreach ($entries as $entry) {
+            if (($entry['unread'] ?? false) === true && is_string($entry['key'] ?? null)) {
+                $keys[] = $entry['key'];
+            }
+        }
+
+        return $keys;
     }
 
     /**

@@ -191,10 +191,12 @@
 
     {# « Écrire au locataire » (#1966, D3): an e-mail of the module, with
        the booking's reply address; no attachment — a document goes through
-       « Documents ». Its own panel, so the field comes back empty once the
-       message is in the thread; held at the bottom of the screen while the
+       « Documents ». Not a booking panel: a refresh after an unrelated action
+       (an address added, a message detached) would replace it and lose what
+       is being typed, and sending already reloads the page
+       (`data-async="off"`). Held at the bottom of the screen while the
        thread scrolls. #}
-    <div class="rental-composer sticky-bottom" data-booking-panel="composer">
+    <div class="rental-composer sticky-bottom" data-composer>
         {%- if can_write_to_renter|default(false) %}
             <form method="post" action="/mes-locations/messages/ecrire" id="ecrire-au-locataire" data-write-to-renter data-async="off">
                 {{ csrf_field()|raw }}

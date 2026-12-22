@@ -443,6 +443,30 @@ final class RentalThreadServiceTest extends TestCase
         $this->assertSame(['count' => 0, 'latest' => null], $this->service()->unreadSummary($booking));
     }
 
+    /**
+     * The page reads what it showed and nothing else: a message filed
+     * after its thread was put together stays unread, and a key that names
+     * no message of the booking's is ignored.
+     */
+    public function testOnlyWhatThePageShowedIsRead(): void
+    {
+        $booking = $this->booking();
+        $this->service()->postRenterMessage($booking, 'Affiché', new \DateTimeImmutable('2026-12-19 10:00:00'));
+        $keys = array_keys(array_filter(array_column($this->service()->managerThread($booking), 'unread', 'key')));
+        $this->assertCount(1, $keys);
+
+        $this->service()->postRenterMessage(
+            $booking,
+            'Arrivé entre-temps',
+            new \DateTimeImmutable('2026-12-19 10:05:00')
+        );
+        $this->service()->markShownRead($booking, [...$keys, 'page:abc', 'nowhere:1']);
+
+        $this->assertSame(1, $this->service()->unreadSummary($booking)['count']);
+        $unread = array_filter(array_column($this->service()->managerThread($booking), 'unread', 'text'));
+        $this->assertSame(['Arrivé entre-temps'], array_keys($unread));
+    }
+
     private function service(
         ?RentalSentEmailRepository $sentEmails = null,
         ?JournalService $journal = null

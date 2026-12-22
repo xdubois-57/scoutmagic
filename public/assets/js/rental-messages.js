@@ -66,7 +66,7 @@ export function openAtTheBottom(doc, hash) {
 
         return;
     }
-    const end = doc.querySelector('[data-booking-panel="composer"]') ?? doc.querySelector('[data-thread]');
+    const end = doc.querySelector('[data-composer]') ?? doc.querySelector('[data-thread]');
     if (end instanceof HTMLElement) {
         end.scrollIntoView({ block: 'end' });
     }

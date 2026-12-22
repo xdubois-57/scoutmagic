@@ -47,6 +47,19 @@ final class ResendRelevanceTest extends TestCase
         ));
     }
 
+    /**
+     * A replacement's copy refused (#927): the copy on the booking is the
+     * one of the contract in force, older than the refusal, and answers
+     * nothing — the refusal stays to resend.
+     */
+    public function testAnOlderCopyDoesNotAnswerARefusal(): void
+    {
+        $this->assertNull(ResendRelevance::refusal(
+            $this->failed('rental.copy_refused'),
+            $this->booking(BookingStatus::CONFIRMED, copy: '2026-11-30 09:00:00')
+        ));
+    }
+
     public function testTheReminderOfTheCopyIsPointlessOnceTheCopyIsIn(): void
     {
         $this->assertSame('la copie signée est arrivée le 16/12/2026', ResendRelevance::refusal(

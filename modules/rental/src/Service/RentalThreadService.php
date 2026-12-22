@@ -251,6 +251,24 @@ class RentalThreadService
         return $wasUnread;
     }
 
+    /**
+     * The page that just showed these messages read them, for the whole
+     * unit — and only them: one filed while the page was being put together
+     * stays unread, so the banner and the tab still announce it.
+     *
+     * @param list<string> $keys `source:id` of the unread entries shown
+     */
+    public function markShownRead(RentalBooking $booking, array $keys): void
+    {
+        foreach ($keys as $key) {
+            [$source, $id] = array_pad(explode(':', $key, 2), 2, '');
+            $messageSource = MessageSource::tryFrom($source);
+            if ($messageSource !== null && ctype_digit($id)) {
+                $this->unread->markRead($booking->id, $messageSource, (int) $id);
+            }
+        }
+    }
+
     /** @throws RentalException not a message from the renter of this booking */
     public function markRead(RentalBooking $booking, MessageSource $source, int $messageId): void
     {

@@ -16,7 +16,7 @@ function page({ separator = false } = {}) {
             ${separator ? '<div data-unread-separator>Nouveaux messages</div>' : ''}
             <div data-renter-message="1">Bonjour</div>
         </div>
-        <div data-booking-panel="composer">
+        <div data-composer>
             <form id="ecrire-au-locataire"><textarea name="body"></textarea></form>
         </div>`;
 }
@@ -80,6 +80,6 @@ describe('where the page opens', () => {
         Element.prototype.scrollIntoView = spy;
         openAtTheBottom(document, '');
         expect(spy).toHaveBeenCalledWith({ block: 'end' });
-        expect(spy.mock.contexts[0]).toBe(document.querySelector('[data-booking-panel="composer"]'));
+        expect(spy.mock.contexts[0]).toBe(document.querySelector('[data-composer]'));
     });
 });

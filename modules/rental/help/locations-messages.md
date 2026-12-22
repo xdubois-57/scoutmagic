@@ -55,8 +55,9 @@ l'est, la page le dit : un superadministrateur en ajoute une depuis
 personnelle n'apparaît pas ici.
 
 Une réponse à un e-mail du site est reconnue grâce à son adresse de
-réponse signée ; un message qui cite la référence de la réservation, ou
-qui poursuit une conversation déjà rattachée, aussi. L'adresse du
+réponse signée ; un message qui poursuit une conversation déjà rattachée,
+ou qui cite la référence depuis une adresse connue, aussi ; depuis une
+adresse inconnue, l'IA ou le Chef d'Unité tranche. L'adresse du
 locataire seule ne suffit que sur une adresse réservée aux Locations ;
 sur le courrier général de l'unité, le Chef d'Unité rattache le premier
 message à la main. Quand le site hésite, l'IA tranche si elle est

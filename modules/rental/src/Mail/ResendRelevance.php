@@ -86,8 +86,12 @@ final class ResendRelevance
         }
 
         return match ($sent->kind) {
-            // A refused copy never counts: the one in is the new one.
-            'rental.copy_refused' => 'une nouvelle copie est arrivée le ' . $copy->format('d/m/Y'),
+            // A refused copy never counts, but the copy in may be the one
+            // of the contract in force, older than the refusal of a
+            // replacement's copy: only a copy that came after answers it.
+            'rental.copy_refused' => $copy > $sent->sentAt
+                ? 'une nouvelle copie est arrivée le ' . $copy->format('d/m/Y')
+                : null,
             'rental.signed_copy_reminder' => 'la copie signée est arrivée le ' . $copy->format('d/m/Y'),
             // A replacement contract (#927) goes out while the copy of the
             // contract in force is long in: only a copy that came after the
