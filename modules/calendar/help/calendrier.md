@@ -42,9 +42,12 @@ l'opération pour chaque agenda courant : ajoutez le lien comme un
 **abonnement**, jamais comme un fichier à importer, sinon les
 changements n'arrivent plus.
 
-L'agenda affiche l'abonnement sous le **nom de votre unité**, tel qu'il
-est réglé sur le site. Les agendas déjà abonnés gardent l'ancien nom : un agenda ne lit le nom
-qu'à l'abonnement, il faut s'abonner de nouveau pour le voir changer.
+Une location publiée dans plusieurs de vos calendriers n'y apparaît
+qu'une fois.
+
+L'agenda affiche l'abonnement sous le **nom de votre unité**. Il ne lit
+ce nom qu'à l'abonnement : il faut s'abonner de nouveau pour le voir
+changer.
 
 Quand une activité a un point sur la carte, Calendrier d'Apple peut
 l'utiliser ; d'autres agendas n'affichent que le texte.

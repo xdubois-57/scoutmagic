@@ -190,19 +190,9 @@ test.describe('Rentals — running an asset', () => {
         await expect(page.locator('#tarification')).toContainText('125,50');
 
         // ── The calendar ────────────────────────────────────────────────
-        // Scoped to the page's own content, per the fix main made to this
-        // click: the Calendrier MODULE puts a link of the same name in the
-        // navigation drawer and in the footer, and page-wide .first()
-        // picks the drawer's — which is hidden on a desktop viewport, so
-        // the click waits for an element that will never become visible.
-        // It only surfaced under E2E_COVERAGE=1, where every request is
-        // slow enough for the stylesheet that hides the drawer to have
-        // applied before the click; without it the same locator sometimes
-        // caught the drawer link while it was still unstyled and visible,
-        // and navigated to /calendar instead of to this asset's calendar.
-        await page.locator('main').getByRole('link', { name: 'Calendrier' }).first().click();
+        await page.locator('main').getByRole('link', { name: 'Disponibilité' }).first().click();
 
-        await expect(page.getByRole('heading', { name: `Calendrier — ${ASSET_NAME}` })).toBeVisible();
+        await expect(page.getByRole('heading', { name: `Disponibilité — ${ASSET_NAME}` })).toBeVisible();
         await expectRendersAsACalendar(page.locator('.daygrid').first());
 
         // ── A day taken off the market, straight on the calendar (#708,
@@ -218,6 +208,34 @@ test.describe('Rentals — running an asset', () => {
         await expect(toast.getByRole('button', { name: 'Fermer' })).toBeVisible();
         await expect(page.getByRole('heading', { name: "Périodes réservées par l'unité" })).toHaveCount(0);
         await expect(page.getByRole('heading', { name: 'Réservations sur la période' })).toBeVisible();
+
+        // ── Where the occupancy shows (#1988): the choices follow the box
+        //    at once, and a stop keeps them for the next time. ───────────
+        // The first visit to the calendar is what creates the unit's own.
+        await page.goto('/calendar');
+        await page.goto(`/mes-locations/${ASSET_SLUG}`);
+        await page.locator('main').getByRole('link', { name: 'Visibilité' }).first().click();
+        await expect(page.getByRole('heading', { name: `Visibilité — ${ASSET_NAME}` })).toBeVisible();
+        const publish = page.getByLabel("Publier l'occupation de ce bien dans un calendrier");
+        const savePublication = page.getByRole('button', { name: 'Enregistrer la publication' });
+        const choices = page.locator('#publication-options');
+        await expect(choices).toBeHidden();
+        await publish.check();
+        await expect(choices).toBeVisible();
+        await choices.getByRole('checkbox').first().check();
+        await choices.getByLabel('Publier à partir de').selectOption('hold');
+        await savePublication.click();
+        await expect(page.locator('main')).toContainText('Publication activée');
+        await expect(choices).toBeVisible();
+
+        await publish.uncheck();
+        await expect(choices).toBeHidden();
+        await savePublication.click();
+        await expect(page.locator('main')).toContainText('Publication désactivée');
+        await expect(choices).toBeHidden();
+        await publish.check();
+        await expect(choices.getByRole('checkbox').first()).toBeChecked();
+        await expect(choices.getByLabel('Publier à partir de')).toHaveValue('hold');
 
         // ── What the public sees of it: that the day is taken, and not
         //    one word about why (specifications.md §22.2). ───────────────────────────────────

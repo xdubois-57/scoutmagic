@@ -1,0 +1,138 @@
+{% extends 'base.html.twig' %}
+{% block title %}Visibilité — {{ asset.name }} — {{ site_name }}{% endblock %}
+{#
+  Where the asset's occupancy shows outside this space (issue #1988): its
+  publication onto the calendars of the calendar module.
+#}
+{% block content %}
+    <div class="page-medium">
+        {% include 'partials/page_header.html.twig' with {
+            title: 'Visibilité — ' ~ asset.name,
+        } only %}
+
+        {% include '@rental/management/_nav.html.twig' %}
+
+        {# ── Calendar publication (§6.30) ──────────────────────────── #}
+        <div class="card mb-4">
+            <div class="card-body">
+                <h2 class="h5 mb-2">Publication dans le calendrier</h2>
+
+                {% if not calendar_available %}
+                    <p class="text-body-secondary small mb-0">
+                        Le module « Calendrier » n'est pas actif sur ce site. Les locations
+                        fonctionnent normalement sans lui : l'occupation reste visible sur le
+                        page « Disponibilité » du bien.
+                    </p>
+                {% else %}
+                    <p class="text-body-secondary small">
+                        L'occupation apparaît comme <strong>événement calculé</strong> : rien n'est
+                        jamais écrit dans le calendrier, la réservation reste la seule source de
+                        vérité. Un lecteur ordinaire voit
+                        « <em>{{ asset.name }} — loué</em> » et rien d'autre ; seuls les
+                        gestionnaires du bien et le staff d'unité voient le détail. Ce n'est pas
+                        configurable.
+                    </p>
+
+                    <form method="post" action="/mes-locations/calendrier-publication" class="row g-3">
+                        {{ csrf_field()|raw }}
+                        <input type="hidden" name="asset_id" value="{{ asset.id }}">
+
+                        <div class="col-12">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="publication-enabled"
+                                       name="publication_enabled"
+                                       data-shows-when-checked="publication-options"
+                                       {{ asset.calendarPublicationEnabled ? 'checked' : '' }}>
+                                <label class="form-check-label" for="publication-enabled">
+                                    Publier l'occupation de ce bien dans un calendrier
+                                </label>
+                            </div>
+                        </div>
+
+                        {# Hidden while the box is off, by the server first and by
+                           checkbox-reveal.js from then on. Nothing in here is
+                           read by the server in that case. #}
+                        <div class="col-12{{ asset.calendarPublicationEnabled ? '' : ' d-none' }}"
+                             id="publication-options">
+                            <div class="row g-3">
+                                <div class="col-12 col-md-6">
+                                    {# Checkboxes, not a single select: a hall is very
+                                       often both the unit's business and one section's,
+                                       and one choice meant the other group never saw
+                                       it. Labels come from the calendar module
+                                       (CalendarService::listSelectableCalendars) — a
+                                       section calendar has no name of its own.
+
+                                       No literal HTML tag in this comment, and kept
+                                       outside the fieldset below rather than
+                                       between it and its legend: Twig comments are
+                                       not HTML comments, so an analyser reading the
+                                       rendered-source text would take one for real
+                                       markup breaking that direct-child relationship. #}
+                                    <fieldset>
+                                        <legend class="form-label">Calendriers</legend>
+                                        {% if calendars is empty %}
+                                            <p class="form-text mt-0">
+                                                Aucun calendrier n'existe encore. Créez-en un dans
+                                                « Configuration &gt; Calendrier ».
+                                            </p>
+                                        {% else %}
+                                            {% for calendar in calendars %}
+                                                <div class="form-check">
+                                                    <input class="form-check-input" type="checkbox"
+                                                           id="publication-calendar-{{ calendar.id }}"
+                                                           name="calendar_ids[]" value="{{ calendar.id }}"
+                                                           {{ calendar.id in asset.calendarIds ? 'checked' : '' }}>
+                                                    <label class="form-check-label" for="publication-calendar-{{ calendar.id }}">
+                                                        {{ calendar.label }}
+                                                    </label>
+                                                </div>
+                                            {% endfor %}
+                                            <div class="form-text">
+                                                L'occupation apparaît sur chacun des calendriers cochés, et une
+                                                seule fois chez qui en suit plusieurs.
+                                            </div>
+                                        {% endif %}
+                                    </fieldset>
+                                </div>
+
+                                <div class="col-12 col-md-6">
+                                    <label class="form-label" for="publication-from">Publier à partir de</label>
+                                    {# Each option carries its own consequence text, exactly
+                                       as the billing unit select does in the configuration
+                                       page: the server stays the single source of truth and
+                                       select-explanation.js only moves the selected one
+                                       into the note below. Without that the note described
+                                       whatever was saved, not what you had just picked. #}
+                                    <select class="form-select" id="publication-from" name="publish_from"
+                                            data-explanation-target="publication-from-explanation">
+                                        {% for option in publish_from_options %}
+                                            <option value="{{ option.value }}"
+                                                    data-explanation="{{ option.explanation }}"
+                                                    {{ asset.calendarPublishFrom.value == option.value ? 'selected' : '' }}>
+                                                {{ option.label }}
+                                            </option>
+                                        {% endfor %}
+                                    </select>
+                                    <div class="form-text" id="publication-from-explanation">
+                                        {{ asset.calendarPublishFrom.explanation }}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="col-12">
+                            <button type="submit" class="btn btn-primary">Enregistrer la publication</button>
+                        </div>
+                    </form>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+{% endblock %}
+
+{% block scripts %}
+    {# type="module": these files use `export`. #}
+    <script type="module" src="{{ asset('/assets/js/select-explanation.js') }}"></script>
+    <script type="module" src="{{ asset('/assets/js/checkbox-reveal.js') }}"></script>
+{% endblock %}

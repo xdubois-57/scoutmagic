@@ -18,7 +18,7 @@ namespace Modules\Calendar\Api;
  * publishes an extension point and another module plugs into it, with the
  * data staying where it belongs.
  *
- * Three rules an implementation must respect, all of them learned from what
+ * Four rules an implementation must respect, all of them learned from what
  * goes wrong otherwise:
  *
  * 1. **One call per window, never one per day or per entity.** A month view
@@ -31,6 +31,10 @@ namespace Modules\Calendar\Api;
  *    through a template, a JSON payload, a tooltip or an ICS line.
  * 3. **Resolve the viewer's rights once**, at the top of the call, not per
  *    event — see `VirtualEventViewer`.
+ * 4. **One event per underlying thing**, even when several of the viewer's
+ *    calendars carry it: attribute it to one of them, under a UID that does
+ *    not name the calendar. A feed of one calendar is a viewer who sees that
+ *    calendar alone, so it misses nothing (issue #1988).
  *
  * Degradation runs both ways and needs no special case at either end: with
  * `calendar` disabled nobody ever calls a provider, and with the providing

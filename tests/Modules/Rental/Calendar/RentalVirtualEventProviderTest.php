@@ -682,51 +682,130 @@ class RentalVirtualEventProviderTest extends TestCase
 
     // ── Several calendars at once ───────────────────────────────────────
 
-    public function testAnAssetPublishesOntoEveryCalendarItWasGiven(): void
+    /** @param int[] $calendarIds */
+    private function publishOnto(array $calendarIds, bool $enabled = true): void
     {
-        // A hall is very often both the unit's business and one section's.
-        // With a single `calendar_id` the other group simply never saw it.
         $this->assetRepository->saveCalendarPublication(
             $this->assetId,
-            true,
-            [self::CALENDAR_ID, self::CALENDAR_ID + 1],
+            $enabled,
+            $calendarIds,
             PublishFrom::CONFIRMATION
         );
-        $this->createBooking();
-
-        $reader = $this->viewer('nobody@test.be', [self::CALENDAR_ID, self::CALENDAR_ID + 1]);
-        $calendarIds = array_map(
-            static fn($event) => $event->calendarId,
-            $this->collect($reader)
-        );
-
-        sort($calendarIds);
-        $this->assertSame([self::CALENDAR_ID, self::CALENDAR_ID + 1], $calendarIds);
     }
 
-    public function testTheSameBookingOnTwoCalendarsSurvivesTheRegistrysDeduplication(): void
+    /** Each calendar, read on its own, still carries the stay and the block. */
+    public function testEveryChosenCalendarShowsTheOccupationWhenReadAlone(): void
     {
-        // The registry keys events by UID alone, so two events sharing one
-        // would silently collapse into whichever calendar came first —
-        // which is why the UID carries the calendar.
-        $this->assetRepository->saveCalendarPublication(
-            $this->assetId,
-            true,
-            [self::CALENDAR_ID, self::CALENDAR_ID + 1],
-            PublishFrom::CONFIRMATION
-        );
-        $this->createBooking();
+        $this->publishOnto([self::CALENDAR_ID, self::OTHER_CALENDAR_ID]);
+        $booking = $this->createBooking();
+        $blockId = $this->blockRepository->create($this->assetId, '2027-07-10', '2027-07-12', 'Chantier', null);
+
+        foreach ([self::CALENDAR_ID, self::OTHER_CALENDAR_ID] as $calendarId) {
+            $events = $this->collect($this->viewer(null, [$calendarId]));
+
+            $this->assertSame(
+                [
+                    RentalVirtualEventProvider::bookingUid($booking->id),
+                    RentalVirtualEventProvider::blockUid($blockId),
+                ],
+                array_map(static fn($event) => $event->uid, $events)
+            );
+            $this->assertSame(
+                [$calendarId, $calendarId],
+                array_map(static fn($event) => $event->calendarId, $events)
+            );
+        }
+    }
+
+    /**
+     * Issue #1988: the audience of the account, and how often it finds one
+     * same stay and one same block in an aggregate feed.
+     *
+     * @return array<string, array{0: int[], 1: int}>
+     */
+    public static function audiences(): array
+    {
+        return [
+            'section only' => [[self::CALENDAR_ID], 1],
+            'chiefs only' => [[self::OTHER_CALENDAR_ID], 1],
+            'section and chiefs' => [[self::CALENDAR_ID, self::OTHER_CALENDAR_ID], 1],
+            'chiefs and section, other order' => [[self::OTHER_CALENDAR_ID, self::CALENDAR_ID], 1],
+            'neither' => [[77], 0],
+        ];
+    }
+
+    /** @param int[] $calendarIds */
+    #[\PHPUnit\Framework\Attributes\DataProvider('audiences')]
+    public function testAnOccupationIsInAnAggregateFeedOnceAtMost(array $calendarIds, int $expected): void
+    {
+        $this->publishOnto([self::CALENDAR_ID, self::OTHER_CALENDAR_ID, 12]);
+        $booking = $this->createBooking();
+        $blockId = $this->blockRepository->create($this->assetId, '2027-07-10', '2027-07-12', 'Chantier', null);
 
         $registry = new VirtualEventRegistry();
         $registry->register($this->provider);
-
         $events = $registry->collect(
             new \DateTimeImmutable('2027-06-01'),
             new \DateTimeImmutable('2027-08-31'),
-            $this->viewer('nobody@test.be', [self::CALENDAR_ID, self::CALENDAR_ID + 1])
+            $this->viewer('nobody@test.be', $calendarIds)
         );
+        $ics = (new IcsBuilder())->build('Mon agenda', [], $events);
 
-        $this->assertCount(2, $events);
+        $this->assertSame(2 * $expected, substr_count($ics, 'BEGIN:VEVENT'));
+        foreach (
+            [
+                RentalVirtualEventProvider::bookingUid($booking->id),
+                RentalVirtualEventProvider::blockUid($blockId),
+            ] as $uid
+        ) {
+            $this->assertSame($expected, substr_count($ics, 'UID:' . $uid));
+        }
+    }
+
+    /** What a subscribed agenda holds stays the same entry, whichever calendars carry it. */
+    public function testTheUidSurvivesAChangeOfCalendars(): void
+    {
+        $this->createBooking();
+        $reader = $this->viewer('nobody@test.be', [self::CALENDAR_ID, self::OTHER_CALENDAR_ID]);
+        $uids = [];
+        foreach (
+            [[self::CALENDAR_ID], [self::OTHER_CALENDAR_ID], [self::OTHER_CALENDAR_ID, self::CALENDAR_ID]] as $calendars
+        ) {
+            $this->publishOnto($calendars);
+            foreach ($this->collect($reader) as $event) {
+                $uids[] = $event->uid;
+            }
+        }
+
+        $this->assertCount(3, $uids);
+        $this->assertCount(1, array_unique($uids));
+    }
+
+    /** Nothing but the id tells two stays apart: same hall, same dates, same words. */
+    public function testTwoOccupationsOnTheSameDatesAreNeverMerged(): void
+    {
+        $this->publishOnto([self::CALENDAR_ID, self::OTHER_CALENDAR_ID]);
+        $this->createBooking('LOC-A2B3C4');
+        $this->createBooking('LOC-D5E6F7');
+        $this->blockRepository->create($this->assetId, '2027-07-10', '2027-07-12', 'Un', null);
+        $this->blockRepository->create($this->assetId, '2027-07-10', '2027-07-12', 'Deux', null);
+
+        $this->assertCount(
+            4,
+            $this->collect($this->viewer(null, [self::CALENDAR_ID, self::OTHER_CALENDAR_ID]))
+        );
+    }
+
+    public function testACancelledStayIsCancelledOnceForAReaderOfSeveralCalendars(): void
+    {
+        $this->publishOnto([self::CALENDAR_ID, self::OTHER_CALENDAR_ID]);
+        $booking = $this->createBooking('LOC-A2B3C4', null, BookingStatus::CANCELLED);
+
+        $events = $this->collect($this->viewer(null, [self::CALENDAR_ID, self::OTHER_CALENDAR_ID]));
+
+        $this->assertCount(1, $events);
+        $this->assertTrue($events[0]->isCancelled);
+        $this->assertSame(RentalVirtualEventProvider::bookingUid($booking->id), $events[0]->uid);
     }
 
     public function testAReaderOnlySeesTheCalendarsTheyAreActuallyLookingAt(): void
@@ -763,24 +842,22 @@ class RentalVirtualEventProviderTest extends TestCase
         );
     }
 
-    public function testABlockAlsoReachesEveryCalendar(): void
+    public function testStoppingThePublicationKeepsItsCalendarsAndItsStartingPoint(): void
     {
         $this->assetRepository->saveCalendarPublication(
             $this->assetId,
             true,
-            [self::CALENDAR_ID, self::CALENDAR_ID + 1],
-            PublishFrom::CONFIRMATION
+            [self::CALENDAR_ID, self::OTHER_CALENDAR_ID],
+            PublishFrom::HOLD
         );
-        $this->blockRepository->create($this->assetId, '2027-07-10', '2027-07-12', 'Chantier', null);
 
-        $events = $this->collect($this->viewer('nobody@test.be', [self::CALENDAR_ID, self::CALENDAR_ID + 1]));
+        $this->assetRepository->stopCalendarPublication($this->assetId);
 
-        $this->assertCount(2, $events);
-        $this->assertSame(
-            [$events[0]->uid, $events[1]->uid],
-            array_unique([$events[0]->uid, $events[1]->uid]),
-            'Two calendars means two distinct UIDs.'
-        );
+        $asset = $this->assetRepository->findById($this->assetId);
+        $this->assertNotNull($asset);
+        $this->assertFalse($asset->calendarPublicationEnabled);
+        $this->assertSame([self::CALENDAR_ID, self::OTHER_CALENDAR_ID], $asset->calendarIds);
+        $this->assertSame(PublishFrom::HOLD, $asset->calendarPublishFrom);
     }
 
     // ── Stable UIDs and deduplication (§6.32) ───────────────────────────
@@ -793,7 +870,7 @@ class RentalVirtualEventProviderTest extends TestCase
         $second = $this->collect($this->viewer('nobody@test.be'))[0]->uid;
 
         $this->assertSame($first, $second);
-        $this->assertSame(RentalVirtualEventProvider::bookingUid($booking->id, self::CALENDAR_ID), $first);
+        $this->assertSame(RentalVirtualEventProvider::bookingUid($booking->id), $first);
     }
 
     public function testTheSameBookingReachingAReaderTwiceIsOneEvent(): void
@@ -811,8 +888,8 @@ class RentalVirtualEventProviderTest extends TestCase
     public function testABookingAndABlockNeverShareAUid(): void
     {
         $this->assertNotSame(
-            RentalVirtualEventProvider::bookingUid(1, self::CALENDAR_ID),
-            RentalVirtualEventProvider::blockUid(1, self::CALENDAR_ID)
+            RentalVirtualEventProvider::bookingUid(1),
+            RentalVirtualEventProvider::blockUid(1)
         );
     }
 
@@ -910,7 +987,8 @@ class RentalVirtualEventProviderTest extends TestCase
         $this->assertStringNotContainsString('Urgence', (string) $event->description);
     }
 
-    public function testTheRenterFeedSharesTheBookingsUidSoOneBookingIsOneEvent(): void
+    /** Renters are subscribed under this UID already: it must not move (issue #1988). */
+    public function testTheRenterFeedKeepsItsOwnStableUid(): void
     {
         $booking = $this->createBooking();
         $asset = $this->assetRepository->findById($this->assetId);
@@ -918,9 +996,7 @@ class RentalVirtualEventProviderTest extends TestCase
 
         $event = (new RenterFeedBuilder())->build($booking, $asset, 'the-token');
 
-        // The renter's own feed is its own calendar, so its UIDs are the
-        // ones the provider would give on calendar 0 — see RenterFeedBuilder.
-        $this->assertSame(RentalVirtualEventProvider::bookingUid($booking->id, 0), $event->uid);
+        $this->assertSame('rental-booking-' . $booking->id . '-cal0@scoutmagic', $event->uid);
     }
 
     public function testACancelledBookingStillProducesAFeedRatherThanAnError(): void
