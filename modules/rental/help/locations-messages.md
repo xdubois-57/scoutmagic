@@ -39,7 +39,7 @@ Un message du locataire est signalé par la notification « Nouveau message
 du locataire », par un bandeau sur le tableau de bord et par une pastille
 sur l'onglet. Ce compte est celui de l'équipe : il retombe dès qu'un
 gestionnaire ouvre la page, où « Nouveaux messages » marque où commencent
-ceux qu'il n'avait pas encore lus.
+ceux que personne n'avait encore lus.
 
 ## Un e-mail qui n'est pas parti
 

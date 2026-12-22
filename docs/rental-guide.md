@@ -193,11 +193,12 @@ gestionnaires dit qui ne peut pas être prévenu, et pourquoi.
 ## 6. Suivre une réservation
 
 Une réservation tient en plusieurs pages, reliées par les pastilles sous
-son titre : **Tableau de bord**, **Modifications**, **Finances** (le prix
-et les paiements), **Documents** (contrat, facture, fichiers), **État des
-lieux** (les deux états des lieux, les compteurs, les incidents),
-**Facture** (coordonnées de facturation, décompte final, facture) et
-**Courrier** (§11). Le tableau de bord dit où en est la réservation et
+son titre : **Tableau de bord**, **Messages** (l'échange avec le
+locataire, §11), **Modifications**, **Finances** (le prix et les
+paiements), **Documents** (contrat, facture, fichiers), **État des
+lieux** (les deux états des lieux, les compteurs, les incidents) et
+**Facture** (coordonnées de facturation, décompte final, facture). Le
+tableau de bord dit où en est la réservation et
 propose l'étape qui la fait avancer ; dessous, le parcours, étape par
 étape, dit pour chacune si le site la coche tout seul, si elle se fait
 sur l'une des pages, si elle attend le locataire ou si elle se passe hors
@@ -403,9 +404,8 @@ l'occupation disparaît d'elle-même.
 
 ## 10 bis. Ce que le locataire reçoit de vos décisions
 
-**Vous décidez, il est prévenu.** Confirmer, refuser, annuler, proposer
-d'autres dates, demander une précision, accepter ou refuser sa demande de
-modification : chacune de ces actions lui envoie un email. Ce n'est pas une
+**Vous décidez, il est prévenu.** Confirmer, refuser, annuler, accepter
+ou refuser sa demande de modification : chacune de ces actions lui envoie un email. Ce n'est pas une
 option à cocher — un locataire n'a pas de compte ici, pas de centre de
 notifications, et aucune raison de revenir voir une page qu'il a ouverte une
 fois.
@@ -422,31 +422,51 @@ pas pu partir, il vous le dit aussi — la décision, elle, est enregistrée
 dans tous les cas.
 
 Les emails qui portent le **lien de suivi** sont ceux sur lesquels le
-locataire peut encore agir : une confirmation, une proposition, une demande
-de précision. Un refus et une annulation n'en portent pas : il n'y a plus
-rien à y faire, et un lien qui circule est un lien qui se retrouve
-transféré.
+locataire peut encore agir : une confirmation, un message de l'unité. L'email d'un refus ou d'une annulation n'en porte pas : la
+décision n'appelle plus rien, et un lien qui circule est un lien qui se
+retrouve transféré.
 
 Les changements qui ne sont *pas* des décisions n'envoient rien : remettre
 une demande en attente, ou une option qui expire toute seule à quatre
 heures du matin.
 
-## 11. Les emails du locataire
+## 11. Les messages du locataire
 
-Chaque réservation a une page « Courrier », quelle que soit la
-configuration des boîtes e-mail. Elle montre le courrier de **cette**
-réservation, et lui seul, du plus récent au plus ancien : ce que le
-locataire a écrit, marqué « Reçu », et ce que le site lui a envoyé —
-accusé de réception, décisions, contrat, facture, rappels —, marqué
-« Envoyé ». Chaque message s'ouvre en entier avec « Lire le message ».
+Chaque réservation a une page « Messages », l'onglet qui suit le tableau
+de bord, quelle que soit la configuration des boîtes e-mail. Elle réunit
+l'échange avec le locataire de **cette** réservation, et lui seul, et se
+lit comme une conversation, du plus ancien au plus récent : le locataire
+à gauche, l'unité à droite, avec sous chaque message son auteur et son
+canal — sa page de suivi, un e-mail, la boîte de l'unité. Les e-mails que
+le site envoie tout seul (accusé de réception, décisions, contrat,
+facture, rappels) sont des lignes grises ; « Messages seulement » les
+masque. Un long message se déplie avec « Lire la suite », et ce qu'il
+cite d'un e-mail précédent reste replié. « Non visible par le locataire »
+signale ce que sa page de suivi ne montre pas. Le menu « … » d'un message
+propose « Voir l'original », ses pièces jointes, « Marquer comme non lu »
+et « Détacher ».
 
-Un e-mail du site qui n'a pas pu partir apparaît en rouge, « Non
-envoyé », avec un bouton **Renvoyer** : il repart tel qu'il avait été
-écrit, avec ses pièces jointes, et le lien de suivi actuel de la
-réservation à la place de celui qu'il portait. Une fois parti, il perd
-sa marque rouge : la page garde un seul e-mail, quel que soit le nombre
-d'essais. Ce lien n'est jamais conservé : la page affiche « [lien de
-suivi masqué] » à sa place.
+**Vous écrivez au locataire depuis le champ en bas de la page** (« Écrire
+au locataire » sur le tableau de bord y mène) : un e-mail du site, signé
+de votre nom, avec le lien de suivi et, quand une boîte relève les
+réponses, l'adresse de réponse de la réservation, sans pièce jointe — un document passe par « Documents ».
+**Le locataire, lui, écrit depuis sa page de suivi** (« Envoyer un
+message », 2 000 caractères, tant que son lien fonctionne, même après une
+annulation). Sa page lui montre l'échange, « Vos échanges avec nous » :
+ce qu'il a écrit et ce que l'unité lui a écrit, signé du nom d'affichage
+de son auteur, ou de l'unité seule pour un message parti de la boîte de
+l'unité — jamais un message de l'unité adressé à quelqu'un d'autre, ni
+une note interne.
+
+Un e-mail du site qui n'a pas pu partir est marqué « échec d'envoi »,
+avec un bouton **Renvoyer** : il repart tel qu'il avait été écrit, avec
+ses pièces jointes, et le lien de suivi actuel de la réservation à la
+place de celui qu'il portait. Une fois parti, il perd sa marque : la page
+garde un seul e-mail, quel que soit le nombre d'essais. Ce lien n'est
+jamais conservé : la page affiche « [lien de suivi masqué] » à sa place.
+**Un e-mail devenu sans objet ne se renvoie plus** — un rappel de la copie
+signée quand elle est arrivée, une décision ou un contrat d'une
+réservation annulée depuis : la raison remplace le bouton.
 
 Avec le module Courrier entrant, les réponses du locataire y remontent
 automatiquement, depuis toute boîte ouverte aux Locations — qu'elle leur
@@ -477,7 +497,7 @@ son enfant n'écrit pas au sujet de la location. Sur le **courrier général
 de l'unité**, seuls l'adresse de réponse signée, la référence citée par le
 locataire et la conversation rattachent un message ; un **nouveau**
 message du locataire, sans référence ni réponse, reste dans le courrier
-général, où le Chef d'Unité le rattache à la main sur la page Courrier, et
+général, où le Chef d'Unité le rattache à la main sur la page Courrier de l'unité, et
 la suite de la conversation suit alors d'elle-même. Pour un rattachement
 entièrement automatique, créez une adresse **réservée au module
 Locations** (voir `docs/inbound-mail-setup.md`, §2). Même là, l'adresse ne
@@ -489,18 +509,18 @@ IA est configuré, le modèle tranche dans l'heure, **uniquement parmi les
 réservations que les règles ont retenues** (plusieurs réservations du même
 locataire, ou une référence citée par une adresse inconnue), ou ne choisit
 rien. Son choix est marqué « Rattachement incertain · Suggestion automatique » sur la page
-Courrier ; **Détacher** le défait. Sans IA, le message n'apparaît sur
+Messages ; **Détacher** le défait. Sans IA, le message n'apparaît sur
 aucune réservation, et personne n'a de tri à faire.
 
 Quand un e-mail est rattaché à une réservation, ses gestionnaires
 reçoivent une notification « Nouveau message du locataire », qui mène à
-la page « Courrier ».
+la page « Messages » ; un message écrit sur la page de suivi aussi.
 
 **« Expéditeur non vérifié ».** N'importe qui peut écrire l'adresse d'un
 locataire comme expéditeur d'un e-mail. Quand le serveur qui reçoit le
 courrier de l'unité n'a pas pu confirmer que le message vient bien de
 cette adresse, le message est quand même rattaché, mais il porte un
-marquage sur la page Courrier — « Authentification non renseignée » ou
+marquage sur la page Messages — « Authentification non renseignée » ou
 « non concluante » (jaune : le serveur n'a rien dit de probant) ou « Échec
 d'authentification » (rouge : il a signalé un échec) ; « Expéditeur non
 vérifié » pour un ancien message —, et la notification devient « Message non
@@ -510,10 +530,15 @@ de quoi le vérifier) : ce n'est pas une preuve de fraude, c'est une raison
 de ne pas agir sur sa seule foi — un changement de compte bancaire ou une
 annulation se confirment par téléphone. Un tel message ne fait jamais
 apprendre son adresse à la réservation, même si vous le rattachez à la
-main. Chacun a sa **pastille de non-lus** : « Courrier (2) »
-dans les onglets de la réservation, et un encadré « Nouveaux messages »
-sur la vue d'ensemble du bien. Elle retombe quand **vous** ouvrez la page,
-pas quand un autre gestionnaire l'ouvre.
+main.
+
+**Les non-lus sont ceux de l'équipe.** Un message du locataire est
+compté — une pastille sur l'onglet « Messages », un bandeau sur le tableau
+de bord, un encadré « Nouveaux messages » sur la vue d'ensemble du bien —
+jusqu'à ce qu'**un** gestionnaire ouvre la page : elle compte alors comme
+lue pour tous, et « Nouveaux messages » y marque où commencent ceux que
+personne n'avait encore lus. « Marquer comme non lu » le remet à traiter pour
+toute l'équipe.
 
 Une pièce jointe — d'un e-mail reçu comme d'un e-mail envoyé depuis la
 boîte de l'unité — devient un document de la réservation quand c'est un
@@ -523,14 +548,15 @@ clic. Un fichier que la réservation a déjà, comme le contrat généré puis
 renvoyé à la main, n'est pas ajouté une seconde fois. Les autres fichiers
 (tableurs, par exemple) restent sur le message.
 
-La seule action sur un message est **Détacher**, après confirmation :
+**Détacher** demande confirmation :
 « Ce message ne concerne pas cette réservation ? » Il quitte la page, ses
 pièces jointes encore « Non classé » aussi, et **il n'est plus jamais
 rattaché automatiquement à cette réservation** — il peut l'être à une
 autre. Un document déjà reclassé, un contrat signé par exemple, reste sur
 la réservation.
 
-En haut de la page, les **« Autres adresses du locataire »** : le
+Repliées en haut de la page, les **« Adresses du locataire »** : outre la
+sienne, le
 trésorier du groupe, un conjoint, une adresse de travail. Un e-mail venant
 de l'une d'elles, ou envoyé à l'une d'elles, est reconnu comme s'il
 s'agissait du locataire. Vous en ajoutez ou en retirez une ; chaque
@@ -623,12 +649,12 @@ magique apparaît à trois endroits. Sans le module, elle n'apparaît nulle part
   aviez déjà saisi une valeur, elle reste : la valeur lue s'affiche dessous,
   avec un lien « Utiliser ». La baguette relit la photo enregistrée.
 - **Repérer ce qui manque dans une demande** (tableau de bord de la
-  réservation, tant que la demande est reçue ou en attente de précisions).
-  La carte « Ce qui manque peut-être » liste les points ; « Demander ces
-  précisions » ouvre la fenêtre habituelle avec un brouillon déjà écrit. La
-  baguette de cette fenêtre écrit aussi un brouillon, sous ce que vous avez
-  déjà tapé.
-- **Résumer un échange** (page Courrier, à partir de quatre messages) : la
+  réservation et page Messages). La carte « Ce qui manque peut-être »,
+  tant que la demande est reçue, liste les points. La baguette de
+  « Écrire au locataire », sur la page Messages, quel que soit le statut,
+  en écrit le message qui les demande, sous ce que vous avez déjà tapé :
+  à relire avant d'envoyer.
+- **Résumer un échange** (page Messages, à partir de quatre messages) : la
   carte « Résumé automatique » écrit trois phrases au plus. Le résumé n'est
   pas gardé.
 
