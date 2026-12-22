@@ -50,6 +50,7 @@ import { waitOutHumanCheckDelay } from '../support/human-check.js';
 import { closeModal, openModal } from '../support/modal.js';
 import { signAsManager } from '../support/inventory-signing.js';
 import { fillRenterAddress } from '../support/rental-contract.js';
+import { scaled } from '../support/timeouts.js';
 
 /** A date far enough out to clear any notice period the asset declares. */
 function isoDaysFromNow(days) {
@@ -128,6 +129,11 @@ test.describe('Rentals — the park', () => {
 
 test.describe('Rentals — running an asset', () => {
     test('a chief configures a hall, blocks a week and answers a request', async ({ page }) => {
+        // One booking followed through a dozen screens: 35 to 45 seconds on a
+        // CI runner before the thread's own steps (#1998), past the default
+        // minute with them.
+        test.setTimeout(scaled(150_000));
+
         // ── The hall, and a tariff ──────────────────────────────────────
         await loginAsAdmin(page);
         // Creating an asset has its own page (issue #748), reached from the
