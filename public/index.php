@@ -13298,7 +13298,8 @@ if ($isEnabled('registration')) {
             new \Modules\Registration\Repository\ConfirmationSendRepository($pdo)
         ),
         $accountSecurityAlertService,
-        $registrationRequestRepo
+        $registrationRequestRepo,
+        new \Modules\Registration\Repository\ConfirmationSendRepository($pdo)
     );
     $registrationTrackingService = new \Modules\Registration\Service\TrackingService(
         $registrationRequestRepo,

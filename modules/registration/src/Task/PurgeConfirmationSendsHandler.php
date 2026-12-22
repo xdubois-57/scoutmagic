@@ -42,6 +42,13 @@ class PurgeConfirmationSendsHandler implements TaskHandlerInterface
     private const RETENTION = '-2 hours';
 
     /**
+     * Confirmation sends are also the budget of the alerts to the request's
+     * contact (Service\SecondaryEmailService::ALERT_WINDOW, issue #1915),
+     * counted over a day.
+     */
+    private const SENDS_RETENTION = '-25 hours';
+
+    /**
      * @param array<string, mixed> $payload
      */
     public function handle(array $payload, TaskContext $context): void
@@ -49,7 +56,9 @@ class PurgeConfirmationSendsHandler implements TaskHandlerInterface
         $pdo = $context->connection->getPdo();
 
         $cutoff = AppClock::now()->modify(self::RETENTION)->format('Y-m-d H:i:s');
-        (new ConfirmationSendRepository($pdo))->deleteOlderThan($cutoff);
+        (new ConfirmationSendRepository($pdo))->deleteOlderThan(
+            AppClock::now()->modify(self::SENDS_RETENTION)->format('Y-m-d H:i:s')
+        );
         (new ExistingMemberRefusalRepository($pdo))->deleteOlderThan($cutoff);
 
         $schedulerService = new SchedulerService(new SchedulerRepository($pdo));

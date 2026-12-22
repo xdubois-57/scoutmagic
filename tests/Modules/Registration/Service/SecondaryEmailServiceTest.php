@@ -10,6 +10,7 @@ use Core\Config\AppClock;
 use Core\Journal\JournalService;
 use Core\Mail\MailException;
 use Core\Mail\MailService;
+use Core\Member\MemberEmailService;
 use Core\Security\AccountSecurityAlertService;
 use Core\Security\AccountSecurityChange;
 use Core\Security\CapabilityToken;
@@ -85,7 +86,8 @@ class SecondaryEmailServiceTest extends TestCase
             'Unité Test',
             new ConfirmationSendLimiter($this->sends),
             $alerts,
-            $requestRepository
+            $requestRepository,
+            $this->sends
         );
 
         $scoutYearId = RegistrationTestHelper::insertScoutYear($this->pdo, '2026-2027', '2026-09-01', '2027-08-31');
@@ -156,6 +158,20 @@ class SecondaryEmailServiceTest extends TestCase
             ],
             $this->alerts
         );
+    }
+
+    /**
+     * Removing an address is silent: an add-remove loop stops alerting the
+     * contact once the day's confirmations pass the budget.
+     */
+    public function testAnAddRemoveLoopAlertsTheContactAtMostTheBudgetADay(): void
+    {
+        for ($i = 1; $i <= 8; $i++) {
+            $row = $this->service->addEmail($this->requestId, "loop{$i}@example.com");
+            $this->service->removeEmail($this->requestId, $row->id);
+        }
+
+        $this->assertCount(MemberEmailService::SECONDARY_EMAIL_ALERTS_PER_WINDOW, $this->alerts);
     }
 
     /**

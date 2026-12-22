@@ -1735,7 +1735,7 @@ removable. **Two bounds, because the tracking link is held by whoever filed a pu
 member;
 and at most `Service\ConfirmationSendLimiter::LIMIT` (20) confirmation e-mails per request per rolling hour, first sends
 and re-sends alike — the gallery ZIP limiter's mechanism (`AppClock` on both ends of the window, counted on success)
-over `registration_confirmation_sends`, purged daily by `Task\PurgeConfirmationSendsHandler` — since a removed address
+over `registration_confirmation_sends` (kept 25 hours: the same rows are the day's budget of the #1915 alerts), purged daily by `Task\PurgeConfirmationSendsHandler` — since a removed address
 takes its row with it and remove-then-add would otherwise never meet the cap. A new address is refused by either before
 anything is hashed, written or sent (`RegistrationException`, a French flash); a re-add of a pending address past the
 hourly limit returns the row without an e-mail, like the resend cooldown. **A confirmed secondary address grants the

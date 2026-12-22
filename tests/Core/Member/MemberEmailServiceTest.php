@@ -1289,6 +1289,17 @@ class MemberEmailServiceTest extends TestCase
         $this->assertSame(['security'], $levels);
     }
 
+    /** Issue #1915: an address carried over by a registration tells the member. */
+    public function testAnAddressReportedAsAddedTellsTheMembersCurrentAddresses(): void
+    {
+        $this->withSecurityAlerts();
+        $this->withDeskAddressAndASecondParent();
+
+        $this->service->reportAddressAdded($this->memberId, 'Nouvelle@Example.com');
+
+        $this->assertSame(['desk@example.com', 'parent2@example.com'], $this->alertRecipients);
+    }
+
     // --- issue #1531: the alerts are bounded per member ---
 
     /**
