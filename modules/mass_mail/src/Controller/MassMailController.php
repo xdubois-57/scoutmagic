@@ -595,6 +595,8 @@ class MassMailController extends AbstractController
             $this->massMailService->sendTestEmail(
                 $id,
                 (string) $request->getBody('to', ''),
+                (int) AuthSession::getUserAccountId(),
+                AuthSession::getEmail(),
                 max(0, (int) $request->getBody('merge_offset', 0))
             );
         } catch (MassMailException $e) {

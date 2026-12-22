@@ -503,4 +503,82 @@ final class OfferServiceTest extends TestCase
         $this->expectException(CarpoolException::class);
         $this->service->propose($carpool, $this->offerInput(['phone' => 'appelez-moi']), H::viewer(1));
     }
+
+    /** Asking and withdrawing in a loop stops at the third withdrawal (#1934). */
+    public function testTheThirdWithdrawalInOneCarMakesTheNextRequestWait(): void
+    {
+        $service = new OfferService(
+            $this->offers,
+            $this->requests,
+            $this->pdo,
+            null,
+            new \Core\Security\AccountActionLog($this->pdo)
+        );
+        $carpool = $this->carpools->findById(H::carpool($this->pdo, 10, 11));
+        $this->assertNotNull($carpool);
+        $offer = $this->offers->findById(H::offer($this->pdo, $carpool->id, 1));
+        $otherCar = $this->offers->findById(H::offer($this->pdo, $carpool->id, 3));
+        $this->assertNotNull($offer);
+        $this->assertNotNull($otherCar);
+        $ask = fn(Offer $car): int => $service->request(
+            $carpool,
+            $car,
+            ['passengers' => ['11'], 'phone' => '0495 88 77 66'],
+            H::viewer(2),
+            self::family(),
+            'Famille Leroy'
+        );
+        for ($i = 0; $i < OfferService::WITHDRAWALS_BEFORE_WAITING; $i++) {
+            $request = $this->requests->findById($ask($offer));
+            $this->assertNotNull($request);
+            $service->withdraw($request, H::viewer(2), $carpool, $offer);
+        }
+
+        try {
+            $ask($offer);
+            $this->fail('the fourth request must wait');
+        } catch (CarpoolException $e) {
+            $this->assertMatchesRegularExpression('/à partir de \d\d:\d\d\./', $e->getMessage());
+        }
+        $this->assertGreaterThan(0, $ask($otherCar), 'another car is not concerned');
+
+        $this->pdo->prepare('UPDATE account_action_log SET created_at = ?')->execute([
+            \Core\Config\AppClock::now()->modify('-16 minutes')->format('Y-m-d H:i:s'),
+        ]);
+        $this->assertGreaterThan(0, $ask($offer), 'once the wait is over');
+    }
+
+    public function testWhoeverManagesTheCarpoolRemovesSomebodyElsesCar(): void
+    {
+        $service = new OfferService(
+            $this->offers,
+            $this->requests,
+            $this->pdo,
+            null,
+            null,
+            new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo))
+        );
+        $carpool = $this->carpools->findById(H::carpool($this->pdo, 10, 11));
+        $this->assertNotNull($carpool);
+        $offer = $this->offers->findById(H::offer($this->pdo, $carpool->id, 1));
+        $this->assertNotNull($offer);
+
+        foreach ([H::viewer(2), H::viewer(3, \Core\Security\Role::CHIEF)] as $stranger) {
+            try {
+                $service->cancel($offer, $stranger, $carpool);
+                $this->fail('neither a family nor another section\'s chief removes a car');
+            } catch (CarpoolException) {
+                $this->assertNotNull($this->offers->findById($offer->id));
+            }
+        }
+
+        // The journal drops an account that does not exist.
+        $this->pdo->exec("INSERT INTO user_accounts (id, email_encrypted, email_blind_index) VALUES (3, 'x', 'x')");
+        $service->cancel($offer, H::viewer(3, \Core\Security\Role::ADMIN), $carpool);
+
+        $this->assertNull($this->offers->findById($offer->id));
+        $this->assertSame(1, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'carpool_offer_removed' AND user_account_id = 3"
+        )->fetchColumn());
+    }
 }

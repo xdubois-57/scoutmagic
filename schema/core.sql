@@ -1352,6 +1352,23 @@ CREATE TABLE push_subscription_request_log (
     INDEX idx_push_subscription_request_log_lookup (user_account_id, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- account_action_log: how often an account recently made a gesture that
+-- writes to somebody else (issue #1934, Core\Security\AccountActionLog):
+-- a mailing's test send, a seat request taken back, a family's change to a
+-- meeting. An id, the caller's own key and an instant — never an address
+-- nor what was written. Rows of more than a day go with the next one
+-- written, whoever's it is.
+CREATE TABLE account_action_log (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    user_account_id INT UNSIGNED NOT NULL,
+    scope VARCHAR(100) NOT NULL,
+    created_at DATETIME NOT NULL,
+    INDEX idx_account_action_log_lookup (user_account_id, scope, created_at),
+    INDEX idx_account_action_log_purge (created_at),
+    CONSTRAINT fk_account_action_log_user FOREIGN KEY (user_account_id) REFERENCES user_accounts(id)
+        ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- security_alert_slots: security-alert budgets as a fixed number of slots
 -- per account and kind (issue #1531, Core\Security\
 -- SecurityAlertSlotRepository): the « nouvel appareil de notification »
@@ -1421,6 +1438,13 @@ CREATE TABLE notifications (
     read_at DATETIME,
     email_sent_at DATETIME,
     shown_in_centre TINYINT(1) NOT NULL DEFAULT 1,
+    -- Who caused it, for whom and of which type, as one keyed fingerprint
+    -- (issue #1934): what NotificationService counts to stop one person
+    -- flooding another. A fingerprint and not the sender's id, so the row
+    -- does not name them — some of these are reports. NULL when the site
+    -- itself sends.
+    sender_key CHAR(64) NULL,
+    INDEX idx_notif_sender (sender_key, created_at),
     INDEX idx_notif_user (user_account_id),
     INDEX idx_notif_user_unread (user_account_id, read_at),
     INDEX idx_notif_type (type_id),

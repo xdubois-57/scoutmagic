@@ -54,6 +54,8 @@ class FamilyAbsencesController extends AbstractController
         FamilyChangeResult::TOO_LATE_TO_EXCUSE => 'Trop tard pour excuser en ligne : le délai est passé.',
         FamilyChangeResult::STARTED => 'La réunion a commencé : l\'excuse ne peut plus changer.',
         FamilyChangeResult::OVER => 'La réunion est terminée : plus rien ne peut changer.',
+        FamilyChangeResult::TOO_MANY_CHANGES => 'Vous avez changé cette absence trop souvent. '
+            . 'Réessayez dans une heure, ou prévenez directement les animateurs.',
     ];
 
     private \Closure $clock;

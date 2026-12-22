@@ -38,7 +38,8 @@ class NotificationRepository
         string $title,
         string $body,
         ?string $url,
-        bool $shownInCentre = true
+        bool $shownInCentre = true,
+        ?string $senderKey = null
     ): int
     {
         // created_at from PHP rather than the column's DEFAULT
@@ -51,8 +52,9 @@ class NotificationRepository
         $now = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
         $stmt = $this->pdo->prepare(
             'INSERT INTO notifications
-                (user_account_id, member_id, type_id, title, body, url, created_at, read_at, shown_in_centre)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                (user_account_id, member_id, type_id, title, body, url, created_at, read_at, shown_in_centre,
+                 sender_key)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $userAccountId,
@@ -64,9 +66,64 @@ class NotificationRepository
             $now,
             $shownInCentre ? null : $now,
             $shownInCentre ? 1 : 0,
+            $senderKey,
         ]);
 
         return (int) $this->pdo->lastInsertId();
+    }
+
+    /**
+     * The fingerprint of « this sender, this type, this recipient » a row
+     * carries as `sender_key`: enough to count one person's sends to
+     * another, and never to say who sent a given row.
+     */
+    public function senderKey(int $senderAccountId, string $typeId, int $userAccountId): string
+    {
+        return $this->encryption->blindIndex(
+            $senderAccountId . '|' . $typeId . '|' . $userAccountId,
+            'notification_sender'
+        );
+    }
+
+    /**
+     * How many rows each of these fingerprints has since a moment; one
+     * without any is absent.
+     *
+     * @param list<string> $senderKeys
+     * @return array<string, int>
+     */
+    public function countBySenderKeys(array $senderKeys, \DateTimeImmutable $since): array
+    {
+        $counts = [];
+        foreach (array_chunk($senderKeys, 500) as $chunk) {
+            $stmt = $this->pdo->prepare(
+                'SELECT sender_key, COUNT(*) AS sent FROM notifications
+                  WHERE sender_key IN (' . implode(',', array_fill(0, count($chunk), '?')) . ') AND created_at > ?
+                  GROUP BY sender_key'
+            );
+            $stmt->execute([...$chunk, $since->format('Y-m-d H:i:s')]);
+            foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+                $counts[(string) $row['sender_key']] = (int) $row['sent'];
+            }
+        }
+
+        return $counts;
+    }
+
+    /** How many rows this fingerprint has since a moment, written before the row $id. */
+    public function countSentBefore(string $senderKey, int $id, \DateTimeImmutable $since): int
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT COUNT(*) FROM notifications WHERE sender_key = ? AND created_at > ? AND id < ?'
+        );
+        $stmt->execute([$senderKey, $since->format('Y-m-d H:i:s'), $id]);
+
+        return (int) $stmt->fetchColumn();
+    }
+
+    public function deleteById(int $id): void
+    {
+        $this->pdo->prepare('DELETE FROM notifications WHERE id = ?')->execute([$id]);
     }
 
     public function findById(int $id): ?NotificationRecord

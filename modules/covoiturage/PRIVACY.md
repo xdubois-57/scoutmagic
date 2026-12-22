@@ -18,6 +18,8 @@ Les noms, les numéros de téléphone et la note sont **chiffrés en base**. Le 
 
 **Qui voit quoi** : un covoiturage sans évènement est visible de tous les membres identifiés ; un covoiturage lié à des évènements ne l'est que des personnes que ces évènements concernent (comme « Mes évènements » du calendrier), de ses gestionnaires et de ceux qui y ont déjà une voiture, ou une demande en attente ou acceptée. Qui voit un covoiturage voit ses voitures (conducteur, point de rendez-vous, heure, places libres). Le conducteur voit les demandes faites sur sa voiture ; une famille voit sa propre demande ; les animateurs d'une section concernée, le Staff d'Unité et les administrateurs voient qui monte dans quelle voiture. Un numéro de téléphone n'est montré qu'à l'autre partie d'une demande, et à personne d'autre, animateurs compris : celui de la famille au conducteur **dès la demande**, pour qu'il puisse l'appeler avant de répondre ; celui du conducteur à la famille **une fois la demande acceptée**.
 
+Un animateur qui gère le covoiturage peut retirer une voiture : le journal en garde les identifiants, jamais le nom ni la note. Une demande retirée laisse, 24 heures au plus, une trace de comptage (compte, voiture, heure) qui limite les demandes répétées.
+
 **Base légale** : Intérêt légitime (faciliter la participation des enfants aux activités).
 
 ## Durées de conservation

@@ -206,7 +206,8 @@ class MassMailServiceTest extends TestCase
             new AudienceRepository($this->pdo, $encryption),
             new MemberResolutionRepository($this->pdo, $encryption),
             new SuppressedAddressRepository($this->pdo),
-            new MergeRenderer()
+            new MergeRenderer(),
+            actions: new \Core\Security\AccountActionLog($this->pdo)
         );
     }
 
@@ -943,7 +944,7 @@ class MassMailServiceTest extends TestCase
             ->willReturn(['address' => 'unite@test.be', 'name' => 'Test Unité']);
         $service = $this->buildServiceWithMailService($mailServiceMock);
 
-        $service->sendTestEmail($email->id, 'chief@test.be', 1);
+        $service->sendTestEmail($email->id, 'chief@test.be', 1, 'chief@test.be', 1);
 
         // **The address is the whole point of a test send, and it is not
         // the row's.** This renders Emma's row — `b@test.be` — and posts it
@@ -1508,7 +1509,7 @@ class MassMailServiceTest extends TestCase
         );
         $service->moveToTest($email->id, null);
 
-        $service->sendTestEmail($email->id, 'to@test.be');
+        $service->sendTestEmail($email->id, 'to@test.be', 1, 'to@test.be');
     }
 
     /**
@@ -1552,7 +1553,7 @@ class MassMailServiceTest extends TestCase
         );
         $service->moveToTest($email->id, null);
 
-        $service->sendTestEmail($email->id, 'to@test.be');
+        $service->sendTestEmail($email->id, 'to@test.be', 1, 'to@test.be');
     }
 
     // ── Deleting an email before its sending starts (issue #755) ────────
@@ -1723,5 +1724,92 @@ class MassMailServiceTest extends TestCase
         )->execute([$relative, $name . '.pdf']);
 
         return ['id' => (int) $this->pdo->lastInsertId(), 'path' => $path];
+    }
+
+    // ── Whom a test send may go to (issue #1934) ────────────────────────
+
+    public function testATestSendGoesToAMemberAndIsJournaledWithoutTheAddress(): void
+    {
+        $memberId = $this->createMemberWithEmail('parent@test.be');
+        [$service, $sentTo, $email] = $this->testSendSetup();
+
+        $service->sendTestEmail($email->id, 'Parent@test.be', 7, 'chief@test.be');
+
+        $this->assertSame(['Parent@test.be'], $sentTo->getArrayCopy());
+        $row = $this->pdo->query(
+            "SELECT context, user_account_id FROM event_log WHERE event_type = 'email_test_sent'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($row);
+        $this->assertSame(7, (int) $row['user_account_id']);
+        $this->assertSame(
+            ['email_id' => $email->id, 'member_id' => $memberId, 'own_address' => false],
+            json_decode((string) $row['context'], true)
+        );
+        $this->assertStringNotContainsStringIgnoringCase('parent@', (string) $row['context']);
+    }
+
+    /** One sentence for every refusal: it does not say which of them it was. */
+    public function testATestSendIsRefusedToAStrangerAndToAnAddressNoMailingReaches(): void
+    {
+        $this->createMemberWithEmail('desinscrit@test.be');
+        $this->suppressedAddressRepository->suppress('desinscrit@test.be');
+        $replaced = $this->createMemberWithEmail('ancienne@test.be', scoutYearId: $this->createPastScoutYear());
+        $this->addMemberYear($replaced, $this->scoutYearId, 'nouvelle@test.be');
+        [$service, $sentTo, $email] = $this->testSendSetup();
+
+        $messages = [];
+        foreach (['victime@exemple.org', 'desinscrit@test.be', 'ancienne@test.be'] as $address) {
+            try {
+                $service->sendTestEmail($email->id, $address, 7, 'chief@test.be');
+                $this->fail($address . ' must be refused');
+            } catch (MassMailException $e) {
+                $messages[] = $e->getMessage();
+            }
+        }
+
+        $this->assertCount(1, array_unique($messages));
+        $this->assertSame([], $sentTo->getArrayCopy());
+    }
+
+    /** Refused addresses count: otherwise the answer could be asked of a whole list. */
+    public function testTestSendsAreLimitedByTheHourRefusalsIncluded(): void
+    {
+        [$service, $sentTo, $email] = $this->testSendSetup();
+        for ($i = 1; $i < MassMailService::TEST_SENDS_PER_HOUR; $i++) {
+            try {
+                $service->sendTestEmail($email->id, "inconnu{$i}@exemple.org", 7, 'chief@test.be');
+            } catch (MassMailException) {
+                // Refused, and counted.
+            }
+        }
+        $service->sendTestEmail($email->id, 'chief@test.be', 7, 'chief@test.be');
+
+        try {
+            $service->sendTestEmail($email->id, 'chief@test.be', 7, 'chief@test.be');
+            $this->fail('one more than the hourly limit');
+        } catch (MassMailException $e) {
+            $this->assertStringContainsString('20 envois de test par heure', $e->getMessage());
+        }
+        $service->sendTestEmail($email->id, 'autre@test.be', 8, 'autre@test.be');
+
+        $this->assertSame(['chief@test.be', 'autre@test.be'], $sentTo->getArrayCopy());
+    }
+
+    /**
+     * @return array{MassMailService, \ArrayObject<int, string>, Email}
+     */
+    private function testSendSetup(): array
+    {
+        /** @var \ArrayObject<int, string> $sentTo */
+        $sentTo = new \ArrayObject();
+        $mailer = $this->createStub(MailService::class);
+        $mailer->method('getDefaultSender')->willReturn(['address' => 'unite@test.be', 'name' => 'Test Unité']);
+        $mailer->method('send')->willReturnCallback(static function (...$args) use ($sentTo): void {
+            $sentTo->append((string) $args[0]);
+        });
+        $email = $this->createDraft();
+        $this->service->moveToTest($email->id, null);
+
+        return [$this->buildServiceWithMailService($mailer), $sentTo, $email];
     }
 }

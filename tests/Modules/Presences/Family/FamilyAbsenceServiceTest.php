@@ -93,8 +93,51 @@ final class FamilyAbsenceServiceTest extends TestCase
             PresencesTestHelper::eventAudience($this->pdo, $this->encryption),
             new FamilyNoteRepository($this->pdo, $this->encryption),
             new FamilyAbsenceRules(true, 24, 24),
-            new JournalService(new JournalRepository($this->pdo))
+            new JournalService(new JournalRepository($this->pdo)),
+            null,
+            new \Core\Security\AccountActionLog($this->pdo)
         );
+    }
+
+    /**
+     * Past the bound the change is refused — said, and nothing saved — so
+     * what the staff was told stays what is recorded (#1934).
+     */
+    public function testExcusingAndWithdrawingInALoopIsRefusedNotSilenced(): void
+    {
+        for ($i = 1; $i <= FamilyAbsenceService::EXCUSE_CHANGES_PER_HOUR; $i++) {
+            self::assertTrue($this->excuse($this->basile, $i % 2 === 1, '2026-03-12 10:00')->accepted());
+        }
+        $lines = $this->journalLines();
+
+        $refused = $this->excuse($this->basile, true, '2026-03-12 10:00');
+
+        self::assertSame(FamilyChangeResult::TOO_MANY_CHANGES, $refused->outcome);
+        self::assertFalse($refused->note->excused ?? false);
+        self::assertSame($lines, $this->journalLines(), 'a refused attempt writes no line');
+
+        $word = $this->service->saveComment(
+            self::PARENT, $this->year, 42, $this->meeting, $this->basile, 'Il viendra finalement',
+            $this->at('2026-03-12 10:00')
+        );
+        self::assertTrue($word->accepted(), 'the word has its own bound: it can still tell the staff');
+    }
+
+    public function testTheWordIsBoundedOnItsOwn(): void
+    {
+        $save = fn(int $i): FamilyChangeResult => $this->service->saveComment(
+            self::PARENT, $this->year, 42, $this->meeting, $this->basile, 'Mot ' . $i, $this->at('2026-03-12 10:00')
+        );
+        for ($i = 1; $i <= FamilyAbsenceService::WORD_CHANGES_PER_HOUR; $i++) {
+            self::assertTrue($save($i)->accepted());
+        }
+
+        self::assertSame(FamilyChangeResult::TOO_MANY_CHANGES, $save(0)->outcome);
+    }
+
+    private function journalLines(): int
+    {
+        return (int) $this->pdo->query('SELECT COUNT(*) FROM event_log')->fetchColumn();
     }
 
     public function testTheChildrenAreTheLinkedAnimesOnly(): void

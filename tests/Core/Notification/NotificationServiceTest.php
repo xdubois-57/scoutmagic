@@ -354,7 +354,8 @@ class NotificationServiceTest extends TestCase
                 string $title,
                 string $body,
                 ?string $url = null,
-                bool $shownInCentre = true
+                bool $shownInCentre = true,
+                ?string $senderKey = null
             ): int {
                 if (++$this->calls === 2) {
                     throw new \PDOException('SQLSTATE[23000]: the member is gone');
@@ -1980,5 +1981,128 @@ class NotificationServiceTest extends TestCase
         $this->setChannels($superadmin, \Core\Alert\OperationalAlertService::TYPE_DEFAULT, false, false, true);
 
         $this->assertSame([], $service->recipientsForType(\Core\Alert\OperationalAlertService::TYPE_DEFAULT));
+    }
+
+    /**
+     * One person repeating a gesture stops reaching the other at the hourly
+     * ceiling, and the journal says so once, not once per attempt (#1934).
+     */
+    public function testOnePersonCannotFloodAnotherWithOneType(): void
+    {
+        $actor = $this->createUserAccount();
+        $target = $this->createUserAccount();
+        $ceiling = NotificationService::HOURLY_CEILING_PER_SENDER;
+
+        for ($i = 0; $i < $ceiling + 3; $i++) {
+            $this->dispatchFrom($actor, $target);
+        }
+
+        $this->assertSame($ceiling, $this->rowsOf($target));
+        $this->assertCount(1, $this->journalContexts('notification_capped'));
+
+        // Somebody else still reaches them, and this actor somebody else.
+        $other = $this->createUserAccount();
+        $this->dispatchFrom($other, $target);
+        $this->dispatchFrom($actor, $other);
+        $this->assertSame($ceiling + 1, $this->rowsOf($target));
+        $this->assertSame(1, $this->rowsOf($other));
+    }
+
+    /**
+     * Requests sent together all read the count before any of them wrote:
+     * a first count that sees nothing must not let the send through.
+     */
+    public function testGesturesSentTogetherDoNotPassTheCeiling(): void
+    {
+        $actor = $this->createUserAccount();
+        $target = $this->createUserAccount();
+        for ($i = 0; $i < NotificationService::HOURLY_CEILING_PER_SENDER; $i++) {
+            $this->dispatchFrom($actor, $target);
+        }
+        $this->notificationRepository = new class ($this->pdo, $this->encryption) extends NotificationRepository {
+            public function countBySenderKeys(array $senderKeys, \DateTimeImmutable $since): array
+            {
+                return [];
+            }
+        };
+        $late = new NotificationService(
+            $this->notificationRepository,
+            $this->subscriptionRepository,
+            $this->preferenceRepository,
+            $this->webPush,
+            $this->settingService,
+            new JournalService(new JournalRepository($this->pdo)),
+            new SchedulerService($this->schedulerRepository),
+            $this->userAccountRepository
+        );
+        $late->registerModuleTypes('test_module', [[
+            'id' => self::TEST_TYPE,
+            'label' => 'Chose arrivée',
+            'description' => 'desc',
+            'group' => 'Test',
+            'role_min' => 'identified',
+            'channels' => ['in_app' => 'on', 'push' => 'default_on', 'email' => 'default_on'],
+        ]]);
+        $queued = (int) $this->pdo->query('SELECT COUNT(*) FROM scheduled_actions')->fetchColumn();
+
+        $late->dispatch(self::TEST_TYPE, [
+            ['userAccountId' => $target, 'memberId' => null],
+            ['userAccountId' => $target, 'memberId' => null],
+        ], ['title' => 'Titre', 'body' => 'Corps'], $actor);
+
+        $this->assertSame(NotificationService::HOURLY_CEILING_PER_SENDER, $this->rowsOf($target));
+        $this->assertSame(
+            $queued,
+            (int) $this->pdo->query('SELECT COUNT(*) FROM scheduled_actions')->fetchColumn(),
+            'neither push nor e-mail queued'
+        );
+    }
+
+    public function testTheCeilingReopensOnceTheHourIsPast(): void
+    {
+        $actor = $this->createUserAccount();
+        $target = $this->createUserAccount();
+        for ($i = 0; $i < NotificationService::HOURLY_CEILING_PER_SENDER; $i++) {
+            $this->dispatchFrom($actor, $target);
+        }
+        $this->pdo->prepare('UPDATE notifications SET created_at = ?')
+            ->execute([(new \DateTimeImmutable('-61 minutes'))->format('Y-m-d H:i:s')]);
+
+        $this->dispatchFrom($actor, $target);
+
+        $this->assertSame(NotificationService::HOURLY_CEILING_PER_SENDER + 1, $this->rowsOf($target));
+    }
+
+    /** A send with no actor is the site's own: a reminder run is never cut. */
+    public function testTheSitesOwnSendsHaveNoCeilingAndNoSenderKey(): void
+    {
+        $target = $this->createUserAccount();
+        for ($i = 0; $i < NotificationService::HOURLY_CEILING_PER_SENDER + 1; $i++) {
+            $this->dispatchFrom(null, $target);
+        }
+
+        $this->assertSame(NotificationService::HOURLY_CEILING_PER_SENDER + 1, $this->rowsOf($target));
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query('SELECT COUNT(sender_key) FROM notifications')->fetchColumn()
+        );
+    }
+
+    private function dispatchFrom(?int $actor, int $target): void
+    {
+        $this->service->dispatch(
+            self::TEST_TYPE,
+            [['userAccountId' => $target, 'memberId' => null]],
+            ['title' => 'Titre', 'body' => 'Corps'],
+            $actor
+        );
+    }
+
+    private function rowsOf(int $account): int
+    {
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM notifications WHERE user_account_id = ?');
+        $stmt->execute([$account]);
+
+        return (int) $stmt->fetchColumn();
     }
 }

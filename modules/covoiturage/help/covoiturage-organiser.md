@@ -69,8 +69,9 @@ d'un seul trajet.
 
 La liste montre, pour chaque covoiturage de vos sections, les voitures, les
 places prises et les demandes en attente ; « Voir les voitures » ouvre le
-détail. Un covoiturage masqué aux familles y est signalé. Un animateur **ne reçoit aucune notification** au
-titre de son rôle : il consulte, il n'arbitre pas.
+détail. Un covoiturage masqué y est signalé. Un animateur **ne reçoit aucune notification** au
+titre de son rôle. Sur la page, « Retirer cette voiture » enlève une
+voiture indésirable ; conducteur et familles sont prévenus.
 
 > Un covoiturage ne peut plus être supprimé dès qu'une voiture y est
 > proposée : des familles se sont organisées autour.

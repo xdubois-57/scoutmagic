@@ -565,6 +565,7 @@ class CarpoolBoard
             'direction' => $offer->direction,
             'driver' => $offer->driverName,
             'mine' => $viewer->drives($offer),
+            'may_remove' => !$viewer->drives($offer) && $viewer->mayOrganize($carpool),
             'time' => CarpoolFormat::time($offer->departureTime),
             'endpoint' => $offer->endpoint,
             'note' => $offer->note,

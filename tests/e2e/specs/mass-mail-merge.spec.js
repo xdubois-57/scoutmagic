@@ -54,7 +54,6 @@ import { scaled } from '../support/timeouts.js';
 
 const FIXTURES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../fixtures');
 const EXTERNAL_RECIPIENT = 'publipostage-externe@example.invalid';
-const TEST_RECIPIENT = 'relecture-publipostage@example.invalid';
 // The subject carries a variable too — each delivered message must arrive
 // under its own row's rendered subject.
 const RUN_TAG = `${Date.now()}`;
@@ -210,12 +209,13 @@ test('a mail merge refuses a bad file line by line, previews each row, and deliv
     await expect(preview.locator('#mm-merge-preview-body')).toContainText('Cher Emma, tu devras payer 80 € pour le camp.');
 
     // The test send carries the PREVIEWED row's values (row 2, Emma).
-    await page.locator('#mm-test-send-email').fill(TEST_RECIPIENT);
+    // It goes to the account's own address, the one the field offers.
+    const testRecipient = await page.locator('#mm-test-send-email').inputValue();
     await page.getByRole('button', { name: 'Envoyer le test' }).click();
 
     const testMail = await waitForMail(
-        (message) => message.to.includes(TEST_RECIPIENT) && message.subject.includes(`Camp Emma — infos ${RUN_TAG}`),
-        { description: `a test send rendered with row 2's values, addressed to ${TEST_RECIPIENT}`, timeout: scaled(20_000) },
+        (message) => message.to.includes(testRecipient) && message.subject.includes(`Camp Emma — infos ${RUN_TAG}`),
+        { description: `a test send rendered with row 2's values, addressed to ${testRecipient}`, timeout: scaled(20_000) },
     );
     expect(testMail.text).toContain('Cher Emma, tu devras payer 80 €');
 
@@ -245,7 +245,7 @@ test('a mail merge refuses a bad file line by line, previews each row, and deliv
 
     // Two rows, two messages — never a third from some cross-join.
     const mergeDeliveries = readMailbox().filter((message) => message.subject.includes(RUN_TAG));
-    expect(mergeDeliveries.filter((m) => !m.to.includes(TEST_RECIPIENT))).toHaveLength(2);
+    expect(mergeDeliveries.filter((m) => !m.to.includes(testRecipient))).toHaveLength(2);
 
     // ---------------------------------------------------------------
     // Tracking: the member by name, the external by their address.

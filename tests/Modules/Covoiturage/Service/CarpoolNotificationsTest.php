@@ -35,7 +35,7 @@ final class CarpoolNotificationsTest extends TestCase
     private OfferRepository $offers;
     private SeatRequestRepository $requests;
     private CarpoolRepository $carpools;
-    /** @var list<array{type: string, to: list<int>, title: string, body: string}> */
+    /** @var list<array{type: string, to: list<int>, title: string, body: string, actor: ?int}> */
     private array $sent = [];
 
     protected function setUp(): void
@@ -47,12 +47,18 @@ final class CarpoolNotificationsTest extends TestCase
         $this->carpools = new CarpoolRepository($this->pdo);
 
         $notifications = $this->createStub(NotificationService::class);
-        $notifications->method('dispatch')->willReturnCallback(function (string $type, array $recipients, array $payload): void {
+        $notifications->method('dispatch')->willReturnCallback(function (
+            string $type,
+            array $recipients,
+            array $payload,
+            ?int $actor = null
+        ): void {
             $this->sent[] = [
                 'type' => $type,
                 'to' => array_map(static fn(array $r): int => (int) $r['userAccountId'], $recipients),
                 'title' => (string) $payload['title'],
                 'body' => (string) $payload['body'],
+                'actor' => $actor,
             ];
         });
         $this->service = new OfferService($this->offers, $this->requests, $this->pdo, new CarpoolNotifier($notifications));
@@ -371,5 +377,34 @@ final class CarpoolNotificationsTest extends TestCase
         $this->service->request($carpool, $offer, ['passengers' => ['11'], 'phone' => '0495 88 77 66'], H::viewer(self::RIDER), $family, 'Famille Leroy');
 
         $this->assertOnlySent('covoiturage.request_received', [self::STAFF]);
+    }
+
+    /** The common ceiling counts by sender: each gesture must name whose it is (#1934). */
+    public function testEveryGestureNamesItsAuthor(): void
+    {
+        [$carpool, $offer] = $this->car();
+        $request = $this->requests->findById(H::request($this->pdo, $offer->id, self::RIDER, ['Tom']));
+        $this->assertNotNull($request);
+
+        $this->service->accept($request, $offer, H::viewer(self::DRIVER), $carpool);
+        $accepted = $this->requests->findById($request->id);
+        $this->assertNotNull($accepted);
+        $this->service->withdraw($accepted, H::viewer(self::RIDER), $carpool, $offer);
+
+        $this->assertSame([self::DRIVER, self::RIDER], array_column($this->sent, 'actor'));
+    }
+
+    public function testACarTheStaffRemovesIsAnnouncedToItsDriverToo(): void
+    {
+        [$carpool, $offer] = $this->car();
+        H::request($this->pdo, $offer->id, self::PENDING_RIDER, ['Kim']);
+
+        $this->service->cancel($offer, H::viewer(self::STAFF, \Core\Security\Role::ADMIN), $carpool);
+
+        $this->assertSame(['covoiturage.offer_cancelled', 'covoiturage.offer_cancelled'], $this->types());
+        $this->assertSame([[self::PENDING_RIDER], [self::DRIVER]], array_column($this->sent, 'to'));
+        $this->assertStringContainsString('Le staff a retiré la voiture de', $this->sent[0]['body']);
+        $this->assertSame('Votre voiture a été retirée', $this->sent[1]['title']);
+        $this->assertSame([self::STAFF, self::STAFF], array_column($this->sent, 'actor'));
     }
 }

@@ -28,6 +28,14 @@
                 <i class="bi bi-pencil" aria-hidden="true"></i> Modifier ma voiture
             </a>
         {% endif %}
+        {% if offer.may_remove and not carpool.is_past %}
+            <form method="post" action="/covoiturage/voitures/{{ offer.id }}/retirer" class="mt-2"
+                  data-confirm="Retirer la voiture de {{ offer.driver }} ? Ses demandes et ses places accordées sont annulées. Le conducteur et les familles concernées seront prévenus."
+                  data-confirm-label="Retirer cette voiture">
+                {{ csrf_field()|raw }}
+                <button type="submit" class="btn btn-sm btn-outline-danger">Retirer cette voiture</button>
+            </form>
+        {% endif %}
 
         {% if _mine is not null %}
             {% if _mine.status == 'accepted' %}

@@ -88,6 +88,7 @@ final class CorePersonalDataProvider implements PersonalDataProvider
         'user_account_photos',
         'account_files',
         'push_subscription_request_log',
+        'account_action_log',
         'security_alert_slots',
         'privacy_policy_version_authors',
     ];
@@ -361,6 +362,11 @@ final class CorePersonalDataProvider implements PersonalDataProvider
                 'Traces des demandes d\'abonnement aux notifications',
                 $accounts
             );
+            $lines[] = $this->deleteLine(
+                'account_action_log',
+                'Traces des gestes limités par heure (envois de test, demandes retirées, absences changées)',
+                $accounts
+            );
             $lines[] = $this->deleteLine('security_alert_slots', 'Traces des alertes de sécurité envoyées', $accounts);
             $lines[] = new ErasurePreviewLine(
                 'privacy_policy_version_authors',
@@ -455,6 +461,7 @@ final class CorePersonalDataProvider implements PersonalDataProvider
             $files = [...$files, ...self::files($accountFiles)];
         }
         $deleted += $this->deleteIfCovered($plan, 'push_subscription_request_log', $accounts);
+        $deleted += $this->deleteIfCovered($plan, 'account_action_log', $accounts);
         $deleted += $this->deleteIfCovered($plan, 'security_alert_slots', $accounts);
         $anonymised = $plan->covers('privacy_policy_version_authors')
             ? $this->repository->anonymisePolicyVersionAuthors($accounts)

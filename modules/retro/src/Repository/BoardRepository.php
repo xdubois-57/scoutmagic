@@ -256,14 +256,15 @@ class BoardRepository
     private const CLOSE_NOTIFICATION_CLAIM_SCOPE = 'retro.board_close_notification';
 
     /**
-     * Takes the right to send the close notification of THIS closure of the
-     * board: true once, whoever asks first — the chief's button
+     * Takes the right to send the close notification of the board for the
+     * DAY it was closed: true once, whoever asks first — the chief's button
      * (Service\BoardService::close()) or the scheduled auto-close
      * (Task\AutoCloseHandler), which can both reach the same closed board
      * (a task row already running when the chief closed it is not cancelled,
-     * and is taken up again later). The key is the closure itself, `closed_at`
-     * — cleared by a reopening, set again by the next close — so a reopened
-     * board notifies again when it is closed again.
+     * and is taken up again later). The key is the day of the closure,
+     * `closed_at` — cleared by a reopening, set again by the next close — so
+     * a reopened board notifies again when it is closed another day, and
+     * reopening and closing in a loop writes to nobody (issue #1934).
      *
      * Call it BEFORE the transport, like every claim of
      * Core\Mail\SentEmailClaimRepository.
@@ -272,7 +273,7 @@ class BoardRepository
     {
         return (new \Core\Mail\SentEmailClaimRepository($this->pdo))->claim(
             self::CLOSE_NOTIFICATION_CLAIM_SCOPE,
-            $board->id . '@' . ($board->closedAt ?? '')
+            $board->id . '@' . substr($board->closedAt ?? '', 0, 10)
         );
     }
 
@@ -313,15 +314,34 @@ class BoardRepository
     }
 
     /**
+     * A fingerprint of the comments a summary is made from, kept with it so
+     * that closing the board again does not ask the AI the same question
+     * (issue #1934). Keyed: the comments are encrypted at rest, and a plain
+     * hash of a short one could be guessed back.
+     *
+     * @param Comment[] $comments
+     */
+    public function summarySourceKey(array $comments): string
+    {
+        $source = array_map(static fn(Comment $c): array => [$c->columnKey, $c->body], $comments);
+        sort($source);
+
+        return $this->encryption->blindIndex(
+            json_encode($source, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE),
+            'retro_board_summary_source'
+        );
+    }
+
+    /**
      * The retired plaintext `ai_summary` is emptied in the same statement
      * while it exists (FreeTextCarryOver::write()).
      */
-    public function setAiSummary(int $id, string $summary): void
+    public function setAiSummary(int $id, string $summary, ?string $sourceKey = null): void
     {
-        $values = [$this->summary->seal($summary), $id];
+        $values = [$this->summary->seal($summary), $sourceKey, $id];
         $this->summary->write(function (bool $emptyTheRetiredColumn) use ($values): void {
             $this->pdo->prepare(
-                'UPDATE retro_boards SET ai_summary_encrypted = ?'
+                'UPDATE retro_boards SET ai_summary_encrypted = ?, ai_summary_source_key = ?'
                 . ($emptyTheRetiredColumn ? ', ai_summary = NULL' : '')
                 . ' WHERE id = ?'
             )->execute($values);
@@ -350,6 +370,7 @@ class BoardRepository
             autoCloseAt: $row['auto_close_at'] !== null ? (string) $row['auto_close_at'] : null,
             aiSummary: $this->summary->valueOf($row),
             createdBy: $row['created_by'] !== null ? (int) $row['created_by'] : null,
+            aiSummarySourceKey: isset($row['ai_summary_source_key']) ? (string) $row['ai_summary_source_key'] : null,
             closeNotifyEnabled: (bool) $row['close_notify_enabled'],
             closeNotifyEmail: $this->notifyAddress->addressOf($row),
             createdAt: (string) $row['created_at'],

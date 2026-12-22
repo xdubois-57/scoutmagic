@@ -8797,7 +8797,8 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
         $presenceFamilyNoteRepository,
         \Modules\Presences\Family\FamilyAbsenceRules::fromSettings($settingService),
         $journalService,
-        $presenceFamilyChangeNotifier
+        $presenceFamilyChangeNotifier,
+        new \Core\Security\AccountActionLog($pdo)
     );
     $presenceSheetService = new \Modules\Presences\Service\PresenceSheetService(
         $calendarSectionEventLookupForOthers,
@@ -10716,7 +10717,8 @@ if ($isEnabled('mass_mail')) {
         // really in the core's deferred queue (issue #1454).
         new \Core\Mail\Transport\DeferredMailRepository($pdo, $encryptionService),
         // The attachments are stored encrypted (issue #1733).
-        $storedFileReader
+        $storedFileReader,
+        new \Core\Security\AccountActionLog($pdo)
     );
 
     // « L'envoi … est à l'arrêt » (issue #1443): a mailing still shown
@@ -12727,7 +12729,9 @@ if ($isEnabled('covoiturage')) {
                 $pdo,
                 // The eight notifications, each to its one party; the
                 // staff gets none on account of its role (D11).
-                new \Modules\Covoiturage\Service\CarpoolNotifier($notificationService)
+                new \Modules\Covoiturage\Service\CarpoolNotifier($notificationService),
+                new \Core\Security\AccountActionLog($pdo),
+                $journalService
             ),
             $covoiturageViewers,
             // The suggested departure (#703): the events' hours through the
@@ -13073,7 +13077,9 @@ if ($isEnabled('retro')) {
         (string) ($settingService->get('base_url') ?: ''),
         $shortUrlService,
         $calendarServiceForOthers,
-        $retroSummaryService
+        $retroSummaryService,
+        new \Modules\Retro\Service\BoardAccess(),
+        new \Modules\Retro\Service\NotifyAddressPolicy($roleResolver, $authorizationYearService)
     );
 
     // The other half of the calendar↔retro pair (§7.6): the calendar's
@@ -13914,7 +13920,8 @@ if ($isEnabled('registration')) {
             new \Modules\MassMail\Repository\ImportedEmailRepository($pdo, $encryptionService),
             new \Core\Mail\Transport\DeferredMailRepository($pdo, $encryptionService),
             // The attachments are stored encrypted (issue #1733).
-            $storedFileReader
+            $storedFileReader,
+            new \Core\Security\AccountActionLog($pdo)
         );
         $frontController->registerController(
             \Modules\MassMail\Controller\MassMailController::class,

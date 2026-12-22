@@ -128,7 +128,8 @@ class RetroChiefController extends AbstractController
                 Role::fromString(AuthSession::getRole()),
                 AuthSession::getUserAccountId(),
                 $request->getBody('close_notify_enabled', '1') === '1',
-                $this->nullableString($request->getBody('close_notify_email', ''))
+                $this->nullableString($request->getBody('close_notify_email', '')),
+                AuthSession::getEmail()
             );
         } catch (RetroException $e) {
             FlashMessage::set('error', $e->getMessage());
@@ -195,7 +196,8 @@ class RetroChiefController extends AbstractController
                 Role::fromString(AuthSession::getRole()),
                 AuthSession::getUserAccountId(),
                 $request->getBody('close_notify_enabled', '1') === '1',
-                $this->nullableString($request->getBody('close_notify_email', ''))
+                $this->nullableString($request->getBody('close_notify_email', '')),
+                AuthSession::getEmail()
             );
         } catch (RetroException $e) {
             FlashMessage::set('error', $e->getMessage());

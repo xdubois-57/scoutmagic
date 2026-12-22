@@ -65,7 +65,9 @@ class BoardService implements RetroEventLinkLookupInterface
         private ?ShortUrlService $shortUrlService = null,
         private ?CalendarEventLookupInterface $calendarEventLookup = null,
         private ?SummaryService $summaryService = null,
-        private BoardAccess $access = new BoardAccess()
+        private BoardAccess $access = new BoardAccess(),
+        /** Without it only the account's own address is accepted. */
+        private ?NotifyAddressPolicy $notifyAddresses = null
     ) {
     }
 
@@ -169,7 +171,8 @@ class BoardService implements RetroEventLinkLookupInterface
         Role $viewerRole,
         ?int $createdBy,
         bool $closeNotifyEnabled = true,
-        ?string $closeNotifyEmail = null
+        ?string $closeNotifyEmail = null,
+        ?string $ownEmail = null
     ): Board {
         $title = $this->resolveTitle($calendarEventId, $title, $viewerRole);
         [$title, $voteBudget, $maxCommentLength] = $this->validateCommon(
@@ -180,6 +183,7 @@ class BoardService implements RetroEventLinkLookupInterface
             $autoCloseDelay,
             $voteBudget
         );
+        $this->assertMayNotify($closeNotifyEnabled, $closeNotifyEmail, $ownEmail);
 
         // Server-side pairing enforcement (module spec): the client's date
         // is never trusted when an event is linked — it's always
@@ -244,7 +248,8 @@ class BoardService implements RetroEventLinkLookupInterface
         Role $viewerRole,
         ?int $updatedBy,
         bool $closeNotifyEnabled = true,
-        ?string $closeNotifyEmail = null
+        ?string $closeNotifyEmail = null,
+        ?string $ownEmail = null
     ): Board {
         $existing = $this->boardRepository->findById($id);
         if ($existing === null) {
@@ -260,6 +265,7 @@ class BoardService implements RetroEventLinkLookupInterface
             $autoCloseDelay,
             $voteBudget
         );
+        $this->assertMayNotify($closeNotifyEnabled, $closeNotifyEmail, $ownEmail);
         // Refused here, not only greyed out in the form: a vote keyed by
         // account and one keyed by the anonymous cookie can never be
         // recognised as the same person's, so changing the mode once
@@ -301,7 +307,39 @@ class BoardService implements RetroEventLinkLookupInterface
         $board = $this->boardRepository->findById($id);
         \assert($board !== null);
 
+        // Whether the address changed, never the address.
+        $this->journalService->log(
+            'retro',
+            'board_updated',
+            'info',
+            'Rétrospective modifiée',
+            [
+                'board_id' => $id,
+                'notify_address_changed' => $board->closeNotifyEmail !== $existing->closeNotifyEmail,
+            ],
+            $updatedBy
+        );
+
         return $board;
+    }
+
+    /**
+     * An address nobody will write to is not checked: switching the message
+     * off must stay possible on a board saved with one that is refused now.
+     *
+     * @throws RetroException
+     */
+    private function assertMayNotify(bool $enabled, ?string $email, ?string $ownEmail): void
+    {
+        $email = $this->normalizeEmail($email);
+        if (!$enabled || $email === null) {
+            return;
+        }
+        $accepted = $this->notifyAddresses?->accepts($email, $ownEmail)
+            ?? ($ownEmail !== null && mb_strtolower($email) === mb_strtolower(trim($ownEmail)));
+        if (!$accepted) {
+            throw new RetroException(NotifyAddressPolicy::REFUSED);
+        }
     }
 
     /**
@@ -340,11 +378,13 @@ class BoardService implements RetroEventLinkLookupInterface
             fn($c) => !$c->hidden
         ));
 
-        if ($this->summaryService !== null && $this->summaryService->isAvailable()) {
+        $sourceKey = $this->boardRepository->summarySourceKey($visible);
+        $summaryIsCurrent = $board->aiSummary !== null && $board->aiSummarySourceKey === $sourceKey;
+        if (!$summaryIsCurrent && $this->summaryService !== null && $this->summaryService->isAvailable()) {
             try {
                 $summary = $this->summaryService->generate($visible);
                 if ($summary !== '') {
-                    $this->boardRepository->setAiSummary($id, $summary);
+                    $this->boardRepository->setAiSummary($id, $summary, $sourceKey);
                 }
             } catch (RetroException $e) {
                 // Best-effort — the board stays closed and readable either

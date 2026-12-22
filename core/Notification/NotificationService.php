@@ -73,6 +73,15 @@ class NotificationService
     private const PUSH_BATCH_SIZE = 20;
 
     /**
+     * How many notifications of one type one person may cause another to
+     * receive in an hour (issue #1934). Every feature that notifies on a
+     * gesture can be made to by repeating the gesture; this is the bound
+     * they share, wide enough for a lively discussion. See dispatch(),
+     * point 6.
+     */
+    public const HOURLY_CEILING_PER_SENDER = 50;
+
+    /**
      * Refusals, with nothing delivered, from which a pass is said to have
      * been refused WIDELY (`push_refused_widely`). One phone that is off,
      * or two, is a device's problem; three devices turned away and none
@@ -288,6 +297,14 @@ class NotificationService
      *    time-sensitive one useless without making anybody's night
      *    quieter.
      *
+     * 6. Stops at {@see HOURLY_CEILING_PER_SENDER} rows an hour from one
+     *    actor to one recipient for one type: past it that recipient gets
+     *    nothing at all, and the journal says so once. Only for a send that
+     *    names its actor, and never for a type about the site's own health
+     *    ($deliversImmediately, $mustLeaveSite). **A caller acting for a
+     *    person must therefore pass $actorUserAccountId**: without it the
+     *    send counts as the site's own and is not bounded.
+     *
      * **Points 4 and 5 have one exception, and it is declared by the type
      * rather than chosen at the call site** ({@see NotificationType::
      * $deliversImmediately}). The queue is drained by `public/cron.php`,
@@ -344,6 +361,14 @@ class NotificationService
             ? $this->pushSubscriptionRepository->findUserAccountIdsWithSubscription()
             : [];
 
+        $since = new \DateTimeImmutable('-1 hour');
+        $senderKeys = $this->senderKeys($type, $recipients, $actorUserAccountId);
+        $alreadySent = $senderKeys === [] ? [] : $this->notificationRepository->countBySenderKeys(
+            array_values($senderKeys),
+            $since
+        );
+        $capped = 0;
+
         /** @var array<string, array{runAt: \DateTimeImmutable, ids: int[]}> $pushBuckets */
         $pushBuckets = [];
         /** @var int[] $emailIds */
@@ -360,6 +385,13 @@ class NotificationService
                 $memberId = isset($recipient['memberId'])
                     ? (int) $recipient['memberId']
                     : null;
+                // Decided on what was sent BEFORE this dispatch, so a parent
+                // of three children gets the three rows of one send or none.
+                $senderKey = $senderKeys[$userAccountId] ?? null;
+                if ($senderKey !== null && ($alreadySent[$senderKey] ?? 0) >= self::HOURLY_CEILING_PER_SENDER) {
+                    $capped++;
+                    continue;
+                }
 
                 // One role resolution per recipient, used twice: the role_min
                 // re-check below and, further down, whether a type declaring
@@ -426,8 +458,23 @@ class NotificationService
                     $title,
                     $body,
                     $url,
-                    $shownInCentre
+                    $shownInCentre,
+                    $senderKey
                 );
+
+                // Counted again behind the row just written: gestures sent
+                // together all read the same count above, and would all pass.
+                // On the first row of this send only, whose siblings share
+                // its fate.
+                if ($senderKey !== null && !isset($reached[$userAccountId])) {
+                    $before = $this->notificationRepository->countSentBefore($senderKey, $notificationId, $since);
+                    if ($before >= self::HOURLY_CEILING_PER_SENDER) {
+                        $this->notificationRepository->deleteById($notificationId);
+                        $alreadySent[$senderKey] = $before;
+                        $capped++;
+                        continue;
+                    }
+                }
 
                 $reached[$userAccountId] = true;
 
@@ -464,6 +511,9 @@ class NotificationService
         }
 
         $this->journalSent($typeId, count($reached), $actorUserAccountId);
+        if ($capped > 0 && $actorUserAccountId !== null) {
+            $this->journalCapped($typeId, $actorUserAccountId);
+        }
 
         foreach ($pushBuckets as $bucket) {
             $delaySeconds = max(0, $bucket['runAt']->getTimestamp() - time());
@@ -526,6 +576,64 @@ class NotificationService
             0,
             ['notification_ids' => $emailIds]
         );
+    }
+
+    /**
+     * The fingerprint each recipient's row will carry, by account; empty for
+     * a send no ceiling applies to.
+     *
+     * @param array<int, array{userAccountId: int, memberId: ?int}> $recipients
+     * @return array<int, string>
+     */
+    private function senderKeys(NotificationType $type, array $recipients, ?int $actorUserAccountId): array
+    {
+        if ($actorUserAccountId === null || $type->deliversImmediately || $type->mustLeaveSite) {
+            return [];
+        }
+
+        $keys = [];
+        foreach ($recipients as $recipient) {
+            $userAccountId = (int) $recipient['userAccountId'];
+            $keys[$userAccountId] ??= $this->notificationRepository->senderKey(
+                $actorUserAccountId,
+                $type->id,
+                $userAccountId
+            );
+        }
+
+        return $keys;
+    }
+
+    /**
+     * One line an hour per sender: a line per refused send would
+     * only move the flood into the journal. A journal that cannot write
+     * takes nothing with it.
+     */
+    private function journalCapped(string $typeId, int $actorUserAccountId): void
+    {
+        try {
+            $anHourAgo = (new \DateTimeImmutable('-1 hour'))->format('Y-m-d H:i:s');
+            if (
+                $this->journalService->countForAccountSince(
+                    'core',
+                    'notification_capped',
+                    $actorUserAccountId,
+                    $anHourAgo
+                ) > 0
+            ) {
+                return;
+            }
+            $this->journalService->log(
+                'core',
+                'notification_capped',
+                'warning',
+                'Notifications ignorées : trop d\'envois d\'une même personne en une heure',
+                ['type_id' => $typeId, 'ceiling' => self::HOURLY_CEILING_PER_SENDER],
+                $actorUserAccountId
+            );
+        } catch (\Throwable) {
+            // The rows already written still have their push and e-mail to queue.
+        }
     }
 
     /**

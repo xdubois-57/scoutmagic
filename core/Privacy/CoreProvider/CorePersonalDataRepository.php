@@ -59,6 +59,7 @@ class CorePersonalDataRepository
         // them with the account, so the erasure deletes them by id
         // (docs/privacy/inventory.md, section 5).
         'push_subscription_request_log' => ['push_subscription_request_log', ['user_account_id'], 'account'],
+        'account_action_log' => ['account_action_log', ['user_account_id'], 'account'],
         'security_alert_slots' => ['security_alert_slots', ['user_account_id'], 'account'],
         'user_accounts' => ['user_accounts', ['id'], 'account'],
         'magic_links' => ['magic_links', ['email_blind_index'], 'email'],

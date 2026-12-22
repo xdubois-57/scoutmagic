@@ -49,7 +49,8 @@ class Board
         public readonly bool $closeNotifyEnabled,
         public readonly ?string $closeNotifyEmail,
         public readonly string $createdAt,
-        public readonly ?string $closedAt
+        public readonly ?string $closedAt,
+        public readonly ?string $aiSummarySourceKey = null
     ) {
     }
 

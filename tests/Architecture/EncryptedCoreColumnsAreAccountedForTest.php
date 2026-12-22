@@ -248,8 +248,11 @@ final class EncryptedCoreColumnsAreAccountedForTest extends TestCase
         // `shown_in_centre` (issue #1579) changes none of that: a row hidden
         // from the centre is written already read, so it is purged after the
         // read-notification retention like any other read row.
+        // `sender_key` (issue #1934) changes what is kept, not for how long:
+        // a keyed fingerprint of who caused the row, said in core.md with
+        // the notification centre.
         'notifications' => [
-            11,
+            12,
             'section 3.1, the retention list: « Une notification non lue n\'est jamais supprimée automatiquement »',
         ],
 

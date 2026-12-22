@@ -190,7 +190,7 @@ class CarpoolController extends AbstractController
             $carpool,
             $offer,
             fn() => $this->offerService->cancel($offer, $this->viewer(), $carpool),
-            'Votre voiture est retirée.'
+            $this->viewer()->drives($offer) ? 'Votre voiture est retirée.' : 'La voiture est retirée.'
         );
     }
 

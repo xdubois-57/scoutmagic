@@ -369,17 +369,18 @@ class AutoCloseHandlerTest extends TestCase
         (new AutoCloseHandler())->handle(['board_id' => $boardId], $this->context);
     }
 
-    /** A reopened board that is closed again is a new closure: it notifies again. */
+    /** A reopened board closed again another day notifies again; the same day it does not (#1934). */
     public function testAReopenedBoardClosedAgainNotifiesAgain(): void
     {
         $boardId = $this->createOpenBoard(true, 'chief@example.com');
         $this->context->mailService->expects($this->exactly(2))->method('send')->with('chief@example.com');
 
         (new AutoCloseHandler())->handle(['board_id' => $boardId], $this->context);
-        // The first closure happened long ago (closed_at has a one-second
-        // resolution, so the test cannot wait for a different second).
+        $this->boardRepository->reopen($boardId, (new \DateTimeImmutable('+1 day'))->format('Y-m-d H:i:s'));
+        (new AutoCloseHandler())->handle(['board_id' => $boardId], $this->context);
+        // The closures above happened long ago.
         $this->pdo->prepare('UPDATE sent_email_claims SET recipient_key = ? WHERE scope = ?')
-            ->execute([$boardId . '@2020-01-01 00:00:00', 'retro.board_close_notification']);
+            ->execute([$boardId . '@2020-01-01', 'retro.board_close_notification']);
         $this->boardRepository->reopen($boardId, (new \DateTimeImmutable('+1 day'))->format('Y-m-d H:i:s'));
         (new AutoCloseHandler())->handle(['board_id' => $boardId], $this->context);
     }

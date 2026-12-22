@@ -63,6 +63,10 @@ CREATE TABLE retro_boards (
     -- empties it (see drops.sql for why it is not dropped in the same
     -- release).
     ai_summary_encrypted MEDIUMBLOB NULL,
+    -- Keyed fingerprint of the comments the summary was made from: closing
+    -- a reopened board whose comments have not changed keeps the summary
+    -- instead of asking the AI again (issue #1934).
+    ai_summary_source_key CHAR(64) NULL,
     -- The chief who created the board — board metadata, not a participant
     -- action, so this is explicitly allowed (unlike retro_comments/
     -- retro_votes below).

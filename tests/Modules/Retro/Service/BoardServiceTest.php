@@ -366,7 +366,7 @@ class BoardServiceTest extends TestCase
         $service = $this->service(null, null, $summaryService, $mailService);
         $board = $service->create(
             'Camp', null, '2026-07-15', 'public', 'unlimited', 5, true, 140, 'none', Role::CHIEF, 3,
-            true, 'chief@example.com'
+            true, 'chief@example.com', 'chief@example.com'
         );
 
         $closed = $service->close($board->id, 3);
@@ -382,7 +382,7 @@ class BoardServiceTest extends TestCase
         $service = $this->service(mailService: $mailService);
         $board = $service->create(
             'Camp', null, '2026-07-15', 'public', 'unlimited', 5, true, 140, 'none', Role::CHIEF, 3,
-            true, 'chief@example.com'
+            true, 'chief@example.com', 'chief@example.com'
         );
 
         $closed = $service->close($board->id, 3);
@@ -403,7 +403,7 @@ class BoardServiceTest extends TestCase
         $service = $this->service(mailService: $mailService);
         $board = $service->create(
             'Camp', null, '2026-07-15', 'public', 'unlimited', 5, true, 140, 'none', Role::CHIEF, 3,
-            true, 'chief@example.com'
+            true, 'chief@example.com', 'chief@example.com'
         );
         $commentRepository->create($board->id, 'good', 'Super ambiance');
         $hiddenId = $commentRepository->create($board->id, 'good', 'Propos injurieux');
@@ -431,7 +431,7 @@ class BoardServiceTest extends TestCase
         $service = $this->service(null, null, $summaryService, $mailService);
         $board = $service->create(
             'Camp', null, '2026-07-15', 'public', 'unlimited', 5, true, 140, 'none', Role::CHIEF, 3,
-            true, 'chief@example.com'
+            true, 'chief@example.com', 'chief@example.com'
         );
 
         $service->close($board->id, 3);
@@ -449,7 +449,7 @@ class BoardServiceTest extends TestCase
         $service = $this->service(mailService: $mailService);
         $board = $service->create(
             'Camp', null, '2026-07-15', 'public', 'unlimited', 5, true, 140, 'none', Role::CHIEF, 3,
-            true, 'chief@example.com'
+            true, 'chief@example.com', 'chief@example.com'
         );
 
         $service->close($board->id, 3);
@@ -488,7 +488,7 @@ class BoardServiceTest extends TestCase
         $service = $this->service(mailService: $mailService);
         $board = $service->create(
             'Camp', null, '2026-07-15', 'public', 'unlimited', 5, true, 140, 'none', Role::CHIEF, 3,
-            true, 'chief@example.com'
+            true, 'chief@example.com', 'chief@example.com'
         );
 
         $closed = $service->close($board->id, 3);
@@ -503,7 +503,7 @@ class BoardServiceTest extends TestCase
         $service = $this->service(mailService: $mailService);
         $board = $service->create(
             'Camp', null, '2026-07-15', 'public', 'unlimited', 5, true, 140, 'none', Role::CHIEF, 3,
-            true, 'chief@example.com'
+            true, 'chief@example.com', 'chief@example.com'
         );
 
         $service->close($board->id, 3);
@@ -831,4 +831,82 @@ class BoardServiceTest extends TestCase
         $stmt->execute([$eventId, $boardId]);
     }
 
+    /** The results go to the account itself or to the staff, not to a free address (#1934). */
+    public function testTheNotificationAddressMustBeOnesOwnOrTheStaffs(): void
+    {
+        $create = fn(bool $enabled, string $address): \Modules\Retro\Repository\Board => $this->service()->create(
+            'Camp', null, '2026-07-15', 'public', 'unlimited', 5, true, 140, 'none', Role::CHIEF, 3,
+            $enabled, $address, 'chief@example.com'
+        );
+
+        $this->assertSame('Chief@example.com', $create(true, 'Chief@example.com')->closeNotifyEmail);
+        $board = $create(false, 'dehors@exemple.org');
+        $this->assertFalse($board->closeNotifyEnabled, 'an address nobody writes to is not checked');
+
+        try {
+            $create(true, 'dehors@exemple.org');
+            $this->fail('a stranger\'s address is refused at creation');
+        } catch (RetroException $e) {
+            $this->assertSame(\Modules\Retro\Service\NotifyAddressPolicy::REFUSED, $e->getMessage());
+        }
+        $this->expectException(RetroException::class);
+        $this->service()->update(
+            $board->id, 'Camp', null, '2026-07-15', 'public', 'unlimited', 5, true, 140, 'none', Role::CHIEF, 3,
+            true, 'dehors@exemple.org', 'chief@example.com'
+        );
+    }
+
+    public function testAnEditIsJournaledWithoutTheAddress(): void
+    {
+        $service = $this->service();
+        $board = $service->create(
+            'Camp', null, '2026-07-15', 'public', 'unlimited', 5, true, 140, 'none', Role::CHIEF, 3
+        );
+
+        $service->update(
+            $board->id, 'Camp', null, '2026-07-15', 'public', 'unlimited', 5, true, 140, 'none', Role::CHIEF, 3,
+            true, 'chief@example.com', 'chief@example.com'
+        );
+
+        $context = (string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'board_updated' AND user_account_id = 3"
+        )->fetchColumn();
+        $this->assertSame(
+            ['board_id' => $board->id, 'notify_address_changed' => true],
+            json_decode($context, true)
+        );
+    }
+
+    /** Reopening and closing in a loop writes once a day and asks the AI once per content (#1934). */
+    public function testClosingInALoopSendsOneMessageAndOneQuestionToTheAi(): void
+    {
+        $asked = 0;
+        $summaryService = $this->createStub(SummaryService::class);
+        $summaryService->method('isAvailable')->willReturn(true);
+        $summaryService->method('generate')->willReturnCallback(static function () use (&$asked): string {
+            return '- Résumé ' . ++$asked;
+        });
+        $mailService = $this->createMock(MailService::class);
+        $mailService->expects($this->once())->method('send')->with($this->identicalTo('chief@example.com'));
+        $service = $this->service(null, null, $summaryService, $mailService);
+        $board = $service->create(
+            'Camp', null, '2026-07-15', 'public', 'unlimited', 5, true, 140, 'none', Role::CHIEF, 3,
+            true, 'chief@example.com', 'chief@example.com'
+        );
+        $comments = new CommentRepository(
+            $this->pdo,
+            new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        );
+        $comments->create($board->id, 'good', 'Super ambiance');
+
+        for ($i = 0; $i < 3; $i++) {
+            $closed = $service->close($board->id, 3);
+            $this->assertSame('- Résumé 1', $closed->aiSummary);
+            $service->reopen($board->id, 3);
+        }
+        $this->assertSame(1, $asked);
+
+        $comments->create($board->id, 'good', 'Et la météo');
+        $this->assertSame('- Résumé 2', $service->close($board->id, 3)->aiSummary, 'new comments, new summary');
+    }
 }
