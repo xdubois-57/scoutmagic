@@ -703,6 +703,19 @@ class RentalRequestController extends AbstractController
             // carries the capability. It is already in the address bar; it
             // is never journaled and never leaves this page.
             'tracking_token' => (string) ($params['token'] ?? ''),
+            // The exchange as the renter sees it (#1966, D10): never a
+            // message of the unit to somebody else, never an internal note.
+            // Who of the unit wrote is named by their display name only
+            // (lot F) — never a surname nor an address.
+            'renter_thread' => $this->threadService?->renterThread(
+                $booking,
+                fn(array $written): array => $this->writtenAuthorNames($written, $scoutYearId)
+            ) ?? [],
+            // D5: the page names the e-mail as a way to answer only when a
+            // reply reaches the thread.
+            'replies_reach_the_thread' => $this->mailService->repliesReachTheThread($booking),
+            'renter_message_max_length' => \Modules\Rental\Service\RentalThreadService::MAX_RENTER_MESSAGE_LENGTH,
+            'renter_messages_offered' => $this->threadService !== null,
             // Offered only when the calendar module is there to render it
             // (§6.32); its absence simply hides the link.
             'ics_available' => $this->icsBuilder !== null && $this->renterFeedBuilder !== null,
@@ -899,7 +912,36 @@ class RentalRequestController extends AbstractController
             FlashMessage::set('error', $e->getMessage());
         }
 
-        return $this->backToTracking($params);
+        // Back on the thread, where the message now shows (lot F).
+        return $this->backToTracking($params, '#echanges');
+    }
+
+    /**
+     * The display name of the member who wrote each « Écrire au locataire »
+     * e-mail, by sent e-mail id. One written by an account with no member
+     * (a superadmin) has none: the page names the unit alone.
+     *
+     * @param list<\Modules\Rental\Mail\SentEmail> $written
+     * @return array<int, string>
+     */
+    private function writtenAuthorNames(array $written, int $scoutYearId): array
+    {
+        $memberIds = [];
+        foreach ($written as $email) {
+            if ($email->authorMemberId !== null) {
+                $memberIds[] = $email->authorMemberId;
+            }
+        }
+        $names = $this->managerService->displayNamesOf(array_values(array_unique($memberIds)), $scoutYearId);
+
+        $byEmail = [];
+        foreach ($written as $email) {
+            if ($email->authorMemberId !== null && isset($names[$email->authorMemberId])) {
+                $byEmail[$email->id] = $names[$email->authorMemberId];
+            }
+        }
+
+        return $byEmail;
     }
 
     /**
@@ -909,10 +951,10 @@ class RentalRequestController extends AbstractController
      *
      * @param array<string, string> $params
      */
-    private function backToTracking(array $params): Response
+    private function backToTracking(array $params, string $fragment = ''): Response
     {
         return $this->redirect(
-            '/locations/suivi/' . (int) ($params['id'] ?? 0) . '/' . (string) ($params['token'] ?? '')
+            '/locations/suivi/' . (int) ($params['id'] ?? 0) . '/' . (string) ($params['token'] ?? '') . $fragment
         );
     }
 

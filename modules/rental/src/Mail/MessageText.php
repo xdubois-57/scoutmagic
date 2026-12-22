@@ -14,8 +14,9 @@ namespace Modules\Rental\Mail;
  * `SHOWN_LINES` with « Lire la suite », and what it quotes of the earlier
  * exchange folded — « Le 29/11/2026, 25 SV a écrit : … afficher ».
  *
- * Plain text in, plain text out: the template escapes it, and the original
- * — HTML included — stays one « Voir l'original » away.
+ * Plain text in, plain text out: the template escapes it. The managers'
+ * page keeps the original, HTML included, one « Voir l'original » away
+ * (lot E); the renter's page shows the text alone.
  */
 final class MessageText
 {
@@ -44,17 +45,23 @@ final class MessageText
         $quoted = $start === null ? [] : array_slice($lines, $start);
 
         // A message that is all quote — a bare forward — is shown whole:
-        // folding everything would leave an empty bubble.
-        if (trim(implode("\n", $own)) === '') {
+        // folding everything would leave an empty bubble. So is a reply
+        // written below or between the lines it quotes: folding from the
+        // first quote would hide the words written after it.
+        // Shown whole then, without « Lire la suite »: a long quote above a
+        // short answer would otherwise push the answer behind it.
+        $interleaved = self::writtenAfterTheQuote($quoted);
+        if (trim(implode("\n", $own)) === '' || $interleaved) {
             $own = $lines;
             $quoted = [];
         }
 
         $own = self::trimmed($own);
+        $shownLines = $interleaved ? count($own) : self::SHOWN_LINES;
 
         return [
-            'shown' => implode("\n", array_slice($own, 0, self::SHOWN_LINES)),
-            'more' => implode("\n", array_slice($own, self::SHOWN_LINES)),
+            'shown' => implode("\n", array_slice($own, 0, $shownLines)),
+            'more' => implode("\n", array_slice($own, $shownLines)),
             'quote_intro' => $quoted === [] ? '' : self::introOf($quoted),
             'quoted' => implode("\n", self::trimmed($quoted)),
         ];
@@ -79,6 +86,35 @@ final class MessageText
         }
 
         return null;
+    }
+
+    /**
+     * Whether a line after a `>` quote (or after the « … a écrit : » that
+     * introduces one) is no longer quoted: the reply goes on below it. A
+     * forwarded original (« Original Message ») is unquoted by nature and
+     * folds whole.
+     *
+     * @param list<string> $quoted
+     */
+    private static function writtenAfterTheQuote(array $quoted): bool
+    {
+        if ($quoted === [] || preg_match('/^\s*-{2,}/u', $quoted[0]) === 1) {
+            return false;
+        }
+        $rest = $quoted;
+        if (!str_starts_with(trim($rest[0]), '>')) {
+            array_shift($rest);
+            if ($rest !== [] && preg_match(self::QUOTE_START_SECOND_LINE, $rest[0]) === 1) {
+                array_shift($rest);
+            }
+        }
+        foreach ($rest as $line) {
+            if (trim($line) !== '' && !str_starts_with(ltrim($line), '>')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

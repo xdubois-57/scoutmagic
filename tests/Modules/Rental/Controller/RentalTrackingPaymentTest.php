@@ -401,7 +401,11 @@ class RentalTrackingPaymentTest extends TestCase
         $this->assertFalse($this->payments->abandonAmount($fresh));
 
         $body = $this->track($booking);
-        $this->assertStringContainsString("Aucun paiement n'est attendu.</p>", $body);
+        $this->assertStringContainsString('data-renter-payment-abandoned', $body);
+        $this->assertStringContainsString(
+            'Rien à payer. Si vous nous avez déjà versé un montant, nous vous le rembourserons.',
+            $body
+        );
         $this->assertStringNotContainsString("pour l'instant", $body);
         $this->assertStringNotContainsString('data:image/png', $body);
         $this->assertStringNotContainsString('data-renter-payment-communication', $body);

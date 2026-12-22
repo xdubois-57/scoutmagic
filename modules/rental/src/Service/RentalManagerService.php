@@ -246,4 +246,18 @@ class RentalManagerService
 
         return $result;
     }
+
+    /**
+     * How the renter's page signs what a member wrote them (#1966, lot F):
+     * the display name (totem, else first name) and nothing else — no
+     * surname, no address. A member with no active year is absent, and the
+     * page then names the unit alone.
+     *
+     * @param int[] $memberIds
+     * @return array<int, string> members.id => display name
+     */
+    public function displayNamesOf(array $memberIds, int $scoutYearId): array
+    {
+        return $memberIds === [] ? [] : $this->memberService->findDisplayNamesByMemberIds($memberIds, $scoutYearId);
+    }
 }

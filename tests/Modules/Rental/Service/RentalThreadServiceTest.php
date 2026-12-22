@@ -10,6 +10,8 @@ use Core\Journal\JournalService;
 use Core\Mail\MailException;
 use Core\Mail\MailService;
 use Core\Security\EncryptionService;
+use Modules\InboundMail\Api\InboundMessage;
+use Modules\InboundMail\Api\LinkOrigin;
 use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Mail\MessageSource;
 use Modules\Rental\Mail\NewMessageNotifier;
@@ -23,6 +25,7 @@ use Modules\Rental\Repository\RentalRenterMessageRepository;
 use Modules\Rental\Repository\RentalSentEmailRepository;
 use Modules\Rental\Repository\RentalUnreadMessageRepository;
 use Modules\Rental\Service\RentalBookingMailService;
+use Modules\Rental\Service\RentalCommunicationService;
 use Modules\Rental\Service\RentalException;
 use Modules\Rental\Service\RentalThreadService;
 use PHPUnit\Framework\TestCase;
@@ -467,9 +470,61 @@ final class RentalThreadServiceTest extends TestCase
         $this->assertSame(['Arrivé entre-temps'], array_keys($unread));
     }
 
+    /**
+     * An address the AI taught the booking never widens what the renter's
+     * page shows: its choice of booking was nobody's decision. A typed
+     * address, or one learned from a message a person attached, does; the
+     * managers' side keeps all three.
+     */
+    public function testTheRenterPageIgnoresAnAddressOnlyTheAiTaught(): void
+    {
+        $booking = $this->booking();
+        $this->bookings->addRenterEmail($booking->id, 'ia@ailleurs.be', 31);
+        $this->bookings->addRenterEmail($booking->id, 'tresorier@groupe.be', 32);
+        $this->bookings->addRenterEmail($booking->id, 'tape@groupe.be');
+        $communication = $this->createStub(RentalCommunicationService::class);
+        $communication->method('timeline')->willReturn([
+            $this->filed(31, 'ia@ailleurs.be', LinkOrigin::AI, 'Classé par l\'IA'),
+            $this->filed(32, 'tresorier@groupe.be', LinkOrigin::MANUAL, 'Rattaché à la main'),
+            $this->filed(33, 'tape@groupe.be', LinkOrigin::SENDER, 'Adresse tapée'),
+        ]);
+        $service = $this->service(communication: $communication);
+
+        $this->assertSame(
+            ['Rattaché à la main', 'Adresse tapée'],
+            array_column($service->renterThread($booking), 'text')
+        );
+        $filed = ['Classé par l\'IA', 'Rattaché à la main', 'Adresse tapée'];
+        $shown = array_values(array_intersect(array_column($service->managerThread($booking), 'text'), $filed));
+        sort($shown);
+        sort($filed);
+        $this->assertSame($filed, $shown);
+    }
+
+    private function filed(int $id, string $from, LinkOrigin $origin, string $body): InboundMessage
+    {
+        return new InboundMessage(
+            id: $id,
+            mailboxId: 1,
+            consumerId: 'rental',
+            businessReference: 'LOC-K7Q2MX',
+            linkOrigin: $origin,
+            subject: 'Question',
+            fromEmail: $from,
+            fromName: null,
+            messageId: '<m' . $id . '@example.be>',
+            inReplyTo: null,
+            sentAt: new \DateTimeImmutable('2027-01-02 10:0' . ($id - 30) . ':00'),
+            bodyText: $body,
+            bodyHtml: '',
+            senderVerified: true
+        );
+    }
+
     private function service(
         ?RentalSentEmailRepository $sentEmails = null,
-        ?JournalService $journal = null
+        ?JournalService $journal = null,
+        ?RentalCommunicationService $communication = null
     ): RentalThreadService {
         $journal ??= new JournalService(new JournalRepository($this->pdo));
         $notifier = $this->createStub(NewMessageNotifier::class);
@@ -484,7 +539,7 @@ final class RentalThreadServiceTest extends TestCase
             $this->bookings,
             $this->mailService($journal, $sentEmails),
             $journal,
-            null,
+            $communication,
             $notifier
         );
     }
