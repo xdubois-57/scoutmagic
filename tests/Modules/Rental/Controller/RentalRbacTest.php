@@ -1386,6 +1386,51 @@ class RentalRbacTest extends TestCase
     }
 
     /**
+     * The three message writes of lot C (#1966, D3 and D7), dispatched at the
+     * role_min their manifest entries declare, with no session at all: the
+     * router turns the visitor away before the controller reads the booking.
+     *
+     * @return array<string, array{string, string}>
+     */
+    public static function messageWriteRoutes(): array
+    {
+        return [
+            'écrire au locataire' => ['ecrire', 'writeToRenter'],
+            'marquer comme lu' => ['marquer-lu', 'markMessageRead'],
+            'marquer comme non lu' => ['marquer-non-lu', 'markMessageUnread'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('messageWriteRoutes')]
+    public function testAnAnonymousVisitorIsRefusedEveryMessageWrite(string $suffix, string $action): void
+    {
+        $assetId = $this->createAsset('Local', 'local');
+        AuthSession::logout();
+
+        $route = $this->manifestRoute('POST', '/mes-locations/messages/' . $suffix);
+        $this->assertSame($action, $route['action']);
+        $this->assertSame('identified', $route['role_min']);
+
+        $response = $this->dispatchPost(
+            $route['path'],
+            $route['path'],
+            RentalManagementController::class,
+            $route['action'],
+            $route['role_min'],
+            [
+                'asset_id' => (string) $assetId,
+                'booking_id' => '1',
+                'booking_page' => 'messages',
+                'body' => 'Bonjour',
+                'source' => 'page',
+                'message_id' => '1',
+            ]
+        );
+
+        $this->assertContains($response->getStatusCode(), [302, 401, 403]);
+    }
+
+    /**
      * And the JSON switch opens for the asset's own manager, with the body it
      * really reads — not the form body the other writes take — and stays shut
      * for anybody else. This installation has no payment service wired, so

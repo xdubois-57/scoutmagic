@@ -2311,6 +2311,25 @@ class RentalManagementControllerTest extends TestCase
         $this->assertMessagesPill(null, $this->dashboardOf($mine));
     }
 
+    /**
+     * Opening the page reads its messages, yet the page that opened them
+     * still says which ones were new: it reads them before marking them.
+     * The next opening has nothing new to show.
+     */
+    public function testTheOpeningPageStillSaysWhatWasNew(): void
+    {
+        [, $mine] = $this->mailAcrossTwoAssets();
+
+        $first = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $mine->id)->getBody();
+        $this->assertSame(1, substr_count($first, 'data-unread-separator'));
+        // Already read for the unit: the way back is the one offered.
+        $this->assertStringContainsString('Marquer comme non lu', $first);
+        $this->assertStringNotContainsString('Marquer comme lu', $first);
+
+        $again = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $mine->id)->getBody();
+        $this->assertStringNotContainsString('data-unread-separator', $again);
+    }
+
     public function testTheOverviewListsTheBookingsWithNewMessages(): void
     {
         [, $mine] = $this->mailAcrossTwoAssets();
