@@ -9571,7 +9571,7 @@ class RentalManagementControllerTest extends TestCase
     {
         $this->loginAsManager();
         $this->withCalendars(3, 9);
-        $hidden = '#class="col-12 d-none"\s+id="publication-options"#';
+        $hidden = '#class="col-12 shown-without-js d-none"\s+id="publication-options"#';
 
         $off = (string) $this->visibilityResponse()->getBody();
         $this->assertMatchesRegularExpression($hidden, $off);
@@ -9580,7 +9580,7 @@ class RentalManagementControllerTest extends TestCase
         $this->savePublication(['publication_enabled' => 'on', 'calendar_ids' => ['3'], 'publish_from' => 'hold']);
         $on = (string) $this->visibilityResponse()->getBody();
         $this->assertDoesNotMatchRegularExpression($hidden, $on);
-        $this->assertMatchesRegularExpression('#class="col-12"\s+id="publication-options"#', $on);
+        $this->assertMatchesRegularExpression('#class="col-12 shown-without-js"\s+id="publication-options"#', $on);
     }
 
     public function testStoppingAndPublishingAgainFindsTheSameChoices(): void

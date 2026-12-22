@@ -6,6 +6,9 @@
  * while it is not. Any `<input type="checkbox" data-shows-when-checked="id">`
  * on any page is wired.
  *
+ * A target the server renders hidden also carries `shown-without-js`
+ * (app.css), or nobody could open it where no script runs.
+ *
  * Display only: the hidden fields keep their values and are still posted, so
  * the server decides on the box itself what to read.
  */

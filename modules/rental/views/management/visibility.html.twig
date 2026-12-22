@@ -50,9 +50,10 @@
                         </div>
 
                         {# Hidden while the box is off, by the server first and by
-                           checkbox-reveal.js from then on. Nothing in here is
-                           read by the server in that case. #}
-                        <div class="col-12{{ asset.calendarPublicationEnabled ? '' : ' d-none' }}"
+                           checkbox-reveal.js from then on; without JavaScript it
+                           always shows. Nothing in here is read by the server
+                           while the box is off. #}
+                        <div class="col-12 shown-without-js{{ asset.calendarPublicationEnabled ? '' : ' d-none' }}"
                              id="publication-options">
                             <div class="row g-3">
                                 <div class="col-12 col-md-6">

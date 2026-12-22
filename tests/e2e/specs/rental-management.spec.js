@@ -237,6 +237,17 @@ test.describe('Rentals — running an asset', () => {
         await expect(choices.getByRole('checkbox').first()).toBeChecked();
         await expect(choices.getByLabel('Publier à partir de')).toHaveValue('hold');
 
+        // Without JavaScript nothing could open them: they always show.
+        const scriptless = await page.context().browser()?.newContext({
+            javaScriptEnabled: false,
+            storageState: await page.context().storageState(),
+        });
+        const plainPage = await scriptless?.newPage();
+        await plainPage?.goto(page.url());
+        await expect(/** @type {import('@playwright/test').Page} */ (plainPage).locator('#publication-options'))
+            .toBeVisible();
+        await scriptless?.close();
+
         // ── What the public sees of it: that the day is taken, and not
         //    one word about why (specifications.md §22.2). ───────────────────────────────────
         await page.context().clearCookies();
