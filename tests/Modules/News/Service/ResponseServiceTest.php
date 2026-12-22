@@ -1116,6 +1116,251 @@ class ResponseServiceTest extends TestCase
         );
     }
 
+    /**
+     * A paying form with a response at one adult (18 €), and a finance
+     * stand-in whose amount due follows `updateReceivableAmount()` — what
+     * the edit tests below flip back and forth (issue #1914).
+     *
+     * @return array{0: FormField, 1: int, 2: ExpectedReceivableInterface}
+     */
+    private function payingResponseOfOneAdult(): array
+    {
+        $this->makeFormPaying();
+        $fieldId = $this->fieldRepository->create(
+            $this->formId, 0, FormField::TYPE_NUMBER, 'Adultes', false, null, null, null, 18.0, null
+        );
+        $field = $this->fieldRepository->findById($fieldId);
+        $responseId = $this->responseRepository->create(
+            $this->formId, 42, null, 'a@test.com', [$fieldId => '1'], '+++090/9337/55493+++', 55
+        );
+
+        $due = 1800;
+        $finance = $this->createStub(ExpectedReceivableInterface::class);
+        $finance->method('getReceivableStanding')->willReturnCallback(
+            static function () use (&$due): ReceivableStanding {
+                return self::standing($due, 1800);
+            }
+        );
+        $finance->method('updateReceivableAmount')->willReturnCallback(
+            static function (int $id, int $cents) use (&$due): void {
+                $due = $cents;
+            }
+        );
+
+        return [$field, $responseId, $finance];
+    }
+
+    private function editResponse(
+        ExpectedReceivableInterface $finance,
+        FormField $field,
+        int $responseId,
+        string $quantity,
+        string $contact = 'a@test.com'
+    ): void {
+        $this->payingService($finance)->update(
+            $this->responseRepository->findById($responseId),
+            $this->form(),
+            [$field],
+            $contact,
+            [$field->id => $quantity],
+            null,
+            1,
+            $this->article
+        );
+    }
+
+    /**
+     * Issue #1914: an account flipping a quantity back and forth made the
+     * site send one confirmation per flip, to an address of its choosing.
+     * One goes out; a flip back to the amount it announced, or any other
+     * within the interval, does not.
+     */
+    public function testEditsFlippingTheAmountBackAndForthSendOneConfirmation(): void
+    {
+        [$field, $responseId, $finance] = $this->payingResponseOfOneAdult();
+        $this->mailService->expects($this->once())->method('send')->with($this->identicalTo('a@test.com'));
+
+        $this->editResponse($finance, $field, $responseId, '10');
+        $this->editResponse($finance, $field, $responseId, '1');
+        $this->editResponse($finance, $field, $responseId, '10');
+        $this->editResponse($finance, $field, $responseId, '3');
+
+        $state = $this->responseRepository->confirmationState($responseId);
+        $this->assertSame(18000, $state['amount_cents']);
+    }
+
+    public function testAnotherAmountIsAnnouncedAgainOnceTheIntervalHasPassed(): void
+    {
+        [$field, $responseId, $finance] = $this->payingResponseOfOneAdult();
+        $this->mailService->expects($this->exactly(2))->method('send')->with($this->identicalTo('a@test.com'));
+
+        $this->editResponse($finance, $field, $responseId, '10');
+        $past = date('Y-m-d H:i:s', time() - ResponseService::CONFIRMATION_MIN_INTERVAL_SECONDS - 5);
+        $this->pdo->exec("UPDATE news_form_responses SET confirmation_sent_at = '{$past}'");
+        $this->editResponse($finance, $field, $responseId, '3');
+
+        $this->assertSame(5400, $this->responseRepository->confirmationState($responseId)['amount_cents']);
+    }
+
+    public function testTheAmountAlreadyAnnouncedIsNeverAnnouncedAgain(): void
+    {
+        [$field, $responseId, $finance] = $this->payingResponseOfOneAdult();
+        $this->mailService->expects($this->once())->method('send')->with($this->identicalTo('a@test.com'));
+
+        $this->editResponse($finance, $field, $responseId, '10');
+        $this->editResponse($finance, $field, $responseId, '3');
+        $past = date('Y-m-d H:i:s', time() - 3600);
+        $this->pdo->exec("UPDATE news_form_responses SET confirmation_sent_at = '{$past}'");
+        // Back to what the one confirmation announced: nothing to say.
+        $this->editResponse($finance, $field, $responseId, '10');
+    }
+
+    /**
+     * Issue #1914: the address typed in the edit is not written to by the
+     * edit — the one the response held until then is.
+     */
+    public function testAnEditThatChangesTheContactWritesToThePreviousAddressOnly(): void
+    {
+        [$field, $responseId, $finance] = $this->payingResponseOfOneAdult();
+        $this->mailService->expects($this->once())->method('send')->with($this->identicalTo('a@test.com'));
+
+        $this->editResponse($finance, $field, $responseId, '10', 'victim@test.com');
+
+        $this->assertSame('victim@test.com', $this->responseRepository->findById($responseId)?->contactEmail);
+    }
+
+    public function testAnEditThatKeepsTheContactWritesToIt(): void
+    {
+        [$field, $responseId, $finance] = $this->payingResponseOfOneAdult();
+        $this->mailService->expects($this->once())->method('send')->with($this->identicalTo('a@test.com'));
+
+        $this->editResponse($finance, $field, $responseId, '10', 'A@Test.com');
+    }
+
+    /**
+     * Issue #1914, concurrent edits: the right to send is reserved by one
+     * conditional UPDATE. An edit that finds another request's reservation
+     * already made — however it got there — sends nothing.
+     */
+    public function testAnEditThatLosesTheRaceForTheConfirmationSendsNothing(): void
+    {
+        [$field, $responseId, $finance] = $this->payingResponseOfOneAdult();
+        $this->mailService->expects($this->never())->method('send');
+
+        // A concurrent edit of the same response has just reserved it.
+        $this->assertTrue($this->responseRepository->claimConfirmation(
+            $responseId,
+            5400,
+            ResponseService::CONFIRMATION_MIN_INTERVAL_SECONDS
+        ));
+        $this->editResponse($finance, $field, $responseId, '3');
+        $this->editResponse($finance, $field, $responseId, '10');
+    }
+
+    public function testTheReservationOfAConfirmationIsGrantedOnce(): void
+    {
+        [, $responseId] = $this->payingResponseOfOneAdult();
+        $interval = ResponseService::CONFIRMATION_MIN_INTERVAL_SECONDS;
+
+        $this->assertTrue($this->responseRepository->claimConfirmation($responseId, 3600, $interval));
+        $this->assertFalse($this->responseRepository->claimConfirmation($responseId, 3600, $interval));
+        $this->assertFalse($this->responseRepository->claimConfirmation($responseId, 5400, $interval));
+
+        $past = date('Y-m-d H:i:s', time() - $interval - 5);
+        $this->pdo->exec("UPDATE news_form_responses SET confirmation_sent_at = '{$past}'");
+        $this->assertTrue($this->responseRepository->claimConfirmation($responseId, 5400, $interval));
+    }
+
+    /**
+     * The submission's record must not erase the reservation an edit made
+     * while the submission's own message was leaving.
+     */
+    public function testTheSubmissionsRecordNeverErasesAnEditsReservation(): void
+    {
+        [, $responseId] = $this->payingResponseOfOneAdult();
+        $interval = ResponseService::CONFIRMATION_MIN_INTERVAL_SECONDS;
+
+        $this->assertTrue($this->responseRepository->claimConfirmation($responseId, 5400, $interval));
+        $this->responseRepository->markConfirmationSent($responseId, 3600, false);
+
+        $state = $this->responseRepository->confirmationState($responseId);
+        $this->assertSame(5400, $state['amount_cents']);
+        $this->assertNotNull($state['sent_at']);
+        $this->assertFalse($this->responseRepository->claimConfirmation($responseId, 7200, $interval));
+    }
+
+    public function testAConfirmationThatDidNotLeaveGivesItsReservationBack(): void
+    {
+        [$field, $responseId, $finance] = $this->payingResponseOfOneAdult();
+        $this->mailService->expects($this->exactly(2))->method('send')
+            ->with($this->identicalTo('a@test.com'))
+            ->willReturnOnConsecutiveCalls(
+                $this->throwException(new MailException('down')),
+                null
+            );
+
+        $this->editResponse($finance, $field, $responseId, '10');
+        $this->assertNull($this->responseRepository->confirmationState($responseId)['amount_cents']);
+        // Nothing was announced, so the next edit is not held back by it.
+        $this->editResponse($finance, $field, $responseId, '3');
+        $this->assertSame(5400, $this->responseRepository->confirmationState($responseId)['amount_cents']);
+    }
+
+    public function testASubmissionRecordsWhatItsConfirmationAnnounced(): void
+    {
+        $this->makeFormPaying();
+        $fieldId = $this->fieldRepository->create(
+            $this->formId, 0, FormField::TYPE_NUMBER, 'Adultes', false, null, null, null, 18.0, null
+        );
+        $field = $this->fieldRepository->findById($fieldId);
+        $finance = $this->createStub(ExpectedReceivableInterface::class);
+        $finance->method('getReceivableStanding')->willReturn(self::standing(3600, 0));
+        $finance->method('createReceivable')->willReturn(55);
+
+        $response = $this->payingService($finance)->submit(
+            $this->article, $this->form(), [$field], null, null, 1, 'a@test.com', [$fieldId => '2'], null
+        );
+
+        $state = $this->responseRepository->confirmationState($response->id);
+        $this->assertSame(3600, $state['amount_cents']);
+        // The pause between two confirmations does not run from this one.
+        $this->assertNull($state['sent_at']);
+    }
+
+    /**
+     * A family that registers and corrects its order a minute later is told
+     * what it now owes: only an edit's confirmation starts the pause.
+     */
+    public function testAnEditRightAfterTheSubmissionIsStillConfirmed(): void
+    {
+        $this->makeFormPaying();
+        $fieldId = $this->fieldRepository->create(
+            $this->formId, 0, FormField::TYPE_NUMBER, 'Adultes', false, null, null, null, 18.0, null
+        );
+        $field = $this->fieldRepository->findById($fieldId);
+        $due = 3600;
+        $finance = $this->createStub(ExpectedReceivableInterface::class);
+        $finance->method('getReceivableStanding')->willReturnCallback(
+            static fn (): ReceivableStanding => self::standing($due, 0)
+        );
+        $finance->method('createReceivable')->willReturn(55);
+        $finance->method('updateReceivableAmount')->willReturnCallback(
+            static function (int $id, int $cents) use (&$due): void {
+                $due = $cents;
+            }
+        );
+        $this->mailService->expects($this->exactly(2))->method('send')->with($this->identicalTo('a@test.com'));
+
+        $service = $this->payingService($finance);
+        $response = $service->submit(
+            $this->article, $this->form(), [$field], null, null, 1, 'a@test.com', [$fieldId => '2'], null
+        );
+        $this->editResponse($finance, $field, $response->id, '3');
+        // The edit's own confirmation starts the pause: the next one waits.
+        $this->editResponse($finance, $field, $response->id, '4');
+        $this->assertSame(5400, $this->responseRepository->confirmationState($response->id)['amount_cents']);
+    }
+
     /** An edit that changes nothing owed sends nothing. */
     public function testAnEditThatLeavesTheAmountAloneSendsNoMail(): void
     {

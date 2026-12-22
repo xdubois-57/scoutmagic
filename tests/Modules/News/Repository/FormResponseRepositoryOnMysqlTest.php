@@ -113,4 +113,72 @@ final class FormResponseRepositoryOnMysqlTest extends TestCase
             $this->pdo->rollBack();
         }
     }
+
+    /**
+     * `claimConfirmation()` (issue #1914) decides on `rowCount()` after a
+     * conditional UPDATE. The premise, asserted rather than assumed: this
+     * engine counts rows CHANGED, so an UPDATE that rewrites a row with the
+     * values it already has reports none — the case the claim's own WHERE
+     * (another amount, an older send) keeps from ever being the winner.
+     */
+    public function testThisEngineCountsChangedRowsNotMatchedOnes(): void
+    {
+        $this->assertNotSame('sqlite', $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME));
+
+        $same = $this->pdo->prepare('UPDATE news_form_responses SET confirmation_amount_cents = NULL WHERE id = ?');
+        $same->execute([$this->responseId]);
+
+        $this->assertSame(0, $same->rowCount());
+    }
+
+    public function testAConfirmationIsClaimedByOneCallerOnly(): void
+    {
+        $interval = 300;
+
+        $this->assertTrue($this->responses->claimConfirmation($this->responseId, 3600, $interval));
+        // Same amount, then another amount inside the interval: refused.
+        $this->assertFalse($this->responses->claimConfirmation($this->responseId, 3600, $interval));
+        $this->assertFalse($this->responses->claimConfirmation($this->responseId, 5400, $interval));
+
+        $state = $this->responses->confirmationState($this->responseId);
+        $this->assertSame(3600, $state['amount_cents']);
+    }
+
+    public function testAnotherAmountIsClaimedOnceTheIntervalHasPassed(): void
+    {
+        $this->assertTrue($this->responses->claimConfirmation($this->responseId, 3600, 300));
+        $past = date('Y-m-d H:i:s', time() - 305);
+        $this->pdo->prepare('UPDATE news_form_responses SET confirmation_sent_at = ? WHERE id = ?')
+            ->execute([$past, $this->responseId]);
+
+        $this->assertTrue($this->responses->claimConfirmation($this->responseId, 5400, 300));
+        // The amount it announced last is never claimed again, however old.
+        $this->pdo->prepare('UPDATE news_form_responses SET confirmation_sent_at = ? WHERE id = ?')
+            ->execute([$past, $this->responseId]);
+        $this->assertFalse($this->responses->claimConfirmation($this->responseId, 5400, 300));
+    }
+
+    public function testAClaimIsGivenBackAndNeverUndoesALaterOne(): void
+    {
+        $before = $this->responses->confirmationState($this->responseId);
+        $this->assertTrue($this->responses->claimConfirmation($this->responseId, 3600, 300));
+
+        $this->responses->releaseConfirmation($this->responseId, 3600, $before);
+        $this->assertSame($before, $this->responses->confirmationState($this->responseId));
+
+        $this->assertTrue($this->responses->claimConfirmation($this->responseId, 5400, 300));
+        $this->responses->releaseConfirmation($this->responseId, 3600, $before);
+        $this->assertSame(5400, $this->responses->confirmationState($this->responseId)['amount_cents']);
+    }
+
+    public function testTheSubmissionsRecordNeverOverwritesAClaim(): void
+    {
+        $this->assertTrue($this->responses->claimConfirmation($this->responseId, 5400, 300));
+
+        $this->responses->markConfirmationSent($this->responseId, 3600, false);
+
+        $state = $this->responses->confirmationState($this->responseId);
+        $this->assertSame(5400, $state['amount_cents']);
+        $this->assertNotNull($state['sent_at']);
+    }
 }

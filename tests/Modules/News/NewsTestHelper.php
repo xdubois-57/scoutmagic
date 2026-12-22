@@ -94,6 +94,8 @@ class NewsTestHelper
             ticket_reference TEXT NULL UNIQUE,
             ticket_used_at TEXT NULL,
             invalid_quantity_flagged_at TEXT NULL,
+            confirmation_amount_cents INTEGER NULL,
+            confirmation_sent_at TEXT NULL,
             submitted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NULL,
             FOREIGN KEY (form_id) REFERENCES news_forms(id)

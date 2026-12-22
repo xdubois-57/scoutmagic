@@ -79,6 +79,13 @@ class FormController extends AbstractController
     public const MAX_RESPONSES_PER_ACCOUNT_PER_HOUR = 100;
 
     /**
+     * Its own count for the edit of a response (issue #1914), under a form
+     * key of its own: an edit can send a confirmation to the address typed,
+     * and it is as wide as a submission's for the same reason.
+     */
+    private const HUMAN_CHECK_EDIT_FORM_KEY = 'news_form_response_edit';
+
+    /**
      * The one definition of this form's response columns, consumed by
      * the export and by the mail-merge variables alike (Service\
      * ResponseColumns). Derived from three dependencies this controller
@@ -959,6 +966,31 @@ class FormController extends AbstractController
         $fields = $this->formService->getFields($form->id);
         $scoutYearId = $this->scoutYearService->getCurrentYear()['id'];
 
+        // The ceiling per account of a submission (issue #1536) applies to
+        // an edit as well (issue #1914): it can send a confirmation to the
+        // address it carries. Counted only for somebody allowed to edit.
+        $humanCheckResult = $this->humanCheck?->verify(
+            self::HUMAN_CHECK_EDIT_FORM_KEY,
+            true,
+            $request->getBodyAll(),
+            (string) $request->getServer('REMOTE_ADDR', ''),
+            sessionAccountId: $accountId,
+            accountMaxPerHour: self::MAX_RESPONSES_PER_ACCOUNT_PER_HOUR
+        );
+        if ($humanCheckResult !== null && !$humanCheckResult->accepted) {
+            return $this->renderResponseEditError(
+                $request,
+                $article,
+                $form,
+                $response,
+                $fields,
+                $scoutYearId,
+                'Trop de modifications envoyées depuis votre compte cette dernière heure. '
+                    . 'Merci de réessayer plus tard.',
+                []
+            );
+        }
+
         try {
             $this->responseService->update(
                 $response,
@@ -971,26 +1003,16 @@ class FormController extends AbstractController
                 $article
             );
         } catch (NewsException $e) {
-            $memberOptions = $form->access === NewsForm::ACCESS_IDENTIFIED
-                ? $this->responseService->resolveMemberOptions(AuthSession::getEmail(), $scoutYearId)
-                : [];
-            $existingAnswers = $this->responseService->getAnswers($response->id);
-            return $this->render('@news/response_edit.html.twig', [
-                'article' => $article,
-                'form' => $form,
-                'response' => $response,
-                // The stored answers still decide which members stay
-                // offered; the VALUES shown are what was just posted, so a
-                // refused edit costs nothing to retype (issue #1486) — the
-                // same contract as rerenderFormWithError().
-                'fields' => $this->fieldsForTemplate($fields, $memberOptions, $response->id, $existingAnswers),
-                'existing_answers' => $this->extractAnswers($request, $fields),
-                'contact_email_value' => (string) $request->getBody('contact_email', ''),
-                'member_options' => $memberOptions,
-                'submit_error' => $e->getMessage(),
-                'field_errors' => self::fieldErrors($e),
-                'csrf_token' => CsrfGuard::generateToken(),
-            ])->setStatusCode(422);
+            return $this->renderResponseEditError(
+                $request,
+                $article,
+                $form,
+                $response,
+                $fields,
+                $scoutYearId,
+                $e->getMessage(),
+                self::fieldErrors($e)
+            );
         }
 
         $this->journalService->log(
@@ -1019,6 +1041,46 @@ class FormController extends AbstractController
         FlashMessage::set('success', 'La réponse a été modifiée.');
 
         return $this->redirect('/news/' . $article->id . '/form/responses');
+    }
+
+    /**
+     * The edit page again, with a refusal and what was just posted (a
+     * refused edit costs nothing to retype, issue #1486).
+     *
+     * @param FormField[] $fields
+     * @param array<int, string> $fieldErrors field id => the sentence shown next to it
+     */
+    private function renderResponseEditError(
+        Request $request,
+        Article $article,
+        NewsForm $form,
+        FormResponse $response,
+        array $fields,
+        int $scoutYearId,
+        string $message,
+        array $fieldErrors
+    ): Response {
+        $memberOptions = $form->access === NewsForm::ACCESS_IDENTIFIED
+            ? $this->responseService->resolveMemberOptions(AuthSession::getEmail(), $scoutYearId)
+            : [];
+        $existingAnswers = $this->responseService->getAnswers($response->id);
+
+        return $this->render('@news/response_edit.html.twig', [
+            'article' => $article,
+            'form' => $form,
+            'response' => $response,
+            // The stored answers still decide which members stay
+            // offered; the VALUES shown are what was just posted, so a
+            // refused edit costs nothing to retype (issue #1486) — the
+            // same contract as rerenderFormWithError().
+            'fields' => $this->fieldsForTemplate($fields, $memberOptions, $response->id, $existingAnswers),
+            'existing_answers' => $this->extractAnswers($request, $fields),
+            'contact_email_value' => (string) $request->getBody('contact_email', ''),
+            'member_options' => $memberOptions,
+            'submit_error' => $message,
+            'field_errors' => $fieldErrors,
+            'csrf_token' => CsrfGuard::generateToken(),
+        ])->setStatusCode(422);
     }
 
     /**

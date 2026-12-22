@@ -411,9 +411,11 @@ class PublicRegistrationControllerTest extends TestCase
             )->fetchColumn(),
             'the refusal is counted on the signed-in account'
         );
+        // Besides the refusal's own counter, the request counts on the
+        // account's ceiling (#1914), as any request of a signed-in account.
         $this->assertSame(
-            $this->withoutTables($before, 'registration_existing_member_refusals'),
-            $this->withoutTables($after, 'registration_existing_member_refusals')
+            $this->withoutTables($before, 'registration_existing_member_refusals', 'human_check_rate_limits'),
+            $this->withoutTables($after, 'registration_existing_member_refusals', 'human_check_rate_limits')
         );
         $this->assertSame(0, $this->sentMails);
         $this->assertNull(RegistrationSubmissionReceipt::read());
@@ -494,7 +496,14 @@ class PublicRegistrationControllerTest extends TestCase
             $this->withoutFormTokens($member->getBody()),
             $this->withoutFormTokens(str_replace('2019-06-02', '2019-06-01', $nonMember->getBody()))
         );
-        $this->assertSame($before, DatabaseTestHelper::snapshot($this->pdo), 'a capped answer writes nothing');
+        // Nothing but the account's own ceiling counts the two requests (#1914),
+        // the member's and the non-member's alike.
+        $after = DatabaseTestHelper::snapshot($this->pdo);
+        $this->assertSame(
+            $this->withoutTables($before, 'human_check_rate_limits'),
+            $this->withoutTables($after, 'human_check_rate_limits'),
+            'a capped answer writes nothing else'
+        );
         $this->assertSame(0, $this->sentMails);
     }
 
@@ -606,6 +615,86 @@ class PublicRegistrationControllerTest extends TestCase
         $this->assertSubmissionAccepted($response);
         $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM registration_requests')->fetchColumn());
         $this->assertGreaterThan(0, $this->sentMails);
+    }
+
+    /**
+     * Issue #1914: a signed-in account skips HumanCheck's three barriers but
+     * not a ceiling per account (as the rental request has had since
+     * #1536). Each request is stored, acknowledged to the address typed and
+     * announced to the unit.
+     */
+    public function testASignedInAccountPastItsCeilingIsRefusedWithoutFilingARequest(): void
+    {
+        AuthSession::login(1, 'parent@example.com', 'identified');
+        $accountHash = $this->encryption->blindIndex('1', 'human_check_account');
+        $insert = $this->pdo->prepare(
+            'INSERT INTO human_check_rate_limits (ip_hash, form_key, created_at) VALUES (?, ?, ?)'
+        );
+        for ($i = 0; $i < PublicRegistrationController::MAX_REQUESTS_PER_ACCOUNT_PER_HOUR; $i++) {
+            $insert->execute([$accountHash, 'registration_form', date('Y-m-d H:i:s')]);
+        }
+
+        $response = $this->controller->submit(
+            new Request('POST', '/inscriptions', [], $this->baseFields(), [], []),
+            []
+        );
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertStringContainsString(
+            'Trop de demandes envoyées depuis votre compte cette dernière heure.',
+            html_entity_decode($response->getBody(), ENT_QUOTES)
+        );
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM registration_requests')->fetchColumn());
+        $this->assertSame(0, $this->sentMails);
+    }
+
+    /** …and a large family enrolling its children one after the other never meets it. */
+    public function testAFamilyEnrollingSeveralChildrenInARowStaysUnderTheCeiling(): void
+    {
+        AuthSession::login(1, 'parent@example.com', 'identified');
+
+        $children = ['Léa' => '2019-06-01', 'Tom' => '2017-03-04', 'Zoé' => '2015-09-09', 'Jan' => '2013-01-12'];
+        foreach ($children as $first => $born) {
+            $response = $this->controller->submit(
+                new Request('POST', '/inscriptions', [], $this->baseFields([
+                    'child_first_name' => $first,
+                    'birth_date' => $born,
+                    '_csrf_token' => CsrfGuard::generateToken(),
+                ]), [], []),
+                []
+            );
+            $this->assertSubmissionAccepted($response);
+        }
+
+        $this->assertSame(4, (int) $this->pdo->query('SELECT COUNT(*) FROM registration_requests')->fetchColumn());
+    }
+
+    /**
+     * The check runs before the fields are validated, so an attempt a
+     * validation error turns back counts too — the ceiling leaves room for
+     * a family correcting its input (issue #1914 review).
+     */
+    public function testAttemptsTurnedBackByValidationCountButLeaveRoomForTheCorrection(): void
+    {
+        AuthSession::login(1, 'parent@example.com', 'identified');
+
+        for ($i = 0; $i < 12; $i++) {
+            $response = $this->controller->submit(
+                new Request('POST', '/inscriptions', [], $this->baseFields([
+                    'child_first_name' => '',
+                    '_csrf_token' => CsrfGuard::generateToken(),
+                ]), [], []),
+                []
+            );
+            $this->assertSame(422, $response->getStatusCode());
+        }
+        $this->assertSame(12, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM human_check_rate_limits WHERE form_key = 'registration_form'"
+        )->fetchColumn());
+
+        $fields = $this->baseFields(['_csrf_token' => CsrfGuard::generateToken()]);
+        $accepted = $this->controller->submit(new Request('POST', '/inscriptions', [], $fields, [], []), []);
+        $this->assertSubmissionAccepted($accepted);
     }
 
     private function insertActiveMember(
