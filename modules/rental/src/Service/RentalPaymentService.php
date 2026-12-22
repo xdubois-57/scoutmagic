@@ -546,7 +546,18 @@ class RentalPaymentService
         }
 
         $totalCents = $rentalTotalCents + ($payment['security_deposit_amount_cents'] ?? 0);
+        // A countersigned modification has changed the booking for good:
+        // its amount is pending until Finance has it, so a failure — or an
+        // interrupted request — is offered again rather than lost (#1966,
+        // N7). A direct change, which may not drop below what came in, is
+        // a refusal to show, not something to retry.
+        if ($allowOverpayment) {
+            $this->paymentRepository->recordPendingReceivable($booking->id, $totalCents, new \DateTimeImmutable());
+        }
         $this->moveAmount($payment['rental_receivable_id'], $totalCents, $allowOverpayment);
+        if ($allowOverpayment && $this->confirmedAmount($payment['rental_receivable_id']) === $totalCents) {
+            $this->paymentRepository->clearPendingReceivable($booking->id);
+        }
 
         $this->paymentRepository->updateDepositAmount($booking->id, $settings->depositFor($rentalTotalCents));
 
@@ -568,12 +579,76 @@ class RentalPaymentService
      * later must find the booking it was meant for.
      *
      * Never throws. The status change it follows has committed and is
-     * true; a Finance failure is journaled and written into the booking's
-     * history, where whoever opens it will see the amount was not moved.
+     * true; a Finance failure is journaled, written into the booking's
+     * history, and kept pending (`pendingReceivable()`, #1966 D12 a): the
+     * booking goes on « À traiter » and its page offers « Réessayer ».
+     *
+     * Returns whether Finance now reads 0 — or there was nothing to move.
+     * Only that answer may say « ramenée à 0 € ».
      */
-    public function abandonAmount(RentalBooking $booking, ?int $actorMemberId = null): void
+    public function abandonAmount(RentalBooking $booking, ?int $actorMemberId = null): bool
     {
-        $this->bringTo($booking, 0, 'Créance ramenée à 0 : la réservation est abandonnée', $actorMemberId);
+        return $this->bringTo($booking, 0, 'Créance ramenée à 0 : la réservation est abandonnée', $actorMemberId);
+    }
+
+    /**
+     * Marks the receivable as due to reach $cents BEFORE anything moves
+     * it — called inside the transaction of the decision that makes it so
+     * (an abandon), so a request interrupted between that commit and the
+     * call to Finance still leaves the booking on « À traiter » (#1966,
+     * N8). Does nothing without a receivable.
+     */
+    public function expectReceivableAt(int $bookingId, int $cents): void
+    {
+        $payment = $this->paymentRepository->loadBookingPayment($bookingId);
+        if ($payment === null || $payment['rental_receivable_id'] === null || $this->receivables === null) {
+            return;
+        }
+
+        $this->paymentRepository->recordPendingReceivable($bookingId, $cents, new \DateTimeImmutable());
+    }
+
+    /**
+     * The amount Finance has not confirmed for this booking, and since
+     * when — null when nothing is pending (#1966, D12 a).
+     *
+     * @return array{cents: int, since: string}|null
+     */
+    public function pendingReceivable(RentalBooking $booking): ?array
+    {
+        return $this->paymentRepository->pendingReceivable($booking->id);
+    }
+
+    /**
+     * The same for a list of bookings, in one query — « À traiter ».
+     *
+     * @param list<int> $bookingIds
+     * @return array<int, int>
+     */
+    public function pendingReceivables(array $bookingIds): array
+    {
+        return $this->paymentRepository->pendingReceivables($bookingIds);
+    }
+
+    /**
+     * « Réessayer » (#1966, D12 a): asks Finance again for the pending
+     * amount. Idempotent — nothing pending, nothing done, true; the same
+     * amount asked twice is the same receivable. Returns whether Finance
+     * now reads it.
+     */
+    public function retryPendingReceivable(RentalBooking $booking, ?int $actorMemberId = null): bool
+    {
+        $pending = $this->paymentRepository->pendingReceivable($booking->id);
+        if ($pending === null) {
+            return true;
+        }
+
+        return $this->bringTo(
+            $booking,
+            $pending['cents'],
+            'Créance mise à jour dans les Finances après un nouvel essai',
+            $actorMemberId
+        );
     }
 
     /**
@@ -593,19 +668,20 @@ class RentalPaymentService
      * or given back (chantier #927, §2.6). Null — a caller that does not
      * say — stores nothing.
      *
-     * Never throws, for the reason `abandonAmount()` gives.
+     * Never throws, for the reason `abandonAmount()` gives, and answers
+     * the same way: whether Finance now reads the kept amount.
      */
     public function settleAmount(
         RentalBooking $booking,
         int $keptCents,
         ?int $actorMemberId = null,
         ?int $withheldCents = null
-    ): void {
+    ): bool {
         if ($withheldCents !== null && $this->receivableIdOf($booking) !== null) {
             $this->paymentRepository->recordSettledWithholding($booking->id, max(0, $withheldCents));
         }
 
-        $this->bringTo(
+        return $this->bringTo(
             $booking,
             max(0, $keptCents),
             'Créance ramenée au montant conservé par le décompte final',
@@ -1599,15 +1675,23 @@ class RentalPaymentService
     /**
      * Sets the receivable to $amountCents, accepting an overpayment, and
      * swallows a failure into the journal and the booking's history — the
-     * shared body of `abandonAmount()` and `settleAmount()`.
+     * shared body of `abandonAmount()`, `settleAmount()` and
+     * `retryPendingReceivable()`.
+     *
+     * The amount is pending from before the call to Finance until Finance
+     * reads it back (#1966, D12 a): a refusal, an exception, an amount
+     * that did not take, or a request that died half-way all leave it
+     * pending. Returns whether it was confirmed; true with no receivable.
      */
-    private function bringTo(RentalBooking $booking, int $amountCents, string $summary, ?int $actorMemberId): void
+    private function bringTo(RentalBooking $booking, int $amountCents, string $summary, ?int $actorMemberId): bool
     {
         $payment = $this->paymentRepository->loadBookingPayment($booking->id);
         $receivableId = $payment['rental_receivable_id'] ?? null;
         if ($payment === null || $receivableId === null || $this->receivables === null) {
-            return;
+            return true;
         }
+
+        $this->paymentRepository->recordPendingReceivable($booking->id, $amountCents, new \DateTimeImmutable());
 
         // A deposit fully paid is recorded as held BEFORE the amount moves:
         // afterwards the receivable no longer says what was asked, and what
@@ -1625,14 +1709,22 @@ class RentalPaymentService
 
         try {
             $this->moveAmount($receivableId, $amountCents, true);
+            $failure = $this->confirmedAmount($receivableId) === $amountCents
+                ? null
+                : 'les Finances ne lisent pas ce montant';
         } catch (\Throwable $e) {
+            $failure = $e->getMessage();
+        }
+
+        if ($failure !== null) {
             // Ids and amounts only (SECURITY.md §5); the history entry is
-            // what tells a manager on the booking itself.
+            // what tells a manager on the booking itself, the pending
+            // amount what puts it on « À traiter ».
             $this->journal->log(
                 'rental',
                 'rental_receivable_not_updated',
                 'warning',
-                'Créance non mise à jour pour ' . $booking->reference . ' : ' . $e->getMessage(),
+                'Créance non mise à jour pour ' . $booking->reference . ' : ' . $failure,
                 ['booking_id' => $booking->id, 'to_cents' => $amountCents]
             );
             $this->bookingAudit->record(
@@ -1640,13 +1732,14 @@ class RentalPaymentService
                 BookingAudit::PRICE_CHANGED,
                 null,
                 null,
-                'Créance non mise à jour dans les Finances : à corriger depuis Finances',
+                'Créance non mise à jour dans les Finances : « Réessayer » sur la réservation',
                 $actorMemberId
             );
 
-            return;
+            return false;
         }
 
+        $this->paymentRepository->clearPendingReceivable($booking->id);
         $this->bookingAudit->record(
             $booking->id,
             BookingAudit::PRICE_CHANGED,
@@ -1655,6 +1748,23 @@ class RentalPaymentService
             $summary,
             $actorMemberId
         );
+
+        return true;
+    }
+
+    /**
+     * What Finance reads as this receivable's amount now, or null when it
+     * cannot say — never taken for a confirmation.
+     */
+    private function confirmedAmount(int $receivableId): ?int
+    {
+        try {
+            $status = $this->receivables?->getReceivableStatus($receivableId);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return $status === null ? null : $status['amount_due'];
     }
 
     /**
@@ -1696,7 +1806,16 @@ class RentalPaymentService
         $receivedCents = (int) $status['received_cents'];
         $depositCents = $status['deposit_cents'] ?? null;
         $remainingCents = (int) $status['remaining_cents'];
-        if (is_int($depositCents) && !$status['deposit_received'] && $depositCents - $receivedCents > 0) {
+        $overpaidCents = (int) ($status['overpaid_cents'] ?? 0);
+        if ($booking->status->isAbandoned()) {
+            // Nothing is owed on an abandoned booking, whatever Finance
+            // still reads (#1966, D12 a): never an amount, never a QR, and
+            // everything that came in and has not gone back is owed back.
+            $amountCents = 0;
+            $stage = null;
+            $dueDate = null;
+            $overpaidCents = max($overpaidCents, $receivedCents - (int) ($status['refunded_cents'] ?? 0));
+        } elseif (is_int($depositCents) && !$status['deposit_received'] && $depositCents - $receivedCents > 0) {
             $amountCents = min($depositCents - $receivedCents, $remainingCents);
             $stage = 'deposit';
             $dueDate = $status['deposit_due_date'] ?? null;
@@ -1731,7 +1850,7 @@ class RentalPaymentService
             'stage' => $stage,
             'due_date' => is_string($dueDate) ? $dueDate : null,
             'qr_png' => $png,
-            'overpaid_cents' => (int) ($status['overpaid_cents'] ?? 0),
+            'overpaid_cents' => $overpaidCents,
             // Whether the amount asked for carries a security deposit, so
             // « caution comprise » is said only where it is true.
             'includes_security_deposit' => is_int($status['security_deposit']['amount_cents'] ?? null)

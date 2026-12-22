@@ -2355,6 +2355,9 @@ class RentalManagementControllerTest extends TestCase
         $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
         $this->assertStringContainsString('Les clés sont chez le voisin.', $page);
         $this->assertMatchesRegularExpression('#<div class="rental-thread-msg is-ours" data-sent-entry="\d+" data-mail-direction="sent">#', $page);
+        // The form posts as a page, which comes back with its field empty:
+        // a message sent once is not on screen to be sent twice.
+        $this->assertStringContainsString('data-write-to-renter data-async="off"', $page);
     }
 
     public function testAManagerOfAnotherAssetCannotWriteToThisRenter(): void
@@ -2393,6 +2396,33 @@ class RentalManagementControllerTest extends TestCase
             \Core\Http\FlashMessage::get()['message'] ?? null
         );
         $this->assertSame([], $this->writtenMails);
+    }
+
+    public function testARefusedMessageComesBackInTheComposer(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $this->withThread();
+        $tooLong = 'Les clés sont chez le voisin. '
+            . str_repeat('x', \Modules\Rental\Service\RentalThreadService::MAX_WRITTEN_LENGTH);
+
+        $this->post('/mes-locations/messages/ecrire', 'writeToRenter', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'booking_page' => 'messages',
+            'body' => $tooLong,
+        ]);
+
+        $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertSame([], $this->writtenMails);
+        $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
+        $this->assertMatchesRegularExpression(
+            '#id="write-to-renter-body"[^>]*>Les clés sont chez le voisin\. x#',
+            $page
+        );
+        // Read once: the next visit shows an empty field again.
+        $again = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
+        $this->assertDoesNotMatchRegularExpression('#id="write-to-renter-body"[^>]*>Les clés#', $again);
     }
 
     public function testAFailedSendIsSaidAndKeptForRenvoyer(): void
@@ -2441,6 +2471,14 @@ class RentalManagementControllerTest extends TestCase
             'message_id' => '9',
         ]);
         $this->assertMessagesPill(null, $this->dashboardOf($mine));
+
+        // Posted as a page, not by rental-booking.js: the script would load
+        // Messages again in place, and opening it reads everything again.
+        $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $mine->id)->getBody();
+        $this->assertMatchesRegularExpression(
+            '#action="/mes-locations/messages/marquer-non-lu"\s*data-async="off">#',
+            $page
+        );
     }
 
     public function testAMessageOfAnotherBookingIsNotThisOnesToMark(): void
@@ -3069,6 +3107,94 @@ class RentalManagementControllerTest extends TestCase
         ));
     }
 
+    /**
+     * Finance refusing the 0: the flash says so instead of « ramenée à 0 »,
+     * the file alerts with « Réessayer », « À traiter » lists it, and a
+     * retry that Finance takes clears all three (#1966, D12 a).
+     */
+    public function testACancellationWhoseReceivableFinanceRefusesIsAlertedAndRetried(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->bookingOwedFor();
+        $this->pdo->exec(
+            "CREATE TRIGGER refuse_amount BEFORE UPDATE OF amount_due_cents ON finance_expected_receivables
+             BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        );
+
+        $this->post('/mes-locations/statut', 'changeStatus', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'status' => 'cancelled',
+        ]);
+        $flash = \Core\Http\FlashMessage::get();
+        $this->assertSame('warning', $flash['type'] ?? null);
+        $message = html_entity_decode((string) ($flash['message'] ?? ''), ENT_QUOTES);
+        $this->assertStringContainsString("La créance n'a pas pu être ramenée à 0 €", $message);
+        $this->assertStringNotContainsString('est ramenée à 0', (string) ($flash['message'] ?? ''));
+
+        $body = (string) $this->bookingPage('local-saint-georges', $booking->id)->getBody();
+        $this->assertStringContainsString('data-receivable-pending', $body);
+        $this->assertStringContainsString("n'a pas pu être ramenée à 0,00", html_entity_decode($body, ENT_QUOTES));
+        $this->assertStringContainsString('action="/mes-locations/creance-reessayer"', $body);
+        $overview = html_entity_decode((string) $this->overview('local-saint-georges')->getBody(), ENT_QUOTES);
+        $this->assertStringContainsString('À faire : créance à ramener à 0,00 € dans les Finances', $overview);
+
+        // Still refused: said, and still pending.
+        $this->post('/mes-locations/creance-reessayer', 'retryReceivable', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+        ]);
+        $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertNotNull($this->paymentService->pendingReceivable($booking));
+
+        $this->pdo->exec('DROP TRIGGER refuse_amount');
+        $this->post('/mes-locations/creance-reessayer', 'retryReceivable', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+        ]);
+        $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertSame(0, (int) $this->fetchScalar(
+            'SELECT amount_due_cents FROM finance_expected_receivables WHERE source_module = ?',
+            ['rental']
+        ));
+        $body = (string) $this->bookingPage('local-saint-georges', $booking->id)->getBody();
+        $this->assertStringNotContainsString('data-receivable-pending', $body);
+        $overview = html_entity_decode((string) $this->overview('local-saint-georges')->getBody(), ENT_QUOTES);
+        $this->assertStringNotContainsString('créance à ramener', $overview);
+    }
+
+    /** « Réessayer » is the booking's manager's, and posts only with a valid token. */
+    public function testARetryOfTheReceivableIsRefusedWithoutTheAssetOrTheToken(): void
+    {
+        $this->addManager($this->assetId, 'manager@test.be');
+        $foreign = $this->createBooking($this->otherAssetId, 'LOC-W9Y8X7');
+        $this->paymentService->expectReceivableAt($foreign->id, 0);
+        AuthSession::login(1, 'manager@test.be', 'identified');
+
+        $response = $this->post('/mes-locations/creance-reessayer', 'retryReceivable', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $foreign->id,
+        ]);
+        $this->assertSame(404, $response->getStatusCode());
+        $response = $this->post('/mes-locations/creance-reessayer', 'retryReceivable', [
+            'asset_id' => (string) $this->otherAssetId,
+            'booking_id' => (string) $foreign->id,
+        ]);
+        $this->assertSame(404, $response->getStatusCode());
+
+        $booking = $this->createBooking();
+        $response = $this->post('/mes-locations/creance-reessayer', 'retryReceivable', [
+            '_csrf_token' => 'forged',
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+        ]);
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame(
+            \Core\Http\Controller\AbstractController::SESSION_EXPIRED_MESSAGE,
+            \Core\Http\FlashMessage::get()['message'] ?? null
+        );
+    }
+
     public function testAnOrdinaryTransitionSaysNothingAboutMoney(): void
     {
         $this->loginAsManager();
@@ -3249,14 +3375,84 @@ class RentalManagementControllerTest extends TestCase
             'booking_id' => (string) $booking->id,
             'until' => $deadline,
         ]);
-        $this->assertNotNull($this->bookingRepository->findById($booking->id)?->holdUntil);
+        $placed = $this->bookingRepository->findById($booking->id)?->holdUntil;
+        $this->assertNotNull($placed);
+
+        $this->post('/mes-locations/option', 'placeOption', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'until' => '',
+            'shown_hold_until' => $placed->format('Y-m-d H:i:s'),
+        ]);
+        $this->assertNull($this->bookingRepository->findById($booking->id)?->holdUntil);
+    }
+
+    /**
+     * « Lever le blocage » from a page drawn before another manager placed
+     * a new option (#1966, N14): the page posts the hold it showed, and a
+     * hold that is no longer that one stays where it is.
+     */
+    public function testLiftingAnOptionFromAStalePageKeepsTheOptionPlacedSince(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $shown = new \DateTimeImmutable('+5 days 10:00');
+        $this->bookingRepository->setHold($booking->id, $shown, HoldOrigin::MANAGER);
+        $page = (string) $this->bookingPage('local-saint-georges', $booking->id)->getBody();
+        $this->assertStringContainsString(
+            'name="shown_hold_until" value="' . $shown->format('Y-m-d H:i:s') . '"',
+            (string) preg_replace('/\s+/', ' ', $page)
+        );
+        $renewed = new \DateTimeImmutable('+20 days 10:00');
+        $this->bookingRepository->setHold($booking->id, $renewed, HoldOrigin::MANAGER);
+
+        $this->post('/mes-locations/option', 'placeOption', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'until' => '',
+            'shown_hold_until' => $shown->format('Y-m-d H:i:s'),
+        ]);
+
+        $flash = \Core\Http\FlashMessage::get();
+        $this->assertSame('error', $flash['type'] ?? null);
+        $this->assertStringContainsString('rechargez-la', (string) ($flash['message'] ?? ''));
+        $this->assertSame(
+            $renewed->format('Y-m-d H:i:s'),
+            $this->bookingRepository->findById($booking->id)?->holdUntil?->format('Y-m-d H:i:s')
+        );
+
+        $this->post('/mes-locations/option', 'placeOption', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'until' => '',
+            'shown_hold_until' => $renewed->format('Y-m-d H:i:s'),
+        ]);
+        $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertNull($this->bookingRepository->findById($booking->id)?->holdUntil);
+    }
+
+    /**
+     * A form that names no hold is refused (#1966, N14): it is not read
+     * as the hold now, which may be one placed since the page was drawn.
+     */
+    public function testLiftingAnOptionWithoutTheShownHoldKeepsIt(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $until = new \DateTimeImmutable('+5 days 10:00');
+        $this->bookingRepository->setHold($booking->id, $until, HoldOrigin::MANAGER);
 
         $this->post('/mes-locations/option', 'placeOption', [
             'asset_id' => (string) $this->assetId,
             'booking_id' => (string) $booking->id,
             'until' => '',
         ]);
-        $this->assertNull($this->bookingRepository->findById($booking->id)?->holdUntil);
+
+        $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertSame(
+            $until->format('Y-m-d H:i:s'),
+            $this->bookingRepository->findById($booking->id)?->holdUntil?->format('Y-m-d H:i:s')
+        );
     }
 
     /**
@@ -4241,6 +4437,56 @@ class RentalManagementControllerTest extends TestCase
         $this->assertStringNotContainsString('/mes-locations/ma-signature', $body);
         $this->assertStringContainsString('/assets/js/signature-dialog.js', $body);
         $this->assertStringContainsString('<span class="visually-hidden">Fait :</span>', self::step($body, 'signed_copy_received'));
+    }
+
+    /**
+     * « Demander une nouvelle copie » sits beside the countersignature and
+     * opens the copy refusal's dialog: the same route, fields and reason as
+     * before, no longer folded away (#1966, D11).
+     */
+    public function testANewCopyIsRequestedBesideTheCountersignatureThroughADialog(): void
+    {
+        $this->loginAsManager();
+        [$booking, $copy] = $this->bookingWithASignedCopy();
+
+        $body = $this->bookingPage('local-saint-georges', $booking->id)->getBody();
+        $step = self::step($body, 'contract_countersigned');
+        $this->assertStringContainsString(
+            'data-bs-toggle="modal" data-bs-target="#new-copy-' . $copy->id . '">Demander une nouvelle copie</button>',
+            $step
+        );
+        $this->assertStringContainsString(
+            'passez par <a href="/mes-locations/local-saint-georges/reservations/' . $booking->id . '/modifications">Modifications</a>',
+            $step
+        );
+        $this->assertStringNotContainsString('<details', $step);
+        $this->assertStringNotContainsString('<summary>Refuser la copie</summary>', $body);
+
+        $dialog = self::newCopyDialog($body, $copy->id);
+        $this->assertStringContainsString('aria-labelledby="new-copy-' . $copy->id . '-title"', $dialog);
+        $this->assertStringContainsString('>Demander une nouvelle copie</h2>', $dialog);
+        $this->assertStringContainsString('action="/mes-locations/copie-refuser"', $dialog);
+        $this->assertStringContainsString('data-async="off"', $dialog);
+        $this->assertStringNotContainsString('data-confirm', $dialog);
+        $this->assertStringContainsString('name="booking_page" value="dashboard"', $dialog);
+        $this->assertStringContainsString('name="document_id" value="' . $copy->id . '"', $dialog);
+        $this->assertStringContainsString('name="reason" rows="3"', $dialog);
+        $this->assertStringContainsString('maxlength="300" required', $dialog);
+        $this->assertStringContainsString('Les dates restent bloquées comme après tout refus de copie.', html_entity_decode($dialog, ENT_QUOTES));
+        $this->assertStringContainsString('form="new-copy-' . $copy->id . '-form"', $dialog);
+
+        // What the dialog posts refuses the copy, as the fold did.
+        $this->post('/mes-locations/copie-refuser', 'refuseSignedCopy', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'booking_page' => 'dashboard',
+            'document_id' => (string) $copy->id,
+            'reason' => 'La deuxième page n\'est pas signée.',
+        ]);
+        $this->assertNull($this->signedContractService->pendingCopy($booking->id));
+        $body = $this->bookingPage('local-saint-georges', $booking->id)->getBody();
+        $this->assertStringNotContainsString('id="new-copy-' . $copy->id . '"', $body);
+        $this->assertStringContainsString('pas signée', html_entity_decode(self::step($body, 'contract_countersigned')));
     }
 
     /** With a stored signature, the dialog says it will be used — and never carries it. */
@@ -5389,6 +5635,17 @@ class RentalManagementControllerTest extends TestCase
         self::assertNotFalse($end);
 
         return substr($body, $start, $end - $start + strlen('Signer le document</button>'));
+    }
+
+    /** « Demander une nouvelle copie »: the dialog, from its frame to its submit button. */
+    private static function newCopyDialog(string $body, int $copyId): string
+    {
+        $start = strpos($body, '<div class="modal fade" id="new-copy-' . $copyId . '"');
+        self::assertNotFalse($start, 'no dialog new-copy-' . $copyId . ' on the page');
+        $end = strpos($body, 'Refuser la copie et en demander une nouvelle</button>', $start);
+        self::assertNotFalse($end);
+
+        return substr($body, $start, $end - $start + strlen('Refuser la copie et en demander une nouvelle</button>'));
     }
 
     private static function step(string $body, string $key): string
@@ -10087,6 +10344,12 @@ class RentalManagementControllerTest extends TestCase
         // #926): a signature for this contract while none is kept…
         $documents = (string) $this->filePage(BookingPage::DOCUMENTS, 'local-saint-georges', $booking->id)->getBody();
         $this->assertStringContainsString('data-bs-target="#countersign-' . $copy->id . '">Contresigner</button>', $documents);
+        // … and « Demander une nouvelle copie » beside it, its own dialog (#1966, D11).
+        $this->assertStringContainsString('data-bs-target="#new-copy-' . $copy->id . '">Demander une nouvelle copie</button>', $documents);
+        $newCopy = self::newCopyDialog($documents, $copy->id);
+        $this->assertStringContainsString('name="booking_page" value="documents"', $newCopy);
+        $this->assertStringContainsString('La modification reste en cours, ses dates restent bloquées.', html_entity_decode($newCopy, ENT_QUOTES));
+        $this->assertStringContainsString('reprenez <a href="/mes-locations/local-saint-georges/reservations/' . $booking->id . '/modifications/' . $project->id . '">la modification</a>', $documents);
         $dialog = self::dialog($documents, 'countersign-' . $copy->id);
         $this->assertStringContainsString('data-signature-mode="new" data-async="off"', $dialog);
         $this->assertStringContainsString('name="booking_page" value="documents"', $dialog);
@@ -10410,6 +10673,182 @@ class RentalManagementControllerTest extends TestCase
         $this->assertNotSame($contract->id, $copy->contractDocumentId);
         // The booking's own line is untouched: no firm hold from it.
         $this->assertNull($this->bookingRepository->findById($booking->id)?->signedCopyReceivedAt);
+    }
+
+    /**
+     * « Renvoyer » from Courrier the failed e-mail of a replacement
+     * contract (#1966, N5): it goes out and is marked sent, as its own
+     * « Renvoyer » on the modification does — and none of the first
+     * contract's effects land on the booking: no « Contrat envoyé », no
+     * hold lengthened on its old dates.
+     */
+    public function testRenvoyerAReplacementContractFromCourrierOnlySendsIt(): void
+    {
+        [$booking, , $project] = $this->bookingWithAProject();
+        $this->contractMailFails = true;
+        $this->post('/mes-locations/modification-envoyer', 'sendModification', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'modification_id' => (string) $project->id,
+        ]);
+        \Core\Http\FlashMessage::get();
+        $this->contractMailFails = false;
+        $replacementId = (int) $this->modificationRepository->findById($project->id)?->contractDocumentId;
+        // Put back to « Demande reçue », where a first contract's resend
+        // would move it again (analysis §2.2).
+        $this->bookingRepository->setStatus($booking->id, BookingStatus::RECEIVED, new \DateTimeImmutable());
+        $before = $this->bookingRepository->findById($booking->id);
+        $history = count(RentalTestHelper::bookingHistory($this->pdo, $this->encryption, $booking->id));
+        $id = $this->logEmail(
+            $this->withSentLog(),
+            $booking,
+            \Modules\Rental\Mail\SentEmail::STATUS_FAILED,
+            'Contrat de remplacement',
+            'rental.contract',
+            [$replacementId]
+        );
+
+        $this->post('/mes-locations/courrier/renvoyer', 'resendEmail', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'booking_page' => 'mail',
+            'sent_email_id' => (string) $id,
+        ]);
+
+        $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertCount(1, $this->resends);
+        $this->assertNotNull($this->documentService->find($replacementId)?->sentAt);
+        $after = $this->bookingRepository->findById($booking->id);
+        $this->assertSame(BookingStatus::RECEIVED, $after?->status);
+        $this->assertEquals($before?->holdUntil, $after?->holdUntil);
+        $this->assertCount($history, RentalTestHelper::bookingHistory($this->pdo, $this->encryption, $booking->id));
+    }
+
+    /** Its project cancelled since, the replacement contract is void, and Courrier refuses to resend it. */
+    public function testRenvoyerAReplacementContractOfACancelledProjectIsRefused(): void
+    {
+        [$booking, , $project] = $this->bookingWithAProject();
+        $this->sendProject($booking, $project->id);
+        $replacementId = (int) $this->modificationRepository->findById($project->id)?->contractDocumentId;
+        $this->post('/mes-locations/modification-annuler', 'cancelModification', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'modification_id' => (string) $project->id,
+        ]);
+        \Core\Http\FlashMessage::get();
+        $id = $this->logEmail(
+            $this->withSentLog(),
+            $booking,
+            \Modules\Rental\Mail\SentEmail::STATUS_FAILED,
+            'Contrat de remplacement',
+            'rental.contract',
+            [$replacementId]
+        );
+
+        $this->post('/mes-locations/courrier/renvoyer', 'resendEmail', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'booking_page' => 'mail',
+            'sent_email_id' => (string) $id,
+        ]);
+
+        $refusal = \Core\Http\FlashMessage::get();
+        $this->assertSame('error', $refusal['type'] ?? null);
+        $this->assertStringContainsString('remplacé', (string) ($refusal['message'] ?? ''));
+        $this->assertSame([], $this->resends);
+    }
+
+    /**
+     * While the renter's copy waits for an answer, no new version of the
+     * contract in force is generated, nor a version they never had sent
+     * (#1966, N6): the copy answers the one before.
+     */
+    public function testNoNewContractLeavesWhileACopyWaitsForAnAnswer(): void
+    {
+        $this->loginAsManager();
+        $this->setContractTemplate();
+        $booking = $this->createBooking();
+        $this->sendContractOf($booking);
+        $this->post('/mes-locations/document-generer', 'generateDocument', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'document_type' => 'contract',
+        ]);
+        \Core\Http\FlashMessage::get();
+        $unsent = $this->documentService->latest($booking->id, \Modules\Rental\Document\DocumentType::CONTRACT);
+        $this->assertNotNull($unsent);
+        $this->assertFalse($unsent->hasBeenSent());
+        $this->signedContractService->receiveCopy(
+            $this->bookingRepository->findById($booking->id) ?? $booking,
+            $this->asset(),
+            $this->signedCopyFile()
+        );
+        $versions = count($this->documentService->forBooking($booking->id));
+
+        $this->post('/mes-locations/document-generer', 'generateDocument', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'document_type' => 'contract',
+        ]);
+        $generate = \Core\Http\FlashMessage::get();
+        $this->post('/mes-locations/document-envoyer', 'sendDocument', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'document_id' => (string) $unsent->id,
+        ]);
+        $send = \Core\Http\FlashMessage::get();
+        // Nor from Courrier: a failed first send of that version is not
+        // retried there either.
+        $failed = $this->logEmail(
+            $this->withSentLog(),
+            $booking,
+            \Modules\Rental\Mail\SentEmail::STATUS_FAILED,
+            'Contrat',
+            'rental.contract',
+            [$unsent->id]
+        );
+        $resends = count($this->resends);
+        $this->post('/mes-locations/courrier/renvoyer', 'resendEmail', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'booking_page' => 'mail',
+            'sent_email_id' => (string) $failed,
+        ]);
+        $resend = \Core\Http\FlashMessage::get();
+        $this->assertCount($resends, $this->resends);
+
+        foreach ([$generate, $send, $resend] as $refusal) {
+            $this->assertSame('error', $refusal['type'] ?? null);
+            $this->assertStringContainsString('passez par Modifications', (string) ($refusal['message'] ?? ''));
+        }
+        $this->assertCount($versions, $this->documentService->forBooking($booking->id));
+        $this->assertFalse((bool) $this->documentService->find($unsent->id)?->hasBeenSent());
+    }
+
+    /**
+     * The replacement contract of a project still out is not deleted, even
+     * when its e-mail failed (#1966, C5): « Renvoyer » on the project needs
+     * it, and the renter is told a new contract is on its way.
+     */
+    public function testTheReplacementContractOfAProjectStillOutIsNotDeleted(): void
+    {
+        [$booking, , $project] = $this->bookingWithAProject();
+        $this->sendProject($booking, $project->id);
+        $replacement = $this->modificationRepository->findActiveFor($booking->id)?->contractDocumentId;
+        $this->assertNotNull($replacement);
+        // As after a failed e-mail: the document never reached the renter.
+        $this->pdo->prepare('UPDATE rental_documents SET sent_at = NULL WHERE id = ?')->execute([$replacement]);
+
+        $this->post('/mes-locations/document-supprimer', 'deleteDocument', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'document_id' => (string) $replacement,
+        ]);
+
+        $refusal = \Core\Http\FlashMessage::get();
+        $this->assertSame('error', $refusal['type'] ?? null);
+        $this->assertStringContainsString('modification en cours', (string) ($refusal['message'] ?? ''));
+        $this->assertNotNull($this->documentService->find($replacement));
     }
 
     /** @return array<string, array{string, string}> */

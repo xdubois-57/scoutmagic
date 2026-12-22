@@ -621,14 +621,40 @@ class RentalOperationsServiceTest extends TestCase
     public function testClearingAHoldIsRecordedAndIsANoOpWhenThereIsNone(): void
     {
         $booking = $this->createBooking();
-        $this->service->clearHold($booking, 1);
+        $this->service->clearHold($booking, 1, null);
         $this->assertSame([], RentalTestHelper::bookingHistory($this->pdo, $this->encryption, $booking->id));
 
         $this->service->placeOption($booking, $this->asset(), new \DateTimeImmutable('2027-03-01'), 1, $this->now());
-        $this->service->clearHold($this->reload($booking), 1);
+        $this->service->clearHold($booking, 1, $this->reload($booking)->holdUntil);
 
         $this->assertNull($this->reload($booking)->holdUntil);
         $this->assertCount(2, RentalTestHelper::bookingHistory($this->pdo, $this->encryption, $booking->id));
+    }
+
+    /**
+     * « Lever le blocage » from a page drawn before another manager renewed
+     * the option (#1966, N14): the option placed since stays, and nothing
+     * is written in the history.
+     */
+    public function testLiftingAHoldAPageNoLongerShowsIsRefusedAndKeepsTheNewOne(): void
+    {
+        $booking = $this->createBooking();
+        $this->service->placeOption($booking, $this->asset(), new \DateTimeImmutable('2027-03-01'), 1, $this->now());
+        $shown = $this->reload($booking)->holdUntil;
+        $this->service->placeOption($booking, $this->asset(), new \DateTimeImmutable('2027-04-01'), 2, $this->now());
+        $history = count(RentalTestHelper::bookingHistory($this->pdo, $this->encryption, $booking->id));
+
+        foreach ([$shown, null] as $stale) {
+            try {
+                $this->service->clearHold($booking, 1, $stale);
+                $this->fail('a hold the page did not show was lifted');
+            } catch (RentalException $e) {
+                $this->assertStringContainsString('a changé depuis le chargement de la page', $e->getMessage());
+            }
+        }
+
+        $this->assertEquals(new \DateTimeImmutable('2027-04-01'), $this->reload($booking)->holdUntil);
+        $this->assertCount($history, RentalTestHelper::bookingHistory($this->pdo, $this->encryption, $booking->id));
     }
 
     // ── Price (§6.12) ───────────────────────────────────────────────────

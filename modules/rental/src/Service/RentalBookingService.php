@@ -799,58 +799,105 @@ class RentalBookingService implements OccupancyProvider
      * is held by its status now, and clearing the hold is just tidying up.
      * A booking held firmly by a signed copy is not touched at all.
      *
+     * **Decided under the asset's lock, on the booking read again there**
+     * (#1966, N1): the list is read without it, and a confirmation, a
+     * contract sent, a copy received or an option renewed may land between
+     * that read and the write. Every write is then a compare-and-set on the
+     * status and the deadline read under the lock, so whatever slipped in
+     * wins and the booking is simply left for what it now is.
+     *
      * @return array{released: int, expired: int}
      */
     public function expireLapsedHolds(\DateTimeImmutable $now): array
     {
-        $released = 0;
-        $expired = 0;
+        $counts = ['released' => 0, 'expired' => 0];
 
-        foreach ($this->bookingRepository->findWithLapsedHold($now) as $booking) {
-            if ($booking->status->isFinal() || $booking->status === BookingStatus::CONFIRMED) {
-                // Nothing to decide: just drop the stale deadline.
-                $this->bookingRepository->clearHold($booking->id);
-                continue;
+        foreach ($this->bookingRepository->findWithLapsedHold($now) as $candidate) {
+            $outcome = $this->bookingRepository->withAssetLocked(
+                $candidate->assetId,
+                fn(): ?string => $this->settleLapsedHold($candidate->id, $now)
+            );
+            if ($outcome === 'expired') {
+                $this->afterExpiry($this->bookingRepository->findById($candidate->id) ?? $candidate);
             }
-
-            // Held firmly by a signed copy (#927, chantier §2.1): never
-            // touched — not released, not expired, its deadline kept for a
-            // refused copy to fall back on. The query already leaves these
-            // out; this is the rule said where it applies.
-            if ($booking->holdsFirmly()) {
-                continue;
+            if ($outcome !== null) {
+                $counts[$outcome]++;
             }
-
-            if ($booking->lapseEndsTheBooking()) {
-                // One transaction: the expiry and the end of a modification
-                // in progress land together (#927, chantier §2.3).
-                $this->bookingRepository->withAssetLocked($booking->assetId, function () use ($booking, $now): void {
-                    $this->bookingRepository->setStatus($booking->id, BookingStatus::EXPIRED, $now);
-                    $this->bookingRepository->clearHold($booking->id);
-                    $this->cancelModificationInProgress($booking->id, $now);
-                });
-                // Nothing is owed for an expired option any more; what came
-                // in shows as an overpayment. Never throws.
-                $this->paymentService?->abandonAmount($booking);
-                $expired++;
-
-                $this->journal->log(
-                    'rental',
-                    'rental_booking_expired',
-                    'info',
-                    'Option de location expirée : ' . $booking->reference,
-                    ['booking_id' => $booking->id]
-                );
-                continue;
-            }
-
-            // The request goes back to waiting; the lapse is remembered so the
-            // booking page can warn that the dates are free again.
-            $this->bookingRepository->releaseLapsedHold($booking->id);
-            $released++;
         }
 
-        return ['released' => $released, 'expired' => $expired];
+        return $counts;
+    }
+
+    /**
+     * One lapsed hold, under the asset's lock: 'released', 'expired', or
+     * null when nothing lapsed any more by the time the lock was taken —
+     * renewed, cleared, held firmly, confirmed or ended in between.
+     *
+     * @return 'released'|'expired'|null
+     */
+    private function settleLapsedHold(int $bookingId, \DateTimeImmutable $now): ?string
+    {
+        $booking = $this->bookingRepository->findById($bookingId);
+        $lapsed = $booking?->holdUntil;
+        if ($booking === null || $lapsed === null || $lapsed > $now) {
+            return null;
+        }
+
+        if ($booking->status->isFinal() || $booking->status === BookingStatus::CONFIRMED) {
+            // Nothing to decide: just drop the stale deadline.
+            $this->bookingRepository->clearHoldIf($booking->id, $lapsed);
+
+            return null;
+        }
+
+        // Held firmly by a signed copy (#927, chantier §2.1): never
+        // touched — not released, not expired, its deadline kept for a
+        // refused copy to fall back on.
+        if ($booking->holdsFirmly()) {
+            return null;
+        }
+
+        if (!$booking->lapseEndsTheBooking()) {
+            // The request goes back to waiting; the lapse is remembered so
+            // the booking page can warn that the dates are free again.
+            return $this->bookingRepository->releaseLapsedHold($booking->id, $lapsed) ? 'released' : null;
+        }
+
+        if (!$this->bookingRepository->expireLapsedOption($booking->id, $booking->status, $lapsed, $now)) {
+            return null;
+        }
+        // In the same transaction: the expiry and the end of a modification
+        // in progress land together (#927, chantier §2.3), and the booking's
+        // history says it like any other end (#1966, N3).
+        $this->cancelModificationInProgress($booking->id, $now);
+        // Pending from this commit on (#1966, N8).
+        $this->paymentService?->expectReceivableAt($booking->id, 0);
+        $this->bookingAudit?->record(
+            $booking->id,
+            BookingAudit::STATUS_CHANGED,
+            $booking->status->label(),
+            BookingStatus::EXPIRED->label(),
+            'Option échue sans confirmation : la réservation a expiré et ses dates sont libérées',
+            null
+        );
+
+        return 'expired';
+    }
+
+    /** What follows an expiry once it is committed. */
+    private function afterExpiry(RentalBooking $booking): void
+    {
+        // Nothing is owed for an expired option any more; what came
+        // in shows as an overpayment. Never throws.
+        $this->paymentService?->abandonAmount($booking);
+
+        $this->journal->log(
+            'rental',
+            'rental_booking_expired',
+            'info',
+            'Option de location expirée : ' . $booking->reference,
+            ['booking_id' => $booking->id]
+        );
     }
 
     /**

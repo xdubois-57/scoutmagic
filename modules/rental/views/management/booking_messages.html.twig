@@ -196,7 +196,7 @@
        thread scrolls. #}
     <div class="rental-composer sticky-bottom" data-booking-panel="composer">
         {%- if can_write_to_renter|default(false) %}
-            <form method="post" action="/mes-locations/messages/ecrire" id="ecrire-au-locataire" data-write-to-renter>
+            <form method="post" action="/mes-locations/messages/ecrire" id="ecrire-au-locataire" data-write-to-renter data-async="off">
                 {{ csrf_field()|raw }}
                 <input type="hidden" name="asset_id" value="{{ asset.id }}">
                 <input type="hidden" name="booking_id" value="{{ booking.id }}">
@@ -214,7 +214,7 @@
                     {% endif %}
                 </div>
                 <textarea class="form-control" id="write-to-renter-body" name="body" rows="3" required
-                          maxlength="{{ written_max_length }}" aria-describedby="write-to-renter-help"></textarea>
+                          maxlength="{{ written_max_length }}" aria-describedby="write-to-renter-help">{{ written_draft|default('') }}</textarea>
                 {% if rental_ai|default(false) %}
                     <p class="form-text mb-0" data-ai-by hidden>Brouillon écrit par l'IA — relisez et complétez avant d'envoyer.</p>
                 {% endif %}

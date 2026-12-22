@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Rental\Mail;
 
+use Core\Template\HtmlTextExtractor;
 use Modules\InboundMail\Api\InboundMessage;
 
 /**
@@ -104,7 +105,7 @@ final class BookingMailTimeline
                     $sentByUnit ? 'unit' : 'renter',
                     self::CHANNEL_EMAIL,
                     $message->sentAt,
-                    $message->bodyText,
+                    self::plainBodyOf($message),
                     $sentByUnit ? $message->fromName : null
                 );
             }
@@ -154,6 +155,27 @@ final class BookingMailTimeline
     }
 
     /**
+     * A received message's words as plain text: its text part, or — for a
+     * message sent as HTML alone — the text of its HTML, read node by node
+     * (`HtmlTextExtractor`, never `strip_tags()` on a stranger's markup) and
+     * printed escaped like any other text. Without it, an HTML-only reply
+     * showed as an empty bubble on the renter's page and an empty excerpt
+     * on the managers'.
+     */
+    private static function plainBodyOf(InboundMessage $message): string
+    {
+        if (trim($message->bodyText) !== '' || trim($message->bodyHtml) === '') {
+            return $message->bodyText;
+        }
+
+        $text = str_replace("\u{a0}", ' ', HtmlTextExtractor::extract($message->bodyHtml));
+        $text = (string) preg_replace('/[ \t]+\n/u', "\n", $text);
+        $text = (string) preg_replace('/\n[ \t]+/u', "\n", $text);
+
+        return trim((string) preg_replace('/\n{3,}/u', "\n\n", $text));
+    }
+
+    /**
      * What the renter wrote, and nobody else: a stranger quoting the
      * reference, or a sender the receiving server did not vouch for, never
      * speaks as the renter on their own page. A message of the unit's own
@@ -200,7 +222,7 @@ final class BookingMailTimeline
             'direction' => $sentByUnit ? 'sent' : 'received',
             'channel' => $sentByUnit ? self::CHANNEL_BOX : self::CHANNEL_EMAIL,
             'at' => $message->sentAt,
-            'text' => $message->bodyText,
+            'text' => self::plainBodyOf($message),
             'html_only' => trim($message->bodyHtml) !== '',
             'from_renter' => $fromRenter,
             'visible_to_renter' => self::receivedVisible($message, $sources),

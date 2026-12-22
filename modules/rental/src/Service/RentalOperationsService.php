@@ -179,6 +179,13 @@ class RentalOperationsService
             }
 
             $this->recordStatusChange($booking, $target, $actorMemberId);
+
+            // Pending from this commit on, so a request that dies before
+            // Finance is told still leaves the booking on « À traiter »
+            // (#1966, N8).
+            if ($target->isAbandoned()) {
+                $this->paymentService?->expectReceivableAt($booking->id, 0);
+            }
         });
 
         // Refused, cancelled or expired: nothing is owed any more, and what
@@ -553,21 +560,43 @@ class RentalOperationsService
         });
     }
 
-    public function clearHold(RentalBooking $booking, ?int $actorMemberId): void
+    /**
+     * « Lever le blocage »: clears the hold the manager's page showed —
+     * `$shownUntil`, null when it showed none.
+     *
+     * **Under the asset's lock, and only that hold** (#1966, N14): a page
+     * left open while another manager placed or renewed an option must not
+     * wipe it, nor write the old deadline in the history. The hold is read
+     * again there and cleared compare-and-set on its deadline; when it is
+     * no longer the one shown, nothing is written and the manager is told.
+     *
+     * @throws RentalException
+     */
+    public function clearHold(RentalBooking $booking, ?int $actorMemberId, ?\DateTimeImmutable $shownUntil): void
     {
-        if ($booking->holdUntil === null) {
-            return;
-        }
+        $this->occupancy->onAsset($booking->assetId, function () use ($booking, $actorMemberId, $shownUntil): void {
+            $until = ($this->bookingRepository->findById($booking->id) ?? $booking)->holdUntil;
+            if ($until === null) {
+                return;
+            }
+            if ($shownUntil?->format('Y-m-d H:i:s') !== $until->format('Y-m-d H:i:s')
+                || !$this->bookingRepository->clearHoldIf($booking->id, $until)
+            ) {
+                throw new RentalException(
+                    'Le blocage de cette réservation a changé depuis le chargement de la page : '
+                    . 'rechargez-la avant de le lever.'
+                );
+            }
 
-        $this->bookingRepository->clearHold($booking->id);
-        $this->bookingAudit->record(
-            $booking->id,
-            BookingAudit::HOLD_CLEARED,
-            $booking->holdUntil->format('d/m/Y H:i'),
-            null,
-            'Blocage levé',
-            $actorMemberId
-        );
+            $this->bookingAudit->record(
+                $booking->id,
+                BookingAudit::HOLD_CLEARED,
+                $until->format('d/m/Y H:i'),
+                null,
+                'Blocage levé',
+                $actorMemberId
+            );
+        });
     }
 
     // ── Price (§6.12) ───────────────────────────────────────────────────

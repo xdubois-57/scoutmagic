@@ -19,6 +19,7 @@ use Core\Http\Request;
 use Core\Http\Response;
 use Core\Member\MemberService;
 use Core\Security\AuthSession;
+use Core\Security\SessionStore;
 use Core\Security\Role;
 use Core\Security\UserAccountRepository;
 use Core\Security\CsrfGuard;
@@ -110,6 +111,9 @@ use Twig\Environment;
  */
 class RentalManagementController extends AbstractController
 {
+    /** The refused « Écrire au locataire » message, kept for the composer. */
+    private const WRITTEN_DRAFT_KEY = 'rental_written_draft';
+
     /** How far the private calendar pages, in months, either way. */
     private const MONTHS_BACK = 24;
     private const MONTHS_AHEAD = 36;
@@ -1202,11 +1206,21 @@ class RentalManagementController extends AbstractController
         // Unread renter messages, in one query, final bookings included: a
         // cancelled or closed stay can still write (#1966, D7).
         $unread = $this->threadService?->unreadCounts($bookings) ?? [];
+        // A receivable Finance has not confirmed, on any booking, final
+        // ones included, in one query (#1966, D12 a).
+        $pending = $this->paymentService?->pendingReceivables(
+            array_map(static fn(RentalBooking $b): int => $b->id, $bookings)
+        ) ?? [];
         foreach ($bookings as $booking) {
             $asset = $assetsById[$booking->assetId] ?? null;
             if ($asset === null || $booking->status->isFinal()) {
-                if (isset($unread[$booking->id])) {
-                    $steps[$booking->id] = ['next' => null, 'deadline' => null, 'unread' => $unread[$booking->id]];
+                if (isset($unread[$booking->id]) || isset($pending[$booking->id])) {
+                    $steps[$booking->id] = [
+                        'next' => null,
+                        'deadline' => null,
+                        'unread' => $unread[$booking->id] ?? 0,
+                        'pending_receivable' => $pending[$booking->id] ?? null,
+                    ];
                 }
                 continue;
             }
@@ -1242,6 +1256,7 @@ class RentalManagementController extends AbstractController
                 'deadline' => $deadline,
                 'modification' => $modifications[$booking->id] ?? null,
                 'unread' => $unread[$booking->id] ?? 0,
+                'pending_receivable' => $pending[$booking->id] ?? null,
             ];
         }
 
@@ -1455,6 +1470,9 @@ class RentalManagementController extends AbstractController
             'is_in_progress' => $booking->isInProgress($now),
             'nav_page' => 'bookings',
             'boxes' => $boxes,
+            // A receivable Finance has not confirmed (#1966, D12 a), on
+            // every page of the file.
+            'pending_receivable' => $this->paymentService?->pendingReceivable($booking),
             // « Modifications (1) » in the rail, on every page of the file,
             // while a modification is in progress (#927, chantier §2.4).
             'booking_page_counts' => [
@@ -1629,8 +1647,16 @@ class RentalManagementController extends AbstractController
                             return null;
                         }
                         // The same check as a first send (sendDocument()),
-                        // before anything leaves (#927, chantier §2.1).
-                        if ($document->type === DocumentType::CONTRACT) {
+                        // before anything leaves (#927, chantier §2.1). Not
+                        // for a replacement contract: its project holds its
+                        // own dates (chantier §2.3).
+                        if (self::isContractInForce($document)) {
+                            // A first delivery is refused while a copy of the
+                            // version before waits, as on the Documents page
+                            // (#1966, N6).
+                            if (!$document->hasBeenSent()) {
+                                $this->signedContractService?->assertNoNewContractWhileACopyWaits($booking->id);
+                            }
                             $this->operationsService->assertContractMayHold(
                                 $booking,
                                 $asset,
@@ -1665,11 +1691,14 @@ class RentalManagementController extends AbstractController
             // What a first send that worked would have recorded
             // (sendDocument()): the document went out, and a contract makes
             // the booking « Contrat envoyé » — without it the renter could
-            // not hand in the copy the e-mail asks them to sign.
+            // not hand in the copy the e-mail asks them to sign. A
+            // replacement contract only goes out, as its own « Renvoyer »
+            // does (resendReplacementContract(), #1966, N5): the effects of
+            // the first contract on the booking are not its own.
             $now = new \DateTimeImmutable();
             foreach ($documents as $document) {
                 $this->documentService?->markSent($document->id, $now);
-                if ($document->type === DocumentType::CONTRACT) {
+                if (self::isContractInForce($document)) {
                     $this->operationsService->contractSent(
                         $booking,
                         $asset,
@@ -1682,6 +1711,15 @@ class RentalManagementController extends AbstractController
 
             FlashMessage::set('success', 'E-mail renvoyé.');
         });
+    }
+
+    /**
+     * A contract of the booking itself — not the replacement contract of
+     * a modification (#927, chantier §2.3), which carries its project.
+     */
+    private static function isContractInForce(\Modules\Rental\Document\RentalDocument $document): bool
+    {
+        return $document->type === DocumentType::CONTRACT && $document->modificationId === null;
     }
 
     /**
@@ -1730,6 +1768,7 @@ class RentalManagementController extends AbstractController
                 ), $booking),
             'can_write_to_renter' => $this->canWriteToRenter($booking),
             'written_max_length' => \Modules\Rental\Service\RentalThreadService::MAX_WRITTEN_LENGTH,
+            'written_draft' => $this->takeWrittenDraft($booking),
             'mail_module_active' => $this->communicationService !== null,
             'mail_collected' => $this->communicationService?->collects() ?? false,
             // Listed whether or not a box collects: they are the renter's
@@ -1875,7 +1914,8 @@ class RentalManagementController extends AbstractController
             $milestones,
             $booking->status,
             $this->modificationService?->progress($booking->id),
-            $booking->holdIsActive($now) ? $booking->holdUntil : null,
+            // « Dates bloquées jusqu'au … » from the one source (#1966, C4).
+            $booking->heldUntil($now),
             $lateSince,
             $booking->holdLapsedSince($now),
             $booking->holdsFirmly() ? $booking->signedCopyReceivedAt : null
@@ -2222,6 +2262,30 @@ class RentalManagementController extends AbstractController
     }
 
     /**
+     * POST /mes-locations/creance-reessayer — « Réessayer » (#1966, D12 a):
+     * asks Finance again for the amount it did not confirm. Idempotent:
+     * nothing pending is a success, the same amount asked twice the same
+     * receivable. The flash says what Finance now reads, never more.
+     *
+     * @param array<string, string> $params
+     */
+    public function retryReceivable(Request $request, array $params): Response
+    {
+        return $this->bookingAction($request, function (RentalBooking $booking): void {
+            if ($this->paymentService === null) {
+                throw new RentalException("Les Finances ne sont pas disponibles.");
+            }
+            if (!$this->paymentService->retryPendingReceivable($booking, $this->actorMemberId())) {
+                throw new RentalException(
+                    "La créance n'a toujours pas pu être mise à jour dans les Finances — vérifiez le compte "
+                    . 'financier configuré pour les locations, puis réessayez.'
+                );
+            }
+            FlashMessage::set('success', 'Créance mise à jour dans les Finances.');
+        });
+    }
+
+    /**
      * POST /mes-locations/lien-suivi — mints a fresh tracking link and
      * mails it to the renter (§8.52).
      *
@@ -2419,6 +2483,7 @@ class RentalManagementController extends AbstractController
             // contract that cannot be generated leaves nothing behind.
             if ($type === DocumentType::CONTRACT) {
                 $this->documentService->assertContractCanBeGenerated($booking, $asset);
+                $this->signedContractService?->assertNoNewContractWhileACopyWaits($booking->id);
             }
 
             $settings = $this->paymentService?->settingsFor($asset->id) ?? new PaymentSettings();
@@ -2507,6 +2572,13 @@ class RentalManagementController extends AbstractController
             }
 
             $now = new \DateTimeImmutable();
+            if ($document->type === DocumentType::CONTRACT && $document->modificationId === null
+                && !$document->hasBeenSent()
+            ) {
+                // A version the renter never had, while they wait on the
+                // answer to their copy of the one before (#1966, N6).
+                $this->signedContractService?->assertNoNewContractWhileACopyWaits($booking->id);
+            }
             if ($document->type === DocumentType::CONTRACT) {
                 // Never a contract for dates somebody else holds since this
                 // booking's hold lapsed (#927, chantier §2.1).
@@ -4551,8 +4623,9 @@ class RentalManagementController extends AbstractController
             }
 
             $this->operationsService->changeStatus($booking, $target, $this->actorMemberId(), $now);
+            $pending = $target->isAbandoned() && $this->paymentService?->pendingReceivable($booking) !== null;
             FlashMessage::set(
-                'success',
+                $pending ? 'warning' : 'success',
                 'Réservation « ' . $target->label() . ' ».'
                 . $this->tellRenter($booking, $asset, RenterDecision::forStatus($target), $word)
                 . $this->outstandingMoneyWarning($booking, $asset, $target)
@@ -4612,6 +4685,12 @@ class RentalManagementController extends AbstractController
             return '';
         }
 
+        // Said only once Finance read it back (#1966, D12 a).
+        if ($this->paymentService->pendingReceivable($booking) !== null) {
+            return " La créance n'a pas pu être ramenée à 0 € dans les Finances : « Réessayer » sur la "
+                . 'réservation, ou corrigez-la depuis Finances.';
+        }
+
         return ($this->paymentStatus($booking, $asset)['communication'] ?? null) !== null
             ? ' La créance de cette réservation est ramenée à 0 € : un paiement déjà reçu apparaît en '
                 . 'trop-perçu dans les Finances.'
@@ -4638,7 +4717,15 @@ class RentalManagementController extends AbstractController
             $until = (string) $request->getBody('until', '');
 
             if ($until === '') {
-                $this->operationsService->clearHold($booking, $this->actorMemberId());
+                // The deadline the page showed (#1966, N14): a hold changed
+                // since is not the one the manager meant to lift, and a form
+                // that names none is refused rather than read as the hold now.
+                $shown = $request->getBody('shown_hold_until');
+                $this->operationsService->clearHold(
+                    $booking,
+                    $this->actorMemberId(),
+                    is_string($shown) ? DateInput::fromStorage($shown) : null
+                );
                 FlashMessage::set('success', 'Blocage levé.');
 
                 return;
@@ -4706,6 +4793,12 @@ class RentalManagementController extends AbstractController
                     new \DateTimeImmutable()
                 );
             } catch (RentalException $e) {
+                // Refused before anything left (an empty message, the hourly
+                // ceiling): the words come back in the composer.
+                SessionStore::set(self::WRITTEN_DRAFT_KEY, [
+                    'booking_id' => $booking->id,
+                    'body' => (string) $request->getBody('body', ''),
+                ]);
                 throw $e;
             } catch (\Throwable) {
                 // Recorded as « Non envoyé », with « Renvoyer », on Messages.
@@ -4716,6 +4809,21 @@ class RentalManagementController extends AbstractController
             }
             FlashMessage::set('success', 'Message envoyé au locataire.');
         });
+    }
+
+    /**
+     * The message « Écrire au locataire » refused for this booking, read
+     * once: the composer shows it again instead of an empty field.
+     */
+    private function takeWrittenDraft(RentalBooking $booking): string
+    {
+        $draft = SessionStore::get(self::WRITTEN_DRAFT_KEY);
+        if (!is_array($draft) || ($draft['booking_id'] ?? null) !== $booking->id) {
+            return '';
+        }
+        SessionStore::remove(self::WRITTEN_DRAFT_KEY);
+
+        return is_string($draft['body'] ?? null) ? $draft['body'] : '';
     }
 
     /**

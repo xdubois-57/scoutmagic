@@ -79,55 +79,26 @@ final class BookingAttention
         ?\Modules\Rental\Reminder\RenterDeadline $renterDeadline = null,
         ?\DateTimeImmutable $today = null,
         ?ModificationProgress $modification = null,
-        int $unreadMessages = 0
+        int $unreadMessages = 0,
+        ?int $pendingReceivableCents = null
     ): ?self {
-        $reasons = [];
-        $stepLines = [];
-        // Whatever else applies, and on a final booking too (#1966, D7).
+        $found = self::fromSteps($booking, $next, $renterDeadline, $today, $modification);
+        $reasons = $found->reasons ?? [];
+        $stepLines = $found->stepLines ?? [];
+
+        // Whatever else applies, and on a final booking too: a cancelled or
+        // closed stay can still write (#1966, D7).
         $unread = self::unread($unreadMessages);
-
-        if ($booking->status->needsAttention()) {
-            $reasons[] = AttentionReason::STATUS;
-        }
-
-        // A modification in progress comes first on the booking's page
-        // (#927, chantier §2.3), and so here: a project to send, or a copy
-        // of its replacement contract to countersign, is the unit's step.
-        if ($modification !== null && !$booking->status->isFinal() && $reasons === []
-            && $modification->stage->waitsOnTheUnit()
-        ) {
-            $stepLines[AttentionReason::UNIT_STEP->value] = 'À faire : '
-                . mb_strtolower(mb_substr($modification->stage->nextStep(), 0, 1))
-                . mb_substr($modification->stage->nextStep(), 1);
-
-            $reasons = $unread === []
-                ? [AttentionReason::UNIT_STEP]
-                : [AttentionReason::UNIT_STEP, AttentionReason::UNREAD_MESSAGES];
-
-            return new self($booking, $reasons, $stepLines + $unread);
-        }
-
-        // The step the booking's page puts forward (#708, IT-12). Never on
-        // a final booking, and not twice for a request whose status already
-        // says a decision is expected.
-        if ($next !== null && !$booking->status->isFinal() && $reasons === []) {
-            if ($next->actor === StepActor::UNIT) {
-                $reasons[] = AttentionReason::UNIT_STEP;
-                $stepLines[AttentionReason::UNIT_STEP->value] = 'À faire : ' . self::unitTask($next);
-            } elseif ($next->actor === StepActor::RENTER
-                && $renterDeadline !== null
-                && $today !== null
-                && $renterDeadline->isLate($today)
-            ) {
-                $reasons[] = AttentionReason::RENTER_LATE;
-                $stepLines[AttentionReason::RENTER_LATE->value] = 'En retard : ' . self::renterWait($next)
-                    . ' depuis le ' . $renterDeadline->expected->format('d/m/Y');
-            }
-        }
-
         if ($unread !== []) {
             $reasons[] = AttentionReason::UNREAD_MESSAGES;
             $stepLines += $unread;
+        }
+
+        // Whatever else applies, and on a final booking too (#1966, D12 a).
+        if ($pendingReceivableCents !== null) {
+            $reasons[] = AttentionReason::RECEIVABLE_PENDING;
+            $stepLines[AttentionReason::RECEIVABLE_PENDING->value] = 'À faire : créance à ramener à '
+                . \Modules\Rental\Support::euros($pendingReceivableCents) . ' dans les Finances';
         }
 
         return $reasons === [] ? null : new self($booking, $reasons, $stepLines);
@@ -148,6 +119,55 @@ final class BookingAttention
         return [AttentionReason::UNREAD_MESSAGES->value => $count === 1
             ? '1 nouveau message du locataire'
             : $count . ' nouveaux messages du locataire'];
+    }
+
+    /** The status and the step put forward — `of()` without Finance. */
+    private static function fromSteps(
+        RentalBooking $booking,
+        ?BookingMilestone $next,
+        ?RenterDeadline $renterDeadline,
+        ?\DateTimeImmutable $today,
+        ?ModificationProgress $modification
+    ): ?self {
+        $reasons = [];
+        $stepLines = [];
+
+        if ($booking->status->needsAttention()) {
+            $reasons[] = AttentionReason::STATUS;
+        }
+
+        // A modification in progress comes first on the booking's page
+        // (#927, chantier §2.3), and so here: a project to send, or a copy
+        // of its replacement contract to countersign, is the unit's step.
+        if ($modification !== null && !$booking->status->isFinal() && $reasons === []
+            && $modification->stage->waitsOnTheUnit()
+        ) {
+            $stepLines[AttentionReason::UNIT_STEP->value] = 'À faire : '
+                . mb_strtolower(mb_substr($modification->stage->nextStep(), 0, 1))
+                . mb_substr($modification->stage->nextStep(), 1);
+
+            return new self($booking, [AttentionReason::UNIT_STEP], $stepLines);
+        }
+
+        // The step the booking's page puts forward (#708, IT-12). Never on
+        // a final booking, and not twice for a request whose status already
+        // says a decision is expected.
+        if ($next !== null && !$booking->status->isFinal() && $reasons === []) {
+            if ($next->actor === StepActor::UNIT) {
+                $reasons[] = AttentionReason::UNIT_STEP;
+                $stepLines[AttentionReason::UNIT_STEP->value] = 'À faire : ' . self::unitTask($next);
+            } elseif ($next->actor === StepActor::RENTER
+                && $renterDeadline !== null
+                && $today !== null
+                && $renterDeadline->isLate($today)
+            ) {
+                $reasons[] = AttentionReason::RENTER_LATE;
+                $stepLines[AttentionReason::RENTER_LATE->value] = 'En retard : ' . self::renterWait($next)
+                    . ' depuis le ' . $renterDeadline->expected->format('d/m/Y');
+            }
+        }
+
+        return $reasons === [] ? null : new self($booking, $reasons, $stepLines);
     }
 
     /** The unit's step as a thing to do. */
@@ -185,9 +205,11 @@ final class BookingAttention
     /**
      * @param RentalBooking[] $bookings
      * @param array<int, array{next: ?BookingMilestone, deadline: ?RenterDeadline,
-     *   modification?: ?ModificationProgress, unread?: int}> $stepsByBooking
+     *   modification?: ?ModificationProgress, unread?: int,
+     *   pending_receivable?: ?int}> $stepsByBooking
      *   keyed by booking id — the step each booking's page puts forward,
-     *   its modification in progress, and its unread renter messages
+     *   its modification in progress, its unread renter messages and its
+     *   receivable Finance has not confirmed
      * @return list<self>
      */
     public static function from(
@@ -203,7 +225,8 @@ final class BookingAttention
                 $stepsByBooking[$booking->id]['deadline'] ?? null,
                 $today,
                 $stepsByBooking[$booking->id]['modification'] ?? null,
-                $stepsByBooking[$booking->id]['unread'] ?? 0
+                $stepsByBooking[$booking->id]['unread'] ?? 0,
+                $stepsByBooking[$booking->id]['pending_receivable'] ?? null
             );
             if ($one !== null) {
                 $attention[] = $one;
@@ -221,7 +244,8 @@ final class BookingAttention
      *
      * @param RentalBooking[] $bookings
      * @param array<int, array{next: ?BookingMilestone, deadline: ?RenterDeadline,
-     *   modification?: ?ModificationProgress, unread?: int}> $stepsByBooking
+     *   modification?: ?ModificationProgress, unread?: int,
+     *   pending_receivable?: ?int}> $stepsByBooking
      */
     public static function countIn(
         array $bookings,

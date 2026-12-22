@@ -101,6 +101,36 @@ class BookingMailTimelineTest extends TestCase
         $this->assertCount(1, BookingMailTimeline::forRenter($sources));
     }
 
+    /**
+     * A reply sent as HTML alone reads as its text on both sides — escaped
+     * where it is printed, like any text — rather than as an empty bubble;
+     * a message with a text part keeps that part, whatever its HTML says.
+     */
+    public function testAnHtmlOnlyMessageReadsAsItsText(): void
+    {
+        $sources = new ThreadSources(
+            [
+                $this->received(
+                    40,
+                    self::RENTER,
+                    '2027-09-01 09:00',
+                    '',
+                    html: '<p>Bonjour,</p><p>Arriv&eacute;e <b>vers 18h</b>.</p><style>p{color:red}</style>'
+                ),
+                $this->received(41, self::RENTER, '2027-09-01 10:00', 'Texte seul', html: '<p>Autre chose</p>'),
+            ],
+            renterAddresses: [self::RENTER]
+        );
+
+        $renter = BookingMailTimeline::forRenter($sources);
+        $this->assertSame("Bonjour,\n\nArrivée vers 18h.", $renter[0]['text']);
+        $this->assertSame('Texte seul', $renter[1]['text']);
+
+        $byKey = array_column(BookingMailTimeline::forManager($sources), null, 'key');
+        $this->assertSame('Bonjour, Arrivée vers 18h.', $byKey['inbound:40']['excerpt']);
+        $this->assertSame('Texte seul', $byKey['inbound:41']['text']);
+    }
+
     public function testOfKeepsTheMailOnlyShapeForItsCallers(): void
     {
         $entries = BookingMailTimeline::of([$this->received(21, self::RENTER, '2027-09-02 10:00', 'Bonjour')]);
@@ -138,8 +168,14 @@ class BookingMailTimelineTest extends TestCase
         );
     }
 
-    private function received(int $id, string $from, string $at, string $body, bool $verified = true): InboundMessage
-    {
+    private function received(
+        int $id,
+        string $from,
+        string $at,
+        string $body,
+        bool $verified = true,
+        string $html = ''
+    ): InboundMessage {
         return new InboundMessage(
             id: $id,
             mailboxId: 1,
@@ -153,7 +189,7 @@ class BookingMailTimelineTest extends TestCase
             inReplyTo: null,
             sentAt: new \DateTimeImmutable($at),
             bodyText: $body,
-            bodyHtml: '',
+            bodyHtml: $html,
             senderVerified: $verified
         );
     }

@@ -1,0 +1,26 @@
+{#
+  « La créance n'a pas pu être ramenée à … » (#1966, D12 a): Finance did
+  not confirm the amount the receivable was to reach — 0 after an abandon,
+  the kept amount after a settlement, a countersigned modification's new
+  price — and the booking says so on every page of its file until it
+  does, with « Réessayer » (RentalManagementController::retryReceivable(),
+  idempotent). Nothing here claims a success Finance has not read back.
+
+  Requires `pending_receivable` (RentalPaymentService::pendingReceivable(),
+  or null), `asset` and `booking`.
+#}
+{% if pending_receivable|default(null) %}
+    <div class="alert alert-warning d-flex flex-wrap gap-2 align-items-center" role="alert" data-receivable-pending>
+        <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+        <span class="small">
+            La créance n'a pas pu être ramenée à {{ pending_receivable.cents|money_cents }} dans les Finances
+            (depuis le {{ pending_receivable.since|date_fr }}). Réessayez, ou corrigez-la depuis Finances.
+        </span>
+        <form method="post" action="/mes-locations/creance-reessayer" class="ms-auto" data-async="off">
+            {{ csrf_field()|raw }}
+            <input type="hidden" name="asset_id" value="{{ asset.id }}">
+            <input type="hidden" name="booking_id" value="{{ booking.id }}">
+            <button type="submit" class="btn btn-sm btn-outline-secondary">Réessayer</button>
+        </form>
+    </div>
+{% endif %}

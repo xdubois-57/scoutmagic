@@ -45,7 +45,8 @@ final class InfoRequestedMigrationTest extends TestCase
         $this->encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
         $this->bookings = new RentalBookingRepository($this->pdo, $this->encryption);
         $this->settings = new SettingService(new SettingRepository($this->pdo));
-        $this->pdo->exec("INSERT INTO rental_assets (asset_type, name, slug) VALUES ('building', 'Local', 'local')");
+        $this->pdo->prepare('INSERT INTO rental_assets (asset_type, name, slug) VALUES (?, ?, ?)')
+            ->execute(['building', 'Local', 'local']);
         $this->assetId = (int) $this->pdo->lastInsertId();
     }
 
@@ -68,9 +69,9 @@ final class InfoRequestedMigrationTest extends TestCase
         $id = $this->booking('LOC-A2B3C4', BookingStatus::INFO_REQUESTED);
         $until = new \DateTimeImmutable('2027-03-01 18:00:00');
         $this->bookings->setHold($id, $until, HoldOrigin::MANAGER);
-        $this->pdo->exec(
-            "INSERT INTO rental_documents (booking_id, file_id, document_type, source) VALUES ({$id}, 9, 'signed_copy', 'renter')"
-        );
+        $this->pdo->prepare(
+            'INSERT INTO rental_documents (booking_id, file_id, document_type, source) VALUES (?, ?, ?, ?)'
+        )->execute([$id, 9, 'signed_copy', 'renter']);
         $this->assertTrue($this->bookings->findById($id)?->holdsFirmly());
 
         $this->migration()->runOnce();
@@ -79,8 +80,9 @@ final class InfoRequestedMigrationTest extends TestCase
         $this->assertNotNull($booking);
         $this->assertEquals($until, $booking->holdUntil);
         $this->assertSame(HoldOrigin::MANAGER, $booking->holdOrigin);
-        $this->assertSame(1, (int) $this->pdo->query("SELECT COUNT(*) FROM rental_documents WHERE booking_id = {$id}")
-            ->fetchColumn());
+        $documents = $this->pdo->prepare('SELECT COUNT(*) FROM rental_documents WHERE booking_id = ?');
+        $documents->execute([$id]);
+        $this->assertSame(1, (int) $documents->fetchColumn());
         $this->assertNotNull($booking->signedCopyReceivedAt);
         $this->assertTrue($booking->holdsFirmly());
     }
@@ -97,20 +99,54 @@ final class InfoRequestedMigrationTest extends TestCase
         $this->assertSame('Informations demandées', $history[0]->fromValue);
         $this->assertSame('Demande reçue', $history[0]->toValue);
 
-        $journal = (string) json_encode($this->pdo->query(
-            "SELECT description, context FROM event_log WHERE event_type = 'rental_info_requested_migrated'"
-        )->fetchAll(\PDO::FETCH_ASSOC));
+        $journal = (string) json_encode($this->journalLines());
         $this->assertStringContainsString('LOC-A2B3C4', $journal);
         $this->assertStringNotContainsString('Jeanne', $journal);
     }
 
-    private function migration(): InfoRequestedMigration
+    /**
+     * The move, its history and its journal line are one write: a journal
+     * that fails takes the move and the history back, and the next run
+     * completes all three.
+     */
+    public function testAFailureHalfWayIsRolledBackAndTheNextRunCompletesIt(): void
+    {
+        $id = $this->booking('LOC-A2B3C4', BookingStatus::INFO_REQUESTED);
+        $failingJournal = $this->createStub(JournalService::class);
+        $failingJournal->method('log')->willThrowException(new \PDOException('journal gone'));
+
+        try {
+            $this->migration($failingJournal)->runOnce();
+            $this->fail('the failure must surface, so the flag stays unset');
+        } catch (\PDOException) {
+            // expected
+        }
+
+        $this->assertSame(BookingStatus::INFO_REQUESTED, $this->bookings->findById($id)?->status);
+        $this->assertSame([], RentalTestHelper::bookingHistory($this->pdo, $this->encryption, $id));
+
+        $this->assertSame(1, $this->migration()->runOnce());
+        $this->assertSame(BookingStatus::RECEIVED, $this->bookings->findById($id)?->status);
+        $this->assertCount(1, RentalTestHelper::bookingHistory($this->pdo, $this->encryption, $id));
+        $this->assertCount(1, $this->journalLines());
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function journalLines(): array
+    {
+        $stmt = $this->pdo->prepare('SELECT description, context FROM event_log WHERE event_type = ?');
+        $stmt->execute(['rental_info_requested_migrated']);
+
+        return $stmt->fetchAll(\PDO::FETCH_ASSOC);
+    }
+
+    private function migration(?JournalService $journal = null): InfoRequestedMigration
     {
         return new InfoRequestedMigration(
             $this->bookings,
             RentalTestHelper::bookingAudit($this->pdo, $this->encryption),
             $this->settings,
-            new JournalService(new JournalRepository($this->pdo))
+            $journal ?? new JournalService(new JournalRepository($this->pdo))
         );
     }
 

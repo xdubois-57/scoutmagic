@@ -75,6 +75,21 @@ class RentalSentEmailRepository
     }
 
     /**
+     * Runs `$work` holding the booking's row, as one transaction
+     * (`BookingLock`): « Écrire au locataire » counts its hourly ceiling
+     * and writes its row under it, so two managers at once cannot both
+     * take the last place.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public function withBookingLocked(int $bookingId, callable $work): mixed
+    {
+        return BookingLock::run($this->pdo, $bookingId, $work);
+    }
+
+    /**
      * Every e-mail sent about this booking, oldest first.
      *
      * @return list<SentEmail>

@@ -42,6 +42,13 @@ enum AttentionReason: string
      */
     case UNREAD_MESSAGES = 'unread_messages';
 
+    /**
+     * Finance has not confirmed the amount its receivable was to reach —
+     * 0 after an abandon, the kept amount after a settlement (#1966, D12
+     * a). On a final booking too: that is where it happens.
+     */
+    case RECEIVABLE_PENDING = 'receivable_pending';
+
     public function label(): string
     {
         return match ($this) {
@@ -49,6 +56,7 @@ enum AttentionReason: string
             self::UNIT_STEP => 'Une étape est à faire par vous',
             self::RENTER_LATE => 'Le locataire est en retard',
             self::UNREAD_MESSAGES => 'Nouveaux messages du locataire',
+            self::RECEIVABLE_PENDING => 'La créance n\'est pas à jour dans les Finances',
         };
     }
 }

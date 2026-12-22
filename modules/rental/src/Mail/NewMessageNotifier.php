@@ -85,7 +85,9 @@ class NewMessageNotifier
         try {
             $announce();
         } catch (\Throwable $e) {
-            $this->journal?->log(
+            // Without the client: on the public page message's path the
+            // client is the renter, whose address is never kept (#1966).
+            $this->journal?->logWithoutClient(
                 'rental',
                 'rental_new_message_not_sent',
                 'error',

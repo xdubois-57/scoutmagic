@@ -10,7 +10,6 @@ use Core\Journal\JournalService;
 use Core\Mail\MailException;
 use Core\Mail\MailService;
 use Core\Security\EncryptionService;
-use Core\View\TwigFactory;
 use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Mail\MessageSource;
 use Modules\Rental\Mail\NewMessageNotifier;
@@ -30,6 +29,7 @@ use PHPUnit\Framework\TestCase;
 use Tests\Core\Mail\Template\EmailTemplateRendererFactory;
 use Tests\DatabaseTestHelper;
 use Tests\Modules\Rental\RentalTestHelper;
+use Tests\TestTwig;
 
 /**
  * The booking's message thread (#1966, lot C): what the renter writes on
@@ -48,6 +48,10 @@ final class RentalThreadServiceTest extends TestCase
     private array $mails = [];
     private bool $transportFails = false;
     private int $announced = 0;
+    /** @var (\Closure(): void)|null run as each e-mail is handed to the transport */
+    private ?\Closure $onSend = null;
+    /** @var list<string> */
+    private array $statusesAtSend = [];
 
     protected function setUp(): void
     {
@@ -75,7 +79,10 @@ final class RentalThreadServiceTest extends TestCase
         $messages = (new RentalRenterMessageRepository($this->pdo, $this->encryption))->findForBooking($booking->id);
         $this->assertCount(1, $messages);
         $this->assertSame("Bonjour,\nles clés ?", $messages[0]->body);
-        $stored = (string) $this->pdo->query('SELECT body_encrypted FROM rental_booking_renter_messages')->fetchColumn();
+        $stored = (string) $this->scalar(
+            'SELECT body_encrypted FROM rental_booking_renter_messages WHERE booking_id = ?',
+            [$booking->id]
+        );
         $this->assertStringNotContainsString('clés', $stored);
         $this->assertSame(1, $this->service()->unreadCount($booking));
         $this->assertSame(1, $this->announced);
@@ -126,6 +133,53 @@ final class RentalThreadServiceTest extends TestCase
         $this->assertSame(RentalThreadService::MAX_RENTER_MESSAGES_PER_HOUR + 1, $this->announced);
     }
 
+    /**
+     * The message and its « non lu » marker are one write: a marker that
+     * cannot be written takes the message back, and nobody is told of it.
+     */
+    public function testAMarkerThatCannotBeWrittenTakesTheMessageBack(): void
+    {
+        $booking = $this->booking();
+        $this->unread = new class ($this->pdo) extends RentalUnreadMessageRepository {
+            public function markUnread(
+                int $bookingId,
+                MessageSource $source,
+                int $messageId,
+                \DateTimeImmutable $at
+            ): void {
+                throw new \PDOException('table gone');
+            }
+        };
+
+        try {
+            $this->service()->postRenterMessage($booking, 'Bonjour', $this->now());
+            $this->fail('the failure must reach the caller');
+        } catch (\PDOException) {
+            // expected
+        }
+
+        $messages = new RentalRenterMessageRepository($this->pdo, $this->encryption);
+        $this->assertSame([], $messages->findForBooking($booking->id));
+        $this->assertSame(0, $this->announced);
+    }
+
+    /** No address is kept for a page message (#1966, lot C): its journal line has none. */
+    public function testThePageMessagesJournalLineKeepsNoAddress(): void
+    {
+        $_SERVER['REMOTE_ADDR'] = '203.0.113.7';
+        try {
+            $this->service()->postRenterMessage($this->booking(), 'Bonjour', $this->now());
+        } finally {
+            unset($_SERVER['REMOTE_ADDR']);
+        }
+
+        $stmt = $this->pdo->prepare('SELECT ip_address FROM event_log WHERE event_type = ?');
+        $stmt->execute(['rental_renter_message_received']);
+        $rows = $stmt->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertCount(1, $rows);
+        $this->assertNull($rows[0]);
+    }
+
     // ── « Lu » for the whole unit (D7) ──────────────────────────────────
 
     public function testReadAndUnreadAreTheUnitsAndCheckedAgainstTheBooking(): void
@@ -133,7 +187,7 @@ final class RentalThreadServiceTest extends TestCase
         $booking = $this->booking();
         $other = $this->booking('LOC-W9Y8X7');
         $this->service()->postRenterMessage($booking, 'Bonjour', $this->now());
-        $id = (int) $this->pdo->query('SELECT id FROM rental_booking_renter_messages')->fetchColumn();
+        $id = (int) $this->scalar('SELECT id FROM rental_booking_renter_messages WHERE booking_id = ?', [$booking->id]);
 
         $this->service()->markAllRead($booking);
         $this->assertSame([], $this->service()->unreadCounts([$booking, $other]));
@@ -241,6 +295,109 @@ final class RentalThreadServiceTest extends TestCase
         $this->service()->writeToRenter($booking, $this->asset, new WrittenBy('Un de trop', 42, null), 'Marie', $this->now());
     }
 
+    /**
+     * The words are kept before they leave: the log is their only copy, and
+     * the row is there — as being sent — when the e-mail goes.
+     */
+    public function testAWrittenMessageIsKeptBeforeItIsSent(): void
+    {
+        $booking = $this->booking();
+        $this->onSend = function () use ($booking): void {
+            $this->statusesAtSend = array_map(
+                static fn(SentEmail $e): string => $e->status,
+                $this->sentEmails->findForBooking($booking->id)
+            );
+        };
+
+        $this->service()
+            ->writeToRenter($booking, $this->asset, new WrittenBy('Bonjour', 42, null), 'Marie', $this->now());
+
+        $this->assertSame([SentEmail::STATUS_SENDING], $this->statusesAtSend);
+        $logged = $this->sentEmails->findForBooking($booking->id);
+        $this->assertCount(1, $logged);
+        $this->assertSame(SentEmail::STATUS_SENT, $logged[0]->status);
+        $this->assertSame('Bonjour', $logged[0]->writtenText);
+    }
+
+    /** A message that cannot be kept is refused in French, and nothing is sent. */
+    public function testAWrittenMessageThatCannotBeKeptIsNotSent(): void
+    {
+        $booking = $this->booking();
+        $failingLog = new class ($this->pdo, $this->encryption) extends RentalSentEmailRepository {
+            public function record(
+                int $bookingId,
+                string $kind,
+                string $recipient,
+                string $subject,
+                string $bodyText,
+                string $bodyHtml,
+                array $documentIds,
+                string $messageId,
+                string $status,
+                \DateTimeImmutable $sentAt,
+                ?WrittenBy $writtenBy = null
+            ): int {
+                throw new \PDOException('table gone');
+            }
+        };
+
+        try {
+            $this->service($failingLog)
+                ->writeToRenter($booking, $this->asset, new WrittenBy('Bonjour', 42, null), 'Marie', $this->now());
+            $this->fail('a message that cannot be kept must not be sent');
+        } catch (RentalException $e) {
+            $this->assertSame(RentalBookingMailService::WRITTEN_NOT_KEPT, $e->getMessage());
+        }
+
+        $this->assertSame([], $this->mails);
+        $journal = $this->pdo->prepare('SELECT COUNT(*) FROM event_log WHERE event_type = ?');
+        $journal->execute(['rental_written_message_not_kept']);
+        $this->assertSame(1, (int) $journal->fetchColumn());
+    }
+
+    /**
+     * The ceiling is checked where the place is taken: a message written
+     * by a colleague between the first check and the reservation takes the
+     * last place, and this one is refused with nothing sent.
+     */
+    public function testTheLastPlaceTakenMeanwhileRefusesTheMessage(): void
+    {
+        $booking = $this->booking();
+        for ($i = 1; $i < RentalThreadService::MAX_WRITTEN_PER_HOUR; $i++) {
+            $this->service()
+                ->writeToRenter($booking, $this->asset, new WrittenBy('M' . $i, 42, null), 'Marie', $this->now());
+        }
+        $sentSoFar = count($this->mails);
+        $racingLog = new class ($this->pdo, $this->encryption) extends RentalSentEmailRepository {
+            private bool $colleagueWrote = false;
+
+            public function countSince(int $bookingId, string $kind, \DateTimeImmutable $since): int
+            {
+                $count = parent::countSince($bookingId, $kind, $since);
+                if (!$this->colleagueWrote) {
+                    // Right after this request's first look, another one
+                    // takes the last place.
+                    $this->colleagueWrote = true;
+                    $this->record($bookingId, $kind, 'jeanne@example.be', 'S', 'T', 'H', [], '<x@test>',
+                        SentEmail::STATUS_SENT, new \DateTimeImmutable(), new WrittenBy('Collègue', 7, null));
+                }
+
+                return $count;
+            }
+        };
+
+        try {
+            $this->service($racingLog)
+                ->writeToRenter($booking, $this->asset, new WrittenBy('Un de trop', 42, null), 'Marie', $this->now());
+            $this->fail('the last place was taken meanwhile');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString('réessayez plus tard', $e->getMessage());
+        }
+
+        $this->assertCount($sentSoFar, $this->mails);
+        $this->assertCount(RentalThreadService::MAX_WRITTEN_PER_HOUR, $this->sentEmails->findForBooking($booking->id));
+    }
+
     public function testTheManagersThreadNamesTheAuthorAndCarriesThePageMessages(): void
     {
         $booking = $this->booking();
@@ -256,7 +413,11 @@ final class RentalThreadServiceTest extends TestCase
         $this->assertCount(2, $thread);
         $authors = array_filter(array_column($thread, 'author_name'));
         $this->assertSame(['Marie Dupont'], array_values($authors));
-        $this->assertContains('page:' . (int) $this->pdo->query('SELECT id FROM rental_booking_renter_messages')->fetchColumn(), array_column($thread, 'key'));
+        $pageId = (int) $this->scalar(
+            'SELECT id FROM rental_booking_renter_messages WHERE booking_id = ?',
+            [$booking->id]
+        );
+        $this->assertContains('page:' . $pageId, array_column($thread, 'key'));
     }
 
     /** Oldest first (#1966, D9): the Messages page reads like a conversation. */
@@ -282,9 +443,11 @@ final class RentalThreadServiceTest extends TestCase
         $this->assertSame(['count' => 0, 'latest' => null], $this->service()->unreadSummary($booking));
     }
 
-    private function service(): RentalThreadService
-    {
-        $journal = new JournalService(new JournalRepository($this->pdo));
+    private function service(
+        ?RentalSentEmailRepository $sentEmails = null,
+        ?JournalService $journal = null
+    ): RentalThreadService {
+        $journal ??= new JournalService(new JournalRepository($this->pdo));
         $notifier = $this->createStub(NewMessageNotifier::class);
         $notifier->method('messageWritten')->willReturnCallback(function (): void {
             $this->announced++;
@@ -293,20 +456,26 @@ final class RentalThreadServiceTest extends TestCase
         return new RentalThreadService(
             new RentalRenterMessageRepository($this->pdo, $this->encryption),
             $this->unread,
-            $this->sentEmails,
+            $sentEmails ?? $this->sentEmails,
             $this->bookings,
-            $this->mailService($journal),
+            $this->mailService($journal, $sentEmails),
             $journal,
             null,
             $notifier
         );
     }
 
-    private function mailService(JournalService $journal): RentalBookingMailService
+    private function mailService(
+        JournalService $journal,
+        ?RentalSentEmailRepository $sentEmails = null
+    ): RentalBookingMailService
     {
         $transport = $this->createStub(MailService::class);
         $transport->method('send')->willReturnCallback(
             function (string $to, string $subject, string $html, string $text, ?string $replyTo = null): void {
+                if ($this->onSend !== null) {
+                    ($this->onSend)();
+                }
                 if ($this->transportFails) {
                     throw new MailException('SMTP 421');
                 }
@@ -321,18 +490,12 @@ final class RentalThreadServiceTest extends TestCase
                 default => null,
             }
         );
-        $twig = TwigFactory::create(
-            dirname(__DIR__, 4) . '/core/View/templates',
-            false,
-            ['rental' => dirname(__DIR__, 4) . '/modules/rental/views']
-        );
-
         return new RentalBookingMailService(
             $transport,
-            EmailTemplateRendererFactory::shippedOnlyForModule($twig, 'rental'),
+            EmailTemplateRendererFactory::shippedOnlyForModule(TestTwig::create(['rental']), 'rental'),
             $settings,
             $journal,
-            sentEmails: $this->sentEmails
+            sentEmails: $sentEmails ?? $this->sentEmails
         );
     }
 
@@ -349,6 +512,15 @@ final class RentalThreadServiceTest extends TestCase
         $this->assertNotNull($booking);
 
         return $booking;
+    }
+
+    /** @param list<scalar> $params */
+    private function scalar(string $sql, array $params): mixed
+    {
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($params);
+
+        return $stmt->fetchColumn();
     }
 
     /** The clock the sent-mail log itself writes with. */

@@ -195,6 +195,37 @@ class RentalSignedContractService
         return $found;
     }
 
+    /**
+     * The contract the renter is to sign now, as it was sent to them — the
+     * PDF their tracking page offers to download beside the form for their
+     * copy (#1945) — or null when none is.
+     *
+     * The same contract a copy filed now answers (`copyTarget()`), and only
+     * once it has gone to the renter: a replacement contract out for
+     * signature once its e-mail left (never one frozen but not received,
+     * which the renter cannot sign), else the latest contract in force
+     * sent — never a draft generated since, nor a version superseded. Null
+     * once the contract is signed by both parties with no replacement out
+     * (the renter downloads that one, `finalContract()`), and for a booking
+     * refused, cancelled or expired: no copy is filed for those, and their
+     * page offers nothing to sign.
+     */
+    public function contractToSign(RentalBooking $booking): ?RentalDocument
+    {
+        if ($booking->status->isAbandoned()) {
+            return null;
+        }
+        $replacement = $this->replacementOut($booking->id);
+        if ($replacement !== null) {
+            return $replacement->contract?->sentAt !== null ? $replacement->contract : null;
+        }
+        if ($this->finalContract($booking->id) !== null) {
+            return null;
+        }
+
+        return $this->sentContract($booking->id);
+    }
+
     /** The copy waiting for a manager's answer, or null. */
     public function pendingCopy(int $bookingId): ?RentalDocument
     {
@@ -245,9 +276,13 @@ class RentalSignedContractService
         return $this->modifications?->progress($bookingId);
     }
 
-    /** What a renter is told while a replacement contract has not reached them. */
-    public const REPLACEMENT_NOT_RECEIVED = 'Un nouveau contrat vous est destiné et ne vous est pas encore parvenu : '
-        . "il vous sera envoyé par e-mail. Déposez ici la copie signée de ce nouveau contrat dès sa réception.";
+    /**
+     * What a renter is told while a replacement contract has not reached
+     * them — the words of the maquette of #1966, which their next step
+     * echoes (`RenterNextStep`): nothing to sign until the send succeeds.
+     */
+    public const REPLACEMENT_NOT_RECEIVED = "Le nouveau contrat ne vous est pas encore parvenu : nous vous l'envoyons "
+        . "dès que possible. Rien à signer pour l'instant.";
 
     /**
      * The same, once its replacement contract is generated and the project
@@ -330,6 +365,25 @@ class RentalSignedContractService
         }
 
         return null;
+    }
+
+    /**
+     * Refuses a new version of the contract in force — generated, or sent
+     * for the first time — while a signed copy waits for an answer (#1966,
+     * N6): that copy answers the version before, and the new one could
+     * never be signed once it is countersigned. Only a modification
+     * replaces a contract (#927, chantier §2.3).
+     *
+     * @throws RentalException
+     */
+    public function assertNoNewContractWhileACopyWaits(int $bookingId): void
+    {
+        if ($this->pendingCopy($bookingId) !== null) {
+            throw new RentalException(
+                "Une copie signée du contrat attend votre réponse : contresignez-la ou refusez-la avant qu'un "
+                . 'nouveau contrat parte. Pour changer les conditions, passez par Modifications.'
+            );
+        }
     }
 
     // ── 2. The renter's copy ────────────────────────────────────────────
@@ -432,6 +486,7 @@ class RentalSignedContractService
             $now
         ): int {
             $current = $this->occupancy?->fresh($booking) ?? $booking;
+            self::assertStillAlive($current);
             [$contractId, $modificationId] = $this->copyTarget($current);
             if ($modificationId === null && $this->occupancy !== null
                 && !$this->occupancy->mayHoldItsDates($current, $asset, $now)
@@ -520,6 +575,9 @@ class RentalSignedContractService
                 $actorMemberId,
                 $now
             ): void {
+                // Read again under the locks: a booking abandoned since the
+                // page was drawn sends no « déposez-en une autre » (#1966, N2).
+                self::assertStillAlive($this->occupancy?->fresh($booking) ?? $booking);
                 $copy = $this->pendingCopyOf($booking, $documentId);
                 if (!$this->documentRepository->markRefused($copy->id, $reason, $now)) {
                     // Another manager answered first: one refusal, one e-mail.
@@ -585,6 +643,7 @@ class RentalSignedContractService
         // here only when Ghostscript draws it — otherwise the manager must
         // have prepared it first (#1947). The copy is checked again, and its
         // review read again, under the locks.
+        self::assertStillAlive($booking);
         $pending = $this->pendingCopyOf($booking, $documentId);
         $pendingPath = $this->copyPath($pending);
         if (self::isPdf($pendingPath) && $this->usableReview($pending) === null) {
@@ -635,6 +694,9 @@ class RentalSignedContractService
                     &$writtenPath,
                     &$finalSha256
                 ): RentalDocument {
+                    // Read again under the locks: a cancellation that landed
+                    // since the page was drawn wins (#1966, N2).
+                    self::assertStillAlive($this->occupancy?->fresh($booking) ?? $booking);
                     $copy = $this->pendingCopyOf($booking, $documentId);
                     // « Signer et mémoriser » is one act: kept here, in this
                     // transaction, so that anything failing below — a file
@@ -767,6 +829,25 @@ class RentalSignedContractService
     }
 
     // ── Internals ───────────────────────────────────────────────────────
+
+    /**
+     * A refused, cancelled or expired booking files no signed copy, refuses
+     * none and countersigns none (#1966, N2): each would put a renter to
+     * work, or send them a contract, for a booking that no longer exists.
+     * A closed one still may — a paper copy countersigned after the stay.
+     * Its contract signed by both parties, if any, stays downloadable.
+     *
+     * @throws RentalException
+     */
+    private static function assertStillAlive(RentalBooking $booking): void
+    {
+        if ($booking->status->isAbandoned()) {
+            throw new RentalException(
+                'Cette réservation est ' . mb_strtolower($booking->status->label())
+                . ' : sa copie signée ne se traite plus.'
+            );
+        }
+    }
 
     /**
      * The renter's copy refused, the dates fall back to a provisional hold

@@ -25,6 +25,7 @@ use Modules\Rental\Availability\BookingConstraints;
 use Modules\Rental\Booking\BillingIdentity;
 use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Calendar\RenterFeedBuilder;
+use Modules\Rental\Document\RentalDocument;
 use Modules\Rental\Pricing\PricingRequest;
 use Modules\Rental\Repository\RentalAsset;
 use Modules\Rental\Repository\RentalAssetRepository;
@@ -255,22 +256,64 @@ class RentalRequestController extends AbstractController
      */
     public function downloadSignedContract(Request $request, array $params): Response
     {
+        return $this->contractPdf(
+            $params,
+            fn(RentalBooking $booking): ?RentalDocument => $this->signedContractService?->finalContract($booking->id),
+            static fn(RentalBooking $booking, RentalDocument $contract): string
+                => 'contrat-signe-' . $booking->reference
+        );
+    }
+
+    /**
+     * GET /locations/suivi/{id}/{token}/contrat.pdf — the contract the
+     * renter is to sign, exactly as it was sent to them (#1945).
+     *
+     * **The second file a tracking token opens, chosen the same way as the
+     * first** (SECURITY.md §6): nothing in the address names a document;
+     * the server picks, for THIS booking only, the contract a copy filed
+     * now answers — `RentalSignedContractService::contractToSign()`, which
+     * is never a draft, a version superseded, a replacement not sent or a
+     * contract of a booking abandoned. Anything else gets the 404 a wrong
+     * token gets.
+     *
+     * @param array<string, string> $params
+     */
+    public function downloadSentContract(Request $request, array $params): Response
+    {
+        return $this->contractPdf(
+            $params,
+            fn(RentalBooking $booking): ?RentalDocument => $this->signedContractService?->contractToSign($booking),
+            static fn(RentalBooking $booking, RentalDocument $contract): string => 'contrat-'
+                . $booking->reference . '-v' . $contract->version
+        );
+    }
+
+    /**
+     * The one PDF a tracking URL serves: the booking its token opens, the
+     * contract `$select` chooses for it, and a 404 indistinguishable from a
+     * wrong token when either is missing or its file is gone — never
+     * another document in its place. Downloaded, kept by nothing on the
+     * way, and never indexed.
+     *
+     * @param array<string, string> $params
+     * @param \Closure(RentalBooking): ?RentalDocument $select
+     * @param \Closure(RentalBooking, RentalDocument): string $name the file name, without `.pdf`
+     */
+    private function contractPdf(array $params, \Closure $select, \Closure $name): Response
+    {
         $booking = $this->bookingService->findByTrackingToken(
             (int) ($params['id'] ?? 0),
             (string) ($params['token'] ?? '')
         );
-        $final = $booking !== null ? $this->signedContractService?->finalContract($booking->id) : null;
-        $path = $final !== null ? $this->documentService?->readablePath($final) : null;
-        if ($booking === null || $path === null) {
+        $contract = $booking !== null ? $select($booking) : null;
+        $path = $contract !== null ? $this->documentService?->readablePath($contract) : null;
+        if ($booking === null || $contract === null || $path === null) {
             return new Response('Not Found', 404);
         }
 
         return (new Response((string) file_get_contents($path)))
             ->setHeader('Content-Type', 'application/pdf')
-            ->setHeader(
-                'Content-Disposition',
-                'attachment; filename="contrat-signe-' . $booking->reference . '.pdf"'
-            )
+            ->setHeader('Content-Disposition', 'attachment; filename="' . $name($booking, $contract) . '.pdf"')
             ->setHeader('Cache-Control', 'private, no-store')
             ->setHeader('X-Content-Type-Options', 'nosniff')
             ->setHeader('X-Robots-Tag', 'noindex');
@@ -590,7 +633,12 @@ class RentalRequestController extends AbstractController
         }
 
         $scoutYearId = (int) $this->scoutYearService->getCurrentYear()['id'];
-        $showsContacts = $booking->showsRenterContacts(new \DateTimeImmutable());
+        $now = new \DateTimeImmutable();
+        $showsContacts = $booking->showsRenterContacts($now);
+        // Asked with the asset, as the upload asks it (#1966): the page never
+        // invites a copy the upload would refuse — dates gone to somebody
+        // else since the hold lapsed.
+        $whyNoCopy = $this->signedContractService?->whyNoCopy($booking, $asset, $now);
 
         return $this->render('@rental/public/tracking.html.twig', [
             'booking' => $booking,
@@ -603,6 +651,9 @@ class RentalRequestController extends AbstractController
             // negotiated total, and the manager was being told "le locataire
             // le voit immédiatement sur sa page de suivi".
             'quote' => $booking->effectivePrice(),
+            // « jusqu'au … » from the one source (#1966, C4): none for dates
+            // held firmly, nor for a hold already lapsed.
+            'held_until' => $booking->heldUntil($now),
             // What they have to do next, the sentence their e-mails end
             // with (#708, IT-15): one source, so the two never disagree.
             'next_step' => $this->mailService->renterNextStep($booking, $asset),
@@ -666,10 +717,17 @@ class RentalRequestController extends AbstractController
             // both parties to download (#708, IT-16).
             'contract' => $this->signedContractService !== null ? [
                 'sent' => $this->signedContractService->sentContract($booking->id),
-                'accepts_copy' => $this->signedContractService->acceptsCopy($booking),
+                // The contract to sign, as sent, offered for download beside
+                // the copy form (#1945) — chosen by the same rule as the
+                // route that serves it, so the page never offers a file the
+                // route would refuse.
+                'to_sign' => $this->signedContractService->contractToSign($booking),
+                'accepts_copy' => $whyNoCopy === null,
+                // Why not, said in the contract box rather than leaving it empty.
+                'why_no_copy' => $whyNoCopy,
                 // A replacement contract whose e-mail failed: no copy is
                 // taken until it reaches the renter, and the page says why.
-                'replacement_not_received' => $this->signedContractService->whyNoCopy($booking)
+                'replacement_not_received' => $whyNoCopy
                     === \Modules\Rental\Service\RentalSignedContractService::REPLACEMENT_NOT_RECEIVED
                     ? \Modules\Rental\Service\RentalSignedContractService::REPLACEMENT_NOT_RECEIVED
                     : null,

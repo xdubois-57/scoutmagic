@@ -19,6 +19,7 @@ use Modules\Rental\Booking\BookingStatus;
 use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Booking\RenterDecision;
 use Modules\Rental\Document\DocumentType;
+use Modules\Rental\Mail\ReplyCall;
 use Modules\Rental\Mail\SentEmail;
 use Modules\Rental\Repository\RentalAsset;
 use Modules\Rental\Repository\RentalSentEmailRepository;
@@ -199,6 +200,43 @@ final class SentEmailLogTest extends TestCase
         $this->assertSame(SentEmail::STATUS_SENT, $logged[0]->status);
         $this->assertNotSame($failed->messageId, $logged[0]->messageId, 'the attempt that went out is the one recorded');
         $this->assertStringNotContainsString(self::FRESH_TOKEN, $logged[0]->bodyText . $logged[0]->bodyHtml);
+    }
+
+    /**
+     * How to answer is the route of the attempt (#1966, D5): an e-mail that
+     * failed while no signed reply address existed says « depuis votre
+     * page » in the log, and goes out naming the e-mail too once one does.
+     */
+    public function testRenvoyerSaysHowToAnswerForItsOwnRoute(): void
+    {
+        $this->smtpUp = false;
+        $this->assertFalse($this->service->sendTrackingLink($this->booking(), $this->asset(), self::TOKEN));
+        $failed = $this->log->findForBooking(42)[0];
+        $this->assertStringContainsString(ReplyCall::PAGE_ONLY, $failed->bodyText);
+
+        $inboundMail = new class implements \Modules\InboundMail\Api\InboundMailInterface {
+            use \Tests\Modules\InboundMail\InertInboundMail;
+
+            public function replyAddressFor(string $consumerId, string $businessReference): ?string
+            {
+                return 'locations+rental.' . $businessReference . '.abcdef012345@unite.test';
+            }
+        };
+        $this->smtpUp = true;
+        (new RentalBookingMailService(
+            $this->mailService,
+            $this->renderer,
+            $this->settings,
+            $this->createStub(JournalService::class),
+            $inboundMail,
+            sentEmails: $this->log
+        ))->resend($failed, $this->booking(), self::FRESH_TOKEN, static fn(int $id): ?array => null);
+
+        $this->assertCount(1, $this->outbox);
+        foreach (['text', 'html'] as $part) {
+            $this->assertStringContainsString(ReplyCall::EMAIL_OR_PAGE, $this->outbox[0][$part]);
+            $this->assertStringNotContainsString(ReplyCall::PAGE_ONLY, $this->outbox[0][$part]);
+        }
     }
 
     public function testARenvoyerThatFailsAgainAddsNoSecondEntry(): void

@@ -97,6 +97,29 @@ class BookingAttentionTest extends TestCase
         }
     }
 
+    /**
+     * A receivable Finance has not confirmed puts even a final booking on
+     * the list, beside whatever else applies (#1966, D12 a).
+     */
+    public function testAPendingReceivableIsWorkOnAnyBooking(): void
+    {
+        $cancelled = BookingAttention::of($this->booking(BookingStatus::CANCELLED), pendingReceivableCents: 0);
+        $this->assertNotNull($cancelled);
+        $this->assertSame([AttentionReason::RECEIVABLE_PENDING], $cancelled->reasons);
+        $this->assertSame(['À faire : créance à ramener à 0,00 € dans les Finances'], $cancelled->lines());
+
+        $received = BookingAttention::of($this->booking(BookingStatus::RECEIVED), pendingReceivableCents: 30000);
+        $this->assertNotNull($received);
+        $this->assertSame([AttentionReason::STATUS, AttentionReason::RECEIVABLE_PENDING], $received->reasons);
+        $this->assertSame('À faire : créance à ramener à 300,00 € dans les Finances', $received->lines()[1]);
+
+        $listed = BookingAttention::from(
+            [$this->booking(BookingStatus::CLOSED, 7)],
+            [7 => ['next' => null, 'deadline' => null, 'pending_receivable' => 0]]
+        );
+        $this->assertCount(1, $listed);
+    }
+
     // ── The list, and the figure above it ───────────────────────────────
 
     public function testTheListKeepsTheOrderItWasGivenAndDropsWhatIsNotWaiting(): void
@@ -368,12 +391,32 @@ class BookingAttentionTest extends TestCase
         );
     }
 
+    /** The project's replacement contract, sent or with its e-mail failed. */
+    private static function replacementContract(?\DateTimeImmutable $sentAt): \Modules\Rental\Document\RentalDocument
+    {
+        return new \Modules\Rental\Document\RentalDocument(
+            12,
+            1,
+            1,
+            \Modules\Rental\Document\DocumentType::CONTRACT,
+            2,
+            true,
+            null,
+            null,
+            $sentAt,
+            null,
+            new \DateTimeImmutable('2027-03-04 08:00:00'),
+            modificationId: 3,
+            inActiveModification: true
+        );
+    }
+
     /** Sent and waiting for the renter's copy: nothing for the unit to do. */
     public function testAProjectWaitingOnTheRenterLeavesTheBookingOff(): void
     {
         $progress = \Modules\Rental\Booking\ModificationProgress::of(
             self::project(\Modules\Rental\Booking\ModificationStatus::SENT),
-            []
+            [self::replacementContract(new \DateTimeImmutable('2027-03-04 09:00:00'))]
         );
         $this->assertNotNull($progress);
         $this->assertFalse($progress->stage->waitsOnTheUnit());
@@ -433,5 +476,27 @@ class BookingAttentionTest extends TestCase
         $list = BookingAttention::from([$quiet, $writing], [2 => ['next' => null, 'deadline' => null, 'unread' => 1]]);
 
         $this->assertSame([2], array_map(static fn(BookingAttention $a): int => $a->booking->id, $list));
+    }
+
+    /**
+     * Its replacement contract never reached the renter (#1966, N10): the
+     * unit's move, so « À traiter » shows it until it is sent again.
+     */
+    public function testAReplacementContractNotReceivedPutsTheBookingOnTheList(): void
+    {
+        $progress = \Modules\Rental\Booking\ModificationProgress::of(
+            self::project(\Modules\Rental\Booking\ModificationStatus::SENT),
+            [self::replacementContract(null)]
+        );
+        $this->assertNotNull($progress);
+        $this->assertSame(\Modules\Rental\Booking\ModificationStage::NOT_RECEIVED, $progress->stage);
+
+        $attention = BookingAttention::of($this->booking(BookingStatus::CONFIRMED), null, null, null, $progress);
+
+        $this->assertNotNull($attention);
+        $this->assertSame(
+            ["À faire : renvoyer le contrat de remplacement, dont l'e-mail n'est pas parti"],
+            $attention->lines()
+        );
     }
 }

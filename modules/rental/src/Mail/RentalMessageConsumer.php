@@ -733,12 +733,12 @@ class RentalMessageConsumer implements
 
         // What the unit sent is no news to its managers.
         if (!$message->isSent() && $link->attachmentId === 0) {
-            $this->unreadMessages?->markUnread(
+            $this->unreadMarker($booking, $message, 'unread', fn() => $this->unreadMessages?->markUnread(
                 $booking->id,
                 MessageSource::INBOUND,
                 $message->id,
                 new \DateTimeImmutable()
-            );
+            ));
             $this->announce($booking, $link, $message);
         }
 
@@ -818,6 +818,47 @@ class RentalMessageConsumer implements
                 $booking->id,
                 $message->id
             ));
+        }
+    }
+
+    /**
+     * The unit's « lu » state of a filed message (#1966, D7), never in the
+     * way of the filing: a marker that cannot be written is journaled —
+     * or, should the journal fail too, written to the server's log — and
+     * the notification, the attachments and the documents still follow.
+     * The booking and the message, never an address.
+     *
+     * @param 'read'|'unread' $state
+     */
+    private function unreadMarker(RentalBooking $booking, InboundMessage $message, string $state, \Closure $write): void
+    {
+        try {
+            $write();
+        } catch (\Throwable $e) {
+            $cause = (new \ReflectionClass($e))->getShortName();
+            try {
+                if ($this->journalService === null) {
+                    throw new \LogicException('no journal');
+                }
+                $this->journalService->log(
+                    'rental',
+                    'rental_message_marker_not_written',
+                    'warning',
+                    'L\'état « ' . ($state === 'read' ? 'lu' : 'non lu') . ' » d\'un message de '
+                        . $booking->reference . ' n\'a pas pu être enregistré (' . $cause . ').',
+                    ['booking_id' => $booking->id, 'message_id' => $message->id]
+                );
+            } catch (\Throwable $journalError) {
+                error_log(sprintf(
+                    'ScoutMagic: the %s marker of a message could not be written (%s) and neither could the'
+                        . ' journal (%s): booking #%d, message #%d',
+                    $state,
+                    $cause,
+                    $journalError::class,
+                    $booking->id,
+                    $message->id
+                ));
+            }
         }
     }
 
@@ -1044,7 +1085,12 @@ class RentalMessageConsumer implements
 
         // Not this booking's to count any more (#1966, D7).
         if ($link->attachmentId === 0) {
-            $this->unreadMessages?->markRead($booking->id, MessageSource::INBOUND, $message->id);
+            $this->unreadMarker(
+                $booking,
+                $message,
+                'read',
+                fn() => $this->unreadMessages?->markRead($booking->id, MessageSource::INBOUND, $message->id)
+            );
         }
 
         if ($message->attachments === []) {

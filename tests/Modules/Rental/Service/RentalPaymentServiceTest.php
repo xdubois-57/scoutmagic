@@ -815,7 +815,148 @@ class RentalPaymentServiceTest extends TestCase
             static fn(\Core\Audit\AuditEntry $entry): ?string => $entry->summary,
             RentalTestHelper::bookingHistory($this->pdo, $this->encryption, $booking->id)
         );
-        $this->assertContains('Créance non mise à jour dans les Finances : à corriger depuis Finances', $summaries);
+        $this->assertContains(
+            'Créance non mise à jour dans les Finances : « Réessayer » sur la réservation',
+            $summaries
+        );
+    }
+
+    /**
+     * The refused amount stays pending, and « Réessayer » brings it once
+     * Finance takes it — then again changes nothing (#1966, D12 a).
+     */
+    public function testARefusedAbandonStaysPendingUntilARetryIsConfirmed(): void
+    {
+        $booking = $this->createBooking(46750);
+        $settings = $this->settings();
+        $this->service->ensureReceivable($booking, $settings);
+        $this->pdo->exec(
+            "CREATE TRIGGER refuse_amount BEFORE UPDATE OF amount_due_cents ON finance_expected_receivables
+             BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        );
+
+        $this->assertFalse($this->service->abandonAmount($booking, 1));
+        $this->assertSame(0, $this->service->pendingReceivable($booking)['cents'] ?? null);
+        $this->assertSame([$booking->id => 0], $this->service->pendingReceivables([$booking->id, $booking->id + 99]));
+        $this->assertFalse($this->service->retryPendingReceivable($booking, 1));
+        $this->assertNotNull($this->service->pendingReceivable($booking));
+
+        $this->pdo->exec('DROP TRIGGER refuse_amount');
+        $this->assertTrue($this->service->retryPendingReceivable($booking, 1));
+        $this->assertNull($this->service->pendingReceivable($booking));
+        $this->assertSame([], $this->service->pendingReceivables([$booking->id]));
+        $this->assertSame(0, $this->service->statusFor($booking, $settings)['total_cents']);
+
+        $history = count(RentalTestHelper::bookingHistory($this->pdo, $this->encryption, $booking->id));
+        $this->assertTrue($this->service->retryPendingReceivable($booking, 1));
+        $this->assertCount($history, RentalTestHelper::bookingHistory($this->pdo, $this->encryption, $booking->id));
+    }
+
+    /** Confirmed straight away: nothing is pending, and the answer says so. */
+    public function testAConfirmedAbandonLeavesNothingPending(): void
+    {
+        $booking = $this->createBooking(46750);
+        $this->service->ensureReceivable($booking, $this->settings());
+
+        $this->assertTrue($this->service->abandonAmount($booking, 1));
+        $this->assertNull($this->service->pendingReceivable($booking));
+    }
+
+    /**
+     * Expected inside the abandon's transaction: a request that dies before
+     * Finance is told still leaves the amount pending (#1966, N8) — and
+     * without a receivable there is nothing to expect.
+     */
+    public function testAnExpectedAmountIsPendingUntilFinanceIsTold(): void
+    {
+        $booking = $this->createBooking(46750);
+        $this->service->expectReceivableAt($booking->id, 0);
+        $this->assertNull($this->service->pendingReceivable($booking));
+        $this->assertTrue($this->service->abandonAmount($booking));
+
+        $this->service->ensureReceivable($booking, $this->settings());
+        $this->service->expectReceivableAt($booking->id, 0);
+        $this->assertSame(0, $this->service->pendingReceivable($booking)['cents'] ?? null);
+        $this->assertTrue($this->service->retryPendingReceivable($booking));
+        $this->assertNull($this->service->pendingReceivable($booking));
+    }
+
+    /** A settlement and a countersigned modification are kept pending the same way (#1966, N7). */
+    public function testASettlementAndAModificationRefusedByFinanceStayPending(): void
+    {
+        $booking = $this->createBooking(46750);
+        $settings = $this->settings();
+        $this->service->ensureReceivable($booking, $settings);
+        $this->pdo->exec(
+            "CREATE TRIGGER refuse_amount BEFORE UPDATE OF amount_due_cents ON finance_expected_receivables
+             BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        );
+
+        $this->assertFalse($this->service->settleAmount($booking, 30000, 1));
+        $this->assertSame(30000, $this->service->pendingReceivable($booking)['cents'] ?? null);
+
+        try {
+            $this->service->updateRentalAmount($booking, $settings, 40000, allowOverpayment: true);
+            $this->fail('Finance refused the amount.');
+        } catch (RentalException) {
+        }
+        $pending = $this->service->pendingReceivable($booking);
+        $this->assertNotNull($pending);
+        $this->assertGreaterThanOrEqual(40000, $pending['cents']);
+
+        $this->pdo->exec('DROP TRIGGER refuse_amount');
+        $this->assertTrue($this->service->retryPendingReceivable($booking, 1));
+        $this->assertSame($pending['cents'], $this->service->statusFor($booking, $settings)['total_cents']);
+    }
+
+    /** A direct change Finance refuses is a refusal to show, not an amount to retry. */
+    public function testARefusedDirectChangeIsNotPending(): void
+    {
+        $booking = $this->createBooking(46750);
+        $settings = $this->settings();
+        $this->service->ensureReceivable($booking, $settings);
+        $this->pdo->exec(
+            "CREATE TRIGGER refuse_amount BEFORE UPDATE OF amount_due_cents ON finance_expected_receivables
+             BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        );
+
+        try {
+            $this->service->updateRentalAmount($booking, $settings, 40000);
+            $this->fail('Finance refused the amount.');
+        } catch (RentalException) {
+        }
+        $this->assertNull($this->service->pendingReceivable($booking));
+    }
+
+    /**
+     * Nothing to pay on an abandoned booking, whatever Finance still reads:
+     * no amount, no stage, no QR (#1966, D12 a).
+     */
+    public function testAnAbandonedBookingIsAskedNothingEvenWhenFinanceDidNotFollow(): void
+    {
+        $booking = $this->createBooking(46750);
+        $settings = $this->settings();
+        $this->service->ensureReceivable($booking, $settings);
+        $this->assertGreaterThan(0, $this->service->paymentInstructions($booking, $settings)['amount_cents'] ?? 0);
+        $this->pdo->exec(
+            "CREATE TRIGGER refuse_amount BEFORE UPDATE OF amount_due_cents ON finance_expected_receivables
+             BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        );
+        $this->bookingRepository->setStatus(
+            $booking->id,
+            \Modules\Rental\Booking\BookingStatus::CANCELLED,
+            new \DateTimeImmutable()
+        );
+        $cancelled = $this->bookingRepository->findById($booking->id);
+        $this->assertNotNull($cancelled);
+        $this->assertFalse($this->service->abandonAmount($cancelled));
+
+        $instructions = $this->service->paymentInstructions($cancelled, $settings);
+        $this->assertNotNull($instructions);
+        $this->assertSame(0, $instructions['amount_cents']);
+        $this->assertNull($instructions['stage']);
+        $this->assertNull($instructions['due_date']);
+        $this->assertNull($instructions['qr_data_uri']);
     }
 
     public function testAbandoningABookingWithoutAReceivableDoesNothing(): void

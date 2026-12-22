@@ -1,0 +1,46 @@
+{#
+  « Demander une nouvelle copie » (#1966, D11): the dialog of the copy
+  refusal that already existed (RentalSignedContractService::refuseCopy(),
+  route /mes-locations/copie-refuser) — same fields, same checks, same
+  e-mail to the renter, same new upload. Only the way to it changed: a
+  button beside the countersignature opens it, where it used to be folded
+  in a <details> under it. Nothing changes on the server.
+
+  The dialog is the confirmation, so the form carries no `data-confirm`.
+  It posts without rental-booking.js (`data-async: off`): an open dialog
+  would not survive the panels being re-rendered.
+
+  Requires `id` (the dialog's id, which the opening button targets), `copy`
+  (the renter's copy, a RentalDocument), `asset`, `booking`,
+  `booking_page` ('dashboard' or 'documents'), `max_length` and
+  `consequence` (what refusing does to this booking, shown above the field).
+#}
+{% embed 'partials/modal.html.twig' with {
+    id: id, title: 'Demander une nouvelle copie',
+    copy: copy, asset: asset, booking: booking, booking_page: booking_page,
+    max_length: max_length, consequence: consequence,
+} only %}
+    {% block body %}
+        <form method="post" action="/mes-locations/copie-refuser" id="{{ id }}-form" data-async="off">
+            {{ csrf_field()|raw }}
+            <input type="hidden" name="asset_id" value="{{ asset.id }}">
+            <input type="hidden" name="booking_id" value="{{ booking.id }}">
+            <input type="hidden" name="booking_page" value="{{ booking_page }}">
+            <input type="hidden" name="document_id" value="{{ copy.id }}">
+            <p class="mb-3">
+                La copie reçue le {{ copy.createdAt|date_fr }} est refusée : elle reste dans l'historique.
+                {{ consequence }}
+            </p>
+            <label class="form-label" for="{{ id }}-reason">Motif envoyé au locataire</label>
+            <textarea class="form-control" id="{{ id }}-reason" name="reason" rows="3"
+                      maxlength="{{ max_length }}" required aria-describedby="{{ id }}-help"></textarea>
+            <p class="form-text mb-0" id="{{ id }}-help">
+                {{ max_length }} caractères au plus — par exemple : « La deuxième page n'est pas signée. »
+            </p>
+        </form>
+    {% endblock %}
+    {% block footer %}
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Annuler</button>
+        <button type="submit" form="{{ id }}-form" class="btn btn-danger">Refuser la copie et en demander une nouvelle</button>
+    {% endblock %}
+{% endembed %}

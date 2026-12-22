@@ -88,6 +88,11 @@ final class RenterNextStep
         // reads it. A project still in preparation is the unit's business:
         // the renter has heard nothing of it, and nothing changes for them.
         $modification = $journey->modification();
+        // Its e-mail failed (#1966, C5): the renter holds no new contract
+        // to sign, and the page's contract box says the same.
+        if ($modification !== null && $modification->stage === ModificationStage::NOT_RECEIVED) {
+            return new self("Rien à faire de votre côté pour l'instant : un nouveau contrat va vous être envoyé.");
+        }
         if ($modification !== null && $modification->awaitsACopy()) {
             return new self(
                 'À vous : signez le nouveau contrat et déposez votre copie signée sur votre page de suivi.',
@@ -177,9 +182,7 @@ final class RenterNextStep
                         ? 'nous étudions votre demande et vous enverrons le contrat.'
                         : 'nous préparons votre contrat et vous l\'enverrons.')
                 ),
-            BookingMilestones::CONTRACT_COUNTERSIGNED => new self(
-                $waiting . 'nous vérifions votre copie signée et vous renverrons le contrat signé par les deux parties.'
-            ),
+            BookingMilestones::CONTRACT_COUNTERSIGNED => new self($waiting . 'nous vérifions votre copie signée.'),
             BookingMilestones::DEPOSIT_RECEIVED => self::pay(
                 $booking,
                 "l'acompte",
@@ -279,12 +282,14 @@ final class RenterNextStep
     /**
      * « Les dates vous sont réservées jusqu'au … » while they are held, and
      * not a day longer: a lapsed hold must not be promised to the renter
-     * while the manager's « Cycle de vie » says the dates are free (IT-01).
+     * while the manager's « Cycle de vie » says the dates are free (IT-01),
+     * nor a deadline for dates a signed copy holds firmly (#1966, C4) —
+     * `RentalBooking::heldUntil()`, the one source of that date.
      */
     private static function hold(RentalBooking $booking, \DateTimeImmutable $now): string
     {
-        return $booking->holdIsActive($now) && $booking->status !== BookingStatus::CONFIRMED
-            ? " Les dates vous sont réservées jusqu'au " . $booking->holdUntil->format('d/m/Y') . '.'
-            : '';
+        $until = $booking->heldUntil($now);
+
+        return $until !== null ? " Les dates vous sont réservées jusqu'au " . $until->format('d/m/Y') . '.' : '';
     }
 }

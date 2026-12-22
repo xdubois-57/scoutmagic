@@ -94,6 +94,15 @@
       "label": ""
     },
     {
+      "path": "/locations/suivi/{id}/{token}/contrat.pdf",
+      "method": "GET",
+      "controller": "Modules\\Rental\\Controller\\RentalRequestController",
+      "action": "downloadSentContract",
+      "menu": "notre_unite",
+      "role_min": "public",
+      "label": ""
+    },
+    {
       "path": "/locations/suivi/{id}/{token}/calendrier.ics",
       "method": "GET",
       "controller": "Modules\\Rental\\Controller\\RentalRequestController",
@@ -434,6 +443,15 @@
       "method": "POST",
       "controller": "Modules\\Rental\\Controller\\RentalManagementController",
       "action": "keepBrowserFlattenedCopy",
+      "menu": "espace_animes",
+      "role_min": "identified",
+      "label": ""
+    },
+    {
+      "path": "/mes-locations/creance-reessayer",
+      "method": "POST",
+      "controller": "Modules\\Rental\\Controller\\RentalManagementController",
+      "action": "retryReceivable",
       "menu": "espace_animes",
       "role_min": "identified",
       "label": ""
