@@ -29,6 +29,12 @@ la liste. Tant que vous n'écrivez rien, c'est le modèle standard fourni
 avec le site qui sert. La facture porte aussi la phrase imprimée à la
 place d'une ligne de TVA.
 
+Pour le numéro de compte, insérez le champ **IBAN** plutôt que de le
+taper : un IBAN écrit à la main qui n'est pas celui du compte du bien est
+signalé au Staff d'U dans les points d'attention. La page d'un gabarit
+garde aussi **la version précédente**, que le Staff d'U peut relire avec
+ce qui a changé.
+
 **Les conditions de location** sont le texte que le locataire lit et
 accepte avant d'envoyer sa demande. Elles ne prennent aucun mot-clé : c'est
 le texte exact qu'il accepte. **Chaque modification crée une nouvelle

@@ -275,7 +275,10 @@ class RentalManagementControllerTest extends TestCase
             new \Core\Security\HtmlSanitizer(),
             $settingService,
             $journal,
-            $this->storagePath
+            $this->storagePath,
+            null,
+            null,
+            new \Modules\Rental\Repository\RentalTemplateVersionRepository($this->pdo)
         );
 
         // As public/index.php wires it (#927, chantier §2.3).
@@ -5883,6 +5886,26 @@ class RentalManagementControllerTest extends TestCase
 
         $this->assertStringContainsString('Nos propres conditions de location', $body);
         $this->assertStringContainsString('Réinitialiser au modèle standard', $body);
+    }
+
+    public function testAManagerIsToldAPreviousVersionExistsAndOnlyTheStaffReadsIt(): void
+    {
+        $this->loginAsManager();
+        $asset = $this->assetRepository->findById($this->assetId);
+        $this->assertNotNull($asset);
+        $contract = \Modules\Rental\Document\DocumentType::CONTRACT;
+        $this->documentService->saveTemplate($asset, $contract, '<p>Ancienne clause.</p>', 1);
+        $this->documentService->saveTemplate($asset, $contract, '<p>Nouvelle clause.</p>', 1);
+
+        $manager = $this->templateDocumentPage('contrat');
+        $this->assertStringContainsString('Version précédente', $manager);
+        $this->assertStringNotContainsString('Ancienne clause', $manager);
+        $this->assertStringContainsString('version précédente conservée', $this->templatesPage());
+
+        $this->loginAsUnitStaff();
+        $staff = $this->templateDocumentPage('contrat');
+        $this->assertStringContainsString('Ancienne clause', $staff);
+        $this->assertStringContainsString('Voir ce qui a changé', $staff);
     }
 
     // ── The Gabarits page as a list (#708, IT-10) ───────────────────────

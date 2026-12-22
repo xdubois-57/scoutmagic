@@ -6,6 +6,12 @@ namespace Tests\Modules\MassMail\Service;
 
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
+use Core\Badge\MemberBadgeRepository;
+use Core\Database\Connection;
+use Core\Member\Repository\MemberProfileRepository;
+use Core\Member\Repository\SectionRepository;
+use Core\Member\SectionService;
+use Tests\Modules\MassMail\MassMailAccessFactory;
 use Core\Security\EncryptionService;
 use Modules\MassMail\Repository\AudienceRepository;
 use Modules\MassMail\Repository\MemberResolutionRepository;
@@ -27,6 +33,7 @@ class AudienceImportServiceTest extends TestCase
     private \PDO $pdo;
     private AudienceImportService $service;
     private AudienceRepository $audienceRepository;
+    private EncryptionService $encryption;
     /** @var string[] */
     private array $tempFiles = [];
 
@@ -35,11 +42,20 @@ class AudienceImportServiceTest extends TestCase
         $this->pdo = DatabaseTestHelper::createTestDatabase();
         MassMailTestHelper::createTables($this->pdo);
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $this->encryption = $encryption;
         $this->audienceRepository = new AudienceRepository($this->pdo, $encryption);
         $this->service = new AudienceImportService(
             $this->audienceRepository,
             new MemberResolutionRepository($this->pdo, $encryption),
-            new JournalService(new JournalRepository($this->pdo))
+            new JournalService(new JournalRepository($this->pdo)),
+            MassMailAccessFactory::create($this->pdo, $encryption, new SectionService(
+                new SectionRepository(Connection::withPdo($this->pdo)),
+                new MemberProfileRepository(
+                    Connection::withPdo($this->pdo),
+                    $encryption,
+                    new MemberBadgeRepository($this->pdo)
+                )
+            ))
         );
     }
 
@@ -48,6 +64,127 @@ class AudienceImportServiceTest extends TestCase
         foreach ($this->tempFiles as $file) {
             @unlink($file);
         }
+    }
+
+    public function testTheJournalSaysWhichMembersTheTiersColumnReached(): void
+    {
+        [$year, $own, $other] = $this->seedSections();
+        $this->animateur('CHEF', 'chef@example.test', $year, $own);
+        $mine = $this->animé('100', $year, $own);
+        $elsewhere = $this->animé('200', $year, $other);
+        $former = $this->createMember('300');
+
+        $path = $this->writeXlsx([['Tiers'], ['100'], ['200'], ['300'], ['100']]);
+        $this->service->import($path, 'f.xlsx', 7, 'chef@example.test');
+
+        $line = $this->journalLine();
+        $this->assertSame('warning', $line['level']);
+        $context = $line['context'];
+        $this->assertSame(4, $context['tiers_row_count']);
+        $this->assertSame(2, $context['outside_sections_count']);
+        $this->assertSame(1, $context['former_member_count']);
+        $this->assertSame([$mine, $elsewhere, $former], $context['member_ids']);
+        $this->assertStringNotContainsString('example.test', (string) json_encode($context));
+    }
+
+    public function testAFileOfOnesOwnSectionIsAnOrdinaryLine(): void
+    {
+        [$year, $own] = $this->seedSections();
+        $this->animateur('CHEF', 'chef@example.test', $year, $own);
+        $mine = $this->animé('100', $year, $own);
+
+        $path = $this->writeXlsx([['Tiers'], ['100']]);
+        $this->service->import($path, 'f.xlsx', 7, 'chef@example.test');
+
+        $line = $this->journalLine();
+        $this->assertSame('info', $line['level']);
+        $this->assertSame(0, $line['context']['outside_sections_count']);
+        $this->assertSame(0, $line['context']['former_member_count']);
+        $this->assertSame([$mine], $line['context']['member_ids']);
+    }
+
+    public function testBeyondTheBoundOnlyTheCountsAreKept(): void
+    {
+        $rows = [['Tiers']];
+        for ($i = 1; $i <= AudienceImportService::MAX_JOURNALED_MEMBER_IDS + 1; $i++) {
+            $this->createMember('M' . $i);
+            $rows[] = ['M' . $i];
+        }
+
+        $this->service->import($this->writeXlsx($rows), 'f.xlsx', 7, null);
+
+        $context = $this->journalLine()['context'];
+        $this->assertSame(AudienceImportService::MAX_JOURNALED_MEMBER_IDS + 1, $context['former_member_count']);
+        $this->assertArrayNotHasKey('member_ids', $context);
+    }
+
+    /** @return array{level: string, context: array<string, mixed>} */
+    private function journalLine(): array
+    {
+        $row = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'audience_imported'"
+        )->fetch(\PDO::FETCH_ASSOC);
+
+        return ['level' => (string) $row['level'], 'context' => json_decode((string) $row['context'], true)];
+    }
+
+    /** @return array{0: int, 1: int, 2: int} the year, one section, another */
+    private function seedSections(): array
+    {
+        [$label, $start, $end] = DatabaseTestHelper::scoutYear();
+        $this->pdo->exec(
+            'INSERT INTO scout_years (label, start_date, end_date, is_current) '
+                . "VALUES ('{$label}', '{$start}', '{$end}', 1)"
+        );
+        $year = (int) $this->pdo->lastInsertId();
+        $this->pdo->exec("INSERT INTO age_branches (desk_code, label, sort_order) VALUES ('LOU', 'Louveteaux', 1)");
+        $branch = (int) $this->pdo->lastInsertId();
+        $sections = [];
+        foreach (['LOU01', 'LOU02'] as $code) {
+            $this->pdo->exec(
+                "INSERT INTO sections (desk_code, age_branch_id, name) VALUES ('{$code}', {$branch}, '{$code}')"
+            );
+            $sections[] = (int) $this->pdo->lastInsertId();
+        }
+
+        return [$year, $sections[0], $sections[1]];
+    }
+
+    private function animateur(string $deskId, string $email, int $year, int $sectionId): int
+    {
+        return $this->member($deskId, $email, $year, $sectionId, 'chief');
+    }
+
+    private function animé(string $deskId, int $year, int $sectionId): int
+    {
+        return $this->member($deskId, 'famille-' . $deskId . '@example.test', $year, $sectionId, 'identified');
+    }
+
+    private function member(string $deskId, string $email, int $year, int $sectionId, string $role): int
+    {
+        $memberId = $this->createMember($deskId);
+        $this->pdo->prepare(
+            'INSERT INTO member_years
+                (member_id, scout_year_id, first_name_encrypted, last_name_encrypted,
+                 email_encrypted, email_blind_index)
+             VALUES (?, ?, ?, ?, ?, ?)'
+        )->execute([
+            $memberId,
+            $year,
+            $this->encryption->encrypt($deskId, 'member_years.first_name'),
+            $this->encryption->encrypt('Famille', 'member_years.last_name'),
+            $this->encryption->encrypt($email, 'member_years.email'),
+            $this->encryption->blindIndex(EncryptionService::normalizeEmailForIndex($email), 'email'),
+        ]);
+        $memberYearId = (int) $this->pdo->lastInsertId();
+        $this->pdo->prepare('INSERT INTO functions (desk_code, label, role, confirmed) VALUES (?, ?, ?, 1)')
+            ->execute(['F-' . $deskId, 'Fonction ' . $deskId, $role]);
+        $this->pdo->prepare(
+            'INSERT INTO member_functions (member_year_id, function_id, section_id, is_main_function)
+             VALUES (?, ?, ?, 1)'
+        )->execute([$memberYearId, (int) $this->pdo->lastInsertId(), $sectionId]);
+
+        return $memberId;
     }
 
     private function createMember(string $deskId): int
@@ -89,7 +226,7 @@ class AudienceImportServiceTest extends TestCase
             ['', 'parent@example.be', 'Emma', '80'],
         ], 'Camp');
 
-        $result = $this->service->import($path, 'convocations.xlsx', 7);
+        $result = $this->service->import($path, 'convocations.xlsx', 7, null);
 
         $this->assertSame([], $result->warnings);
         $audience = $result->audience;
@@ -119,7 +256,7 @@ class AudienceImportServiceTest extends TestCase
         $this->createMember('456789');
         $path = $this->writeXlsx([['Tiers', 'Prenom'], ['456789', 'Louis']]);
 
-        $this->service->import($path, 'f.xlsx', null);
+        $this->service->import($path, 'f.xlsx', null, null);
 
         $raw = $this->pdo->query('SELECT data_encrypted FROM mass_mail_audience_rows')->fetchColumn();
         $this->assertStringNotContainsString('Louis', (string) $raw);
@@ -134,7 +271,7 @@ class AudienceImportServiceTest extends TestCase
             ['', 'a@example.be; b@example.be'],
         ]);
 
-        $result = $this->service->import($path, 'export-membres.xlsx', null);
+        $result = $this->service->import($path, 'export-membres.xlsx', null, null);
 
         $rows = $this->audienceRepository->findRowsByAudience($result->audience->id);
         $this->assertSame($memberId, $rows[0]->memberId);
@@ -149,7 +286,7 @@ class AudienceImportServiceTest extends TestCase
             ['456789', 'ignored@example.be'],
         ]);
 
-        $result = $this->service->import($path, 'f.xlsx', null);
+        $result = $this->service->import($path, 'f.xlsx', null, null);
         $rows = $this->audienceRepository->findRowsByAudience($result->audience->id);
         $this->assertSame($memberId, $rows[0]->memberId);
         $this->assertNull($rows[0]->email);
@@ -178,7 +315,7 @@ class AudienceImportServiceTest extends TestCase
             ['222', 'b@example.be'],
         ]);
 
-        $warnings = $this->service->import($path, 'f.xlsx', null)->warnings;
+        $warnings = $this->service->import($path, 'f.xlsx', null, null)->warnings;
 
         $this->assertContains(
             "Lignes 4, 5 : la colonne Email est ignorée, les messages partent aux adresses connues de l'animé (Tiers).",
@@ -200,7 +337,7 @@ class AudienceImportServiceTest extends TestCase
             ['c@x.be', 'Charlie'],
         ]);
 
-        $result = $this->service->import($path, 'f.xlsx', null);
+        $result = $this->service->import($path, 'f.xlsx', null, null);
 
         $rows = $this->audienceRepository->findRowsByAudience($result->audience->id);
         $this->assertSame('a@x.be; b@x.be', $rows[0]->email, 'first spelling kept, the repetition dropped');
@@ -225,7 +362,8 @@ class AudienceImportServiceTest extends TestCase
             ->execute([$kept, '1000002']);
         $path = $this->writeXlsx([['Tiers', 'Prenom'], ['1000002', 'Lucie'], ['1000001', 'Lucie bis']]);
 
-        $rows = $this->audienceRepository->findRowsByAudience($this->service->import($path, 'f.xlsx', null)->audience->id);
+        $audienceId = $this->service->import($path, 'f.xlsx', null, null)->audience->id;
+        $rows = $this->audienceRepository->findRowsByAudience($audienceId);
 
         $this->assertSame([$kept, $kept], [$rows[0]->memberId, $rows[1]->memberId]);
     }
@@ -237,7 +375,8 @@ class AudienceImportServiceTest extends TestCase
             ->execute([$memberId, 'OLD-77']);
         $path = $this->writeXlsx([['Tiers'], ['OLD-77']]);
 
-        $rows = $this->audienceRepository->findRowsByAudience($this->service->import($path, 'f.xlsx', null)->audience->id);
+        $audienceId = $this->service->import($path, 'f.xlsx', null, null)->audience->id;
+        $rows = $this->audienceRepository->findRowsByAudience($audienceId);
 
         $this->assertSame($memberId, $rows[0]->memberId);
     }
@@ -252,7 +391,7 @@ class AudienceImportServiceTest extends TestCase
         $path = $this->writeXlsx([['Tiers', 'Prenom'], ['3000001', 'Connu'], ['3999999', 'Inconnu']]);
 
         try {
-            $this->service->import($path, 'f.xlsx', null);
+            $this->service->import($path, 'f.xlsx', null, null);
             $this->fail('Expected AudienceImportException');
         } catch (AudienceImportException $e) {
             $this->assertSame(['Ligne 3 — aucun membre ne correspond au Tiers « 3999999 ».'], $e->errors);
@@ -274,7 +413,7 @@ class AudienceImportServiceTest extends TestCase
         ]);
 
         try {
-            $this->service->import($path, 'f.xlsx', null);
+            $this->service->import($path, 'f.xlsx', null, null);
             $this->fail('Expected AudienceImportException');
         } catch (AudienceImportException $e) {
             $this->assertCount(3, $e->errors);
@@ -295,7 +434,7 @@ class AudienceImportServiceTest extends TestCase
         $path = $this->writeXlsx([['Prenom', 'Montant'], ['Louis', '145']]);
 
         $this->expectException(AudienceImportException::class);
-        $this->service->import($path, 'f.xlsx', null);
+        $this->service->import($path, 'f.xlsx', null, null);
     }
 
     public function testRefusesDuplicateHeaders(): void
@@ -303,7 +442,7 @@ class AudienceImportServiceTest extends TestCase
         $path = $this->writeXlsx([['Email', 'E-mail'], ['a@example.be', 'b@example.be']]);
 
         try {
-            $this->service->import($path, 'f.xlsx', null);
+            $this->service->import($path, 'f.xlsx', null, null);
             $this->fail('Expected AudienceImportException');
         } catch (AudienceImportException $e) {
             $this->assertStringContainsString('même en-tête', $e->errors[0]);
@@ -315,7 +454,7 @@ class AudienceImportServiceTest extends TestCase
         $path = $this->writeXlsx([['Email']]);
 
         $this->expectException(AudienceImportException::class);
-        $this->service->import($path, 'f.xlsx', null);
+        $this->service->import($path, 'f.xlsx', null, null);
     }
 
     public function testRefusesAFileThatIsNotXlsx(): void
@@ -325,7 +464,7 @@ class AudienceImportServiceTest extends TestCase
         $this->tempFiles[] = $path;
 
         $this->expectException(AudienceImportException::class);
-        $this->service->import($path, 'f.xlsx', null);
+        $this->service->import($path, 'f.xlsx', null, null);
     }
 
     public function testSkipsEntirelyEmptyRows(): void
@@ -337,7 +476,7 @@ class AudienceImportServiceTest extends TestCase
             ['b@example.be', 'B'],
         ]);
 
-        $result = $this->service->import($path, 'f.xlsx', null);
+        $result = $this->service->import($path, 'f.xlsx', null, null);
 
         $this->assertSame(2, $result->audience->rowCount);
         $rows = $this->audienceRepository->findRowsByAudience($result->audience->id);
@@ -359,7 +498,7 @@ class AudienceImportServiceTest extends TestCase
             }
         );
 
-        $result = $this->service->import($path, 'f.xlsx', null);
+        $result = $this->service->import($path, 'f.xlsx', null, null);
 
         $this->assertSame(1, $result->audience->rowCount);
     }
@@ -375,7 +514,7 @@ class AudienceImportServiceTest extends TestCase
             ['', 'DUP@example.be'],
         ]);
 
-        $result = $this->service->import($path, 'f.xlsx', null);
+        $result = $this->service->import($path, 'f.xlsx', null, null);
 
         $this->assertCount(2, $result->warnings);
         $this->assertStringContainsString('Tiers', $result->warnings[0]);
@@ -387,7 +526,7 @@ class AudienceImportServiceTest extends TestCase
         $this->createMember('456789');
         $path = $this->writeXlsx([['Tiers'], ['456789']]);
 
-        $this->service->import($path, 'f.xlsx', null);
+        $this->service->import($path, 'f.xlsx', null, null);
 
         $row = $this->pdo->query("SELECT * FROM event_log WHERE event_type = 'audience_imported'")->fetch(\PDO::FETCH_ASSOC);
         $this->assertIsArray($row);

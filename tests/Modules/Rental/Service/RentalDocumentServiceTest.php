@@ -290,6 +290,104 @@ class RentalDocumentServiceTest extends TestCase
         $this->assertStringNotContainsString('Clause confidentielle', $journal);
     }
 
+    public function testASaveJournalsBothFingerprintsAndKeepsThePreviousWording(): void
+    {
+        $service = $this->serviceFor(null);
+        $service->saveTemplate($this->asset(), DocumentType::CONTRACT, '<p>Premier texte.</p>', 3, 9);
+        $service->saveTemplate($this->asset(), DocumentType::CONTRACT, '<p>Second texte.</p>', 4, 10);
+
+        $lines = $this->journalLines('rental_document_template_saved');
+        $this->assertSame(hash('sha256', '<p>Premier texte.</p>'), $lines[1]['previous_sha256']);
+        $this->assertSame(hash('sha256', '<p>Second texte.</p>'), $lines[1]['new_sha256']);
+        // The first save replaced the standard body, not nothing.
+        $this->assertNotSame(hash('sha256', ''), $lines[0]['previous_sha256']);
+
+        $previous = $service->previousTemplate($this->asset(), DocumentType::CONTRACT);
+        $this->assertNotNull($previous);
+        $this->assertSame('<p>Premier texte.</p>', $previous['body_html']);
+        $this->assertSame(10, $previous['replaced_by_member_id']);
+        $this->assertSame(4, $previous['replaced_by_account_id']);
+        $this->assertNull($service->previousTemplate($this->asset(), DocumentType::INVOICE));
+    }
+
+    public function testASaveThatChangesNothingKeepsThePreviousWording(): void
+    {
+        $service = $this->serviceFor(null);
+        $service->saveTemplate($this->asset(), DocumentType::CONTRACT, '<p>Premier.</p>', 1);
+        $service->saveTemplate($this->asset(), DocumentType::CONTRACT, '<p>Second.</p>', 1);
+        $service->saveTemplate($this->asset(), DocumentType::CONTRACT, '<p>Second.</p>', 1);
+
+        $previous = $service->previousTemplate($this->asset(), DocumentType::CONTRACT);
+        $this->assertNotNull($previous);
+        $this->assertSame('<p>Premier.</p>', $previous['body_html']);
+    }
+
+    /**
+     * @return iterable<string, array{string, ?string, bool}>
+     */
+    public static function writtenAccounts(): iterable
+    {
+        yield 'another account' => ['<p>Payez sur BE68 5390 0754 7034.</p>', 'BE71096123456769', true];
+        yield 'the account itself' => ['<p>Payez sur BE71 0961 2345 6769.</p>', 'BE71096123456769', false];
+        yield 'no account chosen' => ['<p>Payez sur BE68 5390 0754 7034.</p>', null, true];
+        yield 'only the keyword' => ['<p>Payez sur {{ iban }}.</p>', 'BE71096123456769', false];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('writtenAccounts')]
+    public function testAForeignIbanWrittenInATemplateIsSaidWithoutItsValue(
+        string $body,
+        ?string $account,
+        bool $expected
+    ): void {
+        $this->serviceFor($account)->saveTemplate($this->asset(), DocumentType::CONTRACT, $body, 1);
+
+        $rows = $this->pdo->query(
+            "SELECT level, description, context FROM event_log WHERE event_type = 'rental_template_foreign_iban'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount($expected ? 1 : 0, $rows);
+        if ($expected) {
+            $this->assertSame('security', $rows[0]['level']);
+            \Tests\NothingInClear::inTables($this->pdo, 'event_log')->assertAbsent('5390');
+        }
+    }
+
+    /** The service as public/index.php wires it, over an account with this IBAN. */
+    private function serviceFor(?string $accountIban): RentalDocumentService
+    {
+        $payments = $this->createStub(\Modules\Rental\Service\RentalPaymentService::class);
+        $payments->method('accountIbanFor')->willReturn($accountIban);
+
+        return new RentalDocumentService(
+            $this->documentRepository,
+            $this->bookingRepository,
+            RentalTestHelper::bookingAudit($this->pdo, $this->encryption),
+            $this->editableContentService,
+            $this->fileRepository,
+            new \Core\File\EncryptedFileStorageService($this->fileRepository, $this->encryption, $this->storagePath),
+            new \Core\File\AttachedFileRemover($this->fileRepository, $this->storagePath),
+            new DocumentPdfService(),
+            new HtmlSanitizer(),
+            $this->settingService,
+            new JournalService(new JournalRepository($this->pdo)),
+            $this->storagePath,
+            null,
+            $payments,
+            new \Modules\Rental\Repository\RentalTemplateVersionRepository($this->pdo)
+        );
+    }
+
+    /** @return list<array<string, mixed>> the contexts, oldest first */
+    private function journalLines(string $type): array
+    {
+        $stmt = $this->pdo->prepare('SELECT context FROM event_log WHERE event_type = ? ORDER BY id');
+        $stmt->execute([$type]);
+
+        return array_map(
+            static fn(string $context): array => json_decode($context, true),
+            $stmt->fetchAll(\PDO::FETCH_COLUMN)
+        );
+    }
+
     public function testATemplateIsSanitizedOnTheWayIn(): void
     {
         $this->service->saveTemplate(

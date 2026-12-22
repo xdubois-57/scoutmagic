@@ -742,6 +742,12 @@ class RentalPaymentService
         ];
     }
 
+    /** The IBAN of the account pinned on an asset, or null. */
+    public function accountIbanFor(int $assetId): ?string
+    {
+        return $this->accountById($this->settingsFor($assetId)->financeAccountId)['iban'] ?? null;
+    }
+
     // ── Reading where the money is ──────────────────────────────────────
 
     /**
