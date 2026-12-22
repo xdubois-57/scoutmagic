@@ -148,7 +148,7 @@ final class StripVideoMetadataHandlerTest extends TestCase
         $failing->handle([], $this->context());
         $failing->handle([], $this->context());
 
-        $this->assertSame((string) $this->mediaId, $this->setting(StripVideoMetadataHandler::FAILED));
+        $this->assertSame($this->mediaId . ':2', $this->setting(StripVideoMetadataHandler::FAILED));
         $this->assertSame('0', $this->setting(StripVideoMetadataHandler::DONE_FLAG));
 
         $working = new StripVideoMetadataHandler(static function (string $command): array {
@@ -160,6 +160,27 @@ final class StripVideoMetadataHandlerTest extends TestCase
         $working->handle([], $this->context());
 
         $this->assertSame('without position', file_get_contents($rendition));
+        $this->assertSame('1', $this->setting(StripVideoMetadataHandler::DONE_FLAG));
+    }
+
+    /** A video nothing can strip is given up on, so the pass can end. */
+    public function testAVideoThatNeverSucceedsIsGivenUpOn(): void
+    {
+        StripVideoMetadataHandler::bootstrap(
+            new SchedulerService(new SchedulerRepository($this->pdo)),
+            $this->settings
+        );
+        $rendition = $this->storagePath . '/gallery/gallery/med.mp4';
+        mkdir(dirname($rendition), 0755, true);
+        file_put_contents($rendition, 'with position');
+        $this->cronHasFfmpeg();
+        $failing = new StripVideoMetadataHandler(static fn(): array => ['returnCode' => 1, 'output' => '']);
+
+        for ($run = 0; $run < StripVideoMetadataHandler::MAX_ATTEMPTS; $run++) {
+            $failing->handle([], $this->context());
+        }
+
+        $this->assertSame('', $this->setting(StripVideoMetadataHandler::FAILED));
         $this->assertSame('1', $this->setting(StripVideoMetadataHandler::DONE_FLAG));
     }
 

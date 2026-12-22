@@ -30,8 +30,10 @@ use Modules\Gallery\Service\VideoProcessingService;
  * maintainer's decision (SECURITY.md §6).
  *
  * One pass in an installation's life, a few videos per run. It is over only
- * when every video has been stripped: nothing moves while the cron has no
- * ffmpeg, and a video that fails is kept aside and tried again each day.
+ * when every video has been dealt with: nothing moves while the cron has no
+ * ffmpeg, and a video that fails is kept aside and tried again each day, up
+ * to {@see self::MAX_ATTEMPTS} times. A rendition that no longer exists has
+ * nothing to strip.
  */
 final class StripVideoMetadataHandler implements TaskHandlerInterface
 {
@@ -42,6 +44,7 @@ final class StripVideoMetadataHandler implements TaskHandlerInterface
     public const FAILED = 'gallery_video_metadata_failed';
     public const BATCH_SIZE = 3;
     public const RETRY_SECONDS = 86400;
+    public const MAX_ATTEMPTS = 30;
 
     /**
      * @param \Closure|null $run how a command is run, with its limit in seconds; a test passes its own
@@ -82,16 +85,20 @@ final class StripVideoMetadataHandler implements TaskHandlerInterface
 
         $media = new MediaRepository($pdo);
         $cursor = (int) $context->settings->get(self::CURSOR, 'gallery', 0);
-        $failed = array_values(array_filter(array_map(
-            'intval',
-            explode(',', (string) $context->settings->get(self::FAILED, 'gallery', ''))
-        )));
+        // Media id => failed attempts, stored as « id:attempts ».
+        $failed = [];
+        foreach (array_filter(explode(',', (string) $context->settings->get(self::FAILED, 'gallery', ''))) as $entry) {
+            [$id, $attempts] = explode(':', $entry) + [1 => '1'];
+            $failed[(int) $id] = (int) $attempts;
+        }
         $videos = $media->findConvertedVideosAfter($cursor, self::BATCH_SIZE);
         // The walk first; then the videos kept aside, a batch at a time.
         $retrying = $videos === [];
+        $attempted = [];
         if ($retrying) {
-            $videos = array_filter(array_map($media->findById(...), array_slice($failed, 0, self::BATCH_SIZE)));
-            $failed = array_slice($failed, self::BATCH_SIZE);
+            $attempted = array_slice($failed, 0, self::BATCH_SIZE, true);
+            $videos = array_filter(array_map($media->findById(...), array_keys($attempted)));
+            $failed = array_slice($failed, self::BATCH_SIZE, null, true);
         }
         if ($videos === [] && $failed === []) {
             $context->settings->setInternal(self::DONE_FLAG, '1', 'gallery');
@@ -113,7 +120,7 @@ final class StripVideoMetadataHandler implements TaskHandlerInterface
                 if ($album !== null && $album->isMigrating()) {
                     $wait = 3600;
                     if ($retrying) {
-                        $failed[] = $video->id;
+                        $failed[$video->id] = $attempted[$video->id];
                         continue;
                     }
                     break;
@@ -126,13 +133,19 @@ final class StripVideoMetadataHandler implements TaskHandlerInterface
                     $this->strip($video, $wiring->backends->create($location), $tempDir);
                     $stripped++;
                 } catch (\Throwable $e) {
-                    $failed[] = $video->id;
+                    $attempts = ($attempted[$video->id] ?? 0) + 1;
+                    $givenUp = $attempts >= self::MAX_ATTEMPTS;
+                    if (!$givenUp) {
+                        $failed[$video->id] = $attempts;
+                    }
                     $context->journal->log(
                         'gallery',
                         'video_metadata_strip_failed',
                         'error',
-                        'Les métadonnées d\'une vidéo n\'ont pas pu être retirées',
-                        ['media_id' => $video->id, 'error' => $e->getMessage()]
+                        $givenUp
+                            ? 'Abandon : supprimez cette vidéo et envoyez-la à nouveau pour retirer ses métadonnées'
+                            : 'Les métadonnées d\'une vidéo n\'ont pas pu être retirées',
+                        ['media_id' => $video->id, 'attempts' => $attempts, 'error' => $e->getMessage()]
                     );
                 }
                 if (!$retrying) {
@@ -144,7 +157,12 @@ final class StripVideoMetadataHandler implements TaskHandlerInterface
             rmdir($tempDir);
         }
 
-        $context->settings->setInternal(self::FAILED, implode(',', array_unique($failed)), 'gallery');
+        $entries = array_map(
+            static fn(int $id, int $attempts): string => $id . ':' . $attempts,
+            array_keys($failed),
+            $failed
+        );
+        $context->settings->setInternal(self::FAILED, implode(',', $entries), 'gallery');
         if ($retrying && $failed === []) {
             $context->settings->setInternal(self::DONE_FLAG, '1', 'gallery');
 
@@ -161,6 +179,9 @@ final class StripVideoMetadataHandler implements TaskHandlerInterface
     {
         $processor = new VideoProcessingService('video/mp4', 0, $this->run);
         foreach (array_filter([$video->mediumPath, $video->largePath]) as $key) {
+            if (!$storage->exists($key)) {
+                continue;
+            }
             $source = $dir . '/in.mp4';
             $clean = $dir . '/out.mp4';
             file_put_contents($source, $storage->get($key));
