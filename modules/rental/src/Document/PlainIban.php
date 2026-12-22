@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Modules\Rental\Document;
 
+use Core\Service\IbanLengths;
+
 /**
  * IBANs written out in clear in a contract or invoice template (issue
  * #1921): the account a template states by hand, where the `{{ iban }}`
@@ -16,15 +18,6 @@ namespace Modules\Rental\Document;
  */
 final class PlainIban
 {
-    /** IBAN length per country (SWIFT registry), for the countries looked for. */
-    private const LENGTHS = [
-        'AD' => 24, 'AT' => 20, 'BE' => 16, 'BG' => 22, 'CH' => 21, 'CY' => 28, 'CZ' => 24, 'DE' => 22,
-        'DK' => 18, 'EE' => 20, 'ES' => 24, 'FI' => 18, 'FR' => 27, 'GB' => 22, 'GI' => 23, 'GR' => 27,
-        'HR' => 21, 'HU' => 28, 'IE' => 22, 'IS' => 26, 'IT' => 27, 'LI' => 21, 'LT' => 20, 'LU' => 20,
-        'LV' => 21, 'MC' => 27, 'MT' => 31, 'NL' => 18, 'NO' => 15, 'PL' => 28, 'PT' => 25, 'RO' => 24,
-        'SE' => 24, 'SI' => 19, 'SK' => 24, 'SM' => 27, 'VA' => 22,
-    ];
-
     /** Uppercased, without spaces or punctuation: the form two IBANs are compared in. */
     public static function normalize(string $iban): string
     {
@@ -40,6 +33,8 @@ final class PlainIban
      */
     public static function foundIn(string $html): array
     {
+        // A line break in the source is a space on the page, not a boundary.
+        $html = (string) preg_replace('/[\r\n\t]+/', ' ', $html);
         // Block boundaries separate two numbers; inline markup does not.
         $broken = (string) preg_replace('~<\s*(?:br|/p|/div|/li|/td|/th|/tr|/h[1-6])\b[^>]*>~i', "\n", $html);
         $text = html_entity_decode(strip_tags($broken), ENT_QUOTES | ENT_HTML5, 'UTF-8');
@@ -50,7 +45,7 @@ final class PlainIban
         $found = [];
         foreach ($matches[1] as $candidate) {
             $compact = self::normalize($candidate);
-            $length = self::LENGTHS[substr($compact, 0, 2)] ?? null;
+            $length = IbanLengths::BY_COUNTRY[substr($compact, 0, 2)] ?? null;
             if ($length === null || strlen($compact) < $length) {
                 continue;
             }

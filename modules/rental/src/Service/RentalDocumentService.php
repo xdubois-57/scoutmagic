@@ -211,50 +211,62 @@ class RentalDocumentService
         ?int $actorAccountId,
         ?int $actorMemberId = null
     ): array {
-        // The text in force, not the stored row: while nobody has written
-        // any, that is the standard body, and it is what this save replaces.
-        $previous = $this->templateOrStandard($asset, $type);
-        $stored = $this->editableContentService->set(
-            $type->templateKey($asset->id),
-            $bodyHtml,
-            'rich_text',
-            $actorAccountId ?? 0
-        );
-        if ($stored !== $previous) {
-            $this->templateVersions?->keep($asset->id, $type, $previous, $actorMemberId, $actorAccountId);
-        }
+        $save = function () use ($asset, $type, $bodyHtml, $actorAccountId, $actorMemberId): void {
+            // The text in force, not the stored row: while nobody has written
+            // any, that is the standard body, and it is what this save replaces.
+            $previous = $this->templateOrStandard($asset, $type);
+            $stored = $this->editableContentService->set(
+                $type->templateKey($asset->id),
+                $bodyHtml,
+                'rich_text',
+                $actorAccountId ?? 0
+            );
+            // What is in force now: an emptied template falls back on the
+            // standard body, which may well be what it already was.
+            $current = $this->templateOrStandard($asset, $type);
+            if ($current !== $previous) {
+                $this->templateVersions?->keep($asset->id, $type, $previous, $actorMemberId, $actorAccountId);
+            }
 
-        // Who, which asset, when, and the fingerprint of the two texts —
-        // never the content: copying a whole document into the audit journal
-        // on every keystroke-sized edit is not what a journal is for
-        // (SECURITY.md §5). The fingerprints date a change and prove which
-        // wording a contract was made from (issue #1921).
-        $context = [
-            'asset_id' => $asset->id,
-            'document_type' => $type->value,
-            'member_id' => $actorMemberId,
-            'previous_sha256' => hash('sha256', $previous),
-            'new_sha256' => hash('sha256', $stored),
-        ];
-        $this->journal->log(
-            'rental',
-            'rental_document_template_saved',
-            'info',
-            'Gabarit « ' . $type->label() . ' » modifié',
-            $context
-        );
-
-        // A template saying where to pay, in clear, somewhere else than the
-        // asset's account. Never the number itself.
-        if ($this->statesForeignIban($asset, $stored)) {
+            // Who, which asset, when, and the fingerprint of the two texts —
+            // never the content: copying a whole document into the audit journal
+            // on every keystroke-sized edit is not what a journal is for
+            // (SECURITY.md §5). The fingerprints date a change and prove which
+            // wording a contract was made from (issue #1921).
+            $context = [
+                'asset_id' => $asset->id,
+                'document_type' => $type->value,
+                'member_id' => $actorMemberId,
+                'previous_sha256' => hash('sha256', $previous),
+                'new_sha256' => hash('sha256', $current),
+            ];
             $this->journal->log(
                 'rental',
-                'rental_template_foreign_iban',
-                'security',
-                'Un IBAN différent de celui du compte figure dans le gabarit « ' . $type->label() . ' »',
-                $context,
-                $actorAccountId
+                'rental_document_template_saved',
+                'info',
+                'Gabarit « ' . $type->label() . ' » modifié',
+                $context
             );
+
+            // A template saying where to pay, in clear, somewhere else than the
+            // asset's account. Never the number itself.
+            if ($this->statesForeignIban($asset, $stored)) {
+                $this->journal->log(
+                    'rental',
+                    'rental_template_foreign_iban',
+                    'security',
+                    'Un IBAN différent de celui du compte figure dans le gabarit « ' . $type->label() . ' »',
+                    $context,
+                    $actorAccountId
+                );
+            }
+        };
+        // One transaction: a version that cannot be kept leaves the template
+        // as it was, and two saves at once keep what each one replaced.
+        if ($this->templateVersions === null) {
+            $save();
+        } else {
+            $this->templateVersions->serialised($asset->id, $save);
         }
 
         return DocumentKeywords::unknownIn($this->template($asset, $type));

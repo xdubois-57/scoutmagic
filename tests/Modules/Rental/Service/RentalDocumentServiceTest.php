@@ -322,6 +322,49 @@ class RentalDocumentServiceTest extends TestCase
         $this->assertSame('<p>Premier.</p>', $previous['body_html']);
     }
 
+    /** An emptied template reads as the standard body: nothing to archive when it already was. */
+    public function testEmptyingATemplateNeverOverwritesTheKeptVersionWithItself(): void
+    {
+        $service = $this->serviceFor(null);
+        $service->saveTemplate($this->asset(), DocumentType::CONTRACT, '<p>Mon texte.</p>', 1);
+        $service->saveTemplate($this->asset(), DocumentType::CONTRACT, '', 1);
+        $service->saveTemplate($this->asset(), DocumentType::CONTRACT, '', 1);
+
+        $previous = $service->previousTemplate($this->asset(), DocumentType::CONTRACT);
+        $this->assertNotNull($previous);
+        $this->assertSame('<p>Mon texte.</p>', $previous['body_html']);
+        $lines = $this->journalLines('rental_document_template_saved');
+        $this->assertSame($lines[1]['new_sha256'], $lines[2]['new_sha256']);
+        $this->assertNotSame(hash('sha256', ''), $lines[2]['new_sha256']);
+    }
+
+    public function testAVersionThatCannotBeKeptLeavesTheTemplateAsItWas(): void
+    {
+        $this->serviceFor(null)->saveTemplate($this->asset(), DocumentType::CONTRACT, '<p>Avant.</p>', 1);
+        $failing = new class ($this->pdo) extends \Modules\Rental\Repository\RentalTemplateVersionRepository {
+            public function keep(
+                int $assetId,
+                DocumentType $type,
+                string $bodyHtml,
+                ?int $replacedByMemberId,
+                ?int $replacedByAccountId
+            ): void {
+                throw new \RuntimeException('disk full');
+            }
+        };
+
+        try {
+            $this->serviceFor(null, $failing)->saveTemplate($this->asset(), DocumentType::CONTRACT, '<p>Après.</p>', 1);
+            $this->fail('the save should have failed');
+        } catch (\RuntimeException) {
+        }
+
+        // Read from the table: the content service of this process still caches what was rolled back.
+        $stmt = $this->pdo->prepare('SELECT content_value FROM editable_contents WHERE content_key = ?');
+        $stmt->execute([DocumentType::CONTRACT->templateKey($this->assetId)]);
+        $this->assertSame('<p>Avant.</p>', $stmt->fetchColumn());
+    }
+
     /**
      * @return iterable<string, array{string, ?string, bool}>
      */
@@ -341,9 +384,9 @@ class RentalDocumentServiceTest extends TestCase
     ): void {
         $this->serviceFor($account)->saveTemplate($this->asset(), DocumentType::CONTRACT, $body, 1);
 
-        $rows = $this->pdo->query(
-            "SELECT level, description, context FROM event_log WHERE event_type = 'rental_template_foreign_iban'"
-        )->fetchAll(\PDO::FETCH_ASSOC);
+        $stmt = $this->pdo->prepare('SELECT level, description, context FROM event_log WHERE event_type = ?');
+        $stmt->execute(['rental_template_foreign_iban']);
+        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
         $this->assertCount($expected ? 1 : 0, $rows);
         if ($expected) {
             $this->assertSame('security', $rows[0]['level']);
@@ -352,8 +395,10 @@ class RentalDocumentServiceTest extends TestCase
     }
 
     /** The service as public/index.php wires it, over an account with this IBAN. */
-    private function serviceFor(?string $accountIban): RentalDocumentService
-    {
+    private function serviceFor(
+        ?string $accountIban,
+        ?\Modules\Rental\Repository\RentalTemplateVersionRepository $versions = null
+    ): RentalDocumentService {
         $payments = $this->createStub(\Modules\Rental\Service\RentalPaymentService::class);
         $payments->method('accountIbanFor')->willReturn($accountIban);
 
@@ -372,7 +417,7 @@ class RentalDocumentServiceTest extends TestCase
             $this->storagePath,
             null,
             $payments,
-            new \Modules\Rental\Repository\RentalTemplateVersionRepository($this->pdo)
+            $versions ?? new \Modules\Rental\Repository\RentalTemplateVersionRepository($this->pdo)
         );
     }
 

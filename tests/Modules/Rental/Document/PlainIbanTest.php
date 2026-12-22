@@ -23,6 +23,8 @@ class PlainIbanTest extends TestCase
             '<p>BE68 5390 0754 7034</p><p>BE71 0961 2345 6769</p>',
             ['BE68539007547034', 'BE71096123456769'],
         ];
+        yield 'broken over two source lines' => ["<p>BE68\n5390 0754 7034</p>", ['BE68539007547034']];
+        yield 'a Turkish one' => ['TR33 0006 1005 1978 6457 8413 26', ['TR330006100519786457841326']];
         yield 'wrong checksum' => ['BE68 5390 0754 7035', []];
         yield 'a phone number and a reference' => ['+32 495 11 22 33, réf. LOC-K7Q2M4', []];
         yield 'the keyword' => ['{{ iban }}', []];

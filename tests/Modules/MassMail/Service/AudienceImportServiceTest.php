@@ -69,9 +69,9 @@ class AudienceImportServiceTest extends TestCase
     public function testTheJournalSaysWhichMembersTheTiersColumnReached(): void
     {
         [$year, $own, $other] = $this->seedSections();
-        $this->animateur('CHEF', 'chef@example.test', $year, $own);
-        $mine = $this->animé('100', $year, $own);
-        $elsewhere = $this->animé('200', $year, $other);
+        $this->staffMember('CHEF', 'chef@example.test', $year, $own);
+        $mine = $this->identifiedMember('100', $year, $own);
+        $elsewhere = $this->identifiedMember('200', $year, $other);
         $former = $this->createMember('300');
 
         $path = $this->writeXlsx([['Tiers'], ['100'], ['200'], ['300'], ['100']]);
@@ -90,8 +90,8 @@ class AudienceImportServiceTest extends TestCase
     public function testAFileOfOnesOwnSectionIsAnOrdinaryLine(): void
     {
         [$year, $own] = $this->seedSections();
-        $this->animateur('CHEF', 'chef@example.test', $year, $own);
-        $mine = $this->animé('100', $year, $own);
+        $this->staffMember('CHEF', 'chef@example.test', $year, $own);
+        $mine = $this->identifiedMember('100', $year, $own);
 
         $path = $this->writeXlsx([['Tiers'], ['100']]);
         $this->service->import($path, 'f.xlsx', 7, 'chef@example.test');
@@ -132,30 +132,29 @@ class AudienceImportServiceTest extends TestCase
     private function seedSections(): array
     {
         [$label, $start, $end] = DatabaseTestHelper::scoutYear();
-        $this->pdo->exec(
-            'INSERT INTO scout_years (label, start_date, end_date, is_current) '
-                . "VALUES ('{$label}', '{$start}', '{$end}', 1)"
-        );
+        $this->pdo->prepare(
+            'INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES (?, ?, ?, 1)'
+        )->execute([$label, $start, $end]);
         $year = (int) $this->pdo->lastInsertId();
-        $this->pdo->exec("INSERT INTO age_branches (desk_code, label, sort_order) VALUES ('LOU', 'Louveteaux', 1)");
+        $this->pdo->prepare('INSERT INTO age_branches (desk_code, label, sort_order) VALUES (?, ?, 1)')
+            ->execute(['LOU', 'Louveteaux']);
         $branch = (int) $this->pdo->lastInsertId();
         $sections = [];
+        $insert = $this->pdo->prepare('INSERT INTO sections (desk_code, age_branch_id, name) VALUES (?, ?, ?)');
         foreach (['LOU01', 'LOU02'] as $code) {
-            $this->pdo->exec(
-                "INSERT INTO sections (desk_code, age_branch_id, name) VALUES ('{$code}', {$branch}, '{$code}')"
-            );
+            $insert->execute([$code, $branch, $code]);
             $sections[] = (int) $this->pdo->lastInsertId();
         }
 
         return [$year, $sections[0], $sections[1]];
     }
 
-    private function animateur(string $deskId, string $email, int $year, int $sectionId): int
+    private function staffMember(string $deskId, string $email, int $year, int $sectionId): int
     {
         return $this->member($deskId, $email, $year, $sectionId, 'chief');
     }
 
-    private function animé(string $deskId, int $year, int $sectionId): int
+    private function identifiedMember(string $deskId, int $year, int $sectionId): int
     {
         return $this->member($deskId, 'famille-' . $deskId . '@example.test', $year, $sectionId, 'identified');
     }

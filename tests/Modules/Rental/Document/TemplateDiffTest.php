@@ -45,6 +45,13 @@ class TemplateDiffTest extends TestCase
         );
     }
 
+    public function testALineBreakInTheSourceChangesNothing(): void
+    {
+        $diff = TemplateDiff::lines("<p>Payez sous\n10 jours.</p>", '<p>Payez sous 10 jours.</p>');
+
+        $this->assertSame([['kind' => 'same', 'text' => 'Payez sous 10 jours.']], $diff);
+    }
+
     public function testVeryLongTextsAreShownWhole(): void
     {
         $long = str_repeat('<p>x</p>', 801);

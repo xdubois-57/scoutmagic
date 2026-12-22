@@ -22,6 +22,20 @@ class RentalTemplateVersionRepository
     {
     }
 
+    /**
+     * Runs a template save holding the asset's row, as one transaction: the
+     * text in force, its replacement and the kept version are read and
+     * written together, one save after the other.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public function serialised(int $assetId, callable $work): mixed
+    {
+        return AssetLock::run($this->pdo, $assetId, $work);
+    }
+
     public function keep(
         int $assetId,
         DocumentType $type,
@@ -29,8 +43,8 @@ class RentalTemplateVersionRepository
         ?int $replacedByMemberId,
         ?int $replacedByAccountId
     ): void {
-        // Delete then insert: one statement for MariaDB and SQLite alike
-        // does not exist for an upsert.
+        // Delete then insert, inside the caller's serialised(): one upsert
+        // statement for MariaDB and SQLite alike does not exist.
         $delete = $this->pdo->prepare(
             'DELETE FROM rental_template_versions WHERE asset_id = ? AND document_type = ?'
         );
