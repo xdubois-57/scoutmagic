@@ -433,7 +433,11 @@ class AccountSecurityAlertService
             // the shape of account phishing. They go to the site themselves.
             'site_address' => \Core\Mail\Template\EmailFrame::displayAddress($baseUrl),
             'account_url' => $baseUrl . $change->reviewPath(),
-            'review_page' => $change->concernsSuperAdmins() ? 'la page « Comptes superadmin »' : '« Mon compte »',
+            'review_page' => match (true) {
+                $change->concernsSuperAdmins() => 'la page « Comptes superadmin »',
+                $change->concernsRequest() => 'la page de suivi de votre demande',
+                default => '« Mon compte »',
+            },
         ]);
 
         $this->mailService->send(

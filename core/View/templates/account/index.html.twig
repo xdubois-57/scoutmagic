@@ -348,6 +348,12 @@
                 une alerte pour un ajout que vous n'avez pas fait. Vous pourrez toujours vous reconnecter
                 avec le lien envoyé par e-mail.
             </p>
+            {# Issue #1915: accepted and said — the personal calendar feed has
+               a token of its own, which the gesture below does not revoke. #}
+            <p class="text-body-secondary small mb-3">
+                Le lien de votre calendrier personnel reste valable. Vous pouvez le renouveler depuis la
+                <a href="/calendar">page Calendrier</a>.
+            </p>
             {# Issue #1531: a confirmed secondary address signs in on its
                own, with the member's role, so the gesture below leaves it
                standing. Listed rather than removed: it is often the other
@@ -380,7 +386,7 @@
                 {% endfor %}
             {% endif %}
             <form method="post" action="/account/sign-out-everywhere"
-                  data-confirm="Déconnecter partout ? Toutes vos sessions seront fermées, y compris celle-ci, vos clés numériques retirées{% if has_password %}, votre mot de passe supprimé, sauf si vous avez coché « Conserver mon mot de passe »,{% endif %} et vos appareils synchronisés et de notification déconnectés. Vous vous reconnecterez avec le lien envoyé par e-mail.">
+                  data-confirm="Déconnecter partout ? Toutes vos sessions seront fermées, y compris celle-ci, vos clés numériques retirées{% if has_password %}, votre mot de passe supprimé, sauf si vous avez coché « Conserver mon mot de passe »,{% endif %} et vos appareils synchronisés et de notification déconnectés. Le lien de votre calendrier personnel reste valable (renouvelable depuis la page Calendrier). Vous vous reconnecterez avec le lien envoyé par e-mail.">
                 {{ csrf_field()|raw }}
                 {% if has_password %}
                     <div class="form-check mb-3">

@@ -377,6 +377,14 @@ class NotificationService
                 if ($account !== null && !$account->isActive) {
                     continue;
                 }
+                // And an account that would no longer pass the login gate
+                // (issue #1915): its address was removed from the record, or
+                // its family left the unit. Nothing is written, and the push
+                // devices it left behind are removed there and then.
+                if ($account !== null && $this->isShutOut($account, $authorizationYears)) {
+                    $this->removeDevicesOfShutOutAccounts([$userAccountId]);
+                    continue;
+                }
                 $role = $this->resolveRole($userAccountId, $authorizationYears, $account);
                 if (!$this->isRoleAllowed($role, $type->roleMin)) {
                     continue;
@@ -1263,6 +1271,69 @@ class NotificationService
     }
 
     /**
+     * Whether this account would be refused at the login page (issue #1915):
+     * the same question SessionRevalidator asks of an open session. False
+     * when this service was built without role resolution, like
+     * resolveRole()'s « no role information ».
+     */
+    private function isShutOut(UserAccount $account, ?AuthorizationYears $years): bool
+    {
+        return $this->roleResolver !== null
+            && $years !== null
+            && !$this->roleResolver->isEmailAuthorizedToLoginAcrossYears($account->email, $years);
+    }
+
+    /**
+     * @param list<int> $userAccountIds
+     * @return int how many devices went
+     */
+    private function removeDevicesOfShutOutAccounts(array $userAccountIds): int
+    {
+        $removed = 0;
+        $accounts = [];
+        foreach ($userAccountIds as $userAccountId) {
+            $count = $this->pushSubscriptionRepository->deleteAllForUser($userAccountId);
+            if ($count > 0) {
+                $removed += $count;
+                $accounts[] = $userAccountId;
+            }
+        }
+        if ($removed > 0) {
+            $this->journalService->log(
+                'core',
+                'push_devices_removed_no_access',
+                'security',
+                'Appareils de notification retirés de comptes qui ne peuvent plus se connecter',
+                ['user_account_ids' => $accounts, 'push_devices_removed' => $removed],
+                null
+            );
+        }
+
+        return $removed;
+    }
+
+    /**
+     * The push devices of every account that can no longer sign in (issue
+     * #1915), removed — the daily task that also clears the ones already
+     * orphaned before it existed.
+     *
+     * @return int how many devices went
+     */
+    public function pruneDevicesOfShutOutAccounts(): int
+    {
+        $years = $this->authorizationYears();
+        $shutOut = [];
+        foreach (array_keys($this->pushSubscriptionRepository->findUserAccountIdsWithSubscription()) as $id) {
+            $account = $this->findAccountSafely($id);
+            if ($account !== null && $this->isShutOut($account, $years)) {
+                $shutOut[] = $id;
+            }
+        }
+
+        return $this->removeDevicesOfShutOutAccounts($shutOut);
+    }
+
+    /**
      * The account's current role, or null when this service was built
      * without RoleResolver/ScoutYearService (the documented narrow-test
      * degradation — see the class docblock) or when the account itself is
@@ -1396,12 +1467,12 @@ class NotificationService
             : [];
 
         foreach ($this->userAccountRepository->findAllIds() as $userAccountId) {
-            $account = null;
-            if ($type->mustLeaveSite) {
-                $account = $this->findAccountSafely($userAccountId);
-                if ($account === null || !$account->isActive) {
-                    continue;
-                }
+            $account = $this->findAccountSafely($userAccountId);
+            if ($account !== null && $this->isShutOut($account, $authorizationYears)) {
+                continue;
+            }
+            if ($type->mustLeaveSite && ($account === null || !$account->isActive)) {
+                continue;
             }
 
             $role = $this->resolveRole($userAccountId, $authorizationYears, $account);

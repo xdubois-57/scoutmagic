@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\Registration\Service;
 
 use Core\Journal\JournalService;
+use Core\Member\MemberEmailService;
 use Core\Member\MemberEmail;
 use Core\Member\MemberEmailRepository;
 use Modules\Registration\Repository\DecisionAuthor;
@@ -38,7 +39,8 @@ class MigrationService
         private RegistrationRequestRepository $requestRepository,
         private RegistrationSecondaryEmailRepository $secondaryEmailRepository,
         private MemberEmailRepository $memberEmailRepository,
-        private JournalService $journalService
+        private JournalService $journalService,
+        private ?MemberEmailService $memberEmails = null
     ) {
     }
 
@@ -75,6 +77,7 @@ class MigrationService
         }
 
         $this->pdo->beginTransaction();
+        $added = [];
         try {
             foreach ($this->secondaryEmailRepository->findByRequest($requestId) as $secondaryEmail) {
                 if (!$secondaryEmail->isValid()) {
@@ -89,6 +92,7 @@ class MigrationService
                         null,
                         null
                     );
+                    $added[] = $secondaryEmail->email;
                 }
             }
 
@@ -105,6 +109,11 @@ class MigrationService
         } catch (\Throwable $e) {
             $this->pdo->rollBack();
             throw $e;
+        }
+
+        // After the commit: an alert about a rolled-back address would be false.
+        foreach ($added as $address) {
+            $this->memberEmails?->reportAddressAdded($memberId, $address);
         }
 
         $this->journalService->log(

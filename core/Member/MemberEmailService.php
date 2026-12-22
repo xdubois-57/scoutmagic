@@ -497,6 +497,16 @@ class MemberEmailService
     }
 
     /**
+     * An address reached a member's record by another door than addEmail()
+     * (a registration request encoded, issue #1915): the member's current
+     * addresses are told, as they are for one added from the record.
+     */
+    public function reportAddressAdded(int $memberId, string $newAddress): void
+    {
+        $this->alertCurrentAddresses([$memberId], $newAddress, null, AccountSecurityChange::SecondaryEmailAdded);
+    }
+
+    /**
      * The current addresses (MemberService::currentAddressesOf()) of the
      * members in $memberIds other than $newAddress, deduplicated, and the
      * account that acted, are told that $newAddress was added, confirmed

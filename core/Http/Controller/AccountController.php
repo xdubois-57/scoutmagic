@@ -610,7 +610,8 @@ class AccountController extends AbstractController
             'Déconnexion partout effectuée : sessions fermées, clés numériques retirées'
                 . ($removePassword ? ', mot de passe retiré' : '')
                 . ', appareils synchronisés et appareils de notification déconnectés. '
-                . 'Reconnectez-vous avec le lien envoyé par e-mail'
+                . 'Le lien de votre calendrier personnel reste valable : renouvelez-le depuis la page '
+                . 'Calendrier. Reconnectez-vous avec le lien envoyé par e-mail'
                 . ($removePassword ? ' (vous pourrez ensuite définir un nouveau mot de passe)' : '')
                 . '.'
         );

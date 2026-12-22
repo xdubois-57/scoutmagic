@@ -13,7 +13,10 @@ use Core\Mail\MailException;
 use Core\Mail\MailService;
 use Core\Mail\MailPurpose;
 use Core\Mail\Template\EmailTemplateRenderer;
+use Core\Security\AccountSecurityAlertService;
+use Core\Security\AccountSecurityChange;
 use Core\Security\CapabilityToken;
+use Modules\Registration\Repository\RegistrationRequestRepository;
 use Modules\Registration\Repository\RegistrationSecondaryEmail;
 use Modules\Registration\Repository\RegistrationSecondaryEmailRepository;
 
@@ -53,7 +56,11 @@ class SecondaryEmailService
         private JournalService $journalService,
         private string $baseUrl,
         private string $siteName,
-        private ConfirmationSendLimiter $confirmationSendLimiter
+        private ConfirmationSendLimiter $confirmationSendLimiter,
+        // Trailing and optional, like every late collaborator here: without
+        // them no alert is sent. Production wires both (issue #1915).
+        private ?AccountSecurityAlertService $securityAlerts = null,
+        private ?RegistrationRequestRepository $requests = null
     ) {
     }
 
@@ -90,7 +97,8 @@ class SecondaryEmailService
     public function addEmailReporting(
         int $requestId,
         string $rawEmail,
-        string $childFirstName = ''
+        string $childFirstName = '',
+        ?int $actorId = null
     ): SecondaryEmailAddition {
         $normalized = strtolower(trim($rawEmail));
         if (filter_var($normalized, FILTER_VALIDATE_EMAIL) === false) {
@@ -112,10 +120,12 @@ class SecondaryEmailService
             $this->journalService->log(
                 'registration',
                 'registration_secondary_email_added',
-                'info',
+                'security',
                 'Adresse email secondaire ajoutée',
-                ['request_id' => $requestId, 'secondary_email_id' => $row->id]
+                ['request_id' => $requestId, 'secondary_email_id' => $row->id],
+                $actorId
             );
+            $this->alertContact($requestId, $row->email, $actorId, AccountSecurityChange::RequestEmailAdded);
         }
 
         return new SecondaryEmailAddition($row, $confirmationSent);
@@ -212,12 +222,43 @@ class SecondaryEmailService
         $this->journalService->log(
             'registration',
             'registration_secondary_email_confirmed',
-            'info',
+            'security',
             'Adresse email secondaire confirmée',
             ['request_id' => $row->registrationRequestId, 'secondary_email_id' => $emailId]
         );
+        // Nobody is signed in on this page: the link is the proof.
+        $this->alertContact(
+            $row->registrationRequestId,
+            $row->email,
+            null,
+            AccountSecurityChange::RequestEmailConfirmed
+        );
 
         return true;
+    }
+
+    /**
+     * The request's own address is told a second one was added or confirmed
+     * (issue #1915). Never fails the change: AccountSecurityAlertService
+     * swallows its failures, and a failure to read the request is too.
+     */
+    private function alertContact(
+        int $requestId,
+        string $newAddress,
+        ?int $actorId,
+        AccountSecurityChange $change
+    ): void {
+        if ($this->securityAlerts === null || $this->requests === null) {
+            return;
+        }
+        try {
+            $contact = $this->requests->findById($requestId)?->email;
+        } catch (\Throwable) {
+            return;
+        }
+        if ($contact !== null) {
+            $this->securityAlerts->reportToAddresses([$contact], $actorId, $change, $newAddress);
+        }
     }
 
     /**

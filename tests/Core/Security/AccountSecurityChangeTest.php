@@ -83,9 +83,13 @@ final class AccountSecurityChangeTest extends TestCase
                 true
             );
             $this->assertSame($aboutOperators, $change->concernsSuperAdmins(), $change->value);
-            $this->assertSame($aboutOperators ? '/config/superadmins' : '/account', $change->reviewPath());
+            $aboutRequest = $change->concernsRequest();
+            $this->assertSame(
+                $aboutOperators ? '/config/superadmins' : ($aboutRequest ? '/inscriptions/suivi' : '/account'),
+                $change->reviewPath()
+            );
             $this->assertStringContainsString(
-                $aboutOperators ? 'comptes superadmin' : '« Mon compte »',
+                $aboutOperators ? 'comptes superadmin' : ($aboutRequest ? 'suivi de votre demande' : '« Mon compte »'),
                 $change->advice(),
                 $change->value
             );
@@ -108,6 +112,8 @@ final class AccountSecurityChangeTest extends TestCase
                 'secondary_email_added',
                 'secondary_email_confirmed',
                 'secondary_email_reactivated',
+                'request_email_added',
+                'request_email_confirmed',
                 'push_device_added',
                 'super_admin_granted',
                 'super_admin_revoked',

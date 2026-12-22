@@ -537,6 +537,8 @@ class NotificationServiceTest extends TestCase
         $corruptedUserId = (int) $this->pdo->lastInsertId();
 
         $healthyUserId = $this->createUserAccount();
+        // An account that can still sign in: without it, issue #1915 skips it.
+        $this->pdo->exec('UPDATE user_accounts SET is_super_admin = 1 WHERE id = ' . $healthyUserId);
 
         $service->dispatch('test_module.for_everyone', [
             ['userAccountId' => $corruptedUserId, 'memberId' => null],
@@ -545,6 +547,72 @@ class NotificationServiceTest extends TestCase
 
         $this->assertCount(0, $this->notificationRepository->findByUserAccountId($corruptedUserId));
         $this->assertCount(1, $this->notificationRepository->findByUserAccountId($healthyUserId));
+    }
+
+    /**
+     * Issue #1915: an account that would be refused at the login page (its
+     * address removed from the record, or its family gone) gets nothing from
+     * a dispatch, and keeps no push device.
+     */
+    public function testAnAccountThatCanNoLongerSignInGetsNothingAndLosesItsPushDevices(): void
+    {
+        $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) "
+            . "VALUES ('2025-2026', '2025-09-01', '2026-08-31', 1)");
+        $service = $this->serviceWithLoginGate();
+        $goneId = $this->createUserAccount();
+        $stillId = $this->createUserAccount();
+        $this->pdo->exec('UPDATE user_accounts SET is_super_admin = 1 WHERE id = ' . $stillId);
+        $this->subscriptionRepository->create($goneId, 'https://push.example/gone', 'auth', 'p256');
+        $this->subscriptionRepository->create($stillId, 'https://push.example/still', 'auth', 'p256');
+
+        $service->dispatch('test_module.for_everyone', [
+            ['userAccountId' => $goneId, 'memberId' => null],
+            ['userAccountId' => $stillId, 'memberId' => null],
+        ], ['title' => 'T', 'body' => 'B']);
+
+        $this->assertCount(0, $this->notificationRepository->findByUserAccountId($goneId));
+        $this->assertCount(1, $this->notificationRepository->findByUserAccountId($stillId));
+        $this->assertSame([$stillId], array_keys($this->subscriptionRepository->findUserAccountIdsWithSubscription()));
+    }
+
+    public function testTheDailySweepRemovesOnlyTheDevicesOfAccountsThatCanNoLongerSignIn(): void
+    {
+        $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) "
+            . "VALUES ('2025-2026', '2025-09-01', '2026-08-31', 1)");
+        $service = $this->serviceWithLoginGate();
+        $goneId = $this->createUserAccount();
+        $stillId = $this->createUserAccount();
+        $this->pdo->exec('UPDATE user_accounts SET is_super_admin = 1 WHERE id = ' . $stillId);
+        $this->subscriptionRepository->create($goneId, 'https://push.example/gone', 'auth', 'p256');
+        $this->subscriptionRepository->create($stillId, 'https://push.example/still', 'auth', 'p256');
+
+        $this->assertSame(1, $service->pruneDevicesOfShutOutAccounts());
+        $this->assertSame([$stillId], array_keys($this->subscriptionRepository->findUserAccountIdsWithSubscription()));
+        $this->assertSame(0, $service->pruneDevicesOfShutOutAccounts());
+    }
+
+    private function serviceWithLoginGate(): NotificationService
+    {
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $service = new NotificationService(
+            $this->notificationRepository,
+            $this->subscriptionRepository,
+            $this->preferenceRepository,
+            $this->webPush,
+            $this->settingService,
+            new JournalService(new JournalRepository($this->pdo)),
+            new SchedulerService($this->schedulerRepository),
+            $this->userAccountRepository,
+            new RoleResolver(new MemberYearRepository($this->pdo), $encryption, $this->pdo),
+            new \Core\Config\ScoutYearService($this->pdo)
+        );
+        $service->registerModuleTypes('test_module', [[
+            'id' => 'test_module.for_everyone',
+            'label' => 'L', 'description' => 'D', 'group' => 'G', 'role_min' => 'identified',
+            'channels' => ['in_app' => 'default_on', 'push' => 'default_on', 'email' => 'default_off'],
+        ]]);
+
+        return $service;
     }
 
     // --- channelEnabled() ---

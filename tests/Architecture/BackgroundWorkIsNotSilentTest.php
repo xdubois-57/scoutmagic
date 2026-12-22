@@ -81,6 +81,8 @@ class BackgroundWorkIsNotSilentTest extends TestCase
             => 'core/File/Task/EncryptStoredDocumentsHandler.php',
         'modules/rental/src/Task/EncryptDocumentsHandler.php' => 'core/File/Task/EncryptStoredDocumentsHandler.php',
         'core/Notification/Task/SendNotificationsHandler.php' => 'core/Notification/NotificationService.php',
+        'core/Notification/Task/PruneShutOutPushDevicesHandler.php'
+            => 'core/Notification/NotificationService.php',
         // The RGPD retention purge (IT-04): each pass, each erasure and
         // each refusal is journaled by the purge and the engine it drives.
         'core/Privacy/Task/PurgeFormerMembersHandler.php' => 'core/Privacy/Retention/RetentionPurge.php',

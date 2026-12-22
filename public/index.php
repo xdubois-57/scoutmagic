@@ -4477,6 +4477,15 @@ $schedulerService->seed(
     new DateTimeImmutable()
 );
 
+// Same bootstrap for the removal of the push devices of accounts that can no
+// longer sign in (issue #1915).
+$schedulerService->seed(
+    'core',
+    \Core\Notification\Task\PruneShutOutPushDevicesHandler::TASK_KEY,
+    \Core\Notification\Task\PruneShutOutPushDevicesHandler::REFERENCE,
+    new DateTimeImmutable()
+);
+
 // Same bootstrap for the purge of spent password-reset tokens (Core\Security\
 // Task\PurgeExpiredPasswordResetTokensHandler, issue #1257).
 $schedulerService->seed(
@@ -13296,6 +13305,8 @@ if ($isEnabled('registration')) {
         new \Modules\Registration\Service\ConfirmationSendLimiter(
             new \Modules\Registration\Repository\ConfirmationSendRepository($pdo)
         ),
+        $accountSecurityAlertService,
+        $registrationRequestRepo
     );
     $registrationTrackingService = new \Modules\Registration\Service\TrackingService(
         $registrationRequestRepo,
@@ -13390,7 +13401,8 @@ if ($isEnabled('registration')) {
         $registrationRequestRepo,
         $registrationSecondaryEmailRepo,
         $memberEmailRepository,
-        $journalService
+        $journalService,
+        $memberEmailService
     );
     $registrationReconciliation = new \Modules\Registration\Service\ReconciliationService(
         $registrationImportedMemberRepo,
