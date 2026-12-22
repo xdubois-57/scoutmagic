@@ -1533,6 +1533,36 @@ class ResponseServiceTest extends TestCase
         $this->assertSame('10', $this->responseRepository->getValues($updated->id)[$field->id]);
     }
 
+    /** Nor a journal that the same database refuses too. */
+    public function testAJournalThatFailsTooNeverCostsTheSavedEdit(): void
+    {
+        [$field, $responseId, $finance] = $this->payingResponseOfOneAdult();
+        $this->pdo->exec(
+            'ALTER TABLE news_form_responses RENAME COLUMN confirmation_amount_cents TO gone_amount_cents'
+        );
+        $this->mailService->expects($this->never())->method('send');
+        $journal = $this->createStub(JournalService::class);
+        $journal->method('log')->willThrowException(new \PDOException('database gone'));
+        $logged = ini_set('error_log', '/dev/null');
+
+        try {
+            $updated = $this->payingService($finance, $journal)->update(
+                $this->responseRepository->findById($responseId),
+                $this->form(),
+                [$field],
+                'a@test.com',
+                [$field->id => '10'],
+                null,
+                1,
+                $this->article
+            );
+        } finally {
+            ini_set('error_log', $logged === false ? '' : $logged);
+        }
+
+        $this->assertSame('10', $this->responseRepository->getValues($updated->id)[$field->id]);
+    }
+
     public function testAFailureOfTheSubmissionsRecordNeverCostsTheSubmission(): void
     {
         $this->makeFormPaying();

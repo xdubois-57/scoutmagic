@@ -1020,9 +1020,16 @@ class ResponseService
                 ],
                 $response->userAccountId
             );
-        } catch (\PDOException) {
+        } catch (\Throwable $journalFailure) {
             // The journal goes through the database that has just refused:
-            // nobody left to tell, and the saved response stands.
+            // the saved response stands, and the line goes to the PHP log
+            // instead (SchedulerRunner::journalSafely()'s fallback).
+            error_log(sprintf(
+                'ScoutMagic news: could not journal confirmation_record_failed for response %d (%s, then %s)',
+                $response->id,
+                $e::class,
+                $journalFailure::class
+            ));
         }
     }
 
