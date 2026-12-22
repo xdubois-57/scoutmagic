@@ -3175,7 +3175,7 @@ class RentalManagementController extends AbstractController
 
         return $this->render('@rental/management/calendar.html.twig', [
             'asset' => $asset,
-            'breadcrumb_current' => 'Calendrier',
+            'breadcrumb_current' => 'Disponibilité',
             'breadcrumb_trail' => $this->assetSubPageTrail($asset),
             'calendar' => $this->gridBuilder->build(
                 $window->year,
@@ -3360,15 +3360,6 @@ class RentalManagementController extends AbstractController
             'meter_fees' => $this->meterFees($asset->id),
             'inventory_template' => $this->stayService?->inventoryTemplateFor($asset->id) ?? [],
             'inventory_kinds' => InventoryKind::cases(),
-            // Calendar publication (§6.30). With the module off there is
-            // nothing to publish onto, and the section says so.
-            'calendar_available' => $this->calendarDirectory !== null,
-            // Labels resolved by the calendar module itself
-            // (Api\CalendarDirectoryInterface): a section calendar has no
-            // name of its own, so rendering `calendar.name` gave a list
-            // of blank options with only "Animateurs" readable.
-            'calendars' => $this->calendarDirectory?->selectableCalendars() ?? [],
-            'publish_from_options' => PublishFrom::all(),
             'csrf_token' => CsrfGuard::generateToken(),
             'nav_page' => 'templates',
         ]);
@@ -3691,6 +3682,37 @@ class RentalManagementController extends AbstractController
     }
 
     /**
+     * GET /mes-locations/{slug}/visibilite — where the asset's occupancy
+     * shows outside this space (issue #1988).
+     *
+     * @param array<string, string> $params
+     */
+    public function visibility(Request $request, array $params): Response
+    {
+        $asset = $this->manageableAsset($params);
+        if ($asset === null) {
+            return $this->notFound();
+        }
+
+        return $this->render('@rental/management/visibility.html.twig', [
+            'asset' => $asset,
+            'breadcrumb_current' => 'Visibilité',
+            'breadcrumb_trail' => $this->assetSubPageTrail($asset),
+            // Calendar publication (§6.30). With the module off there is
+            // nothing to publish onto, and the section says so.
+            'calendar_available' => $this->calendarDirectory !== null,
+            // Labels resolved by the calendar module itself
+            // (Api\CalendarDirectoryInterface): a section calendar has no
+            // name of its own, so rendering `calendar.name` gave a list
+            // of blank options with only "Animateurs" readable.
+            'calendars' => $this->calendarDirectory?->selectableCalendars() ?? [],
+            'publish_from_options' => PublishFrom::all(),
+            'csrf_token' => CsrfGuard::generateToken(),
+            'nav_page' => 'visibility',
+        ]);
+    }
+
+    /**
      * POST /mes-locations/calendrier-publication — where this asset's
      * occupancy is published (§6.30).
      *
@@ -3707,6 +3729,17 @@ class RentalManagementController extends AbstractController
             return $this->notFound();
         }
 
+        $visibilityUrl = '/mes-locations/' . $asset->slug . '/visibilite';
+
+        // The page hides the rest of the form then, so whatever it posted is
+        // no new choice: the saved calendars and starting point stay.
+        if ($request->getBody('publication_enabled') === null) {
+            $this->assetRepository->stopCalendarPublication($asset->id);
+            FlashMessage::set('success', 'Publication désactivée.');
+
+            return $this->redirect($visibilityUrl);
+        }
+
         // Several, not one: a hall is very often both the unit's business
         // and one section's, and the old single choice meant the other
         // group simply never saw it. Cross-checked against the calendars
@@ -3718,35 +3751,33 @@ class RentalManagementController extends AbstractController
         );
         $postedCalendarIds = IntegerInput::idList((array) ($request->getBody('calendar_ids') ?? []));
         if ($postedCalendarIds === null) {
-            throw new RentalException('Un des calendriers choisis n\'est pas valide.');
+            FlashMessage::set('error', 'Un des calendriers choisis n\'est pas valide.');
+
+            return $this->redirect($visibilityUrl);
         }
         $calendarIds = array_values(array_intersect($postedCalendarIds, $existingIds));
-        $enabled = $request->getBody('publication_enabled') !== null;
 
-        if ($enabled && $calendarIds === []) {
+        if ($calendarIds === []) {
             // Half-configured is worse than off: an asset that says
             // "publish" but has nowhere to publish to looks like it works.
             FlashMessage::set('error', 'Choisissez au moins un calendrier sur lequel publier cette occupation.');
 
-            return $this->redirect('/mes-locations/' . $asset->slug . '/gabarits');
+            return $this->redirect($visibilityUrl);
         }
 
         $this->assetRepository->saveCalendarPublication(
             $asset->id,
-            $enabled,
+            true,
             $calendarIds,
-            PublishFrom::tryFrom((string) $request->getBody('publish_from', '')) ?? PublishFrom::CONFIRMATION
+            PublishFrom::tryFrom((string) $request->getBody('publish_from', '')) ?? $asset->calendarPublishFrom
         );
 
         FlashMessage::set(
             'success',
-            $enabled
-                ? "Publication activée. L'occupation apparaît comme événement calculé : rien n'est écrit dans le "
-                    . "calendrier."
-                : 'Publication désactivée.'
+            "Publication activée. L'occupation apparaît comme événement calculé : rien n'est écrit dans le calendrier."
         );
 
-        return $this->redirect('/mes-locations/' . $asset->slug . '/gabarits');
+        return $this->redirect($visibilityUrl);
     }
 
     /**

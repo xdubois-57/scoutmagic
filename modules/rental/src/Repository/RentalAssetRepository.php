@@ -429,6 +429,17 @@ class RentalAssetRepository
     }
 
     /**
+     * Stops publishing, and keeps the calendars and the starting point as
+     * they were, so publishing again finds them (issue #1988).
+     */
+    public function stopCalendarPublication(int $assetId): void
+    {
+        $this->pdo->prepare(
+            'UPDATE rental_assets SET calendar_publication_enabled = 0, updated_at = ? WHERE id = ?'
+        )->execute([(new \DateTimeImmutable())->format('Y-m-d H:i:s'), $assetId]);
+    }
+
+    /**
      * The calendars each of $assetIds publishes onto — **one query for the
      * whole set**, never one per asset.
      *
