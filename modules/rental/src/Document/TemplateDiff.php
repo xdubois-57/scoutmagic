@@ -78,7 +78,7 @@ final class TemplateDiff
     /** @return list<string> */
     private static function paragraphs(string $html): array
     {
-        $broken = (string) preg_replace('~<\s*(?:br|/p|/div|/li|/tr|/h[1-6])\b[^>]*>~i', "\n", $html);
+        $broken = (string) preg_replace('~<\s*(?:br|/p|/div|/li|/td|/th|/tr|/h[1-6])\b[^>]*>~i', "\n", $html);
         $text = html_entity_decode(strip_tags($broken), ENT_QUOTES | ENT_HTML5, 'UTF-8');
 
         $lines = [];

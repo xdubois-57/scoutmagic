@@ -28,6 +28,23 @@ class TemplateDiffTest extends TestCase
         );
     }
 
+    public function testTableCellsAreComparedOneByOne(): void
+    {
+        $diff = TemplateDiff::lines(
+            '<table><tr><td>Caution</td><td>500 €</td></tr></table>',
+            '<table><tr><td>Caution</td><td>600 €</td></tr></table>'
+        );
+
+        $this->assertSame(
+            [
+                ['kind' => 'same', 'text' => 'Caution'],
+                ['kind' => 'removed', 'text' => '500 €'],
+                ['kind' => 'added', 'text' => '600 €'],
+            ],
+            $diff
+        );
+    }
+
     public function testVeryLongTextsAreShownWhole(): void
     {
         $long = str_repeat('<p>x</p>', 801);
