@@ -182,6 +182,41 @@ final class RestoreArchiveCheckTest extends TestCase
         );
     }
 
+    /**
+     * The older ZipCrypto proves a password on ONE byte and seals nothing:
+     * only the checksum of the decompressed bytes tells a wrong one apart.
+     */
+    public function testAWrongZipCryptoPasswordThatPassesTheOneByteProofIsStillRefused(): void
+    {
+        $path = $this->tempPath();
+        $zip = new \ZipArchive();
+        $zip->open($path, \ZipArchive::CREATE);
+        $zip->addFromString('database.sql', str_repeat("INSERT INTO t VALUES (1);\n", 2000));
+        $this->assertTrue($zip->setEncryptionName('database.sql', \ZipArchive::EM_TRAD_PKWARE, self::PASSWORD));
+        $zip->close();
+
+        // The header is random at each sealing: about one try in 256 passes it.
+        $zip = new \ZipArchive();
+        $zip->open($path, \ZipArchive::RDONLY);
+        $wrong = null;
+        for ($i = 0; $i < 20000 && $wrong === null; $i++) {
+            $zip->setPassword('essai-' . $i);
+            $stream = @$zip->getStream('database.sql');
+            if ($stream !== false) {
+                fclose($stream);
+                $wrong = 'essai-' . $i;
+            }
+        }
+        $zip->close();
+        $this->assertNotNull($wrong);
+
+        RestoreArchiveCheck::assertUploadOpens($path, self::PASSWORD);
+        $this->assertRefused(
+            RestoreArchiveCheck::WRONG_PASSWORD,
+            fn() => RestoreArchiveCheck::assertUploadOpens($path, $wrong)
+        );
+    }
+
     /** The code that does not match the bytes is found at the end of the member, not before. */
     public function testAnEncryptedDatabaseAlteredAfterItsSealingIsRefused(): void
     {

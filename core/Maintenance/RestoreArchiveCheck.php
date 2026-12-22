@@ -35,6 +35,9 @@ final class RestoreArchiveCheck
 
     public const WRONG_PASSWORD = 'Mot de passe ou phrase de passe incorrect.';
 
+    /** The methods that seal a member with an authentication code; ZipCrypto has none. */
+    private const AES_METHODS = [\ZipArchive::EM_AES_128, \ZipArchive::EM_AES_192, \ZipArchive::EM_AES_256];
+
     /** Bytes read at a time while a member is streamed through and discarded. */
     private const READ_BLOCK = 1048576;
 
@@ -158,17 +161,19 @@ final class RestoreArchiveCheck
 
     /**
      * Whether libzip accepts a member read whole, with the password already
-     * set on the archive: its authentication code when it is encrypted, its
-     * checksum when it is not (issue #1924). Nothing is kept of the bytes.
+     * set on the archive: its authentication code when it is AES-encrypted,
+     * its checksum otherwise (issue #1924). Nothing is kept of the bytes.
      *
-     * **An encrypted member is read still compressed.** libzip checks the
+     * **An AES member is read still compressed.** libzip checks the
      * authentication code when the decrypted bytes are exhausted, which the
      * decompressor never does: it stops at the end of its own stream, and an
-     * altered member would be accepted.
+     * altered member would be accepted. Every other member is read
+     * decompressed, because the checksum is taken on what comes out.
      */
     public static function readsToTheEnd(\ZipArchive $zip, string $name): bool
     {
-        $stream = self::isEncrypted($zip, $name)
+        $stat = $zip->statName($name);
+        $stream = $stat !== false && in_array($stat['encryption_method'], self::AES_METHODS, true)
             ? $zip->getStreamName($name, \ZipArchive::FL_COMPRESSED)
             : $zip->getStream($name);
         if ($stream === false) {
