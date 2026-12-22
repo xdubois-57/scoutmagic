@@ -459,6 +459,24 @@ class RgpdPageTest extends TestCase
         $this->assertStringContainsString($kept, $this->makeController()->rgpd(self::get('/rgpd'), [])->getBody());
     }
 
+    /**
+     * The removal works on text already sanitised, so it must never start in
+     * a paragraph and end inside an attribute: what is left of that attribute
+     * would be read as markup.
+     */
+    public function testAnAttributeThatLooksLikeTheEndOfTheParagraphIsNotCutOpen(): void
+    {
+        $text = (new \Core\Security\HtmlSanitizer())->sanitize(
+            '<p>Dernière mise à jour : Date de publication'
+            . '<a href="/cookies" title="</p><img src=x onerror=alert(1)>">.</a></p>'
+        );
+
+        $this->assertSame(
+            $text,
+            PrivacyPolicyVersion::of($text, new \DateTimeImmutable('2025-03-04 08:15:00'))->renderedHtml()
+        );
+    }
+
     /** The placeholder inside a sentence of the unit's is still filled in, and that is the date shown. */
     public function testThePlaceholderInsideASentenceIsStillFilledIn(): void
     {

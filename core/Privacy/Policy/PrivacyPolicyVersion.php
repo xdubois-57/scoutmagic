@@ -25,6 +25,22 @@ final class PrivacyPolicyVersion
     /** How many characters of the hash name the version. */
     public const VERSION_LENGTH = 12;
 
+    /** A space, a non-breaking one, or none, as an editor may leave it. */
+    private const GAP = '(?:\s|&nbsp;|\x{00A0}|\x{202F})*';
+
+    /**
+     * The notice's date paragraph and nothing else: « Dernière mise à jour :
+     * Date de publication », in emphasis or not, with the placeholder or
+     * without it (HtmlSanitizer keeps no `span`, so a saved text carries the
+     * bare words). A fixed grammar on purpose: it removes from text that was
+     * already sanitised, so it must never start in one tag or attribute and
+     * end in another, leaving half of it behind as markup.
+     */
+    private const DATE_PARAGRAPH = '~<p(?: class="text-body-secondary")?>\s*(?:<(?:em|strong|b|i|u)>\s*)*'
+        . 'Dernière mise à jour' . self::GAP . ':' . self::GAP
+        . '(?:<span id="rgpd-last-updated">)?Date de publication(?:</span>)?' . self::GAP . '\.?'
+        . '(?:\s|<br\s*/?>|</(?:em|strong|b|i|u)>)*</p>\s*~u';
+
     /** Where the text came from, for the journal line that announces it. */
     public const ORIGIN_NOTICE = 'notice';
     public const ORIGIN_EDIT = 'edit';
@@ -98,25 +114,7 @@ final class PrivacyPolicyVersion
 
     private function withoutDateParagraph(): string
     {
-        return preg_replace_callback(
-            '~<p(?:\s[^>]*)?>.*?</p>\s*~su',
-            static fn(array $match): string => self::isDateParagraph($match[0]) ? '' : $match[0],
-            $this->bodyHtml
-        ) ?? $this->bodyHtml;
-    }
-
-    /**
-     * The notice's date paragraph and nothing else: « Dernière mise à jour :
-     * Date de publication », whatever wraps the words. HtmlSanitizer keeps no
-     * `span`, so a text saved through it carries them bare, without the
-     * placeholder. A paragraph that says anything more is the unit's own.
-     */
-    private static function isDateParagraph(string $paragraph): bool
-    {
-        $text = html_entity_decode(strip_tags($paragraph), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        $text = trim((string) preg_replace('/[\s\x{00A0}\x{202F}]+/u', ' ', $text));
-
-        return preg_match('/^Dernière mise à jour ?: ?Date de publication ?\.?$/u', $text) === 1;
+        return preg_replace(self::DATE_PARAGRAPH, '', $this->bodyHtml) ?? $this->bodyHtml;
     }
 
     /** The version's date as the page shows it. */
