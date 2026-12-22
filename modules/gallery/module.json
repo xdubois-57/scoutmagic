@@ -320,7 +320,7 @@
       "default_value": "0",
       "type": "boolean",
       "label": "Conserver la vidéo originale",
-      "description": "Garde le fichier vidéo original téléchargeable en plus des versions transcodées."
+      "description": "Garde le fichier vidéo original téléchargeable en plus des versions transcodées. Ce fichier est proposé tel quel : il peut contenir la position où la vidéo a été filmée."
     },
     {
       "key": "gallery_new_album_location_id",
@@ -343,6 +343,10 @@
     {
       "key": "migrate_album_storage",
       "handler": "Modules\\Gallery\\Task\\MigrateAlbumStorageHandler"
+    },
+    {
+      "key": "strip_video_metadata",
+      "handler": "Modules\\Gallery\\Task\\StripVideoMetadataHandler"
     },
     {
       "key": "purge_zip_downloads",

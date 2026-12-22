@@ -239,6 +239,44 @@ final class VideoProcessingServiceTest extends TestCase
         $this->assertGreaterThan(0, filesize($this->directory . '/med.mp4'));
     }
 
+    /** Issue #1937: where a video was filmed never reaches a converted file. */
+    public function testRealBinariesLeaveNoPositionOrTitleInWhatTheyWrite(): void
+    {
+        $this->requireFfmpeg();
+        $source = $this->directory . '/source.mp4';
+        $this->makeVideo($source);
+        $located = $this->directory . '/located.mp4';
+        $result = ShellExecutor::run(sprintf(
+            'ffmpeg -nostdin -y -loglevel error -i %s -c copy -metadata location=+50.8466+004.3528/ '
+                . '-metadata title=Camp %s 2>&1',
+            escapeshellarg($source),
+            escapeshellarg($located)
+        ), 60);
+        $this->assertSame(0, $result['returnCode'], $result['output']);
+        $this->assertStringContainsString('+50.8466', $this->formatTags($located));
+        $service = new VideoProcessingService('video/mp4', 60);
+
+        $service->transcode($located, $this->directory . '/med.mp4', 360);
+        $service->stripMetadata($located, $this->directory . '/stripped.mp4');
+
+        foreach (['med.mp4', 'stripped.mp4'] as $name) {
+            $tags = $this->formatTags($this->directory . '/' . $name);
+            $this->assertStringNotContainsString('+50.8466', $tags, $name);
+            $this->assertStringNotContainsString('Camp', $tags, $name);
+        }
+    }
+
+    private function formatTags(string $path): string
+    {
+        $result = ShellExecutor::run(
+            'ffprobe -v error -show_entries format_tags -of json ' . escapeshellarg($path) . ' 2>&1',
+            60
+        );
+        $this->assertSame(0, $result['returnCode'], $result['output']);
+
+        return $result['output'];
+    }
+
     public function testRealBinariesCutTheOutputAtTheLongestDuration(): void
     {
         $this->requireFfmpeg();
