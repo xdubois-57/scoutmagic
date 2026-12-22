@@ -2069,6 +2069,30 @@ A form's `labels:` is what gives a new issue its starting state, and it
 depends on the label existing — see the last section of this document for
 what happens when it does not.
 
+### The required checks are defined by the pull request itself
+
+`Claude review` and `All checks` are job names in `claude-review.yml` and
+`ci.yml`, both triggered by `pull_request`: the pull request's own copy of
+those files defines them. One that rewrites them can show both green with no
+review and no test.
+
+**Accepted risk, decided by the maintainer on 20 December 2026 (issue
+#1922): documented, not changed.**
+
+- Running the checks from `main`'s copy would stop a workflow fix being
+  tested in its own pull request, and would block every merge the day
+  `main`'s copy is broken (this repository lived it with #262, merged past
+  its required check).
+- Requiring the maintainer's approval on `.github/` is impossible today:
+  agents open their pull requests under the maintainer's account, and GitHub
+  does not let an author approve their own.
+
+The reach is narrow: merging needs write access, so a stranger cannot. The
+case left is an agent, misled or mistaken, weakening a workflow in its own
+pull request. The checks guard against error, not against an author who
+already has write access. Giving agents their own GitHub identity would make
+the approval enforceable (CODEOWNERS is read on the base branch).
+
 ### CODEOWNERS
 
 `.github/CODEOWNERS` must name an account that actually has write access.
@@ -2105,9 +2129,9 @@ a fork. On such a pull request:
   than a workflow — whether it reviews a given fork pull request is its own
   setting, not something this repository controls.
 
-`Claude review` **is** a required status check on `main` — the only one —
-so a pull request from a fork is permanently unmergeable here: the check it
-needs can never report. That is live, not hypothetical, and it is a
+`Claude review` **is** a required status check on `main`, so a pull request
+from a fork that leaves the workflows alone is permanently unmergeable here:
+the check it needs can never report. That is live, not hypothetical, and it is a
 governance decision about accepting outside contributions rather than a
 configuration detail. Reopening the repository to outside contributions
 means revisiting it; `.github/workflows/claude-review.yml` carries the same

@@ -148,6 +148,7 @@ final class HostHealth
             installerLeftovers: self::installerLeftovers($this->publicDir),
             // The web PHP's own: a countersignature runs in a request (#1532).
             siteGhostscript: (new PdfCompressor($this->storagePath . '/temp'))->ghostscriptAvailable(),
+            webCommandsBounded: ShellExecutor::isBounded(),
         );
     }
 
@@ -160,6 +161,7 @@ final class HostHealth
             self::installerFiles($facts->installerLeftovers),
             self::webExecution($facts),
             self::cronExecution($facts),
+            self::commandTimeLimit($facts),
             self::video($facts),
             self::pdfCompression($facts),
             self::pdfTextIsolation($facts),
@@ -366,6 +368,50 @@ final class HostHealth
                 . ' — vérifiée ' . self::ago($cron->probedAt, $facts->measuredAt),
             'Ce PHP fait tourner les tâches de fond, dont la conversion des vidéos.',
             self::shellAsk('le PHP du cron (PHP en ligne de commande)', $cron->shellDeclared, $cron->shellDetail)
+        );
+    }
+
+    /**
+     * Without the `timeout` utility an external command runs to its end,
+     * however long that takes: accepted by the maintainer (#1584), and shown
+     * here so the operator of such a host knows it (#1922). A PHP that can
+     * run nothing at all has its own rows.
+     */
+    private static function commandTimeLimit(HostFacts $facts): HostCheck
+    {
+        $label = 'Limite de temps des commandes externes';
+        $consequence = 'Sans l\'utilitaire « timeout », une conversion vidéo ou le traitement d\'un PDF qui se bloque '
+            . 'n\'est jamais interrompu.';
+        $ask = 'Installer l\'utilitaire « timeout » (paquet « coreutils »), dans le PATH du PHP.';
+        if (!$facts->shellWorks && $facts->cronExecution?->shellWorks !== true) {
+            return new HostCheck(
+                'command_time_limit',
+                $label,
+                HostCheck::STATE_DEGRADED,
+                'Pas vérifié : aucune commande ne peut être lancée',
+                $consequence,
+                $ask
+            );
+        }
+
+        $unbounded = [];
+        if ($facts->shellWorks && !$facts->webCommandsBounded) {
+            $unbounded[] = 'le PHP web';
+        }
+        if ($facts->cronExecution?->shellWorks === true && $facts->cronExecution->commandsBounded === false) {
+            $unbounded[] = 'le PHP du cron';
+        }
+
+        return new HostCheck(
+            'command_time_limit',
+            $label,
+            $unbounded === [] ? HostCheck::STATE_OK : HostCheck::STATE_DEGRADED,
+            $unbounded === []
+                ? 'Aucune commande sans limite de temps constatée'
+                : 'Commandes externes non bornées pour ' . implode(' et ', $unbounded)
+                    . ' : l\'utilitaire « timeout » est absent',
+            $consequence,
+            $ask
         );
     }
 

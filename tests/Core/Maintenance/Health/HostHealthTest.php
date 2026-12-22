@@ -29,8 +29,8 @@ final class HostHealthTest extends TestCase
 
         $this->assertSame(
             [
-                'cron', 'secure_connection', 'installer_files', 'shell_web', 'shell_cron', 'ffmpeg',
-                'pdf_compression', 'pdf_text_isolation', 'pdf_rasterization', 'site_ghostscript', 'archive_encryption',
+                'cron', 'secure_connection', 'installer_files', 'shell_web', 'shell_cron', 'command_time_limit',
+                'ffmpeg', 'pdf_compression', 'pdf_text_isolation', 'pdf_rasterization', 'site_ghostscript', 'archive_encryption',
                 'sodium', 'gd', 'mail', 'php', 'database', 'storage',
             ],
             array_map(static fn(HostCheck $c): string => $c->key, $checks)
@@ -589,6 +589,7 @@ final class HostHealthTest extends TestCase
         ?int $lastInsecureAccessAt = null,
         array $installerLeftovers = [],
         ?bool $siteGhostscript = true,
+        bool $webCommandsBounded = true,
     ): HostFacts {
         return new HostFacts(
             $cron ?? new CronStatus(CronStatus::STATE_ACTIVE, self::NOW - 30, self::NOW - 30, 60, self::NOW),
@@ -609,7 +610,33 @@ final class HostHealthTest extends TestCase
             self::NOW,
             $installerLeftovers,
             $siteGhostscript,
+            $webCommandsBounded,
         );
+    }
+
+    public function testAMissingTimeoutUtilityIsSaidForTheWebPhp(): void
+    {
+        $line = $this->line('command_time_limit', $this->facts(webCommandsBounded: false));
+
+        $this->assertSame(HostCheck::STATE_DEGRADED, $line->state);
+        $this->assertStringContainsString('PHP web', $line->status);
+        $this->assertStringContainsString('timeout', $line->status);
+    }
+
+    public function testAMissingTimeoutUtilityIsSaidForTheCronsPhp(): void
+    {
+        $cron = CronExecutionFacts::parse((string) json_encode(
+            ['commands_bounded' => false, 'shell_works' => true] + self::cron()->toArray()
+        ));
+        $line = $this->line('command_time_limit', $this->facts(cronExecution: $cron));
+
+        $this->assertSame(HostCheck::STATE_DEGRADED, $line->state);
+        $this->assertStringContainsString('PHP du cron', $line->status);
+    }
+
+    public function testCommandsUnderATimeLimitAreNotReported(): void
+    {
+        $this->assertSame(HostCheck::STATE_OK, $this->line('command_time_limit', $this->facts())->state);
     }
 
     /**

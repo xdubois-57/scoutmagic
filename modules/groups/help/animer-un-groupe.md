@@ -38,7 +38,8 @@ La modération se confie **à une adresse de connexion**, pas à une
 fiche de membre : si deux adresses atteignent le même membre, nommer
 l'une ne donne rien à l'autre. Le dernier modérateur ne peut pas
 partir sans successeur ; le Staff d'Unité modère tous les groupes
-d'office.
+d'office. Attention : un modérateur qui n'est pas animateur voit la
+liste de l'unité, pour inviter.
 
 Les messages signalés arrivent sur la page « Signalements » du
 groupe : vous pouvez masquer, ignorer le signalement (ce qui protège
