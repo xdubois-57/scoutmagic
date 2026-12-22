@@ -49,6 +49,30 @@ final class MessageTextTest extends TestCase
         $this->assertSame('', $parts['quoted']);
     }
 
+    /**
+     * A reply written below or between the lines it quotes is shown whole:
+     * folding from the first quote would hide the words after it.
+     */
+    public function testAReplyWrittenBelowItsQuoteIsShownWhole(): void
+    {
+        $bottom = "Le 10/12/2026 à 08:00, 25 SV a écrit :\n> Une question ?\nMa réponse est oui.";
+        $between = "Bonjour,\n> Une question ?\nOui.\n> Une autre ?\nNon.";
+
+        foreach ([$bottom, $between] as $text) {
+            $parts = MessageText::of($text);
+            $this->assertSame($text, $parts['shown']);
+            $this->assertSame('', $parts['quoted']);
+        }
+    }
+
+    public function testAForwardedOriginalFoldsWhole(): void
+    {
+        $parts = MessageText::of("Voir ci-dessous.\n-----Original Message-----\nFrom: 25 SV\nBonjour.");
+
+        $this->assertSame('Voir ci-dessous.', $parts['shown']);
+        $this->assertSame("-----Original Message-----\nFrom: 25 SV\nBonjour.", $parts['quoted']);
+    }
+
     public function testALongMessageKeepsItsEndBehindReadMore(): void
     {
         $lines = array_map(static fn(int $i): string => 'Ligne ' . $i, range(1, MessageText::SHOWN_LINES + 3));

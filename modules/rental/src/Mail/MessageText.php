@@ -44,8 +44,10 @@ final class MessageText
         $quoted = $start === null ? [] : array_slice($lines, $start);
 
         // A message that is all quote — a bare forward — is shown whole:
-        // folding everything would leave an empty bubble.
-        if (trim(implode("\n", $own)) === '') {
+        // folding everything would leave an empty bubble. So is a reply
+        // written below or between the lines it quotes: folding from the
+        // first quote would hide the words written after it.
+        if (trim(implode("\n", $own)) === '' || self::writtenAfterTheQuote($quoted)) {
             $own = $lines;
             $quoted = [];
         }
@@ -79,6 +81,35 @@ final class MessageText
         }
 
         return null;
+    }
+
+    /**
+     * Whether a line after a `>` quote (or after the « … a écrit : » that
+     * introduces one) is no longer quoted: the reply goes on below it. A
+     * forwarded original (« Original Message ») is unquoted by nature and
+     * folds whole.
+     *
+     * @param list<string> $quoted
+     */
+    private static function writtenAfterTheQuote(array $quoted): bool
+    {
+        if ($quoted === [] || preg_match('/^\s*-{2,}/u', $quoted[0]) === 1) {
+            return false;
+        }
+        $rest = $quoted;
+        if (!str_starts_with(trim($rest[0]), '>')) {
+            array_shift($rest);
+            if ($rest !== [] && preg_match(self::QUOTE_START_SECOND_LINE, $rest[0]) === 1) {
+                array_shift($rest);
+            }
+        }
+        foreach ($rest as $line) {
+            if (trim($line) !== '' && !str_starts_with(ltrim($line), '>')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
