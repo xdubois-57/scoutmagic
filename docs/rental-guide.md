@@ -441,17 +441,29 @@ de bord, quelle que soit la configuration des boîtes e-mail. Elle réunit
 l'échange avec le locataire de **cette** réservation, et lui seul, et se
 lit comme une conversation, du plus ancien au plus récent : le locataire
 à gauche, l'unité à droite, avec sous chaque message son auteur et son
-canal — sa page de suivi, un e-mail, la boîte de l'unité. Les e-mails que
-le site envoie tout seul (accusé de réception, décisions, contrat,
-facture, rappels) sont des lignes grises ; « Messages seulement » les
-masque. Un long message se déplie avec « Lire la suite », et ce qu'il
-cite d'un e-mail précédent reste replié. « Non visible par le locataire »
-signale ce que sa page de suivi ne montre pas. Le menu « … » d'un message
-propose « Voir l'original », ses pièces jointes, « Marquer comme non lu »
-et « Détacher ».
+canal — sa page de suivi, un e-mail, la boîte de l'unité. Un e-mail montre
+son sujet, et « Voir » l'ouvre en entier ; ceux que le site envoie tout
+seul (accusé de réception, décisions, contrat, facture, rappels) ne
+montrent que cela. Un long message se déplie avec « Lire la suite », et ce
+qu'il cite d'un e-mail précédent reste replié. Le menu « … » d'un message
+propose, selon le cas, « Voir l'original », ses pièces jointes, « Marquer
+comme non lu » et « Détacher ».
 
-**Vous écrivez au locataire depuis le champ en bas de la page** (« Écrire
-au locataire » sur le tableau de bord y mène) : un e-mail du site, signé
+**Vous décidez, message par message, de ce que voit le locataire.** Un
+œil barré, à côté de la date, marque ce que sa page de suivi ne montre
+pas : d'origine, l'e-mail d'une autre personne, celui dont l'expéditeur
+n'est pas vérifié, un e-mail du site qui n'est pas parti. « Afficher au
+locataire » et « Masquer au locataire », dans le menu « … » de chaque
+message, changent ce choix pour tous les gestionnaires ; il reste jusqu'à
+ce que l'un d'eux en décide autrement, et le locataire n'en est pas
+prévenu. Afficher demande une confirmation, parce qu'il lira tout le
+texte : l'e-mail d'une autre personne lui est présenté comme tel, sans nom
+ni adresse, mais ce qu'elle y a écrit reste lisible. Les pièces jointes ne
+sont jamais montrées. Masquer n'efface rien et ne rappelle pas un e-mail
+déjà reçu. Détacher un message oublie ce choix.
+
+**Vous écrivez au locataire avec le bouton sous le dernier message**
+(« Écrire au locataire » sur le tableau de bord ouvre la même fenêtre) : un e-mail du site, signé
 de votre nom, avec le lien de suivi et, quand une boîte relève les
 réponses, l'adresse de réponse de la réservation, sans pièce jointe — un document passe par « Documents ».
 **Le locataire, lui, écrit depuis sa page de suivi** (« Envoyer un
@@ -459,8 +471,8 @@ message », 2 000 caractères, tant que son lien fonctionne, même après une
 annulation). Sa page lui montre l'échange, « Vos échanges avec nous » :
 ce qu'il a écrit et ce que l'unité lui a écrit, signé du nom d'affichage
 de son auteur, ou de l'unité seule pour un message parti de la boîte de
-l'unité — jamais un message de l'unité adressé à quelqu'un d'autre, ni
-une note interne.
+l'unité — jamais une note interne, ni un message de l'unité adressé à
+quelqu'un d'autre, sauf si vous choisissez de l'afficher.
 
 Un e-mail du site qui n'a pas pu partir est marqué « échec d'envoi »,
 avec un bouton **Renvoyer** : il repart tel qu'il avait été écrit, avec

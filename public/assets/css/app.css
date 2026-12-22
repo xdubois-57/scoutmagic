@@ -393,10 +393,14 @@ td code,
 
 /* What a script reveals must stay reachable where no script runs: with
    JavaScript off, `d-none` no longer hides an element carrying this class
-   (checkbox-reveal.js). */
+   (checkbox-reveal.js). And a control that only a script answers is not
+   offered then. */
 @media (scripting: none) {
     .shown-without-js.d-none {
         display: block !important;
+    }
+    .needs-js {
+        display: none !important;
     }
 }
 
@@ -1534,9 +1538,9 @@ div:has(> #image:focus-visible) .editable-image:not(.news-invalid-target) {
     background: transparent;
 }
 
-/* A booking's thread (#1966): bubbles, the renter's side on the left and
-   the unit's on the right, the site's own e-mails as grey lines between
-   them, what a reply quotes folded under a <details>. The renter's
+/* A booking's thread (#1966, #1998): bubbles, the reader's own side on the
+   right and what they received on the left, an e-mail's subject above its
+   words, what a reply quotes folded under a <details>. The renter's
    tracking page draws it (rental/views/public/_thread_entry.html.twig);
    in app.css because the managers' « Messages » reads the same classes.
    Mobile first: a bubble takes nearly the whole width on a phone. */
@@ -1574,7 +1578,6 @@ div:has(> #image:focus-visible) .editable-image:not(.news-invalid-target) {
     white-space: pre-line;
 }
 .rental-thread-meta,
-.rental-thread-auto,
 .rental-thread-quote {
     font-size: 0.8125rem;
     color: var(--bs-secondary-color);
@@ -1584,13 +1587,23 @@ div:has(> #image:focus-visible) .editable-image:not(.news-invalid-target) {
     flex-wrap: wrap;
     gap: 0.35rem;
 }
-.rental-thread-auto {
-    align-self: center;
-    max-width: 100%;
-    padding: 3px 12px;
-    border-radius: 999px;
-    text-align: center;
-    background: var(--bs-tertiary-bg);
+.rental-thread-subject {
+    display: flex;
+    gap: 0.4rem;
+    font-weight: 600;
+}
+.rental-thread-subject + .rental-thread-text {
+    margin-top: 0.25rem;
+}
+/* « Voir », « Renvoyer »: words among the words, not buttons beside them. */
+.rental-thread-link {
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    font-weight: 400;
+    color: var(--bs-link-color);
+    text-decoration: underline;
 }
 .rental-thread-quote,
 .rental-thread-more {

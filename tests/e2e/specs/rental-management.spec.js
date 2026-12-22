@@ -400,22 +400,15 @@ test.describe('Rentals — running an asset', () => {
         // « Messages » is on every booking (#720, #1966 D8), right after the
         // dashboard, whatever the mailboxes: the booking's own exchange,
         // nothing to sort — and what the site sent the renter is there,
-        // the acknowledgement and the confirmation among it, as grey lines
+        // the acknowledgement and the confirmation among it, in bubbles
         // opened like any message.
         await page.locator('a[href*="/reservations/"][href$="/messages"]').first().click();
         await expect(page).toHaveURL(/\/reservations\/\d+\/messages$/);
-        const sent = page.locator('[data-sent-entry][data-thread-auto]');
+        const sent = page.locator('[data-sent-entry][data-automatic]');
         // A retrying assertion: the page may still be arriving when the
         // URL already matches.
         await expect(sent.nth(1)).toBeVisible();
         await expect(sent.filter({ hasText: 'Votre demande de location' }).first()).toBeVisible();
-        // « Messages seulement » hides them; « Tout » brings them back. The
-        // filter is the script's: it shows only once rental-messages.js ran.
-        await expect(page.locator('[data-thread-filter]')).toBeVisible();
-        await page.getByLabel('Messages seulement').check();
-        await expect(sent.first()).toBeHidden();
-        await page.getByLabel('Tout', { exact: true }).check();
-        await expect(sent.first()).toBeVisible();
         // The dialog's script is deferred: its listener may not be bound
         // yet when Bootstrap already is.
         await page.waitForFunction(() => document.documentElement.classList.contains('mail-message-js'));
@@ -425,6 +418,40 @@ test.describe('Rentals — running an asset', () => {
         await expect(dialog.locator('#mail-message-modal-body')).not.toContainText(/[0-9a-f]{64}/);
         await closeModal(page, 'mail-message-modal', () =>
             dialog.locator('.modal-footer').getByRole('button', { name: 'Fermer' }).click());
+
+        // The last message's menu works on a phone (#1998): nothing lies over
+        // its last entry, which hides the message from the renter and back.
+        const desktop = page.viewportSize();
+        await page.setViewportSize({ width: 390, height: 664 });
+        const last = page.locator('.rental-thread-msg').last();
+        await expect(last.locator('[data-not-visible-to-renter]')).toHaveCount(0);
+        await last.getByRole('button', { name: 'Actions du message' }).click();
+        await last.getByRole('button', { name: 'Masquer au locataire' }).click();
+        await expect(last.locator('[data-not-visible-to-renter]')).toHaveCount(1);
+        // The list was replaced without a reload: the menu still answers.
+        await last.getByRole('button', { name: 'Actions du message' }).click();
+        await last.getByRole('button', { name: 'Afficher au locataire' }).click();
+        expect(await answerConfirmation(page)).toContain('locataire');
+        await expect(last.locator('[data-not-visible-to-renter]')).toHaveCount(0);
+        await page.setViewportSize(desktop);
+
+        // « Écrire au locataire »: cancelled, the words are kept for the next
+        // opening; the dashboard's link opens the same dialog.
+        const openWriting = () => openModal(page, 'write-to-renter-modal', () =>
+            page.locator('[data-write-open]').click());
+        const writing = await openWriting();
+        await writing.getByLabel('Votre message').fill('Les clés sont au numéro 12.');
+        await closeModal(page, 'write-to-renter-modal', () =>
+            writing.getByRole('button', { name: 'Annuler' }).click());
+        await openWriting();
+        await expect(writing.getByLabel('Votre message')).toHaveValue('Les clés sont au numéro 12.');
+        await writing.getByRole('button', { name: 'Envoyer', exact: true }).click();
+        await expect(page.locator('.rental-thread-msg').last()).toContainText('Les clés sont au numéro 12.');
+        await expect(page.locator('#write-to-renter-modal')).toBeHidden();
+        await page.goto(page.url().replace(/\/messages.*$/, ''), { waitUntil: 'load' });
+        await page.locator('a[href$="/messages#ecrire-au-locataire"]').first().click();
+        await expect(page.locator('#write-to-renter-modal').getByLabel('Votre message')).toBeFocused();
+        await page.goto(page.url().replace(/#.*$/, ''), { waitUntil: 'load' });
 
         // « Adresses du locataire » (#720, step 5), folded (#1966, D9):
         // added and removed in place, through the page's own asynchronous

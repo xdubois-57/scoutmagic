@@ -73,11 +73,102 @@ class BookingMailTimelineTest extends TestCase
         $this->assertStringNotContainsString('gardien', $texts);
         $this->assertStringNotContainsString('inconnu', $texts);
         $this->assertStringContainsString('Pouvons-nous arriver à 18h ?', $texts);
-        // The automatic e-mail is its subject, never its body.
+        // The automatic e-mail opens on the text it was sent with (#1998).
         $this->assertSame('Nous avons bien reçu votre demande', $entries[0]['subject']);
         $this->assertTrue($entries[0]['automatic']);
-        $this->assertSame('', $entries[0]['text']);
+        $this->assertSame('Corps automatique', $entries[0]['text']);
+        // A message typed on the site has no subject.
+        $this->assertNull($entries[4]['subject']);
         $this->assertSame(BookingMailTimeline::CHANNEL_PAGE, $entries[4]['channel']);
+    }
+
+    /**
+     * #1998: one decision, read by both views, for each kind of message —
+     * hidden wherever the rule shows it, shown wherever the rule hides it,
+     * and never signed as somebody else.
+     */
+    public function testAManagersDecisionPrevailsOverTheRuleInBothViews(): void
+    {
+        $byRule = array_column(BookingMailTimeline::forManager($this->sources()), 'visible_to_renter', 'key');
+        $reversed = array_map(static fn(bool $visible): bool => !$visible, $byRule);
+        $sources = $this->sources($reversed);
+
+        $manager = array_column(BookingMailTimeline::forManager($sources), null, 'key');
+        $this->assertSame($reversed, array_map(static fn(array $e): bool => $e['visible_to_renter'], $manager));
+        $this->assertSame($byRule, array_map(static fn(array $e): bool => $e['visible_by_rule'], $manager));
+
+        $renter = BookingMailTimeline::forRenter($sources);
+        $this->assertSame(
+            [
+                ['other', BookingMailTimeline::SHARED_FROM_ANOTHER, false],
+                ['unit', BookingMailTimeline::SHARED_TO_ANOTHER, false],
+                ['unit', null, true],
+            ],
+            array_map(static fn(array $e): array => [$e['side'], $e['shared'], $e['undelivered']], $renter)
+        );
+        $texts = implode(' | ', array_column($renter, 'text'));
+        $this->assertStringNotContainsString('draps', $texts);
+        $this->assertStringNotContainsString('sur les clés', $texts);
+    }
+
+    public function testADecisionAboutOneSourceSaysNothingOfTheSameIdElsewhere(): void
+    {
+        $sources = new ThreadSources(
+            [$this->received(3, self::RENTER, '2027-09-01 09:00', 'Par e-mail')],
+            renterMessages: [new RenterMessage(3, 1, 'Par la page', new \DateTimeImmutable('2027-09-02'))],
+            renterAddresses: [self::RENTER],
+            visibilityDecisions: ['page:3' => false]
+        );
+
+        $this->assertSame(['Par e-mail'], array_column(BookingMailTimeline::forRenter($sources), 'text'));
+    }
+
+    /** Shown on purpose, a message nothing vouches for still never says « Vous ». */
+    public function testAnUnverifiedSenderShownOnPurposeIsNotTheRenter(): void
+    {
+        $entry = BookingMailTimeline::forRenter(new ThreadSources(
+            [$this->received(30, self::RENTER, '2027-09-01 09:00', 'Je me présente comme vous', verified: false)],
+            renterAddresses: [self::RENTER],
+            visibilityDecisions: ['inbound:30' => true]
+        ))[0];
+
+        $this->assertSame('other', $entry['side']);
+        $this->assertSame(BookingMailTimeline::SHARED_UNVERIFIED, $entry['shared']);
+    }
+
+    /**
+     * An address the AI taught is the renter's for the managers, not for the
+     * renter's page: the struck-out eye must say so.
+     */
+    public function testTheManagersViewTellsWhatThePageDoesWithAnAddressItDoesNotTrust(): void
+    {
+        $entry = BookingMailTimeline::forManager(new ThreadSources(
+            [$this->received(32, self::TREASURER, '2027-09-01 09:00', 'Bonjour')],
+            renterAddresses: [self::RENTER, self::TREASURER],
+            pageAddresses: [self::RENTER]
+        ))[0];
+
+        $this->assertTrue($entry['from_renter']);
+        $this->assertFalse($entry['visible_to_renter']);
+    }
+
+    /**
+     * The unit's contacts leave the page a while after the stay (#1538): the
+     * e-mail that carried them does not keep them there, even shown on
+     * purpose.
+     */
+    public function testTheContactsOfThePracticalInfoFollowTheirOwnRule(): void
+    {
+        $read = fn(bool $shown): array => BookingMailTimeline::forRenter(new ThreadSources(
+            sent: [$this->sent(15, SentEmail::KIND_PRACTICAL_INFO, SentEmail::STATUS_SENT, '2027-09-01 08:00')],
+            visibilityDecisions: ['sent:15' => true],
+            contactsShown: $shown
+        ))[0];
+
+        $this->assertSame('Corps automatique', $read(true)['text']);
+        $this->assertFalse($read(true)['withheld']);
+        $this->assertSame('', $read(false)['text']);
+        $this->assertTrue($read(false)['withheld']);
     }
 
     public function testAnUnverifiedSenderNeverSpeaksAsTheRenterOnTheirPage(): void
@@ -179,7 +270,8 @@ class BookingMailTimelineTest extends TestCase
         $this->assertInstanceOf(InboundMessage::class, $entries[0]['message']);
     }
 
-    private function sources(): ThreadSources
+    /** @param array<string, bool> $decisions */
+    private function sources(array $decisions = []): ThreadSources
     {
         return new ThreadSources(
             [
@@ -203,7 +295,8 @@ class BookingMailTimelineTest extends TestCase
             [new RenterMessage(3, 1, "Une question\nsur les clés", new \DateTimeImmutable('2027-09-06 08:00'))],
             [self::RENTER, self::TREASURER],
             ['inbound:21', 'page:3'],
-            [12 => 'Marie Dupont']
+            [12 => 'Marie Dupont'],
+            visibilityDecisions: $decisions
         );
     }
 

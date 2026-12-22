@@ -14552,7 +14552,8 @@ if ($isEnabled('rental')) {
                     journalService: $journalService,
                     // The unit-wide « lu » state (#1966, D7), on this path
                     // as on the scheduled one.
-                    unreadMessages: new \Modules\Rental\Repository\RentalUnreadMessageRepository($pdo)
+                    unreadMessages: new \Modules\Rental\Repository\RentalUnreadMessageRepository($pdo),
+                    messageVisibility: new \Modules\Rental\Repository\RentalMessageVisibilityRepository($pdo)
                 )
         );
     }
@@ -14602,6 +14603,7 @@ if ($isEnabled('rental')) {
     $rentalThreadService = new \Modules\Rental\Service\RentalThreadService(
         new \Modules\Rental\Repository\RentalRenterMessageRepository($pdo, $encryptionService),
         new \Modules\Rental\Repository\RentalUnreadMessageRepository($pdo),
+        new \Modules\Rental\Repository\RentalMessageVisibilityRepository($pdo),
         new \Modules\Rental\Repository\RentalSentEmailRepository($pdo, $encryptionService),
         $rentalBookingRepository,
         $rentalBookingMailService,

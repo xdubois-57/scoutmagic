@@ -4,9 +4,8 @@
   else (Booking\BookingPage::MESSAGES; « Courrier » before #1966, D8), as
   the mockup draws it (docs/chantiers/maquettes/locations-parcours-exception.html,
   D9): a conversation, oldest first, that opens at the bottom
-  (rental-messages.js) — the renter on the left, the unit on the right,
-  the site's own e-mails as grey lines that « Messages seulement » hides.
-  One entry is `_thread_entry.html.twig`.
+  (rental-messages.js) — what the unit sent on the right, what it received
+  on the left, all of it, always. One entry is `_thread_entry.html.twig`.
 
   Opening the page reads the renter's messages for the whole unit (D7);
   « Nouveaux messages » marks where the ones unread until now start.
@@ -16,9 +15,10 @@
   adds or removes one; an address a filing taught carries « ajoutée
   automatiquement », and « Détacher » on that message takes it back.
 
-  At the bottom, « Écrire au locataire » (D3), with the wand of #1836 that
-  drafts what the request leaves out — the field the dashboard's button
-  leads to (`#ecrire-au-locataire`).
+  Under the last message, « Écrire au locataire » (D3) opens a dialog
+  (#1998) — the one the dashboard's button leads to
+  (`#ecrire-au-locataire`) — with the wand of #1836 that drafts what the
+  request leaves out.
 
   Every form carries the page's own context (asset, booking, page), so it
   answers through bookingAction() like every other form of the file —
@@ -152,22 +152,6 @@
             </div>
         {% endif %}
 
-        {# « Tout / Messages seulement »: shown by rental-messages.js, which
-           does the hiding — without it, every entry stays in view. #}
-        {# No display utility on the fieldset itself: `d-flex` is !important
-           and would beat `hidden`, showing a filter no script drives. #}
-        <fieldset class="small mb-2 text-end" data-thread-filter hidden>
-            <legend class="visually-hidden">Messages affichés</legend>
-            <div class="form-check form-check-inline me-0">
-                <input type="radio" class="form-check-input" name="thread-filter" id="thread-filter-all" value="all" checked autocomplete="off">
-                <label class="form-check-label" for="thread-filter-all">Tout</label>
-            </div>
-            <div class="form-check form-check-inline me-0">
-                <input type="radio" class="form-check-input" name="thread-filter" id="thread-filter-human" value="human" autocomplete="off">
-                <label class="form-check-label" for="thread-filter-human">Messages seulement</label>
-            </div>
-        </fieldset>
-
         <div data-booking-panel="mail">
             {% if mail_entries is empty %}
                 {% include 'partials/empty_state.html.twig' with {
@@ -191,44 +175,66 @@
 
     {# « Écrire au locataire » (#1966, D3): an e-mail of the module, with
        the booking's reply address; no attachment — a document goes through
-       « Documents ». Not a booking panel: a refresh after an unrelated action
-       (an address added, a message detached) would replace it and lose what
-       is being typed, and sending already reloads the page
-       (`data-async="off"`). Held at the bottom of the screen while the
-       thread scrolls. #}
-    <div class="rental-composer sticky-bottom" data-composer>
+       « Documents ». Under the last message rather than held over the
+       thread, where it covered that message's menu (#1998).
+       The button and its dialog are no booking panel: a refresh after an
+       unrelated action (an address added, a message hidden) would replace
+       them and lose what is being typed, and sending already reloads the
+       page (`data-async="off"`), once (submit-once.js). Without a script the
+       dialog is the end of the page (components.css). #}
+    <div data-thread-end>
         {%- if can_write_to_renter|default(false) %}
-            <form method="post" action="/mes-locations/messages/ecrire" id="ecrire-au-locataire" data-write-to-renter data-async="off">
-                {{ csrf_field()|raw }}
-                <input type="hidden" name="asset_id" value="{{ asset.id }}">
-                <input type="hidden" name="booking_id" value="{{ booking.id }}">
-                <input type="hidden" name="booking_page" value="{{ booking_page.value }}">
-                <div class="d-flex justify-content-between align-items-end gap-2 mb-1">
-                    <label class="form-label mb-0" for="write-to-renter-body">Écrire au locataire</label>
-                    {% if rental_ai|default(false) %}
-                        {# #1836: what the request leaves out, as a draft under
-                           what is already typed — never sent by itself. #}
-                        {% include 'partials/ai_button.html.twig' with {
-                            label: "Écrire un brouillon avec l'IA",
-                            size: 'sm',
-                            data: {'ai-draft': ''},
-                        } only %}
-                    {% endif %}
-                </div>
-                <textarea class="form-control" id="write-to-renter-body" name="body" rows="3" required
-                          maxlength="{{ written_max_length }}" aria-describedby="write-to-renter-help">{{ written_draft|default('') }}</textarea>
-                {% if rental_ai|default(false) %}
-                    <p class="form-text mb-0" data-ai-by hidden>Brouillon écrit par l'IA — relisez et complétez avant d'envoyer.</p>
-                {% endif %}
-                <div class="d-flex flex-wrap gap-2 align-items-center mt-2">
-                    <span class="form-text m-0 me-auto" id="write-to-renter-help">
-                        Part par e-mail à {{ booking.renterEmail }} et s'affiche sur sa page de suivi.
-                    </span>
-                    <button type="submit" class="btn btn-primary btn-sm">Envoyer</button>
-                </div>
-            </form>
+            <div class="d-flex justify-content-end mb-3 needs-js">
+                <button type="button" class="btn btn-primary" data-write-open
+                        data-bs-toggle="modal" data-bs-target="#write-to-renter-modal">
+                    <i class="bi bi-pencil-square" aria-hidden="true"></i> Écrire au locataire
+                </button>
+            </div>
         {% endif -%}
     </div>
+
+    {% if can_write_to_renter|default(false) %}
+        {% embed 'partials/modal.html.twig' with {
+            id: 'write-to-renter-modal', title: 'Écrire au locataire', size: 'lg',
+            asset: asset, booking: booking, booking_page: booking_page,
+            written_max_length: written_max_length, written_draft: written_draft|default(''),
+            rental_ai: rental_ai|default(false),
+        } only %}
+            {% block body %}
+                <form method="post" action="/mes-locations/messages/ecrire" id="ecrire-au-locataire" data-write-to-renter data-async="off" data-submit-once>
+                    {{ csrf_field()|raw }}
+                    <input type="hidden" name="asset_id" value="{{ asset.id }}">
+                    <input type="hidden" name="booking_id" value="{{ booking.id }}">
+                    <input type="hidden" name="booking_page" value="{{ booking_page.value }}">
+                    <div class="d-flex justify-content-between align-items-end gap-2 mb-1">
+                        <label class="form-label mb-0" for="write-to-renter-body">Votre message</label>
+                        {% if rental_ai %}
+                            {# #1836: what the request leaves out, as a draft
+                               under what is already typed — never sent by
+                               itself. #}
+                            {% include 'partials/ai_button.html.twig' with {
+                                label: "Écrire un brouillon avec l'IA",
+                                size: 'sm',
+                                data: {'ai-draft': ''},
+                            } only %}
+                        {% endif %}
+                    </div>
+                    <textarea class="form-control" id="write-to-renter-body" name="body" rows="8" required
+                              maxlength="{{ written_max_length }}" aria-describedby="write-to-renter-help">{{ written_draft }}</textarea>
+                    {% if rental_ai %}
+                        <p class="form-text mb-0" data-ai-by hidden>Brouillon écrit par l'IA — relisez et complétez avant d'envoyer.</p>
+                    {% endif %}
+                    <p class="form-text mb-0" id="write-to-renter-help">
+                        Part par e-mail à {{ booking.renterEmail }} et s'affiche sur sa page de suivi.
+                    </p>
+                </form>
+            {% endblock %}
+            {% block footer %}
+                <button type="button" class="btn btn-outline-secondary needs-js" data-bs-dismiss="modal">Annuler</button>
+                <button type="submit" class="btn btn-primary" form="ecrire-au-locataire">Envoyer</button>
+            {% endblock %}
+        {% endembed %}
+    {% endif %}
 
     {# The page's own reading dialog, the same ids as the inbound mail
        screens' so mail-message-dialog.js opens it: the site's sent mail is
@@ -247,5 +253,6 @@
 
 {% block booking_scripts %}
     <script src="{{ asset('/assets/js/mail-message-dialog.js') }}" defer></script>
+    <script src="{{ asset('/assets/js/submit-once.js') }}" defer></script>
     <script type="module" src="{{ asset('/assets/js/rental-messages.js') }}"></script>
 {% endblock %}

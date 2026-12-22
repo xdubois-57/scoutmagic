@@ -217,10 +217,13 @@ class ModuleManifestTest extends TestCase
      * author, and a « lu » state for the whole unit
      * (`rental_booking_unread_messages`) in place of the per-person one;
      * « Demander une précision » is gone (#1966, lot C).
+     *
+     * 1.63.0 lets a manager show a message to the renter or hide it
+     * (`rental_booking_message_visibility`, #1998).
      */
     public function testTheVersionIncludesPortableUnicodePdfs(): void
     {
-        $this->assertSame('1.62.0', $this->manifest->version);
+        $this->assertSame('1.63.0', $this->manifest->version);
     }
 
     /**
@@ -235,6 +238,7 @@ class ModuleManifestTest extends TestCase
             '/mes-locations/cloturer-non-recouvre',
             '/mes-locations/option',
             '/mes-locations/commentaire',
+            '/mes-locations/messages/visibilite',
             '/mes-locations/modification',
             '/mes-locations/modification-envoyer',
             '/mes-locations/modification-annuler',

@@ -149,7 +149,14 @@ class RentalMessageConsumer implements
          * scheduled synchronisation is where most mail is filed. Null:
          * nothing is ever counted unread.
          */
-        private ?\Modules\Rental\Repository\RentalUnreadMessageRepository $unreadMessages = null
+        private ?\Modules\Rental\Repository\RentalUnreadMessageRepository $unreadMessages = null,
+        /**
+         * What a manager decided about a message on the renter's page
+         * (#1998): void once the message leaves the booking, and no older
+         * decision greets it when it is filed there again. Wired on both
+         * paths, like the « lu » state.
+         */
+        private ?\Modules\Rental\Repository\RentalMessageVisibilityRepository $messageVisibility = null
     ) {
     }
 
@@ -738,6 +745,10 @@ class RentalMessageConsumer implements
             $this->learnFrom($message, $booking);
         }
 
+        if ($link->attachmentId === 0) {
+            $this->forgetVisibility($booking, $message);
+        }
+
         // What the unit sent is no news to its managers.
         if (!$message->isSent() && $link->attachmentId === 0) {
             $this->unreadMarker($booking, $message, 'unread', fn() => $this->unreadMessages?->markUnread(
@@ -835,7 +846,7 @@ class RentalMessageConsumer implements
      * the notification, the attachments and the documents still follow.
      * The booking and the message, never an address.
      *
-     * @param 'read'|'unread' $state
+     * @param 'read'|'unread'|'visibility' $state
      */
     private function unreadMarker(RentalBooking $booking, InboundMessage $message, string $state, \Closure $write): void
     {
@@ -851,7 +862,11 @@ class RentalMessageConsumer implements
                     'rental',
                     'rental_message_marker_not_written',
                     'warning',
-                    'L\'état « ' . ($state === 'read' ? 'lu' : 'non lu') . ' » d\'un message de '
+                    'L\'état « ' . match ($state) {
+                        'read' => 'lu',
+                        'unread' => 'non lu',
+                        'visibility' => 'visible par le locataire',
+                    } . ' » d\'un message de '
                         . $booking->reference . ' n\'a pas pu être enregistré (' . $cause . ').',
                     ['booking_id' => $booking->id, 'message_id' => $message->id]
                 );
@@ -867,6 +882,17 @@ class RentalMessageConsumer implements
                 ));
             }
         }
+    }
+
+    /** What was decided about this message on this booking's page is void (#1998). */
+    private function forgetVisibility(RentalBooking $booking, InboundMessage $message): void
+    {
+        $this->unreadMarker(
+            $booking,
+            $message,
+            'visibility',
+            fn() => $this->messageVisibility?->forget($booking->id, MessageSource::INBOUND, $message->id)
+        );
     }
 
     /**
@@ -1090,8 +1116,9 @@ class RentalMessageConsumer implements
         // manager typed in, or another message taught, stays.
         $this->forgetWhatItTaught($booking, $message);
 
-        // Not this booking's to count any more (#1966, D7).
+        // Not this booking's to count any more (#1966, D7), nor to show.
         if ($link->attachmentId === 0) {
+            $this->forgetVisibility($booking, $message);
             $this->unreadMarker(
                 $booking,
                 $message,

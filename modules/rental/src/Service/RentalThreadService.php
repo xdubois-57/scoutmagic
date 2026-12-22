@@ -19,6 +19,7 @@ use Modules\Rental\Mail\ThreadSources;
 use Modules\Rental\Mail\WrittenBy;
 use Modules\Rental\Repository\RentalAsset;
 use Modules\Rental\Repository\RentalBookingRepository;
+use Modules\Rental\Repository\RentalMessageVisibilityRepository;
 use Modules\Rental\Repository\RentalRenterMessageRepository;
 use Modules\Rental\Repository\RentalSentEmailRepository;
 use Modules\Rental\Repository\RentalUnreadMessageRepository;
@@ -56,6 +57,7 @@ class RentalThreadService
     public function __construct(
         private RentalRenterMessageRepository $renterMessages,
         private RentalUnreadMessageRepository $unread,
+        private RentalMessageVisibilityRepository $visibility,
         private RentalSentEmailRepository $sentEmails,
         private RentalBookingRepository $bookingRepository,
         private RentalBookingMailService $mailService,
@@ -207,7 +209,7 @@ class RentalThreadService
      */
     public function renterThread(RentalBooking $booking, ?\Closure $authorNames = null): array
     {
-        return BookingMailTimeline::forRenter($this->sources($booking, [], $authorNames, forRenter: true));
+        return BookingMailTimeline::forRenter($this->sources($booking, [], $authorNames));
     }
 
     /**
@@ -290,6 +292,64 @@ class RentalThreadService
     }
 
     /**
+     * « Afficher au locataire » / « Masquer au locataire » (#1998): a
+     * manager's decision about one message of this booking's thread, for the
+     * whole team, until one of them changes it. It moves nothing else — no
+     * e-mail, no notification, no « lu » state — and opens no file: the
+     * renter's page has no attachment to show, whatever is decided here.
+     *
+     * Checked and written under the booking's lock, so that two managers
+     * deciding at once leave one decision, the later.
+     *
+     * @throws RentalException not a message of this booking's thread
+     */
+    public function decideVisibility(
+        RentalBooking $booking,
+        MessageSource $source,
+        int $messageId,
+        bool $visible,
+        \DateTimeImmutable $now,
+        ?int $actorMemberId = null
+    ): void {
+        $this->bookingRepository->withBookingLocked(
+            $booking->id,
+            function () use ($booking, $source, $messageId, $visible, $now): void {
+                $this->requireInThread($booking, $source, $messageId);
+                $this->visibility->decide($booking->id, $source, $messageId, $visible, $now);
+            }
+        );
+
+        // Which message and what was decided, never a word of it.
+        $this->journal->log(
+            'rental',
+            'rental_message_visibility_decided',
+            'info',
+            'Message ' . ($visible ? 'affiché au' : 'masqué au') . ' locataire sur la page de suivi de '
+                . $booking->reference,
+            [
+                'booking_id' => $booking->id,
+                'source' => $source->value,
+                'message_id' => $messageId,
+                'visible' => $visible,
+            ],
+            $actorMemberId
+        );
+    }
+
+    /** @throws RentalException */
+    private function requireInThread(RentalBooking $booking, MessageSource $source, int $messageId): void
+    {
+        $belongs = match ($source) {
+            MessageSource::PAGE => $this->renterMessages->belongsTo($booking->id, $messageId),
+            MessageSource::INBOUND => $this->communication?->filedMessage($booking, $messageId) !== null,
+            MessageSource::SENT => $this->sentEmails->findById($messageId)?->bookingId === $booking->id,
+        };
+        if (!$belongs) {
+            throw new RentalException('Ce message n\'appartient pas à cette réservation.');
+        }
+    }
+
+    /**
      * A « lu » state is kept only for what reached the unit about this
      * booking: a page message of its own, or a received e-mail filed under
      * it — never an id taken from the form on another booking's word.
@@ -300,6 +360,7 @@ class RentalThreadService
             MessageSource::PAGE => $this->renterMessages->belongsTo($booking->id, $messageId),
             MessageSource::INBOUND => ($message = $this->communication?->filedMessage($booking, $messageId)) !== null
                 && !$message->isSent(),
+            MessageSource::SENT => false,
         };
         if (!$belongs) {
             throw new RentalException('Ce message n\'appartient pas à cette réservation.');
@@ -315,8 +376,7 @@ class RentalThreadService
         RentalBooking $booking,
         array $documentNames,
         ?\Closure $authorNames,
-        ?array $unreadKeys = null,
-        bool $forRenter = false
+        ?array $unreadKeys = null
     ): ThreadSources {
         $sent = $this->sentEmails->findForBooking($booking->id);
         $written = array_values(array_filter($sent, static fn(SentEmail $e): bool => $e->isWritten()));
@@ -327,14 +387,19 @@ class RentalThreadService
             $sent,
             $documentNames,
             $this->renterMessages->findForBooking($booking->id),
-            $this->renterAddresses($booking, $forRenter ? $received : null),
+            $this->renterAddresses($booking),
             $unreadKeys ?? $this->unread->unreadKeys($booking->id),
-            $authorNames !== null && $written !== [] ? $authorNames($written) : []
+            $authorNames !== null && $written !== [] ? $authorNames($written) : [],
+            // The same for both views (#1998), so that « Non visible par le
+            // locataire » says what the renter's page really does.
+            $this->renterAddresses($booking, $received),
+            $this->visibility->decisionsFor($booking->id),
+            $booking->showsRenterContacts(new \DateTimeImmutable())
         );
     }
 
     /**
-     * The renter's addresses. For the renter's own page ($received given),
+     * The renter's addresses. Those their own page trusts ($received given):
      * not one the AI taught (#1966): its choice of booking was nobody's
      * decision, and a sender it filed here wrongly would show the renter
      * their mail and the unit's replies to them. A typed address, or one

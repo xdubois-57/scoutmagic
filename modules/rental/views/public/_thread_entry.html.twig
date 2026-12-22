@@ -1,57 +1,64 @@
 {#
   One entry of « Vos échanges avec nous » on the renter's tracking page
-  (#1966, lot F), as the mockup draws it
-  (docs/chantiers/maquettes/locations-parcours-exception.html):
+  (#1966, lot F; #1998): a bubble, whoever wrote it. The reader's own side
+  is on the right in blue — « Vous », with the way it came —, what they
+  received on the left in grey, signed with the writer's display name and
+  the unit's name.
 
-  - an e-mail the site wrote by itself is one grey line — its subject and
-    its date, never its body;
-  - a message somebody wrote is a bubble: the renter's on the left, signed
-    « Vous » with the way it came (e-mail, page de suivi), the unit's on the
-    right, signed with the writer's display name and the unit's name.
+  Where a bubble stands and whose words it holds are two questions: only
+  `side == 'renter'` is « Vous ». An e-mail of somebody else, or one nothing
+  vouches for, is here only because a manager chose to show it (`shared`);
+  it says so, and names nobody.
 
   The entry comes from `BookingMailTimeline::forRenter()` (D10), which never
-  hands this page a message of the unit to somebody else nor an internal
-  note. Its text is plain and auto-escaped; what an e-mail reply quotes of
-  the earlier exchange stays folded (`parts`, `Mail\MessageText`), as on
-  the managers' side, and a long message keeps its end behind « Lire la
-  suite ». No address of anybody is ever printed here.
+  hands this page a hidden message, nor an internal note. Its text is plain
+  and auto-escaped. No address of anybody is ever printed here, no
+  attachment named, no internal id: `position` is the entry's place in the
+  list, what « Voir » finds its text by.
 
-  Expects `entry`; `site_name` is a global.
+  Expects `entry` and `position`; `site_name` is a global.
 #}
-{% if entry.automatic %}
-    <div class="rental-thread-auto" data-thread-auto>
-        {{ entry.subject }} · <time datetime="{{ entry.at|iso_date }}">{{ entry.at|date_fr }}</time>
-    </div>
+{% set mine = entry.side == 'renter' %}
+{% if mine %}
+    {% set by = 'Vous · ' ~ (entry.channel == 'page' ? 'page de suivi' : 'e-mail') %}
+{% elseif entry.shared == 'from_another' %}
+    {% set by = "E-mail d'une autre personne, partagé par " ~ site_name %}
+{% elseif entry.shared == 'unverified' %}
+    {% set by = "E-mail à l'expéditeur non vérifié, partagé par " ~ site_name %}
+{% elseif entry.shared == 'to_another' %}
+    {% set by = site_name ~ ' · e-mail à une autre personne' %}
+{% elseif entry.automatic %}
+    {% set by = site_name ~ ' · e-mail automatique' %}
 {% else %}
-    {% set ours = entry.side == 'unit' %}
-    {% set parts = entry.parts %}
-    <div class="rental-thread-msg {{ ours ? 'is-ours' : 'is-theirs' }}" data-thread-message="{{ entry.side }}">
-        <div class="rental-thread-bubble">
-            {%- if parts.shown != '' -%}
-                <div class="rental-thread-text">{{ parts.shown }}</div>
-            {%- else -%}
-                <div class="text-body-secondary fst-italic">Ce message ne contient aucun texte.</div>
-            {%- endif -%}
-            {% if parts.more != '' %}
-                <details class="rental-thread-more">
-                    <summary>Lire la suite</summary>
-                    <div class="rental-thread-text">{{ parts.more }}</div>
-                </details>
-            {% endif %}
-            {% if parts.quoted != '' %}
-                <details class="rental-thread-quote" data-thread-quote>
-                    <summary>{{ parts.quote_intro }} … <span class="link-primary">afficher</span></summary>
-                    <div class="rental-thread-text">{{ parts.quoted }}</div>
-                </details>
-            {% endif %}
-        </div>
-        <div class="rental-thread-meta">
-            {% if ours %}
-                {{ entry.author_name ? entry.author_name ~ ', ' : '' }}{{ site_name }}
-            {% else %}
-                Vous · {{ entry.channel == 'page' ? 'page de suivi' : 'e-mail' }}
-            {% endif %}
-            · <time datetime="{{ entry.at|iso_date }}" title="{{ entry.at|datetime_fr }}">{{ entry.at|date_fr }}</time>
-        </div>
-    </div>
+    {% set by = (entry.author_name ? entry.author_name ~ ', ' : '') ~ site_name %}
 {% endif %}
+{% set opens = entry.subject is not null and entry.text != '' %}
+{% set body_id = 'renter-thread-body-' ~ position %}
+<div class="rental-thread-msg {{ mine ? 'is-ours' : 'is-theirs' }}" data-thread-message="{{ entry.side }}">
+    <div class="rental-thread-bubble">
+        {%- include '@rental/_thread_text.html.twig' with {
+            subject: entry.subject,
+            open: opens ? {
+                id: body_id,
+                title: entry.subject,
+                meta: by ~ ' · ' ~ entry.at|datetime_fr,
+            } : null,
+            parts: entry.automatic ? null : entry.parts,
+            no_open: entry.withheld ? 'son contenu n\'est plus affiché ici' : 'contenu indisponible',
+            empty: 'Ce message ne contient aucun texte.',
+        } only -%}
+    </div>
+    <div class="rental-thread-meta">
+        {{ by }} · <time datetime="{{ entry.at|iso_date }}" title="{{ entry.at|datetime_fr }}">{{ entry.at|date_fr }}</time>
+        {% if entry.undelivered %}
+            · <span data-thread-undelivered>cet e-mail ne vous est pas parvenu</span>
+        {% endif %}
+    </div>
+    {% if opens %}
+        {# Moved into the dialog by mail-message-dialog.js; without a script,
+           an automatic e-mail's text simply follows its subject. #}
+        <div class="d-none mail-message-body{{ entry.automatic ? ' shown-without-js' : '' }}" id="{{ body_id }}">
+            <div class="rental-thread-text">{{ entry.text }}</div>
+        </div>
+    {% endif %}
+</div>

@@ -1842,6 +1842,7 @@ class RentalRequestControllerTest extends TestCase
             new \Modules\Rental\Service\RentalThreadService(
                 new \Modules\Rental\Repository\RentalRenterMessageRepository($this->pdo, $this->encryption),
                 new \Modules\Rental\Repository\RentalUnreadMessageRepository($this->pdo),
+                new \Modules\Rental\Repository\RentalMessageVisibilityRepository($this->pdo),
                 $log,
                 $this->bookingRepository,
                 $this->createStub(\Modules\Rental\Service\RentalBookingMailService::class),

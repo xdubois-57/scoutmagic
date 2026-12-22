@@ -871,6 +871,7 @@ class RentalManagementControllerTest extends TestCase
         $thread = new \Modules\Rental\Service\RentalThreadService(
             new \Modules\Rental\Repository\RentalRenterMessageRepository($this->pdo, $this->encryption),
             new \Modules\Rental\Repository\RentalUnreadMessageRepository($this->pdo),
+            new \Modules\Rental\Repository\RentalMessageVisibilityRepository($this->pdo),
             $log,
             $this->bookingRepository,
             new \Modules\Rental\Service\RentalBookingMailService(
@@ -1912,7 +1913,7 @@ class RentalManagementControllerTest extends TestCase
         $body = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
 
         $this->assertStringContainsString('data-sent-entry=', $body);
-        $this->assertStringContainsString('<div class="rental-thread-auto" data-thread-auto', $body);
+        $this->assertStringContainsString(' data-automatic data-mail-direction="sent">', $body);
         $this->assertStringContainsString('À jeanne@example.be', $body);
         $this->assertStringContainsString('[LOC-A2B3C4] Votre demande de location', $body);
         $this->assertStringContainsString(\Modules\Rental\Mail\SentEmail::MASKED_LINK_LABEL, $body);
@@ -1929,8 +1930,8 @@ class RentalManagementControllerTest extends TestCase
 
         $body = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
 
-        $this->assertStringContainsString('<div class="rental-thread-auto is-failed" data-thread-auto', $body);
-        $this->assertStringContainsString("» — échec d'envoi", $body);
+        $this->assertStringContainsString('<div class="rental-thread-bubble is-failed">', $body);
+        $this->assertStringContainsString("Échec d'envoi ·", $body);
         $this->assertStringContainsString('action="/mes-locations/courrier/renvoyer"', $body);
         $this->assertStringContainsString('name="sent_email_id" value="' . $id . '"', $body);
     }
@@ -2636,10 +2637,15 @@ class RentalManagementControllerTest extends TestCase
 
         $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
         $this->assertMatchesRegularExpression(
-            '#<form method="post" action="/mes-locations/messages/ecrire" id="ecrire-au-locataire" data-write-to-renter data-async="off">#',
+            '#<form method="post" action="/mes-locations/messages/ecrire" id="ecrire-au-locataire" data-write-to-renter data-async="off" data-submit-once>#',
             $page
         );
-        // The field comes after the thread: the page reads down to it.
+        // One form, in the site's dialog, which the button under the thread opens.
+        $this->assertStringContainsString('data-bs-target="#write-to-renter-modal"', $page);
+        $this->assertSame(1, substr_count($page, 'action="/mes-locations/messages/ecrire"'));
+        $this->assertGreaterThan(strpos($page, 'id="write-to-renter-modal"'), strpos($page, 'id="ecrire-au-locataire"'));
+        $this->assertStringNotContainsString('sticky-bottom', $page);
+        // It comes after the thread: the page reads down to it.
         $this->assertGreaterThan(strpos($page, 'data-booking-panel="mail"'), strpos($page, 'id="ecrire-au-locataire"'));
         $this->assertStringNotContainsString('data-ai-draft', $page, 'no wand without the assistant');
     }
@@ -2662,9 +2668,9 @@ class RentalManagementControllerTest extends TestCase
     }
 
     /**
-     * Oldest first; the renter on the left, the unit on the right; the
-     * site's own e-mails as grey lines the filter can hide; and the line
-     * « Nouveaux messages » before what nobody had read — on the very
+     * Oldest first; the renter on the left, the unit on the right, the
+     * site's own e-mails among it, all of it with no filter (#1998); and the
+     * line « Nouveaux messages » before what nobody had read — on the very
      * opening that reads them.
      */
     public function testTheThreadReadsAsAConversation(): void
@@ -2673,7 +2679,7 @@ class RentalManagementControllerTest extends TestCase
 
         $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $mine->id)->getBody();
 
-        $auto = strpos($page, '<div class="rental-thread-auto" data-thread-auto');
+        $auto = strpos($page, ' data-automatic data-mail-direction="sent">');
         $separator = strpos($page, 'data-unread-separator');
         $email = strpos($page, 'data-mail-entry="9" data-mail-direction="received"');
         $written = strpos($page, 'data-renter-message=');
@@ -2683,8 +2689,8 @@ class RentalManagementControllerTest extends TestCase
         $this->assertSame(1, substr_count($page, 'data-unread-separator'));
         $this->assertSame(2, substr_count($page, '<div class="rental-thread-msg is-theirs"'));
         $this->assertStringContainsString('Jeanne Martin · page de suivi ·', $page);
-        $this->assertStringContainsString('data-thread-filter hidden>', $page);
-        $this->assertStringContainsString('Messages seulement', $page);
+        $this->assertSame(1, substr_count($page, '<div class="rental-thread-msg is-ours"'));
+        $this->assertStringNotContainsString('Messages seulement', $page);
 
         $again = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $mine->id)->getBody();
         $this->assertStringNotContainsString('data-unread-separator', $again, 'read on the first opening');
@@ -2713,6 +2719,67 @@ class RentalManagementControllerTest extends TestCase
         );
     }
 
+    /**
+     * #1998: one entry of the menu, the one that changes what the renter
+     * sees now, on every message — the site's own e-mails included.
+     */
+    public function testEachMessageOffersToBeShownOrHidden(): void
+    {
+        [, $mine] = $this->aConversation();
+        $read = fn(): string => (string) $this
+            ->filePage(BookingPage::MESSAGES, 'local-saint-georges', $mine->id)->getBody();
+
+        $page = $read();
+        $this->assertSame(2, substr_count($page, 'Masquer au locataire'));
+        $this->assertSame(1, substr_count($page, 'Afficher au locataire'));
+        $this->assertStringNotContainsString('visibilité automatique', $page);
+        // Showing asks first; hiding does not.
+        $this->assertSame(1, preg_match_all('#data-message-visibility data-confirm="Afficher#', $page));
+
+        $this->post('/mes-locations/messages/visibilite', 'decideMessageVisibility', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $mine->id,
+            'booking_page' => 'messages',
+            'source' => 'inbound',
+            'message_id' => '9',
+            'visible' => '1',
+        ]);
+        $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
+
+        // The same for a colleague.
+        $this->addManager($this->assetId, 'second@test.be');
+        AuthSession::login(2, 'second@test.be', 'identified');
+        $page = $read();
+        $this->assertStringNotContainsString('data-not-visible-to-renter', $page);
+        $this->assertSame(3, substr_count($page, 'Masquer au locataire'));
+    }
+
+    /** Another booking's message, no message, or no choice: refused, and nothing is kept. */
+    public function testAVisibilityFormIsCheckedAgainstTheBooking(): void
+    {
+        [, $mine] = $this->aConversation();
+        $valid = ['source' => 'inbound', 'message_id' => '9', 'visible' => '1'];
+        $refused = [
+            ['message_id' => '8'] + $valid,
+            ['source' => 'comment'] + $valid,
+            ['visible' => ''] + $valid,
+            ['visible' => 'oui'] + $valid,
+        ];
+
+        foreach ($refused as $fields) {
+            $this->post('/mes-locations/messages/visibilite', 'decideMessageVisibility', $fields + [
+                'asset_id' => (string) $this->assetId,
+                'booking_id' => (string) $mine->id,
+            ]);
+            $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+        }
+
+        $this->assertSame(
+            [],
+            (new \Modules\Rental\Repository\RentalMessageVisibilityRepository($this->pdo))->decisionsFor($mine->id)
+        );
+    }
+
     public function testALongMessageIsFoldedAndItsQuoteHidden(): void
     {
         $this->loginAsManager();
@@ -2728,7 +2795,7 @@ class RentalManagementControllerTest extends TestCase
         $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
 
         $this->assertStringContainsString('<summary>Lire la suite</summary>', $page);
-        $this->assertMatchesRegularExpression('#<details class="rental-thread-quote">\s*<summary>Le 3 juin, Locations a écrit :#', $page);
+        $this->assertMatchesRegularExpression('#<details class="rental-thread-quote" data-thread-quote>\s*<summary>Le 3 juin, Locations a écrit :#', $page);
     }
 
     /**
@@ -2946,6 +3013,11 @@ class RentalManagementControllerTest extends TestCase
             ['/mes-locations/messages/ecrire', 'writeToRenter', ['body' => 'Bonjour']],
             ['/mes-locations/messages/marquer-lu', 'markMessageRead', ['source' => 'page', 'message_id' => '1']],
             ['/mes-locations/messages/marquer-non-lu', 'markMessageUnread', ['source' => 'page', 'message_id' => '1']],
+            [
+                '/mes-locations/messages/visibilite',
+                'decideMessageVisibility',
+                ['source' => 'page', 'message_id' => '1', 'visible' => '1'],
+            ],
             ['/mes-locations/option', 'placeOption', ['until' => '2027-06-01T18:00']],
             ['/mes-locations/commentaire', 'addComment', ['body' => 'Interne']],
             [
