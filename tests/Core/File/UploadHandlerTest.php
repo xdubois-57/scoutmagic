@@ -326,6 +326,25 @@ class UploadHandlerTest extends TestCase
         $this->assertSame([], glob($this->tmpDir . '/test/*') ?: []);
     }
 
+    public function testAStoredNameKeepsItsJoinersAndLosesTheOtherInvisibleCharacters(): void
+    {
+        // Persian « letters », spelled with a zero width non-joiner.
+        $persian = "\u{0646}\u{0627}\u{0645}\u{0647}\u{200C}\u{0647}\u{0627}.jpg";
+        $this->assertSame($persian, UploadHandler::boundedOriginalName($persian));
+
+        $family = "\u{1F468}\u{200D}\u{1F467}.png";
+        $this->assertSame($family, UploadHandler::boundedOriginalName($family));
+
+        // Direction controls, a zero width space and a byte order mark go.
+        $this->assertSame(
+            'facturefdp.exe',
+            UploadHandler::boundedOriginalName("\u{FEFF}facture\u{202E}fdp\u{2066}\u{200B}.exe")
+        );
+        $this->assertSame('file', UploadHandler::boundedOriginalName("\u{200C}\u{200D}"));
+        // The cut must not leave the joiners alone either.
+        $this->assertSame('file', UploadHandler::boundedOriginalName(str_repeat("\u{200C}", 255) . 'a'));
+    }
+
     public function testUploadErrorThrowsException(): void
     {
         $this->expectException(UploadException::class);
