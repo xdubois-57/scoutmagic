@@ -576,9 +576,9 @@ class PassageController extends AbstractController
      * POST /passage/membre/{id}/ia — the chief validating, or taking back,
      * what the model read into a family's comment.
      *
-     * A mark of agreement on the sentence shown; the optimiser does not
-     * wait for it (issue #733), it ranks the resolved reading after the
-     * staff's and the family's own choices. There
+     * A mark of agreement on the sentence shown; the optimiser waits for
+     * it (issue #1935), and ranks the confirmed reading after the staff's
+     * and the family's own choices. There
      * is deliberately no way to EDIT the suggestion here — a chief who
      * disagrees writes their own internal note, which is theirs, rather
      * than rewriting a machine's reading into something that then looks
