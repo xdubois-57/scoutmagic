@@ -460,16 +460,33 @@ class RgpdPageTest extends TestCase
     }
 
     /**
-     * The removal works on text already sanitised, so it must never start in
-     * a paragraph and end inside an attribute: what is left of that attribute
-     * would be read as markup.
+     * @return array<string, array{string}>
      */
-    public function testAnAttributeThatLooksLikeTheEndOfTheParagraphIsNotCutOpen(): void
+    public static function attributesThatLookLikeTheDateParagraph(): array
     {
-        $text = (new \Core\Security\HtmlSanitizer())->sanitize(
-            '<p>Dernière mise à jour : Date de publication'
-            . '<a href="/cookies" title="</p><img src=x onerror=alert(1)>">.</a></p>'
-        );
+        $paragraph = '<p>Dernière mise à jour : Date de publication</p>';
+
+        return [
+            'the end of a paragraph, then markup' => [
+                '<p>Dernière mise à jour : Date de publication'
+                . '<a href="/cookies" title="</p><img src=x onerror=alert(1)>">.</a></p>',
+            ],
+            'a whole paragraph in a title' => ['<p><a href="/cookies" title="' . $paragraph . '">Cookies</a></p>'],
+            'a whole paragraph hiding a scheme in a link' => [
+                '<p><a href="' . $paragraph . 'javascript:alert(1)">Cookies</a></p>',
+            ],
+        ];
+    }
+
+    /**
+     * The removal works on text already sanitised, whose attribute values keep
+     * their `<` and `>`: it must take out elements, never characters, or what
+     * is left of an attribute is read as markup or as another address.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('attributesThatLookLikeTheDateParagraph')]
+    public function testNothingIsRemovedFromInsideAnAttribute(string $html): void
+    {
+        $text = (new \Core\Security\HtmlSanitizer())->sanitize($html);
 
         $this->assertSame(
             $text,

@@ -25,21 +25,8 @@ final class PrivacyPolicyVersion
     /** How many characters of the hash name the version. */
     public const VERSION_LENGTH = 12;
 
-    /** A space, a non-breaking one, or none, as an editor may leave it. */
-    private const GAP = '(?:\s|&nbsp;|\x{00A0}|\x{202F})*';
-
-    /**
-     * The notice's date paragraph and nothing else: « Dernière mise à jour :
-     * Date de publication », in emphasis or not, with the placeholder or
-     * without it (HtmlSanitizer keeps no `span`, so a saved text carries the
-     * bare words). A fixed grammar on purpose: it removes from text that was
-     * already sanitised, so it must never start in one tag or attribute and
-     * end in another, leaving half of it behind as markup.
-     */
-    private const DATE_PARAGRAPH = '~<p(?: class="text-body-secondary")?>\s*(?:<(?:em|strong|b|i|u)>\s*)*'
-        . 'Dernière mise à jour' . self::GAP . ':' . self::GAP
-        . '(?:<span id="rgpd-last-updated">)?Date de publication(?:</span>)?' . self::GAP . '\.?'
-        . '(?:\s|<br\s*/?>|</(?:em|strong|b|i|u)>)*</p>\s*~u';
+    /** The only elements the date paragraph may hold around its words. */
+    private const DATE_PARAGRAPH_WRAPPERS = ['em', 'strong', 'b', 'i', 'u', 'br', 'span'];
 
     /** Where the text came from, for the journal line that announces it. */
     public const ORIGIN_NOTICE = 'notice';
@@ -112,9 +99,57 @@ final class PrivacyPolicyVersion
         return str_contains($this->withoutDateParagraph(), PrivacyNotice::LAST_UPDATED_PLACEHOLDER);
     }
 
+    /**
+     * The text without the notice's date paragraph. Found in the parsed
+     * document, never by matching the markup: the serialiser leaves `<` and
+     * `>` in attribute values, so a pattern could remove text from inside an
+     * attribute — and turn a link `HtmlSanitizer` had accepted into one it
+     * would have refused. A text holding no such paragraph comes back byte
+     * for byte.
+     */
     private function withoutDateParagraph(): string
     {
-        return preg_replace(self::DATE_PARAGRAPH, '', $this->bodyHtml) ?? $this->bodyHtml;
+        $document = \Dom\HTMLDocument::createFromString(
+            '<!doctype html><html><head></head><body>' . $this->bodyHtml . '</body></html>',
+            LIBXML_NOERROR,
+            'UTF-8'
+        );
+        $body = $document->body;
+        $dateParagraphs = $body === null ? [] : array_filter(
+            iterator_to_array($body->querySelectorAll('p'), false),
+            self::isDateParagraph(...)
+        );
+        if ($body === null || $dateParagraphs === []) {
+            return $this->bodyHtml;
+        }
+        foreach ($dateParagraphs as $paragraph) {
+            $paragraph->remove();
+        }
+
+        $html = '';
+        foreach ($body->childNodes as $child) {
+            $html .= $document->saveHTML($child);
+        }
+
+        return trim(str_replace('&nbsp;', "\u{00A0}", $html));
+    }
+
+    /**
+     * The notice's date paragraph and nothing else: « Dernière mise à jour :
+     * Date de publication », in emphasis or not, with the placeholder or
+     * without it (`HtmlSanitizer` keeps no `span`, so a saved text carries the
+     * bare words). A paragraph that says anything more is the unit's own.
+     */
+    private static function isDateParagraph(\Dom\Element $paragraph): bool
+    {
+        foreach ($paragraph->querySelectorAll('*') as $element) {
+            if (!in_array($element->localName, self::DATE_PARAGRAPH_WRAPPERS, true)) {
+                return false;
+            }
+        }
+        $words = trim((string) preg_replace('/[\s\x{00A0}\x{202F}]+/u', ' ', (string) $paragraph->textContent));
+
+        return preg_match('/^Dernière mise à jour ?: ?Date de publication ?\.?$/u', $words) === 1;
     }
 
     /** The version's date as the page shows it. */
