@@ -1006,19 +1006,24 @@ class ResponseService
         FormResponse $response,
         \PDOException $e
     ): void {
-        $this->journalService?->log(
-            'news',
-            'confirmation_record_failed',
-            'error',
-            'Le suivi des emails de confirmation d\'une réponse de formulaire n\'a pas pu être lu ou mis à jour',
-            [
-                'article_id' => $article->id,
-                'form_id' => $form->id,
-                'response_id' => $response->id,
-                'error_class' => $e::class,
-            ],
-            $response->userAccountId
-        );
+        try {
+            $this->journalService?->log(
+                'news',
+                'confirmation_record_failed',
+                'error',
+                'Le suivi des emails de confirmation d\'une réponse de formulaire n\'a pas pu être lu ou mis à jour',
+                [
+                    'article_id' => $article->id,
+                    'form_id' => $form->id,
+                    'response_id' => $response->id,
+                    'error_class' => $e::class,
+                ],
+                $response->userAccountId
+            );
+        } catch (\PDOException) {
+            // The journal goes through the database that has just refused:
+            // nobody left to tell, and the saved response stands.
+        }
     }
 
     /**

@@ -1300,6 +1300,22 @@ class ResponseServiceTest extends TestCase
         $this->assertFalse($this->responseRepository->claimConfirmation($responseId, 7200, $interval));
     }
 
+    /** Nor the pause an edit whose message the queue kept still runs (issue #1974). */
+    public function testTheSubmissionsRecordNeverErasesADeferredEditsPause(): void
+    {
+        [, $responseId] = $this->payingResponseOfOneAdult();
+        $interval = ResponseService::CONFIRMATION_MIN_INTERVAL_SECONDS;
+
+        $this->assertTrue($this->responseRepository->claimConfirmation($responseId, 5400, $interval));
+        $this->responseRepository->forgetConfirmationAmount($responseId, 5400);
+        $this->responseRepository->markConfirmationSent($responseId, 3600, false);
+
+        $state = $this->responseRepository->confirmationState($responseId);
+        $this->assertNull($state['amount_cents']);
+        $this->assertNotNull($state['sent_at']);
+        $this->assertFalse($this->responseRepository->claimConfirmation($responseId, 7200, $interval));
+    }
+
     public function testAConfirmationThatDidNotLeaveGivesItsReservationBack(): void
     {
         [$field, $responseId, $finance] = $this->payingResponseOfOneAdult();

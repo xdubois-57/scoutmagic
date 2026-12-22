@@ -424,7 +424,10 @@ class FormResponseRepository
     public function markConfirmationSent(int $responseId, int $amountCents, bool $startsInterval = true): void
     {
         $sql = 'UPDATE news_form_responses SET confirmation_amount_cents = ?, confirmation_sent_at = ? WHERE id = ?'
-            . ($startsInterval ? '' : ' AND confirmation_amount_cents IS NULL');
+            // Both NULL: an edit whose message the queue kept leaves the
+            // amount unknown but its time set (issue #1974), and the
+            // submission's late record must not clear that pause.
+            . ($startsInterval ? '' : ' AND confirmation_amount_cents IS NULL AND confirmation_sent_at IS NULL');
         $stmt = $this->pdo->prepare($sql);
         $stmt->execute([$amountCents, $startsInterval ? date('Y-m-d H:i:s') : null, $responseId]);
     }
