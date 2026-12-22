@@ -11,8 +11,9 @@
 #}
 {% set management_pages = [
     {'key': 'overview', 'url': '/mes-locations/' ~ asset.slug, 'label': "Vue d'ensemble"},
-    {'key': 'calendar', 'url': '/mes-locations/' ~ asset.slug ~ '/calendrier', 'label': 'Calendrier'},
+    {'key': 'calendar', 'url': '/mes-locations/' ~ asset.slug ~ '/calendrier', 'label': 'Disponibilité'},
     {'key': 'bookings', 'url': '/mes-locations/' ~ asset.slug ~ '/reservations', 'label': 'Réservations'},
+    {'key': 'compliance', 'url': '/mes-locations/' ~ asset.slug ~ '/conformite', 'label': 'Conformité'},
     {'key': 'information', 'url': '/mes-locations/' ~ asset.slug ~ '/informations', 'label': 'Informations'},
 ] %}
 {# « Galerie photo » only while the gallery module is on (issue #1891):
@@ -24,7 +25,7 @@
 {% endif %}
 {% set management_pages = management_pages|merge([
     {'key': 'templates', 'url': '/mes-locations/' ~ asset.slug ~ '/gabarits', 'label': 'Gabarits'},
-    {'key': 'compliance', 'url': '/mes-locations/' ~ asset.slug ~ '/conformite', 'label': 'Conformité'},
+    {'key': 'visibility', 'url': '/mes-locations/' ~ asset.slug ~ '/visibilite', 'label': 'Visibilité'},
     {'key': 'settings', 'url': '/mes-locations/' ~ asset.slug ~ '/reglages', 'label': 'Réglages'},
 ]) %}
 {% set pages = [] %}

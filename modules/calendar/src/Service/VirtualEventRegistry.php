@@ -32,8 +32,8 @@ use Modules\Calendar\Api\VirtualEventViewer;
  *
  * **Deduplication is by UID.** The same booking can be published onto two
  * calendars a reader subscribes to, and a reader who sees both must see one
- * event, not two. The provider owns the UID and is told to make it stable;
- * this is where that promise is cashed in.
+ * event, not two. The provider owns the UID and is told to make it stable
+ * and free of the calendar's id; this is where that promise is cashed in.
  */
 class VirtualEventRegistry
 {

@@ -391,6 +391,15 @@ td code,
     padding-bottom: env(safe-area-inset-bottom, 0);
 }
 
+/* What a script reveals must stay reachable where no script runs: with
+   JavaScript off, `d-none` no longer hides an element carrying this class
+   (checkbox-reveal.js). */
+@media (scripting: none) {
+    .shown-without-js.d-none {
+        display: block !important;
+    }
+}
+
 /* ============================================================
    COOKIE BANNER HEIGHT COMPENSATION
    The consent banner (partials/cookie_banner.html.twig) is fixed-bottom

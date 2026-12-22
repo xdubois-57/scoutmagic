@@ -1,5 +1,5 @@
 {% extends 'base.html.twig' %}
-{% block title %}Calendrier — {{ asset.name }} — {{ site_name }}{% endblock %}
+{% block title %}Disponibilité — {{ asset.name }} — {{ site_name }}{% endblock %}
 {#
   The availability grid (partials/month_day_grid.html.twig) is styled by
   components.css, which base.html.twig deliberately does NOT load — it is
@@ -29,7 +29,7 @@
 {% block content %}
     <div class="page-medium">
         {% include 'partials/page_header.html.twig' with {
-            title: 'Calendrier — ' ~ asset.name,
+            title: 'Disponibilité — ' ~ asset.name,
         } only %}
 
         {% include '@rental/management/_nav.html.twig' %}

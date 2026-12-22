@@ -1074,7 +1074,8 @@ CREATE TABLE IF NOT EXISTS rental_documents (
     -- manager chose to countersign the pages without their annotations
     -- (review_flattened 0, confirmed at the countersignature). NULL for a
     -- review copy made before #1947: unflattened, it is never reused — the
-    -- copy is prepared again and reviewed anew.
+    -- copy is prepared again and reviewed anew. 'gs_timeout' (no review copy,
+    -- #1913): Ghostscript ran out of time on this file and is not run again.
     review_source VARCHAR(16) NULL,
 
     -- A contract stops being valid the moment the booking no longer says

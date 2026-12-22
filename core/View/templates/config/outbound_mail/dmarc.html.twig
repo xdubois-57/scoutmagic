@@ -295,7 +295,7 @@
 
             {% if authentication_trend|length > 0 %}
                 <script type="application/json" id="dmarc-trend-data">
-                    {{- authentication_trend|json_encode|raw -}}
+                    {{- authentication_trend|json_encode(constant('JSON_HEX_TAG') b-or constant('JSON_HEX_AMP') b-or constant('JSON_UNESCAPED_UNICODE'))|raw -}}
                 </script>
                 {# The canvas carries NO role, no label and no aria-hidden — bare, like
                    every other chart canvas in this repository. The <details> below is

@@ -183,7 +183,7 @@
             } only %}
             <input type="hidden" id="booked-by-member-id" name="booked_by_member_id"
                    value="{{ submitted.booked_by_member_id }}">
-            <script type="application/json" id="camps-booked-by-members">{{ booked_by_candidates|json_encode|raw }}</script>
+            <script type="application/json" id="camps-booked-by-members">{{ booked_by_candidates|json_encode(constant('JSON_HEX_TAG') b-or constant('JSON_HEX_AMP') b-or constant('JSON_UNESCAPED_UNICODE'))|raw }}</script>
 
             <fieldset class="mb-3">
                 <legend class="form-label">Sections concernées</legend>

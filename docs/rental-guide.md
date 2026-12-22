@@ -126,7 +126,7 @@ estimation, et la vue d'ensemble du bien comme la page du Staff d'U vous le
 signalent. Le champ « Tarif par défaut » suffit pour commencer.
 
 **Pour fermer les demandes quelques semaines** — travaux, absence — posez un
-blocage de dates sur la période depuis le calendrier du bien : les dates
+blocage de dates sur la période depuis la page « Disponibilité » du bien : les dates
 cessent d'être proposées au public. Il n'existe pas d'interrupteur séparé.
 
 ## 5. Une demande arrive
@@ -389,8 +389,11 @@ ferait perdre la saisie sur le chemin du retour.
 
 ## 10. Le calendrier de l'unité
 
-Vous pouvez publier l'occupation d'un bien dans le calendrier de l'unité,
-soit dès la confirmation, soit dès le blocage des dates.
+Sur la page « Visibilité » du bien, vous pouvez publier son occupation
+dans un ou plusieurs calendriers de l'unité, soit dès la confirmation, soit
+dès le blocage des dates. Qui suit plusieurs de ces calendriers par son lien
+d'agenda personnel n'y voit chaque location qu'une fois. En revanche, qui
+s'abonne séparément à deux calendriers peut la voir deux fois.
 
 Un lecteur ordinaire — animateur, parent, visiteur — voit
 `Local Saint-Georges — loué` et **rien d'autre**. Seuls les gestionnaires
@@ -400,7 +403,8 @@ masqué : le détail n'est tout simplement pas construit pour quelqu'un qui
 n'y a pas droit.
 
 Rien n'est recopié dans le calendrier : si vous désactivez la publication,
-l'occupation disparaît d'elle-même.
+l'occupation disparaît d'elle-même. Les calendriers choisis restent en
+mémoire pour la prochaine fois.
 
 ## 10 bis. Ce que le locataire reçoit de vos décisions
 

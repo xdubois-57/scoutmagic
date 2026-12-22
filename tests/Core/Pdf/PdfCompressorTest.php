@@ -385,4 +385,100 @@ class PdfCompressorTest extends TestCase
             }
         };
     }
+
+    /**
+     * #1913: the deadline stops the program itself. A shell between PHP and
+     * it took the signal alone, and the program ran on.
+     */
+    public function testNothingSurvivesACommandThatOverrunsItsTime(): void
+    {
+        $this->requirePgrep();
+        $compressor = new class ($this->tempDirectory, 1) extends PdfCompressor {
+            public function run(string $command): bool
+            {
+                return $this->runWithTimeout($command);
+            }
+        };
+        $seconds = '31.' . random_int(100000, 999999);
+
+        // Redirected, as the Ghostscript commands are: that is what made the shell stay.
+        $this->assertFalse($compressor->run('sleep ' . $seconds . ' > /dev/null 2>&1'));
+
+        $this->assertSame([], $this->processesMatching('sleep ' . $seconds));
+    }
+
+    /** A program that ends during the last wait finished: it is not a timeout. */
+    public function testAProgramThatEndsDuringTheLastWaitIsNotCalledTooSlow(): void
+    {
+        $compressor = new class ($this->tempDirectory, 0) extends PdfCompressor {
+            public function run(string $command): bool
+            {
+                return $this->runWithTimeout($command);
+            }
+        };
+
+        $this->assertTrue($compressor->run('sleep 0.03'));
+    }
+
+    public function testGhostscriptIsKilledOnAPdfThatTakesTooLong(): void
+    {
+        $this->requireGhostscript();
+        $this->requirePgrep();
+        $compressor = new PdfCompressor($this->tempDirectory, 1);
+
+        $this->assertNull($compressor->rewriteForImport($this->nestedFormsPdf(9)));
+
+        $this->assertTrue($compressor->rewriteTimedOut());
+        $this->assertSame([], $this->processesMatching($this->tempDirectory));
+    }
+
+    private function requirePgrep(): void
+    {
+        exec('command -v pgrep 2>/dev/null', $out, $exit);
+        if ($exit !== 0) {
+            $this->markTestSkipped('pgrep not available in this environment.');
+        }
+    }
+
+    /** @return list<string> */
+    private function processesMatching(string $pattern): array
+    {
+        // The shell exec() starts carries the pattern too: the bracket keeps
+        // it from matching itself.
+        exec('pgrep -f ' . escapeshellarg('[' . $pattern[0] . ']' . substr(preg_quote($pattern), 1)), $out);
+
+        return $out;
+    }
+
+    /** A few kilobytes that draw ten times more for each level: form XObjects calling one another. */
+    private function nestedFormsPdf(int $levels): string
+    {
+        $objects = [
+            1 => '<< /Type /Catalog /Pages 2 0 R >>',
+            2 => '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            3 => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R'
+                . ' /Resources << /XObject << /F ' . (4 + $levels) . ' 0 R >> >> >>',
+            4 => "<< /Length 6 >>\nstream\n/F Do\n\nendstream",
+        ];
+        for ($level = 1; $level <= $levels; $level++) {
+            $body = $level === 1 ? '0 0 100 100 re f' : str_repeat('/F Do ', 10);
+            $resources = $level === 1 ? '' : ' /Resources << /XObject << /F ' . (3 + $level) . ' 0 R >> >>';
+            $objects[4 + $level] = '<< /Type /XObject /Subtype /Form /BBox [0 0 200 200]' . $resources
+                . ' /Length ' . strlen($body) . " >>\nstream\n" . $body . "\nendstream";
+        }
+
+        $pdf = "%PDF-1.4\n";
+        $offsets = [];
+        foreach ($objects as $number => $object) {
+            $offsets[$number] = strlen($pdf);
+            $pdf .= $number . " 0 obj\n" . $object . "\nendobj\n";
+        }
+        $xref = strlen($pdf);
+        $pdf .= "xref\n0 " . (count($objects) + 1) . "\n0000000000 65535 f \n";
+        foreach ($offsets as $offset) {
+            $pdf .= sprintf("%010d 00000 n \n", $offset);
+        }
+
+        return $pdf . 'trailer << /Size ' . (count($objects) + 1) . " /Root 1 0 R >>\nstartxref\n" . $xref . "\n%%EOF\n";
+    }
 }

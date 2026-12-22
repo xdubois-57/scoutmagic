@@ -742,6 +742,21 @@
       }
     },
     {
+      "path": "/mes-locations/{slug}/visibilite",
+      "method": "GET",
+      "controller": "Modules\\Rental\\Controller\\RentalManagementController",
+      "action": "visibility",
+      "menu": "espace_animes",
+      "role_min": "identified",
+      "label": "",
+      "breadcrumb": {
+        "label": "Visibilité",
+        "parents": [
+          "Espace membres"
+        ]
+      }
+    },
+    {
       "path": "/mes-locations/{slug}/reglages",
       "method": "GET",
       "controller": "Modules\\Rental\\Controller\\RentalManagementController",
@@ -780,7 +795,7 @@
       "role_min": "identified",
       "label": "",
       "breadcrumb": {
-        "label": "Calendrier",
+        "label": "Disponibilité",
         "parents": [
           "Espace membres"
         ]

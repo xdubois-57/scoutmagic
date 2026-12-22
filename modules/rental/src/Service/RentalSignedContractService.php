@@ -105,6 +105,8 @@ class RentalSignedContractService
     public const REVIEW_BROWSER = 'browser';
     /** Both engines failed: the pages without their annotations, by the manager's choice. */
     public const REVIEW_PAGES = 'pages';
+    /** No review copy: Ghostscript ran out of time on this file, and is not run on it again (#1913). */
+    public const REVIEW_GHOSTSCRIPT_TIMED_OUT = 'gs_timeout';
 
     /**
      * What countersigning a review copy asks the manager to confirm
@@ -1310,11 +1312,17 @@ class RentalSignedContractService
      */
     private function ghostscriptReview(RentalBooking $booking, RentalDocument $copy, string $path): ?array
     {
-        if (!$this->pdfRewriter->ghostscriptAvailable()) {
+        if (
+            $copy->reviewSource === self::REVIEW_GHOSTSCRIPT_TIMED_OUT
+            || !$this->pdfRewriter->ghostscriptAvailable()
+        ) {
             return null;
         }
         $drawn = $this->pdfRewriter->rewriteForImport((string) file_get_contents($path));
         if ($drawn === null) {
+            if ($this->pdfRewriter->rewriteTimedOut()) {
+                $this->documentRepository->noteReviewTimedOut($copy->id, self::REVIEW_GHOSTSCRIPT_TIMED_OUT);
+            }
             $this->noteNotFlattened($copy);
 
             return null;

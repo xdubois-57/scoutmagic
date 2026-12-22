@@ -153,6 +153,21 @@ class HtmlSanitizerTest extends TestCase
         $this->assertStringContainsString('rel="noopener noreferrer"', $result);
     }
 
+    /** Issue #1937: a named target hands the opened page the tab it came from. */
+    public function testANamedTargetAndTheAuthorsRelAreRemoved(): void
+    {
+        $result = $this->sanitizer->sanitize('<a href="https://example.com" target="suite" rel="opener">Link</a>');
+
+        $this->assertSame('<a href="https://example.com">Link</a>', trim($result));
+    }
+
+    public function testAnInternalLinkKeepsNeitherTargetNorRel(): void
+    {
+        $result = $this->sanitizer->sanitize('<a href="/actualites" target="_top" rel="opener">Link</a>');
+
+        $this->assertSame('<a href="/actualites">Link</a>', trim($result));
+    }
+
     public function testDeeplyNestedDisallowedTagsRemoved(): void
     {
         $html = '<p><strong><em><script>alert(1)</script></em></strong></p>';

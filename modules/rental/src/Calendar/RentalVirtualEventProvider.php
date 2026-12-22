@@ -91,8 +91,12 @@ class RentalVirtualEventProvider implements VirtualEventProviderInterface
         $manageableAssetIds = $this->manageableAssetIdsFor($viewer, $assetIds);
 
         $byId = [];
+        // The calendar an asset's events are attributed to: the first this
+        // reader sees. publishableAssetsFor() guarantees there is one.
+        $calendarByAsset = [];
         foreach ($assets as $asset) {
             $byId[$asset->id] = $asset;
+            $calendarByAsset[$asset->id] = $this->visibleCalendarsFor($asset, $viewer)[0];
         }
 
         $now = new \DateTimeImmutable();
@@ -104,23 +108,19 @@ class RentalVirtualEventProvider implements VirtualEventProviderInterface
                 continue;
             }
 
-            // One event PER calendar the asset publishes onto and this
-            // reader sees: a hall on both the unit's calendar and its
-            // section's is genuinely two entries, and the registry keys
-            // events by UID alone, so a single one would be collapsed into
-            // whichever calendar happened to come first.
-            foreach ($this->visibleCalendarsFor($asset, $viewer) as $calendarId) {
-                $event = $this->bookingEvent(
-                    $booking,
-                    $asset,
-                    $calendarId,
-                    in_array($asset->id, $manageableAssetIds, true),
-                    $now
-                );
+            // One stay is ONE event, however many of the reader's calendars
+            // carry it (issue #1988). A feed of a single calendar asks with
+            // that calendar alone, so each still shows the stay.
+            $event = $this->bookingEvent(
+                $booking,
+                $asset,
+                $calendarByAsset[$asset->id],
+                in_array($asset->id, $manageableAssetIds, true),
+                $now
+            );
 
-                if ($event !== null) {
-                    $events[] = $event;
-                }
+            if ($event !== null) {
+                $events[] = $event;
             }
         }
 
@@ -130,14 +130,12 @@ class RentalVirtualEventProvider implements VirtualEventProviderInterface
                 continue;
             }
 
-            foreach ($this->visibleCalendarsFor($asset, $viewer) as $calendarId) {
-                $events[] = $this->blockEvent(
-                    $block,
-                    $asset,
-                    $calendarId,
-                    in_array($asset->id, $manageableAssetIds, true)
-                );
-            }
+            $events[] = $this->blockEvent(
+                $block,
+                $asset,
+                $calendarByAsset[$asset->id],
+                in_array($asset->id, $manageableAssetIds, true)
+            );
         }
 
         return $events;
@@ -255,7 +253,7 @@ class RentalVirtualEventProvider implements VirtualEventProviderInterface
         bool $isCancelled
     ): VirtualEvent {
         return new VirtualEvent(
-            uid: self::bookingUid($booking->id, $calendarId),
+            uid: self::bookingUid($booking->id),
             calendarId: $calendarId,
             title: $asset->name . self::PUBLIC_LET_SUFFIX,
             startDate: $booking->arrivalDate,
@@ -292,7 +290,7 @@ class RentalVirtualEventProvider implements VirtualEventProviderInterface
         $details[] = $booking->renterEmail;
 
         return new VirtualEvent(
-            uid: self::bookingUid($booking->id, $calendarId),
+            uid: self::bookingUid($booking->id),
             calendarId: $calendarId,
             title: $asset->name . ' — ' . $who,
             startDate: $booking->arrivalDate,
@@ -320,7 +318,7 @@ class RentalVirtualEventProvider implements VirtualEventProviderInterface
         bool $viewerManagesAsset
     ): VirtualEvent {
         return new VirtualEvent(
-            uid: self::blockUid($block->id, $calendarId),
+            uid: self::blockUid($block->id),
             calendarId: $calendarId,
             title: $asset->name . self::PUBLIC_BLOCKED_SUFFIX,
             startDate: $block->startDate,
@@ -338,19 +336,20 @@ class RentalVirtualEventProvider implements VirtualEventProviderInterface
     /**
      * The stable UID for a booking (§6.32).
      *
-     * Derived from the booking's own id, so the same stay reaching a reader
-     * through two subscribed calendars is one event rather than two, and a
-     * calendar client updates its copy in place instead of accumulating one
-     * per fetch.
+     * Derived from the booking's own id and nothing else, so a calendar
+     * client updates its copy in place instead of accumulating one per
+     * fetch. **Never from the calendar** (issue #1988): the UID would then
+     * change with the reader's calendars, and one stay would be as many
+     * events as there are calendars carrying it.
      */
-    public static function bookingUid(int $bookingId, int $calendarId): string
+    public static function bookingUid(int $bookingId): string
     {
-        return 'rental-booking-' . $bookingId . '-cal' . $calendarId . '@scoutmagic';
+        return 'rental-booking-' . $bookingId . '@scoutmagic';
     }
 
-    public static function blockUid(int $blockId, int $calendarId): string
+    public static function blockUid(int $blockId): string
     {
-        return 'rental-block-' . $blockId . '-cal' . $calendarId . '@scoutmagic';
+        return 'rental-block-' . $blockId . '@scoutmagic';
     }
 
     private function manageUrl(RentalAsset $asset, RentalBooking $booking): ?string

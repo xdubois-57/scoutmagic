@@ -332,7 +332,7 @@
         version: app_version|default('0.0.0'),
         pushRecipientTag: push_recipient_tag|default(''),
         pushRecipientExpiresAt: push_recipient_expires_at|default(0)
-    }|json_encode|raw }}</script>
+    }|json_encode(constant('JSON_HEX_TAG') b-or constant('JSON_HEX_AMP') b-or constant('JSON_UNESCAPED_UNICODE'))|raw }}</script>
     <script src="{{ asset('/assets/js/offline-cache.js') }}" defer></script>
     <script src="{{ asset('/assets/js/offline-nav.js') }}" defer></script>
     <script src="{{ asset('/assets/js/offline-prefetch.js') }}" defer></script>
@@ -404,7 +404,7 @@
        above, and the reason the search needs no network at all.
        type="application/json" so it never executes and needs no CSP
        nonce. #}
-    <script type="application/json" id="help-search-index">{{ help_search_index|default([])|json_encode|raw }}</script>
+    <script type="application/json" id="help-search-index">{{ help_search_index|default([])|json_encode(constant('JSON_HEX_TAG') b-or constant('JSON_HEX_AMP') b-or constant('JSON_UNESCAPED_UNICODE'))|raw }}</script>
     {% include 'partials/help_panel.html.twig' %}
     <script src="{{ asset('/assets/js/help-panel.js') }}" defer></script>
     <script src="{{ asset('/assets/js/help-search.js') }}" defer></script>

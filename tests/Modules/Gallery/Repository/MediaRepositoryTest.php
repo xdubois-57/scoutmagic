@@ -219,4 +219,28 @@ class MediaRepositoryTest extends TestCase
 
         $this->assertNull($this->repository->findById($id));
     }
+
+    /** Issue #1937: the walk over the converted videos, oldest first, past a cursor. */
+    public function testConvertedVideosAfterAreDoneVideosPastTheCursorUpToTheLimit(): void
+    {
+        $create = fn(string $type): int => $this->repository->create($this->albumId, $type, $this->fileId, 0, null);
+        $done = function (int $id): int {
+            $this->repository->markVideoDone($id, 't.jpg', 'm.mp4', null, null, 640, 360, 2);
+
+            return $id;
+        };
+        $first = $done($create(Media::TYPE_VIDEO));
+        $create(Media::TYPE_VIDEO); // still pending
+        $this->repository->markPhotoDone($create(Media::TYPE_PHOTO), 't.jpg', 'm.jpg', 'l.jpg', 1, 1);
+        $second = $done($create(Media::TYPE_VIDEO));
+        $third = $done($create(Media::TYPE_VIDEO));
+        $ids = fn(int $after, int $limit): array => array_map(
+            static fn(Media $media): int => $media->id,
+            $this->repository->findConvertedVideosAfter($after, $limit)
+        );
+
+        $this->assertSame([$first, $second], $ids(0, 2));
+        $this->assertSame([$second, $third], $ids($first, 5));
+        $this->assertSame([], $ids($third, 5));
+    }
 }

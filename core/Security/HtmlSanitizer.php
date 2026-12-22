@@ -265,10 +265,29 @@ class HtmlSanitizer
             return;
         }
 
-        // Force rel on <a> with target="_blank"
-        if ($tagName === 'a' && $element->getAttribute('target') === '_blank') {
-            $element->setAttribute('rel', 'noopener noreferrer');
+        if ($tagName === 'a') {
+            $this->isolateLink($element);
         }
+    }
+
+    /**
+     * The only target a link may name is `_blank`, and `rel` is written
+     * here, never kept from the author (issue #1937): a link with a named
+     * target hands the page it opens the tab it came from, which that page
+     * can then send to a false sign-in screen. A link that opens in the same
+     * tab gives no such access and carries neither.
+     */
+    private function isolateLink(\Dom\Element $element): void
+    {
+        if (strtolower(trim((string) $element->getAttribute('target'))) !== '_blank') {
+            $element->removeAttribute('target');
+            $element->removeAttribute('rel');
+
+            return;
+        }
+
+        $element->setAttribute('target', '_blank');
+        $element->setAttribute('rel', 'noopener noreferrer');
     }
 
     /**

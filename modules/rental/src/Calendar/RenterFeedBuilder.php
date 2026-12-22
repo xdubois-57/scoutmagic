@@ -51,13 +51,10 @@ class RenterFeedBuilder
         bool $showsEmergencyPhone = false
     ): VirtualEvent {
         return new VirtualEvent(
-            // The same UID the calendar provider would give this booking
-            // on THIS feed, on purpose: if a renter somehow ends up with
-            // both, one booking is one event (§6.32). The provider keys its
-            // UIDs by calendar because an asset publishes onto several and
-            // the registry keys events by UID alone — here the calendar is
-            // 0, the same value used just below, so the two agree.
-            uid: RentalVirtualEventProvider::bookingUid($booking->id, 0),
+            // This feed's own UID, not the one the unit's calendars give
+            // the booking: renters are already subscribed under it, and
+            // another would replace the entry they hold (issue #1988).
+            uid: self::uid($booking->id),
             // No calendar to belong to — this feed IS the calendar. Zero
             // rather than a made-up id, so nothing can mistake it for a
             // real one.
@@ -80,6 +77,11 @@ class RenterFeedBuilder
             // later leaves them having planned around it.
             isTentative: !$booking->status->firmlyOccupiesTheAsset()
         );
+    }
+
+    public static function uid(int $bookingId): string
+    {
+        return 'rental-booking-' . $bookingId . '-cal0@scoutmagic';
     }
 
     public function calendarName(RentalBooking $booking): string

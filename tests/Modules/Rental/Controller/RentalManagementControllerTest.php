@@ -9497,6 +9497,204 @@ class RentalManagementControllerTest extends TestCase
         $this->assertNotNull($this->stayService->latestSettlement($booking->id));
     }
 
+    // ── Visibilité (issue #1988) ────────────────────────────────────────
+
+    private function withCalendars(int ...$ids): void
+    {
+        $directory = $this->createStub(\Modules\Calendar\Api\CalendarDirectoryInterface::class);
+        $directory->method('selectableCalendars')->willReturn(array_map(
+            static fn(int $id) => new \Modules\Calendar\Api\SelectableCalendar($id, 'Calendrier ' . $id, false),
+            $ids
+        ));
+        (new \ReflectionProperty(RentalManagementController::class, 'calendarDirectory'))
+            ->setValue($this->controller, $directory);
+    }
+
+    /** Dispatched with the action and the role `module.json` declares, not ones written here. */
+    private function visibilityResponse(string $slug = 'local-saint-georges'): Response
+    {
+        $path = '/mes-locations/{slug}/visibilite';
+        $route = self::declaredRoute($path);
+        $router = new Router();
+        $router->addRoute(
+            'GET',
+            $path,
+            RentalManagementController::class,
+            (string) $route['action'],
+            (string) $route['role_min']
+        );
+
+        return $this->dispatch(
+            $router,
+            new Request('GET', '/mes-locations/' . $slug . '/visibilite', [], [], [], [])
+        );
+    }
+
+    /** @param array<string, mixed> $fields */
+    private function savePublication(array $fields, ?int $assetId = null): Response
+    {
+        return $this->post('/mes-locations/calendrier-publication', 'saveCalendarPublication', [
+            'asset_id' => (string) ($assetId ?? $this->assetId),
+            ...$fields,
+        ]);
+    }
+
+    public function testThePublicationCardLivesOnTheVisibilityPageAlone(): void
+    {
+        $this->loginAsManager();
+        $this->withCalendars(3, 9);
+
+        $page = $this->visibilityResponse();
+
+        $this->assertSame(200, $page->getStatusCode());
+        $this->assertStringContainsString('Publication dans le calendrier', (string) $page->getBody());
+        $this->assertStringContainsString('checkbox-reveal.js', (string) $page->getBody());
+        $this->assertStringNotContainsString('Publication dans le calendrier', $this->templatesPage());
+    }
+
+    public function testAnAnonymousVisitorIsRefusedTheVisibilityPage(): void
+    {
+        $this->withCalendars(3);
+        AuthSession::logout();
+
+        $response = $this->visibilityResponse();
+
+        $this->assertContains($response->getStatusCode(), [302, 401, 403]);
+        $this->assertStringNotContainsString('Publication dans le calendrier', (string) $response->getBody());
+    }
+
+    public function testTheVisibilityPageIsRefusedToWhoeverDoesNotManageTheAsset(): void
+    {
+        $this->withCalendars(3);
+        $this->loginAsManager();
+        $this->assertSame(404, $this->visibilityResponse('local-des-autres')->getStatusCode());
+
+        AuthSession::login(1, 'nobody@test.be', 'identified');
+        $this->assertSame(404, $this->visibilityResponse()->getStatusCode());
+        $this->assertSame(404, $this->savePublication([
+            'publication_enabled' => 'on',
+            'calendar_ids' => ['3'],
+            'publish_from' => 'hold',
+        ])->getStatusCode());
+        $this->assertSame([], $this->assetRepository->findById($this->assetId)?->calendarIds);
+    }
+
+    public function testWithoutTheCalendarModuleThePageExplainsAndOffersNoForm(): void
+    {
+        $this->loginAsManager();
+
+        $body = (string) $this->visibilityResponse()->getBody();
+
+        $this->assertStringContainsString("n'est pas actif sur ce site", $body);
+        $this->assertStringNotContainsString('publication-enabled', $body);
+    }
+
+    public function testTheChoicesAreShownOnlyWhileThePublicationIsOn(): void
+    {
+        $this->loginAsManager();
+        $this->withCalendars(3, 9);
+        $hidden = '#class="col-12 shown-without-js d-none"\s+id="publication-options"#';
+
+        $off = (string) $this->visibilityResponse()->getBody();
+        $this->assertMatchesRegularExpression($hidden, $off);
+        $this->assertStringContainsString('Enregistrer la publication', $off);
+
+        $this->savePublication(['publication_enabled' => 'on', 'calendar_ids' => ['3'], 'publish_from' => 'hold']);
+        $on = (string) $this->visibilityResponse()->getBody();
+        $this->assertDoesNotMatchRegularExpression($hidden, $on);
+        $this->assertMatchesRegularExpression('#class="col-12 shown-without-js"\s+id="publication-options"#', $on);
+    }
+
+    public function testStoppingAndPublishingAgainFindsTheSameChoices(): void
+    {
+        $this->loginAsManager();
+        $this->withCalendars(3, 9);
+        $saved = $this->savePublication([
+            'publication_enabled' => 'on',
+            'calendar_ids' => ['9', '3'],
+            'publish_from' => 'hold',
+        ]);
+        $this->assertSame('/mes-locations/local-saint-georges/visibilite', $saved->getHeaders()['Location'] ?? null);
+
+        // Whatever the hidden fields carry is not read, a bad value included.
+        $stopped = $this->savePublication(['calendar_ids' => ['abc'], 'publish_from' => 'confirmation']);
+        $this->assertSame('/mes-locations/local-saint-georges/visibilite', $stopped->getHeaders()['Location'] ?? null);
+        $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
+
+        $asset = $this->assetRepository->findById($this->assetId);
+        $this->assertNotNull($asset);
+        $this->assertFalse($asset->calendarPublicationEnabled);
+        $this->assertSame([3, 9], $asset->calendarIds);
+        $this->assertSame('hold', $asset->calendarPublishFrom->value);
+
+        $page = (string) $this->visibilityResponse()->getBody();
+        $this->assertMatchesRegularExpression('#value="3"\s+checked#', $page);
+        $this->assertMatchesRegularExpression('#value="9"\s+checked#', $page);
+        $this->assertMatchesRegularExpression('#value="hold"[^>]*selected#', $page);
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>, 1: string}>
+     */
+    public static function refusedPublications(): array
+    {
+        return [
+            'no calendar' => [[], 'Choisissez au moins un calendrier'],
+            'only one deleted since' => [['calendar_ids' => ['9']], 'Choisissez au moins un calendrier'],
+            'not an id' => [['calendar_ids' => ['abc']], 'pas valide'],
+        ];
+    }
+
+    /** @param array<string, mixed> $fields */
+    #[\PHPUnit\Framework\Attributes\DataProvider('refusedPublications')]
+    public function testPublishingNeedsACalendarThatStillExists(array $fields, string $message): void
+    {
+        $this->loginAsManager();
+        $this->withCalendars(3);
+
+        $response = $this->savePublication(['publication_enabled' => 'on', 'publish_from' => 'hold', ...$fields]);
+
+        $this->assertSame('/mes-locations/local-saint-georges/visibilite', $response->getHeaders()['Location'] ?? null);
+        $flash = \Core\Http\FlashMessage::get();
+        $this->assertSame('error', $flash['type'] ?? null);
+        $this->assertStringContainsString($message, $flash['message'] ?? '');
+        $this->assertFalse($this->assetRepository->findById($this->assetId)?->calendarPublicationEnabled);
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function testTheSubPagesFollowTheAgreedOrder(bool $withGallery): void
+    {
+        $this->loginAsManager();
+        $this->twig->addGlobal('rental_gallery_available', $withGallery);
+        $labels = [
+            "Vue d'ensemble", 'Disponibilité', 'Réservations', 'Conformité', 'Informations',
+            'Gabarits', 'Visibilité', 'Réglages',
+        ];
+
+        if ($withGallery) {
+            array_splice($labels, 5, 0, ['Galerie photo']);
+        }
+
+        $this->assertSame($labels, $this->subPageLabels());
+    }
+
+    /** @return string[] */
+    private function subPageLabels(): array
+    {
+        $document = new \DOMDocument();
+        @$document->loadHTML('<?xml encoding="UTF-8">' . (string) $this->visibilityResponse()->getBody());
+        $labels = [];
+        $links = (new \DOMXPath($document))->query(
+            '//nav//a[starts-with(@href, "/mes-locations/local-saint-georges")]'
+        );
+        foreach ($links ?: [] as $link) {
+            $labels[] = trim((string) preg_replace('/\s+/', ' ', $link->textContent));
+        }
+
+        return array_values(array_unique($labels));
+    }
+
     private function templatesPage(): string
     {
         return (string) $this->get(

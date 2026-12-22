@@ -185,7 +185,10 @@ class MediaService
         }
 
         $sortOrder = $this->mediaRepository->nextSortOrder($album->id);
-        $originalFilename = isset($uploadedFile['name']) ? (string) $uploadedFile['name'] : null;
+        // Bounded to the column, like `files.original_name` (issue #1937).
+        $originalFilename = isset($uploadedFile['name'])
+            ? UploadHandler::boundedOriginalName((string) $uploadedFile['name'])
+            : null;
         $mediaId = $this->mediaRepository->create(
             $album->id,
             $isVideo ? Media::TYPE_VIDEO : Media::TYPE_PHOTO,
