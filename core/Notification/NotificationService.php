@@ -382,7 +382,7 @@ class NotificationService
                 // its family left the unit. Nothing is written, and the push
                 // devices it left behind are removed there and then.
                 if ($account !== null && $this->isShutOut($account, $authorizationYears)) {
-                    $this->removeDevicesOfShutOutAccounts([$userAccountId]);
+                    $this->removeDevicesOfShutOutAccountSafely($userAccountId);
                     continue;
                 }
                 $role = $this->resolveRole($userAccountId, $authorizationYears, $account);
@@ -1313,6 +1313,30 @@ class NotificationService
     }
 
     /**
+     * The same, during a dispatch: a failure to clean up one refused account
+     * must not stop the others receiving. The daily task takes it up again.
+     */
+    private function removeDevicesOfShutOutAccountSafely(int $userAccountId): void
+    {
+        try {
+            $this->removeDevicesOfShutOutAccounts([$userAccountId]);
+        } catch (\Throwable $error) {
+            try {
+                $this->journalService->log(
+                    'core',
+                    'push_devices_removal_failed',
+                    'warning',
+                    'Appareils de notification d\'un compte sans accès non retirés',
+                    ['user_account_id' => $userAccountId, 'error_class' => $error::class],
+                    null
+                );
+            } catch (\Throwable) {
+                // Nothing left to report it to; the dispatch goes on.
+            }
+        }
+    }
+
+    /**
      * The push devices of every account that can no longer sign in (issue
      * #1915), removed — the daily task that also clears the ones already
      * orphaned before it existed.
@@ -1322,15 +1346,17 @@ class NotificationService
     public function pruneDevicesOfShutOutAccounts(): int
     {
         $years = $this->authorizationYears();
-        $shutOut = [];
+        $removed = 0;
         foreach (array_keys($this->pushSubscriptionRepository->findUserAccountIdsWithSubscription()) as $id) {
             $account = $this->findAccountSafely($id);
             if ($account !== null && $this->isShutOut($account, $years)) {
-                $shutOut[] = $id;
+                // Removed there and then: an account whose access is restored
+                // later in the sweep is never deleted on an old answer.
+                $removed += $this->removeDevicesOfShutOutAccounts([$id]);
             }
         }
 
-        return $this->removeDevicesOfShutOutAccounts($shutOut);
+        return $removed;
     }
 
     /**

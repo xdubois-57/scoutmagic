@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Notification\Task;
 
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -20,7 +21,7 @@ use Core\Scheduler\TaskHandlerInterface;
  * (NotificationService::isShutOut()); this is what stops their devices
  * being kept at all, including those orphaned before it existed.
  *
- * Self-reschedules daily; seeded by public/index.php.
+ * Self-reschedules daily; seeded by public/scheduler-bootstrap.php.
  */
 class PruneShutOutPushDevicesHandler implements TaskHandlerInterface
 {
@@ -30,9 +31,17 @@ class PruneShutOutPushDevicesHandler implements TaskHandlerInterface
 
     public function handle(array $payload, TaskContext $context): void
     {
-        $context->notifications?->pruneDevicesOfShutOutAccounts();
-
-        (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))
-            ->rearmAfter('core', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
+        RecurringRun::run(
+            $context,
+            'core',
+            self::TASK_KEY,
+            static function () use ($context): void {
+                $context->notifications?->pruneDevicesOfShutOutAccounts();
+            },
+            static function () use ($context): void {
+                (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))
+                    ->rearmAfter('core', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
+            }
+        );
     }
 }

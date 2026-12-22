@@ -257,7 +257,13 @@ class SecondaryEmailService
             return;
         }
         if ($contact !== null) {
-            $this->securityAlerts->reportToAddresses([$contact], $actorId, $change, $newAddress);
+            $this->securityAlerts->reportToAddresses(
+                [$contact],
+                $actorId,
+                $change,
+                $newAddress,
+                '/inscriptions/suivi/demande/' . $requestId
+            );
         }
     }
 

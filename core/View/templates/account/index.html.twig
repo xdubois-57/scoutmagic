@@ -351,8 +351,10 @@
             {# Issue #1915: accepted and said — the personal calendar feed has
                a token of its own, which the gesture below does not revoke. #}
             <p class="text-body-secondary small mb-3">
-                Le lien de votre calendrier personnel reste valable. Vous pouvez le renouveler depuis la
-                <a href="/calendar">page Calendrier</a>.
+                Le lien de votre calendrier personnel reste valable.
+                {% if calendar_enabled %}
+                    Vous pouvez le renouveler depuis la <a href="/calendar">page Calendrier</a>.
+                {% endif %}
             </p>
             {# Issue #1531: a confirmed secondary address signs in on its
                own, with the member's role, so the gesture below leaves it

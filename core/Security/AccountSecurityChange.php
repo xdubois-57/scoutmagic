@@ -142,7 +142,9 @@ enum AccountSecurityChange: string
     public function reviewPath(): string
     {
         if ($this->concernsRequest()) {
-            return '/inscriptions/suivi';
+            // The request's own page needs its id, which the caller passes
+            // (AccountSecurityAlertService::reportToAddresses()).
+            return '/';
         }
 
         return $this->concernsSuperAdmins() ? '/config/superadmins' : '/account';
@@ -161,7 +163,7 @@ enum AccountSecurityChange: string
 
         if ($this->concernsRequest()) {
             return 'Si ce n\'est pas vous, retirez l\'adresse sur la page de suivi de votre demande '
-                . 'et contactez l\'unité.';
+                . '(ou sur la fiche du membre si la demande est déjà encodée) et contactez l\'unité.';
         }
 
         return 'Si ce n\'est pas vous, réinitialisez votre mot de passe et retirez ce que '

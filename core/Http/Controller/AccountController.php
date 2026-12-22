@@ -82,7 +82,9 @@ class AccountController extends AbstractController
         // Same rule: with none, the current password is checked without a
         // limit, as before issue #1536. Production always wires it — it is
         // what holds the check to the login's throttler.
-        private ?PasswordAuthMethod $passwordAuth = null
+        private ?PasswordAuthMethod $passwordAuth = null,
+        // Trailing and optional: without it the calendar page is not linked.
+        private bool $calendarEnabled = false
     ) {
     }
 
@@ -109,6 +111,7 @@ class AccountController extends AbstractController
         return $this->render('account/index.html.twig', [
             'account' => $account,
             'has_password' => $hasPassword,
+            'calendar_enabled' => $this->calendarEnabled,
             'passkeys' => $passkeys,
             'password_changed_at' => $account->passwordChangedAt,
             // Only to decide whether "Retirer la photo" is offered — the

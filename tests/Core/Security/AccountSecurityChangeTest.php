@@ -85,7 +85,7 @@ final class AccountSecurityChangeTest extends TestCase
             $this->assertSame($aboutOperators, $change->concernsSuperAdmins(), $change->value);
             $aboutRequest = $change->concernsRequest();
             $this->assertSame(
-                $aboutOperators ? '/config/superadmins' : ($aboutRequest ? '/inscriptions/suivi' : '/account'),
+                $aboutOperators ? '/config/superadmins' : ($aboutRequest ? '/' : '/account'),
                 $change->reviewPath()
             );
             $this->assertStringContainsString(

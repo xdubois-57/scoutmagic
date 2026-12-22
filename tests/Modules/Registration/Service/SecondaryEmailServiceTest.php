@@ -44,7 +44,7 @@ class SecondaryEmailServiceTest extends TestCase
     /** @var array<int, array<int, mixed>> every journal entry written, as the arguments of log() */
     private array $journaled = [];
     private int $requestId;
-    /** @var list<array{list<string>, ?int, AccountSecurityChange, ?string}> */
+    /** @var list<array{list<string>, ?int, AccountSecurityChange, ?string, ?string}> */
     private array $alerts = [];
 
     protected function setUp(): void
@@ -145,8 +145,14 @@ class SecondaryEmailServiceTest extends TestCase
 
         $this->assertSame(
             [
-                [['origin@example.com'], null, AccountSecurityChange::RequestEmailAdded, 'secondary@example.com'],
-                [['origin@example.com'], null, AccountSecurityChange::RequestEmailConfirmed, 'secondary@example.com'],
+                [
+                    ['origin@example.com'], null, AccountSecurityChange::RequestEmailAdded, 'secondary@example.com',
+                    '/inscriptions/suivi/demande/' . $this->requestId,
+                ],
+                [
+                    ['origin@example.com'], null, AccountSecurityChange::RequestEmailConfirmed,
+                    'secondary@example.com', '/inscriptions/suivi/demande/' . $this->requestId,
+                ],
             ],
             $this->alerts
         );
