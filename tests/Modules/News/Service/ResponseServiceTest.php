@@ -1387,6 +1387,43 @@ class ResponseServiceTest extends TestCase
         $this->assertNotNull($state['sent_at']);
     }
 
+    /**
+     * The queue will most likely deliver what it kept, and then that is
+     * what the family was last told — not the amount announced before. An
+     * edit coming back to the earlier amount is told it again.
+     */
+    public function testAnEditBackToTheAmountBeforeAQueuedConfirmationIsToldIt(): void
+    {
+        [$field, $responseId, $finance] = $this->payingResponseOfOneAdult();
+        $deferring = false;
+        $sentTo = [];
+        $this->mailService->method('send')->willReturnCallback(
+            static function (string $to, mixed ...$rest) use (&$sentTo, &$deferring): void {
+                $sentTo[] = $to;
+                if ($deferring) {
+                    self::deferIt(...$rest);
+                }
+            }
+        );
+        $pauseOver = function (): void {
+            $past = date('Y-m-d H:i:s', time() - ResponseService::CONFIRMATION_MIN_INTERVAL_SECONDS - 5);
+            $this->pdo->exec("UPDATE news_form_responses SET confirmation_sent_at = '{$past}'");
+        };
+
+        // Sent: 162 € announced.
+        $this->editResponse($finance, $field, $responseId, '10');
+        // Queued: 36 € would be announced once the drain delivers it.
+        $pauseOver();
+        $deferring = true;
+        $this->editResponse($finance, $field, $responseId, '3');
+        // Back to 162 €: the last message the family receives says 36 €.
+        $pauseOver();
+        $deferring = false;
+        $this->editResponse($finance, $field, $responseId, '10');
+
+        $this->assertSame(['a@test.com', 'a@test.com', 'a@test.com'], $sentTo);
+    }
+
     public function testASubmissionsConfirmationKeptByTheQueueIsNotRecordedAsAnnounced(): void
     {
         $this->makeFormPaying();

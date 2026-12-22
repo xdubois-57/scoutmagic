@@ -899,11 +899,12 @@ class ResponseService
      *   (announcedCents()): the balance still owed, not the form's total —
      *   after a payment, an edit back to a total already announced asks
      *   for another amount and is told;
-     * - **a message the queue only kept is not one that left**: the
-     *   amount reserved is given back, so a message the queue later
-     *   abandons leaves no record of an announcement nobody received — but
-     *   not the time: the pause still runs from the reservation, or every
-     *   edit during a mail outage would queue a message of its own;
+     * - **a message the queue only kept is not one that left**: what was
+     *   announced becomes unknown (forgetConfirmationAmount()), since the
+     *   queue may deliver it or abandon it, so the next edit after the
+     *   pause is told the amount whatever it is — but the time stays: the
+     *   pause still runs from the reservation, or every edit during a mail
+     *   outage would queue a message of its own;
      * - **the bookkeeping never costs the save**: the edit is committed by
      *   now, and a database failure on the record is journaled instead of
      *   reaching the controller, which would lose its redirect. A record
@@ -990,7 +991,7 @@ class ResponseService
     ): void {
         try {
             if ($keepPause) {
-                $this->responseRepository->releaseConfirmationAmount($response->id, $cents, $before['amount_cents']);
+                $this->responseRepository->forgetConfirmationAmount($response->id, $cents);
             } else {
                 $this->responseRepository->releaseConfirmation($response->id, $cents, $before);
             }

@@ -390,21 +390,26 @@ class FormResponseRepository
     }
 
     /**
-     * Takes back the AMOUNT of a claimConfirmation() whose message the
-     * deferred queue only kept (issue #1974), and leaves its time alone:
-     * nothing is announced yet, but the pause runs from the claim. A
-     * deferral is not a failure — the drain will most likely deliver the
-     * message — and restoring the time too would let every edit during a
-     * mail outage queue a confirmation of its own. Same guard as
-     * releaseConfirmation(): a later claim is not undone.
+     * Forgets the AMOUNT of a claimConfirmation() whose message the
+     * deferred queue only kept (issue #1974), and leaves its time alone.
+     *
+     * The amount becomes unknown (NULL), never the one announced before:
+     * the drain will most likely deliver the queued message, and what the
+     * family was last told is then that message's amount, not the earlier
+     * one — restoring the earlier one would silence a later edit coming
+     * back to it. Unknown fails toward one message too many, which the
+     * pause still bounds: the time stays, so the pause runs from the claim
+     * and a mail outage does not let every edit queue a message of its
+     * own. Same guard as releaseConfirmation(): a later claim is not
+     * undone.
      */
-    public function releaseConfirmationAmount(int $responseId, int $claimedCents, ?int $previousCents): void
+    public function forgetConfirmationAmount(int $responseId, int $claimedCents): void
     {
         $stmt = $this->pdo->prepare(
-            'UPDATE news_form_responses SET confirmation_amount_cents = ? '
+            'UPDATE news_form_responses SET confirmation_amount_cents = NULL '
             . 'WHERE id = ? AND confirmation_amount_cents = ?'
         );
-        $stmt->execute([$previousCents, $responseId, $claimedCents]);
+        $stmt->execute([$responseId, $claimedCents]);
     }
 
     /**
