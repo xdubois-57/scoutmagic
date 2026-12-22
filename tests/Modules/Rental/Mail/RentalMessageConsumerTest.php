@@ -1429,6 +1429,35 @@ class RentalMessageConsumerTest extends TestCase
         $this->assertSame(['inbound:1' => true], $visibility->decisionsFor($other->id), 'the other booking keeps its own');
     }
 
+    /** Filed there again before the detachment was announced: what was decided since stays. */
+    public function testALateDetachmentLeavesTheDecisionOfTheNewFiling(): void
+    {
+        $booking = $this->createBooking();
+        $visibility = new \Modules\Rental\Repository\RentalMessageVisibilityRepository($this->pdo);
+        $inboundMail = $this->createStub(\Modules\InboundMail\Api\InboundMailInterface::class);
+        $inboundMail->method('findOneForReference')->willReturn($this->storedUnattached());
+        $consumer = new RentalMessageConsumer(
+            $this->bookingRepository,
+            $inboundMail,
+            $this->documentService,
+            messageVisibility: $visibility
+        );
+        $visibility->decide(
+            $booking->id,
+            \Modules\Rental\Mail\MessageSource::INBOUND,
+            1,
+            false,
+            new \DateTimeImmutable()
+        );
+
+        $consumer->onUnlinked(
+            $this->storedUnattached(),
+            new MessageLink(RentalMessageConsumer::CONSUMER_ID, $booking->reference, LinkOrigin::MANUAL)
+        );
+
+        $this->assertSame(['inbound:1' => false], $visibility->decisionsFor($booking->id));
+    }
+
     public function testNeitherAnAttachmentLinkNorWhatTheUnitSentCountsAsUnread(): void
     {
         $booking = $this->createBooking();

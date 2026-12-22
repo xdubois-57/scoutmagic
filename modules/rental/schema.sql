@@ -819,12 +819,15 @@ CREATE TABLE IF NOT EXISTS rental_booking_unread_messages (
 -- Keyed like the unread markers above, by booking first: a decision never
 -- follows an e-mail to another booking. `source` is `page`, `inbound`, or
 -- `sent` for rental_booking_sent_emails. An `inbound` row goes when the
--- message leaves the booking, and again when it is filed there anew.
+-- message leaves the booking; `filed_at` is when the message had been filed
+-- there, and the decision holds for that filing alone — one the clean-up
+-- missed says nothing of a later filing. NULL for the two other sources.
 CREATE TABLE IF NOT EXISTS rental_booking_message_visibility (
     booking_id INT UNSIGNED NOT NULL,
     source VARCHAR(10) NOT NULL,
     message_id INT UNSIGNED NOT NULL,
     visible TINYINT(1) NOT NULL,
+    filed_at DATETIME NULL,
     decided_at DATETIME NOT NULL,
     PRIMARY KEY (booking_id, source, message_id),
     CONSTRAINT fk_rental_booking_message_visibility_booking FOREIGN KEY (booking_id)

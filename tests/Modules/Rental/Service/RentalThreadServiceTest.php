@@ -12,6 +12,7 @@ use Core\Mail\MailService;
 use Core\Security\EncryptionService;
 use Modules\InboundMail\Api\InboundMessage;
 use Modules\InboundMail\Api\LinkOrigin;
+use Modules\InboundMail\Api\MessageLink;
 use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Mail\MessageSource;
 use Modules\Rental\Mail\NewMessageNotifier;
@@ -285,6 +286,34 @@ final class RentalThreadServiceTest extends TestCase
             $this->assertStringContainsString('n\'appartient pas', $e->getMessage());
         }
         $this->assertSame([], $this->visibility->decisionsFor($booking->id));
+    }
+
+    /**
+     * The decision holds for the filing it was taken on: detached then filed
+     * again, the message follows the rule even if the clean-up never ran.
+     */
+    public function testADecisionDoesNotOutliveTheFilingItWasTakenOn(): void
+    {
+        $booking = $this->booking();
+        $filedAt = new \DateTimeImmutable('2027-01-02 11:00:00');
+        $communication = $this->createStub(RentalCommunicationService::class);
+        $read = function () use (&$filedAt): InboundMessage {
+            return $this->filed(31, 'voisin@ailleurs.be', LinkOrigin::MANUAL, 'Du voisin', $filedAt);
+        };
+        $communication->method('timeline')->willReturnCallback(static fn(): array => [$read()]);
+        $communication->method('filedMessage')->willReturnCallback($read);
+        $service = $this->service(communication: $communication);
+        $texts = static fn(): array => array_column($service->renterThread($booking), 'text');
+
+        $this->assertSame([], $texts(), 'somebody else\'s e-mail, by rule');
+        $service->decideVisibility($booking, MessageSource::INBOUND, 31, true, $this->now());
+        $this->assertSame(['Du voisin'], $texts());
+
+        $filedAt = new \DateTimeImmutable('2027-01-03 09:00:00');
+        $this->assertSame([], $texts());
+
+        $service->decideVisibility($booking, MessageSource::INBOUND, 31, true, $this->now());
+        $this->assertSame(['Du voisin'], $texts());
     }
 
     // ── « Écrire au locataire » ─────────────────────────────────────────
@@ -576,8 +605,13 @@ final class RentalThreadServiceTest extends TestCase
         $this->assertSame($filed, $shown);
     }
 
-    private function filed(int $id, string $from, LinkOrigin $origin, string $body): InboundMessage
-    {
+    private function filed(
+        int $id,
+        string $from,
+        LinkOrigin $origin,
+        string $body,
+        ?\DateTimeImmutable $filedAt = null
+    ): InboundMessage {
         return new InboundMessage(
             id: $id,
             mailboxId: 1,
@@ -592,6 +626,9 @@ final class RentalThreadServiceTest extends TestCase
             sentAt: new \DateTimeImmutable('2027-01-02 10:0' . ($id - 30) . ':00'),
             bodyText: $body,
             bodyHtml: '',
+            links: $filedAt === null
+                ? []
+                : [new MessageLink('rental', 'LOC-K7Q2MX', $origin, createdAt: $filedAt)],
             senderVerified: true
         );
     }

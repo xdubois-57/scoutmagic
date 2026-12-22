@@ -3248,7 +3248,7 @@ decision about one message prevails over that rule** (#1998):
 `BookingMailTimeline`'s `*Visible()` methods — the one answer both views
 take, so the managers' eye and the renter's page cannot disagree. No row
 means the rule. A row goes with the booking, and with the association:
-`RentalMessageConsumer::onUnlinked()` drops it under the same lock. Both forms are bounded per booking and hour
+`RentalMessageConsumer::onUnlinked()` drops it under the same lock, and `filed_at` names the filing it was taken on, so a row the clean-up missed counts for no later one. Both forms are bounded per booking and hour
 (`RentalThreadService::MAX_*`), in their own tables, **counted and reserved
 under the booking's row lock** (`Repository\BookingLock`, the lock
 `RentalDocumentRepository::withBookingLocked()` takes too), so two requests

@@ -9,12 +9,14 @@ declare(strict_types=1);
 namespace Modules\Rental\Service;
 
 use Core\Journal\JournalService;
+use Modules\InboundMail\Api\InboundMessage;
 use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Mail\BookingMailTimeline;
 use Modules\InboundMail\Api\LinkOrigin;
 use Modules\Rental\Mail\MessageSource;
 use Modules\Rental\Mail\NewMessageNotifier;
 use Modules\Rental\Mail\SentEmail;
+use Modules\Rental\Mail\RentalMessageConsumer;
 use Modules\Rental\Mail\ThreadSources;
 use Modules\Rental\Mail\WrittenBy;
 use Modules\Rental\Repository\RentalAsset;
@@ -314,8 +316,15 @@ class RentalThreadService
         $this->bookingRepository->withBookingLocked(
             $booking->id,
             function () use ($booking, $source, $messageId, $visible, $now): void {
-                $this->requireInThread($booking, $source, $messageId);
-                $this->visibility->decide($booking->id, $source, $messageId, $visible, $now);
+                $filed = $this->requireInThread($booking, $source, $messageId);
+                $this->visibility->decide(
+                    $booking->id,
+                    $source,
+                    $messageId,
+                    $visible,
+                    $now,
+                    $filed === null ? null : self::filedAt($booking, $filed)
+                );
             }
         );
 
@@ -336,17 +345,37 @@ class RentalThreadService
         );
     }
 
-    /** @throws RentalException */
-    private function requireInThread(RentalBooking $booking, MessageSource $source, int $messageId): void
+    /**
+     * @return ?InboundMessage the filed message, for a received one
+     * @throws RentalException
+     */
+    private function requireInThread(RentalBooking $booking, MessageSource $source, int $messageId): ?InboundMessage
     {
+        $filed = $source === MessageSource::INBOUND
+            ? $this->communication?->filedMessage($booking, $messageId)
+            : null;
         $belongs = match ($source) {
             MessageSource::PAGE => $this->renterMessages->belongsTo($booking->id, $messageId),
-            MessageSource::INBOUND => $this->communication?->filedMessage($booking, $messageId) !== null,
+            MessageSource::INBOUND => $filed !== null,
             MessageSource::SENT => $this->sentEmails->findById($messageId)?->bookingId === $booking->id,
         };
         if (!$belongs) {
             throw new RentalException('Ce message n\'appartient pas à cette réservation.');
         }
+
+        return $filed;
+    }
+
+    /** When this message was filed under this booking: which filing a decision is about. */
+    private static function filedAt(RentalBooking $booking, InboundMessage $message): ?\DateTimeImmutable
+    {
+        foreach ($message->linksFor(RentalMessageConsumer::CONSUMER_ID) as $link) {
+            if ($link->isWholeMessage() && $link->businessReference === $booking->reference) {
+                return $link->createdAt;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -381,6 +410,10 @@ class RentalThreadService
         $sent = $this->sentEmails->findForBooking($booking->id);
         $written = array_values(array_filter($sent, static fn(SentEmail $e): bool => $e->isWritten()));
         $received = $this->communication?->timeline($booking) ?? [];
+        $filings = [];
+        foreach ($received as $message) {
+            $filings[$message->id] = self::filedAt($booking, $message);
+        }
 
         return new ThreadSources(
             $received,
@@ -393,7 +426,7 @@ class RentalThreadService
             // The same for both views (#1998), so that « Non visible par le
             // locataire » says what the renter's page really does.
             $this->renterAddresses($booking, $received),
-            $this->visibility->decisionsFor($booking->id),
+            $this->visibility->decisionsFor($booking->id, $filings),
             $booking->showsRenterContacts(new \DateTimeImmutable())
         );
     }

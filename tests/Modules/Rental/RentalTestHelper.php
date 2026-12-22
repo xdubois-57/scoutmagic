@@ -509,6 +509,7 @@ class RentalTestHelper
             source TEXT NOT NULL,
             message_id INTEGER NOT NULL,
             visible INTEGER NOT NULL,
+            filed_at TEXT NULL,
             decided_at TEXT NOT NULL,
             PRIMARY KEY (booking_id, source, message_id),
             FOREIGN KEY (booking_id) REFERENCES rental_bookings(id) ON DELETE CASCADE
