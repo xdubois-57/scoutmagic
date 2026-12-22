@@ -77,6 +77,36 @@ class DestinationMatcherTest extends TestCase
         $this->assertFalse(DestinationMatcher::isSameHost('http://:8080', 'scoutmagic.be'));
     }
 
+    /**
+     * @return array<string, array{string, bool}>
+     */
+    public static function addressesAgainstTheReceiver(): array
+    {
+        return [
+            'its own domain' => ['support@scoutmagic.be', true],
+            'whatever the case' => ['Support@ScoutMagic.BE', true],
+            'a subdomain' => ['sonde@mail.scoutmagic.be', true],
+            'another domain' => ['quelqu.un@example.be', false],
+            'a domain ending with the same letters' => ['a@notscoutmagic.be', false],
+            'the domain used as a prefix' => ['a@scoutmagic.be.example.org', false],
+            'the domain in the local part' => ['"x@scoutmagic.be"@example.org', false],
+            'no domain' => ['scoutmagic.be', false],
+            'an empty domain' => ['a@', false],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('addressesAgainstTheReceiver')]
+    public function testAnAddressBelongsToTheDomainOrToOneOfItsSubdomains(string $address, bool $belongs): void
+    {
+        $this->assertSame($belongs, DestinationMatcher::isAddressAt($address, 'https://www.scoutmagic.be/api/x'));
+    }
+
+    public function testNoAddressBelongsToAUrlWithoutAHost(): void
+    {
+        $this->assertFalse(DestinationMatcher::isAddressAt('a@scoutmagic.be', ''));
+        $this->assertFalse(DestinationMatcher::isAddressAt('a@', ''));
+    }
+
     public function testLocalhostMatchesItself(): void
     {
         $this->assertTrue(DestinationMatcher::isSameHost('http://localhost:8080', 'http://localhost'));

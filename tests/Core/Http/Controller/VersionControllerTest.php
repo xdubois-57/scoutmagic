@@ -9,15 +9,21 @@ use Core\Http\Controller\VersionController;
 use Core\Http\FrontController;
 use Core\Http\Request;
 use Core\Http\Router;
+use Core\Maintenance\VersionCommitThrottle;
 use Core\Maintenance\VersionFile;
+use Core\Security\EncryptionService;
+use Core\Security\HumanCheck\HumanCheckRateLimitRepository;
 use PHPUnit\Framework\TestCase;
+use Tests\DatabaseTestHelper;
 use Twig\Environment;
 use Twig\Loader\ArrayLoader;
 
+#[\PHPUnit\Framework\Attributes\Group('database')]
 class VersionControllerTest extends TestCase
 {
     private string $basePath;
     private string $storagePath;
+    private \PDO $pdo;
 
     protected function setUp(): void
     {
@@ -25,6 +31,7 @@ class VersionControllerTest extends TestCase
         mkdir($this->basePath);
         $this->storagePath = $this->basePath . '/storage';
         mkdir($this->storagePath);
+        $this->pdo = DatabaseTestHelper::createTestDatabase();
     }
 
     protected function tearDown(): void
@@ -36,7 +43,14 @@ class VersionControllerTest extends TestCase
 
     private function buildController(): VersionController
     {
-        return new VersionController(new Environment(new ArrayLoader([])), $this->storagePath);
+        return new VersionController(
+            new Environment(new ArrayLoader([])),
+            $this->storagePath,
+            new VersionCommitThrottle(
+                new HumanCheckRateLimitRepository($this->pdo),
+                new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+            )
+        );
     }
 
     public function testReturnsStableVersionWithNoCommit(): void
@@ -123,6 +137,46 @@ class VersionControllerTest extends TestCase
 
         $this->assertSame(200, $response->getStatusCode());
         $this->assertArrayNotHasKey('matches', $data);
+    }
+
+    private function askFrom(string $address, string $commit): string
+    {
+        return $this->buildController()->index(
+            new Request('GET', '/api/version', ['commit' => $commit], [], [], ['REMOTE_ADDR' => $address]),
+            []
+        )->getBody();
+    }
+
+    /**
+     * The commits of `main` are public: trying them one after the other
+     * must not say which one this site runs (issue #1919).
+     */
+    public function testPastTheHourlyLimitTheAnswerIsTheOneWithoutTheParameter(): void
+    {
+        VersionFile::write($this->basePath, 'dev-abc1234');
+        for ($i = 1; $i < VersionCommitThrottle::MAX_PER_HOUR; $i++) {
+            $this->assertStringContainsString('"matches":false', $this->askFrom('192.0.2.1', 'ffffff' . $i));
+        }
+        // Still exact on the last answer of the hour.
+        $this->assertStringContainsString('"matches":true', $this->askFrom('192.0.2.1', 'abc1234'));
+
+        $plain = $this->buildController()->index(new Request('GET', '/api/version', [], [], [], []), []);
+
+        $this->assertSame($plain->getBody(), $this->askFrom('192.0.2.1', 'abc1234'));
+        $this->assertStringContainsString('"matches":true', $this->askFrom('192.0.2.2', 'abc1234'));
+    }
+
+    public function testNothingIsCountedWhenNothingIsCompared(): void
+    {
+        VersionFile::write($this->basePath, '1.0.24');
+        $this->askFrom('192.0.2.1', 'abc1234');
+        VersionFile::write($this->basePath, 'dev-abc1234');
+        $this->askFrom('192.0.2.1', 'pas un commit');
+
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query('SELECT COUNT(*) FROM human_check_rate_limits')->fetchColumn()
+        );
     }
 
     // --- RBAC boundary ---

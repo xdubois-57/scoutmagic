@@ -61,6 +61,25 @@ final class DestinationMatcher
     }
 
     /**
+     * Whether an e-mail address belongs to the domain a URL designates: the
+     * host itself without its `www.`, or one of its subdomains. The dot is
+     * part of the comparison, so « notexample.be » is not « example.be ».
+     * An address that cannot be read, or a URL with no host, never belongs.
+     */
+    public static function isAddressAt(string $emailAddress, string $url): bool
+    {
+        $host = self::normalizeHost($url);
+        $at = strrpos($emailAddress, '@');
+        if ($host === null || $at === false) {
+            return false;
+        }
+
+        $domain = strtolower(rtrim(substr($emailAddress, $at + 1), '.'));
+
+        return $domain === $host || str_ends_with($domain, '.' . $host);
+    }
+
+    /**
      * The comparable host of a URL, or null when there is none.
      *
      * A bare "example.be" (no scheme) is accepted: `base_url` is admin-typed
