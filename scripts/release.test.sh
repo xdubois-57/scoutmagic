@@ -276,6 +276,49 @@ else
 fi
 unset -f php
 
+# The deployment gate against a development build (issue #1919). The site
+# stops answering « matches » past a few questions an hour, and a silence
+# must read neither as « up to date » nor as « behind ».
+eval "$(sed -n '/^check_deployment_gate() {/,/^}/p' "${RELEASE_SH}")"
+deployment_gate_against() {
+    local answer="$1"
+    (
+        PRODUCTION_URL="https://site.test.invalid"
+        CURRENT="1.0.0"
+        GATE_REPORT_FILE="${GATE_TMP_DIR}/deployment.report"
+        curl() {
+            local url="${*: -1}"
+            case "${url}" in
+                *"?commit="*) echo "${answer}" ;;
+                */api/version) echo '{"version":"dev"}' ;;
+                *) printf 'accueil\n200' ;;
+            esac
+            return 0
+        }
+        check_deployment_gate
+    ) 2>&1
+    return $?
+}
+if deployment_gate_against '{"version":"dev","matches":true}' > /dev/null; then
+    ok "the deployment gate passes when the site confirms the commit"
+else
+    fail "the deployment gate refuses a site that confirms the commit"
+fi
+if said="$(deployment_gate_against '{"version":"dev","matches":false}')"; then
+    fail "the deployment gate passed although the site is on another commit"
+elif [[ "${said}" == *"not yet on local HEAD"* ]]; then
+    ok "it stops when the site is on another commit"
+else
+    fail "it stops on another commit without saying so: ${said}"
+fi
+if said="$(deployment_gate_against '{"version":"dev"}')"; then
+    fail "the deployment gate passed although the site did not answer"
+elif [[ "${said}" == *"questions an hour per address"* ]]; then
+    ok "and says the hourly limit apart when the site answers nothing"
+else
+    fail "a site past its hourly limit reads as one that is behind: ${said}"
+fi
+
 # The order is the documented one, and it is the order of the file.
 expected_order="deployment ci security dependency dependency_age deprecated_api sonar sources"
 # [[:space:]], not \s: BSD grep — the one a macOS releaser runs, and this

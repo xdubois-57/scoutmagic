@@ -371,6 +371,14 @@ class GitHubWebhookService
             return ['status' => 'ignored', 'reason' => 'repository_mismatch'];
         }
 
+        // What the polling path never sees, `/releases/latest` leaving both
+        // out: every push to the default branch publishes the `dev-latest`
+        // prerelease, and GitHub announces it here like any release (issue
+        // #1919). Neither the cache nor the queue may move for it.
+        if (!$this->followsDevChannel() && (!empty($release['draft']) || !empty($release['prerelease']))) {
+            return ['status' => 'ignored', 'reason' => 'not_a_stable_release'];
+        }
+
         return $this->processRelease(
             (string) $release['tag_name'],
             (string) ($release['body'] ?? ''),
@@ -412,6 +420,13 @@ class GitHubWebhookService
         bool $fromDelivery = false
     ): array {
         $latestVersion = ltrim($tagName, 'vV');
+
+        // The flag is set by hand when a release is published; the number is
+        // the second word. version_compare() ranks « 3.0.0-rc1 » above every
+        // 2.x, so an unflagged candidate would be installed on its own.
+        if (!$this->followsDevChannel() && preg_match('/^\d+(\.\d+)*$/D', $latestVersion) !== 1) {
+            return ['status' => 'ignored', 'reason' => 'not_a_stable_release'];
+        }
 
         // A release older than the one already waiting for its slot — the
         // manual « Redeliver » of an old delivery whose id the site no longer
@@ -570,6 +585,11 @@ class GitHubWebhookService
 
             return ['status' => 'ok'];
         }) ?? $this->requestBusy(['version_to' => $latestVersion]);
+    }
+
+    private function followsDevChannel(): bool
+    {
+        return (string) $this->settings->get('auto_update_level') === 'dev';
     }
 
     /**

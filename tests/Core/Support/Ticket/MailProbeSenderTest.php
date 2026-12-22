@@ -118,6 +118,75 @@ class MailProbeSenderTest extends TestCase
     }
 
     /**
+     * The list comes from outside, and this installation's relay serves it
+     * (issue #1919): a compromised receiver must not turn it into a mailing.
+     */
+    public function testALongListIsCutAtTheCeiling(): void
+    {
+        $result = $this->sender($this->issuing(array_map(
+            static fn (int $i): string => "boite{$i}@scoutmagic.be",
+            range(1, 500)
+        )))->send($this->now());
+
+        $this->assertTrue($result->sent);
+        $this->assertSame(MailProbeSender::MAX_ADDRESSES, $result->addressCount);
+        $this->assertCount(MailProbeSender::MAX_ADDRESSES, $this->mailTransport->messages);
+        $this->assertSame(
+            ['named' => 500, 'foreign' => 0, 'over_ceiling' => 500 - MailProbeSender::MAX_ADDRESSES],
+            $this->refusedAddresses()
+        );
+    }
+
+    public function testAnAddressOfAnotherDomainIsLeftOut(): void
+    {
+        $result = $this->sender($this->issuing([
+            'victime@example.org',
+            'support@scoutmagic.be',
+        ]))->send($this->now());
+
+        $this->assertSame(1, $result->addressCount);
+        $this->assertCount(1, $this->mailTransport->messages);
+        $this->assertSame('support@scoutmagic.be', $this->mailTransport->messages[0]->getToAddresses()[0][0]);
+        $this->assertSame(['named' => 2, 'foreign' => 1, 'over_ceiling' => 0], $this->refusedAddresses());
+        // Counts only: the address left out is somebody's.
+        $this->assertStringNotContainsString('example.org', implode("\n", $this->pdo->query(
+            'SELECT context FROM event_log'
+        )->fetchAll(\PDO::FETCH_COLUMN)));
+    }
+
+    public function testNothingLeavesWhenNoAddressIsTheReceiversOwn(): void
+    {
+        $sender = $this->sender($this->issuing(['a@example.org', 'b@example.org']));
+
+        $result = $sender->send($this->now());
+
+        $this->assertFalse($result->sent);
+        $this->assertSame(MailProbeSender::FAILURE_FOREIGN_ADDRESSES, $result->failureReason);
+        $this->assertSame([], $this->mailTransport->messages);
+        $this->assertNull($sender->lastRun());
+    }
+
+    public function testAnAddressNamedTwiceReceivesOneProbe(): void
+    {
+        $this->sender($this->issuing(['support@scoutmagic.be', 'Support@scoutmagic.be']))->send($this->now());
+
+        $this->assertCount(1, $this->mailTransport->messages);
+        $this->assertNull($this->refusedAddresses());
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function refusedAddresses(): ?array
+    {
+        $context = $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'support_mail_probe_addresses_refused'"
+        )->fetchColumn();
+
+        return is_string($context) ? json_decode($context, true) : null;
+    }
+
+    /**
      * A probe carries a key and nothing else — no member, no address book,
      * nothing about anybody.
      */

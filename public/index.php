@@ -8011,7 +8011,14 @@ $frontController->registerController(
         )
     )
 );
-$frontController->registerController(VersionController::class, new VersionController($twig, $storagePath));
+$frontController->registerController(VersionController::class, new VersionController(
+    $twig,
+    $storagePath,
+    new \Core\Maintenance\VersionCommitThrottle(
+        new \Core\Security\HumanCheck\HumanCheckRateLimitRepository($pdo),
+        $encryptionService
+    )
+));
 $githubWebhookService = new \Core\Maintenance\GitHubWebhookService(
     $settingService,
     $schedulerService,
