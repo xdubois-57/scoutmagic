@@ -510,6 +510,15 @@ class CampsMessageConsumerTest extends TestCase
         $this->assertGreaterThanOrEqual(0, $this->consumer()->triageAudienceCount());
     }
 
+    /** A stay's document shares the message's file: the purge must hear it (#1912). */
+    public function testTheFilesAStaysDocumentsUseAreSaidHeld(): void
+    {
+        (new \Modules\Camps\Repository\DocumentRepository($this->pdo))->create($this->campId, 'Contrat', 41);
+
+        $this->assertSame([41], $this->consumer()->heldFileIds([40, 41]));
+        $this->assertSame([], $this->consumer()->heldFileIds([]));
+    }
+
     private function documentCount(): int
     {
         return (int) $this->pdo->query('SELECT COUNT(*) FROM camp_documents')->fetchColumn();
@@ -1101,6 +1110,37 @@ class CampsMessageConsumerTest extends TestCase
         $this->assertFalse(LinkOrigin::PERIOD->isCertain());
     }
 
+    /**
+     * Issue #1912: dates cost nothing to write. A sender nobody vouched for
+     * gets a proposition, never an association — which would have filed the
+     * attachments on the stay and filled its empty price unasked.
+     */
+    public function testAnUnverifiedSendersPeriodIsOnlyProposed(): void
+    {
+        $result = $this->consumerWithMatcher()->analyze($this->periodMessage(
+            'Du 12 au 19 juillet 2026',
+            self::DEDICATED_MAILBOX,
+            senderVerified: false
+        ));
+
+        $this->assertSame([], $result->links);
+        $this->assertCount(1, $result->candidates);
+        $this->assertSame('camp-' . $this->campId, $result->candidates[0]->businessReference);
+    }
+
+    /** The same on the deferred pass, which reads the stored message (#1912). */
+    public function testTheDeferredPassOnlyProposesAnUnverifiedSendersPeriodToo(): void
+    {
+        $result = $this->consumerWithMatcher()->analyzeStored($this->unattachedMessage(
+            self::DEDICATED_MAILBOX,
+            'Du 12 au 19 juillet 2026',
+            senderVerified: false
+        ));
+
+        $this->assertSame([], $result->links);
+        $this->assertCount(1, $result->candidates);
+    }
+
     public function testThePeriodIsReadOnADedicatedBoxAndNowhereElse(): void
     {
         // On the unit's shared address a parent writing « on part du 12 au
@@ -1612,7 +1652,8 @@ class CampsMessageConsumerTest extends TestCase
     private function periodMessage(
         string $subject,
         int $mailboxId,
-        string $from = 'staff@unite.be'
+        string $from = 'staff@unite.be',
+        bool $senderVerified = true
     ): CandidateMessage {
         $this->contactsPredateTheMail();
 
@@ -1631,7 +1672,7 @@ class CampsMessageConsumerTest extends TestCase
             mailboxDedicatedTo: $mailboxId === self::DEDICATED_MAILBOX
                 ? CampsMessageConsumer::CONSUMER_ID
                 : null,
-            senderVerified: true
+            senderVerified: $senderVerified
         );
     }
 

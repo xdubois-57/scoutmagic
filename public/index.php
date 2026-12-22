@@ -10072,7 +10072,6 @@ if ($isEnabled('finance')) {
                         // Turns the reception date into its year (#1342, #1526).
                         $scoutYearService
                     ),
-                    new \Modules\Finance\Mail\ForwardedSenderExtractor(),
                     // The treasurers learn of a receipt waiting for them
                     // from a notification, not from opening the page.
                     new \Modules\Finance\Mail\FinanceMailNotifier(

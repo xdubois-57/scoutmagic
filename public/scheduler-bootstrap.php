@@ -835,7 +835,6 @@ function scoutmagicBootstrapScheduler(
                             // Turns the reception date into its year (#1342, #1526).
                             new \Core\Config\ScoutYearService($pdo)
                         ),
-                        new \Modules\Finance\Mail\ForwardedSenderExtractor(),
                         // The treasurers are told from here, where the
                         // relève actually runs.
                         $notificationService === null ? null : new \Modules\Finance\Mail\FinanceMailNotifier(
@@ -1085,9 +1084,16 @@ function scoutmagicBootstrapScheduler(
         \Modules\InboundMail\Task\AnalyzeStoredMessagesHandler::bootstrap($schedulerService);
 
         // The retention that makes storing everything defensible (§8.58).
-        // Auto-resolved from the manifest — it needs no consumer, only the
-        // connection and the settings the context already carries — so it
-        // is seeded here and nothing else.
+        // It asks the consumers which messages one of them still needs
+        // before removing any (issue #1912, Service\PurgeGuard).
+        $runner->registerHandlerFactory(
+            'inbound_mail',
+            \Modules\InboundMail\Task\PurgeUnlinkedMessagesHandler::TASK_KEY,
+            static fn(\Core\Scheduler\TaskContext $context): \Core\Scheduler\TaskHandlerInterface
+                => new \Modules\InboundMail\Task\PurgeUnlinkedMessagesHandler(
+                    $inboundConsumerRegistry($context)
+                )
+        );
         \Modules\InboundMail\Task\PurgeUnlinkedMessagesHandler::bootstrap($schedulerService);
     }
 

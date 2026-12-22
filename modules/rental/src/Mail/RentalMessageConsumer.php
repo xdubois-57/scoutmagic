@@ -73,7 +73,8 @@ use Modules\Rental\Service\RentalDocumentService;
 class RentalMessageConsumer implements
     MessageConsumerInterface,
     ReferenceDirectory,
-    HandlesOutboundMail
+    HandlesOutboundMail,
+    \Modules\InboundMail\Api\HoldsAttachmentFiles
 {
     public const CONSUMER_ID = 'rental';
 
@@ -659,6 +660,12 @@ class RentalMessageConsumer implements
         }
 
         return $options;
+    }
+
+    /** A booking's documents may share the message's files (issue #1912). */
+    public function heldFileIds(array $fileIds): array
+    {
+        return $this->documentService->referencedFileIds($fileIds);
     }
 
     public function describeReference(string $businessReference): ?string

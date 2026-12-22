@@ -218,7 +218,8 @@ class FinanceMessageConsumerTest extends TestCase
             sentAt: new \DateTimeImmutable('2027-07-12 09:30:00'),
             bodyText: '',
             bodyHtml: '<p>Virement sur <b>BE92&nbsp;0015&nbsp;1175&nbsp;7023</b></p>',
-            attachments: [$this->pdfAttachment()]
+            attachments: [$this->pdfAttachment()],
+            senderVerified: true
         ));
 
         $this->assertCount(1, $result->candidates);
@@ -472,12 +473,17 @@ class FinanceMessageConsumerTest extends TestCase
             verified: true
         );
 
-        $analysis = $this->consumerWithSenderStaff()->analyzeStored($message);
-        $this->assertSame(FinanceMessageConsumer::referenceFor($accountId), $analysis->links[0]->businessReference);
+        // It places nothing (#1912)…
+        $this->assertTrue($this->consumerWithSenderStaff()->analyzeStored($message)->isEmpty());
 
+        // …and vouches for nothing on an association made another way.
         $ignored = [];
         $receipts = new RecordingExpenseReceipts($ignored);
-        $this->consumer(receipts: $receipts, withSenderTrust: true)->onLinked($message, $analysis->links[0]);
+        $this->consumer(receipts: $receipts, withSenderTrust: true)->onLinked($message, new MessageLink(
+            FinanceMessageConsumer::CONSUMER_ID,
+            FinanceMessageConsumer::referenceFor($accountId),
+            LinkOrigin::IBAN
+        ));
 
         $this->assertSame([false], $receipts->vouched);
     }
@@ -581,40 +587,67 @@ class FinanceMessageConsumerTest extends TestCase
         $this->assertTrue($result->isEmpty());
     }
 
-    public function testAForwardedMessageIsJudgedOnTheOriginalSender(): void
+/** « De : » is text the sender typed: it places no document (#1912). */
+    public function testAForwardedBodysSenderPlacesNothing(): void
     {
-        $accountId = $this->animateurOfOneStaff('anna@example.be');
+        $this->animateurOfOneStaff('anna@example.be');
 
         $result = $this->consumerWithSenderStaff()->analyze($this->message(
             'Tr : Reçu',
-            "---------- Message transféré ----------\nDe : Anna Martin <anna@example.be>\nDate : 12 juillet\n\nVoici le reçu.",
+            "---------- Message transféré ----------\nDe : Anna Martin <anna@example.be>\n\nVoici le reçu.",
             [$this->pdfAttachment()],
             fromEmail: 'secretariat@example.be'
         ));
 
-        $this->assertCount(1, $result->links);
-        $this->assertSame(FinanceMessageConsumer::referenceFor($accountId), $result->links[0]->businessReference);
+        $this->assertTrue($result->isEmpty());
     }
 
-    public function testTheRealSenderIsTriedBeforeTheForwardedOne(): void
+    /** An animateur's address in `From:` costs nothing to write (#1912). */
+    public function testAnUnverifiedAnimateursAddressFilesNothing(): void
     {
-        $forwarderAccount = $this->animateurOfOneStaff('secretariat@example.be', 'Staff U');
-        $this->animateurOfOneStaff('anna@example.be', 'Louveteaux');
+        $this->animateurOfOneStaff('anna@example.be');
 
         $result = $this->consumerWithSenderStaff()->analyze($this->message(
-            'Tr : Reçu',
-            "De : Anna Martin <anna@example.be>\n\nVoici le reçu.",
+            'Reçu',
+            '',
             [$this->pdfAttachment()],
-            fromEmail: 'secretariat@example.be'
+            fromEmail: 'anna@example.be',
+            senderVerified: false
         ));
 
-        // The body is untrusted text and is only consulted when the real
-        // From: resolved to nobody. A forwarder who is themselves an
-        // animateur answers first.
-        $this->assertSame(
-            FinanceMessageConsumer::referenceFor($forwarderAccount),
-            $result->links[0]->businessReference
-        );
+        $this->assertTrue($result->isEmpty());
+    }
+
+    /** Neither a proposition nor a filing on the treasury's own box (#1912). */
+    public function testAnUnverifiedSenderCitingAnIbanIsNeitherFiledNorProposed(): void
+    {
+        $this->activeAccount('Louveteaux', 'BE71096123456769');
+
+        foreach ([null, FinanceMessageConsumer::CONSUMER_ID] as $dedicatedTo) {
+            $result = $this->consumer()->analyze($this->message(
+                'Facture',
+                'IBAN BE71 0961 2345 6769',
+                [$this->pdfAttachment()],
+                dedicatedTo: $dedicatedTo,
+                senderVerified: false
+            ));
+
+            $this->assertTrue($result->isEmpty());
+        }
+    }
+
+    /** Nor the sorting pile of the treasury's box, which has no quota (#1912). */
+    public function testAnUnverifiedSenderPutsNothingInTheSortingPile(): void
+    {
+        $result = $this->consumer()->analyze($this->message(
+            'Scan',
+            '',
+            [$this->pdfAttachment()],
+            dedicatedTo: FinanceMessageConsumer::CONSUMER_ID,
+            senderVerified: false
+        ));
+
+        $this->assertTrue($result->isEmpty());
     }
 
     public function testWithoutTheResolverTheIbanIsStillTheOnlySignal(): void
@@ -1035,7 +1068,8 @@ class FinanceMessageConsumerTest extends TestCase
             bodyText: $message->bodyText,
             bodyHtml: '',
             toEmails: [],
-            attachments: $message->attachments
+            attachments: $message->attachments,
+            senderVerified: true
         );
 
         $result = $this->consumerWithSenderStaff()->analyzeStored($message);
@@ -1667,7 +1701,6 @@ class FinanceMessageConsumerTest extends TestCase
                     : null,
             $readFile ?? static fn(int $fileId): ?string => 'des octets',
             $withSenderStaff ? $this->senderStaffResolver() : null,
-            $withSenderStaff ? new \Modules\Finance\Mail\ForwardedSenderExtractor() : null,
             $notifier,
             attachmentText: $attachmentText,
             inboundMail: $inboundMail,
@@ -1832,7 +1865,8 @@ class FinanceMessageConsumerTest extends TestCase
             toEmails: [],
             attachments: $attachments,
             links: $links,
-            isBulk: $bulk
+            isBulk: $bulk,
+            senderVerified: true
         );
     }
 
@@ -1845,7 +1879,8 @@ class FinanceMessageConsumerTest extends TestCase
         array $attachments,
         string $fromEmail = 'fournisseur@example.be',
         ?string $dedicatedTo = null,
-        string $sentAt = '2027-07-12 09:30:00'
+        string $sentAt = '2027-07-12 09:30:00',
+        bool $senderVerified = true
     ): CandidateMessage {
         return new CandidateMessage(
             mailboxId: 1,
@@ -1860,7 +1895,8 @@ class FinanceMessageConsumerTest extends TestCase
             bodyText: $body,
             bodyHtml: '',
             attachments: $attachments,
-            mailboxDedicatedTo: $dedicatedTo
+            mailboxDedicatedTo: $dedicatedTo,
+            senderVerified: $senderVerified
         );
     }
 
@@ -1948,7 +1984,8 @@ class FinanceMessageConsumerTest extends TestCase
             bodyText: 'Compte BE92 0015 1175 7023.',
             bodyHtml: '',
             toEmails: [],
-            attachments: $attachments
+            attachments: $attachments,
+            senderVerified: true
         );
     }
 

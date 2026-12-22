@@ -124,6 +124,17 @@ class RentalDocumentService
     }
 
     /**
+     * Which of these files a booking's document points at.
+     *
+     * @param int[] $fileIds
+     * @return int[]
+     */
+    public function referencedFileIds(array $fileIds): array
+    {
+        return $this->documentRepository->referencedFileIds($fileIds);
+    }
+
+    /**
      * The archived conditions the renter accepted with the request — the
      * very text, checked against the fingerprint stored with the booking.
      * Null when none was accepted, or when that version is not in the

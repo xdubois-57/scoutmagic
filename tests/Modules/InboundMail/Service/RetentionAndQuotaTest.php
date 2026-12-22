@@ -8,9 +8,12 @@ use Core\Config\SettingRepository;
 use Core\Config\SettingService;
 use Core\File\FileRepository;
 use Core\Security\EncryptionService;
+use Modules\InboundMail\Api\HoldsAttachmentFiles;
 use Modules\InboundMail\Api\LinkOrigin;
 use Modules\InboundMail\Api\MessageCandidate;
+use Modules\InboundMail\Api\MessageConsumerInterface;
 use Modules\InboundMail\Repository\InboundMessageRepository;
+use Modules\InboundMail\Service\MessageConsumerRegistry;
 use Modules\InboundMail\Service\StorageQuotaService;
 use Modules\InboundMail\Task\PurgeUnlinkedMessagesHandler;
 use PHPUnit\Framework\TestCase;
@@ -171,6 +174,129 @@ class RetentionAndQuotaTest extends TestCase
         $this->assertCount(2, $this->messages->findPurgeableMessageIds($this->now, 90, 2));
     }
 
+    // ── An unverified sender's mail protects nothing (#1912) ────────────
+
+    /**
+     * Anybody can make a module file or propose their mail: an association
+     * or a proposition obtained that way no longer keeps it for ever.
+     */
+    public function testAnUnverifiedSendersAutomaticFilingIsPurgedByTheRetention(): void
+    {
+        $linked = $this->storeMessage('linked@example.be', '-100 days');
+        $this->messages->addLink($linked, 'finance', 'account-1', LinkOrigin::SENDER);
+        $proposed = $this->storeMessage('proposed@example.be', '-100 days');
+        $this->messages->addCandidate($proposed, 'finance', new MessageCandidate('account-1', 'C', 'iban', 'x'));
+        $this->judge($linked, verified: false);
+        $this->judge($proposed, verified: false);
+
+        $this->assertSame(2, $this->runPurge());
+    }
+
+    public function testAVerifiedSendersFilingAndPropositionStillProtect(): void
+    {
+        $linked = $this->storeMessage('linked@example.be', '-100 days');
+        $this->messages->addLink($linked, 'finance', 'account-1', LinkOrigin::SENDER);
+        $proposed = $this->storeMessage('proposed@example.be', '-100 days');
+        $this->messages->addCandidate($proposed, 'finance', new MessageCandidate('account-1', 'C', 'iban', 'x'));
+        $this->judge($linked, verified: true);
+        $this->judge($proposed, verified: true);
+
+        $this->assertSame(0, $this->runPurge());
+    }
+
+    /** A person's decision, and the site's own signed reply address, hold. */
+    public function testAnUnverifiedSendersMessageAPersonOrAReplyAddressFiledIsKept(): void
+    {
+        $byHand = $this->storeMessage('byhand@example.be', '-100 days');
+        $this->messages->addLink($byHand, 'rental', 'LOC-1', LinkOrigin::MANUAL, 0, 7);
+        $reply = $this->storeMessage('reply@example.be', '-100 days');
+        $this->messages->addLink($reply, 'rental', 'LOC-2', LinkOrigin::REPLY_ADDRESS);
+        $this->judge($byHand, verified: false);
+        $this->judge($reply, verified: false);
+
+        $this->assertSame(0, $this->runPurge());
+    }
+
+    /**
+     * No reading at all (stored before #1964) is not « unverified »: deleting
+     * on a missing reading would empty an archive on the first night.
+     */
+    public function testAMessageStoredBeforeTheReadingKeepsItsProtection(): void
+    {
+        $id = $this->storeMessage('legacy@example.be', '-100 days');
+        $this->messages->addLink($id, 'finance', 'account-1', LinkOrigin::SENDER);
+
+        $this->assertSame(0, $this->runPurge());
+    }
+
+    /**
+     * A stay or a booking that filed one of its files still needs it: the
+     * message is kept, and so is one filed by a module that cannot be asked.
+     */
+    public function testAMessageWhoseFileAModuleUsesIsKept(): void
+    {
+        $held = $this->storeMessage('held@example.be', '-100 days');
+        $this->messages->addAttachment($held, 41, 'contrat.pdf', 'application/pdf', 10, 'h41');
+        $this->messages->addLink($held, 'camps', 'camp-1', LinkOrigin::PERIOD);
+        $unasked = $this->storeMessage('unasked@example.be', '-100 days');
+        $this->messages->addLink($unasked, 'disabled', 'x-1', LinkOrigin::SENDER);
+        $free = $this->storeMessage('free@example.be', '-100 days');
+        $this->messages->addAttachment($free, 42, 'autre.pdf', 'application/pdf', 10, 'h42');
+        $this->messages->addLink($free, 'camps', 'camp-1', LinkOrigin::PERIOD);
+        $this->judge($held, verified: false);
+        $this->judge($unasked, verified: false);
+        $this->judge($free, verified: false);
+
+        $this->purge = new PurgeUnlinkedMessagesHandler($this->consumersHolding(41));
+
+        $this->assertSame(1, $this->runPurge());
+        $this->assertNotNull($this->messages->findAnyForAnalysis($held));
+        $this->assertNotNull($this->messages->findAnyForAnalysis($unasked));
+        $this->assertNull($this->messages->findAnyForAnalysis($free));
+    }
+
+    /**
+     * The measured scenario: an unverified flood filed by a module goes
+     * before the unit's own unfiled mail, which used to go instead.
+     */
+    public function testTheEmergencyPurgeTakesAnUnverifiedFiledFloodBeforeTheUnitsOwnMail(): void
+    {
+        $legitimate = $this->storeHeavy('unit@example.be', '-20 days', 0.3, 1);
+        $flood = [];
+        foreach ([2, 3, 4] as $fileId) {
+            $id = $this->storeHeavy('flood' . $fileId . '@example.be', '-10 days', 0.6, $fileId);
+            $this->messages->addLink($id, 'finance', 'account-1', LinkOrigin::SENDER);
+            $this->judge($id, verified: false);
+            $flood[] = $id;
+        }
+
+        $deleted = $this->emergencyPurge($this->quotaWith('1'));
+
+        $this->assertNotContains($legitimate, $deleted);
+        $this->assertNotSame([], $deleted);
+        $this->assertSame([], array_diff($deleted, $flood));
+    }
+
+    /** A message the purge must keep does not stop it from reaching the next. */
+    public function testTheEmergencyPurgeGoesPastAMessageItMustKeep(): void
+    {
+        $held = $this->storeHeavy('held@example.be', '-10 days', 1.2, 1);
+        $free = $this->storeHeavy('free@example.be', '-10 days', 0.6, 2);
+        $removed = [];
+
+        $purged = $this->quotaWith('1')->handleOverQuota(function (int $id) use ($held, &$removed): bool {
+            if ($id === $held) {
+                return false;
+            }
+            $removed[] = $id;
+
+            return $this->messages->deleteMessage($id);
+        }, $this->now);
+
+        $this->assertSame(1, $purged);
+        $this->assertSame([$free], $removed);
+    }
+
     // ── The Camps reprise (A8) ──────────────────────────────────────────
 
     public function testAFreshInstallationKeepsNinetyDays(): void
@@ -278,9 +404,10 @@ class RetentionAndQuotaTest extends TestCase
         });
 
         $deleted = [];
-        $purged = $quota->handleOverQuota(function (int $id) use (&$deleted): void {
+        $purged = $quota->handleOverQuota(function (int $id) use (&$deleted): bool {
             $deleted[] = $id;
-            $this->messages->deleteMessage($id);
+
+            return $this->messages->deleteMessage($id);
         }, $this->now);
 
         // The associated message is never a candidate for the emergency
@@ -292,12 +419,10 @@ class RetentionAndQuotaTest extends TestCase
         // Second event the same day: purge again, but do not mail again —
         // a notice per refused attachment on a busy box is unsubscribed
         // from within a week, which leaves nobody told at all.
-        $quota->handleOverQuota(static function (int $id): void {
-        }, $this->now->modify('+1 hour'));
+        $quota->handleOverQuota(static fn(int $id): bool => true, $this->now->modify('+1 hour'));
         $this->assertSame(1, $alerts);
 
-        $quota->handleOverQuota(static function (int $id): void {
-        }, $this->now->modify('+25 hours'));
+        $quota->handleOverQuota(static fn(int $id): bool => true, $this->now->modify('+25 hours'));
         $this->assertSame(2, $alerts);
     }
 
@@ -328,9 +453,10 @@ class RetentionAndQuotaTest extends TestCase
             }
         );
 
-        $purged = $quota->handleOverQuota(function (int $id): void {
-            $this->messages->deleteMessage($id);
-        }, $this->now);
+        $purged = $quota->handleOverQuota(
+            fn(int $id): bool => $this->messages->deleteMessage($id),
+            $this->now
+        );
 
         $this->assertSame(1, $purged);
         $this->assertSame(1, $attempts);
@@ -345,8 +471,7 @@ class RetentionAndQuotaTest extends TestCase
         $stamp->execute(['inbound_mail', StorageQuotaService::SETTING_LAST_ALERT]);
         $this->assertSame('', $stamp->fetchColumn(), 'a notice that never left is not recorded as sent');
 
-        $quota->handleOverQuota(static function (int $id): void {
-        }, $this->now->modify('+1 hour'));
+        $quota->handleOverQuota(static fn(int $id): bool => true, $this->now->modify('+1 hour'));
         $this->assertSame(2, $attempts, 'so the next event the same day tries again');
     }
 
@@ -590,6 +715,29 @@ class RetentionAndQuotaTest extends TestCase
 
     // ── Helpers ─────────────────────────────────────────────────────────
 
+    /** What the synchronisation records of a sender it read. */
+    private function judge(int $messageId, bool $verified): void
+    {
+        $this->pdo->prepare('UPDATE inbound_messages SET sender_verified = ?, sender_auth = ? WHERE id = ?')
+            ->execute([$verified ? 1 : 0, $verified ? 'verified' : 'unreported', $messageId]);
+    }
+
+    /** The camps consumer, still using file $fileId. */
+    private function consumersHolding(int $fileId): MessageConsumerRegistry
+    {
+        $consumer = $this->createStubForIntersectionOfInterfaces(
+            [MessageConsumerInterface::class, HoldsAttachmentFiles::class]
+        );
+        $consumer->method('consumerId')->willReturn('camps');
+        $consumer->method('heldFileIds')->willReturnCallback(
+            static fn(array $fileIds): array => array_values(array_intersect($fileIds, [$fileId]))
+        );
+        $registry = new MessageConsumerRegistry();
+        $registry->register($consumer);
+
+        return $registry;
+    }
+
     private function runPurge(?\DateTimeImmutable $at = null): int
     {
         return $this->purge->purge($this->messages, new FileRepository($this->pdo), 90, $at ?? $this->now);
@@ -823,9 +971,10 @@ class RetentionAndQuotaTest extends TestCase
     private function emergencyPurge(StorageQuotaService $quota): array
     {
         $deleted = [];
-        $quota->handleOverQuota(function (int $id) use (&$deleted): void {
+        $quota->handleOverQuota(function (int $id) use (&$deleted): bool {
             $deleted[] = $id;
-            $this->messages->deleteMessage($id);
+
+            return $this->messages->deleteMessage($id);
         }, $this->now);
 
         return $deleted;
@@ -877,16 +1026,13 @@ class RetentionAndQuotaTest extends TestCase
         $first = $this->quotaWith('1', function () use (&$alerts, &$second): void {
             $alerts++;
             // The overlapping pass, with its own settings cache.
-            $second->handleOverQuota(static function (int $id): void {
-            }, $this->now);
+            $second->handleOverQuota(static fn(int $id): bool => true, $this->now);
         });
         $second = $this->quotaWith('1', function () use (&$alerts): void {
             $alerts++;
         });
 
-        $first->handleOverQuota(function (int $id): void {
-            $this->messages->deleteMessage($id);
-        }, $this->now);
+        $first->handleOverQuota(fn(int $id): bool => $this->messages->deleteMessage($id), $this->now);
 
         $this->assertSame(1, $alerts);
     }
@@ -903,15 +1049,12 @@ class RetentionAndQuotaTest extends TestCase
             }
         });
 
-        $quota->handleOverQuota(static function (int $id): void {
-        }, $this->now);
-        $quota->handleOverQuota(static function (int $id): void {
-        }, $this->now->modify('+1 minute'));
+        $quota->handleOverQuota(static fn(int $id): bool => true, $this->now);
+        $quota->handleOverQuota(static fn(int $id): bool => true, $this->now->modify('+1 minute'));
 
         $this->assertSame(2, $attempts, 'the refused notice is retried at the next event');
 
-        $quota->handleOverQuota(static function (int $id): void {
-        }, $this->now->modify('+2 minutes'));
+        $quota->handleOverQuota(static fn(int $id): bool => true, $this->now->modify('+2 minutes'));
         $this->assertSame(2, $attempts, 'and once sent, the day is taken');
     }
 

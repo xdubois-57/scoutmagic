@@ -16,17 +16,23 @@ use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
 use Modules\InboundMail\Repository\InboundMessageRepository;
+use Modules\InboundMail\Service\MessageConsumerRegistry;
+use Modules\InboundMail\Service\PurgeGuard;
 
 /**
  * The retention that makes storing everything defensible.
  *
  * This module keeps every message it reads (§8.58). That is only tenable
  * because of three things, and this task is one of them: **a message
- * nothing points at goes**. The other two are the screen that lets somebody
+ * nothing protects goes**. The other two are the screen that lets somebody
  * orient it (`/courrier`) and the RGPD page that says the archive exists.
  *
- * **What "nothing points at" means, exactly.** No association, and no
- * proposition still standing. A proposition somebody set aside protects
+ * **What protects a message, exactly**
+ * (`InboundMessageRepository::UNPROTECTED_SQL`, issue #1912): an
+ * association, or a proposition still standing — except that for a received
+ * message whose sender nobody vouched for, only an association a person or a
+ * signed reply address made counts, and a message one of whose files a
+ * module still uses is kept (`Service\PurgeGuard`). A proposition somebody set aside protects
  * nothing (A3) — `dismissed_at` records a decision that this message is not
  * that module's business, and treating it as a reason to keep the message
  * would make « écarter » mean the opposite of what it says.
@@ -75,6 +81,15 @@ class PurgeUnlinkedMessagesHandler implements TaskHandlerInterface
     public const INTERVAL_SECONDS = 86400;
 
     /**
+     * @param ?MessageConsumerRegistry $consumers asked before a message is
+     *        removed (PurgeGuard). Every composition root passes it; null is
+     *        for the tests of the retention alone.
+     */
+    public function __construct(private ?MessageConsumerRegistry $consumers = null)
+    {
+    }
+
+    /**
      * @param array<string, mixed> $payload
      */
     public function handle(array $payload, TaskContext $context): void
@@ -118,32 +133,44 @@ class PurgeUnlinkedMessagesHandler implements TaskHandlerInterface
         \DateTimeImmutable $now
     ): int {
         $purged = 0;
+        // Messages a module still needs (PurgeGuard): they stay at the head
+        // of the query, so the next page starts after them.
+        $kept = 0;
+        $guard = $this->consumers === null ? null : new PurgeGuard($messages, $this->consumers);
 
         // Every row dated before it is judged (issue #1534): retention goes
         // by `received_at`, and a row stored before that column existed
         // has none until this — or the reprise in public/index.php — runs.
         $messages->backfillReceivedAt();
 
-        foreach ($messages->findPurgeableMessageIds($now, $retentionDays, self::BATCH_SIZE) as $messageId) {
-            // Read the files BEFORE the delete: the attachment rows are
-            // what names them, and they go with the message.
-            $fileIds = $messages->findFileIdsForMessage($messageId);
+        do {
+            $page = $messages->findPurgeableMessageIds($now, $retentionDays, self::BATCH_SIZE, $kept);
+            foreach ($page as $messageId) {
+                // Read the files BEFORE the delete: the attachment rows are
+                // what names them, and they go with the message.
+                $fileIds = $messages->findFileIdsForMessage($messageId);
 
-            if (!$messages->deleteMessage($messageId)) {
-                continue;
-            }
+                if (($guard !== null && !$guard->mayPurge($messageId, $fileIds))
+                    || !$messages->deleteMessage($messageId)
+                ) {
+                    $kept++;
+                    continue;
+                }
 
-            foreach (array_unique($fileIds) as $fileId) {
-                // Another message may have deduplicated onto the same
-                // bytes; the count is live, so it is asked after the rows
-                // are gone.
-                if ($messages->countAttachmentsForFile($fileId) === 0) {
-                    $files?->delete($fileId);
+                foreach (array_unique($fileIds) as $fileId) {
+                    // Another message may have deduplicated onto the same
+                    // bytes; the count is live, so it is asked after the
+                    // rows are gone.
+                    if ($messages->countAttachmentsForFile($fileId) === 0) {
+                        $files?->delete($fileId);
+                    }
+                }
+
+                if (++$purged >= self::BATCH_SIZE) {
+                    break;
                 }
             }
-
-            $purged++;
-        }
+        } while ($purged < self::BATCH_SIZE && count($page) === self::BATCH_SIZE);
 
         return $purged;
     }

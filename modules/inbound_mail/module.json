@@ -223,7 +223,7 @@
       "default_value": "90",
       "type": "number",
       "label": "Conservation du courrier sans association (jours)",
-      "description": "Nombre de jours pendant lesquels un message qu'aucun module ne rattache et sur lequel aucune proposition ne subsiste est conservé. Passé ce délai il est supprimé définitivement, avec ses pièces jointes. Les messages associés à un objet ne sont jamais concernés. Un message dont la dernière association vient d'être retirée bénéficie toujours de 30 jours, même s'il est plus ancien que ce délai."
+      "description": "Nombre de jours pendant lesquels un message qu'aucun module ne rattache et sur lequel aucune proposition ne subsiste est conservé. Passé ce délai il est supprimé définitivement, avec ses pièces jointes. Les messages associés à un objet ne sont pas concernés, sauf si leur expéditeur n'est pas vérifié et que personne ne les a rattachés à la main. Un message dont la dernière association vient d'être retirée bénéficie toujours de 30 jours, même s'il est plus ancien que ce délai."
     },
     {
       "key": "inbound_mail_sync_interval_minutes",

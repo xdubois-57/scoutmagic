@@ -76,7 +76,8 @@ use Modules\InboundMail\Api\ReferenceSuggestion;
 class CampsMessageConsumer implements
     MessageConsumerInterface,
     ReferenceDirectory,
-    \Modules\InboundMail\Api\PropositionListener
+    \Modules\InboundMail\Api\PropositionListener,
+    \Modules\InboundMail\Api\HoldsAttachmentFiles
 {
     public const CONSUMER_ID = 'camps';
 
@@ -306,7 +307,11 @@ class CampsMessageConsumer implements
 
         $text = trim($message->subject . "\n" . $message->bodyText);
 
-        return $this->resultForPeriod($this->existingStay->matching($text, $message->sentAt), $text);
+        return $this->resultForPeriod(
+            $this->existingStay->matching($text, $message->sentAt),
+            $text,
+            !$message->senderUnverified()
+        );
     }
 
     /**
@@ -314,10 +319,25 @@ class CampsMessageConsumer implements
      * nothing — the shape `fromSender()` already answers in, so a chief
      * reading either explanation reads the same kind of sentence.
      *
+     * **For a sender nobody vouched for, even one stay is only proposed**
+     * (issue #1912): dates cost nothing to write, and an association filed
+     * the attachments on the stay and filled its empty price without anyone
+     * being asked. An animateur confirming it files them.
+     *
      * @param Camp[] $camps
      */
-    private function resultForPeriod(array $camps, string $text = ''): AnalysisResult
+    private function resultForPeriod(array $camps, string $text, bool $mayFile): AnalysisResult
     {
+        if (count($camps) === 1 && !$mayFile) {
+            return new AnalysisResult([], [new MessageCandidate(
+                businessReference: self::referenceFor($camps[0]->id),
+                label: $this->labelFor($camps[0]),
+                evidenceType: 'period',
+                explanation: 'Le message annonce exactement les dates de ce séjour, mais son expéditeur '
+                    . 'n\'est pas vérifié : rien n\'est classé tant qu\'un animateur ne l\'a pas confirmé.'
+            )]);
+        }
+
         if (count($camps) === 1) {
             return AnalysisResult::linkedTo(
                 self::CONSUMER_ID,
@@ -746,7 +766,7 @@ class CampsMessageConsumer implements
             );
         }
 
-        $result = $this->resultForPeriod($camps, $text);
+        $result = $this->resultForPeriod($camps, $text, !$message->senderUnverified());
         if ($result->links !== []) {
             $this->existingStay->journalMatch(
                 $message->id,
@@ -764,6 +784,12 @@ class CampsMessageConsumer implements
         }
 
         return $result;
+    }
+
+    /** A stay's documents share the message's files (issue #1912). */
+    public function heldFileIds(array $fileIds): array
+    {
+        return (new \Modules\Camps\Repository\DocumentRepository($this->pdo))->referencedFileIds($fileIds);
     }
 
     public function describeReference(string $businessReference): ?string
@@ -795,7 +821,8 @@ class CampsMessageConsumer implements
                 . 'après l\'ajout du contact : rattachement sur la boîte des camps, '
                 . 'proposition au staff d\'unité sur une autre boîte',
             'sur une boîte dédiée uniquement : période annoncée par le message, '
-                . 'quand un seul séjour couvre exactement ces dates',
+                . 'quand un seul séjour couvre exactement ces dates ; pour un expéditeur non vérifié, '
+                . 'seulement proposée',
             'sur une boîte dédiée uniquement : tout le courrier, non classé par défaut',
         ];
     }
