@@ -28,8 +28,7 @@ jointes, « Marquer comme non lu » et « Détacher ».
 
 ## Écrire au locataire
 
-Le champ en bas de la page part par e-mail au locataire et s'affiche sur
-sa page de suivi. Le bouton « Écrire au locataire » du tableau de bord y
+Le champ en bas de la page part par e-mail au locataire. Le bouton « Écrire au locataire » du tableau de bord y
 mène. Si l'IA est configurée, elle peut écrire un brouillon de ce qui
 manque à la demande : relisez-le avant d'envoyer.
 
