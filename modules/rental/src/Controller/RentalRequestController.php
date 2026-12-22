@@ -703,11 +703,6 @@ class RentalRequestController extends AbstractController
             // carries the capability. It is already in the address bar; it
             // is never journaled and never leaves this page.
             'tracking_token' => (string) ($params['token'] ?? ''),
-            // The exchange as the renter sees it (#1966, D10): never a
-            // message of the unit to somebody else, never an internal note.
-            'renter_thread' => $this->threadService?->renterThread($booking) ?? [],
-            'renter_message_max_length' => \Modules\Rental\Service\RentalThreadService::MAX_RENTER_MESSAGE_LENGTH,
-            'renter_messages_offered' => $this->threadService !== null,
             // Offered only when the calendar module is there to render it
             // (§6.32); its absence simply hides the link.
             'ics_available' => $this->icsBuilder !== null && $this->renterFeedBuilder !== null,
