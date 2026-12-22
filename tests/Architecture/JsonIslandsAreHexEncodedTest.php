@@ -31,9 +31,14 @@ final class JsonIslandsAreHexEncodedTest extends TestCase
                 preg_match_all('#<script type="application/json"[^>]*>(.*?)</script>#s', $source, $blocks);
                 foreach ($blocks[1] as $block) {
                     $islands++;
-                    preg_match_all('/json_encode(\([^|]*)?\|raw/', $block, $encodes);
-                    foreach ($encodes[1] as $arguments) {
-                        if (!str_contains($arguments, 'json_flags') && !str_contains($arguments, 'JSON_HEX_TAG')) {
+                    // Every expression that encodes, whatever follows the call.
+                    preg_match_all('/\{\{.*?\}\}|\{%.*?%\}/s', $block, $tags);
+                    foreach ($tags[0] as $tag) {
+                        if (!str_contains($tag, 'json_encode')) {
+                            continue;
+                        }
+                        $flags = str_contains($tag, 'json_flags') ? $this->jsonFlagsOf($source) : $tag;
+                        if (!str_contains($flags, 'JSON_HEX_TAG') || !str_contains($flags, 'JSON_HEX_AMP')) {
                             $offenders[] = str_replace($root . '/', '', $file->getPathname());
                         }
                     }
@@ -43,5 +48,12 @@ final class JsonIslandsAreHexEncodedTest extends TestCase
 
         $this->assertGreaterThan(10, $islands);
         $this->assertSame([], array_values(array_unique($offenders)));
+    }
+
+    private function jsonFlagsOf(string $source): string
+    {
+        preg_match('/\{%-?\s*set json_flags\s*=.*?%\}/s', $source, $set);
+
+        return $set[0] ?? '';
     }
 }

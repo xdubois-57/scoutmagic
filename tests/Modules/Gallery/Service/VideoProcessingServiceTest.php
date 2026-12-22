@@ -268,10 +268,13 @@ final class VideoProcessingServiceTest extends TestCase
 
     private function formatTags(string $path): string
     {
-        return ShellExecutor::run(
+        $result = ShellExecutor::run(
             'ffprobe -v error -show_entries format_tags -of json ' . escapeshellarg($path) . ' 2>&1',
             60
-        )['output'];
+        );
+        $this->assertSame(0, $result['returnCode'], $result['output']);
+
+        return $result['output'];
     }
 
     public function testRealBinariesCutTheOutputAtTheLongestDuration(): void

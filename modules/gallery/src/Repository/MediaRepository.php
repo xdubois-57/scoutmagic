@@ -236,10 +236,13 @@ class MediaRepository
     public function findConvertedVideosAfter(int $id, int $limit): array
     {
         $stmt = $this->pdo->prepare(
-            'SELECT * FROM gallery_media WHERE id > ? AND media_type = ? AND processing_status = ? ORDER BY id LIMIT '
-                . max(1, $limit)
+            'SELECT * FROM gallery_media WHERE id > ? AND media_type = ? AND processing_status = ? ORDER BY id LIMIT ?'
         );
-        $stmt->execute([$id, Media::TYPE_VIDEO, Media::STATUS_DONE]);
+        $stmt->bindValue(1, $id, \PDO::PARAM_INT);
+        $stmt->bindValue(2, Media::TYPE_VIDEO);
+        $stmt->bindValue(3, Media::STATUS_DONE);
+        $stmt->bindValue(4, max(1, $limit), \PDO::PARAM_INT);
+        $stmt->execute();
 
         return array_map($this->hydrate(...), $stmt->fetchAll(\PDO::FETCH_ASSOC));
     }

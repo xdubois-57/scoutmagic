@@ -13,6 +13,7 @@ use Core\File\TemporaryDirectory;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
+use Core\Storage\Location\Backend\ResumableUploadBackend;
 use Core\Storage\Location\Backend\StorageBackendInterface;
 use Modules\Gallery\Api\GalleryException;
 use Modules\Gallery\Repository\AlbumRepository;
@@ -32,8 +33,8 @@ use Modules\Gallery\Service\VideoProcessingService;
  * One pass in an installation's life, a few videos per run. It is over only
  * when every video has been dealt with: nothing moves while the cron has no
  * ffmpeg, and a video that fails is kept aside and tried again each day, up
- * to {@see self::MAX_ATTEMPTS} times. A rendition that no longer exists has
- * nothing to strip.
+ * to {@see self::MAX_ATTEMPTS} times. A rendition that cannot be read is such
+ * a failure: a network mount that is away looks exactly like a missing file.
  */
 final class StripVideoMetadataHandler implements TaskHandlerInterface
 {
@@ -131,7 +132,7 @@ final class StripVideoMetadataHandler implements TaskHandlerInterface
                     if ($location === null) {
                         throw new GalleryException('Emplacement de stockage introuvable pour cet album.');
                     }
-                    $this->strip($video, $wiring->backends->create($location), $tempDir);
+                    $this->strip($video, $media, $wiring->backends->create($location), $tempDir);
                     $stripped++;
                 } catch (\Throwable $e) {
                     $attempts = ($attempted[$video->id] ?? 0) + 1;
@@ -149,7 +150,10 @@ final class StripVideoMetadataHandler implements TaskHandlerInterface
                         ['media_id' => $video->id, 'attempts' => $attempts, 'error' => $e->getMessage()]
                     );
                 }
+                // The video is put aside BEFORE the walk moves past it: a run
+                // stopped here would otherwise never come back to it.
                 if (!$retrying) {
+                    $this->keepAside($context, $failed);
                     $context->settings->setInternal(self::CURSOR, (string) $video->id, 'gallery');
                 }
             }
@@ -158,12 +162,7 @@ final class StripVideoMetadataHandler implements TaskHandlerInterface
             rmdir($tempDir);
         }
 
-        $entries = array_map(
-            static fn(int $id, int $attempts): string => $id . ':' . $attempts,
-            array_keys($failed),
-            $failed
-        );
-        $context->settings->setInternal(self::FAILED, implode(',', $entries), 'gallery');
+        $this->keepAside($context, $failed);
         if ($retrying && $failed === []) {
             $context->settings->setInternal(self::DONE_FLAG, '1', 'gallery');
 
@@ -176,18 +175,53 @@ final class StripVideoMetadataHandler implements TaskHandlerInterface
         $scheduler->rearmAfter('gallery', self::TASK_KEY, self::REFERENCE, $wait);
     }
 
-    private function strip(Media $video, StorageBackendInterface $storage, string $dir): void
+    /**
+     * @param array<int, int> $failed media id => failed attempts
+     */
+    private function keepAside(TaskContext $context, array $failed): void
+    {
+        $entries = array_map(
+            static fn(int $id, int $attempts): string => $id . ':' . $attempts,
+            array_keys($failed),
+            $failed
+        );
+        $context->settings->setInternal(self::FAILED, implode(',', $entries), 'gallery');
+    }
+
+    private function strip(Media $video, MediaRepository $media, StorageBackendInterface $storage, string $dir): void
     {
         $processor = new VideoProcessingService('video/mp4', 0, $this->run);
         foreach (array_filter([$video->mediumPath, $video->largePath]) as $key) {
-            if (!$storage->exists($key)) {
-                continue;
+            $source = $storage->localPath($key);
+            if ($source === null) {
+                $source = $dir . '/in.mp4';
+                file_put_contents($source, $storage->get($key));
             }
-            $source = $dir . '/in.mp4';
             $clean = $dir . '/out.mp4';
-            file_put_contents($source, $storage->get($key));
             $processor->stripMetadata($source, $clean);
-            $storage->put($key, (string) file_get_contents($clean), 'video/mp4');
+            $this->replace($storage, $key, (string) file_get_contents($clean));
+            // Deleted while ffmpeg ran: what was just written goes with it.
+            if ($media->findById($video->id) === null) {
+                $storage->delete($key);
+            }
         }
+    }
+
+    /**
+     * A file on this disk is written aside and renamed over: a write cut short
+     * would otherwise leave families a broken video. An object storage already
+     * replaces an object whole.
+     */
+    private function replace(StorageBackendInterface $storage, string $key, string $contents): void
+    {
+        if (!$storage instanceof ResumableUploadBackend || $storage->localPath($key) === null) {
+            $storage->put($key, $contents, 'video/mp4');
+
+            return;
+        }
+        $storage->discardPartial($key);
+        $storage->beginPartial($key, strlen($contents));
+        $storage->appendToPartial($key, $contents);
+        $storage->promotePartial($key, 'video/mp4');
     }
 }

@@ -184,6 +184,23 @@ final class StripVideoMetadataHandlerTest extends TestCase
         $this->assertSame('1', $this->setting(StripVideoMetadataHandler::DONE_FLAG));
     }
 
+    /** A rendition that cannot be read is kept for another day, never taken as done. */
+    public function testAnUnreadableRenditionIsKeptAsideNotTakenAsDone(): void
+    {
+        StripVideoMetadataHandler::bootstrap(
+            new SchedulerService(new SchedulerRepository($this->pdo)),
+            $this->settings
+        );
+        $this->cronHasFfmpeg();
+        $handler = new StripVideoMetadataHandler(static fn(): array => ['returnCode' => 0, 'output' => '']);
+
+        $handler->handle([], $this->context());
+        $handler->handle([], $this->context());
+
+        $this->assertSame($this->mediaId . ':2', $this->setting(StripVideoMetadataHandler::FAILED));
+        $this->assertSame('0', $this->setting(StripVideoMetadataHandler::DONE_FLAG));
+    }
+
     private function cronHasFfmpeg(): void
     {
         $settings = new SettingService(new SettingRepository($this->pdo));
