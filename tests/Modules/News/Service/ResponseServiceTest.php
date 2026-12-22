@@ -1352,8 +1352,39 @@ class ResponseServiceTest extends TestCase
         $this->editResponse($finance, $field, $responseId, '10');
         $this->assertNull($this->responseRepository->confirmationState($responseId)['amount_cents']);
 
+        // Once the pause has run out, the amount the queued message would
+        // have announced is not held against the next edit.
+        $past = date('Y-m-d H:i:s', time() - ResponseService::CONFIRMATION_MIN_INTERVAL_SECONDS - 5);
+        $this->pdo->exec("UPDATE news_form_responses SET confirmation_sent_at = '{$past}'");
         $this->editResponse($finance, $field, $responseId, '3');
         $this->assertSame(2, $sent);
+    }
+
+    /**
+     * A deferral is not a failure: the drain will most likely deliver the
+     * message. Its amount is not recorded, but the pause runs from it —
+     * during a mail outage, edits inside the pause queue nothing more.
+     */
+    public function testAConfirmationKeptByTheQueueStillHoldsBackTheNextOneForThePause(): void
+    {
+        [$field, $responseId, $finance] = $this->payingResponseOfOneAdult();
+        $sentTo = [];
+        $this->mailService->method('send')->willReturnCallback(
+            static function (string $to, mixed ...$rest) use (&$sentTo): void {
+                $sentTo[] = $to;
+                self::deferIt(...$rest);
+            }
+        );
+
+        $this->editResponse($finance, $field, $responseId, '10');
+        $this->editResponse($finance, $field, $responseId, '3');
+        $this->editResponse($finance, $field, $responseId, '7');
+
+        $this->assertSame(['a@test.com'], $sentTo);
+
+        $state = $this->responseRepository->confirmationState($responseId);
+        $this->assertNull($state['amount_cents']);
+        $this->assertNotNull($state['sent_at']);
     }
 
     public function testASubmissionsConfirmationKeptByTheQueueIsNotRecordedAsAnnounced(): void

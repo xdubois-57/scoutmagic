@@ -390,6 +390,24 @@ class FormResponseRepository
     }
 
     /**
+     * Takes back the AMOUNT of a claimConfirmation() whose message the
+     * deferred queue only kept (issue #1974), and leaves its time alone:
+     * nothing is announced yet, but the pause runs from the claim. A
+     * deferral is not a failure — the drain will most likely deliver the
+     * message — and restoring the time too would let every edit during a
+     * mail outage queue a confirmation of its own. Same guard as
+     * releaseConfirmation(): a later claim is not undone.
+     */
+    public function releaseConfirmationAmount(int $responseId, int $claimedCents, ?int $previousCents): void
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE news_form_responses SET confirmation_amount_cents = ? '
+            . 'WHERE id = ? AND confirmation_amount_cents = ?'
+        );
+        $stmt->execute([$previousCents, $responseId, $claimedCents]);
+    }
+
+    /**
      * A confirmation announcing this amount has just been sent (#1914).
      * `$startsInterval` is false for the one a submission sends: it records
      * the amount, but the pause between two confirmations only runs from an

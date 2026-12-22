@@ -900,9 +900,10 @@ class ResponseService
      *   after a payment, an edit back to a total already announced asks
      *   for another amount and is told;
      * - **a message the queue only kept is not one that left**: the
-     *   reservation is given back, as for a send that failed, so a message
-     *   the queue later abandons leaves no record of an announcement nobody
-     *   received;
+     *   amount reserved is given back, so a message the queue later
+     *   abandons leaves no record of an announcement nobody received — but
+     *   not the time: the pause still runs from the reservation, or every
+     *   edit during a mail outage would queue a message of its own;
      * - **the bookkeeping never costs the save**: the edit is committed by
      *   now, and a database failure on the record is journaled instead of
      *   reaching the controller, which would lose its redirect. A record
@@ -955,8 +956,10 @@ class ResponseService
             return;
         }
         if ($tracking->wasDeferred()) {
-            // Kept for later, not delivered: nothing is announced yet.
-            $this->giveConfirmationBack($article, $form, $updated, $cents, $before);
+            // Kept for later, not delivered: nothing is announced yet, but
+            // the pause keeps running from this claim — during a mail
+            // outage every edit would otherwise queue its own message.
+            $this->giveConfirmationBack($article, $form, $updated, $cents, $before, keepPause: true);
         }
     }
 
@@ -982,10 +985,15 @@ class ResponseService
         NewsForm $form,
         FormResponse $response,
         int $cents,
-        array $before
+        array $before,
+        bool $keepPause = false
     ): void {
         try {
-            $this->responseRepository->releaseConfirmation($response->id, $cents, $before);
+            if ($keepPause) {
+                $this->responseRepository->releaseConfirmationAmount($response->id, $cents, $before['amount_cents']);
+            } else {
+                $this->responseRepository->releaseConfirmation($response->id, $cents, $before);
+            }
         } catch (\PDOException $e) {
             $this->journalBookkeepingFailure($article, $form, $response, $e);
         }
