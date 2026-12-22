@@ -179,7 +179,7 @@
                     {% set separated = false %}
                     {% for entry in mail_entries %}
                         {% if entry.unread and not separated %}
-                            <div class="rental-thread-new" role="separator" data-unread-separator>Nouveaux messages</div>
+                            <p class="rental-thread-new" data-unread-separator>Nouveaux messages</p>
                             {% set separated = true %}
                         {% endif %}
                         {% include '@rental/management/_thread_entry.html.twig' %}
