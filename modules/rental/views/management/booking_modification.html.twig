@@ -54,7 +54,7 @@
            the renter sends another copy of the same contract. #}
         {% if not is_direct and (is_new or modification.status.value in ['draft', 'sent', 'applied']) %}
             {% set reached = is_new ? 0 : {
-                'draft': 1,
+                'draft': 1, 'not_received': 1,
                 'awaiting_copy': 2, 'copy_refused': 2,
                 'copy_received': 3,
             }[progress ? progress.stage.value : 'none']|default(4) %}

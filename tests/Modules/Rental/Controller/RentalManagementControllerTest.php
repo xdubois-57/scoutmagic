@@ -3104,14 +3104,84 @@ class RentalManagementControllerTest extends TestCase
             'booking_id' => (string) $booking->id,
             'until' => $deadline,
         ]);
-        $this->assertNotNull($this->bookingRepository->findById($booking->id)?->holdUntil);
+        $placed = $this->bookingRepository->findById($booking->id)?->holdUntil;
+        $this->assertNotNull($placed);
+
+        $this->post('/mes-locations/option', 'placeOption', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'until' => '',
+            'shown_hold_until' => $placed->format('Y-m-d H:i:s'),
+        ]);
+        $this->assertNull($this->bookingRepository->findById($booking->id)?->holdUntil);
+    }
+
+    /**
+     * « Lever le blocage » from a page drawn before another manager placed
+     * a new option (#1966, N14): the page posts the hold it showed, and a
+     * hold that is no longer that one stays where it is.
+     */
+    public function testLiftingAnOptionFromAStalePageKeepsTheOptionPlacedSince(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $shown = new \DateTimeImmutable('+5 days 10:00');
+        $this->bookingRepository->setHold($booking->id, $shown, HoldOrigin::MANAGER);
+        $page = (string) $this->bookingPage('local-saint-georges', $booking->id)->getBody();
+        $this->assertStringContainsString(
+            'name="shown_hold_until" value="' . $shown->format('Y-m-d H:i:s') . '"',
+            (string) preg_replace('/\s+/', ' ', $page)
+        );
+        $renewed = new \DateTimeImmutable('+20 days 10:00');
+        $this->bookingRepository->setHold($booking->id, $renewed, HoldOrigin::MANAGER);
+
+        $this->post('/mes-locations/option', 'placeOption', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'until' => '',
+            'shown_hold_until' => $shown->format('Y-m-d H:i:s'),
+        ]);
+
+        $flash = \Core\Http\FlashMessage::get();
+        $this->assertSame('error', $flash['type'] ?? null);
+        $this->assertStringContainsString('rechargez-la', (string) ($flash['message'] ?? ''));
+        $this->assertSame(
+            $renewed->format('Y-m-d H:i:s'),
+            $this->bookingRepository->findById($booking->id)?->holdUntil?->format('Y-m-d H:i:s')
+        );
+
+        $this->post('/mes-locations/option', 'placeOption', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'until' => '',
+            'shown_hold_until' => $renewed->format('Y-m-d H:i:s'),
+        ]);
+        $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertNull($this->bookingRepository->findById($booking->id)?->holdUntil);
+    }
+
+    /**
+     * A form that names no hold is refused (#1966, N14): it is not read
+     * as the hold now, which may be one placed since the page was drawn.
+     */
+    public function testLiftingAnOptionWithoutTheShownHoldKeepsIt(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $until = new \DateTimeImmutable('+5 days 10:00');
+        $this->bookingRepository->setHold($booking->id, $until, HoldOrigin::MANAGER);
 
         $this->post('/mes-locations/option', 'placeOption', [
             'asset_id' => (string) $this->assetId,
             'booking_id' => (string) $booking->id,
             'until' => '',
         ]);
-        $this->assertNull($this->bookingRepository->findById($booking->id)?->holdUntil);
+
+        $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertSame(
+            $until->format('Y-m-d H:i:s'),
+            $this->bookingRepository->findById($booking->id)?->holdUntil?->format('Y-m-d H:i:s')
+        );
     }
 
     /**
@@ -10332,6 +10402,182 @@ class RentalManagementControllerTest extends TestCase
         $this->assertNotSame($contract->id, $copy->contractDocumentId);
         // The booking's own line is untouched: no firm hold from it.
         $this->assertNull($this->bookingRepository->findById($booking->id)?->signedCopyReceivedAt);
+    }
+
+    /**
+     * « Renvoyer » from Courrier the failed e-mail of a replacement
+     * contract (#1966, N5): it goes out and is marked sent, as its own
+     * « Renvoyer » on the modification does — and none of the first
+     * contract's effects land on the booking: no « Contrat envoyé », no
+     * hold lengthened on its old dates.
+     */
+    public function testRenvoyerAReplacementContractFromCourrierOnlySendsIt(): void
+    {
+        [$booking, , $project] = $this->bookingWithAProject();
+        $this->contractMailFails = true;
+        $this->post('/mes-locations/modification-envoyer', 'sendModification', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'modification_id' => (string) $project->id,
+        ]);
+        \Core\Http\FlashMessage::get();
+        $this->contractMailFails = false;
+        $replacementId = (int) $this->modificationRepository->findById($project->id)?->contractDocumentId;
+        // Put back to « Demande reçue », where a first contract's resend
+        // would move it again (analysis §2.2).
+        $this->bookingRepository->setStatus($booking->id, BookingStatus::RECEIVED, new \DateTimeImmutable());
+        $before = $this->bookingRepository->findById($booking->id);
+        $history = count(RentalTestHelper::bookingHistory($this->pdo, $this->encryption, $booking->id));
+        $id = $this->logEmail(
+            $this->withSentLog(),
+            $booking,
+            \Modules\Rental\Mail\SentEmail::STATUS_FAILED,
+            'Contrat de remplacement',
+            'rental.contract',
+            [$replacementId]
+        );
+
+        $this->post('/mes-locations/courrier/renvoyer', 'resendEmail', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'booking_page' => 'mail',
+            'sent_email_id' => (string) $id,
+        ]);
+
+        $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertCount(1, $this->resends);
+        $this->assertNotNull($this->documentService->find($replacementId)?->sentAt);
+        $after = $this->bookingRepository->findById($booking->id);
+        $this->assertSame(BookingStatus::RECEIVED, $after?->status);
+        $this->assertEquals($before?->holdUntil, $after?->holdUntil);
+        $this->assertCount($history, RentalTestHelper::bookingHistory($this->pdo, $this->encryption, $booking->id));
+    }
+
+    /** Its project cancelled since, the replacement contract is void, and Courrier refuses to resend it. */
+    public function testRenvoyerAReplacementContractOfACancelledProjectIsRefused(): void
+    {
+        [$booking, , $project] = $this->bookingWithAProject();
+        $this->sendProject($booking, $project->id);
+        $replacementId = (int) $this->modificationRepository->findById($project->id)?->contractDocumentId;
+        $this->post('/mes-locations/modification-annuler', 'cancelModification', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'modification_id' => (string) $project->id,
+        ]);
+        \Core\Http\FlashMessage::get();
+        $id = $this->logEmail(
+            $this->withSentLog(),
+            $booking,
+            \Modules\Rental\Mail\SentEmail::STATUS_FAILED,
+            'Contrat de remplacement',
+            'rental.contract',
+            [$replacementId]
+        );
+
+        $this->post('/mes-locations/courrier/renvoyer', 'resendEmail', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'booking_page' => 'mail',
+            'sent_email_id' => (string) $id,
+        ]);
+
+        $refusal = \Core\Http\FlashMessage::get();
+        $this->assertSame('error', $refusal['type'] ?? null);
+        $this->assertStringContainsString('remplacé', (string) ($refusal['message'] ?? ''));
+        $this->assertSame([], $this->resends);
+    }
+
+    /**
+     * While the renter's copy waits for an answer, no new version of the
+     * contract in force is generated, nor a version they never had sent
+     * (#1966, N6): the copy answers the one before.
+     */
+    public function testNoNewContractLeavesWhileACopyWaitsForAnAnswer(): void
+    {
+        $this->loginAsManager();
+        $this->setContractTemplate();
+        $booking = $this->createBooking();
+        $this->sendContractOf($booking);
+        $this->post('/mes-locations/document-generer', 'generateDocument', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'document_type' => 'contract',
+        ]);
+        \Core\Http\FlashMessage::get();
+        $unsent = $this->documentService->latest($booking->id, \Modules\Rental\Document\DocumentType::CONTRACT);
+        $this->assertNotNull($unsent);
+        $this->assertFalse($unsent->hasBeenSent());
+        $this->signedContractService->receiveCopy(
+            $this->bookingRepository->findById($booking->id) ?? $booking,
+            $this->asset(),
+            $this->signedCopyFile()
+        );
+        $versions = count($this->documentService->forBooking($booking->id));
+
+        $this->post('/mes-locations/document-generer', 'generateDocument', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'document_type' => 'contract',
+        ]);
+        $generate = \Core\Http\FlashMessage::get();
+        $this->post('/mes-locations/document-envoyer', 'sendDocument', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'document_id' => (string) $unsent->id,
+        ]);
+        $send = \Core\Http\FlashMessage::get();
+        // Nor from Courrier: a failed first send of that version is not
+        // retried there either.
+        $failed = $this->logEmail(
+            $this->withSentLog(),
+            $booking,
+            \Modules\Rental\Mail\SentEmail::STATUS_FAILED,
+            'Contrat',
+            'rental.contract',
+            [$unsent->id]
+        );
+        $resends = count($this->resends);
+        $this->post('/mes-locations/courrier/renvoyer', 'resendEmail', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'booking_page' => 'mail',
+            'sent_email_id' => (string) $failed,
+        ]);
+        $resend = \Core\Http\FlashMessage::get();
+        $this->assertCount($resends, $this->resends);
+
+        foreach ([$generate, $send, $resend] as $refusal) {
+            $this->assertSame('error', $refusal['type'] ?? null);
+            $this->assertStringContainsString('passez par Modifications', (string) ($refusal['message'] ?? ''));
+        }
+        $this->assertCount($versions, $this->documentService->forBooking($booking->id));
+        $this->assertFalse((bool) $this->documentService->find($unsent->id)?->hasBeenSent());
+    }
+
+    /**
+     * The replacement contract of a project still out is not deleted, even
+     * when its e-mail failed (#1966, C5): « Renvoyer » on the project needs
+     * it, and the renter is told a new contract is on its way.
+     */
+    public function testTheReplacementContractOfAProjectStillOutIsNotDeleted(): void
+    {
+        [$booking, , $project] = $this->bookingWithAProject();
+        $this->sendProject($booking, $project->id);
+        $replacement = $this->modificationRepository->findActiveFor($booking->id)?->contractDocumentId;
+        $this->assertNotNull($replacement);
+        // As after a failed e-mail: the document never reached the renter.
+        $this->pdo->prepare('UPDATE rental_documents SET sent_at = NULL WHERE id = ?')->execute([$replacement]);
+
+        $this->post('/mes-locations/document-supprimer', 'deleteDocument', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'document_id' => (string) $replacement,
+        ]);
+
+        $refusal = \Core\Http\FlashMessage::get();
+        $this->assertSame('error', $refusal['type'] ?? null);
+        $this->assertStringContainsString('modification en cours', (string) ($refusal['message'] ?? ''));
+        $this->assertNotNull($this->documentService->find($replacement));
     }
 
     /** @return array<string, array{string, string}> */

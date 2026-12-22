@@ -138,11 +138,40 @@ final class RentalJourneyServiceTest extends TestCase
             $now
         );
 
-        $draft = $this->service->renterNextStep($booking, $this->asset, $now);
+        // The project's documents, read as RentalDocumentService reads them.
+        $documentRepository = new \Modules\Rental\Repository\RentalDocumentRepository($this->pdo);
+        $documents = $this->createStub(\Modules\Rental\Service\RentalDocumentService::class);
+        $documents->method('forModification')->willReturnCallback(
+            static fn(int $modificationId): array => $documentRepository->findForModification($modificationId)
+        );
+        $service = new RentalJourneyService($this->bookings, documents: $documents, modifications: $this->modifications);
+
+        $draft = $service->renterNextStep($booking, $this->asset, $now);
         $this->assertStringNotContainsString('nouveau contrat', $draft->sentence);
 
-        $this->modifications->markSent($id, 99, null, $now);
-        $sent = $this->service->renterNextStep($booking, $this->asset, $now);
+        // Generated and frozen, its e-mail failed (#1966, C5): nothing to
+        // sign yet, as the contract box of the same page says.
+        $contractId = $documentRepository->create(
+            $booking->id,
+            1,
+            \Modules\Rental\Document\DocumentType::CONTRACT,
+            2,
+            true,
+            null,
+            null,
+            modificationId: $id
+        );
+        $this->modifications->markSent($id, $contractId, null, $now);
+        $notReceived = $service->renterNextStep($booking, $this->asset, $now);
+        $this->assertSame(
+            "Rien à faire de votre côté pour l'instant : un nouveau contrat va vous être envoyé.",
+            $notReceived->sentence
+        );
+        $this->assertFalse($notReceived->onTrackingPage);
+
+        // Sent again, and this time it left: the renter signs it.
+        $documentRepository->markSent($contractId, $now);
+        $sent = $service->renterNextStep($booking, $this->asset, $now);
         $this->assertSame(
             'À vous : signez le nouveau contrat et déposez votre copie signée sur votre page de suivi.',
             $sent->sentence

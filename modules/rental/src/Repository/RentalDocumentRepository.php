@@ -307,6 +307,21 @@ class RentalDocumentRepository implements AttachedFileRepository
         return $stmt->fetchColumn() !== false;
     }
 
+    /**
+     * Whether a project in progress carries this document as its
+     * replacement contract (#1966, C5): « Renvoyer » on that project needs
+     * it, so it is not deleted while the project is still out.
+     */
+    public function isReplacementOfAProjectInProgress(int $documentId): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT 1 FROM rental_booking_modifications WHERE contract_document_id = ? AND status = ? LIMIT 1'
+        );
+        $stmt->execute([$documentId, 'sent']);
+
+        return $stmt->fetchColumn() !== false;
+    }
+
     public function markSent(int $id, \DateTimeImmutable $sentAt): void
     {
         $stmt = $this->pdo->prepare('UPDATE rental_documents SET sent_at = ? WHERE id = ?');

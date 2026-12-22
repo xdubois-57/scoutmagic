@@ -738,6 +738,64 @@ class RentalBookingRepository
         $stmt->execute([(new \DateTimeImmutable())->format('Y-m-d H:i:s'), $id]);
     }
 
+    /**
+     * Clears the hold **only if it still has the deadline `$expected`** —
+     * the one the caller read (#1966, N1, N14). False when it changed in
+     * between, renewed or already cleared: the caller then writes nothing
+     * more, rather than wiping an option somebody else just placed.
+     */
+    public function clearHoldIf(int $id, \DateTimeImmutable $expected): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE rental_bookings SET hold_until = NULL, hold_origin = NULL, hold_lapsed_at = NULL,
+                    request_source_blind_index = NULL, renter_email_base_blind_index = NULL, updated_at = ?
+             WHERE id = ? AND hold_until = ?'
+        );
+        $stmt->execute([
+            (new \DateTimeImmutable())->format('Y-m-d H:i:s'),
+            $id,
+            $expected->format('Y-m-d H:i:s'),
+        ]);
+
+        return $stmt->rowCount() > 0;
+    }
+
+    /**
+     * The expiry of a lapsed option, **compare-and-set** (#1966, N1): the
+     * booking becomes expired and its hold goes, in one statement, only if
+     * it still has the status and the deadline the sweep read, and no
+     * signed copy holds its dates firmly. A confirmation, a contract sent,
+     * a copy received or an option renewed in between matches no row, and
+     * false says so.
+     */
+    public function expireLapsedOption(
+        int $id,
+        BookingStatus $expected,
+        \DateTimeImmutable $lapsedHold,
+        \DateTimeImmutable $now
+    ): bool {
+        $timestamp = $now->format('Y-m-d H:i:s');
+        $stored = self::storedValuesOf($expected);
+        $placeholders = implode(',', array_fill(0, count($stored), '?'));
+        $stmt = $this->pdo->prepare(
+            "UPDATE rental_bookings AS b
+             SET status = ?, final_at = ?, updated_at = ?, hold_until = NULL, hold_origin = NULL,
+                 hold_lapsed_at = NULL, request_source_blind_index = NULL, renter_email_base_blind_index = NULL
+             WHERE b.id = ? AND b.hold_until = ? AND b.status IN ({$placeholders})
+               AND (" . self::SIGNED_COPY_RECEIVED_AT . ') IS NULL'
+        );
+        $stmt->execute([
+            BookingStatus::EXPIRED->value,
+            $timestamp,
+            $timestamp,
+            $id,
+            $lapsedHold->format('Y-m-d H:i:s'),
+            ...$stored,
+        ]);
+
+        return $stmt->rowCount() > 0;
+    }
+
     public function setStatus(int $id, BookingStatus $status, \DateTimeImmutable $now): void
     {
         $timestamp = $now->format('Y-m-d H:i:s');
@@ -754,16 +812,28 @@ class RentalBookingRepository
      * An automatic hold ran out while the request still waits (#708,
      * IT-01): the dates are released like with `clearHold()`, and its
      * deadline is kept so the booking page can say since when.
+     *
+     * **Compare-and-set** (#1966, N1): only while the hold still has the
+     * deadline `$lapsedHold` the sweep read and no signed copy holds the
+     * dates firmly. A hold renewed in between is left as it is, and false
+     * says so.
      */
-    public function releaseLapsedHold(int $id): void
+    public function releaseLapsedHold(int $id, \DateTimeImmutable $lapsedHold): bool
     {
         $stmt = $this->pdo->prepare(
-            'UPDATE rental_bookings
+            'UPDATE rental_bookings AS b
              SET hold_lapsed_at = hold_until, hold_until = NULL, hold_origin = NULL,
                  request_source_blind_index = NULL, renter_email_base_blind_index = NULL, updated_at = ?
-             WHERE id = ?'
+             WHERE b.id = ? AND b.hold_until = ?
+               AND (' . self::SIGNED_COPY_RECEIVED_AT . ') IS NULL'
         );
-        $stmt->execute([(new \DateTimeImmutable())->format('Y-m-d H:i:s'), $id]);
+        $stmt->execute([
+            (new \DateTimeImmutable())->format('Y-m-d H:i:s'),
+            $id,
+            $lapsedHold->format('Y-m-d H:i:s'),
+        ]);
+
+        return $stmt->rowCount() > 0;
     }
 
     public function setHold(int $id, ?\DateTimeImmutable $until, ?HoldOrigin $origin): void
@@ -814,7 +884,8 @@ class RentalBookingRepository
      * click silently winning.
      *
      * `setStatus()` remains for the cases with genuinely nothing to race
-     * against (the expiry task, which already selected on the deadline).
+     * against. The expiry task is not one of them any more: it races a
+     * confirmation, and writes through `expireLapsedOption()` (#1966, N1).
      */
     public function compareAndSetStatus(
         int $id,
