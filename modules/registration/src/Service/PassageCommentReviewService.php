@@ -262,9 +262,7 @@ class PassageCommentReviewService
         int $targetYearId
     ): array {
         $ids = [];
-        // Never more than the unit lets a family name (issue #1935).
-        $limit = min(self::MAX_FRIENDS, $this->reenrollmentService->friendWishLimit());
-        foreach (array_slice($names, 0, $limit) as $name) {
+        foreach (array_slice($names, 0, self::MAX_FRIENDS) as $name) {
             $candidates = $this->reenrollmentService->candidatesFor(
                 $name,
                 $currentYearId,

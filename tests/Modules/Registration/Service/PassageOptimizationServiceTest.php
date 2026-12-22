@@ -73,6 +73,14 @@ class PassageOptimizationServiceTest extends TestCase
             'registration'
         );
         $this->settingService->register(
+            'registration_friend_wish_limit',
+            '3',
+            'number',
+            'Amis',
+            'Test.',
+            'registration'
+        );
+        $this->settingService->register(
             PassageOptimizationService::SETTING_KEEP_SIBLINGS,
             '1',
             'boolean',
@@ -400,6 +408,19 @@ class PassageOptimizationServiceTest extends TestCase
 
         $this->assertSame($outcome->memberDestinations[$alix], $outcome->memberDestinations[$bo]);
         $this->assertSame($outcome->memberDestinations[$alix], $outcome->memberDestinations[$cleo]);
+    }
+
+    /** Issue #1935: typed and read together stay within the unit's limit. */
+    public function testFriendsCountNoMoreThanTheUnitAllows(): void
+    {
+        $this->settingService->set('registration_friend_wish_limit', '0', 'registration');
+        $alix = $this->createMember('Alix');
+        $others = array_map(fn(string $n): int => $this->createMember($n), ['Bo', 'Cléo', 'Dan']);
+        $without = $this->plan($this->branchChanges([$alix, ...$others]))->memberDestinations;
+        $this->aiReading($alix, null, $others);
+        $this->service->reset($this->branchChanges([$alix, ...$others]), $this->targetYearId);
+
+        $this->assertSame($without, $this->plan($this->branchChanges([$alix, ...$others]))->memberDestinations);
     }
 
     /**

@@ -355,6 +355,26 @@ class ConfigControllerTest extends TestCase
         $this->assertTrue($save('https://api.mistral.ai', 'sk-new')['success']);
     }
 
+    /** Issue #1935: a kept key is only written beside the address it was checked against. */
+    public function testAKeptKeyIsNotWrittenOverARowThatMovedMeanwhile(): void
+    {
+        $id = $this->providerRepository->create('Anthropic', 'anthropic', 'https://api.mistral.ai', 'sk-new');
+
+        $written = $this->providerRepository->update(
+            $id,
+            'Anthropic',
+            'anthropic',
+            'https://api.anthropic.com',
+            null,
+            true,
+            'anthropic',
+            'https://api.anthropic.com'
+        );
+
+        $this->assertFalse($written);
+        $this->assertSame('https://api.mistral.ai', $this->providerRepository->findById($id)['api_endpoint'] ?? null);
+    }
+
     public function testSaveProviderRejectsAnUnknownDriver(): void
     {
         $response = $this->controller->saveProvider(

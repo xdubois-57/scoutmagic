@@ -243,6 +243,8 @@ class ConfigController extends AbstractController
         // unknown id) still turned every provider off: the administrator saw
         // an error, assumed nothing had changed, and every AI feature on the
         // site went quiet until the next successful save.
+        $storedDriver = null;
+        $storedEndpoint = null;
         if ($providerId !== null && $providerId > 0) {
             $stored = $this->providerRepo->findById($providerId);
             if ($stored === null) {
@@ -258,6 +260,8 @@ class ConfigController extends AbstractController
                     . 'service pour lequel elle a été saisie. L\'adresse ou le fournisseur a changé : saisissez de '
                     . 'nouveau la clé.']);
             }
+            $storedDriver = $stored['driver'];
+            $storedEndpoint = (string) $stored['api_endpoint'];
         } elseif ($apiKey === '') {
             return $this->json(['success' => false, 'error' => 'La clé API est obligatoire pour un nouveau '
                 . 'fournisseur.']);
@@ -266,17 +270,51 @@ class ConfigController extends AbstractController
         // "Exactly one active provider" is maintained by a deactivate-then-
         // activate pair, so the two writes belong in one transaction — a
         // failure between them would otherwise leave no provider active.
-        $this->providerRepo->transactional(function () use (&$providerId, $name, $driver, $apiEndpoint, $apiKey): void {
+        $stale = false;
+        $write = function () use (
+            &$providerId,
+            &$stale,
+            $storedDriver,
+            $storedEndpoint,
+            $name,
+            $driver,
+            $apiEndpoint,
+            $apiKey
+        ): void {
             $this->providerRepo->deactivateAll();
 
-            if ($providerId !== null && $providerId > 0) {
-                // Update existing — apiKey null means "keep existing"
-                $keyToStore = $apiKey !== '' ? $apiKey : null;
-                $this->providerRepo->update($providerId, $name, $driver, $apiEndpoint, $keyToStore, true);
-            } else {
+            if ($providerId === null || $providerId <= 0) {
                 $providerId = $this->providerRepo->create($name, $driver, $apiEndpoint, $apiKey, true);
+
+                return;
             }
-        });
+            // Update existing — apiKey null means "keep existing"
+            $kept = $this->providerRepo->update(
+                $providerId,
+                $name,
+                $driver,
+                $apiEndpoint,
+                $apiKey !== '' ? $apiKey : null,
+                true,
+                $storedDriver,
+                $storedEndpoint
+            );
+            if (!$kept) {
+                $stale = true;
+                // Rolls the deactivation back with the refused write.
+                throw new \RuntimeException('provider changed during the save');
+            }
+        };
+        try {
+            $this->providerRepo->transactional($write);
+        } catch (\RuntimeException $e) {
+            if (!$stale) {
+                throw $e;
+            }
+
+            return $this->json(['success' => false, 'error' => 'Ce fournisseur vient d\'être modifié par ailleurs. '
+                . 'Rechargez la page avant d\'enregistrer.']);
+        }
 
         $this->journalService->log(
             'llm_connector',

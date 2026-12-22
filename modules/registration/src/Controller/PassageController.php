@@ -602,13 +602,16 @@ class PassageController extends AbstractController
         }
 
         [, $targetYear] = $this->resolveYears();
-        $this->passageNoteRepository->confirmAiSuggestion(
+        $seen = $this->passageNoteRepository->confirmAiSuggestion(
             $memberId,
             (int) $targetYear['id'],
-            ($data['confirmed'] ?? false) === true
+            ($data['confirmed'] ?? false) === true,
+            (string) ($data['reading'] ?? '')
         );
 
-        return $this->json(['success' => true]);
+        return $seen
+            ? $this->json(['success' => true])
+            : $this->json(['success' => false, 'error' => 'La lecture a changé : rechargez la page.'], 409);
     }
 
     /**

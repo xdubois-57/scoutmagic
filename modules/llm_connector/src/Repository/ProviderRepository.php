@@ -171,8 +171,10 @@ class ProviderRepository
         string $driver,
         string $apiEndpoint,
         ?string $apiKey,
-        bool $isActive
-    ): void
+        bool $isActive,
+        ?string $keptForDriver = null,
+        ?string $keptForEndpoint = null
+    ): bool
     {
         $now = date('Y-m-d H:i:s');
 
@@ -183,13 +185,29 @@ class ProviderRepository
                     . 'updated_at = ? WHERE id = ?'
             );
             $stmt->execute([$name, $driver, $apiEndpoint, $encryptedKey, $isActive ? 1 : 0, $now, $id]);
-        } else {
+
+            return true;
+        }
+        if ($keptForDriver === null || $keptForEndpoint === null) {
             $stmt = $this->pdo->prepare(
                 'UPDATE llm_providers SET name = ?, driver = ?, api_endpoint = ?, is_active = ?, updated_at = ? WHERE '
                     . 'id = ?'
             );
             $stmt->execute([$name, $driver, $apiEndpoint, $isActive ? 1 : 0, $now, $id]);
+
+            return true;
         }
+
+        // The stored key stays: only while the row still names the
+        // destination it was checked against (#1935), so two saves at once
+        // cannot leave one's address beside the other's key.
+        $stmt = $this->pdo->prepare(
+            'UPDATE llm_providers SET name = ?, driver = ?, api_endpoint = ?, is_active = ?, updated_at = ? '
+                . 'WHERE id = ? AND driver = ? AND api_endpoint = ?'
+        );
+        $stmt->execute([$name, $driver, $apiEndpoint, $isActive ? 1 : 0, $now, $id, $keptForDriver, $keptForEndpoint]);
+
+        return $stmt->rowCount() === 1;
     }
 
     public function delete(int $id): void

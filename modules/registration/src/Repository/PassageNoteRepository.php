@@ -128,17 +128,33 @@ class PassageNoteRepository
      *
      * A mark of agreement on the sentence shown to the chief. Nothing
      * confirms itself, and nothing is confirmed by being displayed. The
-     * optimiser does not wait for it (issue #733): it ranks the resolved
-     * reading below the staff's choice and the family's own fields.
+     * optimiser waits for it (issue #1935).
+     *
+     * @param string|null $readingHash the reading the chief saw: a newer one
+     *        is not confirmed by their click. Null, any.
+     * @return bool false when the reading is no longer the one seen
      */
-    public function confirmAiSuggestion(int $memberId, int $scoutYearId, bool $confirmed): void
-    {
+    public function confirmAiSuggestion(
+        int $memberId,
+        int $scoutYearId,
+        bool $confirmed,
+        ?string $readingHash = null
+    ): bool {
         $this->ensureRow($memberId, $scoutYearId);
 
         $stmt = $this->pdo->prepare(
             'UPDATE registration_passage_notes SET ai_confirmed = ? WHERE member_id = ? AND scout_year_id = ?'
+                . ($readingHash === null ? '' : ' AND ai_source_hash = ?')
         );
-        $stmt->execute([$confirmed ? 1 : 0, $memberId, $scoutYearId]);
+        $stmt->execute([
+            $confirmed ? 1 : 0,
+            $memberId,
+            $scoutYearId,
+            ...($readingHash === null ? [] : [$readingHash]),
+        ]);
+
+        // Read back rather than counted: an unchanged write reports no row.
+        return $readingHash === null || ($this->find($memberId, $scoutYearId)['ai_source_hash'] ?? null) === $readingHash;
     }
 
     /**

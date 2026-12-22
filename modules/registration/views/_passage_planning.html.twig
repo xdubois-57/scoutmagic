@@ -72,7 +72,8 @@
            sentence is a hint to a human, never an input to a placement. #}
         <div class="col-12">
             <div class="alert {{ planning.ai_confirmed ? 'alert-success' : 'alert-warning' }} py-2 mb-0 passage-ai-suggestion"
-                 data-endpoint="{{ endpoint_prefix }}/ia">
+                 data-endpoint="{{ endpoint_prefix }}/ia"
+                 data-reading="{{ planning.ai_source_hash }}">
                 <div class="small">
                     <i class="bi bi-robot" aria-hidden="true"></i>
                     <strong>{{ planning.ai_confirmed ? 'Souhait confirmé' : 'Lecture IA — à vérifier' }} :</strong>
