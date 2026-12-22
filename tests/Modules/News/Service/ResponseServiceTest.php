@@ -1462,7 +1462,7 @@ class ResponseServiceTest extends TestCase
         $this->pdo->exec(
             'ALTER TABLE news_form_responses RENAME COLUMN confirmation_amount_cents TO gone_amount_cents'
         );
-        $this->mailService->expects($this->once())->method('send');
+        $this->mailService->expects($this->once())->method('send')->with($this->identicalTo('a@test.com'));
         $journal = $this->createMock(JournalService::class);
         $journal->expects($this->once())->method('log')->with('news', 'confirmation_record_failed');
 
