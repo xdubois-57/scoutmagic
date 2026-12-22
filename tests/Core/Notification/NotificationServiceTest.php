@@ -809,7 +809,7 @@ class NotificationServiceTest extends TestCase
     /** A browser's `p256dh` key: an uncompressed point, 65 octets from `0x04`. */
     private static function validP256dhKey(): string
     {
-        return \Base64Url\Base64Url::encode("\x04" . str_repeat("\x02", 64));
+        return \Tests\Support\PushKeys::p256dh();
     }
 
     /**
@@ -937,6 +937,156 @@ class NotificationServiceTest extends TestCase
         $this->assertSame(1, $this->subscriptionRepository->findById($bad)?->failureCount);
         $this->assertCount(1, $this->journalContexts('push_subscription_unusable'));
         $this->assertSame([], $this->journalContexts('push_flush_failed'));
+    }
+
+    /**
+     * **A refusal no key explains is traced to its device** (issue #1918):
+     * the devices are sent one at a time, the one the library refuses is
+     * counted, and the others are sent.
+     */
+    public function testADeviceTheKeysDoNotExplainIsIsolatedByOneAtATimeSending(): void
+    {
+        $userId = $this->createUserAccount();
+        $good = $this->createUsableDevice($userId, 'https://93.184.216.34/good');
+        $bad = $this->createUsableDevice($userId, 'https://93.184.216.34/bad');
+        $other = $this->createUsableDevice($userId, 'https://93.184.216.34/other');
+        $notificationId = $this->notificationRepository->create($userId, null, 'core.system', 'A', 'B', null);
+        $sent = [];
+        $queued = [];
+        $this->libraryThatCannotDecode(['https://93.184.216.34/bad'], $sent, $queued);
+
+        $this->service->sendPushForNotifications([$notificationId], fn() => true);
+
+        $this->assertSame(['https://93.184.216.34/good', 'https://93.184.216.34/other'], $sent);
+        $this->assertSame(1, $this->subscriptionRepository->findById($bad)?->failureCount);
+        $this->assertSame(0, $this->subscriptionRepository->findById($good)?->failureCount);
+        $this->assertSame(0, $this->subscriptionRepository->findById($other)?->failureCount);
+        $this->assertSame(
+            [['subscription_id' => $bad, 'error' => \InvalidArgumentException::class]],
+            $this->journalContexts('push_subscription_unusable')
+        );
+        $this->assertSame([], $this->journalContexts('push_flush_failed'));
+    }
+
+    /** Refused one by one too, it is the installation's fault: no device pays for it. */
+    public function testARefusalOfEveryDeviceCountsAgainstNone(): void
+    {
+        $userId = $this->createUserAccount();
+        $first = $this->createUsableDevice($userId, 'https://93.184.216.34/first');
+        $second = $this->createUsableDevice($userId, 'https://93.184.216.34/second');
+        $notificationId = $this->notificationRepository->create($userId, null, 'core.system', 'A', 'B', null);
+        $sent = [];
+        $queued = [];
+        $this->libraryThatCannotDecode(
+            ['https://93.184.216.34/first', 'https://93.184.216.34/second'],
+            $sent,
+            $queued
+        );
+
+        $this->service->sendPushForNotifications([$notificationId], fn() => true);
+
+        $this->assertSame([], $sent);
+        $this->assertSame(0, $this->subscriptionRepository->findById($first)?->failureCount);
+        $this->assertSame(0, $this->subscriptionRepository->findById($second)?->failureCount);
+        $this->assertSame([], $this->journalContexts('push_subscription_unusable'));
+        $this->assertCount(1, $this->journalContexts('push_flush_failed'));
+    }
+
+    /** Sending one at a time stops with the budget, and what is left is still owed. */
+    public function testIsolatingStopsWithTheBudgetAndKeepsTheRestOwed(): void
+    {
+        $userId = $this->createUserAccount();
+        $this->createUsableDevice($userId, 'https://93.184.216.34/first');
+        $this->createUsableDevice($userId, 'https://93.184.216.34/bad');
+        $this->createUsableDevice($userId, 'https://93.184.216.34/last');
+        $notificationId = $this->notificationRepository->create($userId, null, 'core.system', 'A', 'B', null);
+        $sent = [];
+        $queued = [];
+        $this->libraryThatCannotDecode(['https://93.184.216.34/bad'], $sent, $queued);
+        $polls = 0;
+
+        $progress = $this->service->sendPushForNotifications(
+            [$notificationId],
+            function () use (&$polls): bool {
+                return ++$polls < 2;
+            }
+        );
+
+        $this->assertSame(['https://93.184.216.34/first'], $sent);
+        $this->assertArrayHasKey($notificationId, $progress->unsentDevices);
+    }
+
+    /** The device that stays unusable is journaled when it first fails and when it goes, not at every send. */
+    public function testAnUnusableDeviceIsNotJournaledAtEveryNotification(): void
+    {
+        $userId = $this->createUserAccount();
+        $this->subscriptionRepository->create($userId, 'https://93.184.216.34/bad', 'auth1', 'p256dh1');
+        $sent = [];
+        $queued = [];
+        $this->libraryThatCannotDecode(['https://93.184.216.34/bad'], $sent, $queued);
+
+        for ($i = 0; $i < PushSubscriptionRepository::FAILURE_THRESHOLD; $i++) {
+            $notificationId = $this->notificationRepository->create($userId, null, 'core.system', 'A', 'B', null);
+            $this->service->sendPushForNotifications([$notificationId], fn() => true);
+        }
+
+        $this->assertCount(2, $this->journalContexts('push_subscription_unusable'));
+    }
+
+    /**
+     * **With the real library** (issue #1918): a key of the right shape that is
+     * not a point of the curve — kept from before the check — no longer costs
+     * the account's valid device its push.
+     */
+    public function testAnOffCurveKeyAlreadyStoredDoesNotBlockTheOtherDevicesWithTheRealLibrary(): void
+    {
+        $vapid = VapidKeyPairFactory::createValid();
+        $http = new class implements \Psr\Http\Client\ClientInterface {
+            /** @var list<string> */
+            public array $posted = [];
+
+            public function sendRequest(\Psr\Http\Message\RequestInterface $request): \Psr\Http\Message\ResponseInterface
+            {
+                $this->posted[] = (string) $request->getUri();
+
+                return new \GuzzleHttp\Psr7\Response(201);
+            }
+        };
+        $webPush = new WebPush(['VAPID' => [
+            'subject' => 'mailto:unite@example.org',
+            'publicKey' => $vapid['publicKey'],
+            'privateKey' => $vapid['privateKey'],
+        ]], [], $http);
+        $service = new NotificationService(
+            $this->notificationRepository,
+            $this->subscriptionRepository,
+            $this->preferenceRepository,
+            $webPush,
+            $this->settingService,
+            new JournalService(new JournalRepository($this->pdo)),
+            new SchedulerService($this->schedulerRepository),
+            $this->userAccountRepository
+        );
+        $userId = $this->createUserAccount();
+        $valid = $this->createUsableDevice($userId, 'https://93.184.216.34/valid');
+        $offCurve = $this->subscriptionRepository->create(
+            $userId,
+            'https://93.184.216.34/off-curve',
+            self::validAuthKey(),
+            \Base64Url\Base64Url::encode("\x04" . str_repeat("\x02", 64))
+        );
+        $notificationId = $this->notificationRepository->create($userId, null, 'core.system', 'A', 'B', null);
+
+        $service->sendPushForNotifications([$notificationId], fn() => true);
+
+        $this->assertSame(['https://93.184.216.34/valid'], $http->posted);
+        $this->assertSame(0, $this->subscriptionRepository->findById($valid)?->failureCount);
+        $this->assertSame(1, $this->subscriptionRepository->findById($offCurve)?->failureCount);
+    }
+
+    private function createUsableDevice(int $userId, string $endpoint): int
+    {
+        return $this->subscriptionRepository->create($userId, $endpoint, self::validAuthKey(), self::validP256dhKey());
     }
 
     /**

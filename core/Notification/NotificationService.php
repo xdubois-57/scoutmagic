@@ -1771,91 +1771,183 @@ class NotificationService
             return null;
         }
 
-        // flush() is a generator that sends one request per iteration, so
-        // leaving the loop is what stops the sending: the requests after
-        // the last report read never leave. The library has already
-        // emptied its own queue, which is why the devices not reported are
-        // handed back to the caller rather than left to it.
-        //
-        // It also PREPARES a whole batch — encrypts every message of it —
+        // The library prepares a whole batch — encrypts every message of it —
         // before sending the first request of that batch, so one device whose
-        // keys cannot be decoded makes flush() throw and takes every device
+        // keys cannot be used makes flush() throw and takes every device
         // of the batch and of the batches after it with it (issue #1313).
         // The device that broke it is found by its keys, is counted a failure
         // (so it reaches FAILURE_THRESHOLD and is purged like any device that
-        // never works) and left out; the others are queued again and sent
-        // — once, so an exception that is not about a key cannot loop.
-        $retried = false;
-        while (true) {
-            $reported = [];
-            // True while a report is being taken on, false while the library
-            // advances: only an exception raised BY the library is a refused
-            // batch. One from the bookkeeping (a database that fails under
-            // recordSuccess()) or from the budget callback keeps its own way
-            // out — up to deliverNow(), which reschedules — and is never
-            // taken for the library's, which would drop the devices after it.
-            $takingOn = false;
-            try {
-                foreach ($this->webPush->flush(self::PUSH_BATCH_SIZE) as $report) {
-                    $takingOn = true;
-                    $endpoint = $report->getEndpoint();
-                    $subscription = $queued[$endpoint] ?? null;
-                    if ($subscription === null) {
-                        $takingOn = false;
-                        continue;
-                    }
-                    $reported[$endpoint] = true;
-                    $this->recordPushReport($report, $subscription->id);
+        // never works) and left out; the others are queued again and sent.
+        // When no key explains it, they are sent one at a time, which names
+        // the one the library refuses (issue #1918).
+        $reported = [];
+        $outcome = $this->flushQueued($queued, $reported, $shouldContinue);
+        if (!$outcome instanceof \Throwable) {
+            return $outcome;
+        }
 
-                    if (count($reported) < count($queued) && !$shouldContinue()) {
-                        return new OwedDevices(array_values(array_map(
-                            static fn (PushSubscription $unsent): string => $unsent->endpointBlindIndex,
-                            array_diff_key($queued, $reported)
-                        )));
-                    }
-                    $takingOn = false;
-                }
-
-                return null;
-            } catch (\Throwable $failure) {
-                if ($takingOn) {
-                    throw $failure;
-                }
-
-                $unreported = array_diff_key($queued, $reported);
-                $unusable = array_filter(
-                    $unreported,
-                    static fn (PushSubscription $device): bool => !PushSubscriptionKeys::areUsable(
-                        $device->authKey,
-                        $device->p256dhKey
-                    )
-                );
-                if ($unusable === [] || $retried) {
-                    $this->journalPushFlushFailed($failure);
-
-                    return null;
-                }
-
-                foreach ($unusable as $device) {
-                    $removed = $this->pushSubscriptionRepository->recordFailure($device->id);
-                    // Not a refusal: this device never reached the push
-                    // service — its stored keys were excluded locally — and
-                    // push_subscription_unusable says so below. Counted as
-                    // refused it would let a few corrupt devices pass for a
-                    // site-wide refusal (push_refused_widely) and send the
-                    // administrator to the VAPID configuration. Only the
-                    // removal it may cost is counted.
-                    if ($removed) {
-                        $this->passTally?->removed($device->id);
-                    }
-                    $this->journalPushSubscriptionUnusable($device, $failure);
-                }
-                $queued = array_diff_key($unreported, $unusable);
-                if (!$this->queueAgain($queued, $payload)) {
-                    return null;
-                }
-                $retried = true;
+        $unreported = array_diff_key($queued, $reported);
+        $unusable = array_filter(
+            $unreported,
+            static fn (PushSubscription $device): bool => !PushSubscriptionKeys::areUsable(
+                $device->authKey,
+                $device->p256dhKey
+            )
+        );
+        if ($unusable !== []) {
+            foreach ($unusable as $device) {
+                $this->countUnusableDevice($device, $outcome);
             }
+            $queued = array_diff_key($unreported, $unusable);
+            if (!$this->queueAgain($queued, $payload)) {
+                return null;
+            }
+            $reported = [];
+            $outcome = $this->flushQueued($queued, $reported, $shouldContinue);
+            if (!$outcome instanceof \Throwable) {
+                return $outcome;
+            }
+            $unreported = array_diff_key($queued, $reported);
+        }
+
+        return $this->sendOneByOne($unreported, $payload, $shouldContinue, $outcome);
+    }
+
+    /**
+     * Sends what the library has queued and records each answer.
+     *
+     * flush() is a generator that sends one request per iteration, so
+     * leaving the loop is what stops the sending: the requests after the
+     * last report read never leave. The library has already emptied its own
+     * queue, which is why the devices not reported are handed back to the
+     * caller rather than left to it.
+     *
+     * Only the library's own refusal is returned. An exception from the
+     * bookkeeping (a database that fails under recordSuccess()) or from the
+     * budget callback keeps its own way out — up to deliverNow(), which
+     * reschedules — and is never taken for the library's, which would drop
+     * the devices after it.
+     *
+     * @param array<string, PushSubscription> $queued plaintext endpoint => its device
+     * @param array<array-key, true> $reported filled with the endpoints answered
+     * @return OwedDevices|\Throwable|null the devices left for lack of budget, the
+     *         library's refusal, or null when every device was answered
+     */
+    private function flushQueued(array $queued, array &$reported, \Closure $shouldContinue): OwedDevices|\Throwable|null
+    {
+        // True while a report is being taken on, false while the library
+        // advances: only an exception raised BY the library is a refusal.
+        $takingOn = false;
+        try {
+            foreach ($this->webPush?->flush(self::PUSH_BATCH_SIZE) ?? [] as $report) {
+                $takingOn = true;
+                $endpoint = $report->getEndpoint();
+                $subscription = $queued[$endpoint] ?? null;
+                if ($subscription === null) {
+                    $takingOn = false;
+                    continue;
+                }
+                $reported[$endpoint] = true;
+                $this->recordPushReport($report, $subscription->id);
+
+                if (count($reported) < count($queued) && !$shouldContinue()) {
+                    return self::owedFor(array_diff_key($queued, $reported));
+                }
+                $takingOn = false;
+            }
+
+            return null;
+        } catch (\Throwable $failure) {
+            if ($takingOn) {
+                throw $failure;
+            }
+
+            return $failure;
+        }
+    }
+
+    /**
+     * The devices of a refused batch that no key explains, each alone: the
+     * one the library refuses is then the one to blame. Only when another
+     * of them goes through, though — a refusal that hits every device is
+     * the installation's (a VAPID key, say), and counting it against them
+     * would purge every subscription of the site.
+     *
+     * @param array<string, PushSubscription> $devices
+     * @return OwedDevices|null the devices left for lack of budget
+     */
+    private function sendOneByOne(
+        array $devices,
+        string $payload,
+        \Closure $shouldContinue,
+        \Throwable $failure
+    ): ?OwedDevices {
+        if (count($devices) < 2) {
+            $this->journalPushFlushFailed($failure);
+
+            return null;
+        }
+
+        $refused = [];
+        $answered = false;
+        $owed = null;
+        while ($devices !== []) {
+            $device = array_splice($devices, 0, 1);
+            if (!$this->queueAgain($device, $payload)) {
+                continue;
+            }
+            $reported = [];
+            $outcome = $this->flushQueued($device, $reported, $shouldContinue);
+            if ($outcome instanceof \Throwable) {
+                $refused[] = [reset($device), $outcome];
+            } else {
+                $answered = true;
+            }
+            if ($devices !== [] && !$shouldContinue()) {
+                $owed = self::owedFor($devices);
+                break;
+            }
+        }
+
+        if (!$answered) {
+            $this->journalPushFlushFailed($failure);
+
+            return $owed;
+        }
+        foreach ($refused as [$device, $why]) {
+            $this->countUnusableDevice($device, $why);
+        }
+
+        return $owed;
+    }
+
+    /** @param array<string, PushSubscription> $devices */
+    private static function owedFor(array $devices): OwedDevices
+    {
+        return new OwedDevices(array_values(array_map(
+            static fn (PushSubscription $unsent): string => $unsent->endpointBlindIndex,
+            $devices
+        )));
+    }
+
+    /**
+     * A device the library cannot encrypt for: counted a failure, so it
+     * leaves at the usual threshold, and journaled when it first fails and
+     * when it is removed — not once per notification.
+     *
+     * Not a refusal: it never reached the push service. Counted as refused
+     * it would let a few corrupt devices pass for a site-wide refusal
+     * (push_refused_widely) and send the administrator to the VAPID
+     * configuration. Only the removal it may cost is counted.
+     */
+    private function countUnusableDevice(PushSubscription $device, \Throwable $failure): void
+    {
+        $removed = $this->pushSubscriptionRepository->recordFailure($device->id);
+        if ($removed) {
+            $this->passTally?->removed($device->id);
+        }
+        if ($removed || $device->failureCount === 0) {
+            $this->journalPushSubscriptionUnusable($device, $failure);
         }
     }
 
@@ -1896,7 +1988,7 @@ class NotificationService
             'core',
             'push_subscription_unusable',
             'warning',
-            'Notification push non envoyée : les clés de cet appareil ne se déchiffrent pas',
+            'Notification push non envoyée : les clés de cet appareil sont inutilisables',
             ['subscription_id' => $device->id, 'error' => $failure::class],
             $device->userAccountId
         );
