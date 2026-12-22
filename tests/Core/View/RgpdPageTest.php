@@ -494,6 +494,23 @@ class RgpdPageTest extends TestCase
         );
     }
 
+    /**
+     * The same attributes beside a real date paragraph: the document is then
+     * parsed, loses that paragraph and is written again, and what the other
+     * attributes held must come out of it unchanged.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('attributesThatLookLikeTheDateParagraph')]
+    public function testAttributesSurviveTheRemovalOfTheDateParagraphBesideThem(string $html): void
+    {
+        $sanitizer = new \Core\Security\HtmlSanitizer();
+        $text = $sanitizer->sanitize('<p>Dernière mise à jour : Date de publication</p>' . $html);
+
+        $this->assertSame(
+            $sanitizer->sanitize($html),
+            PrivacyPolicyVersion::of($text, new \DateTimeImmutable('2025-03-04 08:15:00'))->renderedHtml()
+        );
+    }
+
     /** The placeholder inside a sentence of the unit's is still filled in, and that is the date shown. */
     public function testThePlaceholderInsideASentenceIsStillFilledIn(): void
     {
