@@ -3237,7 +3237,8 @@ for what somebody wrote, the text auto-escaped and split by
 controller resolves the authors of « Écrire au locataire » through
 `RentalManagerService::displayNamesOf()` (totem or first name, never a
 surname nor an address; an account with no member signs as the unit), and
-`forRenter()` drops a box message's sender name when it is an address.
+`forRenter()` signs a message of the unit's box with the unit alone — its
+`From:` name is whatever a mail client put there, a surname or an address.
 « Envoyer un message » posts to the lot C route for as long as the link
 works, the booking final or not, and comes back to `#echanges`; its help
 names the e-mail as a way to answer only when

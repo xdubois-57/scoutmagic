@@ -102,13 +102,17 @@ final class BookingMailTimeline
         $entries = [];
         foreach ($sources->received as $message) {
             if (self::receivedVisible($message, $sources)) {
+                // A message of the unit's box is signed by the unit alone:
+                // its From name is whatever the member's mail client put
+                // there — a surname, an address — never the display name
+                // the renter's page promises (PRIVACY.md).
                 $sentByUnit = $message->isSent();
                 $entries[] = self::renterEntry(
                     $sentByUnit ? 'unit' : 'renter',
                     self::CHANNEL_EMAIL,
                     $message->sentAt,
                     self::plainBodyOf($message),
-                    $sentByUnit ? self::nameOnly($message->fromName) : null
+                    null
                 );
             }
         }
@@ -177,18 +181,6 @@ final class BookingMailTimeline
         $text = (string) preg_replace('/\n[ \t]+/u', "\n", $text);
 
         return trim((string) preg_replace('/\n{3,}/u', "\n\n", $text));
-    }
-
-    /**
-     * The name a message of the unit's box was signed with, for the renter's
-     * page — never an address: some mail clients put the address where the
-     * name goes, and a member's address is not the page's to show.
-     */
-    private static function nameOnly(?string $fromName): ?string
-    {
-        $name = trim((string) $fromName);
-
-        return $name === '' || str_contains($name, '@') ? null : $name;
     }
 
     /**

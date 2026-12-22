@@ -132,10 +132,11 @@ class BookingMailTimelineTest extends TestCase
 
     /**
      * Lot F: the renter's page folds what a reply quotes, as the managers'
-     * side does, and signs a message of the unit's box with a name only —
-     * a client that put the address where the name goes leaves it unsigned.
+     * side does, and never signs a message of the unit's box with its From
+     * name — a surname or an address a mail client put there: the unit
+     * alone signs it.
      */
-    public function testTheRenterViewFoldsQuotesAndNeverSignsWithAnAddress(): void
+    public function testTheRenterViewFoldsQuotesAndSignsTheBoxWithTheUnitAlone(): void
     {
         $reply = "Merci !\n\nLe 03/09/2027 à 09:00, Les Scouts a écrit :\n> La facture suit.";
         $named = $this->sentFromBox(23, [self::RENTER], '2027-09-03 09:00', 'La facture suit.');
@@ -161,7 +162,7 @@ class BookingMailTimelineTest extends TestCase
             renterAddresses: [self::RENTER]
         ));
 
-        $this->assertSame(['Les Scouts', null, null], array_column($entries, 'author_name'));
+        $this->assertSame([null, null, null], array_column($entries, 'author_name'));
         $this->assertSame('Merci !', $entries[2]['parts']['shown']);
         $this->assertSame('Le 03/09/2027 à 09:00, Les Scouts a écrit :', $entries[2]['parts']['quote_intro']);
         $this->assertStringContainsString('> La facture suit.', $entries[2]['parts']['quoted']);

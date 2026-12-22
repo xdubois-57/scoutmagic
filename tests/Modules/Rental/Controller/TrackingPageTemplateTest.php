@@ -94,8 +94,9 @@ final class TrackingPageTemplateTest extends TestCase
         $this->assertStringContainsString('Signé par une adresse.', $page);
         $this->assertStringNotContainsString('@25sv.be', $page);
         $this->assertStringNotContainsString(self::RENTER, $page);
-        // A name that is an address names the unit alone.
-        $this->assertMatchesRegularExpression('/Xavier, 25 SV · <time/', $page);
+        // A message of the box is signed by the unit alone, whatever name
+        // the mail client put in its From header.
+        $this->assertStringNotContainsString('Xavier, 25 SV', $page);
         $this->assertMatchesRegularExpression('/<div class="rental-thread-meta"> 25 SV · <time/', $page);
     }
 
