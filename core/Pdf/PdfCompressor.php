@@ -14,8 +14,9 @@ namespace Core\Pdf;
  * qpdf, then pdftocairo — in the spirit of a pluggable-backend interface
  * like Modules\SosStaff\Api\PhoneProviderInterface, though this
  * stays a single class since there's nothing to configure per backend).
- * Every process runs with a hard timeout and is killed if it overruns;
- * paths are always shell-escaped; temp files live under a random name in
+ * Every process runs with a hard timeout and is killed if it overruns — the
+ * program itself, started with `exec` so no shell stands between it and the
+ * signal (#1913); paths are always shell-escaped; temp files live under a random name in
  * the caller-provided temp directory and are removed in a finally block.
  */
 class PdfCompressor
@@ -41,8 +42,26 @@ class PdfCompressor
         "Couldn't initialise file",
     ];
 
-    public function __construct(private string $tempDirectory)
+    /** SIGKILL, without requiring the pcntl constants. */
+    private const KILL_SIGNAL = 9;
+
+    /** Whether the last rewriteForImport() ran out of time. */
+    private bool $rewriteTimedOut = false;
+
+    private bool $lastRunTimedOut = false;
+
+    public function __construct(private string $tempDirectory, private int $timeoutSeconds = self::TIMEOUT_SECONDS)
     {
+    }
+
+    /**
+     * Whether the last rewriteForImport() answered null because Ghostscript
+     * ran past its time limit: running it again on the same file would cost
+     * as much for the same result.
+     */
+    public function rewriteTimedOut(): bool
+    {
+        return $this->rewriteTimedOut;
     }
 
     /**
@@ -154,6 +173,7 @@ class PdfCompressor
      */
     public function rewriteForImport(string $content): ?string
     {
+        $this->rewriteTimedOut = false;
         if (!$this->ghostscriptAvailable()) {
             return null;
         }
@@ -181,6 +201,7 @@ class PdfCompressor
                 escapeshellarg($inputPath),
                 escapeshellarg($logPath)
             ));
+            $this->rewriteTimedOut = $this->lastRunTimedOut;
             if (!$ran || !is_file($outputPath) || !$this->carriedADocumentOver($logPath)) {
                 return null;
             }
@@ -309,17 +330,23 @@ class PdfCompressor
         return $this->runWithTimeout($cmd, 5);
     }
 
-    private function runWithTimeout(string $cmd, int $timeoutSeconds = self::TIMEOUT_SECONDS): bool
+    /**
+     * Runs one program, never a pipeline: `exec` replaces the shell
+     * proc_open() starts by the program, so the kill reaches it. Without it
+     * only the shell died and Ghostscript ran on at full CPU (#1913).
+     */
+    protected function runWithTimeout(string $cmd, ?int $timeoutSeconds = null): bool
     {
+        $this->lastRunTimedOut = false;
         $descriptors = [1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
-        $process = @proc_open($cmd, $descriptors, $pipes);
+        $process = @proc_open('exec ' . $cmd, $descriptors, $pipes);
         if (!is_resource($process)) {
             return false;
         }
         fclose($pipes[1]);
         fclose($pipes[2]);
 
-        $deadline = microtime(true) + $timeoutSeconds;
+        $deadline = microtime(true) + ($timeoutSeconds ?? $this->timeoutSeconds);
         do {
             $status = proc_get_status($process);
             if (!$status['running']) {
@@ -329,7 +356,8 @@ class PdfCompressor
             usleep(100000);
         } while (microtime(true) < $deadline);
 
-        proc_terminate($process);
+        $this->lastRunTimedOut = true;
+        proc_terminate($process, self::KILL_SIGNAL);
         proc_close($process);
 
         return false;
