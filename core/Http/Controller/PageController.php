@@ -216,7 +216,7 @@ class PageController extends AbstractController
         return $this->render('pages/rgpd.html.twig', [
             'rgpd_content' => $shown->renderedHtml(),
             'policy_version' => $shown->version,
-            // A text without the date placeholder still shows its date.
+            // Unless the text itself shows the date somewhere else.
             'policy_date' => $shown->carriesItsDate() ? null : $shown->displayDate(),
             'superseded' => $superseded,
         ]);

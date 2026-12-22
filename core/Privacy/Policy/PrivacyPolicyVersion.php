@@ -70,28 +70,53 @@ final class PrivacyPolicyVersion
     }
 
     /**
-     * The text as the page shows it: the date of this version in the
-     * « Dernière mise à jour » placeholder, on the application clock and
-     * unlabelled like every other date the site renders.
+     * The text as the page shows it. The page prints the version's date on a
+     * line of its own (pages/rgpd.html.twig), so the notice's date paragraph
+     * is taken out here rather than filled in (issue #1942). Any other place
+     * a text puts the placeholder gets the date of this version, on the
+     * application clock and unlabelled like every other date the site
+     * renders. Only the output changes: the archived text and its hash stay
+     * as they are.
      */
     public function renderedHtml(): string
     {
         return str_replace(
             PrivacyNotice::LAST_UPDATED_PLACEHOLDER,
             '<span id="rgpd-last-updated">' . $this->displayDate() . '</span>',
-            $this->bodyHtml
+            $this->withoutDateParagraph()
         );
     }
 
     /**
-     * Whether the text carries the date placeholder. A text the unit wrote
-     * may not: the page then shows the version's date on its own line,
-     * since it is that version's only date (the text itself is unchanged,
-     * and so is its hash).
+     * Whether the text still shows the date itself once its date paragraph is
+     * out: the page then adds no line of its own.
      */
     public function carriesItsDate(): bool
     {
-        return str_contains($this->bodyHtml, PrivacyNotice::LAST_UPDATED_PLACEHOLDER);
+        return str_contains($this->withoutDateParagraph(), PrivacyNotice::LAST_UPDATED_PLACEHOLDER);
+    }
+
+    private function withoutDateParagraph(): string
+    {
+        return preg_replace_callback(
+            '~<p(?:\s[^>]*)?>.*?</p>\s*~su',
+            static fn(array $match): string => self::isDateParagraph($match[0]) ? '' : $match[0],
+            $this->bodyHtml
+        ) ?? $this->bodyHtml;
+    }
+
+    /**
+     * The notice's date paragraph and nothing else: « Dernière mise à jour :
+     * Date de publication », whatever wraps the words. HtmlSanitizer keeps no
+     * `span`, so a text saved through it carries them bare, without the
+     * placeholder. A paragraph that says anything more is the unit's own.
+     */
+    private static function isDateParagraph(string $paragraph): bool
+    {
+        $text = html_entity_decode(strip_tags($paragraph), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = trim((string) preg_replace('/[\s\x{00A0}\x{202F}]+/u', ' ', $text));
+
+        return preg_match('/^Dernière mise à jour ?: ?Date de publication ?\.?$/u', $text) === 1;
     }
 
     /** The version's date as the page shows it. */

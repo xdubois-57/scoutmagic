@@ -460,7 +460,7 @@ Règles :
 6. Suis les instructions de l'administrateur : elles priment sur la notice de référence, sauf sur les règles 1 à 4.
 7. Ne demande jamais d'accepter la notice : elle informe, elle ne se signe pas.
 8. Écris en français, au vouvoiement, simplement et brièvement : pas plus long que la notice de référence.
-9. Garde tel quel, en tête, le paragraphe de date et son <span id="rgpd-last-updated">Date de publication</span>.
+9. Omets le paragraphe « Dernière mise à jour » : la page l'affiche.
 10. Réponds uniquement par du HTML propre, prêt à insérer dans la page : h2, h3, p, ul, ol, li, table, thead, tbody,
     tr, th, td, strong, em, a. Ni document complet, ni style, ni script, ni bloc de code.
 
