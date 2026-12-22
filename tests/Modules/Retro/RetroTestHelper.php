@@ -25,6 +25,7 @@ class RetroTestHelper
             auto_close_delay TEXT NOT NULL DEFAULT "7d",
             auto_close_at TEXT NULL,
             ai_summary_encrypted BLOB NULL,
+            ai_summary_source_key TEXT NULL,
             created_by INTEGER NULL,
             close_notify_enabled INTEGER NOT NULL DEFAULT 1,
             close_notify_email_encrypted BLOB NULL,

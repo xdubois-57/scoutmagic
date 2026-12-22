@@ -55,8 +55,9 @@ y participer — jamais pour un tableau en lien public, que seuls ceux
 Le tableau se remplit en direct. À la clôture, plus aucun mot ni vote
 n'est accepté ; si le connecteur IA du site est actif, une synthèse en
 quelques points est ajoutée, et les résultats peuvent partir par
-e-mail à l'adresse choisie. Un tableau clos peut rouvrir, puis
-s'archiver.
+e-mail à votre adresse ou à celle d'un membre du staff. Un tableau
+clos peut rouvrir, puis s'archiver ; reclôturé le même jour, il
+n'envoie pas de second e-mail.
 
 ## L'anonymat, vraiment
 

@@ -432,7 +432,7 @@
     {
       "id": "covoiturage.offer_cancelled",
       "label": "Voiture annulée",
-      "description": "Quand le conducteur retire une voiture où vous aviez une place ou une demande.",
+      "description": "Quand une voiture où vous aviez une place ou une demande est retirée, ou quand le staff retire la vôtre.",
       "group": "Covoiturage",
       "role_min": "identified",
       "channels": {

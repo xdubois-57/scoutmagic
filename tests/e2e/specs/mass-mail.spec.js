@@ -36,7 +36,6 @@ import { scaled } from '../support/timeouts.js';
 
 const SUBJECT = `Fête d'unité — infos pratiques ${Date.now()}`;
 const BODY_LINE = 'Rendez-vous samedi à 14h au local, goûter offert.';
-const TEST_RECIPIENT = 'relecture@example.invalid';
 const ATTACHMENT_NAME = 'plan-acces.png';
 
 test('a mass mail walks draft → test → sending, and really lands in the members\' mailboxes', async ({ page }) => {
@@ -116,12 +115,17 @@ test('a mass mail walks draft → test → sending, and really lands in the memb
     await page.waitForURL(/\/mass-mail\/\d+$/, { waitUntil: 'load' });
     await expect(page.locator('#mm-status')).toHaveText('Test');
 
-    await page.locator('#mm-test-send-email').fill(TEST_RECIPIENT);
+    // A stranger's address is refused before anything leaves; the field
+    // comes back filled with the account's own, which is accepted (#1934).
+    await page.locator('#mm-test-send-email').fill('inconnu@example.invalid');
+    await page.getByRole('button', { name: 'Envoyer le test' }).click();
+    await expect(page.getByText('Un email de test ne peut être envoyé').first()).toBeVisible();
+    const testRecipient = await page.locator('#mm-test-send-email').inputValue();
     await page.getByRole('button', { name: 'Envoyer le test' }).click();
 
     const testMail = await waitForMail(
-        (message) => message.to.includes(TEST_RECIPIENT) && message.subject.includes(SUBJECT),
-        { description: `a test send addressed to ${TEST_RECIPIENT}`, timeout: scaled(20_000) },
+        (message) => message.to.includes(testRecipient) && message.subject.includes(SUBJECT),
+        { description: `a test send addressed to ${testRecipient}`, timeout: scaled(20_000) },
     );
     expect(testMail.text).toContain(BODY_LINE);
 

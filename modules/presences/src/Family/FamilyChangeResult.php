@@ -27,6 +27,7 @@ final class FamilyChangeResult
     public const STARTED = 'started';
     public const OVER = 'over';
     public const NOT_FOUND = 'not_found';
+    public const TOO_MANY_CHANGES = 'too_many_changes';
 
     public function __construct(
         public readonly string $outcome,

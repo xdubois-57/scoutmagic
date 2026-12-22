@@ -50,7 +50,9 @@ pour moins de personnes, ou dans une autre voiture.
 
 Quand la demande est acceptée, le téléphone du conducteur s'affiche sous
 votre place. Vous pouvez à tout moment « Retirer ma demande » : la place
-redevient libre et le conducteur le voit. En refusant, en retirant une
+redevient libre et le conducteur le voit. Après trois demandes retirées
+dans la même voiture, il faut attendre un quart d'heure avant d'en refaire
+une. En refusant, en retirant une
 place accordée comme en retirant votre demande, un mot facultatif (200
 caractères au plus) peut accompagner la décision ; il est transmis avec la
 notification.

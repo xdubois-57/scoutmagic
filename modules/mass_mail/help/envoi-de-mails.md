@@ -45,8 +45,7 @@ s'envoie à un collègue pour relecture.
 ## Tester avant d'envoyer
 
 « Passer en mode test » fige le contenu et propose « Envoyer le test »
-vers l'adresse de votre choix : vérifiez le rendu dans une vraie
-boîte. « Repasser en brouillon » rouvre la modification. Jusqu'au lancement, la corbeille de la liste supprime
+vers votre adresse ou celle d'un membre, 20 fois par heure au plus. « Repasser en brouillon » rouvre la modification. Jusqu'au lancement, la corbeille de la liste supprime
 l'e-mail, après confirmation.
 
 > « Lancer l'envoi » est définitif : l'e-mail part par lots, en

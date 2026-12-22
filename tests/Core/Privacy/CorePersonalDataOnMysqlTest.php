@@ -618,11 +618,14 @@ final class CorePersonalDataOnMysqlTest extends TestCase
             $this->pdo->prepare('INSERT INTO push_subscription_request_log (user_account_id) VALUES (?)')->execute([$id]);
             $this->pdo->prepare("INSERT INTO security_alert_slots (user_account_id, kind, slot, claimed_at) VALUES (?, 'login', 1, NOW())")
                 ->execute([$id]);
+            $this->pdo->prepare("INSERT INTO account_action_log (user_account_id, scope, created_at) VALUES (?, 'x', NOW())")
+                ->execute([$id]);
         }
         $subject = new PrivacySubject([], [$account], ['parent@example.org']);
         $preview = $this->provider()->erasurePreview($subject, self::context());
         $this->assertSame(1, self::line($preview, 'push_subscription_request_log'));
         $this->assertSame(1, self::line($preview, 'security_alert_slots'));
+        $this->assertSame(1, self::line($preview, 'account_action_log'));
 
         $this->pdo->beginTransaction();
         $this->provider()->erase($subject, ErasurePlan::approve('core', $preview), self::context());
@@ -630,6 +633,7 @@ final class CorePersonalDataOnMysqlTest extends TestCase
 
         $this->assertSame(0, $this->countWhere('push_subscription_request_log', 'user_account_id = ?', [$account]));
         $this->assertSame(0, $this->countWhere('security_alert_slots', 'user_account_id = ?', [$account]));
+        $this->assertSame(0, $this->countWhere('account_action_log', 'user_account_id = ?', [$account]));
         $this->assertSame(1, $this->countWhere('push_subscription_request_log', 'user_account_id = ?', [$other]));
         $this->assertSame(1, $this->countWhere('security_alert_slots', 'user_account_id = ?', [$other]));
     }

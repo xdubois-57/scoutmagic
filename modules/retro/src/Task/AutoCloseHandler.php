@@ -84,12 +84,15 @@ class AutoCloseHandler implements TaskHandlerInterface
         $visible = array_values(array_filter($commentRepository->findByBoardId($boardId), fn($c) => !$c->hidden));
 
         // A replay keeps the summary the first run managed to write.
-        $needsSummary = !$resumed || $board->aiSummary === null;
+        // So does a board closed again with the same comments (issue #1934).
+        $sourceKey = $boardRepository->summarySourceKey($visible);
+        $needsSummary = $board->aiSummary === null
+            || (!$resumed && $board->aiSummarySourceKey !== $sourceKey);
         if ($needsSummary && $summaryService !== null && $summaryService->isAvailable()) {
             try {
                 $summary = $summaryService->generate($visible);
                 if ($summary !== '') {
-                    $boardRepository->setAiSummary($boardId, $summary);
+                    $boardRepository->setAiSummary($boardId, $summary, $sourceKey);
                 }
             } catch (RetroException $e) {
                 $context->journal->log(

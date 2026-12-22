@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Presences\Family;
 
+use Core\Security\AccountActionLog;
 use Core\Journal\JournalService;
 use Core\Member\MemberService;
 use Core\Member\SectionService;
@@ -65,6 +66,19 @@ class FamilyAbsenceService
      */
     private const HORIZON_DAYS = 400;
 
+    /**
+     * How many times an hour one account may change what it said of one
+     * child at one meeting (issue #1934): each late change tells the whole
+     * staff, and each one writes to the journal. The word has the wider
+     * bound because it saves itself at every pause in the typing.
+     *
+     * The CHANGE is refused, never the notification alone: an excuse put
+     * back without telling the staff would leave them expecting a child who
+     * is not coming.
+     */
+    public const EXCUSE_CHANGES_PER_HOUR = 10;
+    public const WORD_CHANGES_PER_HOUR = 30;
+
     public function __construct(
         private MemberService $memberService,
         private SectionService $sectionService,
@@ -81,7 +95,9 @@ class FamilyAbsenceService
         private FamilyNoteRepository $notes,
         private FamilyAbsenceRules $rules,
         private JournalService $journal,
-        private ?FamilyChangeNotifier $lateChanges = null
+        private ?FamilyChangeNotifier $lateChanges = null,
+        /** Counts an account's changes to one meeting; null leaves them unbounded. */
+        private ?AccountActionLog $actions = null
     ) {
     }
 
@@ -298,6 +314,9 @@ class FamilyAbsenceService
 
             return new FamilyChangeResult($refusal, $meeting, $before);
         }
+        if (!$this->mayChangeAgain($meeting, $accountId, 'excuse', self::EXCUSE_CHANGES_PER_HOUR)) {
+            return new FamilyChangeResult(FamilyChangeResult::TOO_MANY_CHANGES, $meeting, $before);
+        }
 
         $this->notes->saveExcused($eventId, $memberId, $excused, $accountId);
         $this->journalChange(
@@ -353,6 +372,9 @@ class FamilyAbsenceService
 
             return new FamilyChangeResult(FamilyChangeResult::OVER, $meeting, $before);
         }
+        if (!$this->mayChangeAgain($meeting, $accountId, 'word', self::WORD_CHANGES_PER_HOUR)) {
+            return new FamilyChangeResult(FamilyChangeResult::TOO_MANY_CHANGES, $meeting, $before);
+        }
 
         $this->notes->saveComment($eventId, $memberId, $comment, $accountId);
         $this->journalChange(
@@ -375,6 +397,21 @@ class FamilyAbsenceService
             true,
             $notified
         );
+    }
+
+    /**
+     * Whether the account is within its hourly bound for this child and
+     * meeting, counting this change when it is. A refusal is neither
+     * counted nor journaled: the line per attempt is part of the flood.
+     */
+    private function mayChangeAgain(FamilyMeeting $meeting, ?int $accountId, string $what, int $perHour): bool
+    {
+        if ($this->actions === null || $accountId === null) {
+            return true;
+        }
+        $scope = 'presences.' . $what . ':' . $meeting->event->id . ':' . $meeting->child->memberId;
+
+        return $this->actions->claim($scope, $accountId, $perHour, 60);
     }
 
     private function noteOf(FamilyMeeting $meeting): ?FamilyNote

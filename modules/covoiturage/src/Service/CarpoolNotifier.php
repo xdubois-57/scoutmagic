@@ -23,7 +23,8 @@ use Modules\Covoiturage\Repository\SeatRequest;
  * | covoiturage.request_refused   | the requester                       |
  * | covoiturage.seat_revoked      | the requester                       |
  * | covoiturage.offer_changed     | the accepted passengers             |
- * | covoiturage.offer_cancelled   | the accepted and pending passengers |
+ * | covoiturage.offer_cancelled   | the accepted and pending passengers, |
+ * |                               | and the driver when the staff did it |
  *
  * **The staff receives nothing on account of its role (D11)**: it
  * consults, it does not arbitrate. Nothing here ever looks a recipient up
@@ -55,7 +56,7 @@ class CarpoolNotifier
             'body' => $request->requesterName . ' demande ' . self::seats($request->passengerCount) . ' — '
                 . self::trip($carpool, $offer) . ', ' . CarpoolFormat::time($offer->departureTime) . '.',
             'url' => self::url($carpool, $offer),
-        ]);
+        ], $request->requesterAccountId);
     }
 
     public function requestPending(
@@ -89,7 +90,7 @@ class CarpoolNotifier
                     : self::trip($carpool, $offer))
                 . '.' . self::comment($comment),
             'url' => self::url($carpool, $offer),
-        ]);
+        ], $request->requesterAccountId);
     }
 
     public function requestAccepted(Carpool $carpool, Offer $offer, SeatRequest $request): void
@@ -100,7 +101,7 @@ class CarpoolNotifier
                 . self::trip($carpool, $offer) . ', ' . $offer->endpoint . ', '
                 . CarpoolFormat::time($offer->departureTime) . '.',
             'url' => self::url($carpool, $offer),
-        ]);
+        ], $offer->driverAccountId);
     }
 
     public function requestRefused(
@@ -114,7 +115,7 @@ class CarpoolNotifier
             'body' => $offer->driverName . ' ne peut pas vous prendre — ' . self::trip($carpool, $offer)
                 . '.' . self::comment($comment) . ' D\'autres voitures existent.',
             'url' => self::url($carpool, $offer),
-        ]);
+        ], $offer->driverAccountId);
     }
 
     public function seatRevoked(Carpool $carpool, Offer $offer, SeatRequest $request, ?string $comment = null): void
@@ -124,7 +125,7 @@ class CarpoolNotifier
             'body' => $offer->driverName . ' ne peut plus vous prendre — ' . self::trip($carpool, $offer) . '.'
                 . self::comment($comment),
             'url' => self::url($carpool, $offer),
-        ]);
+        ], $offer->driverAccountId);
     }
 
     /**
@@ -159,15 +160,22 @@ class CarpoolNotifier
             'title' => 'La voiture a changé',
             'body' => $body,
             'url' => self::url($carpool, $after),
-        ]);
+        ], $after->driverAccountId);
     }
 
     /**
      * @param list<SeatRequest> $affected the pending and accepted requests
      *        the cancelled car carried
+     * @param ?int $organizerAccountId whoever manages the carpool and took
+     *        the car off it (issue #1934), who is not its driver: the driver
+     *        is then told as well. Null when the driver did it.
      */
-    public function offerCancelled(Carpool $carpool, Offer $offer, array $affected): void
-    {
+    public function offerCancelled(
+        Carpool $carpool,
+        Offer $offer,
+        array $affected,
+        ?int $organizerAccountId = null
+    ): void {
         $accepted = [];
         $pending = [];
         foreach ($affected as $request) {
@@ -178,29 +186,43 @@ class CarpoolNotifier
             }
         }
 
-        $cancelled = $offer->driverName . ' a annulé ' . ($offer->isOutbound() ? 'son aller' : 'son retour')
-            . ' du ' . CarpoolFormat::day(
-                $offer->isOutbound() ? $carpool->outboundDate : ($carpool->returnDate ?? $carpool->outboundDate)
-            ) . '.';
+        $sender = $organizerAccountId ?? $offer->driverAccountId;
+        $cancelled = $organizerAccountId === null
+            ? $offer->driverName . ' a annulé ' . ($offer->isOutbound() ? 'son aller' : 'son retour')
+                . ' du ' . CarpoolFormat::day(
+                    $offer->isOutbound() ? $carpool->outboundDate : ($carpool->returnDate ?? $carpool->outboundDate)
+                ) . '.'
+            : 'Le staff a retiré la voiture de ' . $offer->driverName . ' — ' . self::trip($carpool, $offer) . '.';
         $url = '/covoiturage/' . $carpool->id . ($offer->isOutbound() ? '' : '?sens=return');
 
         $this->send('covoiturage.offer_cancelled', $accepted, [
             'title' => 'Voiture annulée',
             'body' => $cancelled . ' Votre place n\'est plus réservée.',
             'url' => $url,
-        ]);
+        ], $sender);
         $this->send('covoiturage.offer_cancelled', array_values(array_diff($pending, $accepted)), [
             'title' => 'Voiture annulée',
             'body' => $cancelled . ' Votre demande est annulée avec elle.',
             'url' => $url,
-        ]);
+        ], $sender);
+        if ($organizerAccountId !== null) {
+            $this->send('covoiturage.offer_cancelled', [$offer->driverAccountId], [
+                'title' => 'Votre voiture a été retirée',
+                'body' => 'Le staff a retiré votre voiture — ' . self::trip($carpool, $offer)
+                    . '. Adressez-vous aux animateurs de la section pour en savoir plus.',
+                'url' => $url,
+            ], $sender);
+        }
     }
 
     /**
      * @param list<int> $accountIds
      * @param array{title: string, body: string, url: string} $payload
+     * @param ?int $senderAccountId whose gesture this is — what the common
+     *        ceiling counts by (NotificationService, issue #1934). Null for
+     *        the site's own reminder.
      */
-    private function send(string $type, array $accountIds, array $payload): void
+    private function send(string $type, array $accountIds, array $payload, ?int $senderAccountId = null): void
     {
         if ($this->notifications === null) {
             return;
@@ -213,7 +235,7 @@ class CarpoolNotifier
             return;
         }
 
-        $this->notifications->dispatch($type, $recipients, $payload);
+        $this->notifications->dispatch($type, $recipients, $payload, $senderAccountId);
     }
 
     /** « l'aller du samedi 7 novembre », « le retour du dimanche 8 novembre ». */

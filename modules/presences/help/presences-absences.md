@@ -25,7 +25,9 @@ dernière personne qui a changé quelque chose qui est affichée.
 
 Si votre enfant vient finalement, désactivez l'interrupteur. Retirer une
 excuse reste possible jusqu'au début de la réunion, même quand le délai
-pour excuser est passé.
+pour excuser est passé. Au-delà de dix changements en une heure pour la
+même réunion, le site vous demande d'attendre ou de prévenir directement
+les animateurs.
 
 ## Le délai
 

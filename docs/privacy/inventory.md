@@ -315,7 +315,7 @@ Statistiques : D3.
 | `member_photos`, `files` (`owner_member_id`) | M · photo de l'année. | non appliquée | supprimée, fichier compris — voir le piège des fichiers en section 5 |
 | `member_documents`, `files` | M · documents privés (attestations), chiffrés (`core/Member/MemberDocument.php` via `EncryptedFileStorageService`) | non appliquée | supprimée, fichier compris |
 | `section_staff_photos`, `section_documents` | A (photo de staff) ; documents de section | non appliquée | photo de staff : **conservée** (photo de groupe, non rattachée à une fiche), retrait sur demande ; documents : hors périmètre d'une personne |
-| `notifications` | C, M · titre et texte chiffrés | lues : 90 jours, `notifications_retention_days` (`core/Notification/Task/PurgeNotificationsHandler.php:43-45`, `core/Notification/NotificationRepository.php:246-248`) ; **non lues : jamais** | supprimées (cascades `schema/core.sql:1387-1388`) |
+| `notifications` | C, M · titre et texte chiffrés, empreinte à sens unique de l'auteur du geste (`sender_key`) | lues : 90 jours, `notifications_retention_days` (`core/Notification/Task/PurgeNotificationsHandler.php:43-45`, `core/Notification/NotificationRepository.php:246-248`) ; **non lues : jamais** | supprimées (cascades `schema/core.sql:1387-1388`) |
 
 ### Comptes
 
@@ -324,6 +324,7 @@ Statistiques : D3.
 | `user_accounts` | C · e-mail, nom, prénom chiffrés, mot de passe haché, préférences, dernière connexion | **appliquée depuis l'IT-04** (D2) : effacé quand aucune fiche gardée ne porte son adresse, la durée après la dernière connexion ; jamais un superadmin | supprimée (D2) ; bloquée par `gallery_albums.created_by` et `news_articles.created_by` (`NOT NULL`, sans cascade, `modules/gallery/schema.sql:104,114`, `modules/news/schema.sql:81,102`) |
 | `webauthn_credentials`, `device_credentials`, `push_subscriptions`, `notification_preferences`, `help_topics_seen`, `getting_started_settled_steps` | C · clés d'accès, appareils, abonnements push, préférences | tant que le compte ; push effacés à la désactivation (`SuperAdminService.php:217`) | supprimées (cascades `schema/core.sql:799`, `:847`, `:1297`, `:1413`, `:1705`, `:1722`) |
 | `push_subscription_request_log`, `security_alert_slots` | C · id du compte, horodatage, sans adresse | journal des demandes push : purgé à chaque requête, lu sur une heure (`core/Notification/PushSubscriptionRequestLogRepository.php:47`) ; créneaux d'alerte : quelques lignes par compte, **non appliquée** | **aucune clé étrangère** (`schema/core.sql:1308-1313`, `:1327-1333`) : rien ne les emporte avec le compte, l'effacement les supprime explicitement (section 5) — fait par le fournisseur du cœur depuis l'IT-02 |
+| `account_action_log` | C · id du compte, geste limité, horodatage, sans adresse ni contenu | 24 heures : purgé à chaque nouveau geste (`core/Security/AccountActionLog.php`) | supprimées (cascade), et comptées par le fournisseur |
 | `user_account_photos`, `user_account_signatures` | C · photo du compte, signature chiffrée | tant que le compte ; signature effacée à la désactivation (SECURITY.md section 5) | supprimées ; la cascade de `user_account_photos` (`schema/core.sql:943`) laisse le fichier |
 
 ### Connexion et sécurité

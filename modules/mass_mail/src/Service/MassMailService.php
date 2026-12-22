@@ -20,6 +20,7 @@ use Core\Member\MemberEmailService;
 use Core\Member\MemberService;
 use Core\Member\SectionService;
 use Core\Scheduler\SchedulerService;
+use Core\Security\AccountActionLog;
 use Core\Security\HtmlSanitizer;
 use Modules\MassMail\Api\MassMailException;
 use Modules\MassMail\Repository\AudienceRepository;
@@ -109,9 +110,22 @@ class MassMailService
          * anything; without it an encrypted attachment is refused, never
          * sent as its ciphertext.
          */
-        private ?\Core\File\StoredFileReader $storedFiles = null
+        private ?\Core\File\StoredFileReader $storedFiles = null,
+        /**
+         * Counts the test sends of an account (issue #1934). Nullable for
+         * the scheduled task and the tests that never send one: without it
+         * sendTestEmail() refuses rather than sending without a ceiling.
+         */
+        private ?AccountActionLog $actions = null
     ) {
     }
+
+    /**
+     * Test sends an account may ask for in an hour, refused addresses
+     * included: the answer tells a member's address from a stranger's, and
+     * this is what keeps it from being asked of a whole list.
+     */
+    public const TEST_SENDS_PER_HOUR = 20;
 
     /**
      * The sender each imported email had on the former site, by email id —
@@ -855,11 +869,25 @@ class MassMailService
      * scheduler/batch mechanism — module spec: this is a manual check, not
      * a real send). Only available while in test mode.
      *
+     * **To the account's own address, or to one a mailing could reach a
+     * member at, and to no other** (issue #1934, the maintainer's rule): the
+     * message is signed by the section, its body is free and it carries
+     * attachments. An unknown address, one waiting for its confirmation, one
+     * taken off the record, one unsubscribed and one blocked after bounces get the same
+     * sentence.
+     *
+     * @param int $actorId the account asking, counted and journaled
+     * @param ?string $ownAddress that account's address
      * @throws MassMailException when the email doesn't exist or isn't in test
      * @throws MailException on send failure — the caller surfaces it as-is
      */
-    public function sendTestEmail(int $id, string $toAddress, int $mergeOffset = 0): void
-    {
+    public function sendTestEmail(
+        int $id,
+        string $toAddress,
+        int $actorId,
+        ?string $ownAddress,
+        int $mergeOffset = 0
+    ): void {
         $email = $this->requireEmail($id);
         self::refuseImported($email, 'envoyé');
         if ($email->status !== Email::STATUS_TEST) {
@@ -867,6 +895,15 @@ class MassMailService
         }
         if (filter_var($toAddress, FILTER_VALIDATE_EMAIL) === false) {
             throw new MassMailException('Adresse email invalide.');
+        }
+        $this->countTestSend($actorId);
+        $memberId = $this->memberReachedAt($toAddress);
+        $isOwn = $ownAddress !== null && self::sameAddress($toAddress, $ownAddress);
+        if ($memberId === null && !$isOwn) {
+            throw new MassMailException(
+                'Un email de test ne peut être envoyé qu\'à votre adresse ou à une adresse encore valide '
+                . 'd\'un membre de l\'unité.'
+            );
         }
 
         $subject = $email->subject;
@@ -901,6 +938,56 @@ class MassMailService
             $sender['name']
         );
         $copies?->release();
+
+        // Whose address it was, never the address.
+        $this->journalService->log(
+            'mass_mail',
+            'email_test_sent',
+            'info',
+            'Email de test envoyé',
+            ['email_id' => $id, 'member_id' => $memberId, 'own_address' => $isOwn],
+            $actorId
+        );
+    }
+
+    /** @throws MassMailException past the hourly ceiling */
+    private function countTestSend(int $actorId): void
+    {
+        if ($this->actions?->claim('mass_mail.test_send', $actorId, self::TEST_SENDS_PER_HOUR, 60) !== true) {
+            throw new MassMailException(
+                'Vous avez atteint la limite de ' . self::TEST_SENDS_PER_HOUR
+                . ' envois de test par heure. Réessayez plus tard.'
+            );
+        }
+    }
+
+    /**
+     * The member a mailing would reach at this address today, through the
+     * resolution the mailings use; null when there is none.
+     */
+    private function memberReachedAt(string $address): ?int
+    {
+        if ($this->suppressedAddressRepository->isSuppressed($address)) {
+            return null;
+        }
+        foreach ($this->memberService->memberIdsReachedBy($address) as $memberId) {
+            $usable = $this->memberEmailService->resolveValidAddressesForMassMail(
+                $memberId,
+                $this->memberService->currentDeskEmailOf($memberId)
+            );
+            foreach ($usable as $row) {
+                if (self::sameAddress($row->email, $address)) {
+                    return $memberId;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static function sameAddress(string $a, string $b): bool
+    {
+        return mb_strtolower(trim($a)) === mb_strtolower(trim($b));
     }
 
     /**

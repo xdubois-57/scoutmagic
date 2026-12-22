@@ -8,6 +8,9 @@ declare(strict_types=1);
 
 namespace Modules\Covoiturage\Service;
 
+use Core\Config\AppClock;
+use Core\Journal\JournalService;
+use Core\Security\AccountActionLog;
 use Core\Member\MemberProfile;
 use Modules\Covoiturage\Repository\Carpool;
 use Modules\Covoiturage\Repository\Offer;
@@ -41,12 +44,25 @@ class OfferService
      */
     public const COMMENT_MAX_LENGTH = 200;
 
+    /**
+     * From the third request an account takes back in the same car within a
+     * day, the next one waits (issue #1934). Asking and withdrawing in a
+     * loop wrote to the driver at every turn. Not from the first: a request
+     * cannot be edited, so a parent who ticked the wrong child withdraws it
+     * and asks again at once.
+     */
+    public const WITHDRAWALS_BEFORE_WAITING = 3;
+    public const WAIT_AFTER_WITHDRAWAL_MINUTES = 15;
+
     public function __construct(
         private OfferRepository $offers,
         private SeatRequestRepository $requests,
         private \PDO $pdo,
         /** Null in the tests that are not about notifications. */
-        private ?CarpoolNotifier $notifier = null
+        private ?CarpoolNotifier $notifier = null,
+        /** Counts the requests an account takes back; null leaves them unbounded. */
+        private ?AccountActionLog $actions = null,
+        private ?JournalService $journal = null
     ) {
     }
 
@@ -166,19 +182,41 @@ class OfferService
     /**
      * « Retirer ma voiture »: the offer goes, and every request on it.
      *
+     * Also for whoever manages the carpool (issue #1934): a car is free text
+     * shown to the whole audience, and a carpool that has one cannot be
+     * deleted, so an unwanted car stayed until its author took it off.
+     *
      * @return list<SeatRequest> the requests that were pending or accepted,
      *                           for whoever has to be told
      * @throws CarpoolException
      */
     public function cancel(Offer $offer, CarpoolViewer $viewer, Carpool $carpool): array
     {
-        $this->assertDriver($offer, $viewer);
+        $byOrganizer = !$viewer->drives($offer) && $viewer->mayOrganize($carpool);
+        if (!$byOrganizer) {
+            $this->assertDriver($offer, $viewer);
+        }
         $affected = array_values(array_filter(
             $this->requests->findByOffers([$offer->id])[$offer->id] ?? [],
             static fn(SeatRequest $r): bool => $r->isActive()
         ));
         $this->offers->delete($offer->id);
-            $this->notifier?->offerCancelled($carpool, $offer, $affected);
+        $this->notifier?->offerCancelled($carpool, $offer, $affected, $byOrganizer ? $viewer->accountId : null);
+        if ($byOrganizer) {
+            $this->journal?->log(
+                'covoiturage',
+                'carpool_offer_removed',
+                'info',
+                'Voiture retirée d\'un covoiturage par le staff',
+                [
+                    'carpool_id' => $carpool->id,
+                    'offer_id' => $offer->id,
+                    'driver_account_id' => $offer->driverAccountId,
+                    'requests' => count($affected),
+                ],
+                $viewer->accountId
+            );
+        }
 
         return $affected;
     }
@@ -210,6 +248,7 @@ class OfferService
         // simultaneous requests both pass it. The check that counts is the
         // one made under the car's lock (issue #1506).
         $this->assertNoActiveRequestOf($offer, $viewer);
+        $this->assertNotWithdrawnTooOften($offer, $viewer);
 
         $chosen = array_map('intval', is_array($input['passengers'] ?? null) ? $input['passengers'] : []);
         $names = [];
@@ -267,6 +306,31 @@ class OfferService
                 throw new CarpoolException('Vous avez déjà une demande dans cette voiture.');
             }
         }
+    }
+
+    /** @throws CarpoolException */
+    private function assertNotWithdrawnTooOften(Offer $offer, CarpoolViewer $viewer): void
+    {
+        $withdrawals = $this->actions?->recent(
+            self::withdrawalScope($offer->id),
+            $viewer->accountId,
+            AccountActionLog::RETENTION_HOURS * 60
+        ) ?? [];
+        if (count($withdrawals) < self::WITHDRAWALS_BEFORE_WAITING) {
+            return;
+        }
+        $from = $withdrawals[count($withdrawals) - 1]->modify('+' . self::WAIT_AFTER_WITHDRAWAL_MINUTES . ' minutes');
+        if ($from > AppClock::now()) {
+            throw new CarpoolException(
+                'Vous avez déjà retiré plusieurs demandes dans cette voiture : vous pourrez en refaire une à partir de '
+                    . $from->format('H:i') . '.'
+            );
+        }
+    }
+
+    private static function withdrawalScope(int $offerId): string
+    {
+        return 'covoiturage.withdraw:' . $offerId;
     }
 
     /**
@@ -369,6 +433,7 @@ class OfferService
             throw new CarpoolException('Cette demande n\'est plus en cours.');
         }
         $this->requests->delete($request->id);
+        $this->actions?->record(self::withdrawalScope($offer->id), $viewer->accountId);
         $this->notifier?->requestWithdrawn($carpool, $offer, $request, $comment);
     }
 
