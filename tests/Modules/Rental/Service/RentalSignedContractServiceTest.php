@@ -2075,6 +2075,50 @@ class RentalSignedContractServiceTest extends TestCase
     }
 
     /**
+     * #1913: a file Ghostscript ran out of time on is not handed to it again
+     * — the next opening goes straight to the manager's browser.
+     */
+    public function testAFileGhostscriptRanOutOfTimeOnIsNotRunAgain(): void
+    {
+        $rewriter = new class ($this->storagePath . '/temp') extends PdfCompressor {
+            public int $runs = 0;
+
+            public function ghostscriptAvailable(): bool
+            {
+                return true;
+            }
+
+            public function rewriteForImport(string $content): ?string
+            {
+                $this->runs++;
+
+                return null;
+            }
+
+            public function rewriteTimedOut(): bool
+            {
+                return true;
+            }
+        };
+        $service = $this->buildService(null, null, $rewriter);
+        $booking = $this->booking();
+        $copy = $service->receiveCopy(
+            $booking,
+            $this->asset(),
+            $this->storedPdf(\Tests\AnnotatedPdf::signatureAsAnnotation('Lu et approuve, Jeanne Martin'))
+        );
+
+        $this->assertSame('browser', $service->prepareForReview($booking, $copy->id)['state']);
+        $this->assertSame('browser', $service->prepareForReview($booking, $copy->id)['state']);
+
+        $this->assertSame(1, $rewriter->runs);
+        $this->assertSame(
+            RentalSignedContractService::REVIEW_GHOSTSCRIPT_TIMED_OUT,
+            $this->documentRepository->findById($copy->id)?->reviewSource
+        );
+    }
+
+    /**
      * Installing Ghostscript never makes things worse: when it fails on a
      * PDF, the copy takes the path of a host without it — flattened in the
      * manager's browser (#1947) — never refused, never countersigned

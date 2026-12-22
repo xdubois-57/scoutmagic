@@ -476,6 +476,16 @@ class RentalDocumentRepository implements AttachedFileRepository
     }
 
     /**
+     * Records that no review copy could be drawn in time (#1913). A review
+     * copy somebody kept meanwhile says who drew it, and is left as it is.
+     */
+    public function noteReviewTimedOut(int $id, string $source): void
+    {
+        $this->pdo->prepare('UPDATE rental_documents SET review_source = ? WHERE id = ? AND review_source IS NULL')
+            ->execute([$source, $id]);
+    }
+
+    /**
      * Keeps a signed copy's review copy (#1532): the file the manager opens
      * and the countersignature assembles, and whether Ghostscript drew it.
      */
