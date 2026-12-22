@@ -32,8 +32,12 @@ use Core\Security\SessionManager;
  * - a file not written for longer than the cookie's lifetime: no browser
  *   still holds a cookie for it, and SessionRevalidator would refuse it
  *   anyway;
- * - an EMPTY file older than a day: a visit that never signed in and never
- *   came back.
+ * - a PASSING file older than a day: empty, or holding nothing but what a
+ *   visit leaves behind by itself — the CSRF token every page writes, the
+ *   page to return to after signing in, a flash message never shown
+ *   (issue #1918). Such a visitor never signed in and did not come back; a
+ *   form left open longer is answered « Votre session a expiré », which a
+ *   reload settles.
  *
  * **Bounded per pass**: a directory that already holds hundreds of
  * thousands of files is not walked in one go — the scheduler pass would
@@ -58,8 +62,18 @@ class PurgeSessionFilesHandler implements TaskHandlerInterface
     /** How many directory entries one pass looks at, at most. */
     public const MAX_ENTRIES_PER_PASS = 20000;
 
-    /** An empty file older than this was a visit that never signed in. */
-    public const EMPTY_FILE_MAX_AGE_SECONDS = 86400;
+    /** A passing file older than this was a visit that never signed in. */
+    public const PASSING_FILE_MAX_AGE_SECONDS = 86400;
+
+    /** A passing file is a few hundred octets; a larger one is not read. */
+    private const PASSING_FILE_MAX_BYTES = 16384;
+
+    /**
+     * What a visit writes without anybody doing anything: CsrfGuard's token,
+     * LoginReturn's path and FlashMessage's message. Any other key — a
+     * sign-in, a link awaited, a code typed — keeps the file its 30 days.
+     */
+    private const PASSING_KEYS = ['_csrf_token', '_login_return', '_flash_message'];
 
     private const INTERVAL_SECONDS = 86400;
 
@@ -161,7 +175,7 @@ class PurgeSessionFilesHandler implements TaskHandlerInterface
     private function deleteIfStale(string $path, int $now): bool
     {
         clearstatcache(true, $path);
-        if (!$this->isStale(@filemtime($path), @filesize($path), $now)) {
+        if (!$this->mayBeStale(@filemtime($path), @filesize($path), $now)) {
             return false;
         }
 
@@ -177,8 +191,15 @@ class PurgeSessionFilesHandler implements TaskHandlerInterface
             clearstatcache(true, $path);
             $stat = fstat($file);
             // Read again under the lock: a request may have written since.
-            if ($stat === false || !$this->isStale($stat['mtime'], $stat['size'], $now)) {
+            if ($stat === false || !$this->mayBeStale($stat['mtime'], $stat['size'], $now)) {
                 return false;
+            }
+            if ($now - $stat['mtime'] <= SessionManager::COOKIE_LIFETIME_SECONDS) {
+                // A file that could not be read whole proves nothing: kept.
+                $data = stream_get_contents($file);
+                if ($data === false || strlen($data) !== $stat['size'] || !self::isPassing($data)) {
+                    return false;
+                }
             }
 
             return @unlink($path);
@@ -187,7 +208,8 @@ class PurgeSessionFilesHandler implements TaskHandlerInterface
         }
     }
 
-    private function isStale(int|false $modified, int|false $size, int $now): bool
+    /** What the age and the size alone can tell, before the file is read. */
+    private function mayBeStale(int|false $modified, int|false $size, int $now): bool
     {
         if ($modified === false || $size === false) {
             return false;
@@ -195,6 +217,53 @@ class PurgeSessionFilesHandler implements TaskHandlerInterface
         $age = $now - $modified;
 
         return $age > SessionManager::COOKIE_LIFETIME_SECONDS
-            || ($size === 0 && $age > self::EMPTY_FILE_MAX_AGE_SECONDS);
+            || ($size <= self::PASSING_FILE_MAX_BYTES && $age > self::PASSING_FILE_MAX_AGE_SECONDS);
+    }
+
+    /**
+     * Whether a session file holds nothing but the passing keys, in the
+     * format of PHP's `php` serialize handler, which SessionManager sets.
+     * The file is read, never unserialized: nothing is built from it, and
+     * anything this does not recognise keeps the file.
+     */
+    private static function isPassing(string $data): bool
+    {
+        $offset = 0;
+        while ($offset < strlen($data)) {
+            if (preg_match('/\G([^|]++)\|/', $data, $key, 0, $offset) !== 1
+                || !in_array($key[1], self::PASSING_KEYS, true)
+            ) {
+                return false;
+            }
+            $offset = self::skipValue($data, $offset + strlen($key[0]));
+            if ($offset === null) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The offset past one serialized string, or one array of them, starting
+     * at $offset — null for anything else.
+     */
+    private static function skipValue(string $data, int $offset): ?int
+    {
+        if (preg_match('/\Gs:(\d{1,5}):"/', $data, $string, 0, $offset) === 1) {
+            $end = $offset + strlen($string[0]) + (int) $string[1];
+
+            return substr($data, $end, 2) === '";' ? $end + 2 : null;
+        }
+        if (preg_match('/\Ga:(\d{1,2}):\{/', $data, $array, 0, $offset) !== 1) {
+            return null;
+        }
+        $offset += strlen($array[0]);
+        // A key and a value for each entry.
+        for ($i = 0; $i < 2 * (int) $array[1] && $offset !== null; $i++) {
+            $offset = self::skipValue($data, $offset);
+        }
+
+        return $offset !== null && substr($data, $offset, 1) === '}' ? $offset + 1 : null;
     }
 }
