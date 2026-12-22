@@ -137,7 +137,7 @@ class VideoProcessingService
         $bitrate = $targetHeight >= 1080 ? '5M' : '2M';
         $cmd = sprintf(
             'ffmpeg -nostdin -y -hide_banner -nostats -loglevel error -protocol_whitelist file -f %s -i %s -t %d '
-                . '-vf %s -c:v libx264 -preset medium -b:v %s -c:a aac -b:a 128k -movflags +faststart %s 2>&1',
+                . '-vf %s -map_metadata -1 -map_chapters -1 -c:v libx264 -preset medium -b:v %s -c:a aac -b:a 128k -movflags +faststart %s 2>&1',
             escapeshellarg($this->demuxer()),
             escapeshellarg($sourcePath),
             $this->maxDurationSeconds,
@@ -150,6 +150,27 @@ class VideoProcessingService
 
         if ($result['returnCode'] !== 0 || !is_file($outputPath)) {
             throw new GalleryException('Échec du transcodage vidéo.');
+        }
+    }
+
+    /**
+     * Copies a converted rendition's streams without the metadata and the
+     * chapters they carry — no re-encoding (issue #1937).
+     */
+    public function stripMetadata(string $sourcePath, string $outputPath): void
+    {
+        $cmd = sprintf(
+            'ffmpeg -nostdin -y -hide_banner -nostats -loglevel error -protocol_whitelist file -f %s -i %s '
+                . '-map 0:v -map 0:a? -map_metadata -1 -map_chapters -1 -c copy -movflags +faststart %s 2>&1',
+            escapeshellarg($this->demuxer()),
+            escapeshellarg($sourcePath),
+            escapeshellarg($outputPath)
+        );
+        $result = ($this->run)($cmd, self::MINIMUM_TRANSCODE_TIMEOUT_SECONDS);
+        $this->refuseWhenTimedOut($result);
+
+        if ($result['returnCode'] !== 0 || !is_file($outputPath)) {
+            throw new GalleryException('Échec du retrait des métadonnées de la vidéo.');
         }
     }
 

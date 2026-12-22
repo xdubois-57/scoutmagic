@@ -352,6 +352,18 @@ class MediaServiceTest extends TestCase
         $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM scheduled_actions')->fetchColumn());
     }
 
+    /** Issue #1937: the column holds 255 characters; a longer name is cut, not refused. */
+    public function testAVeryLongFileNameIsCutToTheColumn(): void
+    {
+        $album = $this->albumRepository->findById($this->albumId);
+        $upload = ['name' => str_repeat('a', 400) . '.jpg'] + $this->fakeUploadedImage();
+
+        $media = $this->service->upload($album, $upload, Role::CHIEF, 'chief@test.com', $this->authorId);
+
+        $this->assertSame(255, mb_strlen((string) $media->originalFilename));
+        $this->assertStringEndsWith('.jpg', (string) $media->originalFilename);
+    }
+
     public function testFirstUploadBecomesTheAlbumCover(): void
     {
         $album = $this->albumRepository->findById($this->albumId);

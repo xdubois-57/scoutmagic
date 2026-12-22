@@ -1254,6 +1254,12 @@ function scoutmagicBootstrapScheduler(
         \Modules\Registration\Task\AutoAcceptRequestsHandler::bootstrap($schedulerService);
     }
 
+    // One pass over the videos converted before their metadata was removed
+    // (issue #1937).
+    if (in_array('gallery', $enabledModuleIds, true)) {
+        \Modules\Gallery\Task\StripVideoMetadataHandler::bootstrap($schedulerService, $settingService);
+    }
+
     // The receipts that never got their AI reading (#1342, decision 9),
     // given it a few an hour. Seeded here, with the other chains that must
     // run on a site reached only by its crontab.

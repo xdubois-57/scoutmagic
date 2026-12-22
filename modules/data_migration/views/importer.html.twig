@@ -31,7 +31,7 @@
             state: run ? run.state : null,
             max_bytes: importer.max_bytes,
             urls: { upload: urls.upload, advance: urls.advance, page: urls.page },
-        }|json_encode|raw }}</script>
+        }|json_encode(constant('JSON_HEX_TAG') b-or constant('JSON_HEX_AMP') b-or constant('JSON_UNESCAPED_UNICODE'))|raw }}</script>
 
         {% if step == 'source' %}
             {% include '@data_migration/partials/step_source.html.twig' %}

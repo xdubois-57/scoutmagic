@@ -229,6 +229,22 @@ class MediaRepository
     }
 
     /**
+     * The converted videos after a media id, oldest first (issue #1937).
+     *
+     * @return Media[]
+     */
+    public function findConvertedVideosAfter(int $id, int $limit): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT * FROM gallery_media WHERE id > ? AND media_type = ? AND processing_status = ? ORDER BY id LIMIT '
+                . max(1, $limit)
+        );
+        $stmt->execute([$id, Media::TYPE_VIDEO, Media::STATUS_DONE]);
+
+        return array_map($this->hydrate(...), $stmt->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    /**
      * @param array<string, mixed> $row
      */
     private function hydrate(array $row): Media
