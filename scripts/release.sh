@@ -412,7 +412,10 @@ release_run_conclusion() {
 #     patches an install is missing), so this asks the one question that
 #     needs answering instead: GET .../api/version?commit=<local HEAD
 #     short sha> back, and check its own "matches" boolean rather than
-#     comparing a value it was never given.
+#     comparing a value it was never given. The site answers that question
+#     5 times an hour per address (Core\Maintenance\VersionCommitThrottle,
+#     issue #1919); this gate asks once per run and never retries. Past the
+#     limit "matches" is simply absent, which is said apart from a "no".
 #   - stable build (a semver tag): the reported version must equal
 #     ${CURRENT}, the latest tag before this run's bump — i.e. the last
 #     release already installed itself.
@@ -435,7 +438,12 @@ check_deployment_gate() {
         local_head_short="$(git rev-parse --short=7 HEAD)"
         match_json="$(curl -fsS --max-time 15 "${PRODUCTION_URL}/api/version?commit=${local_head_short}")" \
             || { echo "ERROR: cannot reach ${PRODUCTION_URL}/api/version?commit=${local_head_short}." >&2; exit 1; }
-        matches="$(php -r '$d=json_decode(file_get_contents("php://stdin"), true); echo ($d["matches"] ?? false) ? "1" : "";' <<< "${match_json}")"
+        matches="$(php -r '$d=json_decode(file_get_contents("php://stdin"), true); echo isset($d["matches"]) ? ($d["matches"] ? "1" : "") : "none";' <<< "${match_json}")"
+        if [[ "${matches}" == "none" ]]; then
+            echo "ERROR: release blocked by the deployment gate — ${PRODUCTION_URL} did not say whether it runs ${local_head_short}." >&2
+            echo "It answers 5 such questions an hour per address: wait an hour and try again (or re-run with --skip-deployment-check to bypass, emergency use only)." >&2
+            exit 1
+        fi
         if [[ -z "${matches}" ]]; then
             echo "ERROR: release blocked by the deployment gate — ${PRODUCTION_URL} is a dev build not yet on local HEAD (${local_head_short})." >&2
             echo "Wait for the site to pick up the latest commit (or re-run with --skip-deployment-check to bypass, emergency use only)." >&2

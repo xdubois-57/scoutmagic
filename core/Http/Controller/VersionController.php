@@ -10,6 +10,7 @@ namespace Core\Http\Controller;
 
 use Core\Http\Request;
 use Core\Http\Response;
+use Core\Maintenance\VersionCommitThrottle;
 use Core\Maintenance\VersionFile;
 use Twig\Environment;
 
@@ -27,7 +28,8 @@ class VersionController extends AbstractController
 {
     public function __construct(
         protected Environment $twig,
-        private string $storagePath
+        private string $storagePath,
+        private VersionCommitThrottle $commitThrottle
     ) {
     }
 
@@ -49,12 +51,17 @@ class VersionController extends AbstractController
         // build has actually caught up to the exact commit about to be
         // released — this answers "does it match?" without ever reading
         // the real value back, which is the one piece of information the
-        // hardening above withholds. A caller who does not already know
-        // the short sha (anyone but the releaser, who read it from their
-        // own git checkout) learns nothing from a query that always comes
-        // back false.
+        // hardening above withholds. The commits of `main` are public, so
+        // the candidates can be tried one after the other: a few answers an
+        // hour and no more (issue #1919). Past that the answer is the one a
+        // request without the parameter gets, with nothing to tell it apart.
         $expectedShortSha = $request->getQuery('commit');
-        if ($isDevBuild && is_string($expectedShortSha) && preg_match('/^[0-9a-f]{7,40}$/', $expectedShortSha) === 1) {
+        if (
+            $isDevBuild
+            && is_string($expectedShortSha)
+            && preg_match('/^[0-9a-f]{7,40}$/D', $expectedShortSha) === 1
+            && $this->commitThrottle->admit((string) $request->getServer('REMOTE_ADDR', ''))
+        ) {
             $payload['matches'] = hash_equals('dev-' . $expectedShortSha, $raw);
         }
 

@@ -11,6 +11,7 @@ namespace Core\Support\Ticket;
 use Core\Config\SettingService;
 use Core\Journal\JournalService;
 use Core\Mail\MailService;
+use Core\Statistics\DestinationMatcher;
 use Core\Statistics\StatisticsTransportInterface;
 
 /**
@@ -69,6 +70,11 @@ class MailProbeSender
     public const FAILURE_RATE_LIMITED = 'rate_limited';
     /** Every address refused — the local mail configuration is the suspect. */
     public const FAILURE_MAIL_REFUSED = 'mail_refused';
+    /** It named addresses, and not one is at the receiver's own domain. */
+    public const FAILURE_FOREIGN_ADDRESSES = 'foreign_addresses';
+
+    /** A receiver has a few mailboxes; a longer list is not one (issue #1919). */
+    public const MAX_ADDRESSES = 5;
 
     public function __construct(
         private SettingService $settingService,
@@ -142,9 +148,35 @@ class MailProbeSender
         }
 
         $key = is_string($answer['correlation_key'] ?? null) ? (string) $answer['correlation_key'] : '';
-        $addresses = $this->addressesIn($answer['addresses'] ?? null);
-        if ($key === '' || $addresses === []) {
+        $named = $this->addressesIn($answer['addresses'] ?? null);
+        if ($key === '' || $named === []) {
             return $this->refuse(self::FAILURE_MALFORMED_ANSWER);
+        }
+
+        // The unit's own relay serves this list, on its own daily quota and
+        // its own reputation, and the list comes from outside (issue #1919):
+        // only the receiver's own domain, and only a few of them.
+        $own = array_values(array_filter(
+            $named,
+            static fn (string $address): bool => DestinationMatcher::isAddressAt($address, $endpoint)
+        ));
+        if ($own === []) {
+            return $this->refuse(self::FAILURE_FOREIGN_ADDRESSES);
+        }
+        $addresses = array_slice($own, 0, self::MAX_ADDRESSES);
+        if (count($addresses) < count($named)) {
+            $this->journalService->log(
+                'core',
+                'support_mail_probe_addresses_refused',
+                'warning',
+                'Sonde e-mail de diagnostic : des adresses demandées ont été écartées',
+                // Counts, never the addresses: they are somebody's.
+                [
+                    'named' => count($named),
+                    'foreign' => count($named) - count($own),
+                    'over_ceiling' => count($own) - count($addresses),
+                ]
+            );
         }
 
         // Written before the first send: a key that was issued has to be
@@ -256,6 +288,8 @@ class MailProbeSender
     }
 
     /**
+     * The readable addresses of the answer, each once.
+     *
      * @return list<string>
      */
     private function addressesIn(mixed $addresses): array
@@ -267,11 +301,11 @@ class MailProbeSender
         $valid = [];
         foreach ($addresses as $address) {
             if (is_string($address) && filter_var($address, FILTER_VALIDATE_EMAIL) !== false) {
-                $valid[] = $address;
+                $valid[strtolower($address)] ??= $address;
             }
         }
 
-        return $valid;
+        return array_values($valid);
     }
 
     /**

@@ -246,6 +246,92 @@ class GitHubWebhookServiceTest extends TestCase
         $this->assertSame('', (string) $this->settings->get('update_latest_version'));
     }
 
+    /**
+     * @return array<string, array{string, array<string, mixed>}>
+     */
+    public static function unstableReleases(): array
+    {
+        return [
+            'the rolling development build' => ['dev-latest', ['prerelease' => true]],
+            'a flagged candidate' => ['v3.0.0', ['prerelease' => true]],
+            'a draft' => ['v3.0.0', ['draft' => true]],
+            'a candidate nobody flagged' => ['v3.0.0-rc1', ['prerelease' => false, 'draft' => false]],
+            'a candidate written without a dash' => ['3.0.0rc1', []],
+        ];
+    }
+
+    /**
+     * The polling path never sees these, GitHub's `/releases/latest`
+     * leaving them out; the webhook announces every one (issue #1919).
+     *
+     * @param array<string, mixed> $release
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('unstableReleases')]
+    public function testTheStableChannelIgnoresWhatIsNotAStableRelease(string $tag, array $release): void
+    {
+        $this->settings->set('auto_update_enabled', '1');
+        $this->settings->set('auto_update_level', 'major');
+        $this->settings->clearCache();
+        $service = $this->service();
+        $service->handleReleaseEvent($this->releasePayload('v2.5.0'));
+        $before = $this->updateState();
+
+        $result = $service->handleReleaseEvent($this->releasePayload($tag, $release));
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'not_a_stable_release'], $result);
+        $this->assertSame($before, $this->updateState());
+        $this->assertSame('2.5.0', $before['update_latest_version']);
+        $this->assertSame(1, $before['queued']);
+    }
+
+    public function testAReleaseSaidToBeStableStillInstalls(): void
+    {
+        $this->settings->set('auto_update_enabled', '1');
+        $this->settings->set('auto_update_level', 'major');
+        $this->settings->clearCache();
+
+        $this->assertSame(['status' => 'ok'], $this->service()->handleReleaseEvent(
+            $this->releasePayload('v3.0.0', ['prerelease' => false, 'draft' => false])
+        ));
+    }
+
+    /** The development channel reads the event as before, and installs nothing from it. */
+    public function testTheDevelopmentChannelKeepsReadingThePrerelease(): void
+    {
+        $this->settings->set('auto_update_enabled', '1');
+        $this->settings->set('auto_update_level', 'dev');
+        $this->settings->clearCache();
+
+        $result = $this->service()->handleReleaseEvent(
+            $this->releasePayload('dev-latest', ['prerelease' => true])
+        );
+
+        $this->assertSame(['status' => 'ignored', 'reason' => 'not_newer'], $result);
+        $this->assertSame('dev-latest', $this->updateState()['update_latest_version']);
+        $this->assertSame(0, $this->updateState()['queued']);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function updateState(): array
+    {
+        $this->settings->clearCache();
+        $state = [];
+        foreach ([
+            'update_latest_version',
+            'update_release_notes',
+            'update_release_html_url',
+            'update_download_url',
+            'update_checked_at',
+        ] as $key) {
+            $state[$key] = $this->settings->get($key);
+        }
+        $state['queued'] = (int) $this->pdo->query('SELECT COUNT(*) FROM scheduled_actions')->fetchColumn();
+
+        return $state;
+    }
+
     public function testHandleReleaseEventRefusesADownloadUrlThatIsNotAGitHubHost(): void
     {
         $this->settings->set('auto_update_enabled', '1');
@@ -347,7 +433,9 @@ class GitHubWebhookServiceTest extends TestCase
         // Whoever signs the event writes tag_name and the link, so equality
         // between them proves nothing; GitHub resolves a sha across the fork
         // network, so this would fetch a commit a stranger pushed to a fork.
-        $sha = '99a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3';
+        // All digits, which can be ground out: any other sha is refused
+        // sooner, as a tag that is not a stable number.
+        $sha = '9901020304050607182930405060708090010203';
         $this->assertTrue(
             \Core\Maintenance\VersionFile::isNewerThan($sha, \Core\Maintenance\VersionFile::read(sys_get_temp_dir())),
             'precondition: the sha must pass the « is it newer » gate, or this test proves nothing'
