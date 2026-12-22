@@ -125,7 +125,8 @@ class InboundMessageRepository
         ?\DateTimeImmutable $receivedAt = null,
         bool $attachmentsPending = false,
         ?\DateTimeImmutable $claimedAt = null,
-        ?SenderAuthentication $senderAuthentication = null
+        ?SenderAuthentication $senderAuthentication = null,
+        ?string $contentIdentity = null
     ): int {
         $stmt = $this->pdo->prepare(
             'INSERT INTO inbound_messages
@@ -134,8 +135,8 @@ class InboundMessageRepository
                  subject_encrypted, from_email_encrypted, from_name_encrypted, message_id_encrypted,
                  in_reply_to_encrypted, to_emails_encrypted, body_text_encrypted, body_html_encrypted,
                  raw_headers_encrypted, sent_at, received_at, is_bulk, direction, sender_verified,
-                 sender_auth, attachments_pending, attachments_claimed_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                 sender_auth, attachments_pending, attachments_claimed_at, content_blind_index)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $mailboxId,
@@ -170,6 +171,7 @@ class InboundMessageRepository
             // Claimed by the pass creating it, which writes them next, at
             // the moment it creates it (`MailboxSyncService::claimTime()`).
             $attachmentsPending ? ($claimedAt ?? new \DateTimeImmutable())->format('Y-m-d H:i:s') : null,
+            $contentIdentity === null ? null : $this->contentIndex($contentIdentity),
         ]);
 
         return (int) $this->pdo->lastInsertId();
@@ -2730,6 +2732,29 @@ class InboundMessageRepository
             || $reading === SenderAuthentication::Unknown
             ? null
             : $reading->value;
+    }
+
+    /**
+     * Whether the stored message said what $contentIdentity says (issue
+     * #1912) — null when it was stored before the fingerprint existed, or
+     * no longer exists.
+     */
+    public function matchesContent(int $messageId, string $contentIdentity): ?bool
+    {
+        $stmt = $this->pdo->prepare('SELECT content_blind_index FROM inbound_messages WHERE id = ?');
+        $stmt->execute([$messageId]);
+        $stored = $stmt->fetchColumn();
+
+        if (!is_string($stored) || $stored === '') {
+            return null;
+        }
+
+        return hash_equals($stored, $this->contentIndex($contentIdentity));
+    }
+
+    private function contentIndex(string $contentIdentity): string
+    {
+        return $this->encryption->blindIndex($contentIdentity, 'inbound_message_content');
     }
 
     private function messageIdIndex(string $messageId): string

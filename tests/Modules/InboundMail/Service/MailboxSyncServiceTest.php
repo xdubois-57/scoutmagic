@@ -571,7 +571,8 @@ class MailboxSyncServiceTest extends TestCase
                 ?\DateTimeImmutable $receivedAt = null,
                 bool $attachmentsPending = false,
                 ?\DateTimeImmutable $claimedAt = null,
-                ?\Core\Mail\SenderAuthentication $senderAuthentication = null
+                ?\Core\Mail\SenderAuthentication $senderAuthentication = null,
+                ?string $contentIdentity = null
             ): int {
                 if ($messageId === 'refuse@example.be') {
                     throw new \PDOException(
@@ -582,7 +583,8 @@ class MailboxSyncServiceTest extends TestCase
                 return parent::create(
                     $mailboxId, $folder, $uidValidity, $imapUid, $messageId, $inReplyTo, $subject, $fromEmail,
                     $fromName, $bodyText, $bodyHtml, $sentAt, $toEmails, $isBulk, $rawHeaders, $direction,
-                    $senderVerified, $receivedAt, $attachmentsPending, $claimedAt, $senderAuthentication
+                    $senderVerified, $receivedAt, $attachmentsPending, $claimedAt, $senderAuthentication,
+                    $contentIdentity
                 );
             }
         };
@@ -829,7 +831,8 @@ class MailboxSyncServiceTest extends TestCase
                 ?\DateTimeImmutable $receivedAt = null,
                 bool $attachmentsPending = false,
                 ?\DateTimeImmutable $claimedAt = null,
-                ?\Core\Mail\SenderAuthentication $senderAuthentication = null
+                ?\Core\Mail\SenderAuthentication $senderAuthentication = null,
+                ?string $contentIdentity = null
             ): int {
                 if ($this->busy) {
                     $e = new \PDOException('SQLSTATE[' . $this->errorInfo[0] . ']: ' . $this->errorInfo[2]);
@@ -840,7 +843,8 @@ class MailboxSyncServiceTest extends TestCase
                 return parent::create(
                     $mailboxId, $folder, $uidValidity, $imapUid, $messageId, $inReplyTo, $subject, $fromEmail,
                     $fromName, $bodyText, $bodyHtml, $sentAt, $toEmails, $isBulk, $rawHeaders, $direction,
-                    $senderVerified, $receivedAt, $attachmentsPending, $claimedAt, $senderAuthentication
+                    $senderVerified, $receivedAt, $attachmentsPending, $claimedAt, $senderAuthentication,
+                    $contentIdentity
                 );
             }
         };
@@ -1084,6 +1088,37 @@ class MailboxSyncServiceTest extends TestCase
         $this->sync();
 
         $this->assertSame(2, $this->countMessages());
+    }
+
+    /**
+     * A row stored before the content fingerprint and holding no body
+     * proves nothing: the message read is kept apart, never merged (#1912).
+     */
+    public function testARowWithNeitherFingerprintNorBodyIsNeverMergedInto(): void
+    {
+        $this->registry->register($this->claimEverything());
+        $this->addMessage(10, body: '');
+        $this->sync();
+        $this->pdo->exec('UPDATE inbound_messages SET content_blind_index = NULL');
+
+        $this->addMessage(11, body: '');
+        $this->sync();
+
+        $this->assertSame(2, $this->countMessages());
+    }
+
+    /** A row stored before the fingerprint is still compared on what it kept. */
+    public function testARowWithoutAFingerprintIsComparedOnItsSenderSubjectAndBody(): void
+    {
+        $this->registry->register($this->claimEverything());
+        $this->addMessage(10);
+        $this->sync();
+        $this->pdo->exec('UPDATE inbound_messages SET content_blind_index = NULL');
+
+        $this->addMessage(11);
+        $this->sync();
+
+        $this->assertSame(1, $this->countMessages());
     }
 
     public function testTwoConsumersRecognisingOneMessageBothGetIt(): void

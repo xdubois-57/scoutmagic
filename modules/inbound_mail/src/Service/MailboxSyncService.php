@@ -949,7 +949,9 @@ class MailboxSyncService
         // its own (issue #1912): applied to the row it collided with, a
         // stranger's analysis filed somebody else's mail on their own
         // booking. A different message is kept apart, never merged.
-        $reusesMessageId = $existingId !== null && !$this->isSameMessage($existingId, $candidate);
+        $contentIdentity = self::contentIdentity($message);
+        $reusesMessageId = $existingId !== null
+            && !$this->isSameMessage($existingId, $contentIdentity, $candidate);
         if ($reusesMessageId) {
             $storageMessageId = self::contentMessageId($message);
             $existingId = $this->messageRepository->findIdByMessageId($mailbox->id, $storageMessageId);
@@ -1133,7 +1135,8 @@ class MailboxSyncService
             // stopped before that leaves the flag up for the next one.
             attachmentsPending: $this->writesAttachmentsOf($message),
             claimedAt: $this->claimTime($now),
-            senderAuthentication: $senderAuthentication
+            senderAuthentication: $senderAuthentication,
+            contentIdentity: $contentIdentity
         );
 
         if ($reusesMessageId) {
@@ -1415,8 +1418,9 @@ class MailboxSyncService
             $message->attachments
         );
 
-        $content = implode("\0", [
-            $message->messageId,
+        // Unchanged for a message without a Message-ID: the rows already
+        // stored under this key must be found again.
+        $content = ($message->messageId === '' ? '' : $message->messageId . "\0") . implode("\0", [
             $message->fromEmail,
             $message->subject,
             hash('sha256', $message->bodyText),
@@ -1430,33 +1434,53 @@ class MailboxSyncService
     }
 
     /**
-     * Whether the message being read is the one already stored under its
-     * Message-ID (issue #1912): the same sender, subject and body. Where the
-     * body was not kept (`MessageRetentionPreference`), its `Date:` stands
-     * in for it. Spacing is ignored: the copy in « Envoyés » and the one
-     * received do not always break their lines alike.
+     * What a message says, as it arrived: sender, subject, both bodies and
+     * attachments, spacing ignored — the copy in « Envoyés » and the one
+     * received do not always break their lines alike. Stored as a keyed
+     * fingerprint (`InboundMessageRepository::matchesContent()`). Never its
+     * `Date:`, which proves nothing.
      */
-    private function isSameMessage(int $existingId, CandidateMessage $candidate): bool
+    private static function contentIdentity(FetchedMessage $message): string
     {
+        return implode("\0", [
+            mb_strtolower($message->fromEmail),
+            self::spaced($message->subject),
+            self::spaced($message->bodyText),
+            self::spaced($message->bodyHtml),
+            implode(',', array_map(
+                static fn(FetchedAttachment $attachment): string => $attachment->contentHash(),
+                $message->attachments
+            )),
+        ]);
+    }
+
+    private static function spaced(string $text): string
+    {
+        return trim((string) preg_replace('/\s+/', ' ', $text));
+    }
+
+    /**
+     * Whether the message being read is the one already stored under its
+     * Message-ID (issue #1912). A row stored before the fingerprint existed
+     * is compared on its sender, subject and body; one that kept no body
+     * proves nothing, so the message read is taken as another one — kept
+     * twice at worst, never merged.
+     */
+    private function isSameMessage(int $existingId, string $contentIdentity, CandidateMessage $candidate): bool
+    {
+        $matches = $this->messageRepository->matchesContent($existingId, $contentIdentity);
+        if ($matches !== null) {
+            return $matches;
+        }
+
         $stored = $this->messageRepository->findAnyForAnalysis($existingId);
-        if ($stored === null) {
-            return false;
-        }
 
-        $spaced = static fn(string $text): string => trim((string) preg_replace('/\s+/', ' ', $text));
-
-        if (mb_strtolower($stored->fromEmail) !== mb_strtolower($candidate->fromEmail)
-            || $spaced($stored->subject) !== $spaced($candidate->subject)
-        ) {
-            return false;
-        }
-
-        if ($stored->bodyText === '' && $stored->bodyHtml === '') {
-            return $stored->sentAt->getTimestamp() === $candidate->sentAt->getTimestamp();
-        }
-
-        return $spaced($stored->bodyText) === $spaced($candidate->bodyText)
-            && $spaced($stored->bodyHtml) === $spaced($candidate->bodyHtml);
+        return $stored !== null
+            && ($stored->bodyText !== '' || $stored->bodyHtml !== '')
+            && mb_strtolower($stored->fromEmail) === mb_strtolower($candidate->fromEmail)
+            && self::spaced($stored->subject) === self::spaced($candidate->subject)
+            && self::spaced($stored->bodyText) === self::spaced($candidate->bodyText)
+            && self::spaced($stored->bodyHtml) === self::spaced($candidate->bodyHtml);
     }
 
     /**

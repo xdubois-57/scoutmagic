@@ -154,6 +154,11 @@ CREATE TABLE IF NOT EXISTS inbound_messages (
     link_origin VARCHAR(20) NULL,
 
     message_id_blind_index VARCHAR(64) NOT NULL,
+    -- What the message said, as a keyed fingerprint (issue #1912): sender,
+    -- subject, bodies and attachments. A Message-ID is written by the
+    -- sender, so a second message under it is this one only if this
+    -- matches. NULL for a message stored before the column existed.
+    content_blind_index VARCHAR(64) NULL,
     in_reply_to_blind_index VARCHAR(64) NULL,
     from_email_blind_index VARCHAR(64) NOT NULL,
 
