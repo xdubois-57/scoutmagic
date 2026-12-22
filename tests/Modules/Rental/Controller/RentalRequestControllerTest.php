@@ -27,6 +27,7 @@ use Core\View\TwigFactory;
 use Modules\Rental\Availability\AvailabilityCalculator;
 use Modules\Rental\Availability\BookingConstraints;
 use Modules\Rental\Booking\BookingStatus;
+use Modules\Rental\Booking\HoldOrigin;
 use Modules\Rental\Controller\RentalRequestController;
 use Modules\Rental\Pricing\PriceLine;
 use Modules\Rental\Pricing\PriceQuote;
@@ -2849,6 +2850,164 @@ class RentalRequestControllerTest extends TestCase
         $this->assertSame('noindex', $response->getHeaders()['X-Robots-Tag'] ?? null, 'SECURITY.md §6: a capability URL is never indexed');
         $this->assertStringStartsWith('%PDF-', (string) $response->getBody());
         $this->assertStringContainsString('Télécharger le contrat signé', (string) $this->track($bookingId, $token)->getBody());
+    }
+
+    // ── The contract box in the exceptional cases (#1966, lot A) ────────
+
+    /** The page's text with its whitespace folded, as a reader reads it. */
+    private function trackedText(int $bookingId, string $token): string
+    {
+        return (string) preg_replace('/\s+/', ' ', (string) $this->track($bookingId, $token)->getBody());
+    }
+
+    /** A contract signed by both parties on file, its e-mail sent or not. */
+    private function countersignedContract(int $bookingId, bool $mailed): void
+    {
+        $booking = $this->bookingRepository->findById($bookingId);
+        $this->assertNotNull($booking);
+        $final = $this->documentService->attachPdf(
+            $booking,
+            (string) (new \FPDF())->Output('S'),
+            \Modules\Rental\Document\DocumentType::SIGNED_CONTRACT,
+            'contrat-signe.pdf',
+            true
+        );
+        if ($mailed) {
+            $this->documentService->markSent($final->id, new \DateTimeImmutable());
+        }
+    }
+
+    /**
+     * A copy received holds the dates firmly (C4): neither the next step
+     * nor the contract box announces a deadline any more, whatever
+     * `hold_until` still says.
+     */
+    public function testACopyReceivedAnnouncesNoDeadline(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $this->sendTheContract($bookingId);
+        $this->assertNotNull($this->bookingRepository->findById($bookingId)?->holdUntil);
+        $this->postSignedCopy($bookingId, $token, self::jpeg());
+        \Core\Http\FlashMessage::get();
+
+        $page = str_replace('&#039;', "'", $this->trackedText($bookingId, $token));
+
+        $this->assertStringContainsString('Votre copie signée est bien reçue', $page);
+        $this->assertStringNotContainsString("jusqu'au", $page);
+    }
+
+    /**
+     * A hold that lapsed, the expiry task not run yet (N11): the box still
+     * takes the copy — nobody took the dates — but promises no date.
+     */
+    public function testALapsedHoldIsNotPromisedInTheContractBox(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $this->sendTheContract($bookingId);
+        $this->bookingRepository->setHold($bookingId, new \DateTimeImmutable('-1 hour'), HoldOrigin::AUTOMATIC);
+
+        $page = $this->trackedText($bookingId, $token);
+
+        $this->assertStringContainsString('Envoyer ma copie signée', $page);
+        $this->assertStringNotContainsString('restent bloquées', $page);
+        $this->assertStringNotContainsString('réservées jusqu', $page);
+    }
+
+    /**
+     * Its hold lapsed and somebody else took the week (S6): the page reads
+     * the asset as the upload does, so it invites no copy it would refuse,
+     * and says why instead.
+     */
+    public function testThePageInvitesNoCopyTheUploadWouldRefuse(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $this->sendTheContract($bookingId);
+        $this->bookingRepository->setHold($bookingId, new \DateTimeImmutable('-1 hour'), HoldOrigin::AUTOMATIC);
+        $this->assertSame(302, $this->submit($this->validBody(['email' => 'autre@example.be']))->getStatusCode());
+
+        $page = $this->trackedText($bookingId, $token);
+
+        $this->assertStringContainsString(
+            \Modules\Rental\Service\RentalSignedContractService::DATES_NO_LONGER_HELD,
+            str_replace('&#039;', "'", $page)
+        );
+        $this->assertStringNotContainsString('Envoyer ma copie signée', $page);
+        $this->assertStringNotContainsString('Déposer ma copie signée', $page);
+    }
+
+    /**
+     * Countersigned, its e-mail failed (C6): the page no longer says it was
+     * received by e-mail, and offers it here. Once it left, it says so.
+     */
+    public function testTheFinalContractSentenceFollowsItsEmail(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $this->sendTheContract($bookingId);
+        $this->countersignedContract($bookingId, false);
+
+        $page = str_replace('&#039;', "'", $this->trackedText($bookingId, $token));
+        $this->assertStringContainsString("Téléchargez-le ici : nous n'avons pas pu vous l'envoyer par e-mail.", $page);
+        $this->assertStringNotContainsString("Vous l'avez reçu par e-mail", $page);
+
+        $this->countersignedContract($bookingId, true);
+        $page = str_replace('&#039;', "'", $this->trackedText($bookingId, $token));
+        $this->assertStringContainsString("Vous l'avez reçu par e-mail", $page);
+    }
+
+    /**
+     * Cancelled with a copy still waiting (C7), or with none (N12): the box
+     * is never empty and promises neither a check nor a countersignature.
+     */
+    public function testAnAbandonedBookingsContractBoxPromisesNothing(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $this->sendTheContract($bookingId);
+        $this->bookingRepository->setStatus($bookingId, BookingStatus::CANCELLED, new \DateTimeImmutable());
+
+        $page = str_replace('&#039;', "'", $this->trackedText($bookingId, $token));
+        $this->assertStringContainsString(
+            "Cette réservation est annulée : aucun contrat n'attend votre signature ni notre vérification.",
+            $page
+        );
+        $this->assertStringNotContainsString('Envoyer ma copie signée', $page);
+
+        $this->bookingRepository->setStatus($bookingId, BookingStatus::CONTRACT_SENT, new \DateTimeImmutable());
+        $this->postSignedCopy($bookingId, $token, self::jpeg());
+        \Core\Http\FlashMessage::get();
+        $this->assertNotNull($this->signedContractService->pendingCopy($bookingId));
+        $this->bookingRepository->setStatus($bookingId, BookingStatus::EXPIRED, new \DateTimeImmutable());
+
+        $page = str_replace('&#039;', "'", $this->trackedText($bookingId, $token));
+        $this->assertStringContainsString('Cette demande a expiré : aucun contrat', $page);
+        $this->assertStringNotContainsString('Nous la vérifions', $page);
+        $this->assertStringNotContainsString('vérifions votre copie', $page);
+    }
+
+    /**
+     * A contract signed by both parties stays the renter's after the
+     * booking is abandoned (3.1, #927): offered on the page, and served.
+     */
+    public function testAnAbandonedBookingsSignedContractStaysDownloadable(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $this->sendTheContract($bookingId);
+        $this->countersignedContract($bookingId, true);
+        $this->bookingRepository->setStatus($bookingId, BookingStatus::CANCELLED, new \DateTimeImmutable());
+
+        $page = $this->trackedText($bookingId, $token);
+
+        $this->assertStringContainsString('reste téléchargeable ici', $page);
+        $this->assertStringContainsString('/' . $token . '/contrat-signe.pdf', $page);
+        $this->assertSame(200, $this->controller->downloadSignedContract(
+            new Request('GET', '/locations/suivi/' . $bookingId . '/' . $token . '/contrat-signe.pdf', [], [], [], []),
+            ['id' => (string) $bookingId, 'token' => $token]
+        )->getStatusCode());
     }
 
     /**

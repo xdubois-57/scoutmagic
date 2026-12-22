@@ -391,16 +391,58 @@ class BookingAttentionTest extends TestCase
         );
     }
 
+    /** The project's replacement contract, sent or with its e-mail failed. */
+    private static function replacementContract(?\DateTimeImmutable $sentAt): \Modules\Rental\Document\RentalDocument
+    {
+        return new \Modules\Rental\Document\RentalDocument(
+            12,
+            1,
+            1,
+            \Modules\Rental\Document\DocumentType::CONTRACT,
+            2,
+            true,
+            null,
+            null,
+            $sentAt,
+            null,
+            new \DateTimeImmutable('2027-03-04 08:00:00'),
+            modificationId: 3,
+            inActiveModification: true
+        );
+    }
+
     /** Sent and waiting for the renter's copy: nothing for the unit to do. */
     public function testAProjectWaitingOnTheRenterLeavesTheBookingOff(): void
     {
         $progress = \Modules\Rental\Booking\ModificationProgress::of(
             self::project(\Modules\Rental\Booking\ModificationStatus::SENT),
-            []
+            [self::replacementContract(new \DateTimeImmutable('2027-03-04 09:00:00'))]
         );
         $this->assertNotNull($progress);
         $this->assertFalse($progress->stage->waitsOnTheUnit());
 
         $this->assertNull(BookingAttention::of($this->booking(BookingStatus::CONFIRMED), null, null, null, $progress));
+    }
+
+    /**
+     * Its replacement contract never reached the renter (#1966, N10): the
+     * unit's move, so « À traiter » shows it until it is sent again.
+     */
+    public function testAReplacementContractNotReceivedPutsTheBookingOnTheList(): void
+    {
+        $progress = \Modules\Rental\Booking\ModificationProgress::of(
+            self::project(\Modules\Rental\Booking\ModificationStatus::SENT),
+            [self::replacementContract(null)]
+        );
+        $this->assertNotNull($progress);
+        $this->assertSame(\Modules\Rental\Booking\ModificationStage::NOT_RECEIVED, $progress->stage);
+
+        $attention = BookingAttention::of($this->booking(BookingStatus::CONFIRMED), null, null, null, $progress);
+
+        $this->assertNotNull($attention);
+        $this->assertSame(
+            ["À faire : renvoyer le contrat de remplacement, dont l'e-mail n'est pas parti"],
+            $attention->lines()
+        );
     }
 }

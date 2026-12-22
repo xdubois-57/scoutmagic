@@ -23,8 +23,11 @@ use PHPUnit\Framework\TestCase;
  */
 final class RenterNextStepTest extends TestCase
 {
-    private function booking(BookingStatus $status = BookingStatus::RECEIVED, ?string $holdUntil = null): RentalBooking
-    {
+    private function booking(
+        BookingStatus $status = BookingStatus::RECEIVED,
+        ?string $holdUntil = null,
+        ?string $signedCopyReceivedAt = null
+    ): RentalBooking {
         return new RentalBooking(
             id: 1,
             assetId: 7,
@@ -54,7 +57,8 @@ final class RenterNextStepTest extends TestCase
             conditionsAcceptedAt: null,
             privacyVersion: null,
             privacyHash: null,
-            privacyAcknowledgedAt: null
+            privacyAcknowledgedAt: null,
+            signedCopyReceivedAt: $signedCopyReceivedAt === null ? null : new \DateTimeImmutable($signedCopyReceivedAt)
         );
     }
 
@@ -239,24 +243,100 @@ final class RenterNextStepTest extends TestCase
     public function testAReplacementContractToSignIsTheRenters(): void
     {
         $booking = $this->booking(BookingStatus::CONFIRMED);
-        $modification = new \Modules\Rental\Booking\BookingModification(
-            7, $booking->id, \Modules\Rental\Booking\ModificationStatus::SENT,
-            '2027-07-01', '2027-07-05', 1, 20, null, 48000, null, null,
-            '2027-07-01', '2027-07-04', 1, 20, 36000, 9, null, $this->now()
-        );
-        $journey = BookingJourney::of(
-            BookingMilestones::for($booking, $this->now(), [], [], [], []),
-            $booking->status,
-            \Modules\Rental\Booking\ModificationProgress::of($modification, [])
-        );
 
-        $step = RenterNextStep::of($booking, $journey, $this->now());
+        $step = RenterNextStep::of($booking, $this->replacementJourney($booking, $this->now()), $this->now());
 
         $this->assertSame(
             'À vous : signez le nouveau contrat et déposez votre copie signée sur votre page de suivi.',
             $step->sentence
         );
         $this->assertTrue($step->onTrackingPage);
+    }
+
+    /**
+     * Its e-mail failed (#1966, C5): the renter holds no new contract, so
+     * they are not told to sign one — the page's contract box says the same
+     * (`RentalSignedContractService::REPLACEMENT_NOT_RECEIVED`). A project
+     * frozen without any contract reads the same way.
+     */
+    public function testAReplacementContractThatNeverReachedTheRenterIsNotTheirsToSign(): void
+    {
+        $booking = $this->booking(BookingStatus::CONFIRMED);
+
+        foreach ([$this->replacementJourney($booking, null), $this->replacementJourney($booking, null, false)] as $journey) {
+            $step = RenterNextStep::of($booking, $journey, $this->now());
+
+            $this->assertSame(
+                "Rien à faire de votre côté pour l'instant : un nouveau contrat va vous être envoyé.",
+                $step->sentence
+            );
+            $this->assertFalse($step->onTrackingPage);
+        }
+    }
+
+    /** A sent modification project, with its replacement contract sent at `$sentAt` (null: its e-mail failed). */
+    private function replacementJourney(
+        RentalBooking $booking,
+        ?\DateTimeImmutable $sentAt,
+        bool $withContract = true
+    ): BookingJourney {
+        $modification = new \Modules\Rental\Booking\BookingModification(
+            7, $booking->id, \Modules\Rental\Booking\ModificationStatus::SENT,
+            '2027-07-01', '2027-07-05', 1, 20, null, 48000, null, null,
+            '2027-07-01', '2027-07-04', 1, 20, 36000, 9, null, $this->now()
+        );
+        $contract = new \Modules\Rental\Document\RentalDocument(
+            9, $booking->id, 1, \Modules\Rental\Document\DocumentType::CONTRACT, 2, true, null, null,
+            $sentAt, null, $this->now(), modificationId: 7, inActiveModification: true
+        );
+
+        return BookingJourney::of(
+            BookingMilestones::for($booking, $this->now(), [], [], [], []),
+            $booking->status,
+            \Modules\Rental\Booking\ModificationProgress::of($modification, $withContract ? [$contract] : [])
+        );
+    }
+
+    /**
+     * A signed copy received holds the dates firmly (#1966, C4): they no
+     * longer lapse, so no deadline is announced — whatever `hold_until`
+     * still says, and before the expiry task has run.
+     */
+    public function testAFirmHoldAnnouncesNoDeadline(): void
+    {
+        $booking = $this->booking(BookingStatus::CONTRACT_SENT, '2027-02-15', '2027-01-09 10:00:00');
+        $journey = $this->journey($booking, [
+            BookingMilestones::CONTRACT_GENERATED => true,
+            BookingMilestones::CONTRACT_SENT => true,
+            BookingMilestones::SIGNED_COPY_RECEIVED => true,
+            BookingMilestones::CONTRACT_COUNTERSIGNED => false,
+        ]);
+
+        $step = RenterNextStep::of($booking, $journey, $this->now());
+
+        $this->assertSame("Rien à faire de votre côté pour l'instant : nous vérifions votre copie signée.", $step->sentence);
+        foreach (array_keys(BookingMilestones::ACTORS) as $key) {
+            $this->assertStringNotContainsString(
+                'réservées',
+                RenterNextStep::forStep($key, $booking, $this->now())->sentence,
+                $key
+            );
+        }
+        $this->assertNull($booking->heldUntil($this->now()));
+    }
+
+    /** The one source of « jusqu'au … » (#1966, C4): a running hold, and nothing else. */
+    public function testHeldUntilIsTheRunningProvisionalHoldOnly(): void
+    {
+        $this->assertEquals(
+            new \DateTimeImmutable('2027-02-15'),
+            $this->booking(BookingStatus::CONTRACT_SENT, '2027-02-15')->heldUntil($this->now())
+        );
+        // Lapsed, the task not run yet; firm by status; final; none at all.
+        $this->assertNull($this->booking(BookingStatus::CONTRACT_SENT, '2027-01-08')->heldUntil($this->now()));
+        $this->assertNull($this->booking(BookingStatus::CONFIRMED, '2027-02-15')->heldUntil($this->now()));
+        $this->assertNull($this->booking(BookingStatus::CANCELLED, '2027-02-15')->heldUntil($this->now()));
+        $this->assertNull($this->booking(BookingStatus::RECEIVED)->heldUntil($this->now()));
     }
 
     public function testAQuestionIsTheRentersWhateverTheNextStep(): void

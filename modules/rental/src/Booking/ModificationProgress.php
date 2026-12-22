@@ -61,7 +61,14 @@ final class ModificationProgress
             $refused = null;
         }
 
-        $stage = ModificationStage::of($modification, $pending !== null, $refused !== null);
+        // A replacement whose e-mail failed has not reached the renter
+        // (#1966, C5) — the same reading as `whyNoCopy()`.
+        $stage = ModificationStage::of(
+            $modification,
+            $pending !== null,
+            $refused !== null,
+            $contract?->sentAt !== null
+        );
 
         return $stage === null ? null : new self($modification, $stage, $contract, $pending, $refused);
     }

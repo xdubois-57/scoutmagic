@@ -745,7 +745,8 @@ class BookingJourneyTest extends TestCase
 
     private function modification(
         \Modules\Rental\Booking\ModificationStatus $status,
-        bool $copyPending = false
+        bool $copyPending = false,
+        bool $contractReceived = true
     ): \Modules\Rental\Booking\ModificationProgress {
         $modification = new \Modules\Rental\Booking\BookingModification(
             7,
@@ -784,10 +785,52 @@ class BookingJourneyTest extends TestCase
             inActiveModification: true
         );
 
-        $progress = \Modules\Rental\Booking\ModificationProgress::of($modification, $copyPending ? [$copy] : []);
+        // Its replacement contract, once the project is frozen: sent, or
+        // generated with an e-mail that failed (#1966, C5).
+        $contract = new \Modules\Rental\Document\RentalDocument(
+            8,
+            1,
+            1,
+            \Modules\Rental\Document\DocumentType::CONTRACT,
+            2,
+            true,
+            null,
+            null,
+            $contractReceived ? new \DateTimeImmutable('2027-03-04 09:00:00') : null,
+            null,
+            new \DateTimeImmutable('2027-03-04 08:00:00'),
+            modificationId: 7,
+            inActiveModification: true
+        );
+        $documents = $status === \Modules\Rental\Booking\ModificationStatus::SENT ? [$contract] : [];
+        if ($copyPending) {
+            $documents[] = $copy;
+        }
+
+        $progress = \Modules\Rental\Booking\ModificationProgress::of($modification, $documents);
         $this->assertNotNull($progress);
 
         return $progress;
+    }
+
+    /**
+     * A replacement contract whose e-mail failed (#1966, C5, N10): the
+     * headline says to send it again, not that a copy is awaited — the same
+     * thing Documents says — and the action opens the modification.
+     */
+    public function testAReplacementContractNotReceivedIsTheUnitsToSendAgain(): void
+    {
+        $journey = BookingJourney::of(
+            $this->milestones(BookingStatus::CONFIRMED, []),
+            BookingStatus::CONFIRMED,
+            $this->modification(\Modules\Rental\Booking\ModificationStatus::SENT, contractReceived: false)
+        );
+
+        $this->assertSame(
+            "Modification en cours : le contrat de remplacement n'est pas parvenu au locataire, renvoyez-le",
+            $journey->headline()
+        );
+        $this->assertSame('Ouvrir la modification', $journey->primaryAction()?->label);
     }
 
     public function testALateRenterAndALapsedHoldEachAddALine(): void

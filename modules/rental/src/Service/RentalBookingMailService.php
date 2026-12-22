@@ -685,7 +685,8 @@ class RentalBookingMailService
     {
         $email = $this->renderFor($booking, $asset, 'rental.signed_copy_reminder', [
             'tracking_url' => $trackingToken !== null ? $this->trackingUrl($booking, $trackingToken) : '',
-            'hold_until' => $booking->holdUntil !== null ? $booking->holdUntil->format('d/m/Y') : '',
+            // The one source of that date (#1966, C4): none once it lapsed.
+            'hold_until' => $booking->heldUntil(new \DateTimeImmutable())?->format('d/m/Y') ?? '',
         ]);
 
         try {
