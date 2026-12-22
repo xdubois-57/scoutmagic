@@ -138,14 +138,29 @@ class CarpoolOrganizerController extends AbstractController
             );
         }
 
+        // A request that says nothing of what it was opened on is refused like
+        // an overtaken one: dropping the field must not skip the comparison.
+        $input = $request->getBodyAll() + ['version' => ''];
+
         try {
-            $this->service->update($carpool, $request->getBodyAll(), $this->viewer());
+            $this->service->update($carpool, $input, $this->viewer());
         } catch (CarpoolChangedException $e) {
             // Drawn on what the carpool holds now, never on what was typed
             // over the earlier one: sending that again would erase the change.
             $current = $this->consultableCarpool($carpool->id);
 
-            return $current === null ? $this->notFound() : $this->renderForm($current, [], [$e->getMessage()]);
+            if ($current === null) {
+                return $this->notFound();
+            }
+            // The other save may have taken this organiser's section off it.
+            if (!$this->viewer()->mayOrganize($current)) {
+                return $this->forbidden(
+                    'Ce covoiturage concerne une autre section : vous ne pouvez pas le modifier.',
+                    $request
+                );
+            }
+
+            return $this->renderForm($current, [], [$e->getMessage()]);
         } catch (CarpoolException | GeoPointException $e) {
             return $this->renderForm($carpool, $request->getBodyAll(), [$e->getMessage()], $e);
         }

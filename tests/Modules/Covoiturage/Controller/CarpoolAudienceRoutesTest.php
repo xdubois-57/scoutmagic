@@ -323,6 +323,28 @@ final class CarpoolAudienceRoutesTest extends TestCase
         ));
     }
 
+    /** #1905: leaving the field out is not a way past the comparison. */
+    public function testASaveWithoutAVersionIsRefused(): void
+    {
+        $creator = $this->account('createur@test.be');
+        $this->pdo->prepare('UPDATE carpools SET created_by_user_account_id = ?')->execute([$creator]);
+        AuthSession::login($creator, 'createur@test.be', Role::CHIEF->value);
+
+        $response = $this->handle('POST', '/covoiturage/organiser/{id}/modifier', 'update', 'carpool', [
+            'version' => null,
+            'address' => 'Ailleurs',
+            'event_ids' => [self::EVENT],
+            'outbound_date' => H::day(10),
+        ]);
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringContainsString('a été modifié pendant', $response->getBody());
+        $this->assertSame(0, $this->rowsWhere(
+            "SELECT COUNT(*) FROM carpools WHERE address = 'Ailleurs' AND id = ?",
+            $this->carpoolId
+        ));
+    }
+
     public function testEventsOfDifferentLevelsAreRefusedWhenSaving(): void
     {
         $creator = $this->account('createur@test.be');
@@ -452,6 +474,13 @@ final class CarpoolAudienceRoutesTest extends TestCase
         file_put_contents($configFile, "<?php\nreturn ['site_name' => 'Test', 'debug' => false];");
         $front = new FrontController($router, $this->twig(), new AppConfig($configFile));
         $front->registerController($class, $isOrganizer ? $this->organizer() : $this->members());
+
+        // A save of the organising form carries what it was opened on: the
+        // carpool as it is, unless the test says otherwise (null: left out).
+        if ($action === 'update') {
+            $body += ['version' => (new CarpoolRepository($this->pdo))->findById($this->carpoolId)?->formVersion()];
+            $body = array_filter($body, static fn(mixed $value): bool => $value !== null);
+        }
 
         if ($method === 'POST') {
             $body['_csrf_token'] = \Core\Security\CsrfGuard::generateToken();

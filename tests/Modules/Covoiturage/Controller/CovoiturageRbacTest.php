@@ -520,11 +520,23 @@ final class CovoiturageRbacTest extends TestCase
         ];
 
         $page = $this->frontController('POST', '/covoiturage/organiser/{id}/modifier', 'update', 'chief')
-            ->handle(new Request('POST', '/covoiturage/organiser/' . $this->carpoolId . '/modifier', [], $body, [], []))
+            ->handle(new Request('POST', '/covoiturage/organiser/' . $this->carpoolId . '/modifier', [], $body + $this->opened(), [], []))
             ->getBody();
 
         $this->assertStringContainsString('data-manual="1"', $page);
         $this->assertStringContainsString('name="point_manual" value="1"', $page);
+    }
+
+    /**
+     * What the organising form of the carpool as it is now would carry (#1905).
+     *
+     * @return array{version: string}
+     */
+    private function opened(): array
+    {
+        $carpool = (new \Modules\Covoiturage\Repository\CarpoolRepository($this->pdo))->findById($this->carpoolId);
+
+        return ['version' => (string) $carpool?->formVersion()];
     }
 
     /** @return list<int> */
@@ -687,7 +699,7 @@ final class CovoiturageRbacTest extends TestCase
         ];
 
         $page = $this->frontController('POST', '/covoiturage/organiser/{id}/modifier', 'update', 'chief')
-            ->handle(new Request('POST', '/covoiturage/organiser/' . $this->carpoolId . '/modifier', [], $body, [], []))
+            ->handle(new Request('POST', '/covoiturage/organiser/' . $this->carpoolId . '/modifier', [], $body + $this->opened(), [], []))
             ->getBody();
 
         $this->assertStringContainsString('Le retour ne peut pas précéder', $page);
@@ -714,7 +726,7 @@ final class CovoiturageRbacTest extends TestCase
         ];
 
         $page = $this->frontController('POST', '/covoiturage/organiser/{id}/modifier', 'update', 'chief')
-            ->handle(new Request('POST', '/covoiturage/organiser/' . $this->carpoolId . '/modifier', [], $body, [], []))
+            ->handle(new Request('POST', '/covoiturage/organiser/' . $this->carpoolId . '/modifier', [], $body + $this->opened(), [], []))
             ->getBody();
 
         $this->assertStringContainsString('Le retour ne peut pas précéder', $page);
@@ -723,7 +735,7 @@ final class CovoiturageRbacTest extends TestCase
         // Coordinates typed over it are a human's, as before.
         $body['latitude'] = '50.200000';
         $page = $this->frontController('POST', '/covoiturage/organiser/{id}/modifier', 'update', 'chief')
-            ->handle(new Request('POST', '/covoiturage/organiser/' . $this->carpoolId . '/modifier', [], $body, [], []))
+            ->handle(new Request('POST', '/covoiturage/organiser/' . $this->carpoolId . '/modifier', [], $body + $this->opened(), [], []))
             ->getBody();
         $this->assertStringContainsString('data-manual="1"', $page);
     }
