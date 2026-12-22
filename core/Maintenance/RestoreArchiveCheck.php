@@ -126,15 +126,15 @@ final class RestoreArchiveCheck
 
     /**
      * Streams one member to its end. An encrypted member read without its
-     * password, or with the wrong one, gives no stream at all; one that is
-     * damaged fails on the way.
+     * password, or with the wrong one, gives no stream at all — except about
+     * once in 65 536, ZIP AES proving a password on two bytes only. Such a
+     * password, and a damaged member, are caught at the end of the read.
      *
      * @throws BackupException
      */
     private static function assertMemberReads(\ZipArchive $zip, string $name, ?string $password): void
     {
-        $stat = $zip->statName($name);
-        $encrypted = $stat !== false && $stat['encryption_method'] !== \ZipArchive::EM_NONE;
+        $encrypted = self::isEncrypted($zip, $name);
         if ($encrypted && ($password === null || $password === '')) {
             throw new BackupException('Cette sauvegarde est protégée par un mot de passe : saisissez-le.');
         }
@@ -142,21 +142,48 @@ final class RestoreArchiveCheck
             $zip->setPassword($password);
         }
 
-        $stream = $zip->getStream($name);
-        if ($stream === false) {
+        if (!self::readsToTheEnd($zip, $name)) {
             throw new BackupException(
                 $encrypted ? self::WRONG_PASSWORD : 'Cette archive de sauvegarde est endommagée.'
             );
         }
+    }
+
+    public static function isEncrypted(\ZipArchive $zip, string $name): bool
+    {
+        $stat = $zip->statName($name);
+
+        return $stat !== false && $stat['encryption_method'] !== \ZipArchive::EM_NONE;
+    }
+
+    /**
+     * Whether libzip accepts a member read whole, with the password already
+     * set on the archive: its authentication code when it is encrypted, its
+     * checksum when it is not (issue #1924). Nothing is kept of the bytes.
+     *
+     * **An encrypted member is read still compressed.** libzip checks the
+     * authentication code when the decrypted bytes are exhausted, which the
+     * decompressor never does: it stops at the end of its own stream, and an
+     * altered member would be accepted.
+     */
+    public static function readsToTheEnd(\ZipArchive $zip, string $name): bool
+    {
+        $stream = self::isEncrypted($zip, $name)
+            ? $zip->getStreamName($name, \ZipArchive::FL_COMPRESSED)
+            : $zip->getStream($name);
+        if ($stream === false) {
+            return false;
+        }
 
         try {
-            while (!feof($stream)) {
-                if (fread($stream, self::READ_BLOCK) === false) {
-                    throw new BackupException(
-                        $encrypted ? self::WRONG_PASSWORD : 'Cette archive de sauvegarde est endommagée.'
-                    );
-                }
-            }
+            // Until an EMPTY string, never until feof(): PHP marks the stream
+            // finished on the first short read, and the code is checked on
+            // the read AFTER the last byte, which then answers false.
+            do {
+                $chunk = @fread($stream, self::READ_BLOCK);
+            } while ($chunk !== false && $chunk !== '');
+
+            return $chunk === '';
         } finally {
             fclose($stream);
         }

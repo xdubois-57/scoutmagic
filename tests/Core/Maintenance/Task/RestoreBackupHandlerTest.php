@@ -25,6 +25,7 @@ use Minishlink\WebPush\WebPush;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 use Tests\Support\PortableHints;
+use Tests\Support\ZipTampering;
 
 /**
  * @group database
@@ -400,6 +401,47 @@ class RestoreBackupHandlerTest extends TestCase
             $this->fail('A wrong password must not extract anything.');
         } catch (\Core\Maintenance\BackupException $e) {
             $this->assertSame('La base de données de cette sauvegarde est illisible.', $e->getMessage());
+        }
+
+        $this->assertSame([], glob($this->storagePath . '/temp/*') ?: []);
+    }
+
+    /** The right password, but not the bytes that were sealed with it: nothing is restored from them (issue #1924). */
+    public function testAnAlteredEncryptedDumpIsRefusedAndLeavesNoFile(): void
+    {
+        $archive = $this->uploadedArchive(str_repeat("INSERT INTO t VALUES (1);\n", 2000), 'mot de passe');
+        ZipTampering::flipLastByteOfFirstMember($archive);
+
+        try {
+            $this->extractDatabaseDump($archive, 'mot de passe');
+            $this->fail('An altered dump must not be restored.');
+        } catch (\Core\Maintenance\BackupException $e) {
+            $this->assertSame(
+                'La base de données de cette sauvegarde n\'a pas pu être extraite en entier.',
+                $e->getMessage()
+            );
+        }
+
+        $this->assertSame([], glob($this->storagePath . '/temp/*') ?: []);
+    }
+
+    public function testAClearDumpWhoseChecksumIsWrongIsRefused(): void
+    {
+        $archive = $this->uploadedArchive(str_repeat("INSERT INTO t VALUES (1);\n", 2000));
+        $zip = new \ZipArchive();
+        $zip->open($archive);
+        $zip->setCompressionName('database.sql', \ZipArchive::CM_STORE);
+        $zip->close();
+        ZipTampering::flipLastByteOfFirstMember($archive);
+
+        try {
+            $this->extractDatabaseDump($archive);
+            $this->fail('An altered dump must not be restored.');
+        } catch (\Core\Maintenance\BackupException $e) {
+            $this->assertSame(
+                'La base de données de cette sauvegarde n\'a pas pu être extraite en entier.',
+                $e->getMessage()
+            );
         }
 
         $this->assertSame([], glob($this->storagePath . '/temp/*') ?: []);

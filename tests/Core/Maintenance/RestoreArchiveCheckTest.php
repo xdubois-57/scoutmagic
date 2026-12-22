@@ -10,6 +10,7 @@ use Core\Maintenance\Portable\PortableManifest;
 use Core\Maintenance\RestoreArchiveCheck;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\PortableHints;
+use Tests\Support\ZipTampering;
 
 /**
  * The read-only check a restore form runs before anything is queued
@@ -149,6 +150,63 @@ final class RestoreArchiveCheckTest extends TestCase
         $this->assertRefused(
             'Cette sauvegarde est protégée par un mot de passe : saisissez-le.',
             fn() => RestoreArchiveCheck::assertServerArchiveOpens($path, null)
+        );
+    }
+
+    /**
+     * ZIP AES proves a password on two bytes: `essai-37360` passes them for
+     * the member of this archive (encrypted with PASSWORD, its salt frozen
+     * here), and only its authentication code tells it apart (issue #1924).
+     */
+    public function testAWrongPasswordThatPassesTheTwoByteProofIsStillRefused(): void
+    {
+        $path = $this->tempPath();
+        file_put_contents($path, (string) base64_decode(
+            'UEsDBDMAAQBjAAKhll0AAAAAHQAAAAEAAAAYAAsAc3RvcmFnZS9jb25maWcvcGV0aXQudHh0AZkH'
+            . 'AAIAQUUDAAC7Rj0ZI6ceeYYk77qRufTTz1Z0FMQX9VMQnhu9RlBLAQI/AzMAAQBjAAKhll0AAAAA'
+            . 'HQAAAAEAAAAYAAsAAAAAAAAAAAC2gQAAAABzdG9yYWdlL2NvbmZpZy9wZXRpdC50eHQBmQcAAgBB'
+            . 'RQMAAFBLBQYAAAAAAQABAFEAAABeAAAAAAA='
+        ));
+        $zip = new \ZipArchive();
+        $zip->open($path, \ZipArchive::RDONLY);
+        $zip->setPassword('essai-37360');
+        $stream = $zip->getStream('storage/config/petit.txt');
+        $this->assertIsResource($stream, 'the fixture no longer passes the two-byte proof');
+        fclose($stream);
+        $zip->close();
+
+        RestoreArchiveCheck::assertServerArchiveOpens($path, self::PASSWORD);
+        $this->assertRefused(
+            RestoreArchiveCheck::WRONG_PASSWORD,
+            fn() => RestoreArchiveCheck::assertServerArchiveOpens($path, 'essai-37360')
+        );
+    }
+
+    /** The code that does not match the bytes is found at the end of the member, not before. */
+    public function testAnEncryptedDatabaseAlteredAfterItsSealingIsRefused(): void
+    {
+        $path = $this->ordinaryArchive(self::PASSWORD);
+        ZipTampering::flipLastByteOfFirstMember($path);
+
+        $this->assertRefused(
+            RestoreArchiveCheck::WRONG_PASSWORD,
+            fn() => RestoreArchiveCheck::assertUploadOpens($path, self::PASSWORD)
+        );
+    }
+
+    public function testAClearDatabaseWhoseChecksumIsWrongIsRefused(): void
+    {
+        $path = $this->tempPath();
+        $zip = new \ZipArchive();
+        $zip->open($path, \ZipArchive::CREATE);
+        $zip->addFromString('database.sql', 'SELECT 1;');
+        $zip->setCompressionName('database.sql', \ZipArchive::CM_STORE);
+        $zip->close();
+        ZipTampering::flipLastByteOfFirstMember($path);
+
+        $this->assertRefused(
+            'Cette archive de sauvegarde est endommagée.',
+            fn() => RestoreArchiveCheck::assertUploadOpens($path, null)
         );
     }
 

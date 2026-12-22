@@ -1957,6 +1957,17 @@ class RestoreBackupHandler implements TaskHandlerInterface
         $path = null;
         $target = null;
         try {
+            // Before a byte is written out: the copy below decompresses, and
+            // so never reaches an encrypted member's authentication code
+            // (issue #1924).
+            if (RestoreArchiveCheck::isEncrypted($zip, RestoreArchiveCheck::DATABASE_MEMBER)
+                && !RestoreArchiveCheck::readsToTheEnd($zip, RestoreArchiveCheck::DATABASE_MEMBER)
+            ) {
+                throw new BackupException(
+                    'La base de données de cette sauvegarde n\'a pas pu être extraite en entier.'
+                );
+            }
+
             try {
                 $path = TemporaryFile::createIn($storagePath . '/temp', self::EXTRACTED_DUMP_PREFIX);
             } catch (\RuntimeException) {
@@ -1975,12 +1986,14 @@ class RestoreBackupHandler implements TaskHandlerInterface
             // at a boundary against the live database without complaint.
             // Capped at the declared size too, so a member that inflates
             // past its own header cannot fill the disk, and one byte more
-            // is read to tell a longer payload from an exact one.
+            // is read to tell a longer payload from an exact one. In clear,
+            // that read is also where libzip checks the member's checksum
+            // and answers false (issue #1924).
             $written = @stream_copy_to_stream($source, $target, $expected);
             $overrun = @fread($source, 1);
             $closed = fclose($target);
             $target = null;
-            if (!$closed || $written !== $expected || (is_string($overrun) && $overrun !== '')) {
+            if (!$closed || $written !== $expected || $overrun !== '') {
                 throw new BackupException(
                     'La base de données de cette sauvegarde n\'a pas pu être extraite en entier.'
                 );
