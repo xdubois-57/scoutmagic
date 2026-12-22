@@ -424,9 +424,9 @@ dans tous les cas.
 
 Les emails qui portent le **lien de suivi** sont ceux sur lesquels le
 locataire peut encore agir : une confirmation, une proposition, un message
-de l'unité. Un refus et une annulation n'en portent pas : il n'y a plus
-rien à y faire, et un lien qui circule est un lien qui se retrouve
-transféré.
+de l'unité. L'email d'un refus ou d'une annulation n'en porte pas : la
+décision n'appelle plus rien, et un lien qui circule est un lien qui se
+retrouve transféré.
 
 Les changements qui ne sont *pas* des décisions n'envoient rien : remettre
 une demande en attente, ou une option qui expire toute seule à quatre
@@ -538,8 +538,8 @@ main.
 compté — une pastille sur l'onglet « Messages », un bandeau sur le tableau
 de bord, un encadré « Nouveaux messages » sur la vue d'ensemble du bien —
 jusqu'à ce qu'**un** gestionnaire ouvre la page : elle compte alors comme
-lue pour tous, et « Nouveaux messages » y marque où commencent ceux qu'il
-n'avait pas encore lus. « Marquer comme non lu » le remet à traiter pour
+lue pour tous, et « Nouveaux messages » y marque où commencent ceux que
+personne n'avait encore lus. « Marquer comme non lu » le remet à traiter pour
 toute l'équipe.
 
 Une pièce jointe — d'un e-mail reçu comme d'un e-mail envoyé depuis la
