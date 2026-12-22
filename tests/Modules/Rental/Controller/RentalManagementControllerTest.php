@@ -9510,12 +9510,23 @@ class RentalManagementControllerTest extends TestCase
             ->setValue($this->controller, $directory);
     }
 
+    /** Dispatched with the action and the role `module.json` declares, not ones written here. */
     private function visibilityResponse(string $slug = 'local-saint-georges'): Response
     {
-        return $this->get(
-            '/mes-locations/{slug}/visibilite',
-            '/mes-locations/' . $slug . '/visibilite',
-            'visibility'
+        $path = '/mes-locations/{slug}/visibilite';
+        $route = self::declaredRoute($path);
+        $router = new Router();
+        $router->addRoute(
+            'GET',
+            $path,
+            RentalManagementController::class,
+            (string) $route['action'],
+            (string) $route['role_min']
+        );
+
+        return $this->dispatch(
+            $router,
+            new Request('GET', '/mes-locations/' . $slug . '/visibilite', [], [], [], [])
         );
     }
 
@@ -9539,6 +9550,17 @@ class RentalManagementControllerTest extends TestCase
         $this->assertStringContainsString('Publication dans le calendrier', (string) $page->getBody());
         $this->assertStringContainsString('checkbox-reveal.js', (string) $page->getBody());
         $this->assertStringNotContainsString('Publication dans le calendrier', $this->templatesPage());
+    }
+
+    public function testAnAnonymousVisitorIsRefusedTheVisibilityPage(): void
+    {
+        $this->withCalendars(3);
+        AuthSession::logout();
+
+        $response = $this->visibilityResponse();
+
+        $this->assertContains($response->getStatusCode(), [302, 401, 403]);
+        $this->assertStringNotContainsString('Publication dans le calendrier', (string) $response->getBody());
     }
 
     public function testTheVisibilityPageIsRefusedToWhoeverDoesNotManageTheAsset(): void

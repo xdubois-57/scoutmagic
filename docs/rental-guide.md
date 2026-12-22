@@ -391,8 +391,9 @@ ferait perdre la saisie sur le chemin du retour.
 
 Sur la page « Visibilité » du bien, vous pouvez publier son occupation
 dans un ou plusieurs calendriers de l'unité, soit dès la confirmation, soit
-dès le blocage des dates. Qui suit plusieurs de ces calendriers dans son
-agenda personnel n'y voit chaque location qu'une fois.
+dès le blocage des dates. Qui suit plusieurs de ces calendriers par son lien
+d'agenda personnel n'y voit chaque location qu'une fois. En revanche, qui
+s'abonne séparément à deux calendriers peut la voir deux fois.
 
 Un lecteur ordinaire — animateur, parent, visiteur — voit
 `Local Saint-Georges — loué` et **rien d'autre**. Seuls les gestionnaires
