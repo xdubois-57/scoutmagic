@@ -25,9 +25,12 @@ use Base64Url\Base64Url;
  * device that broke a batch (`NotificationService::pushToAccount()`).
  *
  * The decoding is the library's own (`Base64Url::decode()`), so a key this
- * accepts is one the library can decode. Whether the point is on the curve
- * is left to the library: that takes a real ECDH, and a point that is not
- * on the curve is the same failure caught the same way at send time.
+ * accepts is one the library can decode.
+ *
+ * **The point must be on the curve** (issue #1918). 65 octets from `0x04`
+ * say nothing about that, and a key that is not a P-256 point fails the
+ * agreement of the whole batch, at send time, without naming its device.
+ * OpenSSL answers the question: it refuses to load such a public key.
  */
 final class PushSubscriptionKeys
 {
@@ -36,6 +39,13 @@ final class PushSubscriptionKeys
 
     /** Octets of an uncompressed P-256 point: the `0x04` marker, then X and Y of 32 each. */
     public const P256DH_LENGTH = 65;
+
+    /**
+     * The DER bytes that precede an uncompressed P-256 point in a
+     * SubjectPublicKeyInfo (RFC 5480): the two object identifiers
+     * (id-ecPublicKey, prime256v1) and the BIT STRING header.
+     */
+    private const P256_PUBLIC_KEY_PREFIX = '3059301306072a8648ce3d020106082a8648ce3d030107034200';
 
     public static function areUsable(#[\SensitiveParameter] string $authKey, string $p256dhKey): bool
     {
@@ -46,7 +56,25 @@ final class PushSubscriptionKeys
             && strlen($auth) === self::AUTH_LENGTH
             && $point !== null
             && strlen($point) === self::P256DH_LENGTH
-            && $point[0] === "\x04";
+            && $point[0] === "\x04"
+            && self::isOnCurve($point);
+    }
+
+    private static function isOnCurve(string $point): bool
+    {
+        $der = (string) hex2bin(self::P256_PUBLIC_KEY_PREFIX) . $point;
+        $pem = "-----BEGIN PUBLIC KEY-----\n" . chunk_split(base64_encode($der), 64, "\n")
+            . "-----END PUBLIC KEY-----\n";
+
+        $loaded = openssl_pkey_get_public($pem) !== false;
+        if (!$loaded) {
+            // Leave no error behind for the next caller of openssl_error_string().
+            while (openssl_error_string() !== false) {
+                continue;
+            }
+        }
+
+        return $loaded;
     }
 
     private static function decode(string $key): ?string

@@ -65,6 +65,9 @@ class SessionManager
         }
 
         ini_set('session.save_path', $savePath);
+        // Task\PurgeSessionFilesHandler reads this format to tell a passing
+        // visit from a signed-in one (issue #1918): set, not assumed.
+        ini_set('session.serialize_handler', 'php');
         ini_set('session.name', SessionlessRequest::COOKIE_NAME);
         ini_set('session.cookie_httponly', '1');
         ini_set('session.cookie_secure', $isHttps ? '1' : '0');

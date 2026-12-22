@@ -8,6 +8,7 @@ use Base64Url\Base64Url;
 use Core\Notification\PushSubscriptionKeys;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\PushKeys;
 
 /**
  * What a browser hands out when a device subscribes, and what is not that
@@ -24,7 +25,15 @@ final class PushSubscriptionKeysTest extends TestCase
 
     private static function point(int $length = 65, string $marker = "\x04"): string
     {
-        return Base64Url::encode($marker . str_repeat("\x02", $length - 1));
+        $point = $marker . substr(PushKeys::p256dhBytes(), 1);
+
+        return Base64Url::encode(substr(str_pad($point, $length, "\x02"), 0, $length));
+    }
+
+    /** 65 octets from `0x04` that satisfy no curve equation. */
+    private static function offCurvePoint(): string
+    {
+        return Base64Url::encode("\x04" . str_repeat("\x02", 64));
     }
 
     public function testAKeyPairAsABrowserGivesItIsUsable(): void
@@ -45,6 +54,8 @@ final class PushSubscriptionKeysTest extends TestCase
             'p256dh is one octet short' => [self::auth(), self::point(64)],
             'p256dh is one octet long' => [self::auth(), self::point(66)],
             'p256dh is a compressed point' => [self::auth(), self::point(65, "\x02")],
+            'p256dh is not on the curve (issue #1918)' => [self::auth(), self::offCurvePoint()],
+            'p256dh is the zero point' => [self::auth(), Base64Url::encode("\x04" . str_repeat("\x00", 64))],
             'both are the placeholders of old tests' => ['auth', 'p256dh'],
         ];
     }
@@ -60,7 +71,7 @@ final class PushSubscriptionKeysTest extends TestCase
     {
         $this->assertTrue(PushSubscriptionKeys::areUsable(
             Base64Url::encode(str_repeat("\x01", 16), true),
-            Base64Url::encode("\x04" . str_repeat("\x02", 64), true)
+            Base64Url::encode(PushKeys::p256dhBytes(), true)
         ));
     }
 }
