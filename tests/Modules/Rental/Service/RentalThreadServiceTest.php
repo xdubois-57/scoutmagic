@@ -423,6 +423,53 @@ final class RentalThreadServiceTest extends TestCase
         $this->assertContains('page:' . $pageId, array_column($thread, 'key'));
     }
 
+    /** Oldest first (#1966, D9): the Messages page reads like a conversation. */
+    public function testTheManagersThreadReadsOldestFirst(): void
+    {
+        $booking = $this->booking();
+        $this->service()->postRenterMessage($booking, 'Plus tard', new \DateTimeImmutable('2026-12-19 10:00:00'));
+        $this->service()->postRenterMessage($booking, 'Avant', new \DateTimeImmutable('2026-12-11 10:00:00'));
+
+        $this->assertSame(['Avant', 'Plus tard'], array_column($this->service()->managerThread($booking), 'text'));
+    }
+
+    public function testTheSummaryCountsWhatWaitsForTheUnit(): void
+    {
+        $booking = $this->booking();
+        $this->service()->postRenterMessage($booking, 'Bonjour', new \DateTimeImmutable('2026-12-19 10:00:00'));
+
+        $summary = $this->service()->unreadSummary($booking);
+        $this->assertSame(1, $summary['count']);
+        $this->assertSame('19/12/2026', $summary['latest']?->format('d/m/Y'));
+
+        $this->service()->markAllRead($booking);
+        $this->assertSame(['count' => 0, 'latest' => null], $this->service()->unreadSummary($booking));
+    }
+
+    /**
+     * The page reads what it showed and nothing else: a message filed
+     * after its thread was put together stays unread, and a key that names
+     * no message of the booking's is ignored.
+     */
+    public function testOnlyWhatThePageShowedIsRead(): void
+    {
+        $booking = $this->booking();
+        $this->service()->postRenterMessage($booking, 'Affiché', new \DateTimeImmutable('2026-12-19 10:00:00'));
+        $keys = array_keys(array_filter(array_column($this->service()->managerThread($booking), 'unread', 'key')));
+        $this->assertCount(1, $keys);
+
+        $this->service()->postRenterMessage(
+            $booking,
+            'Arrivé entre-temps',
+            new \DateTimeImmutable('2026-12-19 10:05:00')
+        );
+        $this->service()->markShownRead($booking, [...$keys, 'page:abc', 'nowhere:1']);
+
+        $this->assertSame(1, $this->service()->unreadSummary($booking)['count']);
+        $unread = array_filter(array_column($this->service()->managerThread($booking), 'unread', 'text'));
+        $this->assertSame(['Arrivé entre-temps'], array_keys($unread));
+    }
+
     /**
      * An address the AI taught the booking never widens what the renter's
      * page shows: its choice of booking was nobody's decision. A typed

@@ -18,6 +18,7 @@ use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Booking\RenterDecision;
 use Modules\Rental\Booking\RenterNextStep;
 use Modules\Rental\Mail\ReplyCall;
+use Modules\Rental\Mail\ResendRelevance;
 use Modules\Rental\Mail\SentEmail;
 use Modules\Rental\Mail\WrittenBy;
 use Modules\Rental\Repository\RentalAsset;
@@ -331,7 +332,8 @@ class RentalBookingMailService
      * with the booking's CURRENT tracking link where the old one was masked,
      * and its attachments read from the documents they are. Only a failed
      * e-mail, and recorded on its own entry of the log, sent or still
-     * failed: one e-mail on the page, however many clicks it took.
+     * failed: one e-mail on the page, however many clicks it took. Never
+     * one that has become pointless (`Mail\ResendRelevance`).
      *
      * @param \Closure(int): ?array{path: string, name: string} $attachmentOf the
      *     booking's document as a file to attach, null when it is gone
@@ -352,6 +354,14 @@ class RentalBookingMailService
         // is not sent twice by a crafted request, whatever the page offers.
         if (!$sent->failed()) {
             throw new RentalException("Cet e-mail est déjà parti : il n'y a rien à renvoyer.");
+        }
+
+        // An e-mail asking for what is done or no longer possible (#1966,
+        // D12 b): the page shows the reason instead of the button, and a
+        // crafted request is refused the same way.
+        $pointless = ResendRelevance::refusal($sent, $booking);
+        if ($pointless !== null) {
+            throw new RentalException(ResendRelevance::refusalMessage($pointless));
         }
 
         $link = '';

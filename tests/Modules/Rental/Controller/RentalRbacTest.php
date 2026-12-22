@@ -1420,7 +1420,7 @@ class RentalRbacTest extends TestCase
             [
                 'asset_id' => (string) $assetId,
                 'booking_id' => '1',
-                'booking_page' => 'mail',
+                'booking_page' => 'messages',
                 'body' => 'Bonjour',
                 'source' => 'page',
                 'message_id' => '1',

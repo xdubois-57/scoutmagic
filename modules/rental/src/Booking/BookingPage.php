@@ -33,6 +33,13 @@ enum BookingPage: string
 {
     case DASHBOARD = 'dashboard';
     /**
+     * Everything said with the renter (#720, #1966 D8) — « Courrier » until
+     * the thread became a conversation, and right after the dashboard since:
+     * a renter's message is what most often brings a manager to the
+     * booking.
+     */
+    case MESSAGES = 'messages';
+    /**
      * The renter's change requests and the unit's proposals (#708, IT-20) —
      * right after the dashboard, because it is the page somebody waiting
      * for an answer sends a manager to.
@@ -50,12 +57,12 @@ enum BookingPage: string
      * IT-18) — after « État des lieux », because the invoice waits for it.
      */
     case INVOICE = 'invoice';
-    case MAIL = 'mail';
 
     public function label(): string
     {
         return match ($this) {
             self::DASHBOARD => 'Tableau de bord',
+            self::MESSAGES => 'Messages',
             // Not « Demandes et propositions »: « demande » would collide
             // with « la demande de location ». The renter makes a « demande
             // de modification »; their word is the one taken.
@@ -64,7 +71,6 @@ enum BookingPage: string
             self::DOCUMENTS => 'Documents',
             self::INVENTORY => 'État des lieux',
             self::INVOICE => 'Facture',
-            self::MAIL => 'Courrier',
         };
     }
 
@@ -77,13 +83,24 @@ enum BookingPage: string
     {
         return match ($this) {
             self::DASHBOARD => '',
+            self::MESSAGES => '/messages',
             self::CHANGES => '/modifications',
             self::FINANCES => '/finances',
             self::DOCUMENTS => '/documents',
             self::INVENTORY => '/etat-des-lieux',
             self::INVOICE => '/facture',
-            self::MAIL => '/courrier',
         };
+    }
+
+    /**
+     * The page a form says it was posted from (`booking_page`), read
+     * against the closed enum — never a URL. `mail` is what « Messages »
+     * was called before #1966 (D8), still posted by a page opened before
+     * the update.
+     */
+    public static function fromForm(string $value): ?self
+    {
+        return $value === 'mail' ? self::MESSAGES : self::tryFrom($value);
     }
 
     public function url(string $bookingUrl): string

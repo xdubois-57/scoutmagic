@@ -86,6 +86,20 @@ final class RentalThreadRepositoriesTest extends TestCase
         $this->assertSame([], $this->unread->unreadKeys($this->bookingId));
     }
 
+    /** The dashboard's banner (#1966, D7): how many, and since when the latest one. */
+    public function testTheSummarySaysHowManyAndWhenTheLatestBecameUnread(): void
+    {
+        $this->assertSame(['count' => 0, 'latest' => null], $this->unread->summaryFor($this->bookingId));
+
+        $this->unread->markUnread($this->bookingId, MessageSource::PAGE, 3, new \DateTimeImmutable('2026-12-19 08:00:00'));
+        $this->unread->markUnread($this->bookingId, MessageSource::INBOUND, 9, new \DateTimeImmutable('2026-12-20 17:30:00'));
+
+        $summary = $this->unread->summaryFor($this->bookingId);
+        $this->assertSame(2, $summary['count']);
+        $this->assertSame('2026-12-20 17:30:00', $summary['latest']?->format('Y-m-d H:i:s'));
+        $this->assertSame(['count' => 0, 'latest' => null], $this->unread->summaryFor(999));
+    }
+
     public function testDeletingTheBookingTakesItsThreadAlong(): void
     {
         $this->pdo->exec('PRAGMA foreign_keys = ON');

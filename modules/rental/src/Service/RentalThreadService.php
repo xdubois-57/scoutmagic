@@ -179,7 +179,7 @@ class RentalThreadService
     }
 
     /**
-     * The managers' view: everything, most recent first.
+     * The managers' view: everything, oldest first — a conversation (D9).
      *
      * @param array<int, string> $documentNames
      * @param (\Closure(list<SentEmail>): array<int, string>)|null $authorNames
@@ -228,6 +228,17 @@ class RentalThreadService
     }
 
     /**
+     * How many of the renter's messages wait for the unit, and since when
+     * the latest one does — the dashboard's banner (D7).
+     *
+     * @return array{count: int, latest: ?\DateTimeImmutable}
+     */
+    public function unreadSummary(RentalBooking $booking): array
+    {
+        return $this->unread->summaryFor($booking->id);
+    }
+
+    /**
      * Opening the booking's messages reads them, for the whole unit.
      *
      * @return list<string> `source:id` of what was unread until now, so the
@@ -239,6 +250,24 @@ class RentalThreadService
         $this->unread->markAllRead($booking->id);
 
         return $wasUnread;
+    }
+
+    /**
+     * The page that just showed these messages read them, for the whole
+     * unit — and only them: one filed while the page was being put together
+     * stays unread, so the banner and the tab still announce it.
+     *
+     * @param list<string> $keys `source:id` of the unread entries shown
+     */
+    public function markShownRead(RentalBooking $booking, array $keys): void
+    {
+        foreach ($keys as $key) {
+            [$source, $id] = array_pad(explode(':', $key, 2), 2, '');
+            $messageSource = MessageSource::tryFrom($source);
+            if ($messageSource !== null && ctype_digit($id)) {
+                $this->unread->markRead($booking->id, $messageSource, (int) $id);
+            }
+        }
     }
 
     /** @throws RentalException not a message from the renter of this booking */

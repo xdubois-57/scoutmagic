@@ -11,7 +11,7 @@ namespace Modules\Rental\Booking;
 /**
  * The boxes a booking's file is filed into (§6.15).
  *
- * Payments, documents, mail, the stay, the internal comments and the
+ * Payments, documents, messages, the stay, the internal comments and the
  * history used to be cards on one page. They are
  * spread over the booking's four pages now (`BookingPage`, issue #462), each
  * box on the page that answers the question it would be opened for, and
@@ -30,7 +30,8 @@ enum BookingBox: string
 {
     case PAYMENT = 'payment';
     case DOCUMENTS = 'documents';
-    case MAIL = 'mail';
+    /** The thread with the renter (#1966, D8: « Courrier » until then). */
+    case MESSAGES = 'messages';
     /** The inventories, their meters and the incidents (#708, IT-17). */
     case INVENTORY = 'inventory';
     /** The billing details, the final settlement and the invoice (#708, IT-18). */
@@ -43,7 +44,7 @@ enum BookingBox: string
         return match ($this) {
             self::PAYMENT => 'Paiements',
             self::DOCUMENTS => 'Documents',
-            self::MAIL => 'Courrier',
+            self::MESSAGES => 'Messages',
             self::INVENTORY => 'État des lieux',
             self::INVOICE => 'Facture',
             self::COMMENTS => 'Commentaires internes',
@@ -76,7 +77,7 @@ enum BookingBox: string
             // chantier §2.3), never a box of the file.
             self::PAYMENT => BookingPage::FINANCES,
             self::DOCUMENTS => BookingPage::DOCUMENTS,
-            self::MAIL => BookingPage::MAIL,
+            self::MESSAGES => BookingPage::MESSAGES,
             self::INVENTORY => BookingPage::INVENTORY,
             self::INVOICE => BookingPage::INVOICE,
             self::COMMENTS, self::HISTORY => BookingPage::DASHBOARD,

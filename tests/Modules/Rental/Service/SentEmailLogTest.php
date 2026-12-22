@@ -274,6 +274,60 @@ final class SentEmailLogTest extends TestCase
         $this->assertCount(1, $this->outbox);
     }
 
+    /**
+     * #1966, D12 b: the refusal of a copy asks for another one — once it
+     * came, « Renvoyer » would ask for what is done. Refused by the service
+     * itself, before the e-mail is claimed, whatever the page offered.
+     */
+    public function testAnEmailAskingForWhatIsDoneIsNotResent(): void
+    {
+        $this->smtpUp = false;
+        $this->assertFalse($this->service->sendCopyRefused(
+            $this->booking(status: BookingStatus::CONTRACT_SENT),
+            $this->asset(),
+            'Illisible',
+            self::TOKEN
+        ));
+        $failed = $this->log->findForBooking(42)[0];
+        $this->smtpUp = true;
+        $copyCame = $this->booking(
+            status: BookingStatus::CONTRACT_SENT,
+            copyReceivedAt: $failed->sentAt->modify('+4 days')
+        );
+
+        try {
+            $this->service->resend($failed, $copyCame, self::FRESH_TOKEN, static fn(int $id): ?array => null);
+            $this->fail('A refusal answered by a new copy is no longer to send.');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString('plus à renvoyer : une nouvelle copie est arrivée le', $e->getMessage());
+        }
+
+        $this->assertSame([], $this->outbox);
+        $this->assertSame(SentEmail::STATUS_FAILED, $this->log->findById($failed->id)?->status, 'never claimed');
+    }
+
+    /**
+     * An e-mail that only informs goes again whatever became of the
+     * booking — its text as written, its tracking link the current one.
+     */
+    public function testAnInformativeEmailIsResentEvenAfterTheBookingEnded(): void
+    {
+        $this->smtpUp = false;
+        $this->service->sendTrackingLink($this->booking(), $this->asset(), self::TOKEN);
+        $failed = $this->log->findForBooking(42)[0];
+        $this->smtpUp = true;
+
+        $this->service->resend(
+            $failed,
+            $this->booking(status: BookingStatus::CANCELLED, finalAt: $failed->sentAt->modify('+1 day')),
+            self::FRESH_TOKEN,
+            static fn(int $id): ?array => null
+        );
+
+        $this->assertCount(1, $this->outbox);
+        $this->assertStringContainsString(self::FRESH_TOKEN, $this->outbox[0]['text']);
+    }
+
     public function testTwoClicksAtOnceSendItOnce(): void
     {
         // Both requests read the entry while it was still failed; only the
@@ -415,8 +469,12 @@ final class SentEmailLogTest extends TestCase
         $this->service->resend($failed, $this->booking(43), self::TOKEN, static fn(int $id): ?array => null);
     }
 
-    private function booking(int $id = 42): RentalBooking
-    {
+    private function booking(
+        int $id = 42,
+        BookingStatus $status = BookingStatus::CONFIRMED,
+        ?\DateTimeImmutable $finalAt = null,
+        ?\DateTimeImmutable $copyReceivedAt = null
+    ): RentalBooking {
         return new RentalBooking(
             id: $id,
             assetId: 7,
@@ -432,9 +490,9 @@ final class SentEmailLogTest extends TestCase
             renterOrganisation: null,
             purpose: null,
             renterComment: null,
-            status: BookingStatus::CONFIRMED,
+            status: $status,
             receivedAt: new \DateTimeImmutable('2027-05-01 10:00:00'),
-            finalAt: null,
+            finalAt: $finalAt,
             holdUntil: null,
             holdOrigin: null,
             estimatedPrice: null,
@@ -446,7 +504,8 @@ final class SentEmailLogTest extends TestCase
             conditionsAcceptedAt: null,
             privacyVersion: null,
             privacyHash: null,
-            privacyAcknowledgedAt: null
+            privacyAcknowledgedAt: null,
+            signedCopyReceivedAt: $copyReceivedAt
         );
     }
 

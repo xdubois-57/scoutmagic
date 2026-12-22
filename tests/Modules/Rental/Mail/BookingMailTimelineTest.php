@@ -24,24 +24,25 @@ class BookingMailTimelineTest extends TestCase
     private const RENTER = 'j.leroy@example.be';
     private const TREASURER = 'tresorier@groupe.be';
 
-    public function testTheManagersSeeEverythingMostRecentFirstWithWhatTheRenterSees(): void
+    /** Oldest first since « Messages » (#1966, D9): a conversation, opened at the bottom. */
+    public function testTheManagersSeeEverythingOldestFirstWithWhatTheRenterSees(): void
     {
         $entries = BookingMailTimeline::forManager($this->sources());
 
         $this->assertSame(
-            ['page:3', 'sent:12', 'sent:11', 'inbound:24', 'inbound:23', 'inbound:22', 'inbound:21', 'sent:10'],
+            ['sent:10', 'inbound:21', 'inbound:22', 'inbound:23', 'inbound:24', 'sent:11', 'sent:12', 'page:3'],
             array_column($entries, 'key')
         );
         $visible = array_combine(array_column($entries, 'key'), array_column($entries, 'visible_to_renter'));
         $this->assertSame([
-            'page:3' => true,
-            'sent:12' => true,      // written, even though its e-mail failed
-            'sent:11' => false,     // automatic, and it never left
-            'inbound:24' => false,  // the unit's box to the caretaker
-            'inbound:23' => true,   // the unit's box to the renter's other address
-            'inbound:22' => false,  // a stranger quoting the reference
-            'inbound:21' => true,   // the renter
             'sent:10' => true,
+            'inbound:21' => true,   // the renter
+            'inbound:22' => false,  // a stranger quoting the reference
+            'inbound:23' => true,   // the unit's box to the renter's other address
+            'inbound:24' => false,  // the unit's box to the caretaker
+            'sent:11' => false,     // automatic, and it never left
+            'sent:12' => true,      // written, even though its e-mail failed
+            'page:3' => true,
         ], $visible);
     }
 

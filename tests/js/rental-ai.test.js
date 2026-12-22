@@ -3,7 +3,7 @@
 // a booking's managers. The model only proposes — nothing here is saved.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '../../public/assets/js/ai-button.js';
-import { parseIndex, proposeReading, readMeter, runMissing, runSummary, sameIndex, wire }
+import { parseIndex, placeDraft, proposeReading, readMeter, runDraft, runMissing, runSummary, sameIndex, wire }
     from '../../public/assets/js/rental-ai.js';
 
 const NOTHING = "Pas de proposition de l'IA.";
@@ -23,13 +23,15 @@ function page() {
         <div data-ai-card="missing">
             <button type="button" data-ai-run="missing"><i class="bi bi-magic"></i></button>
             <p data-ai-wait>attente</p><ul data-ai-items hidden></ul><p data-ai-by hidden></p>
-            <button type="button" data-ai-ask hidden>Demander</button>
         </div>
         <div data-ai-card="summary">
             <button type="button" data-ai-run="summary"><i class="bi bi-magic"></i></button>
             <p data-ai-wait>attente</p><p data-ai-summary hidden></p><p data-ai-by hidden></p>
         </div>
-        <form data-confirm-note="Précision"><input type="hidden" name="status" value="info_requested"></form>`;
+        <form data-write-to-renter>
+            <button type="button" data-ai-draft><i class="bi bi-magic"></i></button>
+            <textarea name="body"></textarea><p data-ai-by hidden></p>
+        </form>`;
     return document.querySelector('form[data-ai-meter]');
 }
 
@@ -198,7 +200,7 @@ describe('a reading in flight', () => {
 });
 
 describe('the cards', () => {
-    it('lists the missing points and offers the draft without a second call', async () => {
+    it('lists the missing points', async () => {
         page();
         window.ScoutMagicApi.postJson.mockResolvedValue({
             ok: true, status: 200, data: { success: true, items: ['Le nombre de nuits'], draft: 'Bonjour' },
@@ -207,15 +209,7 @@ describe('the cards', () => {
         await runMissing(card, card.querySelector('[data-ai-run]'));
         expect(window.ScoutMagicApi.postJson).toHaveBeenCalledWith('/ia/manquant', {});
         expect(card.querySelector('[data-ai-items] li').textContent).toBe('Le nombre de nuits');
-        expect(card.querySelector('[data-ai-ask]').hidden).toBe(false);
-
-        const form = document.querySelector('form[data-confirm-note]');
-        form.requestSubmit = vi.fn();
-        wire(document);
-        card.querySelector('[data-ai-ask]').click();
-        expect(form.dataset.confirmNoteValue).toBe('Bonjour');
-        expect(form.requestSubmit).toHaveBeenCalled();
-        expect(window.ScoutMagicApi.postJson).toHaveBeenCalledTimes(1);
+        expect(card.querySelector('[data-ai-by]').hidden).toBe(false);
     });
 
     it('toasts and shows nothing when no point comes back', async () => {
@@ -241,12 +235,44 @@ describe('the cards', () => {
     });
 });
 
-describe('the clarification dialog', () => {
-    it('gets the wand address on submit of the info_requested form only', () => {
+describe('the wand of « Écrire au locataire » (#1966, lot E)', () => {
+    it('writes the draft into an empty field and says who wrote it', async () => {
+        page();
+        window.ScoutMagicApi.postJson.mockResolvedValue({
+            ok: true, status: 200, data: { success: true, items: ['Un point'], draft: 'Bonjour,\n- Un point' },
+        });
+        const form = document.querySelector('form[data-write-to-renter]');
+        await runDraft(form, form.querySelector('[data-ai-draft]'));
+        expect(window.ScoutMagicApi.postJson).toHaveBeenCalledWith('/ia/manquant', {});
+        expect(form.querySelector('textarea').value).toBe('Bonjour,\n- Un point');
+        expect(form.querySelector('[data-ai-by]').hidden).toBe(false);
+    });
+
+    it('puts the draft under what is already typed, never over it', () => {
+        page();
+        const field = document.querySelector('textarea');
+        field.value = 'Merci pour les photos.  \n';
+        placeDraft(field, 'Bonjour');
+        expect(field.value).toBe('Merci pour les photos.\n\nBonjour');
+    });
+
+    it('toasts and leaves the field alone when the model has nothing', async () => {
+        page();
+        window.ScoutMagicApi.postJson.mockResolvedValue({ ok: true, status: 200, data: { success: false } });
+        const form = document.querySelector('form[data-write-to-renter]');
+        form.querySelector('textarea').value = 'Déjà écrit';
+        await runDraft(form, form.querySelector('[data-ai-draft]'));
+        expect(toast).toHaveBeenCalledWith(NOTHING, { variant: 'error' });
+        expect(form.querySelector('textarea').value).toBe('Déjà écrit');
+    });
+
+    it('runs from a click on the wand once wired', async () => {
         wire(document);
         page();
-        const form = document.querySelector('form[data-confirm-note]');
-        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-        expect(form.dataset.confirmNoteAi).toBe('/ia/manquant');
+        window.ScoutMagicApi.postJson.mockResolvedValue({
+            ok: true, status: 200, data: { success: true, items: ['Un point'], draft: 'Bonjour' },
+        });
+        document.querySelector('[data-ai-draft]').click();
+        await vi.waitFor(() => expect(document.querySelector('textarea').value).toBe('Bonjour'));
     });
 });

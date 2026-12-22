@@ -83,7 +83,8 @@ final class RentalAiController extends AbstractController
     /**
      * POST /mes-locations/{slug}/reservations/{id}/ia/manquant — what the
      * request does not say, as points and as the draft of the message that
-     * asks for them. Only while the request waits for an answer.
+     * asks for them — the wand of « Écrire au locataire », at any step of
+     * the booking (#1966, lot E).
      *
      * @param array<string, string> $params
      */

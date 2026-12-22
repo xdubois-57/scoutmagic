@@ -48,7 +48,7 @@
   } only %}
 
   A page may also carry `count` (a number shown after its label when above
-  zero), `icon` (a Bootstrap Icons class) and `align_end`
+  zero), `alert` and `alert_label` (the same number as a red pill), `icon` (a Bootstrap Icons class) and `align_end`
   (push this page, and every page after it, to the far end of the rail —
   for the one entry that leaves the module the rail navigates). Both are
   passed straight through to the nav rail; see its own docblock.
@@ -71,6 +71,8 @@
         selected: page.url == _best,
         icon: page.icon|default(null),
         count: page.count|default(null),
+        alert: page.alert|default(null),
+        alert_label: page.alert_label|default(null),
         align_end: page.align_end|default(false),
     }]) %}
 {% endfor %}

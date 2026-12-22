@@ -418,7 +418,7 @@ class RentalManagementControllerTest extends TestCase
                 $journal,
                 $this->recordingNotifications()
             ),
-            // What the site sent the renter, on « Courrier » (#720, step 2).
+            // What the site sent the renter, on « Messages » (#720, step 2).
             null,
             // Who signs a document is named by their account (#825).
             new \Modules\Rental\Document\SignerName(
@@ -902,7 +902,7 @@ class RentalManagementControllerTest extends TestCase
         );
     }
 
-    // ── « Courrier », one booking's own mail (#720) ─────────────────────
+    // ── « Messages », one booking's own exchange (#720, #1966) ─────────
 
     /**
      * Messages 7 (filed nowhere), 8 (filed under the other asset's
@@ -946,15 +946,15 @@ class RentalManagementControllerTest extends TestCase
      * would reach it rather than disappearing.
      */
     #[\PHPUnit\Framework\Attributes\DataProvider('mailboxConfigurations')]
-    public function testTheCourrierPageIsThereWhateverTheMailboxes(bool $collects): void
+    public function testTheMessagesPageIsThereWhateverTheMailboxes(bool $collects): void
     {
         [$mail, $mine] = $this->mailAcrossTwoAssets();
         $mail->collects = $collects;
 
         $dashboard = (string) $this->bookingPage('local-saint-georges', $mine->id)->getBody();
-        $this->assertStringContainsString('/reservations/' . $mine->id . '/courrier"', $dashboard);
+        $this->assertStringContainsString('/reservations/' . $mine->id . '/messages"', $dashboard);
 
-        $response = $this->filePage(BookingPage::MAIL, 'local-saint-georges', $mine->id);
+        $response = $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $mine->id);
         $this->assertSame(200, $response->getStatusCode());
         $body = (string) $response->getBody();
         if ($collects) {
@@ -970,7 +970,7 @@ class RentalManagementControllerTest extends TestCase
         $this->loginAsManager();
         $booking = $this->createBooking();
 
-        $response = $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id);
+        $response = $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id);
 
         $this->assertSame(200, $response->getStatusCode());
         $this->assertStringContainsString("Le module « Courrier entrant » n'est pas actif", (string) $response->getBody());
@@ -986,17 +986,17 @@ class RentalManagementControllerTest extends TestCase
     {
         [, $mine] = $this->mailAcrossTwoAssets();
 
-        $body = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $mine->id)->getBody();
+        $body = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $mine->id)->getBody();
 
         $this->assertStringContainsString('data-mail-entry="9"', $body);
         $this->assertStringNotContainsString('data-mail-entry="8"', $body);
         $this->assertStringNotContainsString('data-mail-entry="7"', $body);
-        $this->assertStringContainsString('Reçu', $body);
-        $this->assertStringContainsString('Lire le message', $body);
+        $this->assertStringContainsString('data-mail-entry="9" data-mail-direction="received"', $body);
+        $this->assertStringContainsString("Voir l'original", $body);
         // Filed on the reference here: certain, so no warning.
         $this->assertStringNotContainsString('Rattachement incertain', $body);
         // Built with no verdict, so nobody vouched for its sender (issue
-        // #1121): said on the card AND in the « Lire le message » dialog,
+        // #1121): said on the bubble AND in the « Voir l'original » dialog,
         // where the manager actually reads it.
         $this->assertStringContainsString('Expéditeur non vérifié</span>', $body);
         $this->assertMatchesRegularExpression('/data-mail-message-meta="[^"]*· Expéditeur non vérifié"/u', $body);
@@ -1015,7 +1015,7 @@ class RentalManagementControllerTest extends TestCase
         $booking = $this->createBooking();
         $mail->linkAs(9, 'rental', $booking->reference, \Modules\InboundMail\Api\LinkOrigin::SENDER);
 
-        $body = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id)->getBody();
+        $body = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
 
         $this->assertStringContainsString('Rattachement incertain', $body);
     }
@@ -1032,12 +1032,12 @@ class RentalManagementControllerTest extends TestCase
         $mail->linkAs(9, 'rental', $booking->reference, \Modules\InboundMail\Api\LinkOrigin::REFERENCE);
         $mail->linkAs(10, 'rental', $booking->reference, \Modules\InboundMail\Api\LinkOrigin::RECIPIENT);
 
-        $body = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id)->getBody();
+        $body = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
 
         $this->assertMatchesRegularExpression('#data-mail-entry="10" data-mail-direction="sent"#', $body);
         $this->assertMatchesRegularExpression('#data-mail-entry="9" data-mail-direction="received"#', $body);
-        $this->assertStringContainsString('À : j.leroy@example.be', $body);
-        $this->assertStringContainsString('Rattachement incertain · Adresse du destinataire', $body);
+        $this->assertStringContainsString('à j.leroy@example.be', $body);
+        $this->assertStringContainsString('title="Adresse du destinataire">Rattachement incertain', $body);
     }
 
     public function testAMessageTheUnitSentIsNeverAnUnreadOne(): void
@@ -1057,7 +1057,7 @@ class RentalManagementControllerTest extends TestCase
     {
         [, $mine] = $this->mailAcrossTwoAssets();
 
-        $body = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $mine->id)->getBody();
+        $body = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $mine->id)->getBody();
 
         $this->assertMatchesRegularExpression(
             '#<form method="post" action="/mes-locations/courrier/detacher"\s+data-confirm="Ce message ne concerne pas cette réservation \?#',
@@ -1076,9 +1076,9 @@ class RentalManagementControllerTest extends TestCase
         $response = $this->detachPost($mine, 9);
 
         $this->assertSame(302, $response->getStatusCode());
-        $this->assertStringEndsWith('/courrier', (string) $response->getHeaders()['Location']);
+        $this->assertStringEndsWith('/messages', (string) $response->getHeaders()['Location']);
         $this->assertSame([['rental', $mine->reference, 9]], $mail->exclusions);
-        $body = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $mine->id)->getBody();
+        $body = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $mine->id)->getBody();
         $this->assertStringNotContainsString('data-mail-entry="9"', $body);
     }
 
@@ -1313,37 +1313,41 @@ class RentalManagementControllerTest extends TestCase
         return $this->post($path, $action, [
             'asset_id' => (string) $booking->assetId,
             'booking_id' => (string) $booking->id,
-            'booking_page' => 'mail',
+            'booking_page' => 'messages',
         ] + $fields);
     }
 
-    public function testTheCourrierPageListsTheOtherAddressesAndWhichWereLearned(): void
+    public function testTheMessagesPageListsTheOtherAddressesAndWhichWereLearned(): void
     {
         $this->loginAsManager();
         $booking = $this->createBooking();
         $this->bookingRepository->addRenterEmail($booking->id, 'partenaire@maison.example');
         $this->bookingRepository->addRenterEmail($booking->id, 'tresorier@groupe.example', 9);
 
-        $body = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id)->getBody();
+        $body = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
 
-        $this->assertStringContainsString('Autres adresses du locataire', $body);
+        $this->assertStringContainsString('<details class="border rounded px-3 py-2 small mb-3" data-renter-addresses>', $body);
+        $this->assertMatchesRegularExpression('#Adresses du locataire \(<span data-booking-panel="mail-address-count">3</span>\)#', $body);
         $this->assertStringContainsString('partenaire@maison.example', $body);
         $this->assertStringContainsString('tresorier@groupe.example', $body);
         $this->assertSame(1, substr_count($body, 'ajoutée automatiquement'));
         $this->assertMatchesRegularExpression(
-            '#action="/mes-locations/courrier/adresse-retirer" class="ms-auto"\s+data-confirm="Retirer partenaire@maison.example \?#',
+            '#action="/mes-locations/courrier/adresse-retirer"\s+data-confirm="Retirer partenaire@maison.example \?#',
             $body
         );
     }
 
-    public function testWithNoOtherAddressThePageSaysSo(): void
+    /** Folded, the request's own address counted first (#1966, D9). */
+    public function testWithNoOtherAddressTheFoldedListHoldsTheRequestsOwn(): void
     {
         $this->loginAsManager();
         $booking = $this->createBooking();
 
-        $body = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id)->getBody();
+        $body = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
 
-        $this->assertStringContainsString('Aucune autre adresse.', $body);
+        $this->assertMatchesRegularExpression('#Adresses du locataire \(<span data-booking-panel="mail-address-count">1</span>\)#', $body);
+        $this->assertStringContainsString('— adresse de la demande', $body);
+        $this->assertStringNotContainsString('data-other-renter-email=', $body);
     }
 
     // ── Who may add which address (issue #1106) ────────────────────────
@@ -1362,7 +1366,7 @@ class RentalManagementControllerTest extends TestCase
         $response = $this->addressPost('addOtherRenterEmail', $booking, ['email' => ' Tresorier@Groupe.example ']);
 
         $this->assertSame(302, $response->getStatusCode());
-        $this->assertStringEndsWith('/courrier', (string) $response->getHeaders()['Location']);
+        $this->assertStringEndsWith('/messages', (string) $response->getHeaders()['Location']);
         $others = $this->bookingRepository->otherRenterEmails($booking->id);
         $this->assertSame(['tresorier@groupe.example'], array_map(static fn($o) => $o->email, $others));
         $this->assertFalse($others[0]->wasLearned());
@@ -1515,7 +1519,7 @@ class RentalManagementControllerTest extends TestCase
         $this->withAuditedBookingService($this->otherEmailRuleWithMail());
         $booking = $this->createBooking();
 
-        $body = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id)->getBody();
+        $body = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
 
         $this->assertStringContainsString('data-other-renter-email-choices', $body);
         // The other side of each message: the sender of a received one,
@@ -1536,7 +1540,7 @@ class RentalManagementControllerTest extends TestCase
         $this->withAuditedBookingService();
         $booking = $this->createBooking();
 
-        $body = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id)->getBody();
+        $body = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
 
         $this->assertStringContainsString('data-other-renter-email-none', $body);
         $this->assertStringContainsString("adressez-vous au staff d'unité", $body);
@@ -1624,7 +1628,7 @@ class RentalManagementControllerTest extends TestCase
         $this->withAuditedBookingService($this->otherEmailRuleWithMail());
         $booking = $this->createBooking();
 
-        $body = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id)->getBody();
+        $body = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
 
         $this->assertStringContainsString(self::OTHER_EMAIL_FREE_FIELD, $body);
         $this->assertStringNotContainsString('data-other-renter-email-choices', $body);
@@ -1811,7 +1815,7 @@ class RentalManagementControllerTest extends TestCase
         $this->withAuditedBookingService($this->otherEmailRuleWithMail());
         $booking = $this->createBooking();
 
-        $body = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id)->getBody();
+        $body = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
 
         $this->assertStringContainsString('action="/mes-locations/courrier/adresse-ajouter"', $body);
         $this->assertStringContainsString(self::OTHER_EMAIL_FREE_FIELD, $body);
@@ -1899,16 +1903,16 @@ class RentalManagementControllerTest extends TestCase
         );
     }
 
-    public function testWhatTheSiteSentIsOnTheCourrierPageEvenWithoutTheInboundMailModule(): void
+    public function testWhatTheSiteSentIsOnTheMessagesPageEvenWithoutTheInboundMailModule(): void
     {
         $this->loginAsManager();
         $booking = $this->createBooking();
         $this->logEmail($this->withSentLog(), $booking, \Modules\Rental\Mail\SentEmail::STATUS_SENT);
 
-        $body = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id)->getBody();
+        $body = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
 
         $this->assertStringContainsString('data-sent-entry=', $body);
-        $this->assertStringContainsString('Envoyé', $body);
+        $this->assertStringContainsString('<div class="rental-thread-auto" data-thread-auto', $body);
         $this->assertStringContainsString('À jeanne@example.be', $body);
         $this->assertStringContainsString('[LOC-A2B3C4] Votre demande de location', $body);
         $this->assertStringContainsString(\Modules\Rental\Mail\SentEmail::MASKED_LINK_LABEL, $body);
@@ -1923,9 +1927,10 @@ class RentalManagementControllerTest extends TestCase
         $booking = $this->createBooking();
         $id = $this->logEmail($this->withSentLog(), $booking, \Modules\Rental\Mail\SentEmail::STATUS_FAILED);
 
-        $body = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id)->getBody();
+        $body = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
 
-        $this->assertStringContainsString('Non envoyé', $body);
+        $this->assertStringContainsString('<div class="rental-thread-auto is-failed" data-thread-auto', $body);
+        $this->assertStringContainsString("» — échec d'envoi", $body);
         $this->assertStringContainsString('action="/mes-locations/courrier/renvoyer"', $body);
         $this->assertStringContainsString('name="sent_email_id" value="' . $id . '"', $body);
     }
@@ -1939,11 +1944,11 @@ class RentalManagementControllerTest extends TestCase
         $response = $this->post('/mes-locations/courrier/renvoyer', 'resendEmail', [
             'asset_id' => (string) $this->assetId,
             'booking_id' => (string) $booking->id,
-            'booking_page' => 'mail',
+            'booking_page' => 'messages',
             'sent_email_id' => (string) $id,
         ]);
 
-        $this->assertStringEndsWith('/courrier', (string) $response->getHeaders()['Location']);
+        $this->assertStringEndsWith('/messages', (string) $response->getHeaders()['Location']);
         $this->assertCount(1, $this->resends);
         $this->assertSame($id, $this->resends[0]['sent_id']);
         $this->assertNotNull($this->resends[0]['token'], 'the current tracking link goes back in');
@@ -1960,7 +1965,7 @@ class RentalManagementControllerTest extends TestCase
         $this->post('/mes-locations/courrier/renvoyer', 'resendEmail', [
             'asset_id' => (string) $this->assetId,
             'booking_id' => (string) $mine->id,
-            'booking_page' => 'mail',
+            'booking_page' => 'messages',
             'sent_email_id' => (string) $id,
         ]);
 
@@ -1977,7 +1982,7 @@ class RentalManagementControllerTest extends TestCase
         $this->post('/mes-locations/courrier/renvoyer', 'resendEmail', [
             'asset_id' => (string) $this->assetId,
             'booking_id' => (string) $booking->id,
-            'booking_page' => 'mail',
+            'booking_page' => 'messages',
             'sent_email_id' => (string) $id,
         ]);
 
@@ -2011,7 +2016,7 @@ class RentalManagementControllerTest extends TestCase
         $this->post('/mes-locations/courrier/renvoyer', 'resendEmail', [
             'asset_id' => (string) $this->assetId,
             'booking_id' => (string) $booking->id,
-            'booking_page' => 'mail',
+            'booking_page' => 'messages',
             'sent_email_id' => (string) $id,
         ]);
 
@@ -2021,7 +2026,7 @@ class RentalManagementControllerTest extends TestCase
         $this->assertSame(BookingStatus::CONTRACT_SENT, $this->bookingRepository->findById($booking->id)?->status);
     }
 
-    public function testAVoidContractIsNotResentFromTheCourrierPageEither(): void
+    public function testAVoidContractIsNotResentFromTheMessagesPageEither(): void
     {
         $this->loginAsManager();
         $this->setContractTemplate();
@@ -2039,7 +2044,7 @@ class RentalManagementControllerTest extends TestCase
         $this->post('/mes-locations/courrier/renvoyer', 'resendEmail', [
             'asset_id' => (string) $this->assetId,
             'booking_id' => (string) $booking->id,
-            'booking_page' => 'mail',
+            'booking_page' => 'messages',
             'sent_email_id' => (string) $id,
         ]);
 
@@ -2095,11 +2100,11 @@ class RentalManagementControllerTest extends TestCase
         $response = $this->post('/mes-locations/courrier/renvoyer', 'resendEmail', [
             'asset_id' => (string) $this->assetId,
             'booking_id' => (string) $booking->id,
-            'booking_page' => 'mail',
+            'booking_page' => 'messages',
             'sent_email_id' => (string) $id,
         ]);
 
-        $this->assertStringEndsWith('/courrier', (string) $response->getHeaders()['Location']);
+        $this->assertStringEndsWith('/messages', (string) $response->getHeaders()['Location']);
         $this->assertSame(
             [
                 'type' => 'error',
@@ -2231,7 +2236,7 @@ class RentalManagementControllerTest extends TestCase
         $response = $this->post('/mes-locations/courrier/renvoyer', 'resendEmail', [
             'asset_id' => (string) $this->assetId,
             'booking_id' => (string) $booking->id,
-            'booking_page' => 'mail',
+            'booking_page' => 'messages',
             'sent_email_id' => (string) $id,
         ]);
 
@@ -2250,7 +2255,7 @@ class RentalManagementControllerTest extends TestCase
         $response = $this->post('/mes-locations/courrier/renvoyer', 'resendEmail', [
             'asset_id' => (string) $this->assetId,
             'booking_id' => (string) $booking->id,
-            'booking_page' => 'mail',
+            'booking_page' => 'messages',
             'sent_email_id' => (string) $id,
         ]);
 
@@ -2261,33 +2266,49 @@ class RentalManagementControllerTest extends TestCase
 
     // ── « Non lus », for the whole unit (#720, #1966 D7) ────────────────
 
-    public function testTheCourrierChipCountsWhatNobodyOfTheUnitHasOpened(): void
+    private const MESSAGES_PILL = '#<span>Messages</span>\s*<span class="badge rounded-pill text-bg-danger">(\d+)'
+        . '<span class="visually-hidden"> (nouveaux? messages?)</span>#';
+
+    private function assertMessagesPill(?int $count, string $body): void
+    {
+        if ($count === null) {
+            $this->assertDoesNotMatchRegularExpression(self::MESSAGES_PILL, $body);
+            $this->assertStringContainsString('<span>Messages</span>', $body);
+
+            return;
+        }
+        $this->assertSame(1, preg_match(self::MESSAGES_PILL, $body, $found), 'the Messages tab carries its pill');
+        $this->assertSame((string) $count, $found[1]);
+        $this->assertSame($count > 1 ? 'nouveaux messages' : 'nouveau message', $found[2]);
+    }
+
+    public function testTheMessagesPillCountsWhatNobodyOfTheUnitHasOpened(): void
     {
         [$mail, $mine] = $this->mailAcrossTwoAssets();
 
-        $this->assertStringContainsString('<span>Courrier (1)</span>', $this->dashboardOf($mine));
+        $this->assertMessagesPill(1, $this->dashboardOf($mine));
 
-        // Opening the page reads it — and its own chip does not announce
+        // Opening the page reads it — and its own tab does not announce
         // what is already on the screen.
-        $page = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $mine->id)->getBody();
-        $this->assertStringContainsString('<span>Courrier</span>', $page);
-        $this->assertStringContainsString('<span>Courrier</span>', $this->dashboardOf($mine));
+        $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $mine->id)->getBody();
+        $this->assertMessagesPill(null, $page);
+        $this->assertMessagesPill(null, $this->dashboardOf($mine));
 
         $mail->link(7, 'rental', $mine->reference);
         $this->filedUnread($mine, 7);
-        $this->assertStringContainsString('<span>Courrier (1)</span>', $this->dashboardOf($mine));
+        $this->assertMessagesPill(1, $this->dashboardOf($mine));
     }
 
     public function testReadingIsTheWholeUnits(): void
     {
         [, $mine] = $this->mailAcrossTwoAssets();
-        $this->filePage(BookingPage::MAIL, 'local-saint-georges', $mine->id);
+        $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $mine->id);
 
         // A second manager of the same hall: a colleague already read it.
         $this->addManager($this->assetId, 'second@test.be');
         AuthSession::login(2, 'second@test.be', 'identified');
 
-        $this->assertStringContainsString('<span>Courrier</span>', $this->dashboardOf($mine));
+        $this->assertMessagesPill(null, $this->dashboardOf($mine));
     }
 
     /**
@@ -2299,14 +2320,14 @@ class RentalManagementControllerTest extends TestCase
     {
         [, $mine] = $this->mailAcrossTwoAssets();
 
-        $first = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $mine->id)->getBody();
-        $this->assertSame(1, substr_count($first, 'data-new-message'));
+        $first = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $mine->id)->getBody();
+        $this->assertSame(1, substr_count($first, 'data-unread-separator'));
         // Already read for the unit: the way back is the one offered.
         $this->assertStringContainsString('Marquer comme non lu', $first);
         $this->assertStringNotContainsString('Marquer comme lu', $first);
 
-        $again = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $mine->id)->getBody();
-        $this->assertStringNotContainsString('data-new-message', $again);
+        $again = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $mine->id)->getBody();
+        $this->assertStringNotContainsString('data-unread-separator', $again);
     }
 
     public function testTheOverviewListsTheBookingsWithNewMessages(): void
@@ -2315,10 +2336,10 @@ class RentalManagementControllerTest extends TestCase
 
         $body = (string) $this->overview('local-saint-georges')->getBody();
         $this->assertStringContainsString('data-unread-mail', $body);
-        $this->assertStringContainsString('href="/mes-locations/local-saint-georges/reservations/' . $mine->id . '/courrier"', $body);
+        $this->assertStringContainsString('href="/mes-locations/local-saint-georges/reservations/' . $mine->id . '/messages"', $body);
         $this->assertStringContainsString('1 nouveau message', $body);
 
-        $this->filePage(BookingPage::MAIL, 'local-saint-georges', $mine->id);
+        $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $mine->id);
         $this->assertStringNotContainsString('data-unread-mail', (string) $this->overview('local-saint-georges')->getBody());
     }
 
@@ -2342,17 +2363,17 @@ class RentalManagementControllerTest extends TestCase
         $response = $this->post('/mes-locations/messages/ecrire', 'writeToRenter', [
             'asset_id' => (string) $this->assetId,
             'booking_id' => (string) $booking->id,
-            'booking_page' => 'mail',
+            'booking_page' => 'messages',
             'body' => 'Les clés sont chez le voisin.',
         ]);
 
-        $this->assertStringEndsWith('/courrier', (string) $response->getHeaders()['Location']);
+        $this->assertStringEndsWith('/messages', (string) $response->getHeaders()['Location']);
         $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
         $this->assertCount(1, $this->writtenMails);
         $this->assertStringContainsString('Les clés sont chez le voisin.', $this->writtenMails[0]['text']);
-        $page = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id)->getBody();
+        $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
         $this->assertStringContainsString('Les clés sont chez le voisin.', $page);
-        $this->assertStringContainsString('écrit par', $page);
+        $this->assertMatchesRegularExpression('#<div class="rental-thread-msg is-ours" data-sent-entry="\d+" data-mail-direction="sent">#', $page);
         // The form posts as a page, which comes back with its field empty:
         // a message sent once is not on screen to be sent twice.
         $this->assertStringContainsString('data-write-to-renter data-async="off"', $page);
@@ -2407,19 +2428,19 @@ class RentalManagementControllerTest extends TestCase
         $this->post('/mes-locations/messages/ecrire', 'writeToRenter', [
             'asset_id' => (string) $this->assetId,
             'booking_id' => (string) $booking->id,
-            'booking_page' => 'mail',
+            'booking_page' => 'messages',
             'body' => $tooLong,
         ]);
 
         $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
         $this->assertSame([], $this->writtenMails);
-        $page = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id)->getBody();
+        $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
         $this->assertMatchesRegularExpression(
             '#id="write-to-renter-body"[^>]*>Les clés sont chez le voisin\. x#',
             $page
         );
         // Read once: the next visit shows an empty field again.
-        $again = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id)->getBody();
+        $again = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
         $this->assertDoesNotMatchRegularExpression('#id="write-to-renter-body"[^>]*>Les clés#', $again);
     }
 
@@ -2438,28 +2459,29 @@ class RentalManagementControllerTest extends TestCase
         $flash = \Core\Http\FlashMessage::get();
         $this->assertSame('error', $flash['type'] ?? null);
         $this->assertStringContainsString('renvoyer', (string) ($flash['message'] ?? ''));
-        $page = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id)->getBody();
-        $this->assertStringContainsString('Non envoyé', $page);
+        $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
+        $this->assertStringContainsString('<div class="rental-thread-failure">', $page);
+        $this->assertStringContainsString('action="/mes-locations/courrier/renvoyer"', $page);
     }
 
     public function testMarkingUnreadPutsTheMessageBackForTheWholeUnit(): void
     {
         [, $mine] = $this->mailAcrossTwoAssets();
-        $this->filePage(BookingPage::MAIL, 'local-saint-georges', $mine->id);
+        $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $mine->id);
 
         $response = $this->post('/mes-locations/messages/marquer-non-lu', 'markMessageUnread', [
             'asset_id' => (string) $this->assetId,
             'booking_id' => (string) $mine->id,
-            'booking_page' => 'mail',
+            'booking_page' => 'messages',
             'source' => 'inbound',
             'message_id' => '9',
         ]);
 
-        // Back to the dashboard: Courrier would read it again on opening.
+        // Back to the dashboard: Messages would read it again on opening.
         $this->assertStringEndsWith('/reservations/' . $mine->id, (string) $response->getHeaders()['Location']);
         $this->addManager($this->assetId, 'second@test.be');
         AuthSession::login(2, 'second@test.be', 'identified');
-        $this->assertStringContainsString('<span>Courrier (1)</span>', $this->dashboardOf($mine));
+        $this->assertMessagesPill(1, $this->dashboardOf($mine));
 
         $this->post('/mes-locations/messages/marquer-lu', 'markMessageRead', [
             'asset_id' => (string) $this->assetId,
@@ -2467,13 +2489,13 @@ class RentalManagementControllerTest extends TestCase
             'source' => 'inbound',
             'message_id' => '9',
         ]);
-        $this->assertStringContainsString('<span>Courrier</span>', $this->dashboardOf($mine));
+        $this->assertMessagesPill(null, $this->dashboardOf($mine));
 
         // Posted as a page, not by rental-booking.js: the script would load
-        // Courrier again in place, and opening it reads everything again.
-        $page = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $mine->id)->getBody();
+        // Messages again in place, and opening it reads everything again.
+        $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $mine->id)->getBody();
         $this->assertMatchesRegularExpression(
-            '#action="/mes-locations/messages/marquer-non-lu"\s+data-async="off">#',
+            '#action="/mes-locations/messages/marquer-non-lu"\s*data-async="off">#',
             $page
         );
     }
@@ -2505,11 +2527,260 @@ class RentalManagementControllerTest extends TestCase
         $body = (string) $this->overview('local-saint-georges')->getBody();
 
         $this->assertStringContainsString('1 nouveau message du locataire', $body);
-        $this->filePage(BookingPage::MAIL, 'local-saint-georges', $mine->id);
+        $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $mine->id);
         $this->assertStringNotContainsString(
             'nouveau message du locataire',
             (string) $this->overview('local-saint-georges')->getBody()
         );
+    }
+
+    // ── The « Messages » page, as the mockup draws it (#1966, D8, D9) ───
+
+    private function threadServiceOfTheController(): \Modules\Rental\Service\RentalThreadService
+    {
+        $thread = (new \ReflectionProperty(RentalManagementController::class, 'threadService'))->getValue($this->controller);
+        $this->assertInstanceOf(\Modules\Rental\Service\RentalThreadService::class, $thread);
+
+        return $thread;
+    }
+
+    /**
+     * The exchange of the mockup: the site's acknowledgement (June), the
+     * renter's e-mail 9 (September, unread) and a message from their page
+     * (October, unread).
+     *
+     * @return array{\Tests\Modules\InboundMail\InMemoryTriageMail, RentalBooking}
+     */
+    private function aConversation(): array
+    {
+        [$mail, $mine] = $this->mailAcrossTwoAssets();
+        $this->logEmail($this->withSentLog(), $mine, \Modules\Rental\Mail\SentEmail::STATUS_SENT);
+        $this->threadServiceOfTheController()->postRenterMessage(
+            $mine,
+            'Pouvons-nous arriver à 17 h ?',
+            new \DateTimeImmutable('2027-10-01 18:00:00')
+        );
+
+        return [$mail, $mine];
+    }
+
+    public function testTheOldCourrierAddressRedirectsToMessages(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $routePath = '/mes-locations/{slug}/reservations/{id}/courrier';
+        $route = self::declaredRoute($routePath);
+
+        $router = new Router();
+        $router->addRoute('GET', $routePath, RentalManagementController::class, (string) $route['action'], 'identified');
+        $response = $this->dispatch($router, new Request(
+            'GET',
+            '/mes-locations/local-saint-georges/reservations/' . $booking->id . '/courrier',
+            [],
+            [],
+            [],
+            []
+        ));
+
+        $this->assertSame(301, $response->getStatusCode());
+        $this->assertSame(
+            '/mes-locations/local-saint-georges/reservations/' . $booking->id . '/messages',
+            $response->getHeaders()['Location'] ?? null
+        );
+    }
+
+    public function testMessagesIsTheTabRightAfterTheDashboard(): void
+    {
+        $this->loginAsManager();
+        $this->withCollectingMailbox();
+        $booking = $this->createBooking();
+
+        $page = $this->dashboardOf($booking);
+        $start = (int) strpos($page, 'id="rental-booking-picker"');
+        $body = substr($page, $start, (int) strpos($page, '</nav>', $start) - $start);
+
+        preg_match_all('#href="/mes-locations/local-saint-georges/reservations/' . $booking->id . '(/[a-z-]+)?"#', $body, $links);
+        $tabs = array_values(array_unique($links[1]));
+        $this->assertSame(['', '/messages'], array_slice($tabs, 0, 2), 'the dashboard, then Messages');
+    }
+
+    public function testTheDashboardAnnouncesWhatTheRenterWroteUntilItIsRead(): void
+    {
+        [, $mine] = $this->aConversation();
+
+        $dashboard = $this->dashboardOf($mine);
+        $this->assertStringContainsString('data-unread-banner', $dashboard);
+        $this->assertStringContainsString('2 nouveaux messages du locataire, le dernier le 01/10/2027.', $dashboard);
+        $this->assertMatchesRegularExpression(
+            '#<a href="/mes-locations/local-saint-georges/reservations/' . $mine->id . '/messages"[^>]*>Lire</a>#',
+            $dashboard
+        );
+        $this->assertMessagesPill(2, $dashboard);
+
+        $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $mine->id);
+
+        $this->assertStringNotContainsString('data-unread-banner', $this->dashboardOf($mine));
+    }
+
+    public function testTheDashboardButtonLeadsToTheWritingFieldAtTheBottomOfMessages(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $this->assertStringNotContainsString('data-write-to-renter-link', $this->dashboardOf($booking), 'nothing to write with');
+
+        $this->withThread();
+        $this->assertStringContainsString(
+            'href="/mes-locations/local-saint-georges/reservations/' . $booking->id . '/messages#ecrire-au-locataire"',
+            $this->dashboardOf($booking)
+        );
+
+        $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
+        $this->assertMatchesRegularExpression(
+            '#<form method="post" action="/mes-locations/messages/ecrire" id="ecrire-au-locataire" data-write-to-renter data-async="off">#',
+            $page
+        );
+        // The field comes after the thread: the page reads down to it.
+        $this->assertGreaterThan(strpos($page, 'data-booking-panel="mail"'), strpos($page, 'id="ecrire-au-locataire"'));
+        $this->assertStringNotContainsString('data-ai-draft', $page, 'no wand without the assistant');
+    }
+
+    public function testTheWandOfTheWritingFieldIsOfferedAtEveryStatusWhenTheAssistantIsOn(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $this->withThread();
+        $this->bookingRepository->setStatus($booking->id, BookingStatus::CONFIRMED, new \DateTimeImmutable());
+        $connector = $this->createStub(\Modules\LlmConnector\Api\LlmConnectorInterface::class);
+        $connector->method('isAvailable')->willReturn(true);
+        (new \ReflectionProperty(RentalManagementController::class, 'aiAssistant'))
+            ->setValue($this->controller, new \Modules\Rental\Ai\RentalAiAssistant($connector));
+
+        $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
+
+        $this->assertMatchesRegularExpression('#data-ai-draft=""[^>]*aria-label="Écrire un brouillon avec l&\#039;IA"#', $page);
+        $this->assertStringContainsString('data-ai-missing-url="/mes-locations/local-saint-georges/reservations/' . $booking->id . '/ia/manquant"', $page);
+    }
+
+    /**
+     * Oldest first; the renter on the left, the unit on the right; the
+     * site's own e-mails as grey lines the filter can hide; and the line
+     * « Nouveaux messages » before what nobody had read — on the very
+     * opening that reads them.
+     */
+    public function testTheThreadReadsAsAConversation(): void
+    {
+        [, $mine] = $this->aConversation();
+
+        $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $mine->id)->getBody();
+
+        $auto = strpos($page, '<div class="rental-thread-auto" data-thread-auto');
+        $separator = strpos($page, 'data-unread-separator');
+        $email = strpos($page, 'data-mail-entry="9" data-mail-direction="received"');
+        $written = strpos($page, 'data-renter-message=');
+        $this->assertNotFalse($auto);
+        $this->assertNotFalse($separator);
+        $this->assertTrue($auto < $separator && $separator < $email && $email < $written, 'oldest first, the separator before the unread');
+        $this->assertSame(1, substr_count($page, 'data-unread-separator'));
+        $this->assertSame(2, substr_count($page, '<div class="rental-thread-msg is-theirs"'));
+        $this->assertStringContainsString('Jeanne Martin · page de suivi ·', $page);
+        $this->assertStringContainsString('data-thread-filter hidden>', $page);
+        $this->assertStringContainsString('Messages seulement', $page);
+
+        $again = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $mine->id)->getBody();
+        $this->assertStringNotContainsString('data-unread-separator', $again, 'read on the first opening');
+    }
+
+    public function testEachMessageSaysWhatTheRenterCannotSeeAndCarriesItsMenu(): void
+    {
+        [, $mine] = $this->aConversation();
+
+        $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $mine->id)->getBody();
+
+        // E-mail 9 comes from an unverified sender: never on the renter's page.
+        $this->assertSame(1, substr_count($page, 'data-not-visible-to-renter'));
+        $this->assertMatchesRegularExpression(
+            '#data-mail-entry="9".*?Non visible par le locataire.*?data-renter-message=#s',
+            $page
+        );
+        $this->assertStringContainsString('aria-label="Actions du message"', $page);
+        foreach (["Voir l'original", 'Marquer comme non lu', 'Détacher'] as $item) {
+            $this->assertStringContainsString($item, $page);
+        }
+        $this->assertMatchesRegularExpression(
+            '#action="/mes-locations/messages/marquer-non-lu"[^>]*data-async="off"#',
+            $page,
+            'the page reads everything on opening: marking unread leaves it'
+        );
+    }
+
+    public function testALongMessageIsFoldedAndItsQuoteHidden(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $this->withThread();
+        $lines = array_map(static fn(int $n): string => 'Ligne ' . $n, range(1, 20));
+        $this->threadServiceOfTheController()->postRenterMessage(
+            $booking,
+            implode("\n", $lines) . "\n\nLe 3 juin, Locations a écrit :\n> Bonjour",
+            new \DateTimeImmutable('2027-10-01 18:00:00')
+        );
+
+        $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
+
+        $this->assertStringContainsString('<summary>Lire la suite</summary>', $page);
+        $this->assertMatchesRegularExpression('#<details class="rental-thread-quote">\s*<summary>Le 3 juin, Locations a écrit :#', $page);
+    }
+
+    /**
+     * D12 (b): a failed e-mail that asks for what is done or no longer
+     * possible says why instead of offering « Renvoyer » — and the server
+     * refuses it all the same.
+     */
+    public function testAFailedEmailThatHasBecomePointlessIsNotResent(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $id = $this->logEmail(
+            $this->withSentLog(),
+            $booking,
+            \Modules\Rental\Mail\SentEmail::STATUS_FAILED,
+            'Contrat',
+            'rental.signed_copy_reminder'
+        );
+        $this->bookingRepository->setStatus($booking->id, BookingStatus::CANCELLED, new \DateTimeImmutable('2027-06-02'));
+
+        $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
+        $this->assertStringContainsString(
+            '<span data-resend-refused>plus à renvoyer : la réservation a été annulée depuis</span>',
+            $page
+        );
+        $this->assertStringNotContainsString('action="/mes-locations/courrier/renvoyer"', $page);
+
+        \Core\Http\FlashMessage::get();
+        $this->post('/mes-locations/courrier/renvoyer', 'resendEmail', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'booking_page' => 'messages',
+            'sent_email_id' => (string) $id,
+        ]);
+
+        $refusal = \Core\Http\FlashMessage::get();
+        $this->assertSame('error', $refusal['type'] ?? null);
+        $this->assertSame("Cet e-mail n'est plus à renvoyer : la réservation a été annulée depuis.", $refusal['message'] ?? null);
+        $this->assertSame([], $this->resends);
+    }
+
+    public function testAFailedInformativeEmailStaysResendableAfterTheBookingEnded(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $this->logEmail($this->withSentLog(), $booking, \Modules\Rental\Mail\SentEmail::STATUS_FAILED);
+        $this->bookingRepository->setStatus($booking->id, BookingStatus::CANCELLED, new \DateTimeImmutable('2027-06-02'));
+
+        $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
+
+        $this->assertStringNotContainsString('data-resend-refused', $page);
+        $this->assertStringContainsString('action="/mes-locations/courrier/renvoyer"', $page);
     }
 
     private function dashboardOf(RentalBooking $booking): string
@@ -2522,7 +2793,7 @@ class RentalManagementControllerTest extends TestCase
         return $this->post('/mes-locations/courrier/detacher', 'detachMessage', [
             'asset_id' => (string) $booking->assetId,
             'booking_id' => (string) $booking->id,
-            'booking_page' => 'mail',
+            'booking_page' => 'messages',
             'message_id' => (string) $messageId,
         ]);
     }
@@ -6367,7 +6638,7 @@ class RentalManagementControllerTest extends TestCase
     /**
      * Each page loads what it renders: Finances — refreshed after every
      * price line — reads neither the mailbox nor anything else of another
-     * page's, and only Courrier asks the mailbox for the booking's mail.
+     * page's, and only Messages asks the mailbox for the booking's mail.
      */
     public function testAPageReadsOnlyWhatItRenders(): void
     {
@@ -6388,7 +6659,7 @@ class RentalManagementControllerTest extends TestCase
         $booking = $this->createBooking();
 
         $inbound->expects($this->once())->method('findForReference')->willReturn([]);
-        $this->assertSame(200, $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id)->getStatusCode());
+        $this->assertSame(200, $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getStatusCode());
     }
 
     /**
@@ -8986,7 +9257,7 @@ class RentalManagementControllerTest extends TestCase
         $booking = $this->createBooking();
         $this->bookingRepository->addRenterEmail($booking->id, 'tresorier@patro.example');
 
-        $response = $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id);
+        $response = $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id);
         $body = (string) preg_replace('/\s+/', ' ', (string) $response->getBody());
 
         $this->assertMatchesRegularExpression(

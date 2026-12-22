@@ -37,6 +37,7 @@ use Modules\Rental\Booking\BookingBox;
 use Modules\Rental\Booking\BookingPage;
 use Modules\Rental\Mail\BookingMailTimeline;
 use Modules\Rental\Mail\MessageSource;
+use Modules\Rental\Mail\ResendRelevance;
 use Modules\Rental\Mail\SentEmail;
 use Modules\Rental\Mail\WrittenBy;
 use Modules\Rental\Booking\BookingJourney;
@@ -277,7 +278,7 @@ class RentalManagementController extends AbstractController
         private ?\Modules\Rental\Service\RentalInventoryValidationService $inventoryValidation = null,
         /**
          * What the site sent the renter (#720, step 2): the other half of
-         * « Courrier », shown even without `inbound_mail`.
+         * « Messages », shown even without `inbound_mail`.
          */
         private ?\Modules\Rental\Repository\RentalSentEmailRepository $sentEmails = null,
         /**
@@ -321,7 +322,7 @@ class RentalManagementController extends AbstractController
         /**
          * The booking's message thread (#1966, lot C): « Écrire au
          * locataire », the renter's page messages, and the unit-wide
-         * « lu » state. Null: the Courrier page shows the mail alone, and
+         * « lu » state. Null: the Messages page shows the mail alone, and
          * nothing counts as unread.
          */
         private ?\Modules\Rental\Service\RentalThreadService $threadService = null
@@ -1084,14 +1085,31 @@ class RentalManagementController extends AbstractController
     }
 
     /**
-     * GET /mes-locations/{slug}/reservations/{id}/courrier — the mail of one
-     * booking (#720). Always there, like every page of the file.
+     * GET /mes-locations/{slug}/reservations/{id}/messages — everything said
+     * with the renter of one booking (#720, #1966 D8, D9). Always there,
+     * like every page of the file.
      *
      * @param array<string, string> $params
      */
-    public function bookingMail(Request $request, array $params): Response
+    public function bookingMessages(Request $request, array $params): Response
     {
-        return $this->bookingFilePage($request, $params, BookingPage::MAIL);
+        return $this->bookingFilePage($request, $params, BookingPage::MESSAGES);
+    }
+
+    /**
+     * GET /mes-locations/{slug}/reservations/{id}/courrier — the page's
+     * address before #1966 (D8), still in the notifications and the e-mails
+     * already sent. Permanently moved; only the two numbers of the route go
+     * into the new address, and `bookingFilePage()` decides who may see it.
+     *
+     * @param array<string, string> $params
+     */
+    public function legacyMailPage(Request $request, array $params): Response
+    {
+        return $this->redirect(BookingPage::MESSAGES->url(
+            '/mes-locations/' . rawurlencode((string) ($params['slug'] ?? '')) . '/reservations/'
+                . (int) ($params['id'] ?? 0)
+        ), 301);
     }
 
     /**
@@ -1356,8 +1374,8 @@ class RentalManagementController extends AbstractController
     }
 
     /**
-     * The pages this booking offers, in rail order. « Courrier » always
-     * (#720): it shows this booking's own mail, whatever the mailbox
+     * The pages this booking offers, in rail order. « Messages » always
+     * (#720, #1966): it shows this booking's own thread, whatever the mailbox
      * configuration, and says so when nothing gathers renters' replies.
      *
      * @return list<BookingPage>
@@ -1410,13 +1428,16 @@ class RentalManagementController extends AbstractController
 
         $now = new \DateTimeImmutable();
 
-        // Opening « Courrier » reads it, for the whole unit (#1966, D7) —
-        // and before the counts below, so its own chip does not still
-        // announce what is on the screen. What was unread until now is
-        // kept for this one rendering, which still marks it as new.
-        $unreadAtOpening = null;
-        if ($page === BookingPage::MAIL) {
-            $unreadAtOpening = $this->threadService?->markAllRead($booking);
+        // Opening « Messages » reads what it shows, for the whole unit
+        // (#1966, D7) — after the thread is put together, so « Nouveaux
+        // messages » still says where the new ones start, and before the
+        // counts below, so its own tab does not still announce what is on
+        // the screen. A message filed meanwhile is not on it, and stays
+        // unread.
+        $messages = [];
+        if ($page === BookingPage::MESSAGES) {
+            $messages = $this->messagesContext($booking);
+            $this->threadService?->markShownRead($booking, self::unreadKeysOf($messages['mail_entries']));
         }
 
         // Keyed by the enum's own value so the template writes
@@ -1458,9 +1479,11 @@ class RentalManagementController extends AbstractController
             // while a modification is in progress (#927, chantier §2.4).
             'booking_page_counts' => [
                 BookingPage::CHANGES->value => $this->modificationService?->active($booking->id) !== null ? 1 : 0,
-                // « Courrier (2) »: what came from the renter that nobody
-                // of the unit has opened yet (#1966, D7).
-                BookingPage::MAIL->value => $this->threadService?->unreadCount($booking) ?? 0,
+            ],
+            // The red pill on « Messages »: what came from the renter that
+            // nobody of the unit has opened yet (#1966, D7).
+            'booking_page_alerts' => [
+                BookingPage::MESSAGES->value => $this->threadService?->unreadCount($booking) ?? 0,
             ],
         ];
 
@@ -1505,9 +1528,7 @@ class RentalManagementController extends AbstractController
                 ],
                 BookingPage::INVENTORY => $this->inventoryContext($booking, $asset),
                 BookingPage::INVOICE => $this->invoiceContext($booking, $asset),
-                // Only offered at all when a mailbox collects, which
-                // `bookingPagesOffered()` settled above.
-                BookingPage::MAIL => $this->mailContext($booking, $unreadAtOpening),
+                BookingPage::MESSAGES => $messages,
             }
         );
     }
@@ -1607,6 +1628,12 @@ class RentalManagementController extends AbstractController
             // that went out is refused here too, not merely not offered.
             if (!$sent->failed()) {
                 throw new RentalException("Cet e-mail est déjà parti : il n'y a rien à renvoyer.");
+            }
+            // Asks for what is done or no longer possible (#1966, D12 b):
+            // the page shows why instead of the button — refused here too.
+            $pointless = ResendRelevance::refusal($sent, $booking);
+            if ($pointless !== null) {
+                throw new RentalException(ResendRelevance::refusalMessage($pointless));
             }
 
             /** @var list<\Modules\Rental\Document\RentalDocument> $documents */
@@ -1714,33 +1741,50 @@ class RentalManagementController extends AbstractController
     }
 
     /**
-     * What the Courrier page renders (#720): this booking's mail and
-     * nothing else, most recent first (Mail\BookingMailTimeline), and
-     * whether anything gathers renters' replies at all — the page is there
-     * either way, and says so when nothing does.
+     * @param list<array<string, mixed>> $entries
+     * @return list<string>
+     */
+    private static function unreadKeysOf(array $entries): array
+    {
+        $keys = [];
+        foreach ($entries as $entry) {
+            if (($entry['unread'] ?? false) === true && is_string($entry['key'] ?? null)) {
+                $keys[] = $entry['key'];
+            }
+        }
+
+        return $keys;
+    }
+
+    /**
+     * What the Messages page renders (#720, #1966 D9): the booking's thread,
+     * oldest first (Mail\BookingMailTimeline), each failed e-mail with
+     * whether it is still to resend, and whether anything gathers renters'
+     * replies at all — the page is there either way, and says so when
+     * nothing does.
      *
-     * @param list<string>|null $unreadAtOpening what markAllRead() just read, shown as new
      * @return array<string, mixed>
      */
-    private function mailContext(RentalBooking $booking, ?array $unreadAtOpening = null): array
+    private function messagesContext(RentalBooking $booking): array
     {
+        $names = $this->documentNames($booking);
+
         return [
             // The one assembler (#1966): the renter's page messages and
             // « Écrire au locataire » among the mail, each said visible to
             // the renter or not.
-            'mail_entries' => $this->threadService !== null
+            'mail_entries' => self::withResendVerdicts($this->threadService !== null
                 ? $this->threadService->managerThread(
                     $booking,
-                    $this->documentNames($booking),
-                    fn(array $written): array => $this->writtenAuthorNames($written),
-                    $unreadAtOpening
+                    $names,
+                    fn(array $written): array => $this->writtenAuthorNames($written)
                 )
                 : BookingMailTimeline::of(
                     $this->communicationService?->timeline($booking) ?? [],
                     $this->sentEmails?->findForBooking($booking->id) ?? [],
-                    $this->documentNames($booking)
-                ),
-            'can_write_to_renter' => $this->threadService !== null && trim($booking->renterEmail) !== '',
+                    $names
+                ), $booking),
+            'can_write_to_renter' => $this->canWriteToRenter($booking),
             'written_max_length' => \Modules\Rental\Service\RentalThreadService::MAX_WRITTEN_LENGTH,
             'written_draft' => $this->takeWrittenDraft($booking),
             'mail_module_active' => $this->communicationService !== null,
@@ -1758,6 +1802,32 @@ class RentalManagementController extends AbstractController
             ),
             'other_email_choices' => $this->bookingService?->otherRenterEmailChoices($booking) ?? [],
         ];
+    }
+
+    /**
+     * Each failed e-mail of the thread with why it is no longer to resend,
+     * or null when « Renvoyer » stays (#1966, D12 b) — the rule the server
+     * applies to the request itself.
+     *
+     * @param list<array<string, mixed>> $entries
+     * @return list<array<string, mixed>>
+     */
+    private static function withResendVerdicts(array $entries, RentalBooking $booking): array
+    {
+        return array_map(static function (array $entry) use ($booking): array {
+            $sent = $entry['sent'] ?? null;
+            $entry['resend_refusal'] = $sent instanceof SentEmail && $sent->failed()
+                ? ResendRelevance::refusal($sent, $booking)
+                : null;
+
+            return $entry;
+        }, $entries);
+    }
+
+    /** « Écrire au locataire » is offered: the thread exists and the renter has an address. */
+    private function canWriteToRenter(RentalBooking $booking): bool
+    {
+        return $this->threadService !== null && trim($booking->renterEmail) !== '';
     }
 
     /**
@@ -1816,6 +1886,12 @@ class RentalManagementController extends AbstractController
             // Said once the stay is over: before it, money still due is the
             // ordinary state of a booking, not a reason a closure waits.
             'closure_refusal_shown' => $now->format('Y-m-d') >= substr($booking->departureDate, 0, 10),
+            // « 2 nouveaux messages du locataire, le dernier le … — Lire »
+            // (#1966, D7), and « Écrire au locataire », which leads to the
+            // writing field of Messages.
+            'unread_messages' => $this->threadService?->unreadSummary($booking)
+                ?? ['count' => 0, 'latest' => null],
+            'can_write_to_renter' => $this->canWriteToRenter($booking),
         ];
     }
 
@@ -4743,8 +4819,8 @@ class RentalManagementController extends AbstractController
                 ]);
                 throw $e;
             } catch (\Throwable) {
-                // Recorded as « Non envoyé », with « Renvoyer », on Courrier.
-                FlashMessage::set('error', 'Le message n\'a pas pu partir : il est gardé dans le courrier, '
+                // Recorded as « Non envoyé », with « Renvoyer », on Messages.
+                FlashMessage::set('error', 'Le message n\'a pas pu partir : il est gardé dans les messages, '
                     . 'vous pouvez le renvoyer.');
 
                 return;
@@ -4786,7 +4862,7 @@ class RentalManagementController extends AbstractController
     /**
      * POST /mes-locations/messages/marquer-non-lu — one renter message back
      * to unread, for the whole unit (#1966, D7). Back to the booking's
-     * dashboard rather than to Courrier, whose opening reads everything.
+     * dashboard rather than to Messages, whose opening reads everything.
      *
      * @param array<string, string> $params
      */
@@ -5386,7 +5462,7 @@ class RentalManagementController extends AbstractController
         // recording a payment without JavaScript lands on Finances, not on
         // the dashboard. Read against the closed enum, so the value can
         // only ever name one of this booking's own pages — never a URL.
-        $page = BookingPage::tryFrom((string) $request->getBody('booking_page', '')) ?? BookingPage::DASHBOARD;
+        $page = BookingPage::fromForm((string) $request->getBody('booking_page', '')) ?? BookingPage::DASHBOARD;
 
         return $this->redirect($page->url($this->bookingUrl($asset, $booking)));
     }
@@ -5579,7 +5655,7 @@ class RentalManagementController extends AbstractController
         'documents' => '@rental/management/booking_documents.html.twig',
         'inventory' => '@rental/management/booking_inventory.html.twig',
         'invoice' => '@rental/management/booking_invoice.html.twig',
-        'mail' => '@rental/management/booking_mail.html.twig',
+        'messages' => '@rental/management/booking_messages.html.twig',
     ];
 
     /**

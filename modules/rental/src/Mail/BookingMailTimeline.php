@@ -45,7 +45,7 @@ final class BookingMailTimeline
     public const CHANNEL_BOX = 'box';
 
     /**
-     * The managers' view of the mail alone, most recent first.
+     * The managers' view of the mail alone, oldest first.
      *
      * @param InboundMessage[] $received
      * @param SentEmail[] $sent
@@ -58,10 +58,12 @@ final class BookingMailTimeline
     }
 
     /**
-     * Every entry, most recent first: the page is opened to see what came
-     * in last. Keys: key, direction (received|sent), channel, at, excerpt,
-     * has_body, text, automatic, from_renter, visible_to_renter, unread,
-     * author_name, message, sent, renter_message, attachment_names.
+     * Every entry, oldest first, as a conversation reads (#1966, D9) — the
+     * page opens at the bottom, on what came in last. Keys: key, direction
+     * (received|sent), channel, at, excerpt, has_body, text, parts (the text
+     * as a bubble shows it, `MessageText`), automatic, from_renter,
+     * visible_to_renter, unread, author_name, message, sent, renter_message,
+     * attachment_names.
      *
      * @return list<array<string, mixed>>
      */
@@ -78,7 +80,7 @@ final class BookingMailTimeline
             $entries[] = self::written($renterMessage, $sources);
         }
 
-        usort($entries, static fn(array $a, array $b): int => $b['at'] <=> $a['at']);
+        usort($entries, static fn(array $a, array $b): int => $a['at'] <=> $b['at']);
 
         return $entries;
     }
@@ -294,6 +296,7 @@ final class BookingMailTimeline
 
         return $fields + [
             'excerpt' => mb_substr($flat, 0, self::EXCERPT_LENGTH),
+            'parts' => MessageText::of((string) ($fields['text'] ?? '')),
             'has_body' => $flat !== '' || $htmlOnly,
             'automatic' => false,
             'from_renter' => false,

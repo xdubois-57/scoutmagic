@@ -6,7 +6,7 @@
   than sitting under it — the breadcrumb is the way back to the asset.
 
   The pages come from the controller (`booking_pages`, a list of
-  Booking\BookingPage) because only it knows whether « Courrier » exists
+  Booking\BookingPage) because only it knows whether a page exists
   here: a chip that does nothing is worse than one that is not there, the
   rule `_nav.html.twig` already follows, so an unavailable page is absent
   rather than disabled. « Séjour » is never one of them: it has its own page
@@ -14,17 +14,22 @@
 
   A page may carry a count beside its name — « Modifications (1) » while a
   request or a proposal waits (#708, IT-20) — from `booking_page_counts`,
-  keyed by the page's value.
+  keyed by the page's value — and « Messages » a red pill while the renter
+  wrote something nobody of the unit has read (#1966, D7), from
+  `booking_page_alerts`.
 
   Requires `booking_pages`, `booking_page` and `booking_url`; optional
-  `booking_page_counts`.
+  `booking_page_counts` and `booking_page_alerts`.
 #}
 {% set pages = [] %}
 {% for page in booking_pages %}
+    {% set alert = (booking_page_alerts|default({}))[page.value]|default(0) %}
     {% set pages = pages|merge([{
         url: page.url(booking_url),
         label: page.label,
         count: (booking_page_counts|default({}))[page.value]|default(null),
+        alert: alert,
+        alert_label: alert > 1 ? 'nouveaux messages' : 'nouveau message',
     }]) %}
 {% endfor %}
 {% include 'partials/page_picker.html.twig' with {

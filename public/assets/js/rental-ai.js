@@ -7,13 +7,14 @@
  *
  * **They only propose.** Nothing here saves anything: a reading lands in its
  * field highlighted until the manager edits it, the points and the summary
- * disappear on reload, and a draft goes into the clarification dialog under
- * what is already typed. A model with nothing to offer says
+ * disappear on reload, and a draft goes into the « Écrire au locataire »
+ * field of Messages, under what is already typed (#1966, lot E). A model
+ * with nothing to offer says
  * « Pas de proposition de l'IA. » and changes nothing.
  *
  * The markup is the templates' (`views/management/_booking_frame.html.twig`
- * names the three addresses once; the meter rows, the dashboard card and the
- * mail card carry `data-ai-*`). Everything is delegated on the document,
+ * names the three addresses once; the meter rows, the dashboard card, the
+ * summary card and the writing field carry `data-ai-*`). Everything is delegated on the document,
  * because rental-booking.js re-renders panels after every action. Every text
  * the server sends is written with `textContent`, never `innerHTML`.
  */
@@ -247,9 +248,6 @@ function syncWand(form) {
 
 // ── Cards: what is missing, the summary ─────────────────────────────────
 
-/** @type {WeakMap<HTMLElement, string>} the draft each « Ce qui manque » card holds */
-const drafts = new WeakMap();
-
 /**
  * @param {string} url
  * @returns {Promise<any|null>} the answer when it is a success, else null
@@ -286,42 +284,58 @@ export async function runMissing(card, wand) {
             return li;
         }));
         list.hidden = false;
-        drafts.set(card, typeof data.draft === 'string' ? data.draft : '');
         card.querySelector('[data-ai-by]')?.removeAttribute('hidden');
         card.querySelector('[data-ai-wait]')?.setAttribute('hidden', '');
-        const asking = card.querySelector('[data-ai-ask]');
-        if (asking instanceof HTMLElement) {
-            asking.hidden = clarificationForm() === null;
-        }
     } finally {
         busy(wand, false);
     }
 }
 
-/** @returns {HTMLFormElement|null} the form of « Demander une précision » on this page */
-export function clarificationForm() {
-    const status = document.querySelector('form[data-confirm-note] input[name="status"][value="info_requested"]');
+// ── The writing field: a draft of what to ask ───────────────────────────
 
-    return status instanceof HTMLInputElement ? status.form : null;
+/**
+ * Puts the draft under what the manager already typed — never over it.
+ *
+ * @param {HTMLTextAreaElement} field
+ * @param {string} draft
+ * @returns {void}
+ */
+export function placeDraft(field, draft) {
+    const typed = field.value;
+    field.value = typed.trim() === '' ? draft : typed.trimEnd() + '\n\n' + draft;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 /**
- * « Demander ces précisions »: the dialog opens with the draft already
- * written, with no second call.
+ * The wand of « Écrire au locataire » (#1966, lot E): what the request
+ * leaves out, as the draft of the message that asks for it, written into
+ * the field for the manager to read and complete before sending.
  *
- * @param {HTMLElement} card
- * @returns {void}
+ * @param {HTMLFormElement} form
+ * @param {HTMLButtonElement|null} wand
+ * @returns {Promise<void>}
  */
-export function askForPrecisions(card) {
-    const form = clarificationForm();
-    if (form === null) {
-        // The request was answered meanwhile: nothing to ask any more.
-        card.querySelector('[data-ai-ask]')?.setAttribute('hidden', '');
-
+export async function runDraft(form, wand) {
+    const field = form.querySelector('textarea[name="body"]');
+    if (!(field instanceof HTMLTextAreaElement)) {
         return;
     }
-    form.dataset.confirmNoteValue = drafts.get(card) ?? '';
-    form.requestSubmit();
+    busy(wand, true);
+    try {
+        const data = await ask(urlOf(document, 'aiMissingUrl'));
+        if (data === null || typeof data.draft !== 'string' || data.draft === '') {
+            toast(NOTHING);
+
+            return;
+        }
+        placeDraft(field, data.draft);
+        form.querySelector('[data-ai-by]')?.removeAttribute('hidden');
+        field.focus();
+    } catch {
+        toast(NOTHING);
+    } finally {
+        busy(wand, false);
+    }
 }
 
 /**
@@ -412,9 +426,10 @@ function onClick(event) {
         return;
     }
 
-    const card = target.closest?.('[data-ai-ask]')?.closest('[data-ai-card]');
-    if (card instanceof HTMLElement) {
-        askForPrecisions(card);
+    const draft = target.closest?.('[data-ai-draft]');
+    const form = draft instanceof HTMLButtonElement ? draft.closest('form') : null;
+    if (draft instanceof HTMLButtonElement && form) {
+        void runDraft(form, draft);
     }
 }
 
@@ -456,20 +471,6 @@ export function wire(doc) {
             form?.querySelector('[data-ai-meter-note]')?.replaceChildren();
         }
     });
-
-    // The clarification dialog: the wand beside its note. Captured, so it is
-    // set before confirm.js's own handler reads the form.
-    doc.addEventListener('submit', (event) => {
-        const form = /** @type {HTMLElement} */ (event.target);
-        if (!(form instanceof HTMLFormElement) || form.dataset.confirmNote === undefined) {
-            return;
-        }
-        const status = form.querySelector('input[name="status"]');
-        const url = urlOf(doc, 'aiMissingUrl');
-        if (status instanceof HTMLInputElement && status.value === 'info_requested' && url !== '') {
-            form.dataset.confirmNoteAi = url;
-        }
-    }, true);
 
     // A panel re-rendered by rental-booking.js brings new forms, whose wand
     // starts disabled even when a photo is saved.

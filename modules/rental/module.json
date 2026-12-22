@@ -955,19 +955,28 @@
       }
     },
     {
-      "path": "/mes-locations/{slug}/reservations/{id}/courrier",
+      "path": "/mes-locations/{slug}/reservations/{id}/messages",
       "method": "GET",
       "controller": "Modules\\Rental\\Controller\\RentalManagementController",
-      "action": "bookingMail",
+      "action": "bookingMessages",
       "menu": "espace_animes",
       "role_min": "identified",
       "label": "",
       "breadcrumb": {
-        "label": "Courrier",
+        "label": "Messages",
         "parents": [
           "Espace membres"
         ]
       }
+    },
+    {
+      "path": "/mes-locations/{slug}/reservations/{id}/courrier",
+      "method": "GET",
+      "controller": "Modules\\Rental\\Controller\\RentalManagementController",
+      "action": "legacyMailPage",
+      "menu": "espace_animes",
+      "role_min": "identified",
+      "label": ""
     },
     {
       "path": "/admin/locations",
@@ -1674,7 +1683,7 @@
     {
       "id": "rental.new_message",
       "label": "Nouveau message du locataire",
-      "description": "Un e-mail reçu vient d'être rattaché à une réservation d'un bien que vous gérez. La notification mène à la page Courrier de la réservation.",
+      "description": "Le locataire a écrit depuis sa page de suivi, ou un e-mail reçu vient d'être rattaché à une réservation d'un bien que vous gérez. La notification mène à la page Messages de la réservation.",
       "group": "Locations",
       "role_min": "identified",
       "channels": {

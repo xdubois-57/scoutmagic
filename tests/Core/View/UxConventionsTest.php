@@ -720,6 +720,9 @@ final class UxConventionsTest extends TestCase
         '/groups/{id}/posts/{postId}/seen-by',
         '/groups/{id}/replies/{replyId}/reactions',
         '/locations/suivi/{id}/{token}/calendrier.ics',
+        // The booking's old « Courrier » address (#1966, D8): a 301 to
+        // « Messages », never a page.
+        '/mes-locations/{slug}/reservations/{id}/courrier',
         // The contract signed by both parties, downloaded by the renter
         // from their tracking page (#708, IT-16) — a PDF, no page.
         '/locations/suivi/{id}/{token}/contrat-signe.pdf',

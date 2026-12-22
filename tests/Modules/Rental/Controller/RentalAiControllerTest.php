@@ -475,7 +475,11 @@ class RentalAiControllerTest extends TestCase
         $this->assertStringContainsString('[téléphone]', $prompt);
     }
 
-    public function testOnceTheRequestIsAnsweredThereIsNothingLeftToAsk(): void
+    /**
+     * The wand is on « Écrire au locataire » now (#1966, lot E), at every
+     * step: a question is a message like any other, not a status.
+     */
+    public function testAConfirmedBookingCanStillBeAskedWhatItsRequestLeavesOut(): void
     {
         $booking = $this->booking($this->assetId, status: BookingStatus::CONFIRMED);
 
@@ -486,8 +490,9 @@ class RentalAiControllerTest extends TestCase
             ['slug' => 'local-saint-georges', 'id' => (string) $booking->id]
         ));
 
-        $this->assertSame(['success' => false], $answer);
-        $this->assertSame([], $this->requests);
+        $this->assertTrue($answer['success']);
+        $this->assertSame(['Un point'], $answer['items']);
+        $this->assertCount(1, $this->requests);
     }
 
     public function testABookingOfAnotherAssetIsNotFound(): void

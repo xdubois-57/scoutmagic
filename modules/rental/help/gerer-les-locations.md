@@ -9,7 +9,7 @@ question: Comment traiter une demande de location reçue ?
 question: Comment savoir si un locataire a payé son acompte ?
 question: Pourquoi une réservation confirmée apparaît-elle dans « À traiter » ?
 paths: /mes-locations, /mes-locations/*, /mes-locations/*/reservations
-related: locations, locations-calendrier, locations-reservation, locations-modifications, locations-finances, locations-documents, locations-courrier, config-locations, courrier-entrant, locations-reglages, locations-conformite, locations-gabarits, locations-informations, locations-galerie
+related: locations, locations-calendrier, locations-reservation, locations-modifications, locations-finances, locations-documents, locations-messages, config-locations, courrier-entrant, locations-reglages, locations-conformite, locations-gabarits, locations-informations, locations-galerie
 ---
 
 « Gérer mes locations » est l'espace des gestionnaires : les personnes
@@ -57,9 +57,9 @@ Rédiger, générer et envoyer un contrat ou une facture — et ce que
 l'envoi verrouille — sont décrits dans « Le contrat et la facture d'une
 réservation ».
 
-## Le courrier reçu
+## Les messages des locataires
 
-Voir « Le courrier des locations ».
+Voir « Les messages d'une location ».
 
 ## Le séjour
 

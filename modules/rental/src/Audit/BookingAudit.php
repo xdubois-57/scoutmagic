@@ -60,7 +60,7 @@ final class BookingAudit
      * One of the « Autres adresses du locataire » added or removed by a
      * manager (#720, step 5): the address in `to` for an addition, in
      * `from` for a removal. An address a filing taught is not recorded
-     * here — the message on the Courrier page is its record.
+     * here — the message on the Messages page is its record.
      */
     public const OTHER_EMAIL_CHANGED = 'other_email_changed';
     /**
