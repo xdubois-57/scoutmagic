@@ -474,8 +474,8 @@ class RgpdContentServiceTest extends TestCase
         $this->assertLessThanOrEqual(self::PROMPT_FRAME_WORDS, $words, 'The prompt grew: make room rather than add.');
     }
 
-    /** Measured when IT-07 shipped; see the test above. */
-    private const PROMPT_FRAME_WORDS = 377;
+    /** Measured when IT-07 shipped, lowered by issue #1942; see the test above. */
+    private const PROMPT_FRAME_WORDS = 375;
 
     /**
      * « Piège » of IT-07: the administrator's instructions override the

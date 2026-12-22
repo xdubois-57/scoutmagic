@@ -25,6 +25,9 @@ final class PrivacyPolicyVersion
     /** How many characters of the hash name the version. */
     public const VERSION_LENGTH = 12;
 
+    /** The only elements the date paragraph may hold around its words. */
+    private const DATE_PARAGRAPH_WRAPPERS = ['em', 'strong', 'b', 'i', 'u', 'br', 'span'];
+
     /** Where the text came from, for the journal line that announces it. */
     public const ORIGIN_NOTICE = 'notice';
     public const ORIGIN_EDIT = 'edit';
@@ -70,28 +73,83 @@ final class PrivacyPolicyVersion
     }
 
     /**
-     * The text as the page shows it: the date of this version in the
-     * « Dernière mise à jour » placeholder, on the application clock and
-     * unlabelled like every other date the site renders.
+     * The text as the page shows it. The page prints the version's date on a
+     * line of its own (pages/rgpd.html.twig), so the notice's date paragraph
+     * is taken out here rather than filled in (issue #1942). Any other place
+     * a text puts the placeholder gets the date of this version, on the
+     * application clock and unlabelled like every other date the site
+     * renders. Only the output changes: the archived text and its hash stay
+     * as they are.
      */
     public function renderedHtml(): string
     {
         return str_replace(
             PrivacyNotice::LAST_UPDATED_PLACEHOLDER,
             '<span id="rgpd-last-updated">' . $this->displayDate() . '</span>',
-            $this->bodyHtml
+            $this->withoutDateParagraph()
         );
     }
 
     /**
-     * Whether the text carries the date placeholder. A text the unit wrote
-     * may not: the page then shows the version's date on its own line,
-     * since it is that version's only date (the text itself is unchanged,
-     * and so is its hash).
+     * Whether the text still shows the date itself once its date paragraph is
+     * out: the page then adds no line of its own.
      */
     public function carriesItsDate(): bool
     {
-        return str_contains($this->bodyHtml, PrivacyNotice::LAST_UPDATED_PLACEHOLDER);
+        return str_contains($this->withoutDateParagraph(), PrivacyNotice::LAST_UPDATED_PLACEHOLDER);
+    }
+
+    /**
+     * The text without the notice's date paragraph. Found in the parsed
+     * document, never by matching the markup: the serialiser leaves `<` and
+     * `>` in attribute values, so a pattern could remove text from inside an
+     * attribute — and turn a link `HtmlSanitizer` had accepted into one it
+     * would have refused. A text holding no such paragraph comes back byte
+     * for byte.
+     */
+    private function withoutDateParagraph(): string
+    {
+        $document = \Dom\HTMLDocument::createFromString(
+            '<!doctype html><html><head></head><body>' . $this->bodyHtml . '</body></html>',
+            LIBXML_NOERROR,
+            'UTF-8'
+        );
+        $body = $document->body;
+        $dateParagraphs = $body === null ? [] : array_filter(
+            iterator_to_array($body->querySelectorAll('p'), false),
+            self::isDateParagraph(...)
+        );
+        if ($body === null || $dateParagraphs === []) {
+            return $this->bodyHtml;
+        }
+        foreach ($dateParagraphs as $paragraph) {
+            $paragraph->remove();
+        }
+
+        $html = '';
+        foreach ($body->childNodes as $child) {
+            $html .= $document->saveHTML($child);
+        }
+
+        return trim(str_replace('&nbsp;', "\u{00A0}", $html));
+    }
+
+    /**
+     * The notice's date paragraph and nothing else: « Dernière mise à jour :
+     * Date de publication », in emphasis or not, with the placeholder or
+     * without it (`HtmlSanitizer` keeps no `span`, so a saved text carries the
+     * bare words). A paragraph that says anything more is the unit's own.
+     */
+    private static function isDateParagraph(\Dom\Element $paragraph): bool
+    {
+        foreach ($paragraph->querySelectorAll('*') as $element) {
+            if (!in_array($element->localName, self::DATE_PARAGRAPH_WRAPPERS, true)) {
+                return false;
+            }
+        }
+        $words = trim((string) preg_replace('/[\s\x{00A0}\x{202F}]+/u', ' ', (string) $paragraph->textContent));
+
+        return preg_match('/^Dernière mise à jour ?: ?Date de publication ?\.?$/u', $words) === 1;
     }
 
     /** The version's date as the page shows it. */

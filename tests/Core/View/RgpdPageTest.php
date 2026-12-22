@@ -355,7 +355,7 @@ class RgpdPageTest extends TestCase
      * A text the unit wrote without the « Dernière mise à jour » placeholder
      * still shows the date of its version, on a line of its own — on /rgpd
      * and at its address —, and the text itself (so its hash) is unchanged.
-     * A text that carries the placeholder gets no second date.
+     * The living notice, which carries the placeholder, gets one line too.
      */
     public function testATextWithoutTheDatePlaceholderStillShowsItsDate(): void
     {
@@ -373,10 +373,157 @@ class RgpdPageTest extends TestCase
         $this->assertStringContainsString('Dernière mise à jour : 04/03/2025 08:15', $archive);
         // Back to the living notice, which carries the placeholder.
         $this->storeUnitText('');
-        $this->assertStringNotContainsString(
-            'data-policy-date',
-            $this->makeController()->rgpd(self::get('/rgpd'), [])->getBody()
+        $this->assertSame(
+            1,
+            substr_count($this->makeController()->rgpd(self::get('/rgpd'), [])->getBody(), 'Dernière mise à jour')
         );
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function dateParagraphs(): array
+    {
+        $placeholder = PrivacyNotice::LAST_UPDATED_PLACEHOLDER;
+
+        return [
+            'the notice, placeholder intact' => [
+                '<p class="text-body-secondary"><em>Dernière mise à jour : ' . $placeholder . '</em></p>',
+            ],
+            'saved through the sanitiser, which keeps no span' => [
+                '<p><em>Dernière mise à jour : Date de publication</em></p>',
+            ],
+            'retyped with a non-breaking space and in bold' => [
+                '<p><strong>Dernière mise à jour&nbsp;: Date de publication.</strong></p>',
+            ],
+        ];
+    }
+
+    /**
+     * Exactly one « Dernière mise à jour » line, with the version's date, at
+     * both addresses (issue #1942) — and the archived text, so its hash, its
+     * name and the references recorded to it, stays as it was.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('dateParagraphs')]
+    public function testThePageShowsOneDateLineWhateverTheDateParagraphHolds(string $paragraph): void
+    {
+        $text = $paragraph . '<p>Contenu de la politique</p>';
+        $version = $this->archive($text, '2025-03-04 08:15:00');
+        $this->storeUnitText($text);
+
+        $page = $this->makeController()->rgpd(self::get('/rgpd'), [])->getBody();
+        $archive = $this->makeController()->rgpdVersion(
+            self::get('/rgpd/' . $version->version),
+            ['version' => $version->version]
+        )->getBody();
+
+        foreach ([$page, $archive] as $body) {
+            $this->assertSame(1, substr_count($body, 'Dernière mise à jour'));
+            $this->assertStringContainsString('Dernière mise à jour : 04/03/2025 08:15', $body);
+            $this->assertStringNotContainsString('Date de publication', $body);
+            $this->assertStringContainsString('Contenu de la politique', $body);
+            // Inside the block the installed application's reader shows.
+            $this->assertGreaterThan(
+                strpos($body, 'data-document-reader-content'),
+                strpos($body, 'data-policy-date')
+            );
+        }
+        $this->assertSame(1, $this->versionCount());
+        $this->assertSame($text, $this->versions->find($version->version)?->bodyHtml);
+    }
+
+    /** The whole way a draft takes: sanitised by the draft service, published, read. */
+    public function testAPublishedDraftOfTheNoticeShowsOneDateLine(): void
+    {
+        $drafts = new \Core\Privacy\PrivacyPolicyDraftService(
+            new SettingService(new \Core\Config\SettingRepository($this->pdo))
+        );
+        $draft = $drafts->save(self::NOTICE . '<p>Relue par l\'unité</p>', $drafts->currentToken(), 1);
+        $this->assertStringContainsString('Date de publication', $draft['content']);
+        $this->assertStringNotContainsString('<span', $draft['content'], 'The defect: the placeholder is gone.');
+        $this->storeUnitText($draft['content']);
+
+        $body = $this->makeController()->rgpd(self::get('/rgpd'), [])->getBody();
+
+        $this->assertSame(1, substr_count($body, 'Dernière mise à jour'));
+        $this->assertStringNotContainsString('Date de publication', $body);
+        $this->assertStringContainsString('Relue par l', $body);
+    }
+
+    /** Only the date paragraph goes: what the unit wrote about dates stays. */
+    public function testAParagraphThatSaysMoreThanTheDateIsKept(): void
+    {
+        $kept = '<p>Dernière mise à jour : Date de publication du règlement, le 1er mars 2024.</p>';
+        $this->storeUnitText($kept . '<p>Notre politique</p>');
+
+        $this->assertStringContainsString($kept, $this->makeController()->rgpd(self::get('/rgpd'), [])->getBody());
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function attributesThatLookLikeTheDateParagraph(): array
+    {
+        $paragraph = '<p>Dernière mise à jour : Date de publication</p>';
+
+        return [
+            'the end of a paragraph, then markup' => [
+                '<p>Dernière mise à jour : Date de publication'
+                . '<a href="/cookies" title="</p><img src=x onerror=alert(1)>">.</a></p>',
+            ],
+            'a whole paragraph in a title' => ['<p><a href="/cookies" title="' . $paragraph . '">Cookies</a></p>'],
+            'a whole paragraph hiding a scheme in a link' => [
+                '<p><a href="' . $paragraph . 'javascript:alert(1)">Cookies</a></p>',
+            ],
+        ];
+    }
+
+    /**
+     * The removal works on text already sanitised, whose attribute values keep
+     * their `<` and `>`: it must take out elements, never characters, or what
+     * is left of an attribute is read as markup or as another address.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('attributesThatLookLikeTheDateParagraph')]
+    public function testNothingIsRemovedFromInsideAnAttribute(string $html): void
+    {
+        $text = (new \Core\Security\HtmlSanitizer())->sanitize($html);
+
+        $this->assertSame(
+            $text,
+            PrivacyPolicyVersion::of($text, new \DateTimeImmutable('2025-03-04 08:15:00'))->renderedHtml()
+        );
+    }
+
+    /**
+     * The same attributes beside a real date paragraph: the document is then
+     * parsed, loses that paragraph and is written again, and what the other
+     * attributes held must come out of it unchanged.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('attributesThatLookLikeTheDateParagraph')]
+    public function testAttributesSurviveTheRemovalOfTheDateParagraphBesideThem(string $html): void
+    {
+        $sanitizer = new \Core\Security\HtmlSanitizer();
+        $text = $sanitizer->sanitize('<p>Dernière mise à jour : Date de publication</p>' . $html);
+
+        $this->assertSame(
+            $sanitizer->sanitize($html),
+            PrivacyPolicyVersion::of($text, new \DateTimeImmutable('2025-03-04 08:15:00'))->renderedHtml()
+        );
+    }
+
+    /** The placeholder inside a sentence of the unit's is still filled in, and that is the date shown. */
+    public function testThePlaceholderInsideASentenceIsStillFilledIn(): void
+    {
+        $text = '<p>Texte publié le ' . PrivacyNotice::LAST_UPDATED_PLACEHOLDER . ' par l\'unité.</p>';
+        $version = $this->archive($text, '2025-03-04 08:15:00');
+
+        $body = $this->makeController()->rgpdVersion(
+            self::get('/rgpd/' . $version->version),
+            ['version' => $version->version]
+        )->getBody();
+
+        $this->assertStringContainsString('<span id="rgpd-last-updated">04/03/2025 08:15</span> par l', $body);
+        $this->assertStringNotContainsString('data-policy-date', $body);
     }
 
     /**

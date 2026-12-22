@@ -23,8 +23,9 @@
        application (issue #1431) — this block and nothing else of the page. #}
     <div data-document-reader-content data-document-reader-title="Protection des données"
          {% if policy_version|default(null) %}data-policy-version="{{ policy_version }}"{% endif %}>
-        {# A text without the date placeholder (one the unit wrote) still
-           says which version it is: its date, on a line of its own. #}
+        {# The version's date, on the one « Dernière mise à jour » line the
+           page shows: the text's own date paragraph is taken out before it
+           gets here (PrivacyPolicyVersion::renderedHtml(), issue #1942). #}
         {% if policy_date|default(null) %}
             <p class="text-body-secondary" data-policy-date><em>Dernière mise à jour : {{ policy_date }}</em></p>
         {% endif %}
