@@ -404,9 +404,8 @@ l'occupation disparaît d'elle-même.
 
 ## 10 bis. Ce que le locataire reçoit de vos décisions
 
-**Vous décidez, il est prévenu.** Confirmer, refuser, annuler, proposer
-d'autres dates, accepter ou refuser sa demande de
-modification : chacune de ces actions lui envoie un email. Ce n'est pas une
+**Vous décidez, il est prévenu.** Confirmer, refuser, annuler, accepter
+ou refuser sa demande de modification : chacune de ces actions lui envoie un email. Ce n'est pas une
 option à cocher — un locataire n'a pas de compte ici, pas de centre de
 notifications, et aucune raison de revenir voir une page qu'il a ouverte une
 fois.
@@ -423,8 +422,7 @@ pas pu partir, il vous le dit aussi — la décision, elle, est enregistrée
 dans tous les cas.
 
 Les emails qui portent le **lien de suivi** sont ceux sur lesquels le
-locataire peut encore agir : une confirmation, une proposition, un message
-de l'unité. L'email d'un refus ou d'une annulation n'en porte pas : la
+locataire peut encore agir : une confirmation, un message de l'unité. L'email d'un refus ou d'une annulation n'en porte pas : la
 décision n'appelle plus rien, et un lien qui circule est un lien qui se
 retrouve transféré.
 
