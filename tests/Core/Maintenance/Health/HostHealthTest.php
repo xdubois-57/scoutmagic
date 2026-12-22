@@ -646,6 +646,13 @@ final class HostHealthTest extends TestCase
         }
     }
 
+    public function testAFailingWebShellSaysNothingOfACronNeverMeasured(): void
+    {
+        $line = $this->line('command_time_limit', $this->facts(shellWorks: false, defaultCron: false));
+
+        $this->assertStringContainsString('Pas encore vérifié', $line->status);
+    }
+
     public function testCommandsUnderATimeLimitAreNotReported(): void
     {
         $this->assertSame(HostCheck::STATE_OK, $this->line('command_time_limit', $this->facts())->state);

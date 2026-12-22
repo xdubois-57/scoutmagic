@@ -380,10 +380,12 @@ final class HostHealth
     private static function commandTimeLimit(HostFacts $facts): HostCheck
     {
         $label = 'Limite de temps des commandes externes';
-        $consequence = 'Sans l\'utilitaire « timeout », une conversion vidéo ou le traitement d\'un PDF qui se bloque '
-            . 'n\'est jamais interrompu.';
+        $consequence = 'Sans l\'utilitaire « timeout », une commande externe qui se bloque, comme la conversion d\'une '
+            . 'vidéo, peut ne jamais être interrompue.';
         $ask = 'Installer l\'utilitaire « timeout » (paquet « coreutils »), dans le PATH du PHP.';
-        if (!$facts->shellWorks && $facts->cronExecution?->shellWorks !== true) {
+        // A cron never measured has shown nothing, so nothing is concluded for it.
+        $cron = $facts->cronExecution;
+        if (!$facts->shellWorks && $cron !== null && !$cron->shellWorks) {
             return new HostCheck(
                 'command_time_limit',
                 $label,
@@ -403,7 +405,6 @@ final class HostHealth
         }
 
         // Never measured is not « all bounded »: the cron is where video runs.
-        $cron = $facts->cronExecution;
         if ($unbounded === [] && ($cron === null || ($cron->shellWorks && $cron->commandsBounded === null))) {
             return new HostCheck(
                 'command_time_limit',
