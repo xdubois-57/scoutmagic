@@ -492,4 +492,15 @@ class PassageCommentReviewServiceTest extends TestCase
             }
         };
     }
+
+    /** Issue #1935: a confirmation is of the reading the chief saw, not of a newer one. */
+    public function testAConfirmationOfAReplacedReadingIsRefused(): void
+    {
+        $this->notes->setAiSuggestion($this->memberId, $this->targetYearId, 'ancienne', 'Une lecture.', null, []);
+        $this->notes->setAiSuggestion($this->memberId, $this->targetYearId, 'nouvelle', 'Une autre.', null, []);
+
+        $this->assertFalse($this->notes->confirmAiSuggestion($this->memberId, $this->targetYearId, true, 'ancienne'));
+        $this->assertFalse($this->notes->find($this->memberId, $this->targetYearId)['ai_confirmed'] ?? true);
+        $this->assertTrue($this->notes->confirmAiSuggestion($this->memberId, $this->targetYearId, true, 'nouvelle'));
+    }
 }

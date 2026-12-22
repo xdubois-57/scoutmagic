@@ -29,6 +29,9 @@ namespace Core\View;
  * rule ever runs over the HTML another rule wrote (see inline()), so the
  * guarantee holds by construction rather than by the CSP.
  *
+ * 'links' (bool, default true): off, `[text](url)` renders as « text (url) »
+ * with nothing to click — for text a model wrote from strangers' words.
+ *
  * The optional $options parameter exists for the contextual help pages
  * (ARCHITECTURE.md §8.64), whose topics are longer documents than release
  * notes. Its defaults reproduce the historical behaviour EXACTLY — every
@@ -73,7 +76,8 @@ final class MarkdownRenderer
      *     allow_asset_images?: bool,
      *     blockquotes?: bool,
      *     ordered_lists?: bool,
-     *     wrapped_list_items?: bool
+     *     wrapped_list_items?: bool,
+     *     links?: bool
      * } $options
      */
     public static function toHtml(string $markdown, array $options = []): string
@@ -83,6 +87,7 @@ final class MarkdownRenderer
         $renderBlockquotes = $options['blockquotes'] ?? false;
         $renderOrderedLists = $options['ordered_lists'] ?? false;
         $joinWrappedListItems = $options['wrapped_list_items'] ?? false;
+        $links = $options['links'] ?? true;
         $lines = preg_split('/\r\n|\r|\n/', trim($markdown)) ?: [];
         $html = '';
         $listOpen = false;
@@ -91,18 +96,18 @@ final class MarkdownRenderer
         /** @var string[] $quote */
         $quote = [];
 
-        $flushParagraph = static function () use (&$paragraph, &$html, $allowAssetImages): void {
+        $flushParagraph = static function () use (&$paragraph, &$html, $allowAssetImages, $links): void {
             if ($paragraph === []) {
                 return;
             }
-            $html .= '<p>' . self::inline(implode(' ', $paragraph), $allowAssetImages) . '</p>';
+            $html .= '<p>' . self::inline(implode(' ', $paragraph), $allowAssetImages, $links) . '</p>';
             $paragraph = [];
         };
-        $flushQuote = static function () use (&$quote, &$html, $allowAssetImages): void {
+        $flushQuote = static function () use (&$quote, &$html, $allowAssetImages, $links): void {
             if ($quote === []) {
                 return;
             }
-            $html .= '<blockquote>' . self::inline(implode(' ', $quote), $allowAssetImages) . '</blockquote>';
+            $html .= '<blockquote>' . self::inline(implode(' ', $quote), $allowAssetImages, $links) . '</blockquote>';
             $quote = [];
         };
         // The <li> under construction, for whichever list is open. Items
@@ -114,9 +119,9 @@ final class MarkdownRenderer
         // historical emit-immediately code.
         /** @var ?string[] $item */
         $item = null;
-        $flushItem = static function () use (&$item, &$html, $allowAssetImages): void {
+        $flushItem = static function () use (&$item, &$html, $allowAssetImages, $links): void {
             if ($item !== null) {
-                $html .= '<li>' . self::inline(implode(' ', $item), $allowAssetImages) . '</li>';
+                $html .= '<li>' . self::inline(implode(' ', $item), $allowAssetImages, $links) . '</li>';
                 $item = null;
             }
         };
@@ -202,7 +207,8 @@ final class MarkdownRenderer
                 $level = min(6, $headingBaseLevel + strlen($m[1]) - 1);
                 $html .= '<h' . $level . ' class="fw-semibold mt-2 mb-1">' . self::inline(
                     $m[2],
-                    $allowAssetImages
+                    $allowAssetImages,
+                    $links
                 ) . '</h' . $level . '>';
                 continue;
             }
@@ -269,7 +275,7 @@ final class MarkdownRenderer
      * bold inside a link's text or around a whole link, all render as they
      * always did.
      */
-    private static function inline(string $text, bool $allowAssetImages = false): string
+    private static function inline(string $text, bool $allowAssetImages = false, bool $links = true): string
     {
         $escaped = htmlspecialchars(str_replace("\0", '', $text), ENT_QUOTES, 'UTF-8');
 
@@ -306,9 +312,11 @@ final class MarkdownRenderer
         // how an image inside a link keeps rendering.
         $escaped = (string) preg_replace_callback(
             '/\[([^\]]+)\]\((https?:\/\/[^\s)\x00]+)\)/i',
-            static fn (array $m): string => $hold('<a href="' . $m[2] . '" target="_blank" rel="noopener">')
-                . $m[1]
-                . $hold('</a>'),
+            // Without links (text a model wrote from strangers' words,
+            // #1935) the label and the address stay apart, as plain text.
+            static fn (array $m): string => $links
+                ? $hold('<a href="' . $m[2] . '" target="_blank" rel="noopener">') . $m[1] . $hold('</a>')
+                : $m[1] . ' (' . $hold($m[2]) . ')',
             $escaped
         );
 

@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Finance\Task;
 
+use Core\Llm\PromptFrame;
 use Core\File\EncryptedFileStorageService;
 use Core\File\FileRepository;
 use Core\File\PdfRasterizer;
@@ -344,27 +345,9 @@ class ExtractReceiptDataHandler implements TaskHandlerInterface
         );
     }
 
-    /**
-     * $value made valid UTF-8, bounded to $max characters and framed as data between <$tag>
-     * tags the system prompt names. Every spelling of the tag a reader
-     * would take for it — any case, spaces or line breaks inside the
-     * brackets — is removed until none is left, so the value cannot close
-     * its frame or open the other one (one pass over « </</tag>tag> »
-     * would rebuild the very tag it removed).
-     */
     private static function framed(string $tag, string $value, int $max): string
     {
-        // A PDF's text layer is not always UTF-8, and a /u pattern answers
-        // null on such a subject: scrubbed explicitly rather than relying on
-        // mb_substr() happening to replace bad bytes, so the frame never goes out empty.
-        $value = mb_substr(mb_scrub($value, 'UTF-8'), 0, $max);
-        $pattern = '#<\s*/?\s*(?:' . self::DOCUMENT_TAG . '|' . self::FILENAME_TAG . ')\s*>#iu';
-        do {
-            $before = $value;
-            $value = (string) preg_replace($pattern, '', $value);
-        } while ($value !== $before);
-
-        return '<' . $tag . ">\n" . $value . "\n</" . $tag . '>';
+        return PromptFrame::wrap($tag, $value, $max, [self::DOCUMENT_TAG, self::FILENAME_TAG]);
     }
 
     /**

@@ -81,7 +81,16 @@
 
         inputEl('provider-id').value = providerId;
         inputEl('provider-name').value = option.dataset.label || option.textContent.trim();
-        inputEl('provider-endpoint').value = option.dataset.endpoint || '';
+        // The saved address, so saving again never moves a custom one back
+        // to the driver's default (#1935).
+        var savedEndpoint = option.dataset.savedEndpoint || '';
+        inputEl('provider-endpoint').value = savedEndpoint || option.dataset.endpoint || '';
+        var endpointHint = document.getElementById('provider-endpoint-hint');
+        if (endpointHint) {
+            endpointHint.textContent = savedEndpoint && savedEndpoint !== option.dataset.endpoint
+                ? 'Adresse enregistrée : ' + savedEndpoint
+                : '';
+        }
         inputEl('provider-has-key').value = hasKey ? '1' : '0';
 
         // A provider that already has a stored key is re-activated by

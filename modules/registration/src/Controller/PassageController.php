@@ -576,9 +576,9 @@ class PassageController extends AbstractController
      * POST /passage/membre/{id}/ia — the chief validating, or taking back,
      * what the model read into a family's comment.
      *
-     * A mark of agreement on the sentence shown; the optimiser does not
-     * wait for it (issue #733), it ranks the resolved reading after the
-     * staff's and the family's own choices. There
+     * A mark of agreement on the sentence shown; the optimiser waits for
+     * it (issue #1935), and ranks the confirmed reading after the staff's
+     * and the family's own choices. There
      * is deliberately no way to EDIT the suggestion here — a chief who
      * disagrees writes their own internal note, which is theirs, rather
      * than rewriting a machine's reading into something that then looks
@@ -602,13 +602,16 @@ class PassageController extends AbstractController
         }
 
         [, $targetYear] = $this->resolveYears();
-        $this->passageNoteRepository->confirmAiSuggestion(
+        $seen = $this->passageNoteRepository->confirmAiSuggestion(
             $memberId,
             (int) $targetYear['id'],
-            ($data['confirmed'] ?? false) === true
+            ($data['confirmed'] ?? false) === true,
+            (string) ($data['reading'] ?? '')
         );
 
-        return $this->json(['success' => true]);
+        return $seen
+            ? $this->json(['success' => true])
+            : $this->json(['success' => false, 'error' => 'La lecture a changé : rechargez la page.'], 409);
     }
 
     /**

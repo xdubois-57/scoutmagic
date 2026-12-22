@@ -109,6 +109,7 @@ class PassagePlanningService
                 'staff_note' => $note['staff_note'],
                 // Shown « à vérifier » until a chief says otherwise, and
                 // read by nothing downstream before that (IT-18).
+                'ai_source_hash' => $note['ai_source_hash'],
                 'ai_suggestion' => $note['ai_suggestion'],
                 'ai_confirmed' => $note['ai_confirmed'],
                 'wishes' => $answer === null

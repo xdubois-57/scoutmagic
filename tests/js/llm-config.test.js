@@ -88,6 +88,7 @@ const PAGE_DOM = `
         <input type="password" id="provider-api-key" placeholder="">
         <button type="submit" class="btn btn-primary text-nowrap">Enregistrer et activer</button>
         <div class="form-text" id="api-key-hint"></div>
+        <div class="form-text" id="provider-endpoint-hint"></div>
     </form>
     <div id="provider-message" role="status" style="display:none;"></div>
     <div id="models-container"></div>`;
@@ -136,6 +137,22 @@ describe('llm-config.js', () => {
         Object.defineProperty(window, 'location', {
             configurable: true,
             value: { href: '/config/llm', reload: vi.fn() },
+        });
+    });
+
+    describe('the saved address (issue #1935)', () => {
+        it('keeps and shows a custom address, never the driver default', async () => {
+            document.querySelector('option[value="scaleway"]').dataset.savedEndpoint = 'https://relay.example.org';
+            await boot();
+
+            chooseDriver('scaleway');
+            expect(document.getElementById('provider-endpoint').value).toBe('https://relay.example.org');
+            expect(document.getElementById('provider-endpoint-hint').textContent)
+                .toBe('Adresse enregistrée : https://relay.example.org');
+
+            chooseDriver('mistral');
+            expect(document.getElementById('provider-endpoint').value).toBe('https://api.mistral.ai');
+            expect(document.getElementById('provider-endpoint-hint').textContent).toBe('');
         });
     });
 

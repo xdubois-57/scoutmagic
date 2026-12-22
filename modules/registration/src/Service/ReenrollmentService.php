@@ -116,7 +116,13 @@ class ReenrollmentService
      */
     public function friendWishLimit(): int
     {
-        $raw = $this->settingService->get(self::SETTING_FRIEND_WISH_LIMIT, 'registration');
+        return self::friendWishLimitFrom($this->settingService);
+    }
+
+    /** The same, for a service that has the settings and no reason to have this one. */
+    public static function friendWishLimitFrom(SettingService $settings): int
+    {
+        $raw = $settings->get(self::SETTING_FRIEND_WISH_LIMIT, 'registration');
         $limit = is_numeric($raw) ? (int) $raw : self::DEFAULT_FRIEND_WISH_LIMIT;
 
         return max(0, $limit);

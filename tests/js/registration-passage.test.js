@@ -61,7 +61,7 @@ function planningBlock(memberId) {
             <div>
                 <textarea class="passage-note" data-endpoint="/passage/membre/${memberId}/note">Note.</textarea>
             </div>
-            <div class="alert alert-warning passage-ai-suggestion" data-endpoint="/passage/membre/${memberId}/ia">
+            <div class="alert alert-warning passage-ai-suggestion" data-endpoint="/passage/membre/${memberId}/ia" data-reading="h1">
                 <input type="checkbox" class="passage-ai-confirm">
             </div>
             <ul>
@@ -489,6 +489,7 @@ describe('registration-passage.js', () => {
 
             await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
             expect(lastRequest().body.confirmed).toBe(true);
+            expect(lastRequest().body.reading).toBe('h1');
             await vi.waitFor(() => expect(aiBox().classList.contains('alert-success')).toBe(true));
             toasted('Confirmé.', 'success');
         });
