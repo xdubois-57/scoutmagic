@@ -137,7 +137,8 @@ class VideoProcessingService
         $bitrate = $targetHeight >= 1080 ? '5M' : '2M';
         $cmd = sprintf(
             'ffmpeg -nostdin -y -hide_banner -nostats -loglevel error -protocol_whitelist file -f %s -i %s -t %d '
-                . '-vf %s -map_metadata -1 -map_chapters -1 -c:v libx264 -preset medium -b:v %s -c:a aac -b:a 128k -movflags +faststart %s 2>&1',
+                . '-vf %s -map_metadata -1 -map_chapters -1 -c:v libx264 -preset medium -b:v %s '
+                . '-c:a aac -b:a 128k -movflags +faststart %s 2>&1',
             escapeshellarg($this->demuxer()),
             escapeshellarg($sourcePath),
             $this->maxDurationSeconds,

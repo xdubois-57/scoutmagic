@@ -188,7 +188,16 @@ final class StripVideoMetadataHandlerTest extends TestCase
     {
         $settings = new SettingService(new SettingRepository($this->pdo));
         CronExecutionFacts::register($settings);
-        $facts = new CronExecutionFacts(time(), 'cli', true, true, 'exec', 'code 0', '/usr/bin/ffmpeg', '/usr/bin/ffprobe');
+        $facts = new CronExecutionFacts(
+            time(),
+            'cli',
+            true,
+            true,
+            'exec',
+            'code 0',
+            '/usr/bin/ffmpeg',
+            '/usr/bin/ffprobe'
+        );
         $settings->setInternal(CronExecutionFacts::SETTING, (string) json_encode($facts->toArray()));
     }
 

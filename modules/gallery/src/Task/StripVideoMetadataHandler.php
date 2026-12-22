@@ -65,7 +65,8 @@ final class StripVideoMetadataHandler implements TaskHandlerInterface
         ];
         foreach ($internal as $key => [$type, $label]) {
             $default = $type === 'text' ? '' : '0';
-            $settings->register($key, $default, $type, $label, 'Indicateur interne.', 'gallery', null, null, false, 999);
+            $description = 'Indicateur interne.';
+            $settings->register($key, $default, $type, $label, $description, 'gallery', null, null, false, 999);
         }
         $scheduler->seed('gallery', self::TASK_KEY, self::REFERENCE, new \DateTimeImmutable());
     }
