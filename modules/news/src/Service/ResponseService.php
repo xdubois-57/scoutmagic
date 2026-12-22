@@ -847,20 +847,6 @@ class ResponseService
         $tracking = new SendTracking();
         try {
             $this->sendConfirmationEmail($article, $form, $fields, $response, $total, null, $standing, $tracking);
-            // What it announced, once it has left (issue #1974): a message
-            // the queue only kept may still be abandoned, and recording it
-            // would hold back the edit that tells the family what it owes.
-            if (!$tracking->wasDeferred()) {
-                $this->responseRepository->markConfirmationSent(
-                    $response->id,
-                    self::announcedCents($standing, $total),
-                    false
-                );
-            }
-        } catch (\PDOException $e) {
-            // The message is out; only its record failed — never the
-            // submission's acknowledgement (issue #1974).
-            $this->journalBookkeepingFailure($article, $form, $response, $e);
         } catch (MailException $e) {
             // `error`: the respondent was not told, and nothing resends
             // the confirmation on its own (issue #1450).
@@ -872,6 +858,25 @@ class ResponseService
                 ['article_id' => $article->id, 'form_id' => $form->id, 'response_id' => $response->id],
                 $response->userAccountId
             );
+
+            return $response;
+        }
+
+        // What it announced, once it has left (issue #1974): a message the
+        // queue only kept may still be abandoned, and recording it would
+        // hold back the edit that tells the family what it owes.
+        if (!$tracking->wasDeferred()) {
+            try {
+                $this->responseRepository->markConfirmationSent(
+                    $response->id,
+                    self::announcedCents($standing, $total),
+                    false
+                );
+            } catch (\PDOException $e) {
+                // The message is out; only its record failed — never the
+                // submission's acknowledgement (issue #1974).
+                $this->journalBookkeepingFailure($article, $form, $response, $e);
+            }
         }
 
         return $response;
