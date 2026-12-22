@@ -364,6 +364,13 @@ class PassageOptimizationService
                 // A machine reading of a parent's sentence is a hint until a
                 // chief confirms it; unconfirmed, it places nobody.
                 $aiConfirmed = $staffNotes[$memberId]['ai_confirmed'] ?? false;
+                // The family's own first, then what a chief confirmed of the
+                // AI's reading, never more than the unit allows altogether
+                // (issue #1935).
+                $friends = array_values(array_unique(array_merge(
+                    $answer === null ? [] : $this->usableFriendMemberIds($answer),
+                    $aiConfirmed ? $staffNotes[$memberId]['ai_friend_member_ids'] : []
+                )));
 
                 $toPlace[] = [
                     'kind' => 'member',
@@ -382,13 +389,7 @@ class PassageOptimizationService
                     // rank; that is what "changing branch" means here.
                     'first_year' => true,
                     'group_key' => null,
-                    // The family's own first, then what a chief confirmed
-                    // of the AI's reading, never more than the unit allows
-                    // altogether (issue #1935).
-                    'friends' => array_slice(array_values(array_unique(array_merge(
-                        $answer === null ? [] : $this->usableFriendMemberIds($answer),
-                        $aiConfirmed ? $staffNotes[$memberId]['ai_friend_member_ids'] : []
-                    ))), 0, $friendLimit),
+                    'friends' => array_slice($friends, 0, $friendLimit),
                 ];
             }
         }

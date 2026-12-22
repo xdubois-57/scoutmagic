@@ -36,10 +36,8 @@ final class PromptFrame
         // answers null on such a subject: scrubbed explicitly, so the frame
         // never goes out empty.
         $value = mb_substr(mb_scrub($value, 'UTF-8'), 0, $max);
-        $tags = implode('|', array_map(
-            static fn(string $name): string => preg_quote($name, '#'),
-            [$tag, ...$otherTags]
-        ));
+        $quote = static fn(string $name): string => preg_quote($name, '#');
+        $tags = implode('|', array_map($quote, [$tag, ...$otherTags]));
         $pattern = '#<\s*/?\s*(?:' . $tags . ')\s*>#iu';
         do {
             $before = $value;
