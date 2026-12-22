@@ -138,12 +138,8 @@ class CarpoolOrganizerController extends AbstractController
             );
         }
 
-        // A request that says nothing of what it was opened on is refused like
-        // an overtaken one: dropping the field must not skip the comparison.
-        $input = $request->getBodyAll() + ['version' => ''];
-
         try {
-            $this->service->update($carpool, $input, $this->viewer());
+            $this->service->update($carpool, $request->getBodyAll(), $this->viewer());
         } catch (CarpoolChangedException $e) {
             // Drawn on what the carpool holds now, never on what was typed
             // over the earlier one: sending that again would erase the change.

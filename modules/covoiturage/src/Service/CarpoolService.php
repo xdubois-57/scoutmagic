@@ -307,7 +307,9 @@ class CarpoolService
         }
         // What the form was opened on (#1905). Asked before the rest, so that
         // a form overtaken by another save is told that, and nothing else.
-        $opened = (string) ($input['version'] ?? $carpool->formVersion());
+        // Required: an input that says nothing of it is refused, never
+        // compared with the carpool it is about to overwrite.
+        $opened = (string) ($input['version'] ?? '');
         $this->assertUnchanged($carpool->id, $opened);
         $data = $this->validate($input, $viewer, $carpool);
         if ($data['return'] === null && $carpool->hasReturn() && $this->hasReturnOffers($carpool)) {
