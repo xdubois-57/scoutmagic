@@ -1442,16 +1442,19 @@ class MailboxSyncService
      */
     private static function contentIdentity(FetchedMessage $message): string
     {
-        return implode("\0", [
+        $attachmentHashes = array_map(
+            static fn(FetchedAttachment $attachment): string => $attachment->contentHash(),
+            $message->attachments
+        );
+        $parts = [
             mb_strtolower($message->fromEmail),
             self::spaced($message->subject),
             self::spaced($message->bodyText),
             self::spaced($message->bodyHtml),
-            implode(',', array_map(
-                static fn(FetchedAttachment $attachment): string => $attachment->contentHash(),
-                $message->attachments
-            )),
-        ]);
+            implode(',', $attachmentHashes),
+        ];
+
+        return implode("\0", $parts);
     }
 
     private static function spaced(string $text): string
