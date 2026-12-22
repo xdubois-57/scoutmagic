@@ -174,4 +174,13 @@ class MarkdownRendererOptionsTest extends TestCase
 
         $this->assertStringContainsString('<blockquote><strong>fort</strong> et &lt;script&gt;</blockquote>', $html);
     }
+
+    /** Issue #1935: without links, the label and the address stay as text. */
+    public function testLinksOffLeavesNothingToClick(): void
+    {
+        $html = \Core\View\MarkdownRenderer::toHtml('[Cliquez](https://x.example/a*b*c)', ['links' => false]);
+
+        $this->assertStringNotContainsString('<a ', $html);
+        $this->assertStringContainsString('Cliquez (https://x.example/a*b*c)', $html);
+    }
 }

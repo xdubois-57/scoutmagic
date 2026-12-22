@@ -377,6 +377,28 @@ class PassageControllerTest extends TestCase
         $this->assertNull($this->transferRepository->findDestinationSectionId($member['member_id'], $this->targetYearId));
     }
 
+    /** Issue #1935: a click confirms the reading that was shown, never a newer one. */
+    public function testConfirmingAReadingThatChangedIsRefused(): void
+    {
+        $member = $this->createLouveteauLastRank();
+        $memberId = (int) $member['member_id'];
+        $this->passageNoteRepository->setAiSuggestion($memberId, $this->targetYearId(), 'h1', 'Lue.', null, []);
+        $confirm = fn(string $reading) => $this->controller->confirmAiSuggestion(
+            $this->jsonBodyRequest('POST', "/passage/membre/{$memberId}/ia", [
+                'confirmed' => true,
+                'reading' => $reading,
+            ]),
+            ['id' => (string) $memberId]
+        );
+
+        $stale = $confirm('h0');
+
+        $this->assertSame(409, $stale->getStatusCode());
+        $this->assertStringContainsString('La lecture a chang', (string) json_decode($stale->getBody(), true)['error']);
+        $this->assertSame(200, $confirm('h1')->getStatusCode());
+        $this->assertTrue($this->passageNoteRepository->find($memberId, $this->targetYearId())['ai_confirmed'] ?? false);
+    }
+
     public function testSaveDestinationRejectsInvalidCsrf(): void
     {
         $member = $this->createLouveteauLastRank();

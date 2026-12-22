@@ -183,7 +183,7 @@
                cette page exécute, et le `|raw` porte sur la sortie du
                rendu, jamais sur le texte reçu. #}
             <div class="support-analysis border rounded p-3 bg-body-tertiary small mb-0">
-                {{ analysis.result|markdown|raw }}
+                {{ analysis.result|markdown_without_links|raw }}
             </div>
         {% endif %}
     </div>

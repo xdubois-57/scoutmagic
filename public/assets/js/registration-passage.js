@@ -349,8 +349,11 @@
         }
         var endpoint = /** @type {HTMLElement} */ (block).dataset.endpoint || '';
 
+        // The reading on screen, so a newer one is never confirmed unseen.
+        var reading = /** @type {HTMLElement} */ (block).dataset.reading || '';
+
         checkbox.addEventListener('change', function () {
-            void api.postJson(endpoint, { confirmed: checkbox.checked }).then(function (res) {
+            void api.postJson(endpoint, { confirmed: checkbox.checked, reading: reading }).then(function (res) {
                 if (res.data?.success) {
                     toast(checkbox.checked ? 'Confirmé.' : 'Confirmation retirée.', false);
                     block.classList.toggle('alert-success', checkbox.checked);

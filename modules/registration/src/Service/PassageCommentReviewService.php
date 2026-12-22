@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\Registration\Service;
 
 use Core\Service\TextNormalizerService;
+use Core\Llm\PromptFrame;
 use Modules\LlmConnector\Api\LlmConnectorInterface;
 use Modules\LlmConnector\Api\LlmException;
 use Modules\LlmConnector\Api\LlmRequest;
@@ -281,23 +282,11 @@ class PassageCommentReviewService
      * The family's comment as the prompt (issue #1544): bounded to what the
      * form keeps — a comment stored before the server enforced that limit
      * is cut here, never sent whole — and framed as data the system prompt
-     * names, a closing tag typed inside it removed so the text cannot step
-     * out of its frame.
+     * names.
      */
     private static function framed(string $comment): string
     {
-        $comment = mb_substr($comment, 0, ReenrollmentService::FAMILY_COMMENT_MAX_LENGTH);
-        // Every spelling a reader would take for the tag — any case, spaces
-        // or line breaks inside the brackets — and until nothing is left:
-        // one pass over « </</tag>tag> » would rebuild the very closing
-        // tag it removed.
-        $tag = '#<\s*/?\s*' . self::FRAME_TAG . '\s*>#iu';
-        do {
-            $before = $comment;
-            $comment = (string) preg_replace($tag, '', $comment);
-        } while ($comment !== $before);
-
-        return '<' . self::FRAME_TAG . ">\n" . $comment . "\n</" . self::FRAME_TAG . '>';
+        return PromptFrame::wrap(self::FRAME_TAG, $comment, ReenrollmentService::FAMILY_COMMENT_MAX_LENGTH);
     }
 
     /**

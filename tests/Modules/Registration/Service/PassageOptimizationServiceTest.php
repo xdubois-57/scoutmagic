@@ -73,6 +73,14 @@ class PassageOptimizationServiceTest extends TestCase
             'registration'
         );
         $this->settingService->register(
+            'registration_friend_wish_limit',
+            '3',
+            'number',
+            'Amis',
+            'Test.',
+            'registration'
+        );
+        $this->settingService->register(
             PassageOptimizationService::SETTING_KEEP_SIBLINGS,
             '1',
             'boolean',
@@ -333,6 +341,21 @@ class PassageOptimizationServiceTest extends TestCase
         $this->assertSame($this->sectionB, $outcome->memberDestinations[$members['Bo']]);
     }
 
+    /** Issue #1935: a reading nobody confirmed places nobody. */
+    public function testAnUnconfirmedReadingChangesNothing(): void
+    {
+        $members = [];
+        foreach (['Alix', 'Bo', 'Cléo', 'Dan'] as $name) {
+            $members[$name] = $this->createMember($name);
+        }
+        $without = $this->plan($this->branchChanges(array_values($members)))->memberDestinations;
+        $this->aiReading($members['Alix'], $this->sectionB, [$members['Bo']], false);
+        $this->aiReading($members['Bo'], $this->sectionB, [], false);
+        $this->service->reset($this->branchChanges(array_values($members)), $this->targetYearId);
+
+        $this->assertSame($without, $this->plan($this->branchChanges(array_values($members)))->memberDestinations);
+    }
+
     /**
      * Two children, one place each side. Alix's family chose A in the
      * form and the AI read B in their comment; Bo has only an AI reading
@@ -385,6 +408,19 @@ class PassageOptimizationServiceTest extends TestCase
 
         $this->assertSame($outcome->memberDestinations[$alix], $outcome->memberDestinations[$bo]);
         $this->assertSame($outcome->memberDestinations[$alix], $outcome->memberDestinations[$cleo]);
+    }
+
+    /** Issue #1935: typed and read together stay within the unit's limit. */
+    public function testFriendsCountNoMoreThanTheUnitAllows(): void
+    {
+        $this->settingService->set('registration_friend_wish_limit', '0', 'registration');
+        $alix = $this->createMember('Alix');
+        $others = array_map(fn(string $n): int => $this->createMember($n), ['Bo', 'Cléo', 'Dan']);
+        $without = $this->plan($this->branchChanges([$alix, ...$others]))->memberDestinations;
+        $this->aiReading($alix, null, $others);
+        $this->service->reset($this->branchChanges([$alix, ...$others]), $this->targetYearId);
+
+        $this->assertSame($without, $this->plan($this->branchChanges([$alix, ...$others]))->memberDestinations);
     }
 
     /**
@@ -799,8 +835,12 @@ class PassageOptimizationServiceTest extends TestCase
      *
      * @param array<int, int> $friendMemberIds
      */
-    private function aiReading(int $memberId, ?int $sectionId, array $friendMemberIds = []): void
-    {
+    private function aiReading(
+        int $memberId,
+        ?int $sectionId,
+        array $friendMemberIds = [],
+        bool $confirmed = true
+    ): void {
         $this->notes->setAiSuggestion(
             $memberId,
             $this->targetYearId,
@@ -809,6 +849,7 @@ class PassageOptimizationServiceTest extends TestCase
             $sectionId,
             $friendMemberIds
         );
+        $this->notes->confirmAiSuggestion($memberId, $this->targetYearId, $confirmed);
     }
 
     /**

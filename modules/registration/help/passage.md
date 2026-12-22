@@ -60,8 +60,9 @@ affiché tel quel : ce n'est pas une erreur, c'est une réponse.
 Avec le module Intelligence artificielle, **« Répartir »** relit d'abord
 les commentaires libres des familles des seules personnes à répartir,
 chacun **une seule fois**, pour y relever une section ou des amis
-souhaités. Ce qui est ambigu est ignoré, et ces souhaits passent après
-les vôtres et ceux des champs de la famille. Le détail est dans
+souhaités. Ce qui est ambigu est ignoré. Ces souhaits ne comptent qu'une
+fois confirmés par vous, et passent après les vôtres et ceux des champs
+de la famille. Le détail est dans
 *Répartir automatiquement les passages*.
 
 ## Ce que ces choix font — et ne font pas
