@@ -216,7 +216,8 @@ class EmailTemplateRenderer
      *
      * The « Et maintenant ? » block travels the same way (#708, IT-15):
      * it is what the recipient must do next, and a customisation that
-     * dropped it would be the first thing to make the rule false.
+     * dropped it would be the first thing to make the rule false. So does
+     * the sentence saying how to answer (`reply_call`, issue #1966).
      *
      * @param array<string, mixed> $context
      * @return array{
@@ -228,7 +229,8 @@ class EmailTemplateRenderer
      *     next_step: string,
      *     next_step_details: string,
      *     next_step_link: string,
-     *     next_step_link_label: string
+     *     next_step_link_label: string,
+     *     reply_call: string
      * }
      */
     private static function frameContext(array $context): array
@@ -245,6 +247,7 @@ class EmailTemplateRenderer
             'next_step_details' => $text('next_step_details'),
             'next_step_link' => $text('next_step_link'),
             'next_step_link_label' => $text('next_step_link_label'),
+            'reply_call' => $text('reply_call'),
         ];
     }
 

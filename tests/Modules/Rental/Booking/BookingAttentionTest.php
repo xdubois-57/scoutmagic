@@ -424,6 +424,60 @@ class BookingAttentionTest extends TestCase
         $this->assertNull(BookingAttention::of($this->booking(BookingStatus::CONFIRMED), null, null, null, $progress));
     }
 
+    // ── Unread renter messages (#1966, D7) ──────────────────────────────
+
+    /** A cancelled or closed stay can still write: its messages count too. */
+    public function testUnreadMessagesPutEvenAFinalBookingOnTheList(): void
+    {
+        foreach ([BookingStatus::CANCELLED, BookingStatus::CLOSED, BookingStatus::CONFIRMED] as $status) {
+            $attention = BookingAttention::of($this->booking($status), null, null, null, null, 2);
+
+            $this->assertNotNull($attention, $status->value);
+            $this->assertSame([AttentionReason::UNREAD_MESSAGES], $attention->reasons);
+            $this->assertSame(['2 nouveaux messages du locataire'], $attention->lines());
+        }
+    }
+
+    public function testOneUnreadMessageIsSaidInTheSingularBesideTheOtherReasons(): void
+    {
+        $attention = BookingAttention::of($this->booking(BookingStatus::RECEIVED), null, null, null, null, 1);
+
+        $this->assertNotNull($attention);
+        $this->assertSame([AttentionReason::STATUS, AttentionReason::UNREAD_MESSAGES], $attention->reasons);
+        $this->assertSame('1 nouveau message du locataire', $attention->lines()[1]);
+    }
+
+    public function testUnreadMessagesStandBesideAProjectInPreparation(): void
+    {
+        $progress = \Modules\Rental\Booking\ModificationProgress::of(
+            self::project(\Modules\Rental\Booking\ModificationStatus::DRAFT),
+            []
+        );
+        $this->assertNotNull($progress);
+
+        $attention = BookingAttention::of($this->booking(BookingStatus::CONFIRMED), null, null, null, $progress, 3);
+
+        $this->assertSame(
+            [AttentionReason::UNIT_STEP, AttentionReason::UNREAD_MESSAGES],
+            $attention?->reasons
+        );
+    }
+
+    public function testNoUnreadMessageAddsNothing(): void
+    {
+        $this->assertNull(BookingAttention::of($this->booking(BookingStatus::CANCELLED), null, null, null, null, 0));
+    }
+
+    public function testTheListReadsTheUnreadCountOfEachBooking(): void
+    {
+        $quiet = $this->booking(BookingStatus::CLOSED, 1);
+        $writing = $this->booking(BookingStatus::CLOSED, 2);
+
+        $list = BookingAttention::from([$quiet, $writing], [2 => ['next' => null, 'deadline' => null, 'unread' => 1]]);
+
+        $this->assertSame([2], array_map(static fn(BookingAttention $a): int => $a->booking->id, $list));
+    }
+
     /**
      * Its replacement contract never reached the renter (#1966, N10): the
      * unit's move, so « À traiter » shows it until it is sent again.

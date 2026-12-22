@@ -339,14 +339,19 @@ final class RenterNextStepTest extends TestCase
         $this->assertNull($this->booking(BookingStatus::RECEIVED)->heldUntil($this->now()));
     }
 
-    public function testAQuestionIsTheRentersWhateverTheNextStep(): void
+    public function testAnOldQuestionOrProposalReadsLikeARequestWaitingOnTheUnit(): void
     {
+        // « Demander une précision » is gone (#1966, D2): a row still
+        // « Informations demandées » asks the renter nothing.
         $info = $this->booking(BookingStatus::INFO_REQUESTED);
         // A past proposal is answered from nowhere any more (#927, chantier
         // §2.2): it reads like a request waiting on the unit.
         $proposed = $this->booking(BookingStatus::PROPOSED);
 
-        $this->assertStringStartsWith('À vous : répondez à notre question', RenterNextStep::of($info, $this->journey($info), $this->now())->sentence);
+        $this->assertStringStartsWith(
+            'Rien à faire de votre côté',
+            RenterNextStep::of($info, $this->journey($info), $this->now())->sentence
+        );
         $this->assertStringStartsWith(
             'Rien à faire de votre côté',
             RenterNextStep::of($proposed, $this->journey($proposed), $this->now())->sentence

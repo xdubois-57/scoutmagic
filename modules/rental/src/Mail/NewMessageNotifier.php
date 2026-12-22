@@ -54,10 +54,40 @@ class NewMessageNotifier
      */
     public function messageFiled(RentalBooking $booking, bool $senderVerified): void
     {
+        $this->safely($booking, fn() => $this->announce(
+            $booking,
+            $senderVerified
+                ? 'Nouveau message du locataire — '
+                : 'Message non vérifié se présentant comme le locataire — ',
+            'Un e-mail a été rattaché à la réservation ' . $booking->reference . '.'
+                . ($senderVerified ? '' : ' Le serveur de réception n\'a pas confirmé son expéditeur : '
+                    . 'vérifiez-le avant de vous y fier.')
+        ));
+    }
+
+    /**
+     * A message written on the tracking page (#1966). Announced once, here:
+     * it never travels as an e-mail, so inbound mail never files it again.
+     * Written behind the booking's own token, so it is the renter's — or
+     * of whoever they gave their link to.
+     */
+    public function messageWritten(RentalBooking $booking): void
+    {
+        $this->safely($booking, fn() => $this->announce(
+            $booking,
+            'Nouveau message du locataire — ',
+            'Un message a été écrit depuis la page de suivi de la réservation ' . $booking->reference . '.'
+        ));
+    }
+
+    private function safely(RentalBooking $booking, \Closure $announce): void
+    {
         try {
-            $this->announce($booking, $senderVerified);
+            $announce();
         } catch (\Throwable $e) {
-            $this->journal?->log(
+            // Without the client: on the public page message's path the
+            // client is the renter, whose address is never kept (#1966).
+            $this->journal?->logWithoutClient(
                 'rental',
                 'rental_new_message_not_sent',
                 'error',
@@ -68,7 +98,7 @@ class NewMessageNotifier
         }
     }
 
-    private function announce(RentalBooking $booking, bool $senderVerified): void
+    private function announce(RentalBooking $booking, string $titlePrefix, string $body): void
     {
         $asset = $this->assetRepository->findById($booking->assetId);
         if ($asset === null) {
@@ -81,12 +111,8 @@ class NewMessageNotifier
         }
 
         $this->notifications->dispatch(self::TYPE, $recipients, [
-            'title' => ($senderVerified
-                ? 'Nouveau message du locataire — '
-                : 'Message non vérifié se présentant comme le locataire — ') . $asset->name,
-            'body' => 'Un e-mail a été rattaché à la réservation ' . $booking->reference . '.'
-                . ($senderVerified ? '' : ' Le serveur de réception n\'a pas confirmé son expéditeur : '
-                    . 'vérifiez-le avant de vous y fier.'),
+            'title' => $titlePrefix . $asset->name,
+            'body' => $body,
             'url' => '/mes-locations/' . rawurlencode($asset->slug) . '/reservations/' . $booking->id . '/courrier',
         ]);
     }

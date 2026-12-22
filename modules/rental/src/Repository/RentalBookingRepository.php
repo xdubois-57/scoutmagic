@@ -685,6 +685,8 @@ class RentalBookingRepository
     {
         return self::storedValuesOf(
             BookingStatus::RECEIVED,
+            // Kept for an old row (#1966, D2): until
+            // `Service\InfoRequestedMigration` runs, it still holds dates.
             BookingStatus::INFO_REQUESTED,
             BookingStatus::PROPOSED,
             BookingStatus::CONTRACT_SENT
@@ -856,6 +858,22 @@ class RentalBookingRepository
     }
 
     /**
+     * The ids of the bookings stored in this status, oldest first — what a
+     * one-shot migration walks (`Service\InfoRequestedMigration`).
+     *
+     * @return list<int>
+     */
+    public function idsInStatus(BookingStatus $status): array
+    {
+        $stored = self::storedValuesOf($status);
+        $placeholders = implode(',', array_fill(0, count($stored), '?'));
+        $stmt = $this->pdo->prepare("SELECT id FROM rental_bookings WHERE status IN ({$placeholders}) ORDER BY id");
+        $stmt->execute($stored);
+
+        return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    /**
      * Moves the status, but **only from an expected one**.
      *
      * The `status = ?` in the WHERE clause is the whole point: it is the
@@ -975,6 +993,21 @@ class RentalBookingRepository
     public function withAssetLocked(int $assetId, callable $work): mixed
     {
         return AssetLock::run($this->pdo, $assetId, $work);
+    }
+
+    /**
+     * Runs `$work` holding the booking's own row, as one transaction
+     * (`BookingLock`): what one booking decides and writes in several
+     * statements — a ceiling counted then reserved, a status moved with its
+     * history — commits whole or not at all.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public function withBookingLocked(int $bookingId, callable $work): mixed
+    {
+        return BookingLock::run($this->pdo, $bookingId, $work);
     }
 
     /**

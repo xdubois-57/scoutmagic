@@ -70,6 +70,16 @@
                     {% endif %}
                 </div>
             {% endif %}
+            {#
+              How to answer — a sentence the SENDING CODE supplies
+              (`reply_call`), never the template, for the same reason as
+              the block above: a rental's renter is told whether a reply by
+              e-mail reaches the unit or only their tracking page does
+              (issue #1966, D5), and a reworded body must not lose it.
+            #}
+            {% if reply_call is defined and reply_call %}
+                <p style="margin:24px 0 0;">{{ reply_call }}</p>
+            {% endif %}
             <p style="margin:28px 0 0;">
                 Bien à vous,<br>
                 <strong>{{ site_name }}</strong>

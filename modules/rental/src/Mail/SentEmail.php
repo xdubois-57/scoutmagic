@@ -16,6 +16,9 @@ namespace Modules\Rental\Mail;
 final class SentEmail
 {
     public const STATUS_SENT = 'sent';
+
+    /** The kind of an e-mail a person wrote from « Écrire au locataire » (#1966, D3). */
+    public const KIND_WRITTEN = 'rental.message';
     public const STATUS_FAILED = 'failed';
 
     /**
@@ -51,8 +54,23 @@ final class SentEmail
         public readonly array $documentIds,
         public readonly string $messageId,
         public readonly string $status,
-        public readonly \DateTimeImmutable $sentAt
+        public readonly \DateTimeImmutable $sentAt,
+        /**
+         * « Écrire au locataire » (#1966, D3): the member who wrote it —
+         * or the account, when no member did (a superadmin, #1418) — and
+         * the words they wrote, without the e-mail around them. Null for
+         * every e-mail the site writes itself.
+         */
+        public readonly ?int $authorMemberId = null,
+        public readonly ?int $authorAccountId = null,
+        public readonly ?string $writtenText = null
     ) {
+    }
+
+    /** Somebody of the unit wrote it (« Écrire au locataire »), rather than the site. */
+    public function isWritten(): bool
+    {
+        return $this->kind === self::KIND_WRITTEN;
     }
 
     /**

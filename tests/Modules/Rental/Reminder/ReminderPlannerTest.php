@@ -290,7 +290,7 @@ class ReminderPlannerTest extends TestCase
     {
         // The chase is about silence, not about age: a request that reached
         // any other status has been looked at.
-        $booking = $this->booking(BookingStatus::INFO_REQUESTED, receivedAt: '2027-01-01 10:00:00');
+        $booking = $this->booking(BookingStatus::CONTRACT_SENT, receivedAt: '2027-01-01 10:00:00');
 
         $this->assertNotContains(
             ReminderKind::UNANSWERED_REQUEST->value,

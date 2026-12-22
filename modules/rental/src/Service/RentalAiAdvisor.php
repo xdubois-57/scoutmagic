@@ -29,8 +29,12 @@ use Modules\Rental\Repository\RentalSentEmailRepository;
  */
 final class RentalAiAdvisor
 {
-    /** The statuses in which the request still waits for an answer. */
-    private const ASKABLE_STATUSES = [BookingStatus::RECEIVED, BookingStatus::INFO_REQUESTED];
+    /**
+     * The statuses in which the request still waits for an answer. Not
+     * « Informations demandées » any more (#1966, D2): no booking is left
+     * in it, and a question goes through the booking's messages.
+     */
+    private const ASKABLE_STATUSES = [BookingStatus::RECEIVED];
 
     public function __construct(
         private RentalAiAssistant $assistant,

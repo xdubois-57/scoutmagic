@@ -131,6 +131,29 @@ class NewMessageNotifierTest extends TestCase
         $this->notifier($notifications)->messageFiled($booking, true);
     }
 
+    /**
+     * A message written on the tracking page (#1966): announced once, by
+     * the same notification, naming the booking and nothing it says.
+     */
+    public function testAPageMessageIsAnnouncedOnceWithoutItsText(): void
+    {
+        $assetId = $this->asset('Local Saint-Georges', 'local-saint-georges');
+        $this->manager($assetId, 'gestionnaire@unite.be');
+        $booking = $this->booking($assetId, 'LOC-K7Q2MX');
+
+        $notifications = $this->createMock(NotificationService::class);
+        $notifications->expects($this->once())->method('dispatch')->with(
+            'rental.new_message',
+            $this->anything(),
+            $this->callback(static fn(array $payload): bool
+                => $payload['title'] === 'Nouveau message du locataire — Local Saint-Georges'
+                && str_contains($payload['body'], 'page de suivi de la réservation LOC-K7Q2MX')
+                && !str_contains(implode(' ', $payload), 'Jeanne'))
+        );
+
+        $this->notifier($notifications)->messageWritten($booking);
+    }
+
     public function testTheTypeIsDeclaredInTheManifest(): void
     {
         $manifest = json_decode(

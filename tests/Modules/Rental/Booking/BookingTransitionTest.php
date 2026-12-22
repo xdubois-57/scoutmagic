@@ -60,6 +60,8 @@ class BookingTransitionTest extends TestCase
         }
 
         sort($reachable);
+        // The row of « Informations demandées » stays only because the table
+        // covers every case (#1966, D2): no booking is left in it.
         $this->assertSame(['contract_sent', 'info_requested', 'proposed', 'received'], $reachable);
     }
 
@@ -72,6 +74,20 @@ class BookingTransitionTest extends TestCase
         foreach ([BookingStatus::INFO_REQUESTED, BookingStatus::PROPOSED] as $from) {
             $this->assertTrue(BookingTransition::isAllowed($from, BookingStatus::RECEIVED), $from->value);
             $this->assertSame('Remettre en attente', BookingTransition::actionLabel($from, BookingStatus::RECEIVED));
+        }
+    }
+
+    /**
+     * « Demander une précision » is gone (#1966, D2): no state leads to
+     * « Informations demandées » any more, and no button says it.
+     */
+    public function testNoStateLeadsToInformationRequestedAnyMore(): void
+    {
+        foreach (BookingStatus::cases() as $from) {
+            $this->assertNotContains(BookingStatus::INFO_REQUESTED, BookingTransition::allowedFrom($from), $from->value);
+            foreach (BookingTransition::allowedFrom($from) as $to) {
+                $this->assertNotSame('Demander une précision', BookingTransition::actionLabel($from, $to));
+            }
         }
     }
 

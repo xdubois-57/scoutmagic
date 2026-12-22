@@ -31,7 +31,6 @@ enum RenterDecision: string
 {
     case CONFIRMED = 'confirmed';
     case REFUSED = 'refused';
-    case INFO_REQUESTED = 'info_requested';
     case CANCELLED = 'cancelled';
 
     /**
@@ -48,7 +47,6 @@ enum RenterDecision: string
         return match ($status) {
             BookingStatus::CONFIRMED => self::CONFIRMED,
             BookingStatus::REFUSED => self::REFUSED,
-            BookingStatus::INFO_REQUESTED => self::INFO_REQUESTED,
             BookingStatus::CANCELLED => self::CANCELLED,
             default => null,
         };
@@ -60,7 +58,6 @@ enum RenterDecision: string
         return match ($this) {
             self::CONFIRMED => 'Votre réservation est confirmée',
             self::REFUSED => 'Votre demande de location',
-            self::INFO_REQUESTED => 'Nous avons besoin d\'une précision',
             self::CANCELLED => 'Votre réservation a été annulée',
         };
     }
@@ -76,7 +73,6 @@ enum RenterDecision: string
         return match ($this) {
             self::CONFIRMED => 'Votre réservation est confirmée.',
             self::REFUSED => 'Nous ne pouvons malheureusement pas donner suite à votre demande.',
-            self::INFO_REQUESTED => 'Nous avons besoin d\'une précision avant de vous répondre.',
             self::CANCELLED => 'Votre réservation a été annulée.',
         };
     }
@@ -91,7 +87,6 @@ enum RenterDecision: string
     public function callToAction(): ?string
     {
         return match ($this) {
-            self::INFO_REQUESTED => 'Vous pouvez nous répondre depuis votre page de suivi.',
             // The one place the billing coordinates are ever asked for
             // (§22.6): no dedicated email, and no reminder about them —
             // both are written out of the chantier. This sentence, on
@@ -134,7 +129,6 @@ enum RenterDecision: string
             self::CONFIRMED => 'Confirmer cette réservation ? Le locataire recevra la confirmation par email.',
             self::REFUSED => 'Refuser cette demande ? Les dates seront libérées et le locataire en sera informé par '
                 . 'email.',
-            self::INFO_REQUESTED => 'Demander une précision au locataire ? Il la recevra par email.',
             self::CANCELLED => 'Annuler cette réservation ? Les dates seront libérées et le locataire en sera informé '
                 . 'par email.',
         };
@@ -153,7 +147,6 @@ enum RenterDecision: string
         return match ($this) {
             self::CONFIRMED => 'Un mot au locataire (facultatif)',
             self::REFUSED => 'Dire pourquoi, si vous le souhaitez (facultatif)',
-            self::INFO_REQUESTED => 'Ce que vous souhaitez savoir',
             self::CANCELLED => "Dire pourquoi, si vous le souhaitez (facultatif)",
         };
     }

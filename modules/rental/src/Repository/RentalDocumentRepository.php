@@ -352,31 +352,7 @@ class RentalDocumentRepository implements AttachedFileRepository
      */
     public function withBookingLocked(int $bookingId, callable $work): mixed
     {
-        $ownTransaction = !$this->pdo->inTransaction();
-        if ($ownTransaction) {
-            $this->pdo->beginTransaction();
-        }
-
-        try {
-            if ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) !== 'sqlite') {
-                $lock = $this->pdo->prepare('SELECT id FROM rental_bookings WHERE id = ? FOR UPDATE');
-                $lock->execute([$bookingId]);
-                $lock->fetchAll();
-            }
-
-            $result = $work();
-
-            if ($ownTransaction) {
-                $this->pdo->commit();
-            }
-
-            return $result;
-        } catch (\Throwable $e) {
-            if ($ownTransaction) {
-                $this->pdo->rollBack();
-            }
-            throw $e;
-        }
+        return BookingLock::run($this->pdo, $bookingId, $work);
     }
 
     public function markRefused(int $id, string $reason, \DateTimeImmutable $at): bool

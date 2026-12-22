@@ -280,6 +280,14 @@ class BookingJourneyTest extends TestCase
         $this->assertSame('Le contrat reste à envoyer.', $journey->headline());
     }
 
+    /** « Demander une précision » is gone (#1966, D2): an old row reads its next step. */
+    public function testABookingLeftInformationRequestedReadsItsNextStep(): void
+    {
+        $journey = $this->journey(BookingStatus::INFO_REQUESTED, [BookingMilestones::CONTRACT_SENT => false]);
+
+        $this->assertSame('Le contrat reste à envoyer.', $journey->headline());
+    }
+
     public function testOnceDecidedTheNextThingIsTheFirstUntickedLineAfterIt(): void
     {
         $journey = $this->journey(
@@ -527,7 +535,6 @@ class BookingJourneyTest extends TestCase
     {
         return [
             'reçue' => [BookingStatus::RECEIVED, 'La demande attend votre réponse : la réservation peut être confirmée.'],
-            'précision demandée' => [BookingStatus::INFO_REQUESTED, 'Une précision a été demandée au locataire : la suite attend sa réponse.'],
             'contrat envoyé' => [BookingStatus::CONTRACT_SENT, 'Tout est prêt : la réservation peut être confirmée.'],
             'confirmée' => [BookingStatus::CONFIRMED, 'Tout est réglé : la location peut être clôturée.'],
             'refusée' => [BookingStatus::REFUSED, 'Cette demande a été refusée : elle ne peut plus changer.'],
@@ -548,9 +555,11 @@ class BookingJourneyTest extends TestCase
         $statuses = array_map(static fn(array $case): BookingStatus => $case[0], self::headlines());
         // « Proposition envoyée » is offered no more (#927, chantier §2.2):
         // a row left in it reads its next step, like a request
-        // (testABookingLeftProposedReadsItsNextStep).
+        // (testABookingLeftProposedReadsItsNextStep). Nor is « Informations
+        // demandées » (#1966, D2): an old row reads its next step too.
+        $retired = [BookingStatus::PROPOSED, BookingStatus::INFO_REQUESTED];
         $this->assertEqualsCanonicalizing(
-            array_values(array_filter(BookingStatus::cases(), static fn($s): bool => $s !== BookingStatus::PROPOSED)),
+            array_values(array_filter(BookingStatus::cases(), static fn($s): bool => !in_array($s, $retired, true))),
             array_values($statuses),
             'a status has no heading test'
         );

@@ -698,7 +698,11 @@ function scoutmagicBootstrapScheduler(
                         // `learnFrom()` runs on THIS path (a link made by the
                         // model, #720 step 6): a failed write is said in the
                         // journal here, not only in the server's log (#1221).
-                        journalService: $journalService
+                        journalService: $journalService,
+                        // Most mail is filed on THIS path: what it files
+                        // under a booking counts as unread for the unit
+                        // until somebody opens it (#1966, D7).
+                        unreadMessages: new \Modules\Rental\Repository\RentalUnreadMessageRepository($pdo)
                     ));
                 }
 

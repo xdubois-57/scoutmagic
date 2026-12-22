@@ -79,22 +79,46 @@ final class BookingAttention
         ?\Modules\Rental\Reminder\RenterDeadline $renterDeadline = null,
         ?\DateTimeImmutable $today = null,
         ?ModificationProgress $modification = null,
+        int $unreadMessages = 0,
         ?int $pendingReceivableCents = null
     ): ?self {
         $found = self::fromSteps($booking, $next, $renterDeadline, $today, $modification);
-        if ($pendingReceivableCents === null) {
-            return $found;
+        $reasons = $found->reasons ?? [];
+        $stepLines = $found->stepLines ?? [];
+
+        // Whatever else applies, and on a final booking too: a cancelled or
+        // closed stay can still write (#1966, D7).
+        $unread = self::unread($unreadMessages);
+        if ($unread !== []) {
+            $reasons[] = AttentionReason::UNREAD_MESSAGES;
+            $stepLines += $unread;
         }
 
         // Whatever else applies, and on a final booking too (#1966, D12 a).
-        $line = 'À faire : créance à ramener à ' . \Modules\Rental\Support::euros($pendingReceivableCents)
-            . ' dans les Finances';
+        if ($pendingReceivableCents !== null) {
+            $reasons[] = AttentionReason::RECEIVABLE_PENDING;
+            $stepLines[AttentionReason::RECEIVABLE_PENDING->value] = 'À faire : créance à ramener à '
+                . \Modules\Rental\Support::euros($pendingReceivableCents) . ' dans les Finances';
+        }
 
-        return new self(
-            $booking,
-            [...($found->reasons ?? []), AttentionReason::RECEIVABLE_PENDING],
-            [...($found->stepLines ?? []), AttentionReason::RECEIVABLE_PENDING->value => $line]
-        );
+        return $reasons === [] ? null : new self($booking, $reasons, $stepLines);
+    }
+
+    /**
+     * « 2 nouveaux messages du locataire », keyed by its reason's value;
+     * nothing when there is none.
+     *
+     * @return array<string, string>
+     */
+    private static function unread(int $count): array
+    {
+        if ($count <= 0) {
+            return [];
+        }
+
+        return [AttentionReason::UNREAD_MESSAGES->value => $count === 1
+            ? '1 nouveau message du locataire'
+            : $count . ' nouveaux messages du locataire'];
     }
 
     /** The status and the step put forward — `of()` without Finance. */
@@ -181,9 +205,11 @@ final class BookingAttention
     /**
      * @param RentalBooking[] $bookings
      * @param array<int, array{next: ?BookingMilestone, deadline: ?RenterDeadline,
-     *   modification?: ?ModificationProgress, pending_receivable?: ?int}> $stepsByBooking
+     *   modification?: ?ModificationProgress, unread?: int,
+     *   pending_receivable?: ?int}> $stepsByBooking
      *   keyed by booking id — the step each booking's page puts forward,
-     *   and its modification in progress
+     *   its modification in progress, its unread renter messages and its
+     *   receivable Finance has not confirmed
      * @return list<self>
      */
     public static function from(
@@ -199,6 +225,7 @@ final class BookingAttention
                 $stepsByBooking[$booking->id]['deadline'] ?? null,
                 $today,
                 $stepsByBooking[$booking->id]['modification'] ?? null,
+                $stepsByBooking[$booking->id]['unread'] ?? 0,
                 $stepsByBooking[$booking->id]['pending_receivable'] ?? null
             );
             if ($one !== null) {
@@ -217,7 +244,8 @@ final class BookingAttention
      *
      * @param RentalBooking[] $bookings
      * @param array<int, array{next: ?BookingMilestone, deadline: ?RenterDeadline,
-     *   modification?: ?ModificationProgress, pending_receivable?: ?int}> $stepsByBooking
+     *   modification?: ?ModificationProgress, unread?: int,
+     *   pending_receivable?: ?int}> $stepsByBooking
      */
     public static function countIn(
         array $bookings,

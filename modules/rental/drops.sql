@@ -122,3 +122,9 @@ DROP TABLE IF EXISTS rental_manager_signatures;
 -- carried over, and a photo stored for the old column stays a `files`
 -- row nothing points at.
 ALTER TABLE rental_incidents DROP COLUMN file_id;
+
+-- The per-person « non lus » positions of a booking's mail (#720). Unread
+-- is the whole team's since #1966 (D7): rental_booking_unread_messages
+-- holds one row per message nobody has read, and nothing reads or writes
+-- this table any more. Ids only — nothing personal is lost with it.
+DROP TABLE rental_booking_mail_reads;

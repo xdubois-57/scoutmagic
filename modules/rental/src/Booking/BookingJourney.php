@@ -213,9 +213,6 @@ final class BookingJourney
                 : "Rien n'attend de vous sur cette réservation.";
         }
 
-        if ($this->status === BookingStatus::INFO_REQUESTED) {
-            return 'Une précision a été demandée au locataire : la suite attend sa réponse.';
-        }
         return self::stepSentence($this->next, $this->holdUntil, $this->status);
     }
 

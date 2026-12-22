@@ -114,6 +114,32 @@
         </div>
     </section>
 
+    {% if can_write_to_renter|default(false) %}
+        {# « Écrire au locataire » (#1966): an e-mail of the module, with the
+           booking's reply address; no attachment — a document goes through
+           « Documents ». Posted without rental-booking.js (`data-async: off`):
+           the page comes back whole, its field empty, so a message sent once
+           cannot be sent a second time by a second click. #}
+        <section class="mb-4" aria-labelledby="write-to-renter-title">
+            <h2 class="h6" id="write-to-renter-title">Écrire au locataire</h2>
+            <form method="post" action="/mes-locations/messages/ecrire" data-write-to-renter data-async="off">
+                {{ csrf_field()|raw }}
+                <input type="hidden" name="asset_id" value="{{ asset.id }}">
+                <input type="hidden" name="booking_id" value="{{ booking.id }}">
+                <input type="hidden" name="booking_page" value="{{ booking_page.value }}">
+                <label for="write-to-renter-body" class="form-label small mb-1">Message</label>
+                <textarea class="form-control" id="write-to-renter-body" name="body" rows="4" required
+                          maxlength="{{ written_max_length }}">{{ written_draft|default('') }}</textarea>
+                <p class="small text-body-secondary mt-1 mb-2">
+                    Envoyé par e-mail à {{ booking.renterEmail }}.
+                </p>
+                <button type="submit" class="btn btn-primary btn-sm">
+                    <i class="bi bi-send" aria-hidden="true"></i> Envoyer
+                </button>
+            </form>
+        </section>
+    {% endif %}
+
     <div id="{{ boxes.mail.anchor }}">
         {# The summary of a long exchange (#1836): on demand, three sentences
            at most, never kept. Outside the panel so a refresh of the list
@@ -150,7 +176,31 @@
             {% else %}
                 <div class="d-flex flex-column gap-3" data-mail-timeline>
                     {% for entry in mail_entries %}
-                        {% if entry.message %}
+                        {% if entry.renter_message %}
+                            {# Written on the tracking page (#1966): plain text, escaped. #}
+                            {% set written = entry.renter_message %}
+                            <div class="card" data-renter-message="{{ written.id }}" data-mail-direction="received">
+                                <div class="card-body">
+                                    <div class="d-flex justify-content-between align-items-start gap-2 flex-wrap">
+                                        <div class="fw-semibold">
+                                            <span class="badge bg-body-tertiary border text-body-secondary me-1">Reçu</span>
+                                            Message depuis la page de suivi
+                                            {% if entry.unread %}<span class="badge text-bg-primary ms-1" data-new-message>Nouveau</span>{% endif %}
+                                        </div>
+                                        <span class="small text-body-secondary text-nowrap">{{ written.createdAt|datetime_fr }}</span>
+                                    </div>
+                                    <div class="mt-2" style="white-space: pre-wrap;">{{ written.body }}</div>
+                                    <div class="d-flex flex-wrap gap-2 mt-3">
+                                        {# Opening this page has just read it (D7): « Nouveau » says
+                                           what was unread until now, the toggle offers the way back. #}
+                                        {% include '@rental/management/_message_read_toggle.html.twig' with {
+                                            asset: asset, booking: booking, booking_page: booking_page,
+                                            source: 'page', message_id: written.id, unread: false,
+                                        } only %}
+                                    </div>
+                                </div>
+                            </div>
+                        {% elseif entry.message %}
                         {% set message = entry.message %}
                         {# Read in a box: received, or sent from its « Envoyés »
                            by somebody of the unit (#720). Either way the person
@@ -163,6 +213,8 @@
                                         <div class="fw-semibold">
                                             <span class="badge bg-body-tertiary border text-body-secondary me-1">{{ message.isSent() ? 'Envoyé' : 'Reçu' }}</span>
                                             {{ message.subject ?: 'Sans objet' }}
+                                            {% if entry.unread %}<span class="badge text-bg-primary ms-1" data-new-message>Nouveau</span>{% endif %}
+                                            {% if not entry.visible_to_renter %}<span class="badge bg-body-tertiary border text-body-secondary ms-1" data-not-visible-to-renter>Non visible par le locataire</span>{% endif %}
                                         </div>
                                         <div class="small text-body-secondary">{{ counterpart }}
                                             {% include '@inbound_mail/partials/sender_badge.html.twig'
@@ -205,6 +257,12 @@
                                             <i class="bi bi-envelope-open" aria-hidden="true"></i> Lire le message
                                         </button>
                                     {% endif %}
+                                    {% if not message.isSent() %}
+                                        {% include '@rental/management/_message_read_toggle.html.twig' with {
+                                            asset: asset, booking: booking, booking_page: booking_page,
+                                            source: 'inbound', message_id: message.id, unread: false,
+                                        } only %}
+                                    {% endif %}
                                     <form method="post" action="/mes-locations/courrier/detacher"
                                           data-confirm="Ce message ne concerne pas cette réservation ? Il la quitte, avec ses pièces jointes encore « Non classé », et n'y sera plus jamais rattaché automatiquement.">
                                         {{ csrf_field()|raw }}
@@ -235,8 +293,9 @@
                                                     <span class="badge bg-body-tertiary border text-body-secondary me-1">Envoyé</span>
                                                 {% endif %}
                                                 {{ sent.subject }}
+                                                {% if not entry.visible_to_renter %}<span class="badge bg-body-tertiary border text-body-secondary ms-1" data-not-visible-to-renter>Non visible par le locataire</span>{% endif %}
                                             </div>
-                                            <div class="small text-body-secondary">À {{ sent.recipient }}</div>
+                                            <div class="small text-body-secondary">À {{ sent.recipient }}{% if sent.isWritten() %} · écrit par {{ entry.author_name ?: 'un gestionnaire' }}{% endif %}</div>
                                         </div>
                                         <span class="small text-body-secondary text-nowrap">{{ sent.sentAt|datetime_fr }}</span>
                                     </div>
@@ -246,7 +305,7 @@
                                         {# The site's own text, as sent, with the tracking link
                                            masked — never the stored HTML. #}
                                         <div class="d-none mail-message-body" id="mail-message-body-sent-{{ sent.id }}">
-                                            <div style="white-space: pre-wrap;">{{ sent.displayText }}</div>
+                                            <div style="white-space: pre-wrap;">{{ sent.isWritten() ? entry.text : sent.displayText }}</div>
                                         </div>
                                     {% endif %}
 

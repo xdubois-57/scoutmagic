@@ -839,12 +839,67 @@ class RentalManagementControllerTest extends TestCase
                 $this->managerRepository
             ),
             new JournalService(new JournalRepository($this->pdo)),
-            $inbound,
-            null,
-            new \Modules\Rental\Repository\RentalMailReadRepository($this->pdo)
+            $inbound
         );
         (new \ReflectionProperty(RentalManagementController::class, 'communicationService'))
             ->setValue($this->controller, $service);
+        $this->withThread($service);
+    }
+
+    /** @var list<array{to: string, subject: string, html: string, text: string}> « Écrire au locataire » */
+    private array $writtenMails = [];
+
+    /**
+     * Wires the booking's thread (#1966, lot C), as public/index.php does,
+     * over a transport that records what it is handed — or refuses it.
+     */
+    private function withThread(
+        ?\Modules\Rental\Service\RentalCommunicationService $communication = null,
+        bool $transportFails = false
+    ): \Modules\Rental\Service\RentalThreadService {
+        $log = new \Modules\Rental\Repository\RentalSentEmailRepository($this->pdo, $this->encryption);
+        $transport = $this->createStub(\Core\Mail\MailService::class);
+        $transport->method('send')->willReturnCallback(
+            function (string $to, string $subject, string $html, string $text) use ($transportFails): void {
+                if ($transportFails) {
+                    throw new \Core\Mail\MailException('SMTP 421');
+                }
+                $this->writtenMails[] = ['to' => $to, 'subject' => $subject, 'html' => $html, 'text' => $text];
+            }
+        );
+        $journal = new JournalService(new JournalRepository($this->pdo));
+        $thread = new \Modules\Rental\Service\RentalThreadService(
+            new \Modules\Rental\Repository\RentalRenterMessageRepository($this->pdo, $this->encryption),
+            new \Modules\Rental\Repository\RentalUnreadMessageRepository($this->pdo),
+            $log,
+            $this->bookingRepository,
+            new \Modules\Rental\Service\RentalBookingMailService(
+                $transport,
+                \Tests\Core\Mail\Template\EmailTemplateRendererFactory::shippedOnlyForModule($this->twig, 'rental'),
+                new SettingService(new SettingRepository($this->pdo)),
+                $journal,
+                sentEmails: $log
+            ),
+            $journal,
+            $communication
+        );
+        (new \ReflectionProperty(RentalManagementController::class, 'threadService'))
+            ->setValue($this->controller, $thread);
+        (new \ReflectionProperty(RentalManagementController::class, 'sentEmails'))
+            ->setValue($this->controller, $log);
+
+        return $thread;
+    }
+
+    /** What the consumer does when inbound mail files a received message (#1966, D7). */
+    private function filedUnread(RentalBooking $booking, int $messageId): void
+    {
+        (new \Modules\Rental\Repository\RentalUnreadMessageRepository($this->pdo))->markUnread(
+            $booking->id,
+            \Modules\Rental\Mail\MessageSource::INBOUND,
+            $messageId,
+            new \DateTimeImmutable()
+        );
     }
 
     // ── « Courrier », one booking's own mail (#720) ─────────────────────
@@ -868,6 +923,8 @@ class RentalManagementControllerTest extends TestCase
         $theirs = $this->createBooking($this->otherAssetId, 'LOC-K7Q2MX');
         $mail->link(8, 'rental', $theirs->reference);
         $mail->link(9, 'rental', $mine->reference);
+        $this->filedUnread($theirs, 8);
+        $this->filedUnread($mine, 9);
 
         return [$mail, $mine, $theirs];
     }
@@ -2202,9 +2259,9 @@ class RentalManagementControllerTest extends TestCase
         $this->assertNotSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
     }
 
-    // ── « Non lus », per person (#720) ──────────────────────────────────
+    // ── « Non lus », for the whole unit (#720, #1966 D7) ────────────────
 
-    public function testTheCourrierChipCountsWhatWasFiledSinceThePersonLastLooked(): void
+    public function testTheCourrierChipCountsWhatNobodyOfTheUnitHasOpened(): void
     {
         [$mail, $mine] = $this->mailAcrossTwoAssets();
 
@@ -2217,19 +2274,39 @@ class RentalManagementControllerTest extends TestCase
         $this->assertStringContainsString('<span>Courrier</span>', $this->dashboardOf($mine));
 
         $mail->link(7, 'rental', $mine->reference);
+        $this->filedUnread($mine, 7);
         $this->assertStringContainsString('<span>Courrier (1)</span>', $this->dashboardOf($mine));
     }
 
-    public function testReadingIsEachPersonsOwn(): void
+    public function testReadingIsTheWholeUnits(): void
     {
         [, $mine] = $this->mailAcrossTwoAssets();
         $this->filePage(BookingPage::MAIL, 'local-saint-georges', $mine->id);
 
-        // A second manager of the same hall still has the message to read.
+        // A second manager of the same hall: a colleague already read it.
         $this->addManager($this->assetId, 'second@test.be');
         AuthSession::login(2, 'second@test.be', 'identified');
 
-        $this->assertStringContainsString('<span>Courrier (1)</span>', $this->dashboardOf($mine));
+        $this->assertStringContainsString('<span>Courrier</span>', $this->dashboardOf($mine));
+    }
+
+    /**
+     * Opening the page reads its messages, yet the page that opened them
+     * still says which ones were new: it reads them before marking them.
+     * The next opening has nothing new to show.
+     */
+    public function testTheOpeningPageStillSaysWhatWasNew(): void
+    {
+        [, $mine] = $this->mailAcrossTwoAssets();
+
+        $first = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $mine->id)->getBody();
+        $this->assertSame(1, substr_count($first, 'data-new-message'));
+        // Already read for the unit: the way back is the one offered.
+        $this->assertStringContainsString('Marquer comme non lu', $first);
+        $this->assertStringNotContainsString('Marquer comme lu', $first);
+
+        $again = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $mine->id)->getBody();
+        $this->assertStringNotContainsString('data-new-message', $again);
     }
 
     public function testTheOverviewListsTheBookingsWithNewMessages(): void
@@ -2252,6 +2329,187 @@ class RentalManagementControllerTest extends TestCase
         $body = (string) $this->overview('local-saint-georges')->getBody();
 
         $this->assertMatchesRegularExpression('#data-unread-badge>\s*<i class="bi bi-envelope" aria-hidden="true"></i>\s*1<span class="visually-hidden"> nouveau message</span>#', $body);
+    }
+
+    // ── « Écrire au locataire » and « Marquer comme lu » (#1966, lot C) ──
+
+    public function testTheAssetsManagerWritesToTheRenter(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $this->withThread();
+
+        $response = $this->post('/mes-locations/messages/ecrire', 'writeToRenter', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'booking_page' => 'mail',
+            'body' => 'Les clés sont chez le voisin.',
+        ]);
+
+        $this->assertStringEndsWith('/courrier', (string) $response->getHeaders()['Location']);
+        $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertCount(1, $this->writtenMails);
+        $this->assertStringContainsString('Les clés sont chez le voisin.', $this->writtenMails[0]['text']);
+        $page = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id)->getBody();
+        $this->assertStringContainsString('Les clés sont chez le voisin.', $page);
+        $this->assertStringContainsString('écrit par', $page);
+        // The form posts as a page, which comes back with its field empty:
+        // a message sent once is not on screen to be sent twice.
+        $this->assertStringContainsString('data-write-to-renter data-async="off"', $page);
+    }
+
+    public function testAManagerOfAnotherAssetCannotWriteToThisRenter(): void
+    {
+        $this->addManager($this->otherAssetId, 'autre@test.be');
+        AuthSession::login(3, 'autre@test.be', 'identified');
+        $booking = $this->createBooking();
+        $this->withThread();
+
+        foreach ([$this->assetId, $this->otherAssetId] as $assetId) {
+            $response = $this->post('/mes-locations/messages/ecrire', 'writeToRenter', [
+                'asset_id' => (string) $assetId,
+                'booking_id' => (string) $booking->id,
+                'body' => 'Bonjour',
+            ]);
+            $this->assertSame(404, $response->getStatusCode());
+        }
+        $this->assertSame([], $this->writtenMails);
+    }
+
+    public function testWritingWithoutAValidCsrfTokenSendsNothing(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $this->withThread();
+
+        $this->post('/mes-locations/messages/ecrire', 'writeToRenter', [
+            '_csrf_token' => 'forged',
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'body' => 'Bonjour',
+        ]);
+
+        $this->assertSame(
+            \Core\Http\Controller\AbstractController::SESSION_EXPIRED_MESSAGE,
+            \Core\Http\FlashMessage::get()['message'] ?? null
+        );
+        $this->assertSame([], $this->writtenMails);
+    }
+
+    public function testARefusedMessageComesBackInTheComposer(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $this->withThread();
+        $tooLong = 'Les clés sont chez le voisin. '
+            . str_repeat('x', \Modules\Rental\Service\RentalThreadService::MAX_WRITTEN_LENGTH);
+
+        $this->post('/mes-locations/messages/ecrire', 'writeToRenter', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'booking_page' => 'mail',
+            'body' => $tooLong,
+        ]);
+
+        $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertSame([], $this->writtenMails);
+        $page = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id)->getBody();
+        $this->assertMatchesRegularExpression(
+            '#id="write-to-renter-body"[^>]*>Les clés sont chez le voisin\. x#',
+            $page
+        );
+        // Read once: the next visit shows an empty field again.
+        $again = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id)->getBody();
+        $this->assertDoesNotMatchRegularExpression('#id="write-to-renter-body"[^>]*>Les clés#', $again);
+    }
+
+    public function testAFailedSendIsSaidAndKeptForRenvoyer(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $this->withThread(null, transportFails: true);
+
+        $this->post('/mes-locations/messages/ecrire', 'writeToRenter', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'body' => 'Bonjour',
+        ]);
+
+        $flash = \Core\Http\FlashMessage::get();
+        $this->assertSame('error', $flash['type'] ?? null);
+        $this->assertStringContainsString('renvoyer', (string) ($flash['message'] ?? ''));
+        $page = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $booking->id)->getBody();
+        $this->assertStringContainsString('Non envoyé', $page);
+    }
+
+    public function testMarkingUnreadPutsTheMessageBackForTheWholeUnit(): void
+    {
+        [, $mine] = $this->mailAcrossTwoAssets();
+        $this->filePage(BookingPage::MAIL, 'local-saint-georges', $mine->id);
+
+        $response = $this->post('/mes-locations/messages/marquer-non-lu', 'markMessageUnread', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $mine->id,
+            'booking_page' => 'mail',
+            'source' => 'inbound',
+            'message_id' => '9',
+        ]);
+
+        // Back to the dashboard: Courrier would read it again on opening.
+        $this->assertStringEndsWith('/reservations/' . $mine->id, (string) $response->getHeaders()['Location']);
+        $this->addManager($this->assetId, 'second@test.be');
+        AuthSession::login(2, 'second@test.be', 'identified');
+        $this->assertStringContainsString('<span>Courrier (1)</span>', $this->dashboardOf($mine));
+
+        $this->post('/mes-locations/messages/marquer-lu', 'markMessageRead', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $mine->id,
+            'source' => 'inbound',
+            'message_id' => '9',
+        ]);
+        $this->assertStringContainsString('<span>Courrier</span>', $this->dashboardOf($mine));
+
+        // Posted as a page, not by rental-booking.js: the script would load
+        // Courrier again in place, and opening it reads everything again.
+        $page = (string) $this->filePage(BookingPage::MAIL, 'local-saint-georges', $mine->id)->getBody();
+        $this->assertMatchesRegularExpression(
+            '#action="/mes-locations/messages/marquer-non-lu"\s+data-async="off">#',
+            $page
+        );
+    }
+
+    public function testAMessageOfAnotherBookingIsNotThisOnesToMark(): void
+    {
+        [, $mine] = $this->mailAcrossTwoAssets();
+
+        // Message 8 is filed under the other asset's booking.
+        $this->post('/mes-locations/messages/marquer-non-lu', 'markMessageUnread', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $mine->id,
+            'source' => 'inbound',
+            'message_id' => '8',
+        ]);
+
+        $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertSame(
+            ['inbound:9'],
+            (new \Modules\Rental\Repository\RentalUnreadMessageRepository($this->pdo))->unreadKeys($mine->id)
+        );
+    }
+
+    public function testAnUnreadMessageOnACancelledBookingPutsItOnTheListToDealWith(): void
+    {
+        [, $mine] = $this->mailAcrossTwoAssets();
+        $this->bookingRepository->setStatus($mine->id, BookingStatus::CANCELLED, new \DateTimeImmutable());
+
+        $body = (string) $this->overview('local-saint-georges')->getBody();
+
+        $this->assertStringContainsString('1 nouveau message du locataire', $body);
+        $this->filePage(BookingPage::MAIL, 'local-saint-georges', $mine->id);
+        $this->assertStringNotContainsString(
+            'nouveau message du locataire',
+            (string) $this->overview('local-saint-georges')->getBody()
+        );
     }
 
     private function dashboardOf(RentalBooking $booking): string
@@ -2412,7 +2670,11 @@ class RentalManagementControllerTest extends TestCase
         AuthSession::login(1, 'nobody@test.be', 'identified');
 
         $actions = [
-            ['/mes-locations/statut', 'changeStatus', ['status' => 'info_requested']],
+            ['/mes-locations/statut', 'changeStatus', ['status' => 'refused']],
+            // « Écrire au locataire » and the unit-wide « lu » (#1966, lot C).
+            ['/mes-locations/messages/ecrire', 'writeToRenter', ['body' => 'Bonjour']],
+            ['/mes-locations/messages/marquer-lu', 'markMessageRead', ['source' => 'page', 'message_id' => '1']],
+            ['/mes-locations/messages/marquer-non-lu', 'markMessageUnread', ['source' => 'page', 'message_id' => '1']],
             ['/mes-locations/option', 'placeOption', ['until' => '2027-06-01T18:00']],
             ['/mes-locations/commentaire', 'addComment', ['body' => 'Interne']],
             [
@@ -2475,7 +2737,7 @@ class RentalManagementControllerTest extends TestCase
             '_csrf_token' => 'forged',
             'asset_id' => (string) $this->assetId,
             'booking_id' => (string) $booking->id,
-            'status' => 'info_requested',
+            'status' => 'refused',
         ]);
 
         $this->assertSame(302, $response->getStatusCode());
@@ -2509,7 +2771,7 @@ class RentalManagementControllerTest extends TestCase
         $response = $this->post('/mes-locations/statut', 'changeStatus', [
             'asset_id' => (string) $this->assetId,
             'booking_id' => (string) $foreign->id,
-            'status' => 'info_requested',
+            'status' => 'refused',
         ]);
 
         $this->assertSame(404, $response->getStatusCode());
@@ -2532,11 +2794,11 @@ class RentalManagementControllerTest extends TestCase
         $response = $this->post('/mes-locations/statut', 'changeStatus', [
             'asset_id' => (string) $this->assetId,
             'booking_id' => (string) $booking->id,
-            'status' => 'info_requested',
+            'status' => 'refused',
         ]);
 
         $this->assertSame(302, $response->getStatusCode());
-        $this->assertSame(BookingStatus::INFO_REQUESTED, $this->bookingRepository->findById($booking->id)?->status);
+        $this->assertSame(BookingStatus::REFUSED, $this->bookingRepository->findById($booking->id)?->status);
     }
 
     /**
@@ -2685,11 +2947,14 @@ class RentalManagementControllerTest extends TestCase
     {
         $this->loginAsManager();
         $booking = $this->bookingOwedFor();
+        // « Remettre en attente » from a past proposal: the one ordinary
+        // move left before a decision (#1966, D2).
+        $this->bookingRepository->setStatus($booking->id, BookingStatus::PROPOSED, new \DateTimeImmutable());
 
         $this->post('/mes-locations/statut', 'changeStatus', [
             'asset_id' => (string) $this->assetId,
             'booking_id' => (string) $booking->id,
-            'status' => 'info_requested',
+            'status' => 'received',
         ]);
 
         $this->assertStringNotContainsString(
@@ -2799,11 +3064,7 @@ class RentalManagementControllerTest extends TestCase
         // to ignore the ones that are.
         $this->loginAsManager();
         $booking = $this->createBooking();
-        $this->post('/mes-locations/statut', 'changeStatus', [
-            'asset_id' => (string) $this->assetId,
-            'booking_id' => (string) $booking->id,
-            'status' => 'info_requested',
-        ]);
+        $this->bookingRepository->setStatus($booking->id, BookingStatus::PROPOSED, new \DateTimeImmutable());
         $this->renterEmails = [];
 
         $this->post('/mes-locations/statut', 'changeStatus', [
@@ -3367,7 +3628,7 @@ class RentalManagementControllerTest extends TestCase
         $this->post('/mes-locations/statut', 'changeStatus', [
             'asset_id' => (string) $this->assetId,
             'booking_id' => (string) $booking->id,
-            'status' => 'info_requested',
+            'status' => 'refused',
         ]);
 
         $body = (string) $this->bookingPage('local-saint-georges', $booking->id)->getBody();
@@ -3380,7 +3641,7 @@ class RentalManagementControllerTest extends TestCase
         // the status change is rendered under its French label, with the
         // move it made, by the same partial Camps uses.
         $this->assertStringContainsString('Statut', $body);
-        $this->assertStringContainsString('Informations demand', $body);
+        $this->assertStringContainsString('Refus', $body);
         $this->assertStringContainsString('audit-rental_booking-' . $booking->id, $body);
     }
 

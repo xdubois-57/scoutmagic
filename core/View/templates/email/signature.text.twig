@@ -8,7 +8,8 @@
     link on two lines.
 
     « Et maintenant ? » comes first when the sending code supplies one
-    (`next_step`, optional `next_step_link`), as in base.html.twig. -#}
+    (`next_step`, optional `next_step_link`), as in base.html.twig, then
+    how to answer (`reply_call`, issue #1966). -#}
 {% if next_step is defined and next_step %}
 Et maintenant ?
 {{ next_step }}
@@ -16,6 +17,10 @@ Et maintenant ?
 {% endif %}
 {% if next_step_link is defined and next_step_link %}{{ next_step_link_label is defined and next_step_link_label ? next_step_link_label ~ ' : ' : '' }}{{ next_step_link }}
 {% endif %}
+
+{% endif %}
+{% if reply_call is defined and reply_call %}
+{{ reply_call }}
 
 {% endif %}
 Bien à vous,

@@ -17,7 +17,9 @@ use Core\Service\DateInput;
 use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Booking\RenterDecision;
 use Modules\Rental\Booking\RenterNextStep;
+use Modules\Rental\Mail\ReplyCall;
 use Modules\Rental\Mail\SentEmail;
+use Modules\Rental\Mail\WrittenBy;
 use Modules\Rental\Repository\RentalAsset;
 use Modules\Rental\Repository\RentalSentEmailRepository;
 
@@ -42,6 +44,10 @@ class RentalBookingMailService
 {
     /** Who an anonymous request's acknowledgement greets (sendAcknowledgement()). */
     public const ANONYMOUS_RENTER_NAME = 'Madame, Monsieur';
+
+    /** « Écrire au locataire » refused because its words could not be kept (deliverWritten()). */
+    public const WRITTEN_NOT_KEPT = 'Le message n\'a pas pu être enregistré : il n\'a pas été envoyé. '
+        . 'Réessayez dans un instant.';
 
     public function __construct(
         private MailService $mailService,
@@ -100,7 +106,8 @@ class RentalBookingMailService
         array $attachments,
         string $messageId,
         ?string $trackingToken,
-        ?int $retrying = null
+        ?int $retrying = null,
+        ?WrittenBy $writtenBy = null
     ): void {
         try {
             $this->mailService->send(
@@ -123,7 +130,8 @@ class RentalBookingMailService
                 $messageId,
                 $trackingToken,
                 SentEmail::STATUS_FAILED,
-                $retrying
+                $retrying,
+                $writtenBy
             );
 
             throw $e;
@@ -137,8 +145,84 @@ class RentalBookingMailService
             $messageId,
             $trackingToken,
             SentEmail::STATUS_SENT,
-            $retrying
+            $retrying,
+            $writtenBy
         );
+    }
+
+    /**
+     * `deliver()` for « Écrire au locataire » (#1966, D3), in the other
+     * order: **the row first, then the e-mail**. An automatic e-mail can be
+     * written again from the booking; a person's words cannot, and the row
+     * is the only place they, their author and their entry in both threads
+     * live. So the row is written — as being sent — before anything leaves,
+     * and a row that cannot be written refuses the message with nothing
+     * sent. The delivery then updates that same row, sent or failed; should
+     * that update fail, the row reads as failed once its claim is stale
+     * (`SentEmail::failed()`), and « Renvoyer » is offered rather than the
+     * message being lost.
+     *
+     * @param (\Closure(): void)|null $admit see `sendWrittenMessage()`
+     * @throws RentalException refused by `$admit`, or the row could not be written
+     * @throws \Throwable whatever MailService throws, once recorded
+     */
+    private function deliverWritten(
+        RentalBooking $booking,
+        RenderedEmail $email,
+        string $messageId,
+        ?string $trackingToken,
+        WrittenBy $writtenBy,
+        ?\Closure $admit
+    ): void {
+        $sentEmails = $this->sentEmails;
+        if ($sentEmails === null) {
+            throw new RentalException(self::WRITTEN_NOT_KEPT);
+        }
+
+        try {
+            $id = $sentEmails->withBookingLocked(
+                $booking->id,
+                function () use ($sentEmails, $admit, $booking, $email, $messageId, $trackingToken, $writtenBy): int {
+                    if ($admit !== null) {
+                        $admit();
+                    }
+
+                    return $sentEmails->record(
+                        $booking->id,
+                        SentEmail::KIND_WRITTEN,
+                        $booking->renterEmail,
+                        $email->subject,
+                        $this->masked($booking, $email->bodyText, $trackingToken, false),
+                        $this->masked($booking, $email->bodyHtml, $trackingToken, true),
+                        [],
+                        $messageId,
+                        SentEmail::STATUS_SENDING,
+                        new \DateTimeImmutable(),
+                        $writtenBy
+                    );
+                }
+            );
+        } catch (RentalException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            try {
+                $this->journal->log(
+                    'rental',
+                    'rental_written_message_not_kept',
+                    'error',
+                    'Un message écrit au locataire de ' . $booking->reference
+                        . ' n\'a pas pu être enregistré ; il n\'a pas été envoyé ('
+                        . (new \ReflectionClass($e))->getShortName() . ').',
+                    ['booking_id' => $booking->id]
+                );
+            } catch (\Throwable) {
+                // The manager is told below either way.
+            }
+
+            throw new RentalException(self::WRITTEN_NOT_KEPT);
+        }
+
+        $this->deliver($booking, SentEmail::KIND_WRITTEN, $email, [], $messageId, $trackingToken, $id, $writtenBy);
     }
 
     /**
@@ -155,7 +239,8 @@ class RentalBookingMailService
         string $messageId,
         ?string $trackingToken,
         string $status,
-        ?int $retrying = null
+        ?int $retrying = null,
+        ?WrittenBy $writtenBy = null
     ): void {
         if ($this->sentEmails === null) {
             return;
@@ -184,7 +269,8 @@ class RentalBookingMailService
                 self::documentIdsOf($attachments),
                 $messageId,
                 $status,
-                new \DateTimeImmutable()
+                new \DateTimeImmutable(),
+                $writtenBy
             );
         } catch (\Throwable) {
             try {
@@ -289,14 +375,20 @@ class RentalBookingMailService
             $attachments[] = $file + ['document_id' => $documentId];
         }
 
+        // How to answer is the route of THIS attempt, not the first one's:
+        // the signed reply address may have appeared or gone since (D5).
+        $repliesReachTheThread = $this->replyAddressFor($booking) !== null;
         $email = new RenderedEmail(
             $sent->subject,
-            str_replace(
-                SentEmail::MASKED_LINK,
-                htmlspecialchars($link, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
-                $sent->bodyHtml
+            ReplyCall::retarget(
+                str_replace(
+                    SentEmail::MASKED_LINK,
+                    htmlspecialchars($link, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+                    $sent->bodyHtml
+                ),
+                $repliesReachTheThread
             ),
-            str_replace(SentEmail::MASKED_LINK, $link, $sent->bodyText)
+            ReplyCall::retarget(str_replace(SentEmail::MASKED_LINK, $link, $sent->bodyText), $repliesReachTheThread)
         );
 
         // Claimed before it goes, by a conditional write: of two clicks —
@@ -892,6 +984,55 @@ class RentalBookingMailService
     }
 
     /**
+     * « Écrire au locataire » (#1966, D3): what a manager wrote, as an
+     * e-mail of the module — the reference in the subject, the signed reply
+     * address, the tracking link and the frame of every other e-mail — and
+     * recorded in the booking's log with its author and the words alone,
+     * so both sides' threads show it as written.
+     *
+     * No attachment, by decision. Whether it went out is the caller's to
+     * say: a failure is recorded (« Non envoyé », « Renvoyer ») and
+     * re-thrown, like every e-mail a manager waits on.
+     *
+     * **Kept before it is sent** (`deliverWritten()`): the log is the only
+     * copy of these words, their author and their place in the thread, so
+     * a message that cannot be kept is not sent at all.
+     *
+     * @param (\Closure(): void)|null $admit run under the booking's lock just
+     *     before the message's row is written — the caller's ceiling, which
+     *     refuses by throwing a RentalException
+     * @throws RentalException in French: refused by `$admit`, or not kept, and so not sent
+     * @throws \Throwable whatever MailService throws, once recorded
+     */
+    public function sendWrittenMessage(
+        RentalBooking $booking,
+        RentalAsset $asset,
+        WrittenBy $writtenBy,
+        string $authorName,
+        ?string $trackingToken,
+        ?\Closure $admit = null
+    ): void {
+        $email = $this->renderFor($booking, $asset, SentEmail::KIND_WRITTEN, [
+            'written_message' => $writtenBy->text,
+            'author_name' => $authorName,
+            'tracking_url' => $trackingToken !== null && $trackingToken !== ''
+                ? $this->trackingUrl($booking, $trackingToken)
+                : '',
+        ]);
+
+        $this->deliverWritten($booking, $email, $this->messageIdFor($booking), $trackingToken, $writtenBy, $admit);
+
+        // The reference, never the words nor who they went to.
+        $this->journal->log(
+            'rental',
+            'rental_message_sent',
+            'info',
+            'Message écrit au locataire envoyé pour ' . $booking->reference,
+            ['booking_id' => $booking->id]
+        );
+    }
+
+    /**
      * The renter's new tracking link, after a manager regenerated it.
      *
      * Its own message rather than a second acknowledgement: « Nous avons
@@ -1036,7 +1177,8 @@ class RentalBookingMailService
         $email = $this->emailTemplateRenderer->render(
             $templateId,
             $context + $this->acceptedConditionsNote($booking, $asset, $templateId)
-            + $this->nextStepContext($booking, $asset, $templateId, $context, $nextStep) + [
+            + $this->nextStepContext($booking, $asset, $templateId, $context, $nextStep)
+            + $this->replyCallContext($templateId, $booking) + [
                 'reference' => $booking->reference,
                 'asset_name' => $asset->name,
                 'renter_name' => $booking->renterName,
@@ -1126,6 +1268,27 @@ class RentalBookingMailService
                 default => 'Ouvrir ma page de suivi',
             },
         ];
+    }
+
+    /**
+     * How the renter answers (#1966, D5), in the frame of every e-mail
+     * that goes to them (email/base.html.twig), so a reworded body cannot
+     * drop it: by this e-mail or their page when this very e-mail carries
+     * the booking's signed reply address, by their page alone otherwise —
+     * a reply that lands where nobody reads it from the booking is worse
+     * than no invitation (`ReplyCall::repliesReachTheThread()`).
+     *
+     * @return array{reply_call?: string}
+     */
+    private function replyCallContext(string $templateId, RentalBooking $booking): array
+    {
+        if (!in_array($templateId, self::RENTER_TEMPLATES, true)
+            && !in_array($templateId, ['rental.tracking_link', SentEmail::KIND_WRITTEN], true)
+        ) {
+            return [];
+        }
+
+        return ['reply_call' => ReplyCall::sentence($this->replyAddressFor($booking) !== null)];
     }
 
     /**

@@ -138,7 +138,7 @@ class ModuleManifestTest extends TestCase
      *
      * 1.42.0 announces a message filed under a booking
      * (`rental.new_message`) and counts, per person, what they have not
-     * read yet (`rental_booking_mail_reads`) (#720, step 7).
+     * read yet (`rental_booking_mail_reads`, dropped in 1.62.0) (#720, step 7).
      *
      * 1.43.0 keeps what the site sent the renter, sent or failed, with
      * « Renvoyer » (`rental_booking_sent_emails`) (#720, step 2).
@@ -211,10 +211,16 @@ class ModuleManifestTest extends TestCase
      * 1.61.0 names a superadmin's comments, ticked steps, modifications and
      * the module's other authored actions by their account, never a member
      * (#1418).
+     *
+     * 1.62.0 keeps the renter's messages from their tracking page
+     * (`rental_booking_renter_messages`), « Écrire au locataire » with its
+     * author, and a « lu » state for the whole unit
+     * (`rental_booking_unread_messages`) in place of the per-person one;
+     * « Demander une précision » is gone (#1966, lot C).
      */
     public function testTheVersionIncludesPortableUnicodePdfs(): void
     {
-        $this->assertSame('1.61.0', $this->manifest->version);
+        $this->assertSame('1.62.0', $this->manifest->version);
     }
 
     /**

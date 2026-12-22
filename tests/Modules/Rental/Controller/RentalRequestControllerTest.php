@@ -1831,6 +1831,113 @@ class RentalRequestControllerTest extends TestCase
         $this->assertSame('ASBL Les Tilleuls', $billing['name']);
     }
 
+    // ── « Envoyer un message » from the tracking page (#1966, lot C) ────
+
+    private function withThread(): void
+    {
+        $journal = new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo));
+        $log = new \Modules\Rental\Repository\RentalSentEmailRepository($this->pdo, $this->encryption);
+        (new \ReflectionProperty(RentalRequestController::class, 'threadService'))->setValue(
+            $this->controller,
+            new \Modules\Rental\Service\RentalThreadService(
+                new \Modules\Rental\Repository\RentalRenterMessageRepository($this->pdo, $this->encryption),
+                new \Modules\Rental\Repository\RentalUnreadMessageRepository($this->pdo),
+                $log,
+                $this->bookingRepository,
+                $this->createStub(\Modules\Rental\Service\RentalBookingMailService::class),
+                $journal
+            )
+        );
+    }
+
+    /** @return list<string> what the renter wrote, as stored */
+    private function renterMessages(int $bookingId): array
+    {
+        return array_map(
+            static fn(\Modules\Rental\Mail\RenterMessage $m): string => $m->body,
+            (new \Modules\Rental\Repository\RentalRenterMessageRepository($this->pdo, $this->encryption))
+                ->findForBooking($bookingId)
+        );
+    }
+
+    public function testTheRenterWritesToTheUnitFromTheirPage(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $this->withThread();
+
+        $response = $this->postToTracking('sendMessage', $bookingId, $token, ['body' => 'Peut-on arriver à 17h ?']);
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('/locations/suivi/' . $bookingId . '/' . $token, $response->getHeaders()['Location']);
+        $this->assertSame(['Peut-on arriver à 17h ?'], $this->renterMessages($bookingId));
+        $unread = (new \Modules\Rental\Repository\RentalUnreadMessageRepository($this->pdo))->countsFor([$bookingId]);
+        $this->assertSame([$bookingId => 1], $unread);
+    }
+
+    public function testARegeneratedTokenOrAnotherBookingsTokenWritesNothing(): void
+    {
+        $this->createAsset();
+        [$bookingId, $oldToken] = $this->submitAndTrack();
+        $assetId = (int) $this->bookingRepository->findById($bookingId)?->assetId;
+        $other = $this->bookingRepository->create(
+            $assetId, 'LOC-W9Y8X7', '2027-08-01', '2027-08-04', 1, 20, null,
+            ['name' => 'Paul Durand', 'email' => 'paul@example.be', 'phone' => null, 'organisation' => null,
+                'purpose' => null, 'comment' => null],
+            null, null, null, 'v1', str_repeat('0', 64), 'v1', str_repeat('0', 64),
+            new \DateTimeImmutable('2027-01-01 10:00:00')
+        );
+        [$otherId, $otherToken] = [$other['id'], $other['tracking_token']];
+        $this->withThread();
+        $this->bookingRepository->regenerateTrackingToken($bookingId);
+
+        $this->assertSame(404, $this->postToTracking('sendMessage', $bookingId, $oldToken, ['body' => 'Bonjour'])
+            ->getStatusCode());
+        $this->assertSame(404, $this->postToTracking('sendMessage', $bookingId, $otherToken, ['body' => 'Bonjour'])
+            ->getStatusCode());
+        $this->assertSame([], $this->renterMessages($bookingId));
+        $this->assertSame([], $this->renterMessages($otherId));
+    }
+
+    public function testAMessageWithoutAValidCsrfTokenIsRefused(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $this->withThread();
+
+        $response = $this->postToTracking('sendMessage', $bookingId, $token, [
+            '_csrf_token' => 'forged',
+            'body' => 'Bonjour',
+        ]);
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame([], $this->renterMessages($bookingId));
+    }
+
+    public function testACancelledBookingStillTakesAMessageWhileItsLinkWorks(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $this->withThread();
+        $this->bookingRepository->setStatus($bookingId, \Modules\Rental\Booking\BookingStatus::CANCELLED, new \DateTimeImmutable());
+
+        $this->postToTracking('sendMessage', $bookingId, $token, ['body' => 'Et notre acompte ?']);
+
+        $this->assertSame(['Et notre acompte ?'], $this->renterMessages($bookingId));
+    }
+
+    public function testAMessageOverTwoThousandCharactersIsRefusedAndSaid(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $this->withThread();
+
+        $this->postToTracking('sendMessage', $bookingId, $token, ['body' => str_repeat('a', 2001)]);
+
+        $this->assertSame([], $this->renterMessages($bookingId));
+        $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+    }
+
     /**
      * The renter cannot empty what the contract needs from their side
      * either (#1944): the same rule as the request form.
@@ -2207,6 +2314,7 @@ class RentalRequestControllerTest extends TestCase
 
         $path = '/locations/suivi/' . $bookingId . '/' . $token . '/' . match ($action) {
             'saveBillingIdentity' => 'facturation',
+            'sendMessage' => 'message',
             default => 'contrat',
         };
 
