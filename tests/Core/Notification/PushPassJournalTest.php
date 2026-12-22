@@ -407,7 +407,7 @@ class PushPassJournalTest extends TestCase
             $userId,
             'https://93.184.216.34/' . $name,
             \Base64Url\Base64Url::encode(str_repeat("\x01", 16)),
-            \Base64Url\Base64Url::encode("\x04" . str_repeat("\x02", 64))
+            \Tests\Support\PushKeys::p256dh()
         );
     }
 

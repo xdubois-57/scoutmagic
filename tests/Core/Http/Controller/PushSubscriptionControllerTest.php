@@ -104,7 +104,7 @@ class PushSubscriptionControllerTest extends TestCase
     /** A browser's `p256dh` key: an uncompressed point, 65 octets from `0x04`. */
     private static function p256dhKey(): string
     {
-        return \Base64Url\Base64Url::encode("\x04" . str_repeat("\x02", 64));
+        return \Tests\Support\PushKeys::p256dh();
     }
 
     /**
@@ -149,7 +149,7 @@ class PushSubscriptionControllerTest extends TestCase
     public static function unusableKeys(): array
     {
         $auth = \Base64Url\Base64Url::encode(str_repeat("\x01", 16));
-        $point = \Base64Url\Base64Url::encode("\x04" . str_repeat("\x02", 64));
+        $point = \Tests\Support\PushKeys::p256dh();
 
         return [
             'auth is not base64url' => ['not base64 !!', $point],

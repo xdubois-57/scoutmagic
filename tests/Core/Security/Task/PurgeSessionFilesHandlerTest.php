@@ -24,8 +24,8 @@ use Tests\DatabaseTestHelper;
 /**
  * Issue #1537: PHP's own collector often never empties the session
  * directory, and every cookieless request leaves a file there — so this
- * task does: files past the cookie's lifetime, empty files past a day,
- * bounded per pass.
+ * task does: files past the cookie's lifetime, passing files (empty, or a
+ * visit's own keys only, issue #1918) past a day, bounded per pass.
  */
 #[Group('database')]
 class PurgeSessionFilesHandlerTest extends TestCase
@@ -61,10 +61,93 @@ class PurgeSessionFilesHandlerTest extends TestCase
         @rmdir($this->directory);
     }
 
+    /** @return array<string, array{string}> */
+    public static function passing(): array
+    {
+        return [
+            'the CSRF token a page view writes' => ['_csrf_token|s:64:"' . str_repeat('a', 64) . '";'],
+            'and the page to return to after signing in' => [
+                '_login_return|s:13:"/members/|;"x";_csrf_token|s:64:"' . str_repeat('b', 64) . '";',
+            ],
+            'a flash message never shown' => [
+                '_flash_message|a:2:{s:4:"type";s:5:"error";s:7:"message";s:9:"Expiré !";}'
+                . '_csrf_token|s:64:"' . str_repeat('c', 64) . '";',
+            ],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('passing')]
+    public function testAVisitThatLeftOnlyItsOwnKeysGoesAfterADay(string $data): void
+    {
+        $old = $this->file('sess_old', $data, PurgeSessionFilesHandler::PASSING_FILE_MAX_AGE_SECONDS + 60);
+        $fresh = $this->file('sess_new', $data, 3600);
+
+        (new PurgeSessionFilesHandler($this->directory))->purge($this->now);
+
+        $this->assertFileDoesNotExist($old);
+        $this->assertFileExists($fresh);
+    }
+
+    /** @return array<string, array{string}> */
+    public static function notPassing(): array
+    {
+        $token = '_csrf_token|s:64:"' . str_repeat('a', 64) . '";';
+
+        return [
+            'a signed-in session' => ['auth|a:1:{s:5:"email";s:11:"a@example.be";}' . $token],
+            'a sign-in link awaited' => [$token . '_pending_magic_link|i:12;'],
+            'a key this does not know' => [$token . 'something|s:1:"x";'],
+            'a value cut short' => ['_csrf_token|s:64:"abc'],
+            'a length that lies' => ['_csrf_token|s:2:"abc";'],
+            'an array never closed' => ['_flash_message|a:1:{s:4:"type";s:5:"error";'],
+            'an object' => ['_flash_message|O:8:"stdClass":0:{}'],
+            'larger than any visit writes' => [
+                '_login_return|s:20000:"/' . str_repeat('a', 19999) . '";',
+            ],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('notPassing')]
+    public function testAnythingElseKeepsItsThirtyDays(string $data): void
+    {
+        $old = $this->file('sess_old', $data, 20 * 86400);
+
+        $result = (new PurgeSessionFilesHandler($this->directory))->purge($this->now);
+
+        $this->assertSame(0, $result['deleted']);
+        $this->assertFileExists($old);
+    }
+
+    /**
+     * What the purge reads is what PHP writes, not what a test supposes it
+     * writes. Alone in its process: a session cannot start once PHPUnit has
+     * printed anything.
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    public function testTheFormatIsTheOnePhpWrites(): void
+    {
+        $previous = $_SESSION ?? null;
+        ini_set('session.serialize_handler', 'php');
+        session_save_path($this->directory);
+        session_id('written' . bin2hex(random_bytes(8)));
+        session_start(['use_cookies' => 0, 'use_strict_mode' => 0, 'cache_limiter' => '']);
+        \Core\Security\CsrfGuard::generateToken();
+        \Core\Http\FlashMessage::set('error', 'Votre session a expiré.');
+        \Core\Security\LoginReturn::remember('/mon-compte');
+        $file = $this->directory . '/sess_' . session_id();
+        session_write_close();
+        $_SESSION = $previous;
+        touch($file, $this->now - PurgeSessionFilesHandler::PASSING_FILE_MAX_AGE_SECONDS - 60);
+
+        (new PurgeSessionFilesHandler($this->directory))->purge($this->now);
+
+        $this->assertFileDoesNotExist($file);
+    }
+
     public function testStaleAndAbandonedFilesGoAndLiveOnesStay(): void
     {
         $expired = $this->file('sess_expired', 'auth|a:0:{}', SessionManager::COOKIE_LIFETIME_SECONDS + 60);
-        $abandoned = $this->file('sess_abandoned', '', PurgeSessionFilesHandler::EMPTY_FILE_MAX_AGE_SECONDS + 60);
+        $abandoned = $this->file('sess_abandoned', '', PurgeSessionFilesHandler::PASSING_FILE_MAX_AGE_SECONDS + 60);
         $freshEmpty = $this->file('sess_fresh_empty', '', 600);
         $signedIn = $this->file('sess_signed_in', 'auth|a:0:{}', 20 * 86400);
         $other = $this->file('not-a-session', '', SessionManager::COOKIE_LIFETIME_SECONDS + 60);
@@ -82,7 +165,7 @@ class PurgeSessionFilesHandlerTest extends TestCase
     public function testAPassStopsAtItsBoundAndSaysSo(): void
     {
         for ($i = 0; $i < 5; $i++) {
-            $this->file('sess_old' . $i, '', PurgeSessionFilesHandler::EMPTY_FILE_MAX_AGE_SECONDS + 60);
+            $this->file('sess_old' . $i, '', PurgeSessionFilesHandler::PASSING_FILE_MAX_AGE_SECONDS + 60);
         }
         $handler = new PurgeSessionFilesHandler($this->directory);
 
@@ -103,7 +186,7 @@ class PurgeSessionFilesHandlerTest extends TestCase
         for ($i = 0; $i < 10; $i++) {
             $this->file('sess_live' . $i, 'auth|a:0:{}', 3600);
         }
-        $stale = $this->file('sess_stale', '', PurgeSessionFilesHandler::EMPTY_FILE_MAX_AGE_SECONDS + 60);
+        $stale = $this->file('sess_stale', '', PurgeSessionFilesHandler::PASSING_FILE_MAX_AGE_SECONDS + 60);
         $handler = new PurgeSessionFilesHandler($this->directory);
 
         $skip = 0;
@@ -124,7 +207,7 @@ class PurgeSessionFilesHandlerTest extends TestCase
 
     public function testTheTaskStartsFromTheOffsetItWasHanded(): void
     {
-        $stale = $this->file('sess_stale', '', PurgeSessionFilesHandler::EMPTY_FILE_MAX_AGE_SECONDS + 60);
+        $stale = $this->file('sess_stale', '', PurgeSessionFilesHandler::PASSING_FILE_MAX_AGE_SECONDS + 60);
 
         (new PurgeSessionFilesHandler($this->directory))->handle(['skip' => 1], $this->context);
 
@@ -140,7 +223,7 @@ class PurgeSessionFilesHandlerTest extends TestCase
 
     public function testAFileInUseIsLeftAlone(): void
     {
-        $held = $this->file('sess_held', '', PurgeSessionFilesHandler::EMPTY_FILE_MAX_AGE_SECONDS + 60);
+        $held = $this->file('sess_held', '', PurgeSessionFilesHandler::PASSING_FILE_MAX_AGE_SECONDS + 60);
         $lock = fopen($held, 'r+');
         $this->assertNotFalse($lock);
         flock($lock, LOCK_EX);
@@ -158,7 +241,7 @@ class PurgeSessionFilesHandlerTest extends TestCase
 
     public function testTheTaskJournalsACountAndReschedulesItself(): void
     {
-        $this->file('sess_abandoned', '', PurgeSessionFilesHandler::EMPTY_FILE_MAX_AGE_SECONDS + 60);
+        $this->file('sess_abandoned', '', PurgeSessionFilesHandler::PASSING_FILE_MAX_AGE_SECONDS + 60);
 
         (new PurgeSessionFilesHandler($this->directory))->handle([], $this->context);
 
