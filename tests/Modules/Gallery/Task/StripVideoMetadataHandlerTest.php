@@ -7,6 +7,7 @@ namespace Tests\Modules\Gallery\Task;
 use Core\Config\SettingRepository;
 use Core\Config\SettingService;
 use Core\Database\Connection;
+use Core\System\CronExecutionFacts;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Mail\MailService;
@@ -105,6 +106,8 @@ final class StripVideoMetadataHandlerTest extends TestCase
             return ['returnCode' => 0, 'output' => ''];
         });
 
+        $this->cronHasFfmpeg();
+
         $handler->handle([], $this->context());
 
         $this->assertSame('without position', file_get_contents($rendition));
@@ -114,6 +117,58 @@ final class StripVideoMetadataHandlerTest extends TestCase
         $handler->handle([], $this->context());
 
         $this->assertSame('1', $this->setting(StripVideoMetadataHandler::DONE_FLAG));
+    }
+
+    public function testNothingMovesWhileTheCronHasNoFfmpeg(): void
+    {
+        StripVideoMetadataHandler::bootstrap(
+            new SchedulerService(new SchedulerRepository($this->pdo)),
+            $this->settings
+        );
+
+        (new StripVideoMetadataHandler())->handle([], $this->context());
+
+        $this->assertSame('0', $this->setting(StripVideoMetadataHandler::CURSOR));
+        $this->assertSame('0', $this->setting(StripVideoMetadataHandler::DONE_FLAG));
+    }
+
+    /** A video that fails keeps the pass open until it is stripped. */
+    public function testAFailedVideoIsKeptAsideAndTriedAgain(): void
+    {
+        StripVideoMetadataHandler::bootstrap(
+            new SchedulerService(new SchedulerRepository($this->pdo)),
+            $this->settings
+        );
+        $rendition = $this->storagePath . '/gallery/gallery/med.mp4';
+        mkdir(dirname($rendition), 0755, true);
+        file_put_contents($rendition, 'with position');
+        $this->cronHasFfmpeg();
+        $failing = new StripVideoMetadataHandler(static fn(): array => ['returnCode' => 1, 'output' => '']);
+
+        $failing->handle([], $this->context());
+        $failing->handle([], $this->context());
+
+        $this->assertSame((string) $this->mediaId, $this->setting(StripVideoMetadataHandler::FAILED));
+        $this->assertSame('0', $this->setting(StripVideoMetadataHandler::DONE_FLAG));
+
+        $working = new StripVideoMetadataHandler(static function (string $command): array {
+            preg_match("/-movflags \+faststart '([^']+)'/", $command, $output);
+            file_put_contents($output[1], 'without position');
+
+            return ['returnCode' => 0, 'output' => ''];
+        });
+        $working->handle([], $this->context());
+
+        $this->assertSame('without position', file_get_contents($rendition));
+        $this->assertSame('1', $this->setting(StripVideoMetadataHandler::DONE_FLAG));
+    }
+
+    private function cronHasFfmpeg(): void
+    {
+        $settings = new SettingService(new SettingRepository($this->pdo));
+        CronExecutionFacts::register($settings);
+        $facts = new CronExecutionFacts(time(), 'cli', true, true, 'exec', 'code 0', '/usr/bin/ffmpeg', '/usr/bin/ffprobe');
+        $settings->setInternal(CronExecutionFacts::SETTING, (string) json_encode($facts->toArray()));
     }
 
     private function setting(string $key): string

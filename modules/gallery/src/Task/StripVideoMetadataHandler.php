@@ -14,9 +14,11 @@ use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
 use Core\Storage\Location\Backend\StorageBackendInterface;
+use Modules\Gallery\Api\GalleryException;
 use Modules\Gallery\Repository\AlbumRepository;
 use Modules\Gallery\Repository\Media;
 use Modules\Gallery\Repository\MediaRepository;
+use Modules\Gallery\Service\FfmpegAvailability;
 use Modules\Gallery\Service\GalleryStorageWiring;
 use Modules\Gallery\Service\VideoProcessingService;
 
@@ -27,7 +29,9 @@ use Modules\Gallery\Service\VideoProcessingService;
  * copied, never re-encoded. A kept original is left as it is, by the
  * maintainer's decision (SECURITY.md §6).
  *
- * One pass in an installation's life, a few videos per run.
+ * One pass in an installation's life, a few videos per run. It is over only
+ * when every video has been stripped: nothing moves while the cron has no
+ * ffmpeg, and a video that fails is kept aside and tried again each day.
  */
 final class StripVideoMetadataHandler implements TaskHandlerInterface
 {
@@ -35,7 +39,9 @@ final class StripVideoMetadataHandler implements TaskHandlerInterface
     public const REFERENCE = 'video-metadata';
     public const DONE_FLAG = 'gallery_video_metadata_stripped';
     public const CURSOR = 'gallery_video_metadata_cursor';
+    public const FAILED = 'gallery_video_metadata_failed';
     public const BATCH_SIZE = 3;
+    public const RETRY_SECONDS = 86400;
 
     /**
      * @param \Closure|null $run how a command is run, with its limit in seconds; a test passes its own
@@ -52,9 +58,11 @@ final class StripVideoMetadataHandler implements TaskHandlerInterface
         $internal = [
             self::DONE_FLAG => ['boolean', 'Métadonnées retirées des vidéos'],
             self::CURSOR => ['number', 'Avancement du retrait des métadonnées des vidéos'],
+            self::FAILED => ['text', 'Vidéos dont les métadonnées restent à retirer'],
         ];
         foreach ($internal as $key => [$type, $label]) {
-            $settings->register($key, '0', $type, $label, 'Indicateur interne.', 'gallery', null, null, false, 999);
+            $default = $type === 'text' ? '' : '0';
+            $settings->register($key, $default, $type, $label, 'Indicateur interne.', 'gallery', null, null, false, 999);
         }
         $scheduler->seed('gallery', self::TASK_KEY, self::REFERENCE, new \DateTimeImmutable());
     }
@@ -65,11 +73,27 @@ final class StripVideoMetadataHandler implements TaskHandlerInterface
     public function handle(array $payload, TaskContext $context): void
     {
         $pdo = $context->connection->getPdo();
+        $scheduler = SchedulerService::forPdo($pdo);
+        if (!(new FfmpegAvailability($context->settings))->check()) {
+            $scheduler->rearmAfter('gallery', self::TASK_KEY, self::REFERENCE, self::RETRY_SECONDS);
+
+            return;
+        }
+
         $media = new MediaRepository($pdo);
         $cursor = (int) $context->settings->get(self::CURSOR, 'gallery', 0);
+        $failed = array_values(array_filter(array_map(
+            'intval',
+            explode(',', (string) $context->settings->get(self::FAILED, 'gallery', ''))
+        )));
         $videos = $media->findConvertedVideosAfter($cursor, self::BATCH_SIZE);
-
-        if ($videos === []) {
+        // The walk first; then the videos kept aside, a batch at a time.
+        $retrying = $videos === [];
+        if ($retrying) {
+            $videos = array_filter(array_map($media->findById(...), array_slice($failed, 0, self::BATCH_SIZE)));
+            $failed = array_slice($failed, self::BATCH_SIZE);
+        }
+        if ($videos === [] && $failed === []) {
             $context->settings->setInternal(self::DONE_FLAG, '1', 'gallery');
 
             return;
@@ -79,22 +103,30 @@ final class StripVideoMetadataHandler implements TaskHandlerInterface
         $wiring = GalleryStorageWiring::forTask($context, $albums);
         $tempDir = TemporaryDirectory::createIn($context->storagePath . '/temp', 'gallery_video_strip_');
         $wait = 60;
+        $stripped = 0;
 
         try {
             foreach ($videos as $video) {
                 $album = $albums->findById($video->albumId);
                 // A location being moved away from is never written to: the
-                // cursor stays, and this video is taken again later.
+                // video is taken again later.
                 if ($album !== null && $album->isMigrating()) {
                     $wait = 3600;
+                    if ($retrying) {
+                        $failed[] = $video->id;
+                        continue;
+                    }
                     break;
                 }
                 try {
                     $location = $album === null ? null : $wiring->galleryLocations->resolveLocationForAlbum($album);
-                    if ($location !== null) {
-                        $this->strip($video, $wiring->backends->create($location), $tempDir);
+                    if ($location === null) {
+                        throw new GalleryException('Emplacement de stockage introuvable pour cet album.');
                     }
+                    $this->strip($video, $wiring->backends->create($location), $tempDir);
+                    $stripped++;
                 } catch (\Throwable $e) {
+                    $failed[] = $video->id;
                     $context->journal->log(
                         'gallery',
                         'video_metadata_strip_failed',
@@ -103,14 +135,26 @@ final class StripVideoMetadataHandler implements TaskHandlerInterface
                         ['media_id' => $video->id, 'error' => $e->getMessage()]
                     );
                 }
-                $context->settings->setInternal(self::CURSOR, (string) $video->id, 'gallery');
+                if (!$retrying) {
+                    $context->settings->setInternal(self::CURSOR, (string) $video->id, 'gallery');
+                }
             }
         } finally {
             array_map('unlink', glob($tempDir . '/*') ?: []);
             rmdir($tempDir);
         }
 
-        SchedulerService::forPdo($pdo)->rearmAfter('gallery', self::TASK_KEY, self::REFERENCE, $wait);
+        $context->settings->setInternal(self::FAILED, implode(',', array_unique($failed)), 'gallery');
+        if ($retrying && $failed === []) {
+            $context->settings->setInternal(self::DONE_FLAG, '1', 'gallery');
+
+            return;
+        }
+        // A retry that stripped nothing waits a day rather than spin.
+        if ($retrying && $stripped === 0) {
+            $wait = self::RETRY_SECONDS;
+        }
+        $scheduler->rearmAfter('gallery', self::TASK_KEY, self::REFERENCE, $wait);
     }
 
     private function strip(Media $video, StorageBackendInterface $storage, string $dir): void
