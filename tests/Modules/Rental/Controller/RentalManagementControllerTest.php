@@ -2617,7 +2617,7 @@ class RentalManagementControllerTest extends TestCase
 
         $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
         $this->assertMatchesRegularExpression(
-            '#<form method="post" action="/mes-locations/messages/ecrire" id="ecrire-au-locataire" data-write-to-renter>#',
+            '#<form method="post" action="/mes-locations/messages/ecrire" id="ecrire-au-locataire" data-write-to-renter data-async="off">#',
             $page
         );
         // The field comes after the thread: the page reads down to it.
