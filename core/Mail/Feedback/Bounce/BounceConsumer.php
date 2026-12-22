@@ -35,7 +35,11 @@ use Modules\InboundMail\Api\MessageLink;
  * exactly the boundary {@see DeliveryStatusReport::parseAll()} splits on.
  * `Api\CandidateAttachment` carries metadata and no bytes, so if that part
  * ever became an attachment instead, this consumer would go silently
- * blind. `Tests\Core\Mail\Feedback\Bounce\BounceConsumerTest` pins it.
+ * blind. The third part, the returned message or its headers, reaches the
+ * body the same way, and with it the {@see SendMarker} a report must cite —
+ * a server that NAMES those parts included, which `MimeMessageParser`
+ * provides for inside a `multipart/report`.
+ * `Tests\Core\Mail\Feedback\Bounce\BounceConsumerTest` pins it.
  *
  * **It claims nothing.** A bounce is recorded against an address and then
  * answered `nothing()`: it is associated with no business object, so the
@@ -89,16 +93,21 @@ final class BounceConsumer implements MessageConsumerInterface
         // its weight, and it has a test.
         $now = new \DateTimeImmutable();
 
+        // Read once for the whole message: what it quotes of the message it
+        // returns, which is where the site's signed marker comes back.
+        $citedMarkers = SendMarker::citedIn($message->bodyText);
+
         $accepted = [];
         foreach (DeliveryStatusReport::parseAll($message->bodyText) as $report) {
             // **The return value is the anti-forgery verdict, not a
-            // courtesy.** `record()` answers null when no `mail_send_receipts`
-            // row shows this site ever wrote to the reported address — « the
-            // report is somebody's word about a message we cannot show we
-            // sent ». Anything built on a refused report is built on that
+            // courtesy.** `record()` answers null when the report cites no
+            // message this site signed for the reported address (issue
+            // #1920), or when no `mail_send_receipts` row shows it wrote
+            // there — « the report is somebody's word about a message we
+            // cannot show we sent ». Anything built on a refused report is built on that
             // word. Throwing the verdict away is what made the tracing below
             // forgeable (found in review on #562).
-            if ($this->bounces->record($report, $now) !== null) {
+            if ($this->bounces->record($report, $citedMarkers, $now) !== null) {
                 $accepted[] = $report;
             }
         }

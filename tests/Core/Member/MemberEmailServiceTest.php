@@ -900,7 +900,8 @@ class MemberEmailServiceTest extends TestCase
             BounceCategory::NoSuchAddress,
             BounceSeverity::Permanent,
             '5.1.1',
-            $now
+            $now,
+            [$this->bounceStates->markerFor($email, $now)]
         );
         self::assertNotNull($state);
         $this->bounceStates->block($state->id, $now);

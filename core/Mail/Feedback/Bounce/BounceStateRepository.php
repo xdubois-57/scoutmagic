@@ -77,13 +77,18 @@ class BounceStateRepository
      * updates what is known — category, code, when — without moving the
      * address any closer to being blocked. That asymmetry is the whole of
      * « un temporaire est réessayé ».
+     *
+     * @param list<string> $citedMarkers what the report quotes of the
+     *        message it returns ({@see SendMarker::citedIn()}); a report
+     *        citing none that this site signed for this address is refused
      */
     public function record(
         string $email,
         BounceCategory $category,
         BounceSeverity $severity,
         string $statusCode,
-        \DateTimeImmutable $now
+        \DateTimeImmutable $now,
+        array $citedMarkers
     ): ?BounceState {
         $existing = $this->find($email);
         $stamp = $now->format('Y-m-d H:i:s');
@@ -123,18 +128,31 @@ class BounceStateRepository
             return null;
         }
 
+        // **And it has to answer THAT message** (issue #1920). A recent
+        // send is true of every recipient the day after a mailing, so the
+        // receipt alone let two forged reports around two mailings suspend
+        // a chosen parent. A real report returns the headers of the message
+        // it refused, with the marker the site signed for this very
+        // recipient; a forged one has none to quote.
+        //
+        // The earlier of the two dates is what the rules below judge: the
+        // marker says which message is answered — an old marker answers an
+        // old message, however recent the last send — and the receipt says
+        // the site chose to write there, which a marker alone does not: a
+        // sign-in link typed by anybody carries one too.
+        $citedSendAt = $this->citedSendAt($email, $citedMarkers);
+        if ($citedSendAt === null) {
+            return null;
+        }
+        $lastSendAt = min($lastSendAt, $citedSendAt);
+
         // **And the send has to be recent enough to be what this report
         // answers.** A real delivery-status report follows its message by
         // minutes and reaches us within one mailbox poll after that; a
         // report naming a send from two years ago answers nothing.
         //
         // Without this the gate read « has the site EVER written here »,
-        // which is true of every member address the unit has ever mailed
-        // — so a first forged report was admitted on a receipt of any
-        // age. The window does not make forgery impossible (see the
-        // limits in the chantier journal), but it narrows it from « any
-        // address ever mailed » to « one mailed within the last month »,
-        // which has to be waited for rather than chosen.
+        // which is true of every member address the unit has ever mailed.
         if ($lastSendAt->add(new \DateInterval(self::RECEIPT_MAX_AGE)) < $now) {
             return null;
         }
@@ -390,6 +408,34 @@ class BounceStateRepository
         return $statement->fetchColumn() !== false;
     }
 
+    /**
+     * The marker a message to this address leaves with, so that its bounce
+     * can be told from a forged one ({@see SendMarker}).
+     */
+    public function markerFor(string $email, \DateTimeImmutable $now): string
+    {
+        return SendMarker::mint($this->encryption, $email, $now);
+    }
+
+    /**
+     * When the latest message these markers prove was sent to this address,
+     * or null when none of them does.
+     *
+     * @param list<string> $markers
+     */
+    private function citedSendAt(string $email, array $markers): ?\DateTimeImmutable
+    {
+        $latest = null;
+        foreach ($markers as $marker) {
+            $sentAt = SendMarker::sentAt($this->encryption, $marker, $email);
+            if ($sentAt !== null && ($latest === null || $sentAt > $latest)) {
+                $latest = $sentAt;
+            }
+        }
+
+        return $latest;
+    }
+
     /** When this site last wrote to this address, or null if it never has. */
     public function lastSendAt(string $email): ?\DateTimeImmutable
     {
@@ -493,6 +539,39 @@ class BounceStateRepository
         $statement->execute();
 
         return (int) $statement->fetchColumn();
+    }
+
+    /**
+     * The active members of a year one of whose addresses is suspended —
+     * the Desk one, or a confirmed secondary one: the addresses the site
+     * would otherwise write to. A `pending` claim is left out for the reason
+     * {@see self::isOnFile()} gives.
+     *
+     * @return array<int, int> member id => that year's `member_years` id,
+     *         which is what the member page's address takes
+     */
+    public function membersWithBlockedAddress(int $scoutYearId): array
+    {
+        $statement = $this->pdo->prepare(
+            "SELECT my.member_id, my.id
+               FROM mail_bounce_states b
+               JOIN member_years my ON my.email_blind_index = b.email_blind_index
+              WHERE b.blocked_at IS NOT NULL AND my.scout_year_id = ? AND my.is_active = 1
+              UNION
+             SELECT my.member_id, my.id
+               FROM mail_bounce_states b
+               JOIN member_emails me ON me.email_blind_index = b.email_blind_index AND me.status = 'valid'
+               JOIN member_years my ON my.member_id = me.member_id
+              WHERE b.blocked_at IS NOT NULL AND my.scout_year_id = ? AND my.is_active = 1"
+        );
+        $statement->execute([$scoutYearId, $scoutYearId]);
+
+        $members = [];
+        foreach ($statement->fetchAll(PDO::FETCH_NUM) as [$memberId, $memberYearId]) {
+            $members[(int) $memberId] = (int) $memberYearId;
+        }
+
+        return $members;
     }
 
     private function blindIndex(string $email): string

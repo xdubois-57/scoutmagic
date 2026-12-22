@@ -573,7 +573,8 @@ class MailProbeSenderTest extends TestCase
                 \Core\Mail\Feedback\Bounce\BounceCategory::NoSuchAddress,
                 \Core\Mail\Feedback\Bounce\BounceSeverity::Permanent,
                 '5.1.1',
-                new \DateTimeImmutable()
+                new \DateTimeImmutable(),
+                [$receipts->markerFor('temoin@service-externe.test', new \DateTimeImmutable())]
             ),
             'Without a receipt the probe\'s own bounce is refused, and #419\'s tracing never runs.'
         );

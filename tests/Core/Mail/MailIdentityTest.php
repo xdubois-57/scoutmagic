@@ -389,6 +389,20 @@ class MailIdentityTest extends TestCase
         $this->assertFalse($identity->canAlignFrom(''));
     }
 
+    /** Which DMARC reports are about this site's own mail (issue #1920). */
+    #[\PHPUnit\Framework\Attributes\TestWith(['info@unite.be', 'Unite.BE', true])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['info@mail.unite.be', 'unite.be', true])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['info@unite.be', 'mail.unite.be', false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['info@unite.be', 'autre-unite.be', false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['info@unite.be', 'be', false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['info@unite.be', '', false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['', 'unite.be', false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['info@exämple.be', 'xn--exmple-cua.be', true])]
+    public function testWhichDomainsAReportMayBeAbout(string $from, string $domain, bool $expected): void
+    {
+        $this->assertSame($expected, (new MailIdentity($from))->isReportedDomain($domain));
+    }
+
     // ── The name a substituted From: carries (issue #418) ─────────────
 
     /**

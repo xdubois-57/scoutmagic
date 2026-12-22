@@ -65,7 +65,8 @@ class BounceStateRepositoryTest extends TestCase
         DatabaseTestHelper::markAddressOnFile($this->pdo, $email);
         $this->states->recordSend($email, $now->modify('-1 minute'));
 
-        $state = $this->states->record($email, $category, $severity, $code, $now);
+        $cited = [$this->states->markerFor($email, $now->modify('-1 minute'))];
+        $state = $this->states->record($email, $category, $severity, $code, $now, $cited);
         self::assertNotNull($state, 'the fixture must produce a recorded bounce.');
 
         return $state;
@@ -264,7 +265,8 @@ class BounceStateRepositoryTest extends TestCase
             BounceCategory::NoSuchAddress,
             BounceSeverity::Permanent,
             '5.1.1',
-            $t->modify('+1 minute')
+            $t->modify('+1 minute'),
+            [$this->states->markerFor('parent@exemple.be', $t->modify('+1 minute'))]
         );
 
         $this->assertNotNull(
@@ -288,7 +290,8 @@ class BounceStateRepositoryTest extends TestCase
             BounceCategory::NoSuchAddress,
             BounceSeverity::Permanent,
             '5.1.1',
-            $t->modify('+1 minute')
+            $t->modify('+1 minute'),
+            [$this->states->markerFor('parent@exemple.be', $t->modify('+1 minute'))]
         );
 
         $this->states->recordSend('parent@exemple.be', $t->modify('+1 day'));
@@ -297,7 +300,8 @@ class BounceStateRepositoryTest extends TestCase
             BounceCategory::NoSuchAddress,
             BounceSeverity::Permanent,
             '5.1.1',
-            $t->modify('+1 day +1 minute')
+            $t->modify('+1 day +1 minute'),
+            [$this->states->markerFor('parent@exemple.be', $t->modify('+1 day +1 minute'))]
         );
 
         $this->states->recordSend('parent@exemple.be', $t->modify('+3 days'));
@@ -458,7 +462,8 @@ class BounceStateRepositoryTest extends TestCase
             BounceCategory::NoSuchAddress,
             BounceSeverity::Permanent,
             '5.1.1',
-            $this->now()
+            $this->now(),
+            [$this->states->markerFor('jamais-ecrit@exemple.be', $this->now())]
         );
 
         $this->assertNull($refused);
@@ -486,7 +491,8 @@ class BounceStateRepositoryTest extends TestCase
             BounceCategory::NoSuchAddress,
             BounceSeverity::Permanent,
             '5.1.1',
-            $this->now('2026-09-19 09:00:00')
+            $this->now('2026-09-19 09:00:00'),
+            [$this->states->markerFor('parent@exemple.be', $this->now('2026-09-19 09:00:00'))]
         );
 
         $this->assertNull($refused);
@@ -504,7 +510,8 @@ class BounceStateRepositoryTest extends TestCase
             BounceCategory::NoSuchAddress,
             BounceSeverity::Permanent,
             '5.1.1',
-            $this->now('2026-09-19 09:00:00')
+            $this->now('2026-09-19 09:00:00'),
+            [$this->states->markerFor('parent@exemple.be', $this->now('2026-09-19 09:00:00'))]
         ));
     }
 

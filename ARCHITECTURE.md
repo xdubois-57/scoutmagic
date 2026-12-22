@@ -5813,6 +5813,26 @@ index and a date and **never the address itself**; `BounceStateRepository::
 record()` returns null unless a receipt exists AND is more recent than the
 state's `last_seen_at`.
 
+*And it must quote the message it refuses* (issue #1920). A recent receipt
+is true of every recipient the day after a mailing, so on its own it still
+let two forged reports around two mailings suspend a chosen parent.
+`MailService::send()` therefore puts `X-ScoutMagic-Send` on every message:
+`Feedback\Bounce\SendMarker`, a date, a random value and a tag keyed by the
+site's secret over the RECIPIENT. A genuine report returns the headers of
+the message it refused (RFC 3464) and the marker with them; `record()`
+refuses a report citing none that verifies for the address it names, and
+dates the answer by that marker rather than by the latest send. Nothing is
+stored. **Neither VERP nor the `Message-ID`**: several relays rewrite both,
+and a `Message-ID` is quoted by every reply, which would hand the marker to
+whoever is answered. The cost, assumed: a server that returns no header of
+the message it refused is not counted, nor is a bounce of a message sent
+before the update. What remains possible is a person forging a bounce about
+their OWN address, or about one whose message they were copied on.
+
+`SuspendedAddressAttentionProvider` puts the members so cut off on the
+attention page, by name and without the address: the member page has said it
+since #1497, but only to whoever opens it.
+
 That one sentence does the work of four separate guards:
 
 - An address the site never wrote to has no receipt, so nothing about it
@@ -5981,6 +6001,20 @@ RFC 7489 aggregate report and posts it to the address the `rua=` tag
 publishes. `DmarcConsumer` reads them out of the same watched mailboxes
 the bounces come from, and the Rapports DMARC screen answers one
 question: **who sends in this unit's name, and does it authenticate.**
+
+*Anybody can post one, so three things bound it* (issue #1920). A report is
+kept only when `policy_published/domain` is the sending domain or a parent of
+it (`MailIdentity::isReportedDomain()` — a subdomain without a policy is
+reported under its parent). One report writes 1 000 lines at most, and a day
+1 000 per proven sending domain (its last two labels), 1 000 for all the
+unverified senders together and 10 000 in all. Per domain, because
+« verified » only says a sender writes from where they claim: any ordinary
+mailbox is verified, and a common share would be a stranger's to use up. And
+`sender_domain` keeps that proven domain (#1121), shown beside the name the
+report gives itself, or « Expéditeur non vérifié »; never a condition: a
+mailbox provider that writes no verdict would lose the unit every report. Refusals
+are journaled once a day per reason (`mail_dmarc_report_foreign`,
+`mail_dmarc_report_over_quota`).
 
 *A narrow, declared door for machine payloads, because the attachment
 policy could not open* (the iteration's one architectural divergence).

@@ -9,6 +9,8 @@ declare(strict_types=1);
 namespace Core\Mail\Feedback\Dmarc;
 
 use Core\Journal\JournalService;
+use Core\Mail\MailIdentity;
+use Core\Service\DateInput;
 use Modules\InboundMail\Api\AnalysisResult;
 use Modules\InboundMail\Api\CandidateMessage;
 use Modules\InboundMail\Api\InboundMessage;
@@ -72,10 +74,33 @@ final class DmarcConsumer implements MessageConsumerInterface, PayloadConsumerIn
      */
     public const MAX_PAYLOAD_BYTES = 2 * 1024 * 1024;
 
+    /**
+     * How many source lines a day may add, per sending domain the receiving
+     * server vouched for, and for all the unverified senders together
+     * (issue #1920). A unit receives a few dozen.
+     *
+     * Per domain and not « verified » as a whole: a verified sender is only
+     * somebody who writes from where they say, so any ordinary mailbox is
+     * one, and a common share would be theirs to use up.
+     */
+    public const DAILY_LINES_PER_SENDER = 1000;
+
+    /**
+     * And for everybody, so that the table stays bounded whatever the number
+     * of domains somebody owns: far above what real reporters send.
+     */
+    public const DAILY_LINES_TOTAL = 10000;
+
+    /**
+     * @param MailIdentity $identity which domain this site sends from. A
+     *        report is written by whoever posts it, about whatever domain
+     *        they name: only the ones about this site's own are kept.
+     */
     public function __construct(
         private DmarcReportParser $parser,
         private DmarcReportRepository $reports,
         private BoundedArchive $archive,
+        private MailIdentity $identity,
         private ?JournalService $journal = null
     ) {
     }
@@ -115,14 +140,100 @@ final class DmarcConsumer implements MessageConsumerInterface, PayloadConsumerIn
                     continue;
                 }
 
-                if ($this->reports->record($report, $now)) {
-                    $this->journalReport($report);
-                }
+                $this->keep($report, self::provenDomainOf($message), $now);
             }
         }
 
         // Claims nothing: see the class docblock.
         return AnalysisResult::nothing();
+    }
+
+    /**
+     * Records one report, or refuses it and says so once a day.
+     *
+     * The domain first: a report about somebody else's is not this site's
+     * business, and recording it let any stranger fill « qui envoie en mon
+     * nom » (issue #1920). Then the day's share, counted whole: a report cut
+     * to what is left of it would show figures nobody sent.
+     */
+    private function keep(DmarcReport $report, string $senderDomain, \DateTimeImmutable $now): void
+    {
+        if (!$this->identity->isReportedDomain($report->domain)) {
+            $this->journalRefusal(
+                'mail_dmarc_report_foreign',
+                'Rapport DMARC ignoré : il ne concerne pas le domaine d’envoi du site',
+                ['domain' => self::printableDomain($report->domain)],
+                $now
+            );
+
+            return;
+        }
+
+        // Before the ceiling: a folder read again must not look like a flood.
+        if ($this->reports->alreadyHave($report)) {
+            return;
+        }
+
+        $since = $now->modify('-1 day');
+        $lines = count($report->records);
+        if (
+            $this->reports->linesReceivedSince($since, $senderDomain) + $lines > self::DAILY_LINES_PER_SENDER
+            || $this->reports->linesReceivedSince($since) + $lines > self::DAILY_LINES_TOTAL
+        ) {
+            $this->journalRefusal(
+                'mail_dmarc_report_over_quota',
+                'Rapport DMARC ignoré : trop de lignes reçues en vingt-quatre heures',
+                ['lines' => $lines, 'sender_verified' => $senderDomain !== ''],
+                $now
+            );
+
+            return;
+        }
+
+        if ($this->reports->record($report, $now, $senderDomain)) {
+            $this->journalReport($report, $senderDomain !== '');
+        }
+    }
+
+    /**
+     * One line a day per reason: refusing costs a stranger nothing, so a
+     * line each time would only move the flood into the journal.
+     *
+     * @param array<string, mixed> $context
+     */
+    private function journalRefusal(string $type, string $description, array $context, \DateTimeImmutable $now): void
+    {
+        $latest = $this->journal?->latest('core', $type);
+        $loggedAt = $latest === null ? null : DateInput::fromStorage($latest['logged_at'] ?? null);
+        if ($loggedAt !== null && $loggedAt > $now->modify('-1 day')) {
+            return;
+        }
+
+        $this->journal?->log('core', $type, 'warning', $description, $context);
+    }
+
+    /**
+     * The domain the report really came from, or '' when the receiving
+     * server vouched for none.
+     *
+     * Its last two labels: whoever owns `exemple.net` can write from as many
+     * subdomains as they like, and each would otherwise be a new sender.
+     * Reporters under one shared suffix (`co.uk`) then share a ceiling,
+     * which is the harmless way to be wrong without a Public Suffix List.
+     */
+    private static function provenDomainOf(CandidateMessage $message): string
+    {
+        if (!$message->senderVerified) {
+            return '';
+        }
+
+        return implode('.', array_slice(explode('.', MailIdentity::domainOf($message->fromEmail)), -2));
+    }
+
+    /** The domain a stranger typed, only when it is one. */
+    private static function printableDomain(string $domain): string
+    {
+        return filter_var($domain, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) === false ? 'illisible' : $domain;
     }
 
     /**
@@ -133,7 +244,7 @@ final class DmarcConsumer implements MessageConsumerInterface, PayloadConsumerIn
      * a company's, which is not personal data and is what makes the line
      * worth reading at all.
      */
-    private function journalReport(DmarcReport $report): void
+    private function journalReport(DmarcReport $report, bool $senderVerified): void
     {
         $this->journal?->log(
             'core',
@@ -146,6 +257,7 @@ final class DmarcConsumer implements MessageConsumerInterface, PayloadConsumerIn
                 'sources' => count($report->records),
                 'messages' => $report->totalMessages(),
                 'authenticated' => $report->authenticatedMessages(),
+                'sender_verified' => $senderVerified,
             ]
         );
     }

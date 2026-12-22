@@ -2381,7 +2381,9 @@ CREATE TABLE IF NOT EXISTS mail_bounce_states (
 -- site-wide, with a notification to the member. A bounce is therefore only
 -- recorded for an address this site can show it wrote to, which is what
 -- `BounceConsumer::describeEvidence()` has always claimed and what this
--- table finally makes true. The sibling `ReturnPathConsumer` gets the same
+-- table helps make true. The other half needs no table: the report must
+-- also quote the marker the site signed into that very message
+-- (`Core\Mail\Feedback\Bounce\SendMarker`, issue #1920). The sibling `ReturnPathConsumer` gets the same
 -- guarantee from a key it issued itself.
 --
 -- **And it is what settles a send.** A send cannot clear a bounce counter
@@ -2432,7 +2434,14 @@ CREATE TABLE IF NOT EXISTS mail_dmarc_reports (
     -- interesting part when somebody has just changed it.
     policy VARCHAR(16) NOT NULL,
     received_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    -- The domain the receiving server proved the report came from, '' when
+    -- it proved none (issue #1920): anybody can post one naming this domain
+    -- and call themselves google.com. Shown, never a condition, and what the
+    -- day's ceiling is counted by. NULL for a report received before this.
+    sender_domain VARCHAR(255) NULL,
     UNIQUE INDEX idx_mdr_identity (organisation, report_id),
+    -- The day's ceiling is counted on arrival (DmarcConsumer).
+    INDEX idx_mdr_received (received_at),
     -- Retention purges on the period's end, not on arrival: a report can
     -- turn up days after the window it describes.
     INDEX idx_mdr_period (period_end)

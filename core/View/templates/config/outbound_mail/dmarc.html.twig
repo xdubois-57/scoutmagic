@@ -226,7 +226,16 @@
                         <tbody>
                             {% for report in reports %}
                                 <tr>
-                                    <td>{{ report.organisation }}</td>
+                                    <td>
+                                        {{ report.organisation }}
+                                        {% if report.sender_domain == '' and report.sender_domain is not null %}
+                                            <span class="badge text-bg-warning-subtle ms-1">Expéditeur non vérifié</span>
+                                        {% elseif report.sender_domain %}
+                                            <span class="d-block text-body-secondary small">
+                                                Envoyé depuis {{ report.sender_domain }}
+                                            </span>
+                                        {% endif %}
+                                    </td>
                                     <td>{{ report.domain }}</td>
                                     <td><code>p={{ report.policy }}</code></td>
                                     <td>{{ report.period_end|french_date }}</td>
@@ -243,7 +252,9 @@
                     {% endif %}
                     « Politique vue » est ce que le fournisseur a lu dans votre DNS au moment du rapport.
                     Si vous venez de la changer, l'écart est normal le temps que les rapports suivants
-                    arrivent.
+                    arrivent. « Expéditeur non vérifié » : rien ne prouve que ce rapport vient bien du
+                    fournisseur qu'il annonce ; ne changez rien sur sa seule foi. « Envoyé depuis » donne le
+                    domaine prouvé : s'il n'est pas celui du fournisseur annoncé, méfiez-vous aussi.
                 </p>
             {% endif %}
         </div>

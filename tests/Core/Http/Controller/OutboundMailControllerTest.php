@@ -746,7 +746,8 @@ class OutboundMailControllerTest extends TestCase
             \Core\Mail\Feedback\Bounce\BounceCategory::NoSuchAddress,
             \Core\Mail\Feedback\Bounce\BounceSeverity::Permanent,
             '5.1.1',
-            $now
+            $now,
+            [$this->bounceStates->markerFor($email, $now)]
         );
         self::assertNotNull($state);
         $this->bounceStates->block($state->id, $now);
@@ -1606,6 +1607,26 @@ class OutboundMailControllerTest extends TestCase
             ),
             $now
         ), 'The fixture must actually reach the tables the page reads.');
+    }
+
+    /** A report whose sender nobody vouched for is shown for what it is (issue #1920). */
+    public function testTheDmarcPageMarksAReportFromAnUnverifiedSender(): void
+    {
+        $this->recordDmarcReport('google.com', 'r-1', [['203.0.113.7', 4, true]]);
+        $badge = '<span class="badge text-bg-warning-subtle ms-1">Expéditeur non vérifié</span>';
+
+        $this->assertStringContainsString($badge, (string) $this->controller->dmarc($this->getRequest(), [])->getBody());
+
+        $this->pdo->exec('UPDATE mail_dmarc_reports SET sender_domain = \'fournisseur.example\'');
+
+        $this->assertStringNotContainsString(
+            $badge,
+            (string) $this->controller->dmarc($this->getRequest(), [])->getBody()
+        );
+        $this->assertStringContainsString(
+            'Envoyé depuis fournisseur.example',
+            (string) $this->controller->dmarc($this->getRequest(), [])->getBody()
+        );
     }
 
     /**

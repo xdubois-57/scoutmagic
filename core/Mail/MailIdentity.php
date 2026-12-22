@@ -251,6 +251,27 @@ final class MailIdentity
     }
 
     /**
+     * Is a DMARC report about this domain a report about this site's mail?
+     * (issue #1920)
+     *
+     * The sending domain, or a domain above it: a receiver that finds no
+     * policy on `mail.unite.be` applies the one of `unite.be` and names that
+     * one in its report (RFC 7489 §6.6.3). No Public Suffix List here, for
+     * the reason {@see self::canAlignFrom()} gives, so a parent only has to
+     * hold a dot: `be` is nobody's policy.
+     */
+    public function isReportedDomain(string $domain): bool
+    {
+        $own = self::asciiDomain($this->dkimDomain());
+        $domain = self::asciiDomain(strtolower(trim($domain)));
+        if ($own === '' || $domain === '') {
+            return false;
+        }
+
+        return $domain === $own || (str_contains($domain, '.') && str_ends_with($own, '.' . $domain));
+    }
+
+    /**
      * « Baladins (Unité X) » — the name a recipient reads when the address
      * had to be substituted (issue #418).
      *
@@ -351,6 +372,16 @@ final class MailIdentity
                     . 'votre nom. Facultatif : sans adresse, aucun rapport n\'est demandé.',
             ],
         ];
+    }
+
+    /** `exämple.be` as DNS and a report's author write it; unchanged when it cannot be encoded. */
+    private static function asciiDomain(string $domain): string
+    {
+        if (preg_match('/[^\x00-\x7F]/', $domain) !== 1 || !function_exists('idn_to_ascii')) {
+            return $domain;
+        }
+
+        return (string) (idn_to_ascii($domain) ?: $domain);
     }
 
     /**

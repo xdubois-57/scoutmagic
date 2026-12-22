@@ -48,6 +48,9 @@ Un badge portant un nom de fournisseur est un de vos relais déclarés :
 rien à faire. Un badge « Autre » veut dire que nous ne l'avons pas
 reconnu — ce qui ne veut pas dire malveillant.
 
+« Expéditeur non vérifié » : rien ne prouve que ce rapport vient du
+fournisseur annoncé. « Envoyé depuis » donne le domaine prouvé. Un rapport sur un autre domaine est ignoré.
+
 ## Le piège, avant de durcir
 
 Un serveur inconnu qui envoie en votre nom **et dont les messages sont

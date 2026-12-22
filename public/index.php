@@ -3703,6 +3703,12 @@ $attentionProviders = [
     new \Core\Member\Duplicate\DuplicateAttentionProvider(
         new \Core\Member\Duplicate\DuplicateMemberRepository($pdo, $encryptionService)
     ),
+    // Members the site has stopped writing to after repeated bounces
+    // (issue #1920): the member page says it too, once somebody opens it.
+    new \Core\Mail\Feedback\Bounce\SuspendedAddressAttentionProvider(
+        new \Core\Mail\Feedback\Bounce\BounceStateRepository($pdo, $encryptionService),
+        $memberService
+    ),
     // Sign-in and « mot de passe oublié » e-mails that failed to leave in the
     // last day (issue #1267): the visitor is told nothing, by design, so the
     // administrators have to be.
@@ -9339,6 +9345,7 @@ if ($isEnabled('inbound_mail')) {
                 new \Core\Mail\Feedback\Dmarc\DmarcReportParser(),
                 new \Core\Mail\Feedback\Dmarc\DmarcReportRepository($pdo),
                 new \Core\Mail\Feedback\Dmarc\BoundedArchive(),
+                \Core\Mail\MailIdentity::fromSettings($settingService),
                 $journalService
             )
     );

@@ -814,10 +814,24 @@ class MemberPageServiceTest extends TestCase
         $t = new \DateTimeImmutable('2026-03-01 09:00:00');
 
         $this->bounceStates->recordSend($email, $t);
-        $this->bounceStates->record($email, BounceCategory::NoSuchAddress, BounceSeverity::Permanent, '5.1.1', $t->modify('+1 minute'));
+        $this->bounceStates->record(
+            $email,
+            BounceCategory::NoSuchAddress,
+            BounceSeverity::Permanent,
+            '5.1.1',
+            $t->modify('+1 minute'),
+            [$this->bounceStates->markerFor($email, $t->modify('+1 minute'))]
+        );
 
         $this->bounceStates->recordSend($email, $t->modify('+7 days'));
-        $state = $this->bounceStates->record($email, BounceCategory::NoSuchAddress, BounceSeverity::Permanent, '5.1.1', $t->modify('+7 days +1 minute'));
+        $state = $this->bounceStates->record(
+            $email,
+            BounceCategory::NoSuchAddress,
+            BounceSeverity::Permanent,
+            '5.1.1',
+            $t->modify('+7 days +1 minute'),
+            [$this->bounceStates->markerFor($email, $t->modify('+7 days +1 minute'))]
+        );
         self::assertNotNull($state);
         $this->bounceStates->block($state->id, $t->modify('+7 days +2 minutes'));
 
@@ -825,7 +839,14 @@ class MemberPageServiceTest extends TestCase
         // list path can still reach a blocked address — so `last_seen_at`
         // moves on while `blocked_at` does not.
         $this->bounceStates->recordSend($email, $t->modify('+6 months'));
-        $this->bounceStates->record($email, BounceCategory::NoSuchAddress, BounceSeverity::Permanent, '5.1.1', $t->modify('+6 months +1 minute'));
+        $this->bounceStates->record(
+            $email,
+            BounceCategory::NoSuchAddress,
+            BounceSeverity::Permanent,
+            '5.1.1',
+            $t->modify('+6 months +1 minute'),
+            [$this->bounceStates->markerFor($email, $t->modify('+6 months +1 minute'))]
+        );
     }
 
     /**

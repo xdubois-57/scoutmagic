@@ -36,9 +36,13 @@ class DmarcReportRepository
      * opposite reading, that the lookup is what protects, would have
      * somebody remove the index one day and find the tests still green.
      *
+     * @param string $senderDomain the domain the receiving server proved the
+     *        report came from, '' when it proved none — shown beside it,
+     *        never a condition: a mailbox provider that writes no verdict
+     *        would otherwise lose the unit every report it is sent
      * @return bool whether anything was written
      */
-    public function record(DmarcReport $report, \DateTimeImmutable $now): bool
+    public function record(DmarcReport $report, \DateTimeImmutable $now, string $senderDomain = ''): bool
     {
         if ($this->alreadyHave($report)) {
             return false;
@@ -49,8 +53,9 @@ class DmarcReportRepository
         try {
             $statement = $this->pdo->prepare(
                 'INSERT INTO mail_dmarc_reports
-                    (organisation, report_id, domain, period_begin, period_end, policy, received_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)'
+                    (organisation, report_id, domain, period_begin, period_end, policy, received_at,
+                     sender_domain)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
             );
 
             try {
@@ -62,6 +67,7 @@ class DmarcReportRepository
                     $report->end->format('Y-m-d H:i:s'),
                     $report->policy,
                     $now->format('Y-m-d H:i:s'),
+                    $senderDomain,
                 ]);
             } catch (\PDOException $duplicate) {
                 if (!self::isDuplicateKey($duplicate)) {
@@ -134,7 +140,7 @@ class DmarcReportRepository
         return in_array($exception->errorInfo[1] ?? null, [1062, 19, 7], true);
     }
 
-    private function alreadyHave(DmarcReport $report): bool
+    public function alreadyHave(DmarcReport $report): bool
     {
         $statement = $this->pdo->prepare(
             'SELECT 1 FROM mail_dmarc_reports WHERE organisation = ? AND report_id = ? LIMIT 1'
@@ -142,6 +148,28 @@ class DmarcReportRepository
         $statement->execute([$report->organisation, $report->reportId]);
 
         return $statement->fetchColumn() !== false;
+    }
+
+    /**
+     * How many source lines arrived since a moment, from one sending domain
+     * ('' for the unverified senders) or, given none, from everybody. Counted
+     * per domain so that a stranger filling the day with invented reports
+     * uses up their own share and not the providers'.
+     */
+    public function linesReceivedSince(\DateTimeImmutable $since, ?string $senderDomain = null): int
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT COUNT(*)
+               FROM mail_dmarc_reports r
+               JOIN mail_dmarc_sources s ON s.dmarc_report_id = r.id
+              WHERE r.received_at >= ?' . ($senderDomain === null ? '' : ' AND r.sender_domain = ?')
+        );
+        $statement->execute([
+            $since->format('Y-m-d H:i:s'),
+            ...($senderDomain === null ? [] : [$senderDomain]),
+        ]);
+
+        return (int) $statement->fetchColumn();
     }
 
     /**
@@ -204,17 +232,22 @@ class DmarcReportRepository
      * Capped like {@see sourcesSince()}, and with the same warning: it is
      * a list to show, never a count to report.
      *
-     * @return list<array{organisation: string, domain: string, policy: string, period_end: string, messages: int}>
+     * `sender_domain` is where the report was proven to come from, '' when
+     * nothing proves it, and null for one received before that was recorded:
+     * it says nothing either way, and is not accused of it.
+     *
+     * @return list<array{organisation: string, domain: string, policy: string, period_end: string,
+     *     messages: int, sender_domain: ?string}>
      */
     public function reportsSince(\DateTimeImmutable $since, int $limit = 50): array
     {
         $statement = $this->pdo->prepare(
-            'SELECT r.organisation, r.domain, r.policy, r.period_end,
+            'SELECT r.organisation, r.domain, r.policy, r.period_end, r.sender_domain,
                     COALESCE(SUM(s.message_count), 0) AS messages
                FROM mail_dmarc_reports r
                LEFT JOIN mail_dmarc_sources s ON s.dmarc_report_id = r.id
               WHERE r.period_end >= :since
-              GROUP BY r.id, r.organisation, r.domain, r.policy, r.period_end
+              GROUP BY r.id, r.organisation, r.domain, r.policy, r.period_end, r.sender_domain
               ORDER BY r.period_end DESC, r.organisation ASC
               LIMIT :limit'
         );
@@ -230,6 +263,7 @@ class DmarcReportRepository
                 'policy' => (string) $row['policy'],
                 'period_end' => (string) $row['period_end'],
                 'messages' => (int) $row['messages'],
+                'sender_domain' => $row['sender_domain'] === null ? null : (string) $row['sender_domain'],
             ];
         }
 

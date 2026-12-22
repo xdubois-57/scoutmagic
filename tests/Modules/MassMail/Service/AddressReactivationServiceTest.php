@@ -418,7 +418,8 @@ class AddressReactivationServiceTest extends TestCase
         $bounces->recordSend('shared@example.org', $now->modify('-1 hour'), true);
         $state = $bounces->record('shared@example.org',
             \Core\Mail\Feedback\Bounce\BounceCategory::NoSuchAddress,
-            \Core\Mail\Feedback\Bounce\BounceSeverity::Permanent, '5.1.1', $now);
+            \Core\Mail\Feedback\Bounce\BounceSeverity::Permanent, '5.1.1', $now,
+            [$bounces->markerFor('shared@example.org', $now)]);
         $this->assertNotNull($state);
         $bounces->block($state->id, $now);
         $this->service->reactivate('shared@example.org', $this->actor);
