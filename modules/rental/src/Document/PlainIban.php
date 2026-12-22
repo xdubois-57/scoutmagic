@@ -40,7 +40,7 @@ final class PlainIban
         $text = html_entity_decode(strip_tags($broken), ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $text = (string) preg_replace('/[\h.\-\x{2010}-\x{2015}\p{Cf}]+/u', ' ', $text);
 
-        preg_match_all('/(?<![A-Za-z0-9])(?=([A-Za-z]{2} ?\d ?\d(?: ?[A-Za-z0-9]){11,30}))/', $text, $matches);
+        preg_match_all('/(?<![A-Za-z0-9])(?=([A-Za-z] ?[A-Za-z] ?\d ?\d(?: ?[A-Za-z0-9]){11,30}))/', $text, $matches);
 
         $found = [];
         foreach ($matches[1] as $candidate) {
