@@ -2080,6 +2080,14 @@ VERP, écarté pour le courrier des membres sur des critères de
 déployabilité (D-transport). Le risque résiduel est donc assumé, et il est
 écrit ici plutôt que sous-entendu.
 
+**Fermé depuis, #1920, sans VERP.** Chaque message part avec un en-tête
+`X-ScoutMagic-Send` signé pour son destinataire (`SendMarker`) ; un vrai
+rebond renvoie les en-têtes du message refusé, donc la marque, et `record()`
+refuse un rapport qui n'en cite aucune valable pour l'adresse qu'il nomme.
+Reste possible : un faux rebond sur sa propre adresse, ou sur celle d'un
+message reçu en copie. Et un serveur qui ne renvoie rien du message refusé
+n'est plus compté.
+
 
 **Seul un échec définitif bloque**, comme le demande la roadmap.
 Conséquence : une boîte pleine depuis six mois rebondit en temporaire

@@ -497,7 +497,8 @@ class OutboundMailCollectorTest extends TestCase
                 \Core\Mail\Feedback\Bounce\BounceCategory::NoSuchAddress,
                 \Core\Mail\Feedback\Bounce\BounceSeverity::Permanent,
                 '5.1.1',
-                $now
+                $now,
+                [$this->bounceStates->markerFor($email, $now)]
             );
             self::assertNotNull($state);
             $this->bounceStates->block($state->id, $now);

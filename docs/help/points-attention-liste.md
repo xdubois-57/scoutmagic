@@ -30,6 +30,12 @@ Trois points ne dépendent d'aucun module :
   comme le contrat et la facture d'une location, impriment « — » à sa
   place.
 
+## Les adresses suspendues
+
+Le site nomme les membres dont une adresse e-mail a refusé plusieurs
+messages et à qui il n'écrit donc plus. Le point disparaît quand l'adresse
+est réactivée, par la personne ou par un superadmin.
+
 ## Ce que signale la maintenance
 
 Quatre réglages laissés de côté, avant que quoi que ce soit n'échoue :

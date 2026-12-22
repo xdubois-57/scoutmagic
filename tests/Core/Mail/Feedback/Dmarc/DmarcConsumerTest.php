@@ -8,10 +8,13 @@ declare(strict_types=1);
 
 namespace Tests\Core\Mail\Feedback\Dmarc;
 
+use Core\Journal\JournalRepository;
+use Core\Journal\JournalService;
 use Core\Mail\Feedback\Dmarc\BoundedArchive;
 use Core\Mail\Feedback\Dmarc\DmarcConsumer;
 use Core\Mail\Feedback\Dmarc\DmarcReportParser;
 use Core\Mail\Feedback\Dmarc\DmarcReportRepository;
+use Core\Mail\MailIdentity;
 use Modules\InboundMail\Api\CandidateMessage;
 use Modules\InboundMail\Api\MessagePayload;
 use PHPUnit\Framework\Attributes\Group;
@@ -27,11 +30,130 @@ class DmarcConsumerTest extends TestCase
     protected function setUp(): void
     {
         $this->pdo = DatabaseTestHelper::createTestDatabase();
-        $this->consumer = new DmarcConsumer(
+        $this->consumer = $this->consumerSendingFrom('info@unite.be');
+    }
+
+    private function consumerSendingFrom(string $address): DmarcConsumer
+    {
+        return new DmarcConsumer(
             new DmarcReportParser(),
             new DmarcReportRepository($this->pdo),
-            new BoundedArchive()
+            new BoundedArchive(),
+            new MailIdentity($address),
+            new JournalService(new JournalRepository($this->pdo))
         );
+    }
+
+    private function scalar(string $sql): int
+    {
+        $statement = $this->pdo->query($sql);
+        self::assertNotFalse($statement);
+
+        return (int) $statement->fetchColumn();
+    }
+
+    private function receive(string $xml, bool $senderVerified = false): void
+    {
+        $this->consumer->analyzePayloads(
+            $this->candidate($senderVerified),
+            [$this->payload($xml, 'application/xml')]
+        );
+    }
+
+    /** One report of `$lines` distinct sending servers. */
+    private static function xmlWithLines(string $reportId, int $lines): string
+    {
+        $records = '';
+        for ($i = 0; $i < $lines; $i++) {
+            $records .= '<record><row><source_ip>10.0.' . intdiv($i, 256) . '.' . ($i % 256)
+                . '</source_ip><count>1</count></row></record>';
+        }
+
+        return (string) preg_replace('#<record>.*</record>#s', $records, self::xml($reportId));
+    }
+
+    /**
+     * Anybody can post a report, about any domain (issue #1920): one that is
+     * not about this site's is not recorded, and a stranger insisting does
+     * not fill the journal either.
+     */
+    public function testAReportAboutAnotherDomainIsIgnoredAndJournaledOnceADay(): void
+    {
+        foreach (['r-1', 'r-2', 'r-3'] as $id) {
+            $this->receive(str_replace('unite.be', 'autre-unite.be', self::xml($id)));
+        }
+
+        $this->assertSame(0, $this->scalar('SELECT COUNT(*) FROM mail_dmarc_reports'));
+        $this->assertSame(
+            1,
+            $this->scalar("SELECT COUNT(*) FROM event_log WHERE event_type = 'mail_dmarc_report_foreign'")
+        );
+    }
+
+    /** `mail.unite.be` with no policy of its own is judged, and reported, under `unite.be`. */
+    public function testAReportAboutTheParentOfTheSendingDomainIsKept(): void
+    {
+        $this->consumer = $this->consumerSendingFrom('info@mail.unite.be');
+
+        $this->receive(self::xml());
+
+        $this->assertSame(1, $this->scalar('SELECT COUNT(*) FROM mail_dmarc_reports'));
+    }
+
+    public function testASiteWithNoSendingAddressKeepsNothing(): void
+    {
+        $this->consumer = $this->consumerSendingFrom('');
+
+        $this->receive(self::xml());
+
+        $this->assertSame(0, $this->scalar('SELECT COUNT(*) FROM mail_dmarc_reports'));
+    }
+
+    public function testOneReportWritesNoMoreThanItsCeiling(): void
+    {
+        $this->receive(self::xmlWithLines('r-1', DmarcReportParser::MAX_RECORDS + 50), true);
+
+        $this->assertSame(
+            DmarcReportParser::MAX_RECORDS,
+            $this->scalar('SELECT COUNT(*) FROM mail_dmarc_sources')
+        );
+    }
+
+    /**
+     * The day's share of the unverified senders is spent, and the providers'
+     * own is untouched: otherwise a stranger would only have to fill the day
+     * to have the genuine reports refused.
+     */
+    public function testStrangersCannotUseUpTheDayOfTheVerifiedReporters(): void
+    {
+        $this->receive(self::xmlWithLines('r-1', DmarcConsumer::DAILY_LINES_UNVERIFIED));
+        $this->receive(self::xml('r-2'));
+        $this->receive(self::xml('r-3'));
+
+        $this->assertSame(1, $this->scalar('SELECT COUNT(*) FROM mail_dmarc_reports'));
+        $this->assertSame(
+            1,
+            $this->scalar("SELECT COUNT(*) FROM event_log WHERE event_type = 'mail_dmarc_report_over_quota'")
+        );
+
+        $this->receive(self::xml('r-4'), true);
+
+        $this->assertSame(2, $this->scalar('SELECT COUNT(*) FROM mail_dmarc_reports'));
+    }
+
+    public function testTheReportRemembersWhetherItsSenderWasVerified(): void
+    {
+        $this->receive(self::xml('r-1'));
+        $this->receive(self::xml('r-2'), true);
+        // Received before the column existed: accused of nothing.
+        $this->receive(self::xml('r-0'));
+        $this->pdo->exec("UPDATE mail_dmarc_reports SET sender_verified = NULL WHERE report_id = 'r-0'");
+
+        $reports = (new DmarcReportRepository($this->pdo))->reportsSince(new \DateTimeImmutable('2026-01-01'));
+
+        $flags = array_column($reports, 'sender_unverified');
+        sort($flags);
+        $this->assertSame([false, false, true], $flags);
     }
 
     private static function xml(string $reportId = 'r-1'): string
@@ -49,7 +171,7 @@ class DmarcConsumerTest extends TestCase
         XML;
     }
 
-    private function candidate(): CandidateMessage
+    private function candidate(bool $senderVerified = false): CandidateMessage
     {
         return new CandidateMessage(
             mailboxId: 1,
@@ -62,7 +184,8 @@ class DmarcConsumerTest extends TestCase
             toEmails: ['dmarc@unite.be'],
             sentAt: new \DateTimeImmutable('-1 hour'),
             bodyText: '',
-            bodyHtml: ''
+            bodyHtml: '',
+            senderVerified: $senderVerified
         );
     }
 

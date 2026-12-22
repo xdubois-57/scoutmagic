@@ -9,6 +9,8 @@ declare(strict_types=1);
 namespace Core\Mail\Feedback\Dmarc;
 
 use Core\Journal\JournalService;
+use Core\Mail\MailIdentity;
+use Core\Service\DateInput;
 use Modules\InboundMail\Api\AnalysisResult;
 use Modules\InboundMail\Api\CandidateMessage;
 use Modules\InboundMail\Api\InboundMessage;
@@ -72,10 +74,24 @@ final class DmarcConsumer implements MessageConsumerInterface, PayloadConsumerIn
      */
     public const MAX_PAYLOAD_BYTES = 2 * 1024 * 1024;
 
+    /**
+     * How many source lines a day may add, from verified senders and from
+     * the others (issue #1920). A unit receives a few dozen; the
+     * unverified share is the smaller one because anybody can fill it.
+     */
+    public const DAILY_LINES_VERIFIED = 5000;
+    public const DAILY_LINES_UNVERIFIED = 1000;
+
+    /**
+     * @param MailIdentity $identity which domain this site sends from. A
+     *        report is written by whoever posts it, about whatever domain
+     *        they name: only the ones about this site's own are kept.
+     */
     public function __construct(
         private DmarcReportParser $parser,
         private DmarcReportRepository $reports,
         private BoundedArchive $archive,
+        private MailIdentity $identity,
         private ?JournalService $journal = null
     ) {
     }
@@ -115,14 +131,79 @@ final class DmarcConsumer implements MessageConsumerInterface, PayloadConsumerIn
                     continue;
                 }
 
-                if ($this->reports->record($report, $now)) {
-                    $this->journalReport($report);
-                }
+                $this->keep($report, $message->senderVerified, $now);
             }
         }
 
         // Claims nothing: see the class docblock.
         return AnalysisResult::nothing();
+    }
+
+    /**
+     * Records one report, or refuses it and says so once a day.
+     *
+     * The domain first: a report about somebody else's is not this site's
+     * business, and recording it let any stranger fill « qui envoie en mon
+     * nom » (issue #1920). Then the day's share, counted whole: a report cut
+     * to what is left of it would show figures nobody sent.
+     */
+    private function keep(DmarcReport $report, bool $senderVerified, \DateTimeImmutable $now): void
+    {
+        if (!$this->identity->isReportedDomain($report->domain)) {
+            $this->journalRefusal(
+                'mail_dmarc_report_foreign',
+                'Rapport DMARC ignoré : il ne concerne pas le domaine d’envoi du site',
+                ['domain' => self::printableDomain($report->domain)],
+                $now
+            );
+
+            return;
+        }
+
+        // Before the ceiling: a folder read again must not look like a flood.
+        if ($this->reports->alreadyHave($report)) {
+            return;
+        }
+
+        $ceiling = $senderVerified ? self::DAILY_LINES_VERIFIED : self::DAILY_LINES_UNVERIFIED;
+        $received = $this->reports->linesReceivedSince($now->modify('-1 day'), $senderVerified);
+        if ($received + count($report->records) > $ceiling) {
+            $this->journalRefusal(
+                'mail_dmarc_report_over_quota',
+                'Rapport DMARC ignoré : trop de lignes reçues en vingt-quatre heures',
+                ['lines' => count($report->records), 'ceiling' => $ceiling, 'sender_verified' => $senderVerified],
+                $now
+            );
+
+            return;
+        }
+
+        if ($this->reports->record($report, $now, $senderVerified)) {
+            $this->journalReport($report, $senderVerified);
+        }
+    }
+
+    /**
+     * One line a day per reason: refusing costs a stranger nothing, so a
+     * line each time would only move the flood into the journal.
+     *
+     * @param array<string, mixed> $context
+     */
+    private function journalRefusal(string $type, string $description, array $context, \DateTimeImmutable $now): void
+    {
+        $latest = $this->journal?->latest('core', $type);
+        $loggedAt = $latest === null ? null : DateInput::fromStorage($latest['logged_at'] ?? null);
+        if ($loggedAt !== null && $loggedAt > $now->modify('-1 day')) {
+            return;
+        }
+
+        $this->journal?->log('core', $type, 'warning', $description, $context);
+    }
+
+    /** The domain a stranger typed, only when it is one. */
+    private static function printableDomain(string $domain): string
+    {
+        return filter_var($domain, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) === false ? 'illisible' : $domain;
     }
 
     /**
@@ -133,7 +214,7 @@ final class DmarcConsumer implements MessageConsumerInterface, PayloadConsumerIn
      * a company's, which is not personal data and is what makes the line
      * worth reading at all.
      */
-    private function journalReport(DmarcReport $report): void
+    private function journalReport(DmarcReport $report, bool $senderVerified): void
     {
         $this->journal?->log(
             'core',
@@ -146,6 +227,7 @@ final class DmarcConsumer implements MessageConsumerInterface, PayloadConsumerIn
                 'sources' => count($report->records),
                 'messages' => $report->totalMessages(),
                 'authenticated' => $report->authenticatedMessages(),
+                'sender_verified' => $senderVerified,
             ]
         );
     }

@@ -635,7 +635,8 @@ class ListBlockFlowTest extends TestCase
             \Core\Mail\Feedback\Bounce\BounceCategory::NoSuchAddress,
             \Core\Mail\Feedback\Bounce\BounceSeverity::Permanent,
             '5.1.1',
-            $t->modify('+1 minute')
+            $t->modify('+1 minute'),
+            [$this->bounceStates->markerFor('jeunesse@wavre.be', $t->modify('+1 minute'))]
         );
         self::assertNotNull($state);
         $this->bounceStates->block($state->id, $t->modify('+2 minutes'));
@@ -680,7 +681,8 @@ class ListBlockFlowTest extends TestCase
             \Core\Mail\Feedback\Bounce\BounceCategory::NoSuchAddress,
             \Core\Mail\Feedback\Bounce\BounceSeverity::Permanent,
             '5.1.1',
-            $t->modify('+1 minute')
+            $t->modify('+1 minute'),
+            [$this->bounceStates->markerFor('jeunesse@wavre.be', $t->modify('+1 minute'))]
         );
         self::assertNotNull($state);
         $this->bounceStates->block($state->id, $t->modify('+2 minutes'));
@@ -835,7 +837,8 @@ class ListBlockFlowTest extends TestCase
             \Core\Mail\Feedback\Bounce\BounceCategory::NoSuchAddress,
             \Core\Mail\Feedback\Bounce\BounceSeverity::Permanent,
             '5.1.1',
-            $t->modify('+1 minute')
+            $t->modify('+1 minute'),
+            [$this->bounceStates->markerFor('chef@test.be', $t->modify('+1 minute'))]
         );
         self::assertNotNull($state);
         $this->bounceStates->block($state->id, $t->modify('+2 minutes'));

@@ -45,9 +45,15 @@ class BounceService
      *
      * Returns the state as it now stands, so a caller that wants to
      * report on a whole report can count what it changed.
+     *
+     * @param list<string> $citedMarkers what the message quotes of the one it
+     *        returns ({@see SendMarker::citedIn()})
      */
-    public function record(DeliveryStatusReport $report, ?\DateTimeImmutable $now = null): ?BounceState
-    {
+    public function record(
+        DeliveryStatusReport $report,
+        array $citedMarkers,
+        ?\DateTimeImmutable $now = null
+    ): ?BounceState {
         $now ??= new \DateTimeImmutable();
 
         $state = $this->states->record(
@@ -55,12 +61,13 @@ class BounceService
             $report->category,
             $report->severity,
             $report->statusCode,
-            $now
+            $now,
+            $citedMarkers
         );
 
-        // Refused: this site has no record of ever writing to that
-        // address, so the report is somebody's word about a message we
-        // cannot show we sent. See `mail_send_receipts`.
+        // Refused: this site cannot show it sent the message the report is
+        // about, so the report is somebody's word. See
+        // `BounceStateRepository::record()` for the two proofs asked.
         if ($state === null) {
             return null;
         }

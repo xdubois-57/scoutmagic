@@ -97,7 +97,21 @@ class BounceServiceTest extends TestCase
 
         $this->clock = $this->clock->modify('+1 minute');
 
-        return $this->bounces->record($this->report($status, $email), $this->clock);
+        return $this->answer($this->bounces, $status, $this->clock, $email);
+    }
+
+    /** A genuine report: it cites a message this site sent to that address a second before. */
+    private function answer(
+        BounceService $bounces,
+        string $status,
+        \DateTimeImmutable $now,
+        string $email = 'parent@exemple.be'
+    ): ?BounceState {
+        return $bounces->record(
+            $this->report($status, $email),
+            [$this->states->markerFor($email, $now->modify('-1 second'))],
+            $now
+        );
     }
 
     /**
@@ -216,10 +230,10 @@ class BounceServiceTest extends TestCase
         $bounce = $send->modify('+30 seconds');
 
         $this->bounces->recordSend('parent@exemple.be', $send);
-        $this->bounces->record($this->report('5.1.1'), $bounce);
+        $this->answer($this->bounces, '5.1.1', $bounce);
 
         $this->bounces->recordSend('parent@exemple.be', $send->modify('+7 days'));
-        $this->bounces->record($this->report('5.1.1'), $bounce->modify('+7 days'));
+        $this->answer($this->bounces, '5.1.1', $bounce->modify('+7 days'));
 
         $this->assertTrue(
             $this->bounces->isBlocked('parent@exemple.be'),
@@ -237,7 +251,7 @@ class BounceServiceTest extends TestCase
         $start = new \DateTimeImmutable('2026-09-15 10:00:00');
 
         $this->bounces->recordSend('parent@exemple.be', $start);
-        $this->bounces->record($this->report('5.1.1'), $start->modify('+1 minute'));
+        $this->answer($this->bounces, '5.1.1', $start->modify('+1 minute'));
         $this->assertSame(1, $this->states->find('parent@exemple.be')?->failures);
 
         // The parent fixes their mailbox. This send produces no bounce —
@@ -260,14 +274,14 @@ class BounceServiceTest extends TestCase
         $start = new \DateTimeImmutable('2026-01-10 10:00:00');
 
         $this->bounces->recordSend('parent@exemple.be', $start);
-        $this->bounces->record($this->report('5.4.1'), $start->modify('+1 minute'));
+        $this->answer($this->bounces, '5.4.1', $start->modify('+1 minute'));
 
         // A year of mailings that all work.
         foreach (range(1, 12) as $month) {
             $this->bounces->recordSend('parent@exemple.be', $start->modify("+{$month} months"));
         }
 
-        $this->bounces->record($this->report('5.4.1'), $start->modify('+13 months'));
+        $this->answer($this->bounces, '5.4.1', $start->modify('+13 months'));
 
         $this->assertFalse(
             $this->bounces->isBlocked('parent@exemple.be'),
@@ -326,8 +340,8 @@ class BounceServiceTest extends TestCase
             }
         );
 
-        $bounces->record($this->report('5.1.1'), $this->tick());
-        $bounces->record($this->report('5.1.1'), $this->tick());
+        $this->answer($bounces, '5.1.1', $this->tick());
+        $this->answer($bounces, '5.1.1', $this->tick());
 
         $this->assertTrue($bounces->isBlocked('parent@exemple.be'));
     }
@@ -352,7 +366,7 @@ class BounceServiceTest extends TestCase
             }
         );
 
-        $failing->record($this->report('4.2.2'), $this->tick());
+        $this->answer($failing, '4.2.2', $this->tick());
 
         $this->assertTrue(
             $this->states->find('parent@exemple.be')?->isNewError('4.2.2'),
@@ -461,7 +475,7 @@ class BounceServiceTest extends TestCase
 
         \Tests\DatabaseTestHelper::markAddressOnFile($this->pdo, 'parent@exemple.be');
         $this->states->recordSend('parent@exemple.be', $this->clock = $this->clock->modify('+1 hour'));
-        $silent->record($this->report('4.2.2'), $this->clock = $this->clock->modify('+1 minute'));
+        $this->answer($silent, '4.2.2', $this->clock = $this->clock->modify('+1 minute'));
 
         $this->assertTrue(
             $this->states->find('parent@exemple.be')?->isNewError('4.2.2'),

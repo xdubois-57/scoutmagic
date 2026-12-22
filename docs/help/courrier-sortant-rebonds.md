@@ -62,7 +62,7 @@ propriétaire y pense.
 ## Ce que le site refuse de croire
 
 N'importe qui peut écrire dans une boîte surveillée, faux avis compris. Un
-rebond ne compte donc que si un message est parti vers cette adresse
+rebond ne compte donc que s'il cite un message envoyé à cette adresse
 **depuis le dernier rebond compté** : c'est une réponse, il lui faut une
 question. Un message relu compte une fois. Côté membre, une adresse
 secondaire jamais confirmée ne montre rien et ne se réactive pas.

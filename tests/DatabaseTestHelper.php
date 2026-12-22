@@ -1070,6 +1070,7 @@ class DatabaseTestHelper
             period_end TEXT NOT NULL,
             policy TEXT NOT NULL,
             received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            sender_verified INTEGER,
             UNIQUE (organisation, report_id)
         )');
 

@@ -38,6 +38,9 @@ class BounceConsumerTest extends TestCase
     private BounceConsumer $consumer;
     private MailProbeRepository $probes;
 
+    /** @var array<string, string> */
+    private array $markers = [];
+
     protected function setUp(): void
     {
         $this->pdo = DatabaseTestHelper::createTestDatabase();
@@ -96,6 +99,7 @@ class BounceConsumerTest extends TestCase
             . "From: info@unite.be\r\n"
             . "To: parent@exemple.be\r\n"
             . "Subject: Reunion de samedi\r\n"
+            . "X-ScoutMagic-Send: {{marker:parent@exemple.be}}\r\n"
             . "\r\n"
             . "--XYZ--\r\n";
     }
@@ -217,6 +221,8 @@ class BounceConsumerTest extends TestCase
             "Final-Recipient: rfc822; parent@exemple.be\nAction: failed\nStatus: 5.1.1\n"
             . "\n"
             . "Final-Recipient: rfc822; parent@exemple.be\nAction: failed\nStatus: 5.1.1\n"
+            . "\n"
+            . "X-ScoutMagic-Send: {{marker:parent@exemple.be}}\n"
         ));
 
         $state = $this->states->find('parent@exemple.be');
@@ -640,6 +646,69 @@ class BounceConsumerTest extends TestCase
         );
     }
 
+    /**
+     * **The issue #1920 scenario.** Every recipient of a mailing has a recent
+     * receipt, so two forged reports around two mailings used to suspend
+     * whichever parent somebody chose. They quote no message of this site,
+     * because their author never received one.
+     */
+    public function testTwoForgedBouncesAroundTwoRealSendsSuspendNobody(): void
+    {
+        $forged = (string) preg_replace('/^X-ScoutMagic-Send:.*\r\n/m', '', self::bounceMessage());
+
+        $this->consumer->analyze($this->candidateFrom($forged));
+        $this->states->recordSend('parent@exemple.be', new \DateTimeImmutable('-1 second'));
+        $this->consumer->analyze($this->candidateFrom($forged));
+
+        $this->assertNull($this->states->find('parent@exemple.be'));
+    }
+
+    /** A marker read in one's own mail is worth nothing against somebody else. */
+    public function testAMarkerIssuedToAnotherRecipientProvesNothing(): void
+    {
+        DatabaseTestHelper::markAddressOnFile($this->pdo, 'complice@exemple.be');
+        $this->states->recordSend('complice@exemple.be', new \DateTimeImmutable('-1 hour'));
+
+        $this->consumer->analyze($this->candidateFrom(str_replace(
+            '{{marker:parent@exemple.be}}',
+            '{{marker:complice@exemple.be}}',
+            self::bounceMessage()
+        )));
+
+        $this->assertNull($this->states->find('parent@exemple.be'));
+    }
+
+    /**
+     * A marker answers the message it left with, not the latest one: the
+     * same report read again after a new mailing is still the old answer.
+     */
+    public function testAnOldReportReadAgainAfterANewSendCountsOnce(): void
+    {
+        $this->consumer->analyze($this->candidateFrom(self::bounceMessage()));
+        $this->pdo->exec("UPDATE mail_bounce_states SET last_seen_at = '"
+            . (new \DateTimeImmutable('-30 minutes'))->format('Y-m-d H:i:s') . "'");
+        $this->states->recordSend('parent@exemple.be', new \DateTimeImmutable('-1 minute'));
+
+        $this->consumer->analyze($this->candidateFrom(self::bounceMessage()));
+
+        $this->assertSame(1, $this->states->find('parent@exemple.be')?->failures);
+    }
+
+    /**
+     * Whole markers and nothing else: `{{marker:address}}` in a fixture
+     * becomes what a message sent to that address an hour ago carried —
+     * always the same one, since a report read twice quotes it twice.
+     */
+    private function withMarkers(string $body): string
+    {
+        return (string) preg_replace_callback(
+            '/\{\{marker:([^}]+)\}\}/',
+            fn(array $m): string => $this->markers[$m[1]]
+                ??= $this->states->markerFor($m[1], new \DateTimeImmutable('-1 hour')),
+            $body
+        );
+    }
+
     private function candidateFrom(string $bodyText, ?\DateTimeImmutable $sentAt = null): CandidateMessage
     {
         return new CandidateMessage(
@@ -656,7 +725,7 @@ class BounceConsumerTest extends TestCase
             // normalises it. Overridable so a test can hand over the header
             // a hostile or badly-configured server would send.
             sentAt: $sentAt ?? new \DateTimeImmutable('2026-09-15 08:00:00'),
-            bodyText: $bodyText,
+            bodyText: $this->withMarkers($bodyText),
             bodyHtml: ''
         );
     }

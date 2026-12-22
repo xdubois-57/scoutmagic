@@ -595,6 +595,7 @@ function scoutmagicBootstrapScheduler(
                     new \Core\Mail\Feedback\Dmarc\DmarcReportParser(),
                     new \Core\Mail\Feedback\Dmarc\DmarcReportRepository($pdo),
                     new \Core\Mail\Feedback\Dmarc\BoundedArchive(),
+                    \Core\Mail\MailIdentity::fromSettings($settingService),
                     $journalService
                 ));
 

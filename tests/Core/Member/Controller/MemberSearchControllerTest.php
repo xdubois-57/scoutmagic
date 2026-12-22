@@ -1294,7 +1294,8 @@ class MemberSearchControllerTest extends TestCase
             \Core\Mail\Feedback\Bounce\BounceCategory::NoSuchAddress,
             \Core\Mail\Feedback\Bounce\BounceSeverity::Permanent,
             '5.1.1',
-            $t->modify('+1 minute')
+            $t->modify('+1 minute'),
+            [$states->markerFor($email, $t->modify('+1 minute'))]
         );
         self::assertNotNull($state);
         $states->block($state->id, $t->modify('+2 minutes'));

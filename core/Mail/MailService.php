@@ -436,6 +436,18 @@ class MailService
                 $mail->addCustomHeader($name, $value);
             }
 
+            // What a bounce of this message will have to quote back to be
+            // believed (issue #1920). On every message, built at each send —
+            // a message replayed by the queue leaves with a marker of its
+            // own — and it names nobody: a date, a random value and a
+            // signature. Absent only where bounces are not handled at all.
+            if ($this->sendReceipts !== null) {
+                $mail->addCustomHeader(
+                    Feedback\Bounce\SendMarker::HEADER,
+                    $this->sendReceipts->markerFor($to, new \DateTimeImmutable())
+                );
+            }
+
             // DKIM signing — deliberately always the site's own configured
             // address/domain, never $fromAddressOverride (see the param doc above).
             if ($this->dkimManager->hasKey()) {

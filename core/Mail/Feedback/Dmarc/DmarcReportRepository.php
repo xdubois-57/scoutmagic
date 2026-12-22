@@ -36,9 +36,14 @@ class DmarcReportRepository
      * opposite reading, that the lookup is what protects, would have
      * somebody remove the index one day and find the tests still green.
      *
+     * @param bool $senderVerified whether the receiving server vouched for
+     *        whoever sent this report — shown beside it, never a condition:
+     *        a mailbox provider that writes no verdict would otherwise lose
+     *        the unit every report it is sent. Forgotten, it reads « not
+     *        verified », the answer that vouches for nobody.
      * @return bool whether anything was written
      */
-    public function record(DmarcReport $report, \DateTimeImmutable $now): bool
+    public function record(DmarcReport $report, \DateTimeImmutable $now, bool $senderVerified = false): bool
     {
         if ($this->alreadyHave($report)) {
             return false;
@@ -49,8 +54,9 @@ class DmarcReportRepository
         try {
             $statement = $this->pdo->prepare(
                 'INSERT INTO mail_dmarc_reports
-                    (organisation, report_id, domain, period_begin, period_end, policy, received_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)'
+                    (organisation, report_id, domain, period_begin, period_end, policy, received_at,
+                     sender_verified)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
             );
 
             try {
@@ -62,6 +68,7 @@ class DmarcReportRepository
                     $report->end->format('Y-m-d H:i:s'),
                     $report->policy,
                     $now->format('Y-m-d H:i:s'),
+                    $senderVerified ? 1 : 0,
                 ]);
             } catch (\PDOException $duplicate) {
                 if (!self::isDuplicateKey($duplicate)) {
@@ -134,7 +141,7 @@ class DmarcReportRepository
         return in_array($exception->errorInfo[1] ?? null, [1062, 19, 7], true);
     }
 
-    private function alreadyHave(DmarcReport $report): bool
+    public function alreadyHave(DmarcReport $report): bool
     {
         $statement = $this->pdo->prepare(
             'SELECT 1 FROM mail_dmarc_reports WHERE organisation = ? AND report_id = ? LIMIT 1'
@@ -142,6 +149,25 @@ class DmarcReportRepository
         $statement->execute([$report->organisation, $report->reportId]);
 
         return $statement->fetchColumn() !== false;
+    }
+
+    /**
+     * How many source lines arrived since a moment, in the reports whose
+     * sender was — or was not — verified. The two are counted apart so that
+     * a stranger filling the day with invented reports uses up the
+     * strangers' share and not the providers'.
+     */
+    public function linesReceivedSince(\DateTimeImmutable $since, bool $senderVerified): int
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT COUNT(*)
+               FROM mail_dmarc_reports r
+               JOIN mail_dmarc_sources s ON s.dmarc_report_id = r.id
+              WHERE r.received_at >= ? AND r.sender_verified = ?'
+        );
+        $statement->execute([$since->format('Y-m-d H:i:s'), $senderVerified ? 1 : 0]);
+
+        return (int) $statement->fetchColumn();
     }
 
     /**
@@ -204,17 +230,22 @@ class DmarcReportRepository
      * Capped like {@see sourcesSince()}, and with the same warning: it is
      * a list to show, never a count to report.
      *
-     * @return list<array{organisation: string, domain: string, policy: string, period_end: string, messages: int}>
+     * `sender_unverified` is true only for a report known to have come from
+     * somebody no server vouched for: one received before that was recorded
+     * says nothing either way, and is not accused of it.
+     *
+     * @return list<array{organisation: string, domain: string, policy: string, period_end: string,
+     *     messages: int, sender_unverified: bool}>
      */
     public function reportsSince(\DateTimeImmutable $since, int $limit = 50): array
     {
         $statement = $this->pdo->prepare(
-            'SELECT r.organisation, r.domain, r.policy, r.period_end,
+            'SELECT r.organisation, r.domain, r.policy, r.period_end, r.sender_verified,
                     COALESCE(SUM(s.message_count), 0) AS messages
                FROM mail_dmarc_reports r
                LEFT JOIN mail_dmarc_sources s ON s.dmarc_report_id = r.id
               WHERE r.period_end >= :since
-              GROUP BY r.id, r.organisation, r.domain, r.policy, r.period_end
+              GROUP BY r.id, r.organisation, r.domain, r.policy, r.period_end, r.sender_verified
               ORDER BY r.period_end DESC, r.organisation ASC
               LIMIT :limit'
         );
@@ -230,6 +261,7 @@ class DmarcReportRepository
                 'policy' => (string) $row['policy'],
                 'period_end' => (string) $row['period_end'],
                 'messages' => (int) $row['messages'],
+                'sender_unverified' => $row['sender_verified'] !== null && (int) $row['sender_verified'] === 0,
             ];
         }
 

@@ -28,14 +28,16 @@ namespace Core\Mail\Feedback\Dmarc;
 class DmarcReportParser
 {
     /**
-     * A report with more lines than this is not read.
+     * The lines read past this one are left out.
      *
-     * The XML is already bounded to four megabytes by
-     * {@see BoundedArchive}, which caps the count implicitly — this makes
-     * it explicit, and keeps one absurd report from becoming thousands of
-     * database writes.
+     * One line is one sending server, and a unit's mail leaves from a
+     * handful of them; a spoofed domain adds a few hundred. The XML is
+     * already bounded by {@see BoundedArchive}, but that still left room for
+     * thousands of database writes out of one stranger's message (issue
+     * #1920). What one DAY may write is
+     * {@see DmarcReportRepository::linesReceivedSince()}'s business.
      */
-    public const MAX_RECORDS = 5000;
+    public const MAX_RECORDS = 1000;
 
     /**
      * How far ahead of our own clock a report's period may end.

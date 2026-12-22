@@ -315,6 +315,44 @@ class MailTransportSeamTest extends TestCase
     }
 
     /**
+     * Every message carries the marker its bounce will have to quote (issue
+     * #1920), each its own: one left out would be one whose genuine bounce
+     * is refused, silently. It leaves inside the signed headers, and no
+     * address in it.
+     */
+    public function testEveryMessageCarriesItsOwnMarkerWhoeverItIsFor(): void
+    {
+        $receipts = $this->receiptsOver(\Tests\DatabaseTestHelper::createTestDatabase());
+        $transport = new class implements MailTransportInterface {
+            /** @var list<string> */
+            public array $markers = [];
+
+            public function deliver(PHPMailer $mail, MailPurpose $purpose = MailPurpose::Ordinary): void
+            {
+                foreach ($mail->getCustomHeaders() as [$name, $value]) {
+                    if ($name === \Core\Mail\Feedback\Bounce\SendMarker::HEADER) {
+                        $this->markers[] = $value;
+                    }
+                }
+            }
+        };
+        $service = $this->serviceWithReceipts($transport, $receipts);
+
+        $service->send('parent@exemple.be', 'Sujet', '<p>x</p>', 'x', vouchesForRecipient: true);
+        $service->send('visiteur@exemple.be', 'Sujet', '<p>x</p>', 'x', purpose: MailPurpose::MagicLink);
+
+        $this->assertCount(2, array_unique($transport->markers));
+        $encryption = new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        foreach (['parent@exemple.be', 'visiteur@exemple.be'] as $i => $address) {
+            $this->assertNotNull(\Core\Mail\Feedback\Bounce\SendMarker::sentAt(
+                $encryption,
+                $transport->markers[$i],
+                $address
+            ));
+        }
+    }
+
+    /**
      * A message to an address the site already holds is the site deciding
      * to write somewhere, so it is evidence a bounce naming that address
      * can be believed.
@@ -451,7 +489,8 @@ class MailTransportSeamTest extends TestCase
             \Core\Mail\Feedback\Bounce\BounceCategory::NoSuchAddress,
             \Core\Mail\Feedback\Bounce\BounceSeverity::Permanent,
             '5.1.1',
-            $t->modify('+1 minute')
+            $t->modify('+1 minute'),
+            [$states->markerFor($email, $t->modify('+1 minute'))]
         );
         self::assertNotNull($state);
         $states->block($state->id, $t->modify('+2 minutes'));

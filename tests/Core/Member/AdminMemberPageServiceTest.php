@@ -397,7 +397,8 @@ class AdminMemberPageServiceTest extends TestCase
             $category,
             \Core\Mail\Feedback\Bounce\BounceSeverity::Permanent,
             '5.2.2',
-            $at->modify('+1 minute')
+            $at->modify('+1 minute'),
+            [$states->markerFor($email, $at->modify('+1 minute'))]
         );
         self::assertNotNull($state);
 
