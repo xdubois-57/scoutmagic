@@ -42,6 +42,17 @@ class PublicRegistrationController extends AbstractController
      */
     private const HUMAN_CHECK_FORM_KEY = 'registration_form';
 
+    /**
+     * Requests one signed-in account may send in an hour (issue #1914): each
+     * one filed is stored, sends an acknowledgement to the address typed and
+     * alerts the unit. The check runs before the fields are validated, so an
+     * attempt a validation error or an existing-member refusal turns back
+     * counts too: wide enough for a large family enrolling its children one
+     * after the other, with a few corrections each, nowhere near enough to
+     * use the form as a mail cannon.
+     */
+    public const MAX_REQUESTS_PER_ACCOUNT_PER_HOUR = 30;
+
     public function __construct(
         protected Environment $twig,
         private RegistrationService $registrationService,
@@ -138,12 +149,21 @@ class PublicRegistrationController extends AbstractController
             self::HUMAN_CHECK_FORM_KEY,
             AuthSession::isAuthenticated(),
             $request->getBodyAll(),
-            (string) $request->getServer('REMOTE_ADDR', '')
+            (string) $request->getServer('REMOTE_ADDR', ''),
+            sessionAccountId: AuthSession::getUserAccountId(),
+            accountMaxPerHour: self::MAX_REQUESTS_PER_ACCOUNT_PER_HOUR
         );
         if ($humanCheckResult !== null && !$humanCheckResult->accepted) {
             return $this->render(
                 '@registration/public.html.twig',
-                $this->buildPageContext('Une erreur est survenue. Veuillez réessayer.', $request->getBodyAll(), null)
+                $this->buildPageContext(
+                    $humanCheckResult->reason === HumanCheckService::ACCOUNT_RATE_LIMITED
+                        ? 'Trop de demandes envoyées depuis votre compte cette dernière heure. '
+                            . 'Merci de réessayer plus tard.'
+                        : 'Une erreur est survenue. Veuillez réessayer.',
+                    $request->getBodyAll(),
+                    null
+                )
             )->setStatusCode(422);
         }
 

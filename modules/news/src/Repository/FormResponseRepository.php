@@ -322,6 +322,90 @@ class FormResponseRepository
         $stmt->fetchAll();
     }
 
+    /**
+     * What the last confirmation e-mail of this response announced (#1914).
+     *
+     * @return array{amount_cents: ?int, sent_at: ?string}
+     */
+    public function confirmationState(int $responseId): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT confirmation_amount_cents, confirmation_sent_at FROM news_form_responses WHERE id = ?'
+        );
+        $stmt->execute([$responseId]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if ($row === false) {
+            return ['amount_cents' => null, 'sent_at' => null];
+        }
+
+        return [
+            'amount_cents' => $row['confirmation_amount_cents'] !== null
+                ? (int) $row['confirmation_amount_cents'] : null,
+            'sent_at' => $row['confirmation_sent_at'] !== null ? (string) $row['confirmation_sent_at'] : null,
+        ];
+    }
+
+    /**
+     * Reserves the right to send the confirmation of an edit that moved the
+     * amount due to `$amountCents` (#1914): true for ONE caller only, when
+     * the last announced amount is another one and the last edit's
+     * confirmation is at least `$minIntervalSeconds` old. A single
+     * conditional UPDATE decides, so two edits of one response that race
+     * past a read-then-write check cannot both send; the loser sends
+     * nothing. Give the reservation back with releaseConfirmation() when
+     * the send fails.
+     */
+    public function claimConfirmation(int $responseId, int $amountCents, int $minIntervalSeconds): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE news_form_responses SET confirmation_amount_cents = ?, confirmation_sent_at = ? '
+            . 'WHERE id = ? AND (confirmation_amount_cents IS NULL OR confirmation_amount_cents <> ?) '
+            . 'AND (confirmation_sent_at IS NULL OR confirmation_sent_at <= ?)'
+        );
+        $stmt->execute([
+            $amountCents,
+            date('Y-m-d H:i:s'),
+            $responseId,
+            $amountCents,
+            date('Y-m-d H:i:s', time() - $minIntervalSeconds),
+        ]);
+
+        return $stmt->rowCount() === 1;
+    }
+
+    /**
+     * Takes a claimConfirmation() back once its message did not leave: the
+     * state it replaced is restored, but only while the claim is still the
+     * latest one (a later claim is not undone).
+     *
+     * @param array{amount_cents: ?int, sent_at: ?string} $previous confirmationState() read before the claim
+     */
+    public function releaseConfirmation(int $responseId, int $claimedCents, array $previous): void
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE news_form_responses SET confirmation_amount_cents = ?, confirmation_sent_at = ? '
+            . 'WHERE id = ? AND confirmation_amount_cents = ?'
+        );
+        $stmt->execute([$previous['amount_cents'], $previous['sent_at'], $responseId, $claimedCents]);
+    }
+
+    /**
+     * A confirmation announcing this amount has just been sent (#1914).
+     * `$startsInterval` is false for the one a submission sends: it records
+     * the amount, but the pause between two confirmations only runs from an
+     * EDIT's, so a family correcting its order right after registering is
+     * still told what it now owes. That record never overwrites one already
+     * made: an edit may have reserved its own confirmation (claimConfirmation())
+     * while the submission's message was still leaving.
+     */
+    public function markConfirmationSent(int $responseId, int $amountCents, bool $startsInterval = true): void
+    {
+        $sql = 'UPDATE news_form_responses SET confirmation_amount_cents = ?, confirmation_sent_at = ? WHERE id = ?'
+            . ($startsInterval ? '' : ' AND confirmation_amount_cents IS NULL');
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute([$amountCents, $startsInterval ? date('Y-m-d H:i:s') : null, $responseId]);
+    }
+
     public function setReceivable(int $responseId, string $structuredCommunication, int $receivableId): void
     {
         $stmt = $this->pdo->prepare('UPDATE news_form_responses SET structured_communication = ?, receivable_id = ? '
