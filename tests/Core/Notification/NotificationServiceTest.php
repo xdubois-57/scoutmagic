@@ -1940,6 +1940,56 @@ class NotificationServiceTest extends TestCase
         $this->assertSame(1, $this->rowsOf($other));
     }
 
+    /**
+     * Requests sent together all read the count before any of them wrote:
+     * a first count that sees nothing must not let the send through.
+     */
+    public function testGesturesSentTogetherDoNotPassTheCeiling(): void
+    {
+        $actor = $this->createUserAccount();
+        $target = $this->createUserAccount();
+        for ($i = 0; $i < NotificationService::HOURLY_CEILING_PER_SENDER; $i++) {
+            $this->dispatchFrom($actor, $target);
+        }
+        $this->notificationRepository = new class ($this->pdo, $this->encryption) extends NotificationRepository {
+            public function countBySenderKeys(array $senderKeys, \DateTimeImmutable $since): array
+            {
+                return [];
+            }
+        };
+        $late = new NotificationService(
+            $this->notificationRepository,
+            $this->subscriptionRepository,
+            $this->preferenceRepository,
+            $this->webPush,
+            $this->settingService,
+            new JournalService(new JournalRepository($this->pdo)),
+            new SchedulerService($this->schedulerRepository),
+            $this->userAccountRepository
+        );
+        $late->registerModuleTypes('test_module', [[
+            'id' => self::TEST_TYPE,
+            'label' => 'Chose arrivée',
+            'description' => 'desc',
+            'group' => 'Test',
+            'role_min' => 'identified',
+            'channels' => ['in_app' => 'on', 'push' => 'default_on', 'email' => 'default_on'],
+        ]]);
+        $queued = (int) $this->pdo->query('SELECT COUNT(*) FROM scheduled_actions')->fetchColumn();
+
+        $late->dispatch(self::TEST_TYPE, [
+            ['userAccountId' => $target, 'memberId' => null],
+            ['userAccountId' => $target, 'memberId' => null],
+        ], ['title' => 'Titre', 'body' => 'Corps'], $actor);
+
+        $this->assertSame(NotificationService::HOURLY_CEILING_PER_SENDER, $this->rowsOf($target));
+        $this->assertSame(
+            $queued,
+            (int) $this->pdo->query('SELECT COUNT(*) FROM scheduled_actions')->fetchColumn(),
+            'neither push nor e-mail queued'
+        );
+    }
+
     public function testTheCeilingReopensOnceTheHourIsPast(): void
     {
         $actor = $this->createUserAccount();

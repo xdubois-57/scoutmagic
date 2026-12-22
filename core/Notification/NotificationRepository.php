@@ -110,6 +110,22 @@ class NotificationRepository
         return $counts;
     }
 
+    /** How many rows this fingerprint has since a moment, written before the row $id. */
+    public function countSentBefore(string $senderKey, int $id, \DateTimeImmutable $since): int
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT COUNT(*) FROM notifications WHERE sender_key = ? AND created_at > ? AND id < ?'
+        );
+        $stmt->execute([$senderKey, $since->format('Y-m-d H:i:s'), $id]);
+
+        return (int) $stmt->fetchColumn();
+    }
+
+    public function deleteById(int $id): void
+    {
+        $this->pdo->prepare('DELETE FROM notifications WHERE id = ?')->execute([$id]);
+    }
+
     public function findById(int $id): ?NotificationRecord
     {
         $stmt = $this->pdo->prepare('SELECT * FROM notifications WHERE id = ?');

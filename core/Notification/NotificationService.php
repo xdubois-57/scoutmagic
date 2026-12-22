@@ -361,10 +361,11 @@ class NotificationService
             ? $this->pushSubscriptionRepository->findUserAccountIdsWithSubscription()
             : [];
 
+        $since = new \DateTimeImmutable('-1 hour');
         $senderKeys = $this->senderKeys($type, $recipients, $actorUserAccountId);
         $alreadySent = $senderKeys === [] ? [] : $this->notificationRepository->countBySenderKeys(
             array_values($senderKeys),
-            new \DateTimeImmutable('-1 hour')
+            $since
         );
         $capped = 0;
 
@@ -452,6 +453,20 @@ class NotificationService
                     $shownInCentre,
                     $senderKey
                 );
+
+                // Counted again behind the row just written: gestures sent
+                // together all read the same count above, and would all pass.
+                // On the first row of this send only, whose siblings share
+                // its fate.
+                if ($senderKey !== null && !isset($reached[$userAccountId])) {
+                    $before = $this->notificationRepository->countSentBefore($senderKey, $notificationId, $since);
+                    if ($before >= self::HOURLY_CEILING_PER_SENDER) {
+                        $this->notificationRepository->deleteById($notificationId);
+                        $alreadySent[$senderKey] = $before;
+                        $capped++;
+                        continue;
+                    }
+                }
 
                 $reached[$userAccountId] = true;
 
