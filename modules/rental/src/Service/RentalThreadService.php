@@ -183,15 +183,19 @@ class RentalThreadService
      * @param array<int, string> $documentNames
      * @param (\Closure(list<SentEmail>): array<int, string>)|null $authorNames
      *     who wrote each « Écrire au locataire » e-mail, by sent e-mail id
+     * @param list<string>|null $unreadKeys what to show as new, when the
+     *     caller has just marked everything read (markAllRead()'s answer);
+     *     null reads the current state
      * @return list<array<string, mixed>>
      */
     public function managerThread(
         RentalBooking $booking,
         array $documentNames = [],
-        ?\Closure $authorNames = null
+        ?\Closure $authorNames = null,
+        ?array $unreadKeys = null
     ): array
     {
-        return BookingMailTimeline::forManager($this->sources($booking, $documentNames, $authorNames));
+        return BookingMailTimeline::forManager($this->sources($booking, $documentNames, $authorNames, $unreadKeys));
     }
 
     /**
@@ -222,10 +226,18 @@ class RentalThreadService
         return $this->unreadCounts([$booking])[$booking->id] ?? 0;
     }
 
-    /** Opening the booking's messages reads them, for the whole unit. */
-    public function markAllRead(RentalBooking $booking): void
+    /**
+     * Opening the booking's messages reads them, for the whole unit.
+     *
+     * @return list<string> `source:id` of what was unread until now, so the
+     *     page that opened them can still say which ones are new
+     */
+    public function markAllRead(RentalBooking $booking): array
     {
+        $wasUnread = $this->unread->unreadKeys($booking->id);
         $this->unread->markAllRead($booking->id);
+
+        return $wasUnread;
     }
 
     /** @throws RentalException not a message from the renter of this booking */
@@ -267,9 +279,14 @@ class RentalThreadService
     /**
      * @param array<int, string> $documentNames
      * @param (\Closure(list<SentEmail>): array<int, string>)|null $authorNames
+     * @param list<string>|null $unreadKeys
      */
-    private function sources(RentalBooking $booking, array $documentNames, ?\Closure $authorNames): ThreadSources
-    {
+    private function sources(
+        RentalBooking $booking,
+        array $documentNames,
+        ?\Closure $authorNames,
+        ?array $unreadKeys = null
+    ): ThreadSources {
         $sent = $this->sentEmails->findForBooking($booking->id);
         $written = array_values(array_filter($sent, static fn(SentEmail $e): bool => $e->isWritten()));
 
@@ -279,7 +296,7 @@ class RentalThreadService
             $documentNames,
             $this->renterMessages->findForBooking($booking->id),
             $this->renterAddresses($booking),
-            $this->unread->unreadKeys($booking->id),
+            $unreadKeys ?? $this->unread->unreadKeys($booking->id),
             $authorNames !== null && $written !== [] ? $authorNames($written) : []
         );
     }

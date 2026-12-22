@@ -185,15 +185,17 @@
                                         <div class="fw-semibold">
                                             <span class="badge bg-body-tertiary border text-body-secondary me-1">Reçu</span>
                                             Message depuis la page de suivi
-                                            {% if entry.unread %}<span class="badge text-bg-primary ms-1">Non lu</span>{% endif %}
+                                            {% if entry.unread %}<span class="badge text-bg-primary ms-1" data-new-message>Nouveau</span>{% endif %}
                                         </div>
                                         <span class="small text-body-secondary text-nowrap">{{ written.createdAt|datetime_fr }}</span>
                                     </div>
                                     <div class="mt-2" style="white-space: pre-wrap;">{{ written.body }}</div>
                                     <div class="d-flex flex-wrap gap-2 mt-3">
+                                        {# Opening this page has just read it (D7): « Nouveau » says
+                                           what was unread until now, the toggle offers the way back. #}
                                         {% include '@rental/management/_message_read_toggle.html.twig' with {
                                             asset: asset, booking: booking, booking_page: booking_page,
-                                            source: 'page', message_id: written.id, unread: entry.unread,
+                                            source: 'page', message_id: written.id, unread: false,
                                         } only %}
                                     </div>
                                 </div>
@@ -211,7 +213,7 @@
                                         <div class="fw-semibold">
                                             <span class="badge bg-body-tertiary border text-body-secondary me-1">{{ message.isSent() ? 'Envoyé' : 'Reçu' }}</span>
                                             {{ message.subject ?: 'Sans objet' }}
-                                            {% if entry.unread %}<span class="badge text-bg-primary ms-1">Non lu</span>{% endif %}
+                                            {% if entry.unread %}<span class="badge text-bg-primary ms-1" data-new-message>Nouveau</span>{% endif %}
                                             {% if not entry.visible_to_renter %}<span class="badge bg-body-tertiary border text-body-secondary ms-1" data-not-visible-to-renter>Non visible par le locataire</span>{% endif %}
                                         </div>
                                         <div class="small text-body-secondary">{{ counterpart }}
@@ -258,7 +260,7 @@
                                     {% if not message.isSent() %}
                                         {% include '@rental/management/_message_read_toggle.html.twig' with {
                                             asset: asset, booking: booking, booking_page: booking_page,
-                                            source: 'inbound', message_id: message.id, unread: entry.unread,
+                                            source: 'inbound', message_id: message.id, unread: false,
                                         } only %}
                                     {% endif %}
                                     <form method="post" action="/mes-locations/courrier/detacher"

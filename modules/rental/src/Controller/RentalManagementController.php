@@ -1412,9 +1412,11 @@ class RentalManagementController extends AbstractController
 
         // Opening « Courrier » reads it, for the whole unit (#1966, D7) —
         // and before the counts below, so its own chip does not still
-        // announce what is on the screen.
+        // announce what is on the screen. What was unread until now is
+        // kept for this one rendering, which still marks it as new.
+        $unreadAtOpening = null;
         if ($page === BookingPage::MAIL) {
-            $this->threadService?->markAllRead($booking);
+            $unreadAtOpening = $this->threadService?->markAllRead($booking);
         }
 
         // Keyed by the enum's own value so the template writes
@@ -1505,7 +1507,7 @@ class RentalManagementController extends AbstractController
                 BookingPage::INVOICE => $this->invoiceContext($booking, $asset),
                 // Only offered at all when a mailbox collects, which
                 // `bookingPagesOffered()` settled above.
-                BookingPage::MAIL => $this->mailContext($booking),
+                BookingPage::MAIL => $this->mailContext($booking, $unreadAtOpening),
             }
         );
     }
@@ -1717,9 +1719,10 @@ class RentalManagementController extends AbstractController
      * whether anything gathers renters' replies at all — the page is there
      * either way, and says so when nothing does.
      *
+     * @param list<string>|null $unreadAtOpening what markAllRead() just read, shown as new
      * @return array<string, mixed>
      */
-    private function mailContext(RentalBooking $booking): array
+    private function mailContext(RentalBooking $booking, ?array $unreadAtOpening = null): array
     {
         return [
             // The one assembler (#1966): the renter's page messages and
@@ -1729,7 +1732,8 @@ class RentalManagementController extends AbstractController
                 ? $this->threadService->managerThread(
                     $booking,
                     $this->documentNames($booking),
-                    fn(array $written): array => $this->writtenAuthorNames($written)
+                    fn(array $written): array => $this->writtenAuthorNames($written),
+                    $unreadAtOpening
                 )
                 : BookingMailTimeline::of(
                     $this->communicationService?->timeline($booking) ?? [],
