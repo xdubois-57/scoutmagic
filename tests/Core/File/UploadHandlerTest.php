@@ -341,6 +341,8 @@ class UploadHandlerTest extends TestCase
             UploadHandler::boundedOriginalName("\u{FEFF}facture\u{202E}fdp\u{2066}\u{200B}.exe")
         );
         $this->assertSame('file', UploadHandler::boundedOriginalName("\u{200C}\u{200D}"));
+        // The cut must not leave the joiners alone either.
+        $this->assertSame('file', UploadHandler::boundedOriginalName(str_repeat("\u{200C}", 255) . 'a'));
     }
 
     public function testUploadErrorThrowsException(): void

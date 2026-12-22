@@ -293,10 +293,16 @@ class UploadHandler
         $name = mb_scrub($name, 'UTF-8');
         $name = basename(str_replace('\\', '/', $name));
         $name = trim((string) preg_replace('/(?![\x{200C}\x{200D}])[\p{Cc}\p{Cf}]/u', '', $name));
-        // Joiners alone would be a name nobody can see.
-        if (preg_replace('/[\x{200C}\x{200D}\s]/u', '', $name) === '') {
-            return 'file';
-        }
+        $name = self::cutToTheColumn($name);
+
+        // Joiners alone would be a name nobody can see, whether it was sent
+        // that way or the cut left only them.
+        return preg_replace('/[\x{200C}\x{200D}\s]/u', '', $name) === '' ? 'file' : $name;
+    }
+
+    /** At most `MAX_ORIGINAL_NAME` characters, the extension kept. */
+    private static function cutToTheColumn(string $name): string
+    {
         if (mb_strlen($name, 'UTF-8') <= self::MAX_ORIGINAL_NAME) {
             return $name;
         }
