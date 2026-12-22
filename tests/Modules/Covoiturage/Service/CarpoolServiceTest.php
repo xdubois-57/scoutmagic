@@ -12,6 +12,7 @@ use Modules\Calendar\Api\EventSummary;
 use Modules\Covoiturage\Repository\CarpoolEvent;
 use Modules\Covoiturage\Repository\CarpoolRepository;
 use Modules\Covoiturage\Repository\OfferRepository;
+use Modules\Covoiturage\Service\CarpoolChangedException;
 use Modules\Covoiturage\Service\CarpoolException;
 use Modules\Covoiturage\Service\CarpoolService;
 use Modules\Covoiturage\Service\DuplicateCarpoolException;
@@ -109,6 +110,53 @@ final class CarpoolServiceTest extends TestCase
         $this->assertNotNull($carpool);
         $this->service->update($carpool, $this->input(['event_ids' => ['501', '502']]), H::viewer(1, Role::CHIEF));
         $this->assertCount(2, $this->carpools->findById($existing)?->events ?? []);
+    }
+
+    /**
+     * #1905: the first organiser's form was opened before the second added
+     * events. Saving it would drop them and open the carpool to the whole
+     * unit, on a confirmation given about the earlier carpool.
+     */
+    public function testAFormOvertakenByAnotherSaveIsRefused(): void
+    {
+        $id = $this->service->create($this->input(['address' => 'Gare de Wavre']), H::viewer(1, Role::CHIEF));
+        $opened = $this->carpools->findById($id);
+        $this->assertNotNull($opened);
+        $version = $opened->formVersion();
+
+        $this->service->update($opened, $this->input(['event_ids' => ['502']]), H::viewer(1, Role::CHIEF));
+        $current = $this->carpools->findById($id);
+        $this->assertNotNull($current);
+
+        try {
+            $this->service->update(
+                $current,
+                $this->input(['address' => 'Ailleurs', 'confirm_free_trip' => '1', 'version' => $version]),
+                H::viewer(1, Role::CHIEF)
+            );
+            $this->fail('A save over a newer carpool went through.');
+        } catch (CarpoolChangedException) {
+        }
+
+        $after = $this->carpools->findById($id);
+        $this->assertSame($current->formVersion(), $after?->formVersion());
+        $this->assertSame([502], array_map(static fn(CarpoolEvent $e): int => $e->eventId, $after->events));
+    }
+
+    /** #1905: a form opened on the carpool as it is goes through. */
+    public function testAFormOpenedOnTheCurrentCarpoolIsSaved(): void
+    {
+        $id = $this->service->create($this->input(['address' => 'Gare de Wavre']), H::viewer(1, Role::CHIEF));
+        $carpool = $this->carpools->findById($id);
+        $this->assertNotNull($carpool);
+
+        $this->service->update(
+            $carpool,
+            $this->input(['address' => 'Ailleurs', 'version' => $carpool->formVersion()]),
+            H::viewer(1, Role::CHIEF)
+        );
+
+        $this->assertSame('Ailleurs', $this->carpools->findById($id)?->address);
     }
 
     /**

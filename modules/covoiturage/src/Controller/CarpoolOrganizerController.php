@@ -24,6 +24,7 @@ use Modules\Covoiturage\Repository\Carpool;
 use Modules\Covoiturage\Repository\CarpoolRepository;
 use Modules\Covoiturage\Service\AudienceWideningException;
 use Modules\Covoiturage\Service\CarpoolBoard;
+use Modules\Covoiturage\Service\CarpoolChangedException;
 use Modules\Covoiturage\Service\CarpoolException;
 use Modules\Covoiturage\Service\CarpoolService;
 use Modules\Covoiturage\Service\CarpoolViewer;
@@ -139,6 +140,12 @@ class CarpoolOrganizerController extends AbstractController
 
         try {
             $this->service->update($carpool, $request->getBodyAll(), $this->viewer());
+        } catch (CarpoolChangedException $e) {
+            // Drawn on what the carpool holds now, never on what was typed
+            // over the earlier one: sending that again would erase the change.
+            $current = $this->consultableCarpool($carpool->id);
+
+            return $current === null ? $this->notFound() : $this->renderForm($current, [], [$e->getMessage()]);
         } catch (CarpoolException | GeoPointException $e) {
             return $this->renderForm($carpool, $request->getBodyAll(), [$e->getMessage()], $e);
         }
