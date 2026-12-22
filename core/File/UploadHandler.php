@@ -282,13 +282,19 @@ class UploadHandler
      * `files.original_name` is a `VARCHAR(255)`, and a sender, a browser or
      * a ZIP can supply any name at all. A name cut short keeps its
      * extension, which is what a person downloading it needs to open it.
+     *
+     * Invisible format characters go — the direction controls first, which
+     * make a name read as something it is not — except the two joiners
+     * U+200C and U+200D: Persian and several Indic scripts spell with them,
+     * and emoji sequences hold together by them (issue #1993).
      */
     public static function boundedOriginalName(string $name): string
     {
         $name = mb_scrub($name, 'UTF-8');
         $name = basename(str_replace('\\', '/', $name));
-        $name = trim((string) preg_replace('/[\p{Cc}\p{Cf}]/u', '', $name));
-        if ($name === '') {
+        $name = trim((string) preg_replace('/(?![\x{200C}\x{200D}])[\p{Cc}\p{Cf}]/u', '', $name));
+        // Joiners alone would be a name nobody can see.
+        if (preg_replace('/[\x{200C}\x{200D}\s]/u', '', $name) === '') {
             return 'file';
         }
         if (mb_strlen($name, 'UTF-8') <= self::MAX_ORIGINAL_NAME) {
