@@ -65,6 +65,16 @@ final class MessageTextTest extends TestCase
         }
     }
 
+    /** A long quote above a short answer never pushes the answer behind « Lire la suite ». */
+    public function testAShortAnswerBelowALongQuoteStaysInSight(): void
+    {
+        $text = "Le 10/12/2026 à 08:00, 25 SV a écrit :\n" . str_repeat("> ligne citée\n", 16) . 'Oui.';
+
+        $parts = MessageText::of($text);
+        $this->assertStringEndsWith('Oui.', $parts['shown']);
+        $this->assertSame('', $parts['more']);
+    }
+
     public function testAForwardedOriginalFoldsWhole(): void
     {
         $parts = MessageText::of("Voir ci-dessous.\n-----Original Message-----\nFrom: 25 SV\nBonjour.");

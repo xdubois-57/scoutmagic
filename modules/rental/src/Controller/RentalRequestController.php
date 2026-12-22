@@ -713,7 +713,7 @@ class RentalRequestController extends AbstractController
             ) ?? [],
             // D5: the page names the e-mail as a way to answer only when a
             // reply reaches the thread.
-            'replies_reach_the_thread' => $this->mailService->repliesReachTheThread(),
+            'replies_reach_the_thread' => $this->mailService->repliesReachTheThread($booking),
             'renter_message_max_length' => \Modules\Rental\Service\RentalThreadService::MAX_RENTER_MESSAGE_LENGTH,
             'renter_messages_offered' => $this->threadService !== null,
             // Offered only when the calendar module is there to render it

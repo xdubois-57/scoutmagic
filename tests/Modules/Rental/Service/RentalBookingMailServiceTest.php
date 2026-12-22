@@ -539,8 +539,15 @@ final class RentalBookingMailServiceTest extends TestCase
         $this->assertStringContainsString(\Modules\Rental\Mail\ReplyCall::EMAIL_OR_PAGE, $mail['text']);
         $this->assertStringContainsString(\Modules\Rental\Mail\ReplyCall::EMAIL_OR_PAGE, $mail['html']);
         // The tracking page reads the same answer (lot F).
-        $this->assertTrue($service->repliesReachTheThread());
-        $this->assertFalse($this->service->repliesReachTheThread());
+        $this->assertTrue($service->repliesReachTheThread($this->booking()));
+        $this->assertFalse($this->service->repliesReachTheThread($this->booking()));
+        // An open box without the signed reply address: the reply goes to
+        // the site's ordinary Reply-To, which no box may read.
+        $unsigned = $this->serviceReplyingThrough(
+            null,
+            [3 => ['name' => 'Locations', 'state' => 'OK', 'is_enabled' => true]]
+        );
+        $this->assertFalse($unsigned->repliesReachTheThread($this->booking()));
     }
 
     /**

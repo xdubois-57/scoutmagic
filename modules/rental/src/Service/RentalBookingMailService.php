@@ -1273,11 +1273,14 @@ class RentalBookingMailService
     /**
      * Whether a renter's reply by e-mail reaches the booking's thread (D5):
      * the tracking page says « Vous pouvez aussi répondre à nos e-mails »
-     * only then, by the rule the e-mails' own last line follows.
+     * only then — when the booking's e-mails carry its signed reply
+     * address, the very rule their own last line follows
+     * (replyCallContext()). An open box alone is not enough: without the
+     * signed address the reply goes to the site's ordinary Reply-To.
      */
-    public function repliesReachTheThread(): bool
+    public function repliesReachTheThread(RentalBooking $booking): bool
     {
-        return ReplyCall::repliesReachTheThread($this->inboundMail);
+        return $this->replyAddressFor($booking) !== null;
     }
 
     /**
@@ -1286,7 +1289,7 @@ class RentalBookingMailService
      * drop it: by this e-mail or their page when this very e-mail carries
      * the booking's signed reply address, by their page alone otherwise —
      * a reply that lands where nobody reads it from the booking is worse
-     * than no invitation (`ReplyCall::repliesReachTheThread()`).
+     * than no invitation (`replyAddressFor()`).
      *
      * @return array{reply_call?: string}
      */
