@@ -3,6 +3,8 @@
 > **À implémenter après le #708** ([`CHANTIER-locations-demandes.md`](CHANTIER-locations-demandes.md)). Les deux chantiers touchent le même écran, le même service de courrier et le même parcours de notification des Locations : le #708 d'abord, puis celui-ci sur le code obtenu.
 >
 > Issue d'implémentation : [#720](https://github.com/xdubois-57/scoutmagic/issues/720).
+>
+> **Depuis #1966, cette page s'appelle « Messages »** ([`CHANTIER-1966-locations-parcours-exception.md`](CHANTIER-1966-locations-parcours-exception.md), lots C, E et F) : elle suit le tableau de bord, se lit comme une conversation, du plus ancien au plus récent, et l'on y écrit au locataire (« Écrire au locataire ») ; le locataire écrit depuis sa page de suivi, qui montre l'échange (« Vos échanges avec nous »), et l'état « lu » est celui de toute l'équipe. `/courrier` redirige vers `/messages`. Deux décisions de ce chantier-ci ne valent donc plus : « Rédiger les e-mails au locataire depuis le site » (§ 6) est fait, et le compteur de non-lus n'est plus propre à chacun. Le reste — rapprochement, autres adresses, IA, pièces jointes, « Détacher » — vaut toujours.
 
 **Périmètre : `modules/rental`, plus l'API du module `inbound_mail`.** Camps, Finance et les autres consommateurs du courrier entrant ne changent pas de comportement.
 
