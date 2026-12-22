@@ -350,11 +350,21 @@ class PdfCompressor
         do {
             $status = proc_get_status($process);
             if (!$status['running']) {
-                proc_close($process);
-                return $status['exitcode'] === 0;
+                break;
             }
             usleep(100000);
         } while (microtime(true) < $deadline);
+
+        // Asked once more: a program that finished during the last wait did
+        // not run out of time.
+        if ($status['running']) {
+            $status = proc_get_status($process);
+        }
+        if (!$status['running']) {
+            proc_close($process);
+
+            return $status['exitcode'] === 0;
+        }
 
         $this->lastRunTimedOut = true;
         proc_terminate($process, self::KILL_SIGNAL);

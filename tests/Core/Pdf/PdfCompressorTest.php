@@ -407,6 +407,19 @@ class PdfCompressorTest extends TestCase
         $this->assertSame([], $this->processesMatching('sleep ' . $seconds));
     }
 
+    /** A program that ends during the last wait finished: it is not a timeout. */
+    public function testAProgramThatEndsDuringTheLastWaitIsNotCalledTooSlow(): void
+    {
+        $compressor = new class ($this->tempDirectory, 0) extends PdfCompressor {
+            public function run(string $command): bool
+            {
+                return $this->runWithTimeout($command);
+            }
+        };
+
+        $this->assertTrue($compressor->run('sleep 0.03'));
+    }
+
     public function testGhostscriptIsKilledOnAPdfThatTakesTooLong(): void
     {
         $this->requireGhostscript();
