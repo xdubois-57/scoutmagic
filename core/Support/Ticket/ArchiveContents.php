@@ -64,11 +64,11 @@ final class ArchiveContents
             . 'aucune clé.',
         'webserver' => 'Le serveur web utilisé et ses réglages visibles (fichiers .htaccess et configuration), '
             . 'dont les secrets connus du site sont retirés.',
-        'logs' => "Les journaux de ce site, qui contiennent des adresses IP de visiteurs. Sur un hébergement "
-            . "partagé, les fichiers qui portent le nom d'un autre site sont écartés quand ce nom est "
-            . "reconnaissable ; un journal d'erreurs sans nom de site peut toutefois contenir des lignes d'autres sites. Les jetons des adresses consultées "
-            . "(liens de connexion, flux d'agenda, partages) et les secrets connus du site (de 4 octets ou "
-            . "plus) y sont masqués.",
+        'logs' => "Les journaux de ce site, qui contiennent des adresses IP de visiteurs. Dans un dossier de "
+            . "journaux partagé avec d'autres sites, seuls sont repris les fichiers qui portent le nom de ce site "
+            . "et les journaux d'erreurs sans nom de site ; ces derniers peuvent contenir des lignes d'autres "
+            . "sites. Les jetons des adresses consultées (liens de connexion, flux d'agenda, partages) et les "
+            . "secrets connus du site (de 4 octets ou plus) y sont masqués.",
     ];
 
     /**
