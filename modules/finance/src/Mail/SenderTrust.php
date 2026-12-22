@@ -28,9 +28,8 @@ use Modules\InboundMail\Api\InboundMessage;
  * movement.
  *
  * **Never the address a forwarded body names.** « De : chef@unite.be » in
- * the text is written by the sender outright; it may still place a
- * document on an account (`ForwardedSenderExtractor`), never vouch for it.
- * The ordinary case stays automatic for the reason the sender rule gave:
+ * the text is written by the sender outright: it is read by nothing, neither
+ * to vouch nor to place a document (#1912). The ordinary case stays automatic for the reason the sender rule gave:
  * an animateur forwarding a supplier's invoice IS the verified `From:`.
  *
  * **The reception date, not the `Date:` header.** `sentAt` is whatever the

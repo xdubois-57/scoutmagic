@@ -57,7 +57,12 @@ Deux réglages, dans *Configuration > Réglages* :
   un message qu'aucun module ne rattache et sur lequel aucune
   proposition ne subsiste est ensuite supprimé, pièces jointes
   comprises. Le délai se compte depuis la réception du message par le
-  site, pas depuis la date écrite par l'expéditeur.
+  site, pas depuis la date écrite par l'expéditeur. Quand l'expéditeur
+  **n'est pas vérifié**, un classement ou une proposition faits tout
+  seuls ne retiennent pas le message : seul un rattachement fait par une
+  personne (ou une réponse à l'adresse signée d'un e-mail du site) le
+  garde. Un message dont une pièce jointe sert encore à un camp ou à une
+  réservation est toujours conservé.
 - **Espace maximal des pièces jointes** (500 Mo par défaut) — au-delà,
   les pièces jointes ne sont plus enregistrées (le message, lui, est
   conservé), les plus anciens messages sans association sont purgés, et

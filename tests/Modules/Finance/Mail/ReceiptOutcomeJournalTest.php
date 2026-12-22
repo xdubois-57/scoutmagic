@@ -716,7 +716,8 @@ final class ReceiptOutcomeJournalTest extends TestCase
             bodyHtml: $message->bodyHtml,
             toEmails: $message->toEmails,
             attachments: $attachments,
-            links: $links
+            links: $links,
+            senderVerified: true
         );
     }
 
@@ -813,7 +814,6 @@ final class ReceiptOutcomeJournalTest extends TestCase
             null,
             null,
             null,
-            null,
             new \Core\Mail\AttachmentTextReader($this->reader),
             null,
             new MailReceiptTrace(new JournalService($this->journalRepository))
@@ -870,7 +870,8 @@ final class ReceiptOutcomeJournalTest extends TestCase
             attachments: [
                 new InboundAttachment($attachmentId, $messageId, $fileId, 'facture.pdf', 'application/pdf', $size, 'hash-c'),
             ],
-            links: $links
+            links: $links,
+            senderVerified: true
         );
     }
 }

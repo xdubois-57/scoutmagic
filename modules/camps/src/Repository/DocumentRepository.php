@@ -21,6 +21,26 @@ class DocumentRepository implements AttachedFileRepository
     {
     }
 
+    /**
+     * Which of these files a stay's document points at.
+     *
+     * @param int[] $fileIds
+     * @return int[]
+     */
+    public function referencedFileIds(array $fileIds): array
+    {
+        if ($fileIds === []) {
+            return [];
+        }
+        $stmt = $this->pdo->prepare(
+            'SELECT DISTINCT file_id FROM camp_documents WHERE file_id IN ('
+                . implode(',', array_fill(0, count($fileIds), '?')) . ')'
+        );
+        $stmt->execute(array_values($fileIds));
+
+        return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
     public function findById(int $id): ?Document
     {
         $stmt = $this->pdo->prepare('SELECT * FROM camp_documents WHERE id = ?');

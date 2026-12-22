@@ -1241,6 +1241,33 @@ class RentalMessageConsumerTest extends TestCase
         );
     }
 
+    /** A booking's document shares the message's file: the purge must hear it (#1912). */
+    public function testTheFilesABookingsDocumentsUseAreSaidHeld(): void
+    {
+        $booking = $this->createBooking();
+        $fileId = (new \Core\File\FileRepository($this->pdo))->create(
+            'inbound_mail/contrat.pdf',
+            'contrat.pdf',
+            'application/pdf',
+            10,
+            'intendant',
+            'rental',
+            null
+        );
+        $this->documentRepository->create(
+            $booking->id,
+            $fileId,
+            \Modules\Rental\Document\DocumentType::CONTRACT,
+            1,
+            true,
+            null,
+            null
+        );
+
+        $this->assertSame([$fileId], $this->consumerFor(null)->heldFileIds([$fileId, $fileId + 1]));
+        $this->assertSame([], $this->consumerFor(null)->heldFileIds([]));
+    }
+
     // ── Ambiguity files nothing and proposes nothing (#720) ─────────────
 
     public function testOneBookingInTheWindowIsStillAnAssociation(): void

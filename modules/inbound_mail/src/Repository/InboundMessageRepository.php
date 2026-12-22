@@ -125,7 +125,8 @@ class InboundMessageRepository
         ?\DateTimeImmutable $receivedAt = null,
         bool $attachmentsPending = false,
         ?\DateTimeImmutable $claimedAt = null,
-        ?SenderAuthentication $senderAuthentication = null
+        ?SenderAuthentication $senderAuthentication = null,
+        ?string $contentIdentity = null
     ): int {
         $stmt = $this->pdo->prepare(
             'INSERT INTO inbound_messages
@@ -134,8 +135,8 @@ class InboundMessageRepository
                  subject_encrypted, from_email_encrypted, from_name_encrypted, message_id_encrypted,
                  in_reply_to_encrypted, to_emails_encrypted, body_text_encrypted, body_html_encrypted,
                  raw_headers_encrypted, sent_at, received_at, is_bulk, direction, sender_verified,
-                 sender_auth, attachments_pending, attachments_claimed_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                 sender_auth, attachments_pending, attachments_claimed_at, content_blind_index)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $mailboxId,
@@ -170,6 +171,7 @@ class InboundMessageRepository
             // Claimed by the pass creating it, which writes them next, at
             // the moment it creates it (`MailboxSyncService::claimTime()`).
             $attachmentsPending ? ($claimedAt ?? new \DateTimeImmutable())->format('Y-m-d H:i:s') : null,
+            $contentIdentity === null ? null : $this->contentIndex($contentIdentity),
         ]);
 
         return (int) $this->pdo->lastInsertId();
@@ -2180,8 +2182,39 @@ class InboundMessageRepository
     // ── Retention and quota ─────────────────────────────────────────────
 
     /**
-     * The messages that belong to nobody and that nobody has proposed
-     * anything about, old enough to go.
+     * True, on the `m` row, for a received message whose sender nobody
+     * vouched for (issue #1912).
+     *
+     * A row with no `sender_auth` predates the reading (#1964) and may well
+     * never have been checked at all: it is not judged unverified. Deleting
+     * on a missing reading would empty an archive on the first night.
+     */
+    private const UNVERIFIED_SQL = "(m.direction <> 'sent' AND m.sender_verified = 0 AND m.sender_auth IS NOT NULL)";
+
+    /**
+     * What still protects the `m` row from both purges (issue #1912): an
+     * association a person made, or one the site's own signed reply address
+     * made; for a verified sender, any association or standing proposition.
+     *
+     * For an unverified sender nothing automatic protects. Anybody can make
+     * a module file or propose their mail, and a flood so « filed » was
+     * never purged: each full quota then took the unit's own unfiled mail
+     * instead.
+     */
+    private const UNPROTECTED_SQL = "NOT EXISTS (
+                    SELECT 1 FROM inbound_message_links l
+                     WHERE l.message_id = m.id
+                       AND (l.created_by_user_account_id IS NOT NULL
+                            OR l.link_origin IN ('manual', 'reply_address')
+                            OR NOT " . self::UNVERIFIED_SQL . ")
+                )
+                AND (" . self::UNVERIFIED_SQL . " OR NOT EXISTS (
+                        SELECT 1 FROM inbound_message_candidates c
+                         WHERE c.message_id = m.id AND c.dismissed_at IS NULL
+                    ))";
+
+    /**
+     * The messages nothing protects (`UNPROTECTED_SQL`), old enough to go.
      *
      * **Two clocks, and the later one wins** (A4):
      *
@@ -2212,8 +2245,12 @@ class InboundMessageRepository
      *
      * @return int[] oldest first, bounded
      */
-    public function findPurgeableMessageIds(\DateTimeImmutable $now, int $retentionDays, int $limit): array
-    {
+    public function findPurgeableMessageIds(
+        \DateTimeImmutable $now,
+        int $retentionDays,
+        int $limit,
+        int $offset = 0
+    ): array {
         $receivedBefore = $now->modify('-' . max(0, $retentionDays) . ' days')->format('Y-m-d H:i:s');
         $unlinkedBefore = $now->modify('-' . self::UNLINK_GRACE_DAYS . ' days')->format('Y-m-d H:i:s');
 
@@ -2222,13 +2259,9 @@ class InboundMessageRepository
                FROM inbound_messages m
               WHERE m.received_at < ?
                 AND (m.last_unlinked_at IS NULL OR m.last_unlinked_at < ?)
-                AND NOT EXISTS (SELECT 1 FROM inbound_message_links l WHERE l.message_id = m.id)
-                AND NOT EXISTS (
-                        SELECT 1 FROM inbound_message_candidates c
-                         WHERE c.message_id = m.id AND c.dismissed_at IS NULL
-                    )
+                AND ' . self::UNPROTECTED_SQL . '
            ORDER BY m.received_at ASC, m.id ASC
-              LIMIT ' . max(1, $limit)
+              LIMIT ' . max(1, $limit) . ' OFFSET ' . max(0, $offset)
         );
         $stmt->execute([$receivedBefore, $unlinkedBefore]);
 
@@ -2237,8 +2270,8 @@ class InboundMessageRepository
 
     /**
      * What the quota's emergency purge may remove, in the order it removes
-     * it (D5, issue #1534): messages nothing points at, each with the bytes
-     * deleting it would actually free.
+     * it (D5, issue #1534): messages nothing protects (`UNPROTECTED_SQL`),
+     * each with the bytes deleting it would actually free.
      *
      * Deliberately NOT the same query as the retention purge: this one
      * ignores both clocks, because the disk is full now. But it no longer
@@ -2264,8 +2297,11 @@ class InboundMessageRepository
      *
      * @return list<array{id: int, freed_bytes: int}>
      */
-    public function findEmergencyPurgeCandidates(\DateTimeImmutable $recentSince, int $limit): array
-    {
+    public function findEmergencyPurgeCandidates(
+        \DateTimeImmutable $recentSince,
+        int $limit,
+        int $offset = 0
+    ): array {
         $stmt = $this->pdo->prepare(
             'SELECT m.id, SUM(a.size_bytes) AS freed_bytes,
                     CASE WHEN m.received_at >= ? THEN 1 ELSE 0 END AS is_recent
@@ -2273,11 +2309,7 @@ class InboundMessageRepository
                JOIN (SELECT DISTINCT message_id, file_id, size_bytes
                        FROM inbound_message_attachments
                       WHERE file_id IS NOT NULL) a ON a.message_id = m.id
-              WHERE NOT EXISTS (SELECT 1 FROM inbound_message_links l WHERE l.message_id = m.id)
-                AND NOT EXISTS (
-                        SELECT 1 FROM inbound_message_candidates c
-                         WHERE c.message_id = m.id AND c.dismissed_at IS NULL
-                    )
+              WHERE ' . self::UNPROTECTED_SQL . '
                 AND NOT EXISTS (
                         SELECT 1 FROM inbound_message_attachments o
                          WHERE o.file_id = a.file_id AND o.message_id <> m.id
@@ -2285,7 +2317,7 @@ class InboundMessageRepository
            GROUP BY m.id, m.received_at
              HAVING SUM(a.size_bytes) > 0
            ORDER BY is_recent ASC, freed_bytes DESC, m.received_at ASC, m.id ASC
-              LIMIT ' . max(1, $limit)
+              LIMIT ' . max(1, $limit) . ' OFFSET ' . max(0, $offset)
         );
         $stmt->execute([$recentSince->format('Y-m-d H:i:s')]);
 
@@ -2394,10 +2426,23 @@ class InboundMessageRepository
     }
 
     /**
+     * The modules that hold an association with this message.
+     *
+     * @return string[]
+     */
+    public function findLinkConsumerIds(int $messageId): array
+    {
+        $stmt = $this->pdo->prepare('SELECT DISTINCT consumer_id FROM inbound_message_links WHERE message_id = ?');
+        $stmt->execute([$messageId]);
+
+        return array_map('strval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    /**
      * Whether a message is one nothing points at: no association, and no
-     * proposition still standing — the messages the retention and the
-     * quota may take away, and the only ones a chef d'unité may delete by
-     * hand (issue #1534).
+     * proposition still standing — the only ones a chef d'unité may delete
+     * by hand (issue #1534). Stricter than what the purges may take
+     * (`UNPROTECTED_SQL`): a person deleting one message is not a flood.
      */
     public function isUnclaimed(int $messageId): bool
     {
@@ -2687,6 +2732,29 @@ class InboundMessageRepository
             || $reading === SenderAuthentication::Unknown
             ? null
             : $reading->value;
+    }
+
+    /**
+     * Whether the stored message said what $contentIdentity says (issue
+     * #1912) — null when it was stored before the fingerprint existed, or
+     * no longer exists.
+     */
+    public function matchesContent(int $messageId, string $contentIdentity): ?bool
+    {
+        $stmt = $this->pdo->prepare('SELECT content_blind_index FROM inbound_messages WHERE id = ?');
+        $stmt->execute([$messageId]);
+        $stored = $stmt->fetchColumn();
+
+        if (!is_string($stored) || $stored === '') {
+            return null;
+        }
+
+        return hash_equals($stored, $this->contentIndex($contentIdentity));
+    }
+
+    private function contentIndex(string $contentIdentity): string
+    {
+        return $this->encryption->blindIndex($contentIdentity, 'inbound_message_content');
     }
 
     private function messageIdIndex(string $messageId): string

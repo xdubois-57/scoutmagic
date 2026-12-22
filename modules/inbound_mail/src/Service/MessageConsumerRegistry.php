@@ -11,6 +11,7 @@ namespace Modules\InboundMail\Service;
 use Modules\InboundMail\Api\AnalysisResult;
 use Modules\InboundMail\Api\CandidateMessage;
 use Modules\InboundMail\Api\HandlesOutboundMail;
+use Modules\InboundMail\Api\HoldsAttachmentFiles;
 use Modules\InboundMail\Api\InboundMessage;
 use Modules\InboundMail\Api\MessagePayload;
 use Modules\InboundMail\Api\MessageConsumerInterface;
@@ -180,6 +181,26 @@ class MessageConsumerRegistry
         }
 
         return $this->consumers;
+    }
+
+    /**
+     * Which of these files some consumer's records still use (issue #1912,
+     * `Api\HoldsAttachmentFiles`). A consumer that throws lets the
+     * exception through: the caller must not read it as « nobody uses it ».
+     *
+     * @param int[] $fileIds
+     * @return int[]
+     */
+    public function heldFileIds(array $fileIds): array
+    {
+        $held = [];
+        foreach ($this->all() as $consumer) {
+            if ($consumer instanceof HoldsAttachmentFiles) {
+                $held = array_merge($held, $consumer->heldFileIds($fileIds));
+            }
+        }
+
+        return array_values(array_unique($held));
     }
 
     /**

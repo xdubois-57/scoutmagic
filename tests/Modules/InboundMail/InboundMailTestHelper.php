@@ -62,6 +62,7 @@ class InboundMailTestHelper
             business_reference TEXT,
             link_origin TEXT,
             message_id_blind_index TEXT NOT NULL,
+            content_blind_index TEXT,
             in_reply_to_blind_index TEXT,
             from_email_blind_index TEXT NOT NULL,
             subject_encrypted BLOB NOT NULL,

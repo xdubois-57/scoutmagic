@@ -50,8 +50,10 @@ est rattaché, avec la mention « Période annoncée dans le message ».
 Plusieurs séjours les couvrent : une proposition par séjour, et aucun
 choisi.
 
-Ce que l'écran « Courrier des camps » montre, et ce que « Retirer »
-veut dire, sont décrits dans « L'écran du courrier des camps ».
+Expéditeur **non vérifié** : le séjour n'est que **proposé**, et rien
+n'est classé ni rempli avant confirmation.
+
+Voir aussi « L'écran du courrier des camps ».
 
 ## Créer un camp depuis un message
 

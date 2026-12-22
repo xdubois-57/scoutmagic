@@ -42,6 +42,26 @@ class RentalDocumentRepository implements AttachedFileRepository
 
     // ── Documents ───────────────────────────────────────────────────────
 
+    /**
+     * Which of these files a booking's document points at.
+     *
+     * @param int[] $fileIds
+     * @return int[]
+     */
+    public function referencedFileIds(array $fileIds): array
+    {
+        if ($fileIds === []) {
+            return [];
+        }
+        $stmt = $this->pdo->prepare(
+            'SELECT DISTINCT file_id FROM rental_documents WHERE file_id IN ('
+                . implode(',', array_fill(0, count($fileIds), '?')) . ')'
+        );
+        $stmt->execute(array_values($fileIds));
+
+        return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
     public function create(
         int $bookingId,
         int $fileId,

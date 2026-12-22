@@ -945,6 +945,18 @@ class MailboxSyncService
         $storageMessageId = self::storageMessageId($message);
         $existingId = $this->messageRepository->findIdByMessageId($mailbox->id, $storageMessageId);
 
+        // A Message-ID is written by the sender, so it names no message on
+        // its own (issue #1912): applied to the row it collided with, a
+        // stranger's analysis filed somebody else's mail on their own
+        // booking. A different message is kept apart, never merged.
+        $contentIdentity = self::contentIdentity($message);
+        $reusesMessageId = $existingId !== null
+            && !$this->isSameMessage($existingId, $contentIdentity, $candidate);
+        if ($reusesMessageId) {
+            $storageMessageId = self::contentMessageId($message);
+            $existingId = $this->messageRepository->findIdByMessageId($mailbox->id, $storageMessageId);
+        }
+
         // A message whose attachments a stopped pass never finished (issue
         // #1466). Taken on only if no live pass is on it: the scheduled
         // relève and « Relever le courrier maintenant » can read the same
@@ -1123,8 +1135,18 @@ class MailboxSyncService
             // stopped before that leaves the flag up for the next one.
             attachmentsPending: $this->writesAttachmentsOf($message),
             claimedAt: $this->claimTime($now),
-            senderAuthentication: $senderAuthentication
+            senderAuthentication: $senderAuthentication,
+            contentIdentity: $contentIdentity
         );
+
+        if ($reusesMessageId) {
+            $this->journalSkippedMessage(
+                'inbound_message_id_reused',
+                'Un message a repris l\'identifiant d\'un autre message de la boîte n° ' . $mailbox->id
+                    . ' : conservé à part.',
+                ['mailbox_id' => $mailbox->id, 'message_id' => $storedId]
+            );
+        }
 
         // One line per message, whatever came of it — « personne ne l'a
         // reconnu » included, which is the answer a unit most often needs
@@ -1382,16 +1404,23 @@ class MailboxSyncService
      */
     private static function storageMessageId(FetchedMessage $message): string
     {
-        if ($message->messageId !== '') {
-            return $message->messageId;
-        }
+        return $message->messageId !== '' ? $message->messageId : self::contentMessageId($message);
+    }
 
+    /**
+     * The key of what a message is, for one that carries no Message-ID, or
+     * one that repeats the Message-ID of another (issue #1912).
+     */
+    private static function contentMessageId(FetchedMessage $message): string
+    {
         $attachmentHashes = array_map(
             static fn(FetchedAttachment $attachment): string => $attachment->contentHash(),
             $message->attachments
         );
 
-        $content = implode("\0", [
+        // Unchanged for a message without a Message-ID: the rows already
+        // stored under this key must be found again.
+        $content = ($message->messageId === '' ? '' : $message->messageId . "\0") . implode("\0", [
             $message->fromEmail,
             $message->subject,
             hash('sha256', $message->bodyText),
@@ -1399,7 +1428,62 @@ class MailboxSyncService
             implode(',', $attachmentHashes),
         ]);
 
-        return '<no-message-id.' . hash('sha256', $content) . '@scoutmagic.invalid>';
+        $prefix = $message->messageId === '' ? 'no-message-id.' : 'reused-message-id.';
+
+        return '<' . $prefix . hash('sha256', $content) . '@scoutmagic.invalid>';
+    }
+
+    /**
+     * What a message says, as it arrived: sender, subject, both bodies and
+     * attachments, spacing ignored — the copy in « Envoyés » and the one
+     * received do not always break their lines alike. Stored as a keyed
+     * fingerprint (`InboundMessageRepository::matchesContent()`). Never its
+     * `Date:`, which proves nothing.
+     */
+    private static function contentIdentity(FetchedMessage $message): string
+    {
+        $attachmentHashes = array_map(
+            static fn(FetchedAttachment $attachment): string => $attachment->contentHash(),
+            $message->attachments
+        );
+        $parts = [
+            mb_strtolower($message->fromEmail),
+            self::spaced($message->subject),
+            self::spaced($message->bodyText),
+            self::spaced($message->bodyHtml),
+            implode(',', $attachmentHashes),
+        ];
+
+        return implode("\0", $parts);
+    }
+
+    private static function spaced(string $text): string
+    {
+        return trim((string) preg_replace('/\s+/', ' ', $text));
+    }
+
+    /**
+     * Whether the message being read is the one already stored under its
+     * Message-ID (issue #1912). A row stored before the fingerprint existed
+     * is compared on its sender, subject and body; one that kept no body
+     * proves nothing, so the message read is taken as another one — kept
+     * twice at worst, never merged.
+     */
+    private function isSameMessage(int $existingId, string $contentIdentity, CandidateMessage $candidate): bool
+    {
+        $matches = $this->messageRepository->matchesContent($existingId, $contentIdentity);
+        if ($matches !== null) {
+            return $matches;
+        }
+
+        $stored = $this->messageRepository->findAnyForAnalysis($existingId);
+
+        return $stored !== null
+            && ($stored->bodyText !== '' || $stored->bodyHtml !== '')
+            && mb_strtolower($stored->fromEmail) === mb_strtolower($candidate->fromEmail)
+            && self::spaced($stored->subject) === self::spaced($candidate->subject)
+            && self::spaced($stored->bodyText) === self::spaced($candidate->bodyText)
+            && self::spaced($stored->bodyHtml) === self::spaced($candidate->bodyHtml);
     }
 
     /**
@@ -1780,9 +1864,11 @@ class MailboxSyncService
         $this->overQuota = false;
 
         try {
+            $guard = new PurgeGuard($this->messageRepository, $this->consumerRegistry);
             $this->quotaService?->handleOverQuota(
-                function (int $messageId): void {
-                    (new StoredMessageRemover($this->messageRepository, $this->fileStorage))->remove($messageId);
+                function (int $messageId) use ($guard): bool {
+                    return $guard->mayPurge($messageId, $this->messageRepository->findFileIdsForMessage($messageId))
+                        && (new StoredMessageRemover($this->messageRepository, $this->fileStorage))->remove($messageId);
                 },
                 $now
             );

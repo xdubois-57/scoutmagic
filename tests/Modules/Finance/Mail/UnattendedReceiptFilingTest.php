@@ -367,7 +367,10 @@ final class UnattendedReceiptFilingTest extends TestCase
             bodyText: 'Bonjour, voici le ticket.',
             bodyHtml: '',
             toEmails: [],
-            attachments: [new InboundAttachment($attachmentId, $messageId, $fileId, 'facture.pdf', 'application/pdf', $size, 'hash-c')]
+            attachments: [new InboundAttachment(
+                $attachmentId, $messageId, $fileId, 'facture.pdf', 'application/pdf', $size, 'hash-c'
+            )],
+            senderVerified: true
         );
     }
 
@@ -393,7 +396,8 @@ final class UnattendedReceiptFilingTest extends TestCase
             attachments: [
                 new InboundAttachment(88, 55, $firstFileId, 'ticket.png', 'image/png', 120, 'hash-a'),
                 new InboundAttachment(89, 55, $secondFileId, 'plan.png', 'image/png', 120, 'hash-b'),
-            ]
+            ],
+            senderVerified: true
         );
     }
 
@@ -437,7 +441,6 @@ final class UnattendedReceiptFilingTest extends TestCase
             // composition roots install has to be able to read a file the
             // inbound-mail sync wrote.
             fn(int $fileId): ?string => $this->reader->read($fileId),
-            null,
             null,
             null,
             $onFilingFailed,
@@ -488,7 +491,8 @@ final class UnattendedReceiptFilingTest extends TestCase
             bodyText: '',
             bodyHtml: '',
             toEmails: ['finances@unite.be'],
-            attachments: [new InboundAttachment(88, 55, $fileId, 'ticket.png', 'image/png', 120, 'hash-a')]
+            attachments: [new InboundAttachment(88, 55, $fileId, 'ticket.png', 'image/png', 120, 'hash-a')],
+            senderVerified: true
         );
     }
 }

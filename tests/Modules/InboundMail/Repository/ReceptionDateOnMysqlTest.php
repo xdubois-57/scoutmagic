@@ -134,6 +134,33 @@ final class ReceptionDateOnMysqlTest extends TestCase
         );
     }
 
+    /**
+     * Issue #1912: what an unverified sender's mail was filed on protects
+     * nothing, on the real engine's correlated subqueries and paging.
+     */
+    public function testAnUnverifiedSendersFilingProtectsNothingOnTheRealEngine(): void
+    {
+        $verified = $this->store('-100 days', 1);
+        $this->messages->addLink($verified, 'finance', 'account-1', LinkOrigin::SENDER);
+        $unverified = $this->store('-99 days', 1);
+        $this->messages->addLink($unverified, 'finance', 'account-1', LinkOrigin::SENDER);
+        $this->messages->addCandidate($unverified, 'camps', new MessageCandidate('camp-3', 'S', 'period', 'x'));
+        $byHand = $this->store('-98 days', 1);
+        $this->messages->addLink($byHand, 'rental', 'LOC-1', LinkOrigin::MANUAL);
+        $plain = $this->store('-97 days', 1);
+        $this->pdo->prepare("UPDATE inbound_messages SET sender_auth = 'verified', sender_verified = 1 WHERE id = ?")
+            ->execute([$verified]);
+        $this->pdo->prepare("UPDATE inbound_messages SET sender_auth = 'unreported' WHERE id IN (?, ?)")
+            ->execute([$unverified, $byHand]);
+
+        $this->assertSame([$unverified, $plain], $this->messages->findPurgeableMessageIds($this->now, 90, 10));
+        $this->assertSame([$plain], $this->messages->findPurgeableMessageIds($this->now, 90, 10, 1));
+        $this->assertSame(
+            [$unverified, $plain],
+            array_column($this->messages->findEmergencyPurgeCandidates($this->now->modify('-3 days'), 10), 'id')
+        );
+    }
+
     public function testTheIntakeBudgetCountsOneBoxOneSenderAndOneDay(): void
     {
         $this->store('-2 hours', 2, null, 'flood@example.org');

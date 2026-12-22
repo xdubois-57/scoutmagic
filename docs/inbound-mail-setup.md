@@ -50,6 +50,15 @@ message garde son âge réel.
   boîte et par jour** (100 Mo). Au-delà, les pièces jointes sont omises,
   le message reste lisible, et rien n'est supprimé pour faire de la place.
 
+**Un expéditeur non vérifié ne protège pas son message.** Pour un message
+dont le serveur n'a pas confirmé l'expéditeur, un classement ou une
+proposition faits automatiquement ne le retiennent ni à la conservation
+ni à la purge d'urgence : seuls le font un rattachement par une personne,
+et une réponse à l'adresse signée d'un e-mail du site. Une pièce jointe
+encore utilisée par un camp ou une réservation garde toujours son
+message. Les messages reçus avant que la raison soit enregistrée
+gardent leur protection.
+
 Un message que rien ne rattache peut aussi être **supprimé à la main**,
 avec ses pièces jointes, depuis sa page dans *Courrier reçu* (bouton
 « Supprimer ce message », réservé au Chef d'Unité). Dans tous les cas,
@@ -85,9 +94,11 @@ réservation de salle n'attire donc que les réponses à ses e-mails, les
 messages de la même conversation et ceux qui citent sa référence ; un
 nouveau message du locataire reste dans « Courrier reçu », où le Chef
 d'Unité le rattache à la main. Les **Camps** n'en font, sur le courrier
-général, qu'une proposition au Staff d'U. Les **Finances**, elles, y
-classent encore un reçu joint d'après l'animateur qui l'envoie, quand sa
-section n'a qu'un compte. Une unité qui veut un classement entièrement
+général, qu'une proposition au Staff d'U. Les **Finances** y
+classent un reçu joint d'après l'animateur qui l'envoie, quand sa
+section n'a qu'un compte — et seulement si son adresse est vérifiée : un
+expéditeur non vérifié ne fait ni classer ni proposer de reçu, sur
+aucune boîte. Une unité qui veut un classement entièrement
 automatique pour les locations leur crée une **adresse réservée** : là,
 l'adresse de l'expéditeur suffit, dans les dates de la réservation.
 

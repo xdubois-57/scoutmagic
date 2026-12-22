@@ -178,7 +178,8 @@ class StorageQuotaService
      * what the caller journals — a count, never an id list and never
      * anything a sender wrote.
      *
-     * @param \Closure(int): void $deleteMessage removes one message and its files
+     * @param \Closure(int): bool $deleteMessage removes one message and its
+     *        files, or answers false to keep it (PurgeGuard)
      */
     public function handleOverQuota(\Closure $deleteMessage, \DateTimeImmutable $now): int
     {
@@ -188,18 +189,28 @@ class StorageQuotaService
             ? $this->messageRepository->totalStoredBytes() - intdiv($quota * self::PURGE_TARGET_PERCENT, 100)
             : 0;
 
-        if ($excess > 0) {
+        // Messages a module still needs stay at the head of the query, so
+        // the next page starts after them.
+        $kept = 0;
+        while ($excess > 0 && $purged < self::EMERGENCY_PURGE_BATCH) {
             $candidates = $this->messageRepository->findEmergencyPurgeCandidates(
                 $now->modify('-' . self::RECENT_PROTECTION_DAYS . ' days'),
-                self::EMERGENCY_PURGE_BATCH
+                self::EMERGENCY_PURGE_BATCH,
+                $kept
             );
             foreach ($candidates as $candidate) {
-                if ($excess <= 0) {
+                if ($excess <= 0 || $purged >= self::EMERGENCY_PURGE_BATCH) {
                     break;
                 }
-                $deleteMessage($candidate['id']);
+                if (!$deleteMessage($candidate['id'])) {
+                    $kept++;
+                    continue;
+                }
                 $excess -= $candidate['freed_bytes'];
                 $purged++;
+            }
+            if (count($candidates) < self::EMERGENCY_PURGE_BATCH) {
+                break;
             }
         }
 

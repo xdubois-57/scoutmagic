@@ -74,21 +74,21 @@ use Modules\InboundMail\Api\ReportsAttachmentFates;
  * statement about a person, and a person can be wrong about which account
  * an expense belongs to in a way an IBAN cannot.
  *
- * **Rule 2 files without anybody confirming, and the address behind it is
- * not always authenticated.** A `From:` header is forgeable, and a « De : »
- * line in a forwarded body more so. What a filing wins is a **document**
- * on an account — never an amount, never a euro. **Whether it also wins a
- * movement is decided apart (#1526).** Finance later matches a receipt to
- * a bank movement, and files one of the sorting pile onto that movement's
- * account, on its own — for a receipt from the mail, only when the real
- * `From:` is verified (`senderUnverified() === false`, #1121) AND is a
- * member of the staff in the scout year of the reception date
- * (`SenderTrust`). For any other sender — a stranger, an unverified
- * address, a former animateur, a back-dated message, a forwarded body's
- * « De : » — the match is only proposed, and a treasurer confirms or
- * refuses it on the receipts page; until then nothing the document says
- * is shown as the movement's. That standing is written with the receipt
- * when it is filed (`MailReceiptFiler`), since the matching runs later
+ * **Only a verified sender files or proposes anything (#1912).** A `From:`
+ * header is forgeable, and a « De : » line in a forwarded body more so, so
+ * an unverified message waits in the triage, and the body's « De : » is
+ * never read. What a filing wins is a **document** on an account — never
+ * an amount, never a euro. **Whether it also wins a movement is decided
+ * apart (#1526).** Finance later matches a receipt to a bank movement, and
+ * files one of the sorting pile onto that movement's account, on its own —
+ * for a receipt from the mail, only when the real `From:` is verified
+ * (`senderUnverified() === false`, #1121) AND is a member of the staff in
+ * the scout year of the reception date (`SenderTrust`). For any other
+ * sender — a former animateur, a back-dated message — the match is only
+ * proposed, and a treasurer confirms or refuses it on the receipts page;
+ * until then nothing the document says is shown as the movement's. That
+ * standing is written with the receipt when it is filed
+ * (`MailReceiptFiler`), since the matching runs later
  * without the message. A person's own filing (`REASON_MANUAL`) is a
  * person's, and matches as an upload does. Every rule this module runs is
  * published on the configuration screen (`describeEvidence()`), which the
@@ -186,12 +186,6 @@ class FinanceMessageConsumer implements
          * broken one.
          */
         private ?SenderStaffAccountResolver $senderStaff = null,
-        /**
-         * Reads the original sender out of a forwarded body. Null simply
-         * means a forwarded message is judged on its real `From:`, which
-         * is the trustworthy half of the signal anyway.
-         */
-        private ?ForwardedSenderExtractor $forwardedSender = null,
         /**
          * Who tells the treasurers that a receipt waits for them
          * (`Mail\FinanceMailNotifier`). Null: nobody is told, and the
@@ -519,7 +513,11 @@ class FinanceMessageConsumer implements
      */
     private function analyzeReceivedOn(CandidateMessage $message, \DateTimeImmutable $receivedAt): AnalysisResult
     {
-        if (!$message->hasAttachmentOfType(self::RECEIPT_MIME_TYPES)) {
+        // A sender nobody vouched for files nothing and proposes nothing
+        // (issue #1912): `From:` is the sender's to write, and so is every
+        // line of the body. The message waits in the triage, where a
+        // treasurer or the chef d'unité files it by hand.
+        if ($message->senderUnverified() || !$message->hasAttachmentOfType(self::RECEIPT_MIME_TYPES)) {
             return AnalysisResult::nothing();
         }
 
@@ -577,38 +575,20 @@ class FinanceMessageConsumer implements
 
     /**
      * The account of the staff this message's sender animates — the real
-     * `From:` first, and only then the address a forwarded body names.
+     * `From:`, verified (the caller has checked), and nothing else.
      *
-     * That order is the whole safety of it. An animateur forwarding a
-     * supplier's receipt to the treasury address **is** the `From:`, so the
-     * common case never reaches the body at all; the body is consulted only
-     * when the real sender resolved to nobody, which is when it can add
-     * something. It stays untrusted text either way, and what it can win is
-     * bounded by what follows it: the address must resolve to a member who
-     * animates exactly one staff holding exactly one active account
-     * (`SenderStaffAccountResolver`), so an invented address wins nothing.
-     * And whatever the body names, it places a document and nothing more:
-     * only the verified real `From:` lets that document be matched to a
-     * movement on its own (`SenderTrust`, #1526).
+     * **Never an address written in the body** (issue #1912): « De : » in a
+     * forwarded message is text the sender typed, so it places no document.
+     * An animateur forwarding a supplier's receipt IS the `From:`, which is
+     * the ordinary case.
      */
     private function accountOfTheSendersStaff(CandidateMessage $message, \DateTimeImmutable $receivedAt): ?Account
     {
-        if ($this->senderStaff === null) {
-            return null;
-        }
-
         // In the year the site RECEIVED the mail (#1526), not the year its
         // `Date:` header claims: that header is the sender's to write, and
         // a back-dated message would land on the staff its sender animated
         // years ago.
-        $account = $this->senderStaff->resolve($message->fromEmail, $receivedAt);
-        if ($account !== null) {
-            return $account;
-        }
-
-        $forwarded = $this->forwardedSender?->extract($message->bodyText, $message->bodyHtml);
-
-        return $forwarded === null ? null : $this->senderStaff->resolve($forwarded, $receivedAt);
+        return $this->senderStaff?->resolve($message->fromEmail, $receivedAt);
     }
 
     /**
@@ -657,6 +637,13 @@ class FinanceMessageConsumer implements
                 $this->filer()?->catchUp($message, $links, $this->readFile);
             }
 
+            return AnalysisResult::nothing();
+        }
+
+        // Nor is an unverified sender's document read and filed in the
+        // sorting pile (#1912): that would let anybody who knows the address
+        // fill finance's own storage, which has no quota.
+        if ($message->senderUnverified()) {
             return AnalysisResult::nothing();
         }
 
@@ -1098,16 +1085,17 @@ class FinanceMessageConsumer implements
     public function describeEvidence(): array
     {
         return [
+            'rien n\'est classé ni proposé pour un expéditeur non vérifié : le message reste dans le courrier '
+                . 'à trier',
             'pièce jointe de type reçu (PDF, image) ET IBAN d\'un compte de l\'unité cité dans le message '
-                . '— signal faible, toujours une proposition',
-            'pièce jointe de type reçu ET adresse d\'un animateur d\'un seul staff de l\'année de réception '
-                . '(expéditeur, ou expéditeur d\'origine d\'un message transféré) — le reçu est classé '
-                . 'directement sur le compte de ce staff, sans confirmation',
+                . '— signal faible, une proposition ; classé sans confirmation sur une boîte dédiée aux '
+                . 'finances, ou si l\'expéditeur anime le staff de ce compte',
+            'pièce jointe de type reçu ET adresse d\'un animateur d\'un seul staff de l\'année de réception — '
+                . 'le reçu est classé directement sur le compte de ce staff, sans confirmation',
             'rapprochement d\'un reçu venu du courrier avec un mouvement bancaire : automatique seulement si '
                 . 'l\'expéditeur réel est vérifié ET fait partie du staff (animateur, intendant, staff d\'unité, '
                 . 'trésorier) de l\'année de réception ; sinon le rapprochement est seulement proposé, et un '
-                . 'trésorier le confirme ou le refuse. L\'expéditeur d\'origine cité dans un message transféré '
-                . 'ne compte jamais',
+                . 'trésorier le confirme ou le refuse',
             'sur une boîte dédiée aux finances uniquement : pièce jointe de type reçu que rien ne permet '
                 . 'de rattacher — le reçu est conservé sans compte, à trier par la trésorerie',
             'sur l\'adresse générale : pièce jointe dont le contenu ressemble à un reçu (« Total », « TVA », '
@@ -1195,8 +1183,7 @@ class FinanceMessageConsumer implements
      * The HTML part too, because a message written on a phone or in
      * Outlook often has no text part worth the name — and the IBAN a
      * supplier pastes into it was invisible to a search of `bodyText`
-     * alone, while the very same class already fell back to the HTML to
-     * find a forwarded sender.
+     * alone.
      */
     private static function readableText(CandidateMessage $message): string
     {

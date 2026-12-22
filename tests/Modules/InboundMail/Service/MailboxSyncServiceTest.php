@@ -571,7 +571,8 @@ class MailboxSyncServiceTest extends TestCase
                 ?\DateTimeImmutable $receivedAt = null,
                 bool $attachmentsPending = false,
                 ?\DateTimeImmutable $claimedAt = null,
-                ?\Core\Mail\SenderAuthentication $senderAuthentication = null
+                ?\Core\Mail\SenderAuthentication $senderAuthentication = null,
+                ?string $contentIdentity = null
             ): int {
                 if ($messageId === 'refuse@example.be') {
                     throw new \PDOException(
@@ -582,7 +583,8 @@ class MailboxSyncServiceTest extends TestCase
                 return parent::create(
                     $mailboxId, $folder, $uidValidity, $imapUid, $messageId, $inReplyTo, $subject, $fromEmail,
                     $fromName, $bodyText, $bodyHtml, $sentAt, $toEmails, $isBulk, $rawHeaders, $direction,
-                    $senderVerified, $receivedAt, $attachmentsPending, $claimedAt, $senderAuthentication
+                    $senderVerified, $receivedAt, $attachmentsPending, $claimedAt, $senderAuthentication,
+                    $contentIdentity
                 );
             }
         };
@@ -829,7 +831,8 @@ class MailboxSyncServiceTest extends TestCase
                 ?\DateTimeImmutable $receivedAt = null,
                 bool $attachmentsPending = false,
                 ?\DateTimeImmutable $claimedAt = null,
-                ?\Core\Mail\SenderAuthentication $senderAuthentication = null
+                ?\Core\Mail\SenderAuthentication $senderAuthentication = null,
+                ?string $contentIdentity = null
             ): int {
                 if ($this->busy) {
                     $e = new \PDOException('SQLSTATE[' . $this->errorInfo[0] . ']: ' . $this->errorInfo[2]);
@@ -840,7 +843,8 @@ class MailboxSyncServiceTest extends TestCase
                 return parent::create(
                     $mailboxId, $folder, $uidValidity, $imapUid, $messageId, $inReplyTo, $subject, $fromEmail,
                     $fromName, $bodyText, $bodyHtml, $sentAt, $toEmails, $isBulk, $rawHeaders, $direction,
-                    $senderVerified, $receivedAt, $attachmentsPending, $claimedAt, $senderAuthentication
+                    $senderVerified, $receivedAt, $attachmentsPending, $claimedAt, $senderAuthentication,
+                    $contentIdentity
                 );
             }
         };
@@ -1010,21 +1014,24 @@ class MailboxSyncServiceTest extends TestCase
 
     public function testAMessageRecognisedTwiceGainsASecondAssociationRatherThanASecondCopy(): void
     {
-        // Deduplication is per MAILBOX now: one Message-ID is one stored
+        // Deduplication is per MAILBOX now: one message is one stored
         // message, however many objects end up associated with it. Both
         // bookings still find it from their own side — which is what the
         // second copy used to buy, at the price of storing the body twice.
+        $readings = 0;
         $this->registry->register($this->consumer(
-            static fn(CandidateMessage $m): AnalysisResult => AnalysisResult::linkedTo(
-                'rental',
-                str_contains($m->subject, 'A') ? 'LOC-A' : 'LOC-B',
-                LinkOrigin::REFERENCE
-            )
+            static function (CandidateMessage $m) use (&$readings): AnalysisResult {
+                return AnalysisResult::linkedTo(
+                    'rental',
+                    ++$readings === 1 ? 'LOC-A' : 'LOC-B',
+                    LinkOrigin::REFERENCE
+                );
+            }
         ));
 
-        $this->addMessage(10, subject: 'Dossier A', messageId: 'shared@example.be');
+        $this->addMessage(10, messageId: 'shared@example.be');
         $this->sync();
-        $this->addMessage(11, subject: 'Dossier B', messageId: 'shared@example.be');
+        $this->addMessage(11, messageId: 'shared@example.be');
         $this->sync();
 
         $fromA = $this->messageRepository->findForReference('rental', 'LOC-A');
@@ -1033,7 +1040,85 @@ class MailboxSyncServiceTest extends TestCase
         $this->assertCount(1, $fromA);
         $this->assertCount(1, $fromB);
         $this->assertSame($fromA[0]->id, $fromB[0]->id, 'One message, two associations.');
-        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM inbound_messages')->fetchColumn());
+        $this->assertSame(1, $this->countMessages());
+    }
+
+    /**
+     * Issue #1912: the sender writes the Message-ID. A stranger repeating
+     * one already stored files their own message apart — the stored one
+     * gains no association from it.
+     */
+    public function testAnotherMessageUnderAStoredMessageIdNeverTouchesItsAssociations(): void
+    {
+        $this->service = $this->createSyncService(journal: new JournalService(new JournalRepository($this->pdo)));
+        $this->registry->register($this->consumer(
+            static fn(CandidateMessage $m): AnalysisResult => $m->fromEmail === 'manager@example.be'
+                ? AnalysisResult::linkedTo('rental', 'LOC-B', LinkOrigin::REFERENCE)
+                : AnalysisResult::nothing()
+        ));
+
+        $this->addMessage(10, subject: 'Dossier confidentiel', from: 'federation@example.org');
+        $this->sync();
+        $this->addMessage(11, subject: 'LOC-B', from: 'manager@example.be', body: 'Ma réservation.');
+        $this->sync();
+
+        $this->assertSame(2, $this->countMessages());
+        $filed = $this->messageRepository->findForReference('rental', 'LOC-B');
+        $this->assertCount(1, $filed);
+        $this->assertSame('manager@example.be', $filed[0]->fromEmail);
+        $journal = $this->pdo->query(
+            "SELECT description FROM event_log WHERE event_type = 'inbound_message_id_reused'"
+        )->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertCount(1, $journal);
+        $this->assertStringNotContainsString('manager@example.be', (string) $journal[0]);
+
+        // The same second message read again stays the one row it has.
+        $this->client->setUidValidity('INBOX', 77);
+        $this->sync();
+        $this->assertSame(2, $this->countMessages());
+    }
+
+    /** Same sender and subject, other words: still another message (#1912). */
+    public function testTheSameSendersOtherWordsUnderAStoredMessageIdAreKeptApart(): void
+    {
+        $this->registry->register($this->claimEverything());
+        $this->addMessage(10);
+        $this->sync();
+        $this->addMessage(11, body: 'Un tout autre texte.');
+        $this->sync();
+
+        $this->assertSame(2, $this->countMessages());
+    }
+
+    /**
+     * A row stored before the content fingerprint and holding no body
+     * proves nothing: the message read is kept apart, never merged (#1912).
+     */
+    public function testARowWithNeitherFingerprintNorBodyIsNeverMergedInto(): void
+    {
+        $this->registry->register($this->claimEverything());
+        $this->addMessage(10, body: '');
+        $this->sync();
+        $this->pdo->exec('UPDATE inbound_messages SET content_blind_index = NULL');
+
+        $this->addMessage(11, body: '');
+        $this->sync();
+
+        $this->assertSame(2, $this->countMessages());
+    }
+
+    /** A row stored before the fingerprint is still compared on what it kept. */
+    public function testARowWithoutAFingerprintIsComparedOnItsSenderSubjectAndBody(): void
+    {
+        $this->registry->register($this->claimEverything());
+        $this->addMessage(10);
+        $this->sync();
+        $this->pdo->exec('UPDATE inbound_messages SET content_blind_index = NULL');
+
+        $this->addMessage(11);
+        $this->sync();
+
+        $this->assertSame(1, $this->countMessages());
     }
 
     public function testTwoConsumersRecognisingOneMessageBothGetIt(): void
