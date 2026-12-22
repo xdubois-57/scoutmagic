@@ -154,7 +154,11 @@ class PassageNoteRepository
         ]);
 
         // Read back rather than counted: an unchanged write reports no row.
-        return $readingHash === null || ($this->find($memberId, $scoutYearId)['ai_source_hash'] ?? null) === $readingHash;
+        if ($readingHash === null) {
+            return true;
+        }
+
+        return ($this->find($memberId, $scoutYearId)['ai_source_hash'] ?? null) === $readingHash;
     }
 
     /**
