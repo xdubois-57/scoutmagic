@@ -195,10 +195,11 @@ class CronExecutionFactsTest extends TestCase
             $this->read()?->report() ?? []
         );
         $this->assertNull(self::facts(1_800_000_000)->commandsBounded, 'an older measurement has none');
+        $probed = CronExecutionFacts::probe(1_800_000_000);
         $this->assertSame(
-            \Core\System\ShellExecutor::isBounded(),
-            CronExecutionFacts::probe(1_800_000_000)->commandsBounded,
-            'the probe asks the executor itself'
+            $probed->shellWorks ? \Core\System\ShellExecutor::isBounded() : null,
+            $probed->commandsBounded,
+            'the probe asks the executor itself, and says nothing where no command runs'
         );
     }
 
