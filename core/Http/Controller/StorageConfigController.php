@@ -964,21 +964,25 @@ class StorageConfigController extends AbstractController
         // session for explainS3Error(), the one reader that has any use for
         // them. They never reach the page.
         $summary = 'Connexion impossible : ' . $error;
+        // The provider's message may repeat the key that was TESTED (#1935):
+        // masked before it reaches the journal or the session, since the
+        // explanation is asked later with whatever key the page then holds.
+        $testedKey = (string) ($data['access_key'] ?? '');
+        $technical = $backend->lastTechnicalError();
+        if ($technical !== null) {
+            $technical = ObjectStorageErrorExplainer::maskAccessKey($technical, $testedKey);
+        }
         $this->journalService->log(
             'storage',
             's3_test_connection_failed',
             'info',
             'Échec du test de connexion à un stockage S3',
-            ['bucket' => (string) ($data['bucket'] ?? ''), 'sdk_error' => $backend->lastTechnicalError()],
+            ['bucket' => (string) ($data['bucket'] ?? ''), 'sdk_error' => $technical],
             (int) AuthSession::getUserAccountId()
         );
-        // Masked with the key that was TESTED (#1935): the explanation is asked
-        // later, with whatever key the page then holds.
-        $testedKey = (string) ($data['access_key'] ?? '');
-        $technical = $backend->lastTechnicalError();
         ObjectStorageTestFailure::remember(
             ObjectStorageErrorExplainer::maskAccessKey($summary, $testedKey),
-            $technical === null ? null : ObjectStorageErrorExplainer::maskAccessKey($technical, $testedKey)
+            $technical
         );
 
         return $this->json(['success' => false, 'error' => $summary], 422);

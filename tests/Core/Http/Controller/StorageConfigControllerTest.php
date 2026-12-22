@@ -1968,6 +1968,29 @@ class StorageConfigControllerTest extends TestCase
         $this->assertSame(422, $response->getStatusCode());
     }
 
+    /** Issue #1935: a provider's message may repeat the access key; the journal never does. */
+    public function testAFailedS3TestJournalsTheProviderMessageWithoutTheAccessKey(): void
+    {
+        // The test cannot choose the provider's words, so it chooses the key
+        // among them: the SDK always names the call it was making.
+        $key = 'HeadBucket';
+        $this->controller->testConnection($this->jsonRequest([
+            '_csrf_token' => $this->csrfToken(),
+            'endpoint' => 'https://example.com',
+            'region' => 'fr-par',
+            'bucket' => 'photos',
+            'access_key' => $key,
+            'secret_key' => 'given-explicitly',
+        ]), []);
+
+        $context = (string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 's3_test_connection_failed'"
+        )->fetchColumn();
+        $sdkError = (string) (json_decode($context, true)['sdk_error'] ?? '');
+        $this->assertNotSame('', $sdkError);
+        $this->assertStringNotContainsString($key, $sdkError);
+    }
+
     // ————— « Expliquer l'erreur avec l'IA » —————
 
     public function testExplainS3ErrorRequiresCsrf(): void
