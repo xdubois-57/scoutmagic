@@ -745,10 +745,6 @@ class RentalMessageConsumer implements
             $this->learnFrom($message, $booking);
         }
 
-        if ($link->attachmentId === 0) {
-            $this->forgetVisibility($booking, $message);
-        }
-
         // What the unit sent is no news to its managers.
         if (!$message->isSent() && $link->attachmentId === 0) {
             $this->unreadMarker($booking, $message, 'unread', fn() => $this->unreadMessages?->markUnread(
@@ -884,14 +880,26 @@ class RentalMessageConsumer implements
         }
     }
 
-    /** What was decided about this message on this booking's page is void (#1998). */
+    /**
+     * What was decided about this message on this booking's page is void
+     * (#1998). Under the booking's lock, like the decision itself: one being
+     * written while the message is detached is either refused, the message
+     * being gone, or removed here.
+     *
+     * Only when the association ends, never when one is announced: a manager
+     * may have decided since it was made, and moving a message onto a booking
+     * that already holds it announces it again.
+     */
     private function forgetVisibility(RentalBooking $booking, InboundMessage $message): void
     {
         $this->unreadMarker(
             $booking,
             $message,
             'visibility',
-            fn() => $this->messageVisibility?->forget($booking->id, MessageSource::INBOUND, $message->id)
+            fn() => $this->bookingRepository->withBookingLocked(
+                $booking->id,
+                fn() => $this->messageVisibility?->forget($booking->id, MessageSource::INBOUND, $message->id)
+            )
         );
     }
 
@@ -1111,14 +1119,18 @@ class RentalMessageConsumer implements
             return;
         }
 
+        // First, whatever else follows: what was decided about it here.
+        if ($link->attachmentId === 0) {
+            $this->forgetVisibility($booking, $message);
+        }
+
         // The message was not about this booking, so neither is the address
         // its filing taught it (#720, step 5). Only that one: an address a
         // manager typed in, or another message taught, stays.
         $this->forgetWhatItTaught($booking, $message);
 
-        // Not this booking's to count any more (#1966, D7), nor to show.
+        // Not this booking's to count any more (#1966, D7).
         if ($link->attachmentId === 0) {
-            $this->forgetVisibility($booking, $message);
             $this->unreadMarker(
                 $booking,
                 $message,

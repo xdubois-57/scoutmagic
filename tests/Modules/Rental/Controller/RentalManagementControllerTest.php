@@ -2645,6 +2645,8 @@ class RentalManagementControllerTest extends TestCase
         $this->assertSame(1, substr_count($page, 'action="/mes-locations/messages/ecrire"'));
         $this->assertGreaterThan(strpos($page, 'id="write-to-renter-modal"'), strpos($page, 'id="ecrire-au-locataire"'));
         $this->assertStringNotContainsString('sticky-bottom', $page);
+        // Without a script it is laid out in the page: nothing would lift an aria-hidden.
+        $this->assertDoesNotMatchRegularExpression('#id="write-to-renter-modal"[^>]*aria-hidden#', $page);
         // It comes after the thread: the page reads down to it.
         $this->assertGreaterThan(strpos($page, 'data-booking-panel="mail"'), strpos($page, 'id="ecrire-au-locataire"'));
         $this->assertStringNotContainsString('data-ai-draft', $page, 'no wand without the assistant');

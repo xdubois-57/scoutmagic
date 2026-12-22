@@ -1395,9 +1395,9 @@ class RentalMessageConsumerTest extends TestCase
     }
 
     /**
-     * #1998: a manager's decision ends with the association. Neither a
-     * detached message nor one filed again carries it — an attachment's own
-     * link changes nothing.
+     * #1998: a manager's decision ends with the association, and only then:
+     * announcing one — again, for a message moved onto a booking that already
+     * holds it — or an attachment's own link leaves it alone.
      */
     public function testAVisibilityDecisionEndsWithTheAssociation(): void
     {
@@ -1417,6 +1417,9 @@ class RentalMessageConsumerTest extends TestCase
         $decide($booking->id);
         $decide($other->id);
 
+        $consumer->onLinked($this->storedUnattached(), $link);
+        $this->assertSame(['inbound:1' => true], $visibility->decisionsFor($booking->id));
+
         $attachment = new MessageLink(RentalMessageConsumer::CONSUMER_ID, $booking->reference, LinkOrigin::MANUAL, 12);
         $consumer->onUnlinked($this->storedUnattached(), $attachment);
         $this->assertSame(['inbound:1' => true], $visibility->decisionsFor($booking->id));
@@ -1424,10 +1427,6 @@ class RentalMessageConsumerTest extends TestCase
         $consumer->onUnlinked($this->storedUnattached(), $link);
         $this->assertSame([], $visibility->decisionsFor($booking->id));
         $this->assertSame(['inbound:1' => true], $visibility->decisionsFor($other->id), 'the other booking keeps its own');
-
-        $decide($booking->id);
-        $consumer->onLinked($this->storedUnattached(), $link);
-        $this->assertSame([], $visibility->decisionsFor($booking->id));
     }
 
     public function testNeitherAnAttachmentLinkNorWhatTheUnitSentCountsAsUnread(): void

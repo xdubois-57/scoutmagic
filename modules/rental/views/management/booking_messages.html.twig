@@ -195,7 +195,7 @@
 
     {% if can_write_to_renter|default(false) %}
         {% embed 'partials/modal.html.twig' with {
-            id: 'write-to-renter-modal', title: 'Écrire au locataire', size: 'lg',
+            id: 'write-to-renter-modal', title: 'Écrire au locataire', size: 'lg', readable_without_js: true,
             asset: asset, booking: booking, booking_page: booking_page,
             written_max_length: written_max_length, written_draft: written_draft|default(''),
             rental_ai: rental_ai|default(false),
