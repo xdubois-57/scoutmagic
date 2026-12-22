@@ -397,6 +397,27 @@ class TrackingControllerTest extends TestCase
         );
     }
 
+    /**
+     * Issue #1915: a session older than the recent-login window confirms who
+     * it is before it can give an address the child's access.
+     */
+    public function testAddEmailWithAnOldSessionAsksToSignInAgain(): void
+    {
+        AuthSession::login(1, 'marie@example.com', 'identified');
+        $_SESSION['_auth']['authenticated_at'] = time() - 3600;
+
+        $response = $this->controller->addEmail(
+            new Request('POST', '/inscriptions/suivi/demande/' . $this->created['id'] . '/emails', [], [
+                '_csrf_token' => CsrfGuard::generateToken(), 'email' => 'secondary@example.com',
+            ], [], []),
+            ['id' => (string) $this->created['id']]
+        );
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertStringContainsString('reauth=1', (string) ($response->getHeaders()['Location'] ?? ''));
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM registration_secondary_emails')->fetchColumn());
+    }
+
     private function addAddressAsTheLinkedFamily(string $address): void
     {
         AuthSession::login(1, 'marie@example.com', 'identified');

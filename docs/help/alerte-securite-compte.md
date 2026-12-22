@@ -42,6 +42,7 @@ Quelqu'un a peut-être utilisé votre compte. Deux gestes, dans cet ordre :
 Les adresses secondaires de vos fiches ne sont pas retirées : souvent,
 c'est celle de l'autre parent. La carte les liste au-dessus du bouton ;
 retirez celles que vous ne reconnaissez pas **avant** de vous déconnecter.
+Le lien de votre calendrier personnel reste aussi valable.
 
 Si vous ne pouvez plus ouvrir « Mon compte », la réinitialisation seule
 suffit : elle propose elle-même de tout retirer (ci-dessous).

@@ -97,6 +97,27 @@ class MigrationServiceTest extends TestCase
         $this->assertSame(MemberEmail::STATUS_VALID, $memberEmail->status);
     }
 
+    /** Issue #1915: the member's current addresses hear of the address that arrives. */
+    public function testMigratingAConfirmedAddressReportsItToTheMember(): void
+    {
+        $memberEmails = $this->createMock(\Core\Member\MemberEmailService::class);
+        $memberId = RegistrationTestHelper::insertMember($this->pdo, 'M7');
+        $memberEmails->expects($this->once())->method('reportAddressAdded')
+            ->with($memberId, 'secondary@example.com');
+        $service = new MigrationService(
+            $this->pdo,
+            $this->requestRepository,
+            $this->secondaryEmailRepository,
+            $this->memberEmailRepository,
+            new JournalService(new JournalRepository($this->pdo)),
+            $memberEmails
+        );
+        $requestId = $this->createAcceptedRequest();
+        $this->createConfirmedSecondaryEmail($requestId, 'secondary@example.com');
+
+        $service->migrate($requestId, $memberId, null);
+    }
+
     public function testUnconfirmedSecondaryEmailDoesNotMigrate(): void
     {
         $requestId = $this->createAcceptedRequest();

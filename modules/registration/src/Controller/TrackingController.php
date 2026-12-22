@@ -12,6 +12,7 @@ use Core\Http\Controller\AbstractController;
 use Core\Http\FlashMessage;
 use Core\Http\Request;
 use Core\Http\Response;
+use Core\Security\RecentAuthentication;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Modules\Registration\Repository\RegistrationRequest;
@@ -119,11 +120,21 @@ class TrackingController extends AbstractController
             return $guard;
         }
 
+        // Issue #1915, the rule of the member page (#1531): a new address
+        // signs in as the child once the request is encoded, so a session
+        // older than a few minutes confirms who it is first.
+        if (!RecentAuthentication::isRecent()) {
+            return $this->redirect(RecentAuthentication::loginUrl(
+                '/inscriptions/suivi/demande/' . $registrationRequest->id
+            ));
+        }
+
         try {
             $added = $this->secondaryEmailService->addEmailReporting(
                 $registrationRequest->id,
                 (string) $request->getBody('email', ''),
-                $registrationRequest->childFirstName
+                $registrationRequest->childFirstName,
+                AuthSession::getUserAccountId()
             );
             // The address is added either way; what the family is told about
             // the e-mail is what happened to it (#1236).

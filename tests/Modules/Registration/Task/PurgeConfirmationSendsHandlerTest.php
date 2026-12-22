@@ -62,7 +62,7 @@ class PurgeConfirmationSendsHandlerTest extends TestCase
     public function testDeletesRowsPastTheRetentionAndKeepsTheOnesTheLimitStillCounts(): void
     {
         $this->repository->record($this->requestId, '2020-01-01 00:00:00');
-        $this->repository->record($this->requestId, AppClock::now()->modify('-3 hours')->format('Y-m-d H:i:s'));
+        $this->repository->record($this->requestId, AppClock::now()->modify('-26 hours')->format('Y-m-d H:i:s'));
         $this->repository->record($this->requestId, AppClock::now()->modify('-50 minutes')->format('Y-m-d H:i:s'));
 
         (new PurgeConfirmationSendsHandler())->handle([], $this->context);

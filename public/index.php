@@ -7732,7 +7732,8 @@ $accountController = new AccountController(
     $accountSecondaryEmailService,
     $notificationService,
     $gettingStartedRepository,
-    $passwordAuthMethod
+    $passwordAuthMethod,
+    in_array('calendar', $moduleManager->getEnabledModuleIds(), true)
 );
 $accountController->setTemporaryMemberExitJournal(new \Core\Member\TemporaryMemberExitJournal($journalService));
 $frontController->registerController(AccountController::class, $accountController);
@@ -13303,6 +13304,9 @@ if ($isEnabled('registration')) {
         new \Modules\Registration\Service\ConfirmationSendLimiter(
             new \Modules\Registration\Repository\ConfirmationSendRepository($pdo)
         ),
+        $accountSecurityAlertService,
+        $registrationRequestRepo,
+        new \Modules\Registration\Repository\ConfirmationSendRepository($pdo)
     );
     $registrationTrackingService = new \Modules\Registration\Service\TrackingService(
         $registrationRequestRepo,
@@ -13397,7 +13401,8 @@ if ($isEnabled('registration')) {
         $registrationRequestRepo,
         $registrationSecondaryEmailRepo,
         $memberEmailRepository,
-        $journalService
+        $journalService,
+        $memberEmailService
     );
     $registrationReconciliation = new \Modules\Registration\Service\ReconciliationService(
         $registrationImportedMemberRepo,

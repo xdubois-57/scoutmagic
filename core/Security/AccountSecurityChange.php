@@ -33,6 +33,8 @@ enum AccountSecurityChange: string
     case SecondaryEmailAdded = 'secondary_email_added';
     case SecondaryEmailConfirmed = 'secondary_email_confirmed';
     case SecondaryEmailReactivated = 'secondary_email_reactivated';
+    case RequestEmailAdded = 'request_email_added';
+    case RequestEmailConfirmed = 'request_email_confirmed';
     case PushDeviceAdded = 'push_device_added';
     case SuperAdminGranted = 'super_admin_granted';
     case SuperAdminRevoked = 'super_admin_revoked';
@@ -57,6 +59,11 @@ enum AccountSecurityChange: string
                 . 'liée à votre adresse : elle permet désormais de se connecter avec les accès de ce membre',
             self::SecondaryEmailReactivated => 'Une adresse e-mail secondaire a été réactivée sur une fiche '
                 . 'de membre liée à votre adresse : elle permet de nouveau de se connecter avec les accès de ce membre',
+            self::RequestEmailAdded => 'Une adresse e-mail secondaire a été ajoutée à une demande d\'inscription '
+                . 'liée à votre adresse : elle pourra se connecter avec les accès de l\'enfant une fois la '
+                . 'demande encodée',
+            self::RequestEmailConfirmed => 'Une adresse e-mail secondaire a été confirmée sur une demande '
+                . 'd\'inscription liée à votre adresse',
             self::PushDeviceAdded => 'Un nouvel appareil a été enregistré pour recevoir les notifications '
                 . 'de votre compte',
             self::SuperAdminGranted => 'Le droit superadmin a été accordé à un compte',
@@ -86,6 +93,8 @@ enum AccountSecurityChange: string
             self::SecondaryEmailAdded => 'Une adresse e-mail a été ajoutée à une fiche de membre',
             self::SecondaryEmailConfirmed => 'Une adresse e-mail a été confirmée sur une fiche de membre',
             self::SecondaryEmailReactivated => 'Une adresse e-mail a été réactivée sur une fiche de membre',
+            self::RequestEmailAdded => 'Une adresse e-mail a été ajoutée à une demande d\'inscription',
+            self::RequestEmailConfirmed => 'Une adresse e-mail a été confirmée sur une demande d\'inscription',
             self::PushDeviceAdded => 'Nouvel appareil pour les notifications de votre compte',
             self::SuperAdminGranted => 'Le droit superadmin a été accordé à un compte',
             self::SuperAdminRevoked => 'Le droit superadmin a été retiré à un compte',
@@ -104,7 +113,8 @@ enum AccountSecurityChange: string
         return match ($this) {
             self::PasskeyAdded, self::PasskeyRemoved => 'Nom de la clé',
             self::DeviceCredentialCreated, self::PushDeviceAdded => 'Appareil',
-            self::SecondaryEmailAdded, self::SecondaryEmailConfirmed, self::SecondaryEmailReactivated => 'Adresse',
+            self::SecondaryEmailAdded, self::SecondaryEmailConfirmed, self::SecondaryEmailReactivated,
+            self::RequestEmailAdded, self::RequestEmailConfirmed => 'Adresse',
             self::SuperAdminGranted, self::SuperAdminRevoked, self::SuperAdminReactivated => 'Compte',
             self::PasswordSet, self::PasswordChanged => null,
         };
@@ -122,9 +132,21 @@ enum AccountSecurityChange: string
             || $this === self::SuperAdminReactivated;
     }
 
+    /** Whether the change is to a registration request, checked on its tracking page. */
+    public function concernsRequest(): bool
+    {
+        return $this === self::RequestEmailAdded || $this === self::RequestEmailConfirmed;
+    }
+
     /** The page where the reader checks what changed. */
     public function reviewPath(): string
     {
+        if ($this->concernsRequest()) {
+            // The request's own page needs its id, which the caller passes
+            // (AccountSecurityAlertService::reportToAddresses()).
+            return '/';
+        }
+
         return $this->concernsSuperAdmins() ? '/config/superadmins' : '/account';
     }
 
@@ -137,6 +159,11 @@ enum AccountSecurityChange: string
         if ($this->concernsSuperAdmins()) {
             return 'Si personne de confiance ne l\'a fait, vérifiez la liste des comptes superadmin '
                 . 'et réinitialisez votre mot de passe.';
+        }
+
+        if ($this->concernsRequest()) {
+            return 'Si ce n\'est pas vous, retirez l\'adresse sur la page de suivi de votre demande '
+                . '(ou sur la fiche du membre si la demande est déjà encodée) et contactez l\'unité.';
         }
 
         return 'Si ce n\'est pas vous, réinitialisez votre mot de passe et retirez ce que '
@@ -181,6 +208,8 @@ enum AccountSecurityChange: string
             self::SecondaryEmailAdded,
             self::SecondaryEmailConfirmed,
             self::SecondaryEmailReactivated,
+            self::RequestEmailAdded,
+            self::RequestEmailConfirmed,
             self::PushDeviceAdded,
             self::SuperAdminGranted,
             self::SuperAdminRevoked,

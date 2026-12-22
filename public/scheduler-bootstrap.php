@@ -1177,6 +1177,14 @@ function scoutmagicBootstrapScheduler(
         \Core\Security\Task\PurgeSessionFilesHandler::REFERENCE,
         new \DateTimeImmutable()
     );
+    // The removal of the push devices of accounts that can no longer sign in
+    // (issue #1915).
+    $schedulerService->seed(
+        'core',
+        \Core\Notification\Task\PruneShutOutPushDevicesHandler::TASK_KEY,
+        \Core\Notification\Task\PruneShutOutPushDevicesHandler::REFERENCE,
+        new \DateTimeImmutable()
+    );
     // The RGPD retention purge (Core\Privacy\Task\PurgeFormerMembersHandler,
     // chantier #1672 IT-04): former members and unused accounts past the
     // configured duration. Seeded on every site; it erases nobody by the

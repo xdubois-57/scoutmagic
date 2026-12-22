@@ -345,7 +345,8 @@ class AccountSecurityAlertService
         array $addresses,
         ?int $actorAccountId,
         AccountSecurityChange $change,
-        ?string $detail = null
+        ?string $detail = null,
+        ?string $reviewPath = null
     ): void {
         $actorEmail = null;
         if ($actorAccountId !== null) {
@@ -366,19 +367,19 @@ class AccountSecurityAlertService
 
         foreach ($recipients as $recipient) {
             try {
-                $this->sendEmailTo($recipient, $change, $detail);
+                $this->sendEmailTo($recipient, $change, $detail, $reviewPath);
             } catch (\Throwable) {
                 $this->journalFailure($actorAccountId, $change, 'email');
             }
         }
 
         if ($actorAccountId !== null) {
-            $this->notify($actorAccountId, $change);
+            $this->notify($actorAccountId, $change, $reviewPath);
         }
     }
 
     /** @return bool whether the notification was written */
-    private function notify(int $userAccountId, AccountSecurityChange $change): bool
+    private function notify(int $userAccountId, AccountSecurityChange $change, ?string $reviewPath = null): bool
     {
         if ($this->notifications === null) {
             return false;
@@ -390,7 +391,7 @@ class AccountSecurityAlertService
                 // turned on e-mail for this type gets it as the subject.
                 $change->subject(),
                 $change->label() . '. ' . $change->advice(),
-                $change->reviewPath()
+                $reviewPath ?? $change->reviewPath()
             );
 
             return true;
@@ -414,8 +415,12 @@ class AccountSecurityAlertService
         return true;
     }
 
-    private function sendEmailTo(string $to, AccountSecurityChange $change, ?string $credentialLabel): void
-    {
+    private function sendEmailTo(
+        string $to,
+        AccountSecurityChange $change,
+        ?string $credentialLabel,
+        ?string $reviewPath = null
+    ): void {
         $baseUrl = rtrim($this->baseUrl, '/');
         $detail = trim((string) $credentialLabel);
         $email = $this->renderer->render(self::TEMPLATE_ID, [
@@ -432,8 +437,12 @@ class AccountSecurityAlertService
             // that sends the reader to reset a password through a link is
             // the shape of account phishing. They go to the site themselves.
             'site_address' => \Core\Mail\Template\EmailFrame::displayAddress($baseUrl),
-            'account_url' => $baseUrl . $change->reviewPath(),
-            'review_page' => $change->concernsSuperAdmins() ? 'la page « Comptes superadmin »' : '« Mon compte »',
+            'account_url' => $baseUrl . ($reviewPath ?? $change->reviewPath()),
+            'review_page' => match (true) {
+                $change->concernsSuperAdmins() => 'la page « Comptes superadmin »',
+                $change->concernsRequest() => 'la page de suivi de votre demande',
+                default => '« Mon compte »',
+            },
         ]);
 
         $this->mailService->send(

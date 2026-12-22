@@ -10,6 +10,9 @@ use Core\Config\AppClock;
 use Core\Journal\JournalService;
 use Core\Mail\MailException;
 use Core\Mail\MailService;
+use Core\Member\MemberEmailService;
+use Core\Security\AccountSecurityAlertService;
+use Core\Security\AccountSecurityChange;
 use Core\Security\CapabilityToken;
 use Core\Security\EncryptionService;
 use Modules\Registration\Repository\ConfirmationSendRepository;
@@ -42,6 +45,8 @@ class SecondaryEmailServiceTest extends TestCase
     /** @var array<int, array<int, mixed>> every journal entry written, as the arguments of log() */
     private array $journaled = [];
     private int $requestId;
+    /** @var list<array{list<string>, ?int, AccountSecurityChange, ?string, ?string}> */
+    private array $alerts = [];
 
     protected function setUp(): void
     {
@@ -67,6 +72,11 @@ class SecondaryEmailServiceTest extends TestCase
         );
 
         $this->sends = new ConfirmationSendRepository($this->pdo);
+        $alerts = $this->createMock(AccountSecurityAlertService::class);
+        $alerts->method('reportToAddresses')->willReturnCallback(function (...$arguments): void {
+            $this->alerts[] = $arguments;
+        });
+        $requestRepository = new RegistrationRequestRepository($this->pdo, $encryption);
         $this->service = new SecondaryEmailService(
             $this->repository,
             $this->mailService,
@@ -74,11 +84,13 @@ class SecondaryEmailServiceTest extends TestCase
             $journalService,
             'https://example.com',
             'Unité Test',
-            new ConfirmationSendLimiter($this->sends)
+            new ConfirmationSendLimiter($this->sends),
+            $alerts,
+            $requestRepository,
+            $this->sends
         );
 
         $scoutYearId = RegistrationTestHelper::insertScoutYear($this->pdo, '2026-2027', '2026-09-01', '2027-08-31');
-        $requestRepository = new RegistrationRequestRepository($this->pdo, $encryption);
         $created = $requestRepository->create($scoutYearId, [
             'parent_name' => 'P', 'child_last_name' => 'L', 'child_first_name' => 'F',
             'gender' => 'F', 'birth_date' => '2019-01-01', 'street' => 'S', 'number' => '1',
@@ -113,6 +125,53 @@ class SecondaryEmailServiceTest extends TestCase
 
         $this->assertTrue($row->isPending());
         $this->assertSame('secondary@example.com', $row->email);
+    }
+
+    /**
+     * Issue #1915: the request's own address hears of an address added to it,
+     * and again when it is confirmed.
+     */
+    public function testAddingThenConfirmingAnAddressAlertsTheRequestsContact(): void
+    {
+        $token = null;
+        $this->mailService->method('send')->willReturnCallback(
+            function (string $to, string $subject, string $bodyHtml, string $bodyText) use (&$token): void {
+                preg_match('/token=([A-Za-z0-9_-]+)/', $bodyText, $m);
+                $token = $m[1] ?? null;
+            }
+        );
+
+        $row = $this->service->addEmail($this->requestId, 'secondary@example.com');
+        $this->assertNotNull($token);
+        $this->assertTrue($this->service->confirmEmail($row->id, (string) $token));
+
+        $this->assertSame(
+            [
+                [
+                    ['origin@example.com'], null, AccountSecurityChange::RequestEmailAdded, 'secondary@example.com',
+                    '/inscriptions/suivi/demande/' . $this->requestId,
+                ],
+                [
+                    ['origin@example.com'], null, AccountSecurityChange::RequestEmailConfirmed,
+                    'secondary@example.com', '/inscriptions/suivi/demande/' . $this->requestId,
+                ],
+            ],
+            $this->alerts
+        );
+    }
+
+    /**
+     * Removing an address is silent: an add-remove loop stops alerting the
+     * contact once the day's confirmations pass the budget.
+     */
+    public function testAnAddRemoveLoopAlertsTheContactAtMostTheBudgetADay(): void
+    {
+        for ($i = 1; $i <= 8; $i++) {
+            $row = $this->service->addEmail($this->requestId, "loop{$i}@example.com");
+            $this->service->removeEmail($this->requestId, $row->id);
+        }
+
+        $this->assertCount(MemberEmailService::SECONDARY_EMAIL_ALERTS_PER_WINDOW, $this->alerts);
     }
 
     /**

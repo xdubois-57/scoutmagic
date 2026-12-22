@@ -1141,6 +1141,11 @@ class AccountControllerTest extends TestCase
 
         $this->assertSame(302, $response->getStatusCode());
         $this->assertSame('/login', $response->getHeaders()['Location']);
+        // Issue #1915: the one link that survives the gesture is said so.
+        $this->assertStringContainsString(
+            'calendrier personnel reste valable',
+            \Core\Http\FlashMessage::get()['message'] ?? ''
+        );
         $this->assertSame([], $this->webAuthnRepo->findByUserAccountId($this->userId));
         $this->assertTrue($devices->findById($device)?->isRevoked());
         $this->assertNull($before);

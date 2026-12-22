@@ -43,6 +43,7 @@ final class RecurringHandlersKeepTheRunsErrorTest extends TestCase
             \Core\File\Task\PurgeDataMigrationDepositsHandler::class,
             \Core\Import\Task\PurgeImportsHandler::class,
             \Core\Maintenance\Task\CheckHostSecurityHandler::class,
+            \Core\Notification\Task\PruneShutOutPushDevicesHandler::class,
             \Core\Privacy\Request\Copy\Task\PurgePrivacyExportsHandler::class,
             \Core\Privacy\Task\PurgeFormerMembersHandler::class,
             \Core\Privacy\Task\PurgePolicyAcknowledgementsHandler::class,
@@ -124,7 +125,7 @@ final class RecurringHandlersKeepTheRunsErrorTest extends TestCase
 
         $thrown = null;
         try {
-            $this->handler($class)->handle($payload, $this->failingContext($journal));
+            $this->handler($class)->handle($payload, $this->failingContext($journal, $class));
         } catch (\Throwable $e) {
             $thrown = $e;
         }
@@ -233,7 +234,7 @@ final class RecurringHandlersKeepTheRunsErrorTest extends TestCase
      * A database with no table, settings that refuse every read, a
      * storage directory holding only what handler() put there.
      */
-    private function failingContext(JournalService $journal): TaskContext
+    private function failingContext(JournalService $journal, string $class): TaskContext
     {
         $pdo = new \PDO('sqlite::memory:');
         $pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
@@ -247,6 +248,15 @@ final class RecurringHandlersKeepTheRunsErrorTest extends TestCase
             }
         }
 
+        // This sweep's only work is the notification service's: without a
+        // failing one its run would have nothing to fail on.
+        $notifications = null;
+        if ($class === \Core\Notification\Task\PruneShutOutPushDevicesHandler::class) {
+            $notifications = $this->createStub(\Core\Notification\NotificationService::class);
+            $notifications->method('pruneDevicesOfShutOutAccounts')
+                ->willThrowException(new \RuntimeException('database unavailable'));
+        }
+
         return new TaskContext(
             $connection,
             new EncryptionService(str_repeat('a', 32), str_repeat('b', 32)),
@@ -254,7 +264,8 @@ final class RecurringHandlersKeepTheRunsErrorTest extends TestCase
             $journal,
             $settings,
             $this->createStub(UserAccountRepository::class),
-            $this->storage
+            $this->storage,
+            $notifications
         );
     }
 }

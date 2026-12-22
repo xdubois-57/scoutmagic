@@ -8,12 +8,18 @@ declare(strict_types=1);
 
 namespace Modules\Registration\Service;
 
+use Core\Config\AppClock;
 use Core\Journal\JournalService;
 use Core\Mail\MailException;
 use Core\Mail\MailService;
 use Core\Mail\MailPurpose;
 use Core\Mail\Template\EmailTemplateRenderer;
+use Core\Member\MemberEmailService;
+use Core\Security\AccountSecurityAlertService;
+use Core\Security\AccountSecurityChange;
 use Core\Security\CapabilityToken;
+use Modules\Registration\Repository\ConfirmationSendRepository;
+use Modules\Registration\Repository\RegistrationRequestRepository;
 use Modules\Registration\Repository\RegistrationSecondaryEmail;
 use Modules\Registration\Repository\RegistrationSecondaryEmailRepository;
 
@@ -46,6 +52,14 @@ class SecondaryEmailService
      */
     public const MAX_SECONDARY_EMAILS = 5;
 
+    /**
+     * The request's contact is alerted only while at most
+     * MemberEmailService::SECONDARY_EMAIL_ALERTS_PER_WINDOW confirmations were
+     * sent for the request in ALERT_WINDOW (issue #1915): removing an address
+     * is silent, so an add-remove loop would otherwise mail it without bound.
+     */
+    public const ALERT_WINDOW = '-24 hours';
+
     public function __construct(
         private RegistrationSecondaryEmailRepository $repository,
         private MailService $mailService,
@@ -53,7 +67,12 @@ class SecondaryEmailService
         private JournalService $journalService,
         private string $baseUrl,
         private string $siteName,
-        private ConfirmationSendLimiter $confirmationSendLimiter
+        private ConfirmationSendLimiter $confirmationSendLimiter,
+        // Trailing and optional, like every late collaborator here: without
+        // them no alert is sent. Production wires both (issue #1915).
+        private ?AccountSecurityAlertService $securityAlerts = null,
+        private ?RegistrationRequestRepository $requests = null,
+        private ?ConfirmationSendRepository $sends = null
     ) {
     }
 
@@ -90,7 +109,8 @@ class SecondaryEmailService
     public function addEmailReporting(
         int $requestId,
         string $rawEmail,
-        string $childFirstName = ''
+        string $childFirstName = '',
+        ?int $actorId = null
     ): SecondaryEmailAddition {
         $normalized = strtolower(trim($rawEmail));
         if (filter_var($normalized, FILTER_VALIDATE_EMAIL) === false) {
@@ -112,10 +132,12 @@ class SecondaryEmailService
             $this->journalService->log(
                 'registration',
                 'registration_secondary_email_added',
-                'info',
+                'security',
                 'Adresse email secondaire ajoutée',
-                ['request_id' => $requestId, 'secondary_email_id' => $row->id]
+                ['request_id' => $requestId, 'secondary_email_id' => $row->id],
+                $actorId
             );
+            $this->alertContact($requestId, $row->email, $actorId, AccountSecurityChange::RequestEmailAdded);
         }
 
         return new SecondaryEmailAddition($row, $confirmationSent);
@@ -212,12 +234,70 @@ class SecondaryEmailService
         $this->journalService->log(
             'registration',
             'registration_secondary_email_confirmed',
-            'info',
+            'security',
             'Adresse email secondaire confirmée',
             ['request_id' => $row->registrationRequestId, 'secondary_email_id' => $emailId]
         );
+        // Nobody is signed in on this page: the link is the proof.
+        $this->alertContact(
+            $row->registrationRequestId,
+            $row->email,
+            null,
+            AccountSecurityChange::RequestEmailConfirmed
+        );
 
         return true;
+    }
+
+    /**
+     * The request's own address is told a second one was added or confirmed
+     * (issue #1915). Never fails the change: AccountSecurityAlertService
+     * swallows its failures, and a failure to read the request is too.
+     */
+    private function alertContact(
+        int $requestId,
+        string $newAddress,
+        ?int $actorId,
+        AccountSecurityChange $change
+    ): void {
+        if ($this->securityAlerts === null || $this->requests === null) {
+            return;
+        }
+        try {
+            $contact = $this->requests->findById($requestId)?->email;
+        } catch (\Throwable) {
+            return;
+        }
+        if ($contact !== null && $this->withinAlertBudget($requestId)) {
+            $this->securityAlerts->reportToAddresses(
+                [$contact],
+                $actorId,
+                $change,
+                $newAddress,
+                '/inscriptions/suivi/demande/' . $requestId
+            );
+        }
+    }
+
+    private function withinAlertBudget(int $requestId): bool
+    {
+        $budget = MemberEmailService::SECONDARY_EMAIL_ALERTS_PER_WINDOW;
+        if ($this->sends === null) {
+            return true;
+        }
+        $since = AppClock::now()->modify(self::ALERT_WINDOW)->format('Y-m-d H:i:s');
+        if ($this->sends->countSince($requestId, $since) <= $budget) {
+            return true;
+        }
+        $this->journalService->log(
+            'registration',
+            'registration_secondary_email_alert_withheld',
+            'warning',
+            'Alerte sur une adresse secondaire non envoyée : plafond atteint pour cette demande',
+            ['request_id' => $requestId, 'limit' => $budget]
+        );
+
+        return false;
     }
 
     /**

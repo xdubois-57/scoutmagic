@@ -60,6 +60,8 @@ final class CoreTaskHandlers
             'send_notifications' => \Core\Notification\Task\SendNotificationsHandler::class,
             'send_notification_emails' => \Core\Notification\Task\SendNotificationEmailsHandler::class,
             'purge_notifications' => \Core\Notification\Task\PurgeNotificationsHandler::class,
+            \Core\Notification\Task\PruneShutOutPushDevicesHandler::TASK_KEY =>
+                \Core\Notification\Task\PruneShutOutPushDevicesHandler::class,
             'purge_human_check_rate_limits' => \Core\Security\HumanCheck\Task\PurgeHumanCheckRateLimitsHandler::class,
             'purge_expired_magic_links' => \Core\Security\Task\PurgeExpiredMagicLinksHandler::class,
             \Core\Security\Task\PurgeExpiredPasswordResetTokensHandler::TASK_KEY =>
