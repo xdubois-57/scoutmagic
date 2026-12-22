@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\SupportDashboard\Service;
 
 use Core\Journal\JournalService;
+use Core\Llm\PromptFrame;
 use Modules\LlmConnector\Api\LlmConnectorInterface;
 use Modules\LlmConnector\Api\LlmException;
 use Modules\LlmConnector\Api\LlmRequest;
@@ -54,6 +55,9 @@ class TicketAnalysisService
 
     /** A description is a paragraph; past this it is a log paste. */
     private const MAX_DESCRIPTION_CHARS = 1500;
+
+    /** The frame a ticket's text goes to the model in (SECURITY.md §18). */
+    private const FRAME_TAG = 'ticket';
 
     public function __construct(
         private SupportTicketRepository $tickets,
@@ -127,7 +131,8 @@ class TicketAnalysisService
                     . "commun. Termine par les récurrences que tu juges les plus utiles à traiter. "
                     . "N'invente aucun ticket, ne cite aucune adresse et ne conclus rien qui ne "
                     . "s'appuie pas sur les textes fournis. Un ticket isolé n'est pas une récurrence : "
-                    . "dis-le plutôt que de forcer un regroupement.",
+                    . "dis-le plutôt que de forcer un regroupement. "
+                    . PromptFrame::instruction(self::FRAME_TAG),
                 maxTokens: 4000,
             ));
         } catch (LlmException) {
@@ -217,13 +222,18 @@ class TicketAnalysisService
             // asked to read texts, not to be able to name a ticket.
             $lines[] = '## Ticket ' . ($index + 1);
             $lines[] = 'Catégorie : ' . ($ticket['category']?->label() ?? 'non précisée');
-            $lines[] = 'Version du site : ' . ((string) ($ticket['site_version'] ?? '') ?: 'inconnue');
-            $lines[] = 'Description : ' . self::clamp((string) $ticket['description']);
 
+            // Everything an installation sent goes in the frame, flattened so
+            // nothing in it can forge a « ## Ticket » line.
+            $body = [
+                'Version du site : ' . (self::clamp((string) ($ticket['site_version'] ?? '')) ?: 'inconnue'),
+                'Description : ' . self::clamp((string) $ticket['description']),
+            ];
             $note = (string) ($ticket['resolution_note'] ?? '');
             if (trim($note) !== '') {
-                $lines[] = 'Résolution : ' . self::clamp($note);
+                $body[] = 'Résolution : ' . self::clamp($note);
             }
+            $lines[] = PromptFrame::wrap(self::FRAME_TAG, implode("\n", $body), PHP_INT_MAX);
             $lines[] = '';
         }
 

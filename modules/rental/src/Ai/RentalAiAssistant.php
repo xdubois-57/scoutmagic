@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Rental\Ai;
 
+use Core\Llm\PromptFrame;
 use Modules\LlmConnector\Api\LlmConnectorInterface;
 use Modules\LlmConnector\Api\LlmException;
 use Modules\LlmConnector\Api\LlmRequest;
@@ -43,6 +44,11 @@ class RentalAiAssistant
      * the fallback — typing it in — costs seconds.
      */
     private const TIMEOUT_SECONDS = 20;
+
+    /** The frames a renter's words go to the model in (SECURITY.md §18). */
+    private const MAIL_TAG = 'courriel';
+    private const THREAD_TAG = 'echange';
+    private const REQUEST_TAG = 'demande';
 
     public function __construct(private ?LlmConnectorInterface $connector = null)
     {
@@ -105,12 +111,16 @@ class RentalAiAssistant
         return $this->ask(
             LlmTier::CHEAP,
             "Un email est arrivé au sujet d'une location, sans référence explicite.\n"
-                . "Objet : " . $subject . "\n"
-                . "Extrait : " . mb_substr($bodyExcerpt, 0, 2000) . "\n\n"
+                . PromptFrame::wrap(
+                    self::MAIL_TAG,
+                    "Objet : " . $subject . "\nExtrait : " . mb_substr($bodyExcerpt, 0, 2000),
+                    2400
+                ) . "\n\n"
                 . "Il pourrait concerner l'une de ces réservations : "
                 . implode(', ', $candidateReferences) . ".\n"
                 . "Réponds uniquement par la référence la plus probable. "
-                . "Si rien ne permet de trancher, réponds exactement : INCERTAIN."
+                . "Si rien ne permet de trancher, réponds exactement : INCERTAIN.",
+            frameTag: self::MAIL_TAG
         );
     }
 
@@ -129,7 +139,9 @@ class RentalAiAssistant
             LlmTier::CHEAP,
             "Résume en trois phrases maximum l'échange ci-dessous, du point de vue du gestionnaire "
                 . "de la location. Ne propose aucune action et ne tire aucune conclusion : "
-                . "résume ce qui a été dit.\n\n" . ThreadTranscript::lastCharacters($conversation)
+                . "résume ce qui a été dit.\n\n"
+                . PromptFrame::wrap(self::THREAD_TAG, ThreadTranscript::lastCharacters($conversation), PHP_INT_MAX),
+            frameTag: self::THREAD_TAG
         );
     }
 
@@ -144,7 +156,9 @@ class RentalAiAssistant
             "Voici une demande de location. Liste, en une phrase par point, les informations "
                 . "manquantes qu'un gestionnaire devrait demander avant de confirmer. "
                 . "Un point par ligne, sans puce ni numéro. "
-                . "N'invente rien et ne juge pas la demande.\n\n" . mb_substr($requestSummary, 0, 4000)
+                . "N'invente rien et ne juge pas la demande.\n\n"
+                . PromptFrame::wrap(self::REQUEST_TAG, $requestSummary, 4000),
+            frameTag: self::REQUEST_TAG
         );
     }
 
@@ -158,7 +172,12 @@ class RentalAiAssistant
      *
      * @param array<int, array{mime_type: string, data: string}> $attachments
      */
-    private function ask(LlmTier $tier, string $prompt, array $attachments = []): ?Suggestion
+    private function ask(
+        LlmTier $tier,
+        string $prompt,
+        array $attachments = [],
+        ?string $frameTag = null
+    ): ?Suggestion
     {
         if ($this->connector === null || !$this->connector->isTierAvailable($tier)) {
             return null;
@@ -170,7 +189,8 @@ class RentalAiAssistant
                 prompt: $prompt,
                 attachments: $attachments,
                 systemPrompt: 'Tu assistes un gestionnaire de location d\'un local scout. '
-                    . 'Tu proposes, tu ne décides jamais. Réponds de la manière la plus brève possible.',
+                    . 'Tu proposes, tu ne décides jamais. Réponds de la manière la plus brève possible.'
+                    . ($frameTag === null ? '' : ' ' . PromptFrame::instruction($frameTag)),
                 timeoutSeconds: self::TIMEOUT_SECONDS
             ));
         } catch (LlmException | \RuntimeException) {

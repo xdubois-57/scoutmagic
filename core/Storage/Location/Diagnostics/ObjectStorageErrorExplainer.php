@@ -146,7 +146,7 @@ class ObjectStorageErrorExplainer
      * a marker. An ID of three characters or fewer is no real key, and
      * replacing it would garble the very message being explained.
      */
-    private static function maskAccessKey(string $text, string $accessKey): string
+    public static function maskAccessKey(string $text, string $accessKey): string
     {
         $accessKey = trim($accessKey);
         if (mb_strlen($accessKey) < 4) {

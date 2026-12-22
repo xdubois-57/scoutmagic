@@ -36,6 +36,11 @@ use Twig\TwigFilter;
  */
 class RichTextFilterExtension extends AbstractExtension
 {
+    public static function markdownWithoutLinks(?string $markdown): string
+    {
+        return MarkdownRenderer::toHtml((string) $markdown, ['links' => false]);
+    }
+
     /**
      * @return array<int, TwigFilter>
      */
@@ -45,6 +50,9 @@ class RichTextFilterExtension extends AbstractExtension
             // Renders release/commit notes (see Core\View\MarkdownRenderer)
             // as safe HTML instead of raw Markdown syntax.
             new TwigFilter('markdown', [self::class, 'markdown'], ['is_safe' => ['html']]),
+            // The same with nothing to click: text a model wrote from
+            // strangers' words (#1935).
+            new TwigFilter('markdown_without_links', [self::class, 'markdownWithoutLinks'], ['is_safe' => ['html']]),
             // Free text a member typed, with its URLs as links and its
             // newlines as <br> (Core\View\TextLinker). Escapes first and
             // builds the anchors around the escaped text, so it replaces

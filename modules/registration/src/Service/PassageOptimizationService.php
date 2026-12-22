@@ -51,9 +51,9 @@ use Modules\Registration\Repository\SectionTransferRepository;
  * **Where a wish comes from, in order** (issue #733): the staff's own
  * choice, then the family's dedicated fields, then what the AI read in the
  * family's free comment — already resolved to a section of the branch and
- * to member ids by PassageCommentReviewService, which runs just before
- * this in the same « Répartir ». Friends read by the AI complete the
- * family's own, without duplicates.
+ * to member ids by PassageCommentReviewService — and only once a chief
+ * confirmed that reading (issue #1935). Friends read by the AI complete the
+ * family's own, without duplicates, within the unit's friend-wish limit.
  *
  * **What is deliberately NOT in the score:** the girls/boys mix (it stays
  * displayed and unoptimised, spec §14), a friend wish that is only text
@@ -329,6 +329,7 @@ class PassageOptimizationService
         $answers = $this->reenrollmentRepository->findAnswersForYear($targetYearId);
         $staffNotes = $this->passageNoteRepository->findForYear($targetYearId);
         $keepSiblings = $this->keepSiblingsTogether();
+        $friendLimit = ReenrollmentService::friendWishLimitFrom($this->settingService);
 
         $toPlace = [];
 
@@ -360,6 +361,9 @@ class PassageOptimizationService
 
                 $memberId = (int) $member['member_id'];
                 $answer = $answers[$memberId] ?? null;
+                // A machine reading of a parent's sentence is a hint until a
+                // chief confirms it; unconfirmed, it places nobody.
+                $aiConfirmed = $staffNotes[$memberId]['ai_confirmed'] ?? false;
 
                 $toPlace[] = [
                     'kind' => 'member',
@@ -373,15 +377,18 @@ class PassageOptimizationService
                     'desired_section_id' =>
                         $staffNotes[$memberId]['preferred_section_id']
                         ?? $answer->preferredSectionId
-                        ?? $staffNotes[$memberId]['ai_section_id'] ?? null,
+                        ?? ($aiConfirmed ? $staffNotes[$memberId]['ai_section_id'] : null),
                     // Somebody changing branch always arrives at its first
                     // rank; that is what "changing branch" means here.
                     'first_year' => true,
                     'group_key' => null,
-                    'friends' => array_values(array_unique(array_merge(
+                    // The family's own first, then what a chief confirmed
+                    // of the AI's reading, never more than the unit allows
+                    // altogether (issue #1935).
+                    'friends' => array_slice(array_values(array_unique(array_merge(
                         $answer === null ? [] : $this->usableFriendMemberIds($answer),
-                        $staffNotes[$memberId]['ai_friend_member_ids'] ?? []
-                    ))),
+                        $aiConfirmed ? $staffNotes[$memberId]['ai_friend_member_ids'] : []
+                    ))), 0, $friendLimit),
                 ];
             }
         }

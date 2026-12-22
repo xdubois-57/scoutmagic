@@ -972,7 +972,14 @@ class StorageConfigController extends AbstractController
             ['bucket' => (string) ($data['bucket'] ?? ''), 'sdk_error' => $backend->lastTechnicalError()],
             (int) AuthSession::getUserAccountId()
         );
-        ObjectStorageTestFailure::remember($summary, $backend->lastTechnicalError());
+        // Masked with the key that was TESTED (#1935): the explanation is asked
+        // later, with whatever key the page then holds.
+        $testedKey = (string) ($data['access_key'] ?? '');
+        $technical = $backend->lastTechnicalError();
+        ObjectStorageTestFailure::remember(
+            ObjectStorageErrorExplainer::maskAccessKey($summary, $testedKey),
+            $technical === null ? null : ObjectStorageErrorExplainer::maskAccessKey($technical, $testedKey)
+        );
 
         return $this->json(['success' => false, 'error' => $summary], 422);
     }

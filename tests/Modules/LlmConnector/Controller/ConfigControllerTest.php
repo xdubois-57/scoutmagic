@@ -332,6 +332,29 @@ class ConfigControllerTest extends TestCase
         $this->assertSame('sk-test', $active['api_key']);
     }
 
+    /** Issue #1935: the stored key is never sent to an address it was not typed for. */
+    public function testSaveProviderRefusesToKeepTheKeyForAnotherAddress(): void
+    {
+        $save = fn (string $endpoint, string $key): array => json_decode($this->controller->saveProvider(
+            $this->jsonRequest([
+                '_csrf_token' => $this->csrfToken(), 'name' => 'Anthropic', 'driver' => 'anthropic',
+                'api_endpoint' => $endpoint, 'api_key' => $key,
+            ]),
+            []
+        )->getBody(), true);
+        $this->assertTrue($save('https://api.anthropic.com', 'sk-test')['success']);
+
+        $moved = $save('https://api.mistral.ai', '');
+
+        $this->assertFalse($moved['success']);
+        $this->assertStringContainsString('saisissez de nouveau', $moved['error']);
+        $active = $this->providerRepository->findFirstActive();
+        $this->assertNotNull($active);
+        $this->assertSame('https://api.anthropic.com', $active['api_endpoint']);
+        $this->assertTrue($save('https://api.anthropic.com/v2', '')['success'], 'the same origin keeps it');
+        $this->assertTrue($save('https://api.mistral.ai', 'sk-new')['success']);
+    }
+
     public function testSaveProviderRejectsAnUnknownDriver(): void
     {
         $response = $this->controller->saveProvider(

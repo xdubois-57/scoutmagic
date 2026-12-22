@@ -68,7 +68,7 @@
 
     {% if editable and planning.ai_suggestion is defined and planning.ai_suggestion %}
         {# Marked « à vérifier » until a chief says otherwise, and read by
-           nothing downstream before that: a machine reading of a parent's
+           nothing downstream before that (« Répartir » included, #1935): a machine reading of a parent's
            sentence is a hint to a human, never an input to a placement. #}
         <div class="col-12">
             <div class="alert {{ planning.ai_confirmed ? 'alert-success' : 'alert-warning' }} py-2 mb-0 passage-ai-suggestion"

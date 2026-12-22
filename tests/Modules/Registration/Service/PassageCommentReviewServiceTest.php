@@ -253,6 +253,22 @@ class PassageCommentReviewServiceTest extends TestCase
         $this->assertFalse($stored['ai_confirmed']);
     }
 
+    /** Issue #1935: a comment naming many friends counts no more than the unit allows. */
+    public function testTheAisFriendsStayWithinTheUnitsLimit(): void
+    {
+        $this->friendLimit = 1;
+        $this->answerWithComment('Avec Zoé et Paul.');
+        $service = $this->service(
+            $this->connector(['has_wish' => true, 'summary' => 'Avec Zoé.', 'friends' => ['Zoé', 'Paul']]),
+            ['Zoé' => [501], 'Paul' => [502]]
+        );
+
+        $this->review($service);
+
+        $stored = $this->notes->find($this->memberId, $this->targetYearId);
+        $this->assertSame([501], $stored['ai_friend_member_ids'] ?? null);
+    }
+
     public function testAnAmbiguousReadingNeverBecomesAChoice(): void
     {
         $this->answerWithComment('Chez les Louveteaux, avec Léo et un copain.');
@@ -409,9 +425,12 @@ class PassageCommentReviewServiceTest extends TestCase
      * @param array<string, array<int, int>> $candidatesByName the member
      *        ids the module's name matcher finds for each name
      */
+    private int $friendLimit = 3;
+
     private function service(?LlmConnectorInterface $connector, array $candidatesByName = []): PassageCommentReviewService
     {
         $reenrollment = $this->createStub(ReenrollmentService::class);
+        $reenrollment->method('friendWishLimit')->willReturn($this->friendLimit);
         $reenrollment->method('candidatesFor')->willReturnCallback(
             static fn(string $name): array => array_map(
                 static fn(int $id): array => ['member_id' => $id, 'label' => 'Membre ' . $id],

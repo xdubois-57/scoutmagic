@@ -13,6 +13,7 @@ use Core\Http\Controller\AbstractController;
 use Core\Http\Request;
 use Core\Http\Response;
 use Core\Journal\JournalService;
+use Core\Security\StoredCredentialDestination;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Modules\LlmConnector\Api\LlmTier;
@@ -243,8 +244,19 @@ class ConfigController extends AbstractController
         // an error, assumed nothing had changed, and every AI feature on the
         // site went quiet until the next successful save.
         if ($providerId !== null && $providerId > 0) {
-            if ($this->providerRepo->findById($providerId) === null) {
+            $stored = $this->providerRepo->findById($providerId);
+            if ($stored === null) {
                 return $this->json(['success' => false, 'error' => 'Fournisseur introuvable.']);
+            }
+            // The stored key is only ever sent where it was typed for (#1542).
+            if (
+                $apiKey === ''
+                && ($stored['driver'] !== $driver
+                    || !StoredCredentialDestination::sameOrigin((string) $stored['api_endpoint'], $apiEndpoint))
+            ) {
+                return $this->json(['success' => false, 'error' => 'La clé API enregistrée n\'est envoyée qu\'au '
+                    . 'service pour lequel elle a été saisie. L\'adresse ou le fournisseur a changé : saisissez de '
+                    . 'nouveau la clé.']);
             }
         } elseif ($apiKey === '') {
             return $this->json(['success' => false, 'error' => 'La clé API est obligatoire pour un nouveau '
@@ -271,7 +283,7 @@ class ConfigController extends AbstractController
             'provider_saved',
             'info',
             "Fournisseur IA « {$name} » enregistré",
-            ['provider_id' => $providerId, 'driver' => $driver],
+            ['provider_id' => $providerId, 'driver' => $driver, 'host' => parse_url($apiEndpoint, PHP_URL_HOST)],
             AuthSession::getUserAccountId()
         );
 
