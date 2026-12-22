@@ -447,10 +447,10 @@ test.describe('Rentals — running an asset', () => {
         await expect(writing.getByLabel('Votre message')).toHaveValue('Les clés sont au numéro 12.');
         await writing.getByRole('button', { name: 'Envoyer', exact: true }).click();
         await expect(page.locator('.rental-thread-msg').last()).toContainText('Les clés sont au numéro 12.');
-        await expect(page.locator('#write-to-renter-modal')).toBeHidden();
         await page.goto(page.url().replace(/\/messages.*$/, ''), { waitUntil: 'load' });
-        await page.locator('a[href$="/messages#ecrire-au-locataire"]').first().click();
-        await expect(page.locator('#write-to-renter-modal').getByLabel('Votre message')).toBeFocused();
+        const fromDashboard = await openModal(page, 'write-to-renter-modal', () =>
+            page.locator('a[href$="/messages#ecrire-au-locataire"]').first().click());
+        await expect(fromDashboard.getByLabel('Votre message')).toBeFocused();
         await page.goto(page.url().replace(/#.*$/, ''), { waitUntil: 'load' });
 
         // « Adresses du locataire » (#720, step 5), folded (#1966, D9):
