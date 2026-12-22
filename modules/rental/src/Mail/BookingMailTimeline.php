@@ -88,9 +88,13 @@ final class BookingMailTimeline
      * reads. Built from the same sources and the same visibility rules as
      * the managers' « Non visible par le locataire ».
      *
+     * Each text comes with `parts` (`MessageText`): what a renter's e-mail
+     * reply quotes of the earlier exchange folded, as the managers read it.
+     *
      * @return list<array{
      *     side: string, channel: string, at: \DateTimeImmutable, automatic: bool,
-     *     subject: ?string, text: string, author_name: ?string
+     *     subject: ?string, text: string, author_name: ?string,
+     *     parts: array{shown: string, more: string, quote_intro: string, quoted: string}
      * }>
      */
     public static function forRenter(ThreadSources $sources): array
@@ -98,13 +102,17 @@ final class BookingMailTimeline
         $entries = [];
         foreach ($sources->received as $message) {
             if (self::receivedVisible($message, $sources)) {
+                // A message of the unit's box is signed by the unit alone:
+                // its From name is whatever the member's mail client put
+                // there — a surname, an address — never the display name
+                // the renter's page promises (PRIVACY.md).
                 $sentByUnit = $message->isSent();
                 $entries[] = self::renterEntry(
                     $sentByUnit ? 'unit' : 'renter',
                     self::CHANNEL_EMAIL,
                     $message->sentAt,
                     self::plainBodyOf($message),
-                    $sentByUnit ? $message->fromName : null
+                    null
                 );
             }
         }
@@ -130,7 +138,8 @@ final class BookingMailTimeline
     /**
      * @return array{
      *     side: string, channel: string, at: \DateTimeImmutable, automatic: bool,
-     *     subject: ?string, text: string, author_name: ?string
+     *     subject: ?string, text: string, author_name: ?string,
+     *     parts: array{shown: string, more: string, quote_intro: string, quoted: string}
      * }
      */
     private static function renterEntry(
@@ -149,6 +158,7 @@ final class BookingMailTimeline
             'subject' => $automaticSubject,
             'text' => $text,
             'author_name' => $authorName,
+            'parts' => MessageText::of($text),
         ];
     }
 

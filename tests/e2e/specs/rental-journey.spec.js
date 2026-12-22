@@ -333,6 +333,13 @@ test.describe('Rentals — one booking from the request to the deposit back', ()
         await uploadSignedCopy(renter, 'contrat-signe.png');
         await expect(renter.locator('#contrat')).toContainText('Votre copie signée est bien reçue');
 
+        // ── 3b. The renter writes from their page, the unit reads it ──────
+        // (#1966, lot F): back on the thread, as their own, and on the
+        // booking's mail for the managers.
+        await sendRenterMessage(renter, 'Peut-on arriver vers 17 h ?');
+        await page.goto(`${dashboard}/courrier`, { waitUntil: 'load' });
+        await expect(page.locator('[data-renter-message]')).toContainText('Peut-on arriver vers 17 h ?');
+
         await page.goto(dashboard, { waitUntil: 'load' });
         await expect(milestone(page, 'Contrat signé reçu')).toContainText(DONE);
         await expect(milestone(page, 'Dates bloquées fermement')).toContainText(DONE);
@@ -812,6 +819,25 @@ async function expectNoRenterChangeAction(renter) {
     await expect(main.getByRole('link', { name: /modifier|annuler/i })).toHaveCount(0);
     await expect(main).not.toContainText('Modifier votre demande');
     await expect(main).not.toContainText('Annuler ma demande');
+}
+
+/**
+ * « Envoyer un message » from the renter's tracking page (#1966, lot F):
+ * the page comes back on « Vos échanges avec nous », the message in it as
+ * the renter's own, written from the page.
+ *
+ * @param {import('@playwright/test').Page} renter
+ * @param {string} text
+ */
+async function sendRenterMessage(renter, text) {
+    const thread = renter.locator('#echanges');
+    await thread.getByLabel('Envoyer un message').fill(text);
+    await thread.getByRole('button', { name: 'Envoyer', exact: true }).click();
+    await renter.waitForURL(/#echanges$/, { waitUntil: 'load' });
+    await expect(renter.getByRole('alert')).toContainText('Votre message a été envoyé');
+    const mine = renter.locator('#echanges [data-thread-message="renter"]').last();
+    await expect(mine).toContainText(text);
+    await expect(mine).toContainText('Vous · page de suivi');
 }
 
 /**

@@ -1869,7 +1869,11 @@ class RentalRequestControllerTest extends TestCase
         $response = $this->postToTracking('sendMessage', $bookingId, $token, ['body' => 'Peut-on arriver à 17h ?']);
 
         $this->assertSame(302, $response->getStatusCode());
-        $this->assertSame('/locations/suivi/' . $bookingId . '/' . $token, $response->getHeaders()['Location']);
+        // Back on the thread, where the message now shows (lot F).
+        $this->assertSame(
+            '/locations/suivi/' . $bookingId . '/' . $token . '#echanges',
+            $response->getHeaders()['Location']
+        );
         $this->assertSame(['Peut-on arriver à 17h ?'], $this->renterMessages($bookingId));
         $unread = (new \Modules\Rental\Repository\RentalUnreadMessageRepository($this->pdo))->countsFor([$bookingId]);
         $this->assertSame([$bookingId => 1], $unread);
@@ -1936,6 +1940,79 @@ class RentalRequestControllerTest extends TestCase
 
         $this->assertSame([], $this->renterMessages($bookingId));
         $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+    }
+
+    /**
+     * The three answers the form gets (#1966, lot F): sent, empty, and too
+     * many in the hour — each said by a flash on the page it returns to.
+     */
+    public function testTheFormSaysSentEmptyOrTooManyInAFlash(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $this->withThread();
+        \Core\Http\FlashMessage::get();
+
+        $this->postToTracking('sendMessage', $bookingId, $token, ['body' => "  \n "]);
+        $this->assertSame(
+            ['type' => 'error', 'message' => "Écrivez votre message avant de l'envoyer."],
+            \Core\Http\FlashMessage::get()
+        );
+
+        for ($i = 1; $i <= \Modules\Rental\Service\RentalThreadService::MAX_RENTER_MESSAGES_PER_HOUR; $i++) {
+            $this->postToTracking('sendMessage', $bookingId, $token, ['body' => 'Message ' . $i]);
+            $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
+        }
+        $this->postToTracking('sendMessage', $bookingId, $token, ['body' => 'Encore un']);
+        $this->assertSame(
+            [
+                'type' => 'error',
+                'message' => 'Vous avez envoyé beaucoup de messages en peu de temps : réessayez dans une heure.',
+            ],
+            \Core\Http\FlashMessage::get()
+        );
+        $this->assertCount(
+            \Modules\Rental\Service\RentalThreadService::MAX_RENTER_MESSAGES_PER_HOUR,
+            $this->renterMessages($bookingId)
+        );
+    }
+
+    /**
+     * What the renter wrote shows on their page, escaped, and what a member
+     * wrote them is signed with the member's display name and the unit's —
+     * never the member's surname nor address (#1966, lot F).
+     */
+    public function testThePageShowsTheExchangeAndSignsTheUnitsSideWithoutAnAddress(): void
+    {
+        $assetId = $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $memberId = $this->addManager($assetId, 'xavier.membre@example.be');
+        $this->withThread();
+        (new \Modules\Rental\Repository\RentalSentEmailRepository($this->pdo, $this->encryption))->record(
+            $bookingId,
+            \Modules\Rental\Mail\SentEmail::KIND_WRITTEN,
+            'jean@example.be',
+            'Un message',
+            'Corps',
+            '',
+            [],
+            '<w1@unite.test>',
+            \Modules\Rental\Mail\SentEmail::STATUS_SENT,
+            new \DateTimeImmutable('-1 day'),
+            new \Modules\Rental\Mail\WrittenBy('Oui, le brasero est permis.', $memberId, null)
+        );
+        $this->postToTracking('sendMessage', $bookingId, $token, ['body' => '<b>Merci</b> !']);
+        \Core\Http\FlashMessage::get();
+
+        $page = $this->trackedText($bookingId, $token);
+
+        $this->assertStringContainsString('Vos échanges avec nous', $page);
+        $this->assertStringContainsString('Oui, le brasero est permis.', $page);
+        $this->assertMatchesRegularExpression('/Prénom, Unité Test · <time/', $page);
+        $this->assertStringNotContainsString('xavier.membre@example.be', $page);
+        $this->assertStringNotContainsString('Prénom Nom', $page);
+        $this->assertStringContainsString('&lt;b&gt;Merci&lt;/b&gt; !', $page);
+        $this->assertMatchesRegularExpression('/Vous · page de suivi · <time/', $page);
     }
 
     /**

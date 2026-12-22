@@ -11,6 +11,7 @@ namespace Modules\Rental\Service;
 use Core\Journal\JournalService;
 use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Mail\BookingMailTimeline;
+use Modules\InboundMail\Api\LinkOrigin;
 use Modules\Rental\Mail\MessageSource;
 use Modules\Rental\Mail\NewMessageNotifier;
 use Modules\Rental\Mail\SentEmail;
@@ -206,7 +207,7 @@ class RentalThreadService
      */
     public function renterThread(RentalBooking $booking, ?\Closure $authorNames = null): array
     {
-        return BookingMailTimeline::forRenter($this->sources($booking, [], $authorNames));
+        return BookingMailTimeline::forRenter($this->sources($booking, [], $authorNames, forRenter: true));
     }
 
     /**
@@ -285,28 +286,48 @@ class RentalThreadService
         RentalBooking $booking,
         array $documentNames,
         ?\Closure $authorNames,
-        ?array $unreadKeys = null
+        ?array $unreadKeys = null,
+        bool $forRenter = false
     ): ThreadSources {
         $sent = $this->sentEmails->findForBooking($booking->id);
         $written = array_values(array_filter($sent, static fn(SentEmail $e): bool => $e->isWritten()));
+        $received = $this->communication?->timeline($booking) ?? [];
 
         return new ThreadSources(
-            $this->communication?->timeline($booking) ?? [],
+            $received,
             $sent,
             $documentNames,
             $this->renterMessages->findForBooking($booking->id),
-            $this->renterAddresses($booking),
+            $this->renterAddresses($booking, $forRenter ? $received : null),
             $unreadKeys ?? $this->unread->unreadKeys($booking->id),
             $authorNames !== null && $written !== [] ? $authorNames($written) : []
         );
     }
 
-    /** @return list<string> */
-    private function renterAddresses(RentalBooking $booking): array
+    /**
+     * The renter's addresses. For the renter's own page ($received given),
+     * not one the AI taught (#1966): its choice of booking was nobody's
+     * decision, and a sender it filed here wrongly would show the renter
+     * their mail and the unit's replies to them. A typed address, or one
+     * learned from a message a person attached, still counts.
+     *
+     * @param list<\Modules\InboundMail\Api\InboundMessage>|null $received
+     * @return list<string>
+     */
+    private function renterAddresses(RentalBooking $booking, ?array $received = null): array
     {
+        $decidedByAPerson = [];
+        foreach ($received ?? [] as $message) {
+            if ($message->linkOrigin !== LinkOrigin::AI) {
+                $decidedByAPerson[$message->id] = true;
+            }
+        }
+
         $addresses = [$booking->renterEmail];
         foreach ($this->bookingRepository->otherRenterEmails($booking->id) as $other) {
-            $addresses[] = $other->email;
+            if ($received === null || !$other->wasLearned() || isset($decidedByAPerson[$other->learnedFromMessageId])) {
+                $addresses[] = $other->email;
+            }
         }
 
         return $addresses;

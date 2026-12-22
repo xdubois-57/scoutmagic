@@ -14,7 +14,8 @@
   billed (_incidents.html.twig). Nor does it let the renter change anything of their
   booking — dates, participants, a cancellation (#927, chantier §2.2): for
   that they contact the unit, whose contacts are at the bottom once the
-  booking is confirmed (by replying to its e-mails before). The TWO files it offers are the contract signed by
+  booking is confirmed (by « Vos échanges avec nous » before, #1966).
+  The TWO files it offers are the contract signed by
   both parties (#708, IT-16), once there is one, and the contract to sign as it was sent (#1945), while a copy
   of it is due or being checked — each chosen by the server, served only for this booking, behind the same
   token. Everything else, the invoice included, arrives by email only.
@@ -178,6 +179,46 @@
         {% endif %}
 
         {% include '@rental/public/_payment.html.twig' %}
+
+        {#
+          « Vos échanges avec nous » (#1966, lot F, D4 and D10): what the unit
+          wrote to the renter and what they wrote, oldest first, as
+          `RentalThreadService::renterThread()` gives it — never a message of
+          the unit's box to somebody else, never an internal note. The form
+          stays for as long as the link works, whatever the status: a
+          cancelled or closed stay still has things to say (a refund, the
+          deposit). An e-mail reply is named as a way to answer only when it
+          reaches this thread (D5, `Mail\ReplyCall`).
+        #}
+        {% if renter_messages_offered|default(false) %}
+            <div class="card mb-4" id="echanges">
+                <div class="card-body">
+                    <h2 class="h5 mb-3">Vos échanges avec nous</h2>
+                    {% if renter_thread is not empty %}
+                        <div class="rental-thread mb-3" data-renter-thread>
+                            {% for entry in renter_thread %}
+                                {% include '@rental/public/_thread_entry.html.twig' with { entry: entry } only %}
+                            {% endfor %}
+                        </div>
+                    {% endif %}
+                    <form method="post" action="/locations/suivi/{{ booking.id }}/{{ tracking_token }}/message"
+                          data-renter-message-form>
+                        {{ csrf_field()|raw }}
+                        <label class="form-label" for="renter-message">Envoyer un message</label>
+                        <textarea class="form-control" id="renter-message" name="body" rows="3"
+                                  maxlength="{{ renter_message_max_length }}" required
+                                  aria-describedby="renter-message-help"></textarea>
+                        <p class="form-text" id="renter-message-help" data-renter-reply-call>
+                            {{ renter_message_max_length|number_format(0, ',', ' ') }} caractères au plus.
+                            {{ replies_reach_the_thread|default(false)
+                                ? 'Vous pouvez aussi répondre à nos e-mails.'
+                                : 'Répondez depuis cette page.' }}
+                        </p>
+                        <button type="submit" class="btn btn-primary">Envoyer</button>
+                    </form>
+                </div>
+            </div>
+        {% endif %}
 
         {% include '@rental/public/_incidents.html.twig' %}
 
@@ -381,10 +422,15 @@
           then the renter reaches the unit the way the page says.
         #}
         {% if not shows_contacts %}
-            <p class="text-body-secondary">
-                Pour toute question sur votre demande, répondez simplement à l'un des e-mails que vous avez reçus
-                à son sujet. Les coordonnées de vos contacts dans l'unité apparaîtront ici une fois la réservation
-                confirmée.
+            <p class="text-body-secondary" data-renter-ask-us>
+                {% if renter_messages_offered|default(false) %}
+                    Pour toute question sur votre demande, écrivez-nous dans
+                    <a href="#echanges">« Vos échanges avec nous »</a>.
+                {% else %}
+                    Pour toute question sur votre demande, répondez simplement à l'un des e-mails que vous avez
+                    reçus à son sujet.
+                {% endif %}
+                Les coordonnées de vos contacts dans l'unité apparaîtront ici une fois la réservation confirmée.
             </p>
         {% elseif renter_contacts is not empty or emergency_phone %}
             <div class="card">

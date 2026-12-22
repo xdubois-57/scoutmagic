@@ -3228,6 +3228,24 @@ Reply-To. « Renvoyer » decides again for its own attempt
 (`ReplyCall::retarget()`). An e-mail received as HTML alone reads, in both
 views, as the text of its HTML (`Core\Template\HtmlTextExtractor`).
 
+**The renter's page draws that view** (#1966, lot F): « Vos échanges avec
+nous » on `tracking.html.twig`, one `public/_thread_entry.html.twig` per
+entry — the site's own e-mails as grey lines (subject and date), bubbles
+for what somebody wrote, the text auto-escaped and split by
+`Mail\MessageText` so what an e-mail reply quotes stays folded under a
+`<details>`. The unit's side is signed « display name, unit »: the
+controller resolves the authors of « Écrire au locataire » through
+`RentalManagerService::displayNamesOf()` (totem or first name, never a
+surname nor an address; an account with no member signs as the unit), and
+`forRenter()` signs a message of the unit's box with the unit alone — its
+`From:` name is whatever a mail client put there, a surname or an address.
+« Envoyer un message » posts to the lot C route for as long as the link
+works, the booking final or not, and comes back to `#echanges`; its help
+names the e-mail as a way to answer only when
+`RentalBookingMailService::repliesReachTheThread()` says a reply reaches
+the thread (D5). The next step (`RenterNextStep`) never reads the thread
+(D6).
+
 **A renter's « Répondre » names the booking.** Every booking mail carries
 the signed reply address when the operator allows it
 (`ReplyAddressService::mailboxFor()` mints it on a box dedicated to rentals,
