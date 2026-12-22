@@ -450,8 +450,8 @@ et « Détacher ».
 
 **Vous écrivez au locataire depuis le champ en bas de la page** (« Écrire
 au locataire » sur le tableau de bord y mène) : un e-mail du site, signé
-de votre nom, avec le lien de suivi et l'adresse de réponse de la
-réservation, sans pièce jointe — un document passe par « Documents ».
+de votre nom, avec le lien de suivi et, quand une boîte relève les
+réponses, l'adresse de réponse de la réservation, sans pièce jointe — un document passe par « Documents ».
 **Le locataire, lui, écrit depuis sa page de suivi** (« Envoyer un
 message », 2 000 caractères, tant que son lien fonctionne, même après une
 annulation). Sa page lui montre l'échange, « Vos échanges avec nous » :
@@ -651,10 +651,11 @@ magique apparaît à trois endroits. Sans le module, elle n'apparaît nulle part
   aviez déjà saisi une valeur, elle reste : la valeur lue s'affiche dessous,
   avec un lien « Utiliser ». La baguette relit la photo enregistrée.
 - **Repérer ce qui manque dans une demande** (tableau de bord de la
-  réservation, tant que la demande est reçue). La carte « Ce qui manque
-  peut-être » liste les points. La baguette de « Écrire au locataire », sur
-  la page Messages, en écrit le message qui les demande, sous ce que vous
-  avez déjà tapé : à relire avant d'envoyer.
+  réservation et page Messages). La carte « Ce qui manque peut-être »,
+  tant que la demande est reçue, liste les points. La baguette de
+  « Écrire au locataire », sur la page Messages, quel que soit le statut,
+  en écrit le message qui les demande, sous ce que vous avez déjà tapé :
+  à relire avant d'envoyer.
 - **Résumer un échange** (page Messages, à partir de quatre messages) : la
   carte « Résumé automatique » écrit trois phrases au plus. Le résumé n'est
   pas gardé.
