@@ -8860,6 +8860,44 @@ class RentalManagementControllerTest extends TestCase
         )['overpaid_cents']);
     }
 
+    /** Issue #2018: a transfer attached by hand, then a cancellation, opens none of the account's expenses. */
+    public function testAHandAttachedTransferThenACancellationListsNoExpense(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->bookingOwedFor(46750, 15000);
+        $credit = (new TransactionRepository($this->pdo, $this->encryption))->create(
+            $this->financeAccountId,
+            FinanceTestHelper::createScoutYear($this->pdo, 'Exercice du camp', '2030-09-01', '2031-08-31'),
+            null,
+            '2030-10-01',
+            'Camp',
+            250.00,
+            null,
+            null,
+            'import',
+            null
+        );
+        $this->paymentService->reconcilePayment(
+            $booking,
+            $credit,
+            25000,
+            new \DateTimeImmutable('2030-09-01'),
+            7
+        );
+        $this->cancel($booking);
+        $debit = $this->debitWithoutCommunication(250.00);
+
+        $body = $this->financesPage($booking);
+
+        $this->assertStringContainsString('adressez-vous à un trésorier', $body);
+        $this->assertStringNotContainsString('value="' . $debit . '"', $body);
+        $this->assertStringNotContainsString('Rapprocher le remboursement', $body);
+
+        $this->reconcileRefundPost($booking, $debit);
+
+        $this->assertStringContainsString('trésorier', \Core\Http\FlashMessage::get()['message'] ?? '');
+    }
+
     public function testADebitThatIsNoLongerACandidateIsRefusedWithFinancesOwnReason(): void
     {
         $this->loginAsManager();
@@ -9034,12 +9072,15 @@ class RentalManagementControllerTest extends TestCase
             $html
         );
         $this->assertStringContainsString('Aucun e-mail n&#039;est envoyé.', $html);
-        // The journal: ids and a count, never the name or the amount.
+        // The journal: ids, the amount searched and a count, never the name.
         $context = (string) $this->fetchScalar(
             'SELECT context FROM event_log WHERE event_type = ? ORDER BY id DESC LIMIT 1',
             ['rental_transfer_searched']
         );
-        $this->assertSame(['booking_id' => $booking->id, 'candidates' => 2], json_decode($context, true));
+        $this->assertSame(
+            ['booking_id' => $booking->id, 'amount_cents' => 61750, 'candidates' => 2],
+            json_decode($context, true)
+        );
         // The search is the manager's: it is what the hourly limit counts.
         $this->assertGreaterThan(0, (int) $this->fetchScalar(
             'SELECT user_account_id FROM event_log WHERE event_type = ? ORDER BY id DESC LIMIT 1',

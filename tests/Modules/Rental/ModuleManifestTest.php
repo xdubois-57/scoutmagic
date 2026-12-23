@@ -223,7 +223,7 @@ class ModuleManifestTest extends TestCase
      */
     public function testTheVersionIncludesPortableUnicodePdfs(): void
     {
-        $this->assertSame('1.63.0', $this->manifest->version);
+        $this->assertSame('1.64.0', $this->manifest->version);
     }
 
     /**

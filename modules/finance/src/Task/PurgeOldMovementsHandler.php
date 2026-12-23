@@ -277,7 +277,8 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
                         $share['allocated'],
                         $share['surplus'],
                         $share['refunded'],
-                        $share['held']
+                        $share['held'],
+                        $share['unvouched']
                     );
                 }
                 $allocationRepository->deleteOnFiscalYear($account->id, $fiscalYear->id);

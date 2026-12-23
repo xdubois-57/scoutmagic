@@ -398,12 +398,11 @@ final class ReceivablePaymentTest extends TestCase
     }
 
     /**
-     * The deposit is refundable after a settlement lowers the amount due,
-     * even when the renter's payment was attached by hand whole: nothing was
-     * recorded beyond what was due at the time, so the later drop of the due
-     * amount does not read as « attached beyond due ».
+     * Issue #2018: a deposit paid by a transfer a manager attached by hand
+     * is given back by a treasurer — the manager cannot tell it apart from
+     * an unrelated transfer they attached, so neither can the site.
      */
-    public function testTheDepositOfAHandAttachedPaymentStaysRefundableWhenTheDueDrops(): void
+    public function testTheDepositOfAHandAttachedPaymentIsATreasurersToRefund(): void
     {
         $id = $this->receivable(50000, '0909337554');
         $credit = $this->movement('2027-03-14', 500.00, 'Pour la location', 'J. LAMBERT');
@@ -412,7 +411,8 @@ final class ReceivablePaymentTest extends TestCase
         $debit = $this->movement('2027-03-20', -200.00, 'Caution', 'J. LAMBERT');
 
         $this->assertSame(20000, $this->api->getReceivableStanding('rental', $id)?->amountOverpaidCents);
-        $found = $this->api->findRefundCandidates('rental', $id, $this->since, 'lambert');
+        $this->assertSame([], $this->api->findRefundCandidates('rental', $id, $this->since, 'lambert'));
+        $found = $this->api->findRefundCandidates('rental', $id, $this->since, 'lambert', Role::ADMIN);
         $this->assertCount(1, $found);
         $this->assertSame($debit, $found[0]->transactionId);
     }

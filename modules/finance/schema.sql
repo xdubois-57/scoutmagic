@@ -484,6 +484,11 @@ CREATE TABLE IF NOT EXISTS finance_expected_receivables (
     purged_surplus_cents INT UNSIGNED NOT NULL DEFAULT 0,
     purged_held_surplus_cents INT UNSIGNED NOT NULL DEFAULT 0,
     purged_refunded_cents INT UNSIGNED NOT NULL DEFAULT 0,
+    -- The part of the purged attachments made by hand by somebody without
+    -- a treasurer's rights on the account (issue #2018): a surplus resting
+    -- on them never opens the refund search of the module that raised the
+    -- receivable, and the purge must not forget that.
+    purged_unvouched_cents INT UNSIGNED NULL DEFAULT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_fer_source (source_module, source_reference_id),
     INDEX idx_fer_communication (communication),
@@ -541,6 +546,11 @@ CREATE TABLE IF NOT EXISTS finance_receivable_allocations (
     receivable_id INT UNSIGNED NOT NULL,
     amount_cents INT NOT NULL,
     source ENUM('auto', 'manual') NOT NULL,
+    -- 1 when the person behind a manual row held a treasurer's rights on the
+    -- account (issue #2018). 0 for a property manager's attachment, for the
+    -- automatic pass's own rows (read through `source`), and for every row
+    -- written before the column existed: who made it is not known.
+    by_treasurer TINYINT(1) NOT NULL DEFAULT 0,
     created_by INT UNSIGNED NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE INDEX idx_fra_pair (transaction_id, receivable_id),

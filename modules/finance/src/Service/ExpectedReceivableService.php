@@ -231,7 +231,8 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
         string $sourceModule,
         int $receivableId,
         \DateTimeImmutable $since,
-        ?string $recipientName = null
+        ?string $recipientName = null,
+        ?Role $treasurerRole = null
     ): array {
         $receivable = $this->ownedBy($sourceModule, $receivableId);
         if ($receivable === null) {
@@ -239,7 +240,11 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
         }
 
         $candidates = [];
-        foreach ($this->allocations->refundCandidatesFor($receivable, $since->format('Y-m-d')) as $debit) {
+        foreach ($this->allocations->refundCandidatesFor(
+            $receivable,
+            $since->format('Y-m-d'),
+            $treasurerRole
+        ) as $debit) {
             $candidates[] = new RefundCandidate(
                 transactionId: $debit->id,
                 date: $debit->transactionDate,
@@ -254,12 +259,25 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
         return $candidates;
     }
 
+    public function treasurerOnlyRefundCents(
+        string $sourceModule,
+        int $receivableId,
+        ?Role $treasurerRole = null
+    ): int {
+        $receivable = $this->ownedBy($sourceModule, $receivableId);
+
+        return $receivable !== null
+            ? $this->allocations->treasurerOnlyRefundCents($receivable, $treasurerRole)
+            : 0;
+    }
+
     public function reconcileRefund(
         string $sourceModule,
         int $receivableId,
         int $transactionId,
         \DateTimeImmutable $since,
-        ?int $actorUserAccountId
+        ?int $actorUserAccountId,
+        ?Role $treasurerRole = null
     ): void {
         $receivable = $this->ownedBy($sourceModule, $receivableId);
         if ($receivable === null) {
@@ -270,7 +288,8 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
             $receivable,
             $transactionId,
             $since->format('Y-m-d'),
-            $actorUserAccountId
+            $actorUserAccountId,
+            $treasurerRole
         );
     }
 

@@ -713,6 +713,134 @@ final class ReceivableRefundTest extends TestCase
         $this->assertSame(-19600, $this->allocations->findPair($debit, $id)?->amountCents);
     }
 
+    // ── a manual attachment never opens the expenses (issue #2018) ──────
+
+    public function testAManagersAttachmentFollowedByALowerAmountOpensNothing(): void
+    {
+        $id = $this->receivable(50000, '0909337554');
+        $credit = $this->movement('2027-03-08', 500.00, 'Camp');
+        $debit = $this->movement('2027-03-20', -500.00, 'Loyer');
+        $since = new \DateTimeImmutable('2027-03-01');
+        $this->api->reconcilePayment('rental', $id, $credit, 50000, $since, 7);
+
+        $this->api->updateReceivableAmount($id, 0, true);
+
+        $this->assertSame([], $this->api->findRefundCandidates('rental', $id, $since));
+        $this->assertSame(50000, $this->api->treasurerOnlyRefundCents('rental', $id));
+        try {
+            $this->api->reconcileRefund('rental', $id, $debit, $since, 7);
+            $this->fail('the refund was recorded');
+        } catch (FinanceException $e) {
+            $this->assertStringContainsString('trésorier', $e->getMessage());
+        }
+        $this->assertNull($this->allocations->findPair($debit, $id));
+    }
+
+    public function testATreasurerStillSeesAndRecordsIt(): void
+    {
+        $id = $this->receivable(50000, '0909337554');
+        $credit = $this->movement('2027-03-08', 500.00, 'Camp');
+        $debit = $this->movement('2027-03-20', -500.00, 'Loyer');
+        $since = new \DateTimeImmutable('2027-03-01');
+        $this->api->reconcilePayment('rental', $id, $credit, 50000, $since, 7);
+        $this->api->updateReceivableAmount($id, 0, true);
+
+        $this->assertCount(1, $this->api->findRefundCandidates('rental', $id, $since, null, Role::ADMIN));
+        $this->assertSame(0, $this->api->treasurerOnlyRefundCents('rental', $id, Role::ADMIN));
+        $this->api->reconcileRefund('rental', $id, $debit, $since, 7, Role::ADMIN);
+
+        $this->assertSame(-50000, $this->allocations->findPair($debit, $id)?->amountCents);
+    }
+
+    public function testATreasurersAttachmentOpensTheListAsBefore(): void
+    {
+        $id = $this->receivable(50000, '0909337554');
+        $credit = $this->movement('2027-03-08', 500.00, 'Camp');
+        $this->movement('2027-03-20', -500.00, 'Loyer');
+        $since = new \DateTimeImmutable('2027-03-01');
+        $this->api->reconcilePayment('rental', $id, $credit, 50000, $since, 7, Role::ADMIN);
+        $this->api->updateReceivableAmount($id, 0, true);
+
+        $this->assertCount(1, $this->api->findRefundCandidates('rental', $id, $since));
+    }
+
+    /** Due 500: 300 matched on their own, 200 attached by hand, then due 100. */
+    public function testOnlyThePartNotRestingOnTheManualAttachmentCounts(): void
+    {
+        $id = $this->receivable(50000, '0909337554');
+        $this->movement('2027-03-08', 300.00, 'Virement ' . $this->comm('0909337554'));
+        $this->allocationService->reconcileAccount($this->accountId);
+        $credit = $this->movement('2027-03-09', 200.00, 'Camp');
+        $fits = $this->movement('2027-03-20', -200.00, 'Remboursement');
+        $this->movement('2027-03-21', -201.00, 'Loyer');
+        $since = new \DateTimeImmutable('2027-03-01');
+        $this->api->reconcilePayment('rental', $id, $credit, 20000, $since, 7);
+
+        $this->api->updateReceivableAmount($id, 10000, true);
+
+        $this->assertSame(20000, $this->api->treasurerOnlyRefundCents('rental', $id));
+        $candidates = $this->api->findRefundCandidates('rental', $id, $since);
+        $this->assertSame([$fits], array_map(static fn($c) => $c->transactionId, $candidates));
+    }
+
+    /** A debit above a surplus wholly held back still points to a treasurer. */
+    public function testADebitAboveAWhollyHeldSurplusStillPointsToATreasurer(): void
+    {
+        $id = $this->receivable(50000, '0909337554');
+        $credit = $this->movement('2027-03-08', 500.00, 'Camp');
+        $debit = $this->movement('2027-03-20', -900.00, 'Loyer');
+        $since = new \DateTimeImmutable('2027-03-01');
+        $this->api->reconcilePayment('rental', $id, $credit, 50000, $since, 7);
+        $this->api->updateReceivableAmount($id, 0, true);
+
+        $this->expectException(FinanceException::class);
+        $this->expectExceptionMessage('trésorier');
+        $this->api->reconcileRefund('rental', $id, $debit, $since, 7);
+    }
+
+    /** A total frozen before provenance was kept (NULL) is a treasurer's. */
+    public function testAPaymentPurgedBeforeProvenanceWasKeptIsATreasurersToRefund(): void
+    {
+        $id = $this->receivable(50000, '0909337554');
+        $this->pdo->exec('UPDATE finance_expected_receivables SET purged_allocated_cents = 50000 WHERE id = ' . $id);
+        $this->api->updateReceivableAmount($id, 0, true);
+
+        $this->assertSame(50000, $this->api->treasurerOnlyRefundCents('rental', $id));
+
+        // A later purge of a vouched payment keeps the older part held back.
+        $this->receivables->addPurgedAllocations($id, 1000, 0, 0, 0, 0);
+        $this->assertSame(50000, $this->receivables->findById($id)?->purgedUnvouchedCents);
+    }
+
+    /** A purge between the page's read and the lock must not widen what the list shows. */
+    public function testTheListReadsTheReceivableAgainUnderTheLock(): void
+    {
+        $id = $this->receivable(50000, '0909337554');
+        $credit = $this->movement('2027-03-08', 500.00, 'Camp');
+        $this->movement('2027-03-20', -500.00, 'Loyer');
+        $since = new \DateTimeImmutable('2027-03-01');
+        $this->api->reconcilePayment('rental', $id, $credit, 50000, $since, 7);
+        $this->api->updateReceivableAmount($id, 0, true);
+        $stale = $this->receivables->findById($id);
+        $this->assertNotNull($stale);
+        $this->receivables->addPurgedAllocations($id, 0, 50000, 0, 0, 50000);
+        $this->pdo->exec('DELETE FROM finance_receivable_allocations WHERE receivable_id = ' . $id);
+
+        $this->assertSame([], $this->allocationService->refundCandidatesFor($stale, '2027-03-01'));
+        $this->assertSame(50000, $this->allocationService->treasurerOnlyRefundCents($stale, null));
+    }
+
+    /** The purge of the movements must not forget that the money was attached by hand. */
+    public function testAPurgedHandAttachmentStillOpensNothing(): void
+    {
+        $id = $this->receivable(50000, '0909337554');
+        $this->receivables->addPurgedAllocations($id, 50000, 0, 0, 0, 50000);
+        $this->api->updateReceivableAmount($id, 0, true);
+
+        $this->assertSame(50000, $this->api->treasurerOnlyRefundCents('rental', $id));
+        $this->assertSame(0, $this->api->treasurerOnlyRefundCents('rental', $id, Role::ADMIN));
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────
 
     private function receivable(int $amountCents, string $tenDigits, string $sourceModule = 'rental'): int
