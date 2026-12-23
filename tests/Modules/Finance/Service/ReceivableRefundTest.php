@@ -798,6 +798,20 @@ final class ReceivableRefundTest extends TestCase
         $this->api->reconcileRefund('rental', $id, $debit, $since, 7);
     }
 
+    /** A total frozen before provenance was kept (NULL) is a treasurer's. */
+    public function testAPaymentPurgedBeforeProvenanceWasKeptIsATreasurersToRefund(): void
+    {
+        $id = $this->receivable(50000, '0909337554');
+        $this->pdo->exec('UPDATE finance_expected_receivables SET purged_allocated_cents = 50000 WHERE id = ' . $id);
+        $this->api->updateReceivableAmount($id, 0, true);
+
+        $this->assertSame(50000, $this->api->treasurerOnlyRefundCents('rental', $id));
+
+        // A later purge of a vouched payment keeps the older part held back.
+        $this->receivables->addPurgedAllocations($id, 1000, 0, 0, 0, 0);
+        $this->assertSame(50000, $this->receivables->findById($id)?->purgedUnvouchedCents);
+    }
+
     /** The purge of the movements must not forget that the money was attached by hand. */
     public function testAPurgedHandAttachmentStillOpensNothing(): void
     {

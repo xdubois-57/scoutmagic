@@ -64,8 +64,8 @@ puis validez le décompte.
 
 Parti sans la communication, le virement se retrouve avec « Rapprocher
 le remboursement » : choisissez le débit dans la liste, puis
-« Rapprocher ». Aucun e-mail n'est envoyé. Sur un virement
-rattaché à la main, seul un trésorier l'enregistre.
+« Rapprocher ». Aucun e-mail n'est envoyé. Après un
+rattachement par un gestionnaire, seul un trésorier l'enregistre.
 
 Sans Finances, la restitution se note à la main sur cette page :
 montant, date et « Motif d'une retenue » s'il y en a une, puis

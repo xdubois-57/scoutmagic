@@ -1097,8 +1097,7 @@ class ReceivableAllocationService
      */
     public function refundCandidatesFor(ExpectedReceivable $receivable, string $sinceDate, ?Role $role = null): array
     {
-        $settlement = $this->refreshAndSettle([$receivable])[$receivable->id];
-        $surplus = $this->refundableCents($receivable, $settlement, $this->mayExceedWhatIsDue($receivable, $role));
+        [, $surplus] = $this->lockedSurplus($receivable, $role);
         if ($surplus <= 0) {
             return [];
         }
@@ -1127,10 +1126,33 @@ class ReceivableAllocationService
      */
     public function treasurerOnlyRefundCents(ExpectedReceivable $receivable, ?Role $role): int
     {
-        $settlement = $this->refreshAndSettle([$receivable])[$receivable->id];
+        [$overpaid, $refundable] = $this->lockedSurplus($receivable, $role);
 
-        return $settlement->amountOverpaidCents
-            - $this->refundableCents($receivable, $settlement, $this->mayExceedWhatIsDue($receivable, $role));
+        return $overpaid - $refundable;
+    }
+
+    /**
+     * The surplus and the part of it the caller may give back, read under
+     * the receivable's lock: a detachment or a purge committing between the
+     * two reads would otherwise widen what a list shows.
+     *
+     * @return array{int, int}
+     */
+    private function lockedSurplus(ExpectedReceivable $receivable, ?Role $role): array
+    {
+        $treasurer = $this->mayExceedWhatIsDue($receivable, $role);
+
+        return $this->receivableRepository->withReceivableLocked(
+            $receivable->id,
+            function () use ($receivable, $treasurer): array {
+                $settlement = $this->refreshAndSettle([$receivable])[$receivable->id];
+
+                return [
+                    $settlement->amountOverpaidCents,
+                    $this->refundableCents($receivable, $settlement, $treasurer),
+                ];
+            }
+        );
     }
 
     /**

@@ -488,7 +488,7 @@ CREATE TABLE IF NOT EXISTS finance_expected_receivables (
     -- a treasurer's rights on the account (issue #2018): a surplus resting
     -- on them never opens the refund search of the module that raised the
     -- receivable, and the purge must not forget that.
-    purged_unvouched_cents INT UNSIGNED NOT NULL DEFAULT 0,
+    purged_unvouched_cents INT UNSIGNED NULL DEFAULT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_fer_source (source_module, source_reference_id),
     INDEX idx_fer_communication (communication),

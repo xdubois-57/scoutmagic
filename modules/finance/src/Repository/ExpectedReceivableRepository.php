@@ -529,13 +529,15 @@ class ExpectedReceivableRepository
         int $unvouchedCents = 0
     ): void {
         $stmt = $this->pdo->prepare(
-            'UPDATE finance_expected_receivables SET purged_allocated_cents = purged_allocated_cents + ?, '
+            // First: MySQL evaluates SET left to right, and the fallback reads the old totals.
+            'UPDATE finance_expected_receivables SET '
+            . 'purged_unvouched_cents = COALESCE(purged_unvouched_cents, purged_allocated_cents + purged_surplus_cents) + ?, '
+            . 'purged_allocated_cents = purged_allocated_cents + ?, '
             . 'purged_surplus_cents = purged_surplus_cents + ?, '
             . 'purged_refunded_cents = purged_refunded_cents + ?, '
-            . 'purged_held_surplus_cents = purged_held_surplus_cents + ?, '
-            . 'purged_unvouched_cents = purged_unvouched_cents + ? WHERE id = ?'
+            . 'purged_held_surplus_cents = purged_held_surplus_cents + ? WHERE id = ?'
         );
-        $stmt->execute([$allocatedCents, $surplusCents, $refundedCents, $heldSurplusCents, $unvouchedCents, $id]);
+        $stmt->execute([$unvouchedCents, $allocatedCents, $surplusCents, $refundedCents, $heldSurplusCents, $id]);
     }
 
     /**
@@ -579,7 +581,9 @@ class ExpectedReceivableRepository
             purgedRefundedCents: (int) ($row['purged_refunded_cents'] ?? 0),
             purgedSurplusCents: (int) ($row['purged_surplus_cents'] ?? 0),
             purgedHeldSurplusCents: (int) ($row['purged_held_surplus_cents'] ?? 0),
-            purgedUnvouchedCents: (int) ($row['purged_unvouched_cents'] ?? 0)
+            // NULL: purged before provenance was kept, so nothing of it is vouched for.
+            purgedUnvouchedCents: (int) ($row['purged_unvouched_cents']
+                ?? (int) ($row['purged_allocated_cents'] ?? 0) + (int) ($row['purged_surplus_cents'] ?? 0))
         );
     }
 }

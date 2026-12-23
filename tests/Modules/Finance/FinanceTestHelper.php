@@ -189,7 +189,7 @@ class FinanceTestHelper
             purged_surplus_cents INTEGER NOT NULL DEFAULT 0,
             purged_held_surplus_cents INTEGER NOT NULL DEFAULT 0,
             purged_refunded_cents INTEGER NOT NULL DEFAULT 0,
-            purged_unvouched_cents INTEGER NOT NULL DEFAULT 0,
+            purged_unvouched_cents INTEGER NULL DEFAULT NULL,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (account_id) REFERENCES finance_accounts(id)
         )');
