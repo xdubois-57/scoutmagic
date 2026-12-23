@@ -220,6 +220,30 @@ class SosConfigControllerTest extends TestCase
         $selectDecoded = json_decode($selectResponse->getBody(), true);
         $this->assertTrue($selectDecoded['success']);
         $this->assertSame('0033100000001', $selectDecoded['sos_number']);
+        // Issue #2039: which line, before and after, by its last digits only.
+        $this->assertSame(
+            ['previous_line' => null, 'new_line' => '•••••••••0001', 'billing_account_changed' => false],
+            $this->lastJournalContext('ovh_line_selected')
+        );
+
+        $this->controller->selectLine(
+            $this->jsonRequest(['billing_account' => 'ba-2', 'service_name' => '0033100000002', '_csrf_token' => $token]),
+            []
+        );
+        $this->assertSame(
+            ['previous_line' => '•••••••••0001', 'new_line' => '•••••••••0002', 'billing_account_changed' => true],
+            $this->lastJournalContext('ovh_line_selected')
+        );
+    }
+
+    /** @return array<string, mixed>|null */
+    private function lastJournalContext(string $eventType): ?array
+    {
+        $stmt = $this->pdo->prepare('SELECT context FROM event_log WHERE event_type = ? ORDER BY id DESC LIMIT 1');
+        $stmt->execute([$eventType]);
+        $context = $stmt->fetchColumn();
+
+        return is_string($context) ? json_decode($context, true) : null;
     }
 
     /**
@@ -332,13 +356,22 @@ class SosConfigControllerTest extends TestCase
         $sectionId = (int) $this->pdo->lastInsertId();
 
         $token = $this->csrfToken();
+        $before = $this->settingsService->getExcludedSectionIds();
+        $this->assertNotContains($sectionId, $before);
         $response = $this->controller->updateExcludedSections(
             $this->jsonRequest(['section_ids' => [$sectionId], '_csrf_token' => $token]),
             []
         );
 
         $this->assertTrue(json_decode($response->getBody(), true)['success']);
-        $this->assertContains($sectionId, $this->settingsService->getExcludedSectionIds());
+        $after = $this->settingsService->getExcludedSectionIds();
+        $this->assertContains($sectionId, $after);
+        sort($before);
+        sort($after);
+        $this->assertSame(
+            ['before' => $before, 'after' => $after],
+            $this->lastJournalContext('excluded_sections_updated')
+        );
     }
 
     public function testTestConnectionFailsWhenNoProviderConfigured(): void

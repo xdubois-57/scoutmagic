@@ -99,4 +99,16 @@ final class PhoneNumber
 
         return $normalizedA !== null && $normalizedA === self::normalize($b);
     }
+
+    /**
+     * A line for the journal: its last four characters, the rest as « • »
+     * — never more than half of a short one (issue #2039).
+     */
+    public static function masked(string $line): string
+    {
+        $length = mb_strlen($line);
+        $shown = min(4, intdiv($length, 2));
+
+        return str_repeat('•', $length - $shown) . ($shown > 0 ? mb_substr($line, -$shown) : '');
+    }
 }

@@ -96,10 +96,12 @@ class RedirectService
         // The Desk fact first, before the operator is asked anything: it is
         // true whether or not the line can be moved (issue #1260).
         $this->noteUnreachablePlannedMember($unreachableMemberId, $scoutYearId);
+        $this->noteDestination($rawNumber !== null, $scoutYearId);
         if ($rawNumber === null) {
+            // Alerted by noteDestination(), once per episode: a transition
+            // and the hourly check find the same gap (issue #2039).
             $message = 'Numéro de redirection introuvable (ni garde ni numéro par défaut configuré).';
             $this->logOutcome('failure', $message, $newMemberId);
-            $this->sendAdminAlert($message, $scoutYearId);
             throw new SosException($message);
         }
 
@@ -342,6 +344,37 @@ class RedirectService
                 . 'Corrigez le GSM dans Desk, puis réimportez.',
             $scoutYearId
         );
+    }
+
+    /**
+     * Keeps whether the SOS line has anywhere to go at all (issue #2039):
+     * with nobody on duty and no usable default number the line stays where
+     * it was, and until now only a journal line said so. The chefs d'unité
+     * are alerted when it starts, not on every hourly pass nor on every
+     * transition; a destination found again ends the episode, so the next
+     * one is alerted. Called from apply() and from every reconciliation.
+     */
+    public function noteDestination(bool $exists, int $scoutYearId): void
+    {
+        if ($exists) {
+            $this->settingsService->recordNoDestination(null);
+
+            return;
+        }
+        if ($this->settingsService->noDestinationSince() !== null) {
+            return;
+        }
+
+        $this->sendAdminAlert(
+            "Le numéro SOS n'a plus aucun destinataire : personne n'est joignable pour la garde et aucun membre "
+                . "du Staff d'U de cette année n'a de GSM valide pour servir de numéro par défaut. La ligne reste "
+                . "où elle était, et les appels peuvent rester sans réponse. Corrigez les GSM du Staff d'U dans "
+                . 'Desk, puis réimportez.',
+            $scoutYearId,
+            'Numéro SOS sans destinataire',
+            "Plus personne ne peut recevoir les appels du numéro SOS. Vérifiez les GSM du Staff d'U."
+        );
+        $this->settingsService->recordNoDestination(AppClock::now());
     }
 
     /**

@@ -21,6 +21,7 @@ use Core\Security\CsrfGuard;
 use Core\Service\IntegerInput;
 use Modules\SosStaff\Api\PhoneLine;
 use Modules\SosStaff\Api\ProviderException;
+use Modules\SosStaff\Service\PhoneNumber;
 use Modules\SosStaff\Service\ProviderConfigService;
 use Modules\SosStaff\Service\SosSettingsService;
 use Twig\Environment;
@@ -229,6 +230,7 @@ class SosConfigController extends AbstractController
             return $this->json(['success' => false, 'error' => 'Ligne invalide.'], 400);
         }
 
+        $previous = $this->providerConfigService->getSelectedOvhLine();
         $this->providerConfigService->selectOvhLine($billingAccount, $serviceName);
 
         $this->journalService->log(
@@ -236,7 +238,13 @@ class SosConfigController extends AbstractController
             'ovh_line_selected',
             'info',
             'Ligne téléphonique OVH sélectionnée pour le SOS',
-            [],
+            // Which line, before and after, by its last digits only: enough
+            // to tell two lines apart, not the number (issue #2039).
+            [
+                'previous_line' => $previous !== null ? PhoneNumber::masked($previous['service_name']) : null,
+                'new_line' => PhoneNumber::masked($serviceName),
+                'billing_account_changed' => $previous !== null && $previous['billing_account'] !== $billingAccount,
+            ],
             AuthSession::getUserAccountId()
         );
 
@@ -280,14 +288,18 @@ class SosConfigController extends AbstractController
         if ($sectionIds === null) {
             return $this->json(['success' => false, 'error' => 'Identifiant invalide.'], 400);
         }
+        $before = $this->settingsService->getExcludedSectionIds();
         $this->settingsService->updateExcludedSections($sectionIds);
+        $after = $this->settingsService->getExcludedSectionIds();
+        sort($before);
+        sort($after);
 
         $this->journalService->log(
             'sos_staff',
             'excluded_sections_updated',
             'info',
             'Sections exclues du planning SOS modifiées',
-            [],
+            ['before' => $before, 'after' => $after],
             AuthSession::getUserAccountId()
         );
 

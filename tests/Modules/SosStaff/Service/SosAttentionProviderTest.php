@@ -38,6 +38,9 @@ class SosAttentionProviderTest extends TestCase
         if ($configure !== null) {
             $configure($settings);
         }
+        // Somebody to call, unless the test said otherwise (the first
+        // configuration of a stub wins).
+        $settings->method('getDefaultNumber')->willReturn('+32470000099');
 
         return (new SosAttentionProvider($config, $settings))->collect(1);
     }
@@ -95,6 +98,7 @@ class SosAttentionProviderTest extends TestCase
         $config->method('getActiveProvider')->willReturn($this->createStub(PhoneProviderInterface::class));
         $settings = $this->createStub(SosSettingsService::class);
         $settings->method('lastLineCheckAt')->willReturn(new \DateTimeImmutable('2026-12-14 06:00:00'));
+        $settings->method('getDefaultNumber')->willReturn('+32470000099');
         $watch = new LineCheckWatch($settings, null, static fn() => new \DateTimeImmutable('2026-12-14 12:00:00'));
 
         $points = (new SosAttentionProvider($config, $settings, $watch))->collect(1);
@@ -108,6 +112,7 @@ class SosAttentionProviderTest extends TestCase
 
         $settingsFresh = $this->createStub(SosSettingsService::class);
         $settingsFresh->method('lastLineCheckAt')->willReturn(new \DateTimeImmutable('2026-12-14 11:00:00'));
+        $settingsFresh->method('getDefaultNumber')->willReturn('+32470000099');
         $fresh = new LineCheckWatch($settingsFresh, null, static fn() => new \DateTimeImmutable('2026-12-14 12:00:00'));
         self::assertSame([], (new SosAttentionProvider($config, $settingsFresh, $fresh))->collect(1));
     }
@@ -186,16 +191,41 @@ class SosAttentionProviderTest extends TestCase
         $this->assertSame('/admin/sos/reglages', $points[0]->actionUrl);
     }
 
-    public function testAStaleDefaultNumberWithNoFallbackIsUrgent(): void
+    /**
+     * Issue #2039: no Staff d'U GSM the line could be sent to, so neither a
+     * duty nor the default number can take the calls. Urgent, whatever the
+     * last check stored, and gone as soon as the roster has one again.
+     */
+    public function testNoDestinationAtAllIsUrgentForAsLongAsTheRosterHasNone(): void
     {
         $points = $this->points($this->createStub(PhoneProviderInterface::class), null, function ($settings): void {
+            $settings->method('getDefaultNumber')->willReturn(null);
+        });
+
+        $this->assertCount(1, $points);
+        $this->assertSame("Le numéro SOS n'a aucun destinataire", $points[0]->title);
+        $this->assertSame(AttentionPoint::SEVERITY_URGENT, $points[0]->severity);
+        $this->assertStringContainsString('ni une garde ni le numéro par défaut', $points[0]->why);
+        $this->assertSame('/admin/sos', $points[0]->actionUrl);
+
+        $points = $this->points($this->createStub(PhoneProviderInterface::class), null, function ($settings): void {
+            $settings->method('noDestinationSince')->willReturn(new \DateTimeImmutable('2026-12-01 10:00:00'));
+        });
+        $this->assertSame([], $points, 'a destination exists: the stored episode alone raises nothing');
+    }
+
+    /** A stale choice with nobody to fall back on is that same fact: said once, urgently. */
+    public function testAStaleDefaultNumberWithNoFallbackIsTheNoDestinationPoint(): void
+    {
+        $points = $this->points($this->createStub(PhoneProviderInterface::class), null, function ($settings): void {
+            $settings->method('getDefaultNumber')->willReturn(null);
             $settings->method('staleDefaultNumberMemberId')->willReturn(7);
             $settings->method('resolveDefaultNumberMemberId')->willReturn(null);
         });
 
         $this->assertCount(1, $points);
+        $this->assertSame("Le numéro SOS n'a aucun destinataire", $points[0]->title);
         $this->assertSame(AttentionPoint::SEVERITY_URGENT, $points[0]->severity);
-        $this->assertStringContainsString('La personne choisie', $points[0]->why);
     }
 
     /**

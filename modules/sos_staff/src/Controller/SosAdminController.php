@@ -713,6 +713,7 @@ class SosAdminController extends AbstractController
             return $this->json(['success' => false, 'error' => 'Membre invalide.'], 400);
         }
 
+        $previousMemberId = $this->settingsService->chosenDefaultNumberMemberId();
         $this->settingsService->setDefaultNumberFromMember($memberId);
 
         $this->journalService->log(
@@ -720,7 +721,9 @@ class SosAdminController extends AbstractController
             'default_number_updated',
             'info',
             'Numéro par défaut SOS modifié',
-            [],
+            // Ids only, never the number (issue #2039). Null before: nobody
+            // had been chosen, the site resolved the default number itself.
+            ['previous_member_id' => $previousMemberId, 'new_member_id' => $memberId],
             AuthSession::getUserAccountId()
         );
 
@@ -749,25 +752,40 @@ class SosAdminController extends AbstractController
             return $data;
         }
 
+        // What each posted setting was and became, for the journal (issue #2039).
+        $changes = [];
         try {
             if (isset($data['transition_hour'])) {
+                $before = $this->settingsService->invalidStoredTransitionHour()
+                    ?? $this->settingsService->getTransitionHour();
                 $this->settingsService->setTransitionHour((string) $data['transition_hour']);
+                $changes['transition_hour'] = [
+                    'before' => $before,
+                    'after' => $this->settingsService->getTransitionHour(),
+                ];
             }
             if (array_key_exists('email_notifications_enabled', $data)) {
+                $before = $this->settingsService->isEmailNotificationsEnabled();
                 $this->settingsService->setEmailNotificationsEnabled((bool) $data['email_notifications_enabled']);
+                $changes['email_notifications_enabled'] = [
+                    'before' => $before,
+                    'after' => $this->settingsService->isEmailNotificationsEnabled(),
+                ];
             }
         } catch (SosException $e) {
             return $this->json(['success' => false, 'error' => $e->getMessage()], 400);
         }
 
-        $this->journalService->log(
-            'sos_staff',
-            'settings_updated',
-            'info',
-            'Réglages SOS modifiés',
-            [],
-            AuthSession::getUserAccountId()
-        );
+        if ($changes !== []) {
+            $this->journalService->log(
+                'sos_staff',
+                'settings_updated',
+                'info',
+                'Réglages SOS modifiés',
+                $changes,
+                AuthSession::getUserAccountId()
+            );
+        }
 
         return $this->json(['success' => true]);
     }
@@ -1074,13 +1092,14 @@ class SosAdminController extends AbstractController
         $firstOfMonth = DateInput::firstOfMonth($year, $month);
         $from = $firstOfMonth->format('Y-m-d');
         $until = $firstOfMonth->modify('+2 months')->format('Y-m-d');
-        $rows = array_values(array_filter(
-            $this->schedulerService->findAllForTask(OnCallService::MODULE_ID, OnCallService::TASK_KEY, 500),
-            fn(array $row) => (string) $row['reference'] >= $from
-                && (string) $row['reference'] < $until
-                && $row['status'] !== 'canceled'
-        ));
-        usort($rows, fn(array $a, array $b) => $a['run_at'] <=> $b['run_at']);
+        // The period itself, uncapped and already in run_at order: a capped
+        // list of every row lost it behind canceled ones (issue #2039).
+        $rows = $this->schedulerService->findUncanceledForPeriod(
+            OnCallService::MODULE_ID,
+            OnCallService::TASK_KEY,
+            $from,
+            $until
+        );
 
         $now = $this->currentTime();
         $latestPastIndex = null;

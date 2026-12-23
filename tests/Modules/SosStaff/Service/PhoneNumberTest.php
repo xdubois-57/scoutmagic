@@ -89,4 +89,13 @@ final class PhoneNumberTest extends TestCase
         $this->assertFalse(PhoneNumber::same(null, null));
         $this->assertFalse(PhoneNumber::same('0470 12 34 56', null));
     }
+
+    /** Issue #2039: a line in the journal is told apart from another, not readable. */
+    public function testAMaskedLineShowsItsLastCharactersOnly(): void
+    {
+        self::assertSame('•••••••••0001', PhoneNumber::masked('0033100000001'));
+        self::assertSame('••12', PhoneNumber::masked('0012'));
+        self::assertSame('•', PhoneNumber::masked('7'));
+        self::assertSame('', PhoneNumber::masked(''));
+    }
 }

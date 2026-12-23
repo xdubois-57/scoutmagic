@@ -507,6 +507,46 @@ class OnCallServiceTest extends TestCase
         ]);
     }
 
+    /**
+     * Issue #2039: every save leaves the transitions it replaced behind as
+     * canceled rows. Forty saves of a month seven months away left more than
+     * a thousand of them, all due later than next week's: a capped list,
+     * newest first, held nothing else — so the page announced no next
+     * transition, and a new save of the near month canceled nothing.
+     */
+    public function testTheNearTransitionsAreFoundBehindAThousandCanceledOnes(): void
+    {
+        $this->service->saveMonth(2026, 6, [
+            ['member_id' => 1, 'date' => '2026-06-05', 'state' => OnCallAssignment::STATE_ONCALL],
+        ], [1, 2], 100);
+        $this->pdo->beginTransaction();
+        for ($i = 0; $i < 1200; $i++) {
+            $id = $this->schedulerRepository->create(
+                OnCallService::MODULE_ID,
+                OnCallService::TASK_KEY,
+                '2027-01-10 10:00:00',
+                '{"member_id":2}',
+                '2027-01-10'
+            );
+            $this->schedulerRepository->cancel($id);
+        }
+        $this->pdo->commit();
+
+        self::assertSame('2026-06-05', $this->service->nextPendingTransition()['date'] ?? null);
+
+        $this->service->saveMonth(2026, 6, [
+            ['member_id' => 2, 'date' => '2026-06-08', 'state' => OnCallAssignment::STATE_ONCALL],
+        ], [1, 2], 100);
+
+        $live = array_column(
+            $this->schedulerService->findLiveForTask(OnCallService::MODULE_ID, OnCallService::TASK_KEY),
+            'reference'
+        );
+        sort($live);
+        self::assertSame(['2026-06-08', '2026-06-09'], $live, 'the transitions of the 5th and 6th are canceled');
+        self::assertSame('2026-06-08', $this->service->nextPendingTransition()['date'] ?? null);
+    }
+
     /** @return array<string, ?int> pending transitions, date => target */
     private function pendingTargets(): array
     {

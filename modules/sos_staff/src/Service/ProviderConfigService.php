@@ -209,6 +209,24 @@ class ProviderConfigService
     }
 
     /**
+     * The line chosen earlier (selectOvhLine()), null while none was — what
+     * the journal compares a new choice with (issue #2039).
+     *
+     * @return array{billing_account: string, service_name: string}|null
+     */
+    public function getSelectedOvhLine(): ?array
+    {
+        $config = $this->getOvhCredential()->config ?? [];
+        $line = $config['service_name'] ?? null;
+        if (!is_string($line) || $line === '') {
+            return null;
+        }
+        $account = $config['billing_account'] ?? null;
+
+        return ['billing_account' => is_string($account) ? $account : '', 'service_name' => $line];
+    }
+
+    /**
      * Étape 3b — persist the chosen line and activate OVH as the provider
      * (module spec §1.1/§7: only one provider/number active at a time).
      * The SOS number shown to parents is derived from the line's service
