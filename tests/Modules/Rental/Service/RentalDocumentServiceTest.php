@@ -2555,6 +2555,38 @@ class RentalDocumentServiceTest extends TestCase
         $this->assertSame(39000, $this->documentRepository->findById($first->id)?->billedKeptCents);
     }
 
+    /** Issue #2018: a surplus wholly left to a treasurer's check is not promised on the document. */
+    public function testASupplementPromisesNothingWhileTheSurplusIsUnchecked(): void
+    {
+        $booking = $this->createBooking();
+        $this->sentInvoice($booking);
+        $charged = $this->settlement(7, 1, self::stayWithBrokenWindow(), bookingId: $booking->id);
+        $first = $this->service->generateSupplementaryInvoice(
+            $booking,
+            $this->asset(),
+            $this->settings(),
+            [$charged],
+            1
+        );
+        $this->service->markSent($first->id, new \DateTimeImmutable('2027-07-21 12:00:00'));
+        $waived = $this->settlement(8, 2, [['Séjour', 36000, 'agreed']], bookingId: $booking->id);
+        $service = $this->serviceWithPayments(['overpaid_cents' => 3000, 'announced_overpaid_cents' => 0]);
+
+        $document = $service->generateSupplementaryInvoice(
+            $booking,
+            $this->asset(),
+            $this->settings(),
+            [$waived, $charged],
+            1
+        );
+
+        $values = $this->documentRepository->findSnapshot($document->id) ?? [];
+        $this->assertStringStartsWith(
+            "Rien n'est à payer. Le bailleur vérifie les montants reçus",
+            (string) $values['reglement_complement']
+        );
+    }
+
     /** An invoice generated before #980 recorded nothing: its printed total is the baseline. */
     public function testAnInvoiceFromBeforeTheColumnsIsBilledAtTheTotalItPrinted(): void
     {

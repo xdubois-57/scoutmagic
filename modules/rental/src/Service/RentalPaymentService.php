@@ -1062,6 +1062,17 @@ class RentalPaymentService
         return $this->receivables->treasurerOnlyRefundCents(self::SOURCE_MODULE, $receivableId, $actorRole);
     }
 
+    /** What of this booking's money rests on a manual attachment nobody has checked (issue #2018). */
+    private function unvouchedCents(RentalBooking $booking): int
+    {
+        $receivableId = $this->receivableIdOf($booking);
+        if ($receivableId === null || $this->receivables === null) {
+            return 0;
+        }
+
+        return $this->receivables->unvouchedCents(self::SOURCE_MODULE, $receivableId);
+    }
+
     /**
      * « Rapprocher le remboursement »: records one candidate debit as the
      * refund of this booking's surplus. Finance checks everything again
@@ -1880,9 +1891,10 @@ class RentalPaymentService
             'overpaid_cents' => $overpaidCents,
             // What may be promised back to the renter: never the part
             // resting on a manual attachment a treasurer has not checked
-            // (issue #2018).
+            // (issue #2018). Taken off the surplus read here, which Finance
+            // may not share while an abandonment has not reached it.
             'announced_overpaid_cents' => $overpaidCents > 0
-                ? max(0, $overpaidCents - $this->treasurerOnlyRefundCents($booking))
+                ? max(0, $overpaidCents - $this->unvouchedCents($booking))
                 : 0,
             // Whether the amount asked for carries a security deposit, so
             // « caution comprise » is said only where it is true.
