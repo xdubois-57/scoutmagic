@@ -1219,7 +1219,9 @@ class ReceivableAllocationService
                 }
                 $amountCents = self::toCents(-$debit->amount);
                 if ($amountCents > $surplus) {
-                    if ($amountCents <= $settlement->amountOverpaidCents) {
+                    // A surplus wholly held back is a treasurer's, never « no surplus ».
+                    $overpaid = $settlement->amountOverpaidCents;
+                    if ($amountCents <= $overpaid || ($surplus === 0 && $overpaid > 0)) {
                         throw new FinanceException('Ce trop-perçu repose sur un virement rattaché à la main : '
                             . 'adressez-vous à un trésorier pour enregistrer son remboursement.');
                     }

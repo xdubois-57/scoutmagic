@@ -783,6 +783,21 @@ final class ReceivableRefundTest extends TestCase
         $this->assertSame([$fits], array_map(static fn($c) => $c->transactionId, $candidates));
     }
 
+    /** A debit above a surplus wholly held back still points to a treasurer. */
+    public function testADebitAboveAWhollyHeldSurplusStillPointsToATreasurer(): void
+    {
+        $id = $this->receivable(50000, '0909337554');
+        $credit = $this->movement('2027-03-08', 500.00, 'Camp');
+        $debit = $this->movement('2027-03-20', -900.00, 'Loyer');
+        $since = new \DateTimeImmutable('2027-03-01');
+        $this->api->reconcilePayment('rental', $id, $credit, 50000, $since, 7);
+        $this->api->updateReceivableAmount($id, 0, true);
+
+        $this->expectException(FinanceException::class);
+        $this->expectExceptionMessage('trésorier');
+        $this->api->reconcileRefund('rental', $id, $debit, $since, 7);
+    }
+
     /** The purge of the movements must not forget that the money was attached by hand. */
     public function testAPurgedHandAttachmentStillOpensNothing(): void
     {
