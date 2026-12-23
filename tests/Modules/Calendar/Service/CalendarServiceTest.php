@@ -158,7 +158,8 @@ class CalendarServiceTest extends TestCase
         }
         $this->unitStaffSectionService->ensureSection();
         $this->service->ensureSectionCalendars();
-        $this->pdo->exec('INSERT INTO calendar_calendars (section_id) VALUES (999)');
+        // Only the section is given: what is under test is the column's default.
+        $this->pdo->prepare('INSERT INTO calendar_calendars (section_id) VALUES (?)')->execute([999]);
 
         $calendars = $this->calendarRepository->findSectionCalendars();
 
