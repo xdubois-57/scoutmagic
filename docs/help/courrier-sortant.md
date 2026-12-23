@@ -69,8 +69,8 @@ il ne peut pas attendre le prochain créneau d'un lot.
 Quand une voie bascule sur le fournisseur suivant, elle adopte **sa**
 cadence et **son** quota, jamais ceux du précédent.
 
-Cochez « Déléguer la signature DKIM au fournisseur SMTP » seulement si ce
-relais signe lui-même pour votre domaine.
+Cochez « Déléguer la signature DKIM au fournisseur SMTP » seulement s'il
+signe pour votre domaine.
 
 Quand un fournisseur tombe ou qu'un message ne peut pas partir : voir
 « Quand le courrier ne part plus ».
