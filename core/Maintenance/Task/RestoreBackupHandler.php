@@ -252,6 +252,28 @@ class RestoreBackupHandler implements TaskHandlerInterface
         $restoredFrom = null;
         $safetyBackupId = 0;
 
+        // **The source is resolved, and its archive read whole, before the
+        // safety copy.** A refusal raised after it is answered with a
+        // rollback, which replaces the database and the files to undo a
+        // restore that never started.
+        try {
+            [$restoreDbDumpPath, $restoreZipPath, $password, $extractedUploadDbDump] =
+                $this->resolveSource($payload, $pdo, $context->storagePath, $context->encryption);
+            if ($restoreZipPath !== null && !$this->isConfigOnly($payload, $backupRepository)) {
+                $backupService->assertArchiveReadsWhole($restoreZipPath, $password);
+            }
+        } catch (\Throwable $e) {
+            $this->refuseSource($context, $payload, $requestedBy, $e);
+            if ($uploadedTempPath !== null) {
+                @unlink($uploadedTempPath);
+            }
+            if ($extractedUploadDbDump !== null) {
+                @unlink($extractedUploadDbDump);
+            }
+
+            return;
+        }
+
         // Just before the safety copy (#847, part 3) — after every refusal,
         // so a refused restore really modified nothing, and before the dump,
         // so a rollback never brings back a send pointing at an archive
@@ -277,13 +299,8 @@ class RestoreBackupHandler implements TaskHandlerInterface
             $safetyZip = $safety['zip'];
 
             try {
-                // Steps 2-5: resolve source (validating an uploaded file's
-                // integrity as part of resolution), restore DB, restore
-                // files, migrate schema (the restored DB may be older than
-                // the current code).
-                [$restoreDbDumpPath, $restoreZipPath, $password, $extractedUploadDbDump] =
-                    $this->resolveSource($payload, $pdo, $context->storagePath, $context->encryption);
-
+                // Steps 2-5: restore DB, restore files, migrate schema (the
+                // restored DB may be older than the current code).
                 if ($this->isConfigOnly($payload, $backupRepository)) {
                     // « Configuration seule » brings back the settings and
                     // the modules' enabled state, nothing else (#847, part
@@ -294,11 +311,6 @@ class RestoreBackupHandler implements TaskHandlerInterface
                     $applied = (new ConfigOnlyRestore($pdo))->apply($restoreDbDumpPath);
                     $this->cancelTasksOfModules($context, $applied['disabled'], $requestedBy);
                 } else {
-                    // Every member read before anything is replaced: an
-                    // altered archive is refused with the site as it was.
-                    if ($restoreZipPath !== null) {
-                        $backupService->assertArchiveReadsWhole($restoreZipPath, $password);
-                    }
                     // Today's storage bindings, kept on disk before the
                     // database that holds them is replaced (#832) — put back
                     // on the pass that finishes the migration.
@@ -407,6 +419,34 @@ class RestoreBackupHandler implements TaskHandlerInterface
                 @unlink($extractedUploadDbDump);
             }
         }
+    }
+
+    /**
+     * A source that cannot be restored: journalled, told to the requester, nothing modified.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function refuseSource(TaskContext $context, array $payload, ?int $requestedBy, \Throwable $error): void
+    {
+        $context->journal->log(
+            'core',
+            'backup_restore_refused',
+            'warning',
+            'Restauration refusée : la sauvegarde ne peut pas être restaurée',
+            [
+                'backup_id' => (int) ($payload['backup_id'] ?? 0),
+                'reason' => 'source',
+                'error' => $error->getMessage(),
+            ],
+            $requestedBy
+        );
+        RequesterNotice::sendAboutRestore(
+            $context,
+            $requestedBy,
+            self::TYPE_FAILED,
+            'Restauration impossible',
+            UserFacingMessage::from($error, 'La sauvegarde n\'a pas pu être lue.') . ' Rien n\'a été modifié.'
+        );
     }
 
     /**

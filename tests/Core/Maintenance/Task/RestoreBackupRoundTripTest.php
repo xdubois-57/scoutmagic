@@ -211,7 +211,13 @@ class RestoreBackupRoundTripTest extends TestCase
         );
         $this->assertStringContainsString(
             'ne peut pas être relu en entier',
-            (string) ($this->journalContextOf('backup_restore_rolled_back')['error'] ?? '')
+            (string) ($this->journalContextOf('backup_restore_refused')['error'] ?? '')
+        );
+        $this->assertNotContains('backup_restore_rolled_back', $this->journalTypes(), 'nothing was replaced');
+        $this->assertSame(
+            1,
+            (int) $this->pdo()->query('SELECT COUNT(*) FROM backups')->fetchColumn(),
+            'no safety copy was even taken'
         );
     }
 

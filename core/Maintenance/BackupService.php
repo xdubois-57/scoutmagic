@@ -844,6 +844,7 @@ class BackupService implements BackupServiceInterface
     private function assertArchiveEntriesAreSafe(\ZipArchive $zip): void
     {
         $totalUncompressed = 0;
+        $seen = [];
 
         for ($i = 0; $i < $zip->numFiles; $i++) {
             $stat = $zip->statIndex($i);
@@ -851,6 +852,14 @@ class BackupService implements BackupServiceInterface
                 throw new BackupException('Archive de sauvegarde illisible.');
             }
             $name = (string) $stat['name'];
+
+            // Two entries of one name: a read by name answers the first,
+            // extractTo() writes the last, so the one written would never
+            // have been read. No archive of ours holds any.
+            if (isset($seen[$name])) {
+                throw new BackupException('Archive de sauvegarde invalide (entrée en double).');
+            }
+            $seen[$name] = true;
 
             // Absolute paths, Windows drive prefixes, and any parent-dir
             // segment. extractTo() normalizes '..' itself, but an archive

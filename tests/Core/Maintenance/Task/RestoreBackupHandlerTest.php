@@ -106,6 +106,26 @@ class RestoreBackupHandlerTest extends TestCase
         @rmdir($path);
     }
 
+    /** A backup as every completing path leaves one: its dump and a sound archive on disk. */
+    private function aRestorableBackup(): int
+    {
+        @mkdir($this->storagePath . '/maintenance', 0755, true);
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open($this->storagePath . '/maintenance/b.zip', \ZipArchive::CREATE) === true);
+        $zip->addFromString('public/a.txt', 'a');
+        $zip->close();
+        file_put_contents($this->storagePath . '/maintenance/b.sql', '-- dump');
+
+        $files = new \Core\File\FileRepository($this->pdo);
+        $archive = $files->create('maintenance/b.zip', 'b.zip', 'application/zip', 2, 'superadmin', null, null);
+        $dump = $files->create('maintenance/b.sql', 'b.sql', 'application/sql', 7, 'superadmin', null, null);
+        $backups = new \Core\Maintenance\BackupRepository($this->pdo);
+        $backupId = $backups->create('full_no_gallery', $this->userId);
+        $backups->markCompleted($backupId, $archive, $dump);
+
+        return $backupId;
+    }
+
     /**
      * A send under way is stopped before the safety copy (#847, part 3),
      * and its half-sent copy at the destination is discarded on a best
@@ -140,7 +160,7 @@ class RestoreBackupHandlerTest extends TestCase
             json_encode(['archive_path' => $archive, 'remote_name' => 'copie.zip', 'location_id' => $locationId]),
         ]);
 
-        $this->handler->handle(['source' => 'server', 'backup_id' => 1], $this->context);
+        $this->handler->handle(['source' => 'server', 'backup_id' => $this->aRestorableBackup()], $this->context);
 
         $this->assertFileDoesNotExist($archive);
         $this->assertSame('hors de la destination', file_get_contents($elsewhere));
@@ -162,7 +182,11 @@ class RestoreBackupHandlerTest extends TestCase
 
     public function testHandleNotifiesRequesterWhenTheSafetyBackupFails(): void
     {
-        $this->handler->handle(['source' => 'server', 'backup_id' => 1, 'requested_by_user_account_id' => $this->userId], $this->context);
+        $this->handler->handle([
+            'source' => 'server',
+            'backup_id' => $this->aRestorableBackup(),
+            'requested_by_user_account_id' => $this->userId,
+        ], $this->context);
 
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
         $notifications = (new NotificationRepository($this->pdo, $encryption))->findByUserAccountId($this->userId);
@@ -174,7 +198,7 @@ class RestoreBackupHandlerTest extends TestCase
 
     public function testHandleJournalsFailureOfTheSafetyBackup(): void
     {
-        $this->handler->handle(['source' => 'server', 'backup_id' => 1], $this->context);
+        $this->handler->handle(['source' => 'server', 'backup_id' => $this->aRestorableBackup()], $this->context);
 
         $rows = $this->pdo->query("SELECT * FROM event_log WHERE event_type = 'backup_restore_failed'")->fetchAll(\PDO::FETCH_ASSOC);
         $this->assertCount(1, $rows);
@@ -300,18 +324,7 @@ class RestoreBackupHandlerTest extends TestCase
     /** An ordinary backup is not caught by that guard. */
     public function testAnOrdinaryBackupStillReachesTheSafetyBackupStep(): void
     {
-        // A backup as every completing path leaves one: both files on disk.
-        @mkdir($this->storagePath . '/maintenance', 0755, true);
-        file_put_contents($this->storagePath . '/maintenance/b.zip', 'PK');
-        file_put_contents($this->storagePath . '/maintenance/b.sql', '-- dump');
-        $files = new \Core\File\FileRepository($this->pdo);
-        $archive = $files->create('maintenance/b.zip', 'b.zip', 'application/zip', 2, 'superadmin', null, null);
-        $dump = $files->create('maintenance/b.sql', 'b.sql', 'application/sql', 7, 'superadmin', null, null);
-        $backups = new \Core\Maintenance\BackupRepository($this->pdo);
-        $backupId = $backups->create('full_no_gallery', $this->userId);
-        $backups->markCompleted($backupId, $archive, $dump);
-
-        $this->handler->handle(['source' => 'server', 'backup_id' => $backupId], $this->context);
+        $this->handler->handle(['source' => 'server', 'backup_id' => $this->aRestorableBackup()], $this->context);
 
         // It fails there, against this fake connection — which is the
         // proof that it got that far.

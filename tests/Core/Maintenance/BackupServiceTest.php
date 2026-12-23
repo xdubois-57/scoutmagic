@@ -489,6 +489,26 @@ class BackupServiceTest extends TestCase
         $this->service->assertArchiveReadsWhole($this->basePath . '/no_such_archive.zip');
     }
 
+    /**
+     * extractTo() writes the last of two entries of one name, a read by name
+     * answers the first: neither check would see the one written.
+     */
+    public function testAnArchiveHoldingTwoEntriesOfOneNameIsRefused(): void
+    {
+        $path = $this->basePath . '/twice.zip';
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open($path, \ZipArchive::CREATE) === true);
+        $zip->addFromString('public/a.txt', 'first');
+        $zip->addFromString('public/b.txt', 'second');
+        $zip->close();
+        // libzip never writes a name twice: renamed in the bytes, both headers.
+        file_put_contents($path, str_replace('public/b.txt', 'public/a.txt', (string) file_get_contents($path)));
+
+        $this->expectException(BackupException::class);
+        $this->expectExceptionMessage('entrée en double');
+        $this->service->assertArchiveReadsWhole($path);
+    }
+
     /** One file under a restorable tree, encrypted when a password is given. */
     private function archiveOfOneFile(?string $password, int $compression = \ZipArchive::CM_DEFLATE): string
     {
