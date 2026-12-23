@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Rental\Ai;
 
+use Core\Service\DateInput;
 use Modules\Rental\Booking\BookingJourney;
 use Modules\Rental\Booking\BookingMilestone;
 use Modules\Rental\Booking\RentalBooking;
@@ -202,8 +203,8 @@ final class BookingFile
 
     private static function day(string $date): string
     {
-        $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+        $parsed = DateInput::parse('!Y-m-d', $date);
 
-        return $parsed !== false ? $parsed->format('d/m/Y') : $date;
+        return $parsed !== null ? $parsed->format('d/m/Y') : $date;
     }
 }
