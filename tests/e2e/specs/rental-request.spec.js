@@ -64,7 +64,7 @@ import { openCard } from '../support/collapsible-card.js';
 import { openModal } from '../support/modal.js';
 import { openSectionEditor } from '../support/section-editor.js';
 import { waitOutHumanCheckDelay } from '../support/human-check.js';
-import { fillRenterAddress } from '../support/rental-contract.js';
+import { expectRequestSent, fillRenterAddress, openTrackingFromMail } from '../support/rental-contract.js';
 
 /** A date far enough out to clear any notice period the asset declares. */
 function isoDaysFromNow(days) {
@@ -225,12 +225,11 @@ test.describe('Rentals', () => {
 
         // --- What the visitor gets back. ---
         // A reference they can quote, which is also what a reply's subject
-        // line carries back (§7.6, level 1) — and the tracking page itself,
-        // reached with no account and no session at all: the link in their
-        // acknowledgement IS the authorisation (§6.26).
-        const heading = renter.getByRole('heading', { name: /Votre demande LOC-[2-9A-HJKMNP-Z]{6}/ });
-        await expect(heading).toBeVisible();
-        const reference = (await heading.textContent()).match(/LOC-[2-9A-HJKMNP-Z]{6}/)[0];
+        // line carries back — and no link: the address was typed, not proven,
+        // so the tracking page opens from the acknowledgement only (#2024),
+        // with no account and no session at all.
+        const reference = await expectRequestSent(renter, 'jeanne.martin@example.be');
+        await openTrackingFromMail(renter, 'jeanne.martin@example.be', reference);
 
         // The dates are held while the unit answers, and the page says
         // until when rather than leaving the visitor guessing (specifications.md §22.5)

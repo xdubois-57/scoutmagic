@@ -542,6 +542,17 @@ class RentalRbacTest extends TestCase
         $this->assertSame($token, $given['token'] ?? null);
     }
 
+    /** #2024: the confirmation is public, like the form it follows, and holds nothing on its own. */
+    public function testTheRequestConfirmationIsPublic(): void
+    {
+        $path = '/locations/{slug}/demande/envoyee';
+        $route = $this->manifestRoute('GET', $path);
+
+        $this->assertSame('public', $route['role_min']);
+        $this->assertSame('submitted', $route['action']);
+        $this->assertSame($this->manifestRoute('POST', '/locations/{slug}/demande')['role_min'], $route['role_min']);
+    }
+
     // ── Configuration space: admin ──────────────────────────────────────
 
     public function testAdminReachesTheConfigurationPage(): void

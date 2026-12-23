@@ -88,7 +88,9 @@ import { loginAsAdmin } from '../support/admin-login.js';
 import { openCard } from '../support/collapsible-card.js';
 import { openSectionEditor } from '../support/section-editor.js';
 import { pngBuffer } from '../support/png.js';
-import { fillRenterAddress, giveAssetAddress, giveOnSiteContact } from '../support/rental-contract.js';
+import {
+    expectRequestSent, fillRenterAddress, giveAssetAddress, giveOnSiteContact, openTrackingFromMail,
+} from '../support/rental-contract.js';
 import { scaled } from '../support/timeouts.js';
 import { signInventory, signInventoryOnPaper } from '../support/inventory-signing.js';
 import { waitOutHumanCheckDelay } from '../support/human-check.js';
@@ -645,9 +647,8 @@ async function requestTheHall(browser) {
         await waitOutHumanCheckDelay(page);
         await page.getByRole('button', { name: 'Envoyer ma demande' }).click();
 
-        const heading = page.getByRole('heading', { name: /Votre demande LOC-[2-9A-HJKMNP-Z]{6}/ });
-        await expect(heading).toBeVisible();
-        const reference = (await heading.textContent()).match(/LOC-[2-9A-HJKMNP-Z]{6}/)[0];
+        const reference = await expectRequestSent(page, 'sophie.delvaux@example.be');
+        await openTrackingFromMail(page, 'sophie.delvaux@example.be', reference);
 
         // The contract states the renter's address (issue #977).
         await giveOnSiteContact(page, 'Rue Haute 12, 1000 Bruxelles');

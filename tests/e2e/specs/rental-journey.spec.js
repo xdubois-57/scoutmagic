@@ -97,7 +97,9 @@ import { openModal } from '../support/modal.js';
 import { openSectionEditor } from '../support/section-editor.js';
 import { pngBuffer } from '../support/png.js';
 import { signInventory } from '../support/inventory-signing.js';
-import { fillRenterAddress, giveAssetAddress, giveOnSiteContact, openTrackingPage } from '../support/rental-contract.js';
+import {
+    expectRequestSent, fillRenterAddress, giveAssetAddress, giveOnSiteContact, openTrackingFromMail, openTrackingPage,
+} from '../support/rental-contract.js';
 import { scaled } from '../support/timeouts.js';
 import { waitOutHumanCheckDelay } from '../support/human-check.js';
 import { waitForServerResponse } from '../support/response.js';
@@ -274,14 +276,14 @@ test.describe('Rentals — one booking from the request to the deposit back', ()
             (visitor) => visitor.getByRole('button', { name: 'Envoyer ma demande' }).click(),
         ));
 
-        // Each lands somewhere definite: its tracking page, or the form back
+        // Each lands somewhere definite: its confirmation, or the form back
         // with the reason. Waited on as a state, never as a time.
         const outcomes = await Promise.all(visitors.map(async (visitor) => {
-            const tracked = visitor.getByRole('heading', { name: /Votre demande LOC-[2-9A-HJKMNP-Z]{6}/ });
+            const sent = visitor.getByRole('heading', { level: 1, name: 'Demande envoyée' });
             const refused = visitor.getByRole('alert');
-            await expect(tracked.or(refused).first()).toBeVisible();
+            await expect(sent.or(refused).first()).toBeVisible();
 
-            return (await tracked.count()) > 0 ? 'booked' : 'refused';
+            return (await sent.count()) > 0 ? 'booked' : 'refused';
         }));
         expect(outcomes.slice().sort(), 'exactly one of the two requests takes the week')
             .toEqual(['booked', 'refused']);
@@ -294,9 +296,9 @@ test.describe('Rentals — one booking from the request to the deposit back', ()
         await expect(turnedAway.locator('input[name="arrival"]')).toHaveValue(ARRIVAL);
         await turnedAway.context().close();
 
+        const reference = await expectRequestSent(renter, renterEmail);
+        await openTrackingFromMail(renter, renterEmail, reference);
         const trackingUrl = renter.url();
-        const reference = (await renter.getByRole('heading', { name: /Votre demande LOC-/ }).textContent())
-            .match(/LOC-[2-9A-HJKMNP-Z]{6}/)[0];
 
         // The renter's page asks nothing of them and offers no change: they
         // contact the unit (#927, chantier §2.2).

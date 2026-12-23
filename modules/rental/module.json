@@ -1354,6 +1354,27 @@
       "label": ""
     },
     {
+      "path": "/locations/{slug}/demande/envoyee",
+      "method": "GET",
+      "controller": "Modules\\Rental\\Controller\\RentalRequestController",
+      "action": "submitted",
+      "menu": "notre_unite",
+      "role_min": "public",
+      "label": "",
+      "breadcrumb": {
+        "label": "Demande envoyée",
+        "parents": [
+          "Notre unité"
+        ],
+        "ancestors": [
+          {
+            "label": "Locations",
+            "path": "/locations"
+          }
+        ]
+      }
+    },
+    {
       "path": "/locations/{slug}/conditions",
       "method": "GET",
       "controller": "Modules\\Rental\\Controller\\RentalPublicController",
