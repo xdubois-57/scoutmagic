@@ -188,6 +188,29 @@ class UserAccountRepository
     }
 
     /**
+     * The ids among $ids whose account is active — the ones a notification
+     * can still reach (dispatch() drops a deactivated account silently), in
+     * the order given.
+     *
+     * @param int[] $ids
+     * @return list<int>
+     */
+    public function findActiveIds(array $ids): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $ids)));
+        if ($ids === []) {
+            return [];
+        }
+
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        $stmt = $this->pdo->prepare("SELECT id FROM user_accounts WHERE id IN ({$placeholders}) AND is_active = 1");
+        $stmt->execute($ids);
+        $active = array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
+
+        return array_values(array_filter($ids, static fn(int $id): bool => in_array($id, $active, true)));
+    }
+
+    /**
      * Find the first super-admin account (by id), for system-generated
      * alerts that need a human to notify but have no more specific
      * recipient (e.g. a scheduled task failure — see Core\Scheduler\TaskContext).
