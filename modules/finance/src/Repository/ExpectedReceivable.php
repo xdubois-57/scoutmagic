@@ -50,7 +50,8 @@ final class ExpectedReceivable
          * attached to this receivable by hand — never absorbed by the
          * automatic pass, so never absorbed after the purge either.
          */
-        public readonly int $purgedHeldSurplusCents = 0
+        public readonly int $purgedHeldSurplusCents = 0,
+        public readonly int $purgedUnvouchedCents = 0
     ) {
     }
 

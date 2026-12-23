@@ -406,7 +406,11 @@ jobs:
     # evidence upload. The release was cut and its tag deleted again. The runner
     # was one and a half times slower that day, as it had been on the
     # pull-request runs (24 minutes of tests on a quiet runner, 35 on the others).
-    timeout-minutes: ${{ inputs.evidence && 80 || 50 }}
+    #
+    # 65 for the pull-request bound, raised from 50, on 2026-12-23: #2030 was
+    # cancelled at 50 twice running with all 128 tests green in 42 minutes,
+    # the teardown and the coverage merge still to come.
+    timeout-minutes: ${{ inputs.evidence && 80 || 65 }}
     services:
       mysql:
         image: mysql:8.0

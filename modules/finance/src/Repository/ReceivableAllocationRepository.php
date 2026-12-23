@@ -121,18 +121,20 @@ class ReceivableAllocationRepository
         int $receivableId,
         int $amountCents,
         string $source,
-        ?int $createdBy
+        ?int $createdBy,
+        bool $byTreasurer = false
     ): int {
         $stmt = $this->pdo->prepare(
             'INSERT INTO finance_receivable_allocations (transaction_id, receivable_id, amount_cents, source, '
-                . 'created_by, created_at)
-             VALUES (?, ?, ?, ?, ?, ?)'
+                . 'by_treasurer, created_by, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $transactionId,
             $receivableId,
             $amountCents,
             $source,
+            $byTreasurer ? 1 : 0,
             $createdBy,
             // Written from PHP rather than left to the column default:
             // SQLite's CURRENT_TIMESTAMP is UTC and the rest of the
@@ -149,13 +151,18 @@ class ReceivableAllocationRepository
      * human corrects an automatic allocation, and when the automatic pass
      * revises one of its own after the receivable's amount changed.
      */
-    public function update(int $id, int $amountCents, string $source, ?int $updatedBy): void
-    {
+    public function update(
+        int $id,
+        int $amountCents,
+        string $source,
+        ?int $updatedBy,
+        bool $byTreasurer = false
+    ): void {
         $stmt = $this->pdo->prepare(
-            'UPDATE finance_receivable_allocations SET amount_cents = ?, source = ?, created_by = ?, created_at = ? '
-                . 'WHERE id = ?'
+            'UPDATE finance_receivable_allocations SET amount_cents = ?, source = ?, by_treasurer = ?, '
+                . 'created_by = ?, created_at = ? WHERE id = ?'
         );
-        $stmt->execute([$amountCents, $source, $updatedBy, date('Y-m-d H:i:s'), $id]);
+        $stmt->execute([$amountCents, $source, $byTreasurer ? 1 : 0, $updatedBy, date('Y-m-d H:i:s'), $id]);
     }
 
     public function delete(int $id): void
@@ -172,14 +179,19 @@ class ReceivableAllocationRepository
      * nothing and names no receivable here. Refunds come back as a
      * positive number.
      *
-     * @return array<int, array{allocated: int, refunded: int}> receivable id => shares
+     * `unvouched` is the part of `allocated` a person without a treasurer's
+     * rights attached by hand (issue #2018).
+     *
+     * @return array<int, array{allocated: int, refunded: int, unvouched: int}> receivable id => shares
      */
     public function sharesOnFiscalYear(int $accountId, int $fiscalYearId): array
     {
         $stmt = $this->pdo->prepare(
             'SELECT a.receivable_id,
                     SUM(CASE WHEN a.amount_cents > 0 THEN a.amount_cents ELSE 0 END) AS allocated,
-                    SUM(CASE WHEN a.amount_cents < 0 THEN -a.amount_cents ELSE 0 END) AS refunded
+                    SUM(CASE WHEN a.amount_cents < 0 THEN -a.amount_cents ELSE 0 END) AS refunded,
+                    SUM(CASE WHEN a.amount_cents > 0 AND a.source = \'manual\' AND a.by_treasurer = 0
+                        THEN a.amount_cents ELSE 0 END) AS unvouched
              FROM finance_receivable_allocations a
              JOIN finance_transactions t ON t.id = a.transaction_id
              WHERE t.account_id = ? AND t.fiscal_year_id = ? AND a.amount_cents <> 0
@@ -193,6 +205,7 @@ class ReceivableAllocationRepository
             $shares[(int) $row['receivable_id']] = [
                 'allocated' => (int) $row['allocated'],
                 'refunded' => (int) $row['refunded'],
+                'unvouched' => (int) $row['unvouched'],
             ];
         }
 
@@ -239,7 +252,8 @@ class ReceivableAllocationRepository
             amountCents: (int) $row['amount_cents'],
             source: (string) $row['source'],
             createdBy: $row['created_by'] !== null ? (int) $row['created_by'] : null,
-            createdAt: (string) $row['created_at']
+            createdAt: (string) $row['created_at'],
+            byTreasurer: (bool) ($row['by_treasurer'] ?? false)
         );
     }
 

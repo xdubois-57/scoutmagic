@@ -142,6 +142,9 @@ class RedirectReconciler
         // still have to be told once and the attention point raised. It
         // reads nothing from the operator, so an outage does not delay it.
         $this->redirectService->noteUnreachablePlannedMember($expected['unreachable_member_id'], $scoutYearId);
+        // Whether there is anywhere to send the calls at all (issue #2039):
+        // alerted once per episode, and closed as soon as there is.
+        $this->redirectService->noteDestination($expected['number'] !== null, $scoutYearId);
         // The duties of the coming days the planning gives somebody no
         // longer in the list (issue #1520) — told before the day comes, not
         // discovered on it. Read from the planning and the roster alone.
@@ -152,9 +155,9 @@ class RedirectReconciler
 
         if ($expected['number'] === null) {
             // Nobody on duty and no usable default number: a configuration
-            // gap, not something a provider call can fix. apply() would
-            // alert on every hourly pass; this says it once per pass, in
-            // the journal, and leaves the line alone.
+            // gap, not something a provider call can fix. noteDestination()
+            // above alerted the chefs d'unité; this says it once per pass,
+            // in the journal, and leaves the line alone.
             $this->journalService->log(
                 'sos_staff',
                 'redirect_reconcile_no_destination',

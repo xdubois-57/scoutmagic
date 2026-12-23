@@ -34,6 +34,7 @@ class SosSettingsService
     private const EMAIL_NOTIFICATIONS_KEY = 'email_notifications_enabled';
     private const REDIRECT_LAST_FAILURE_KEY = 'redirect_last_failure_at';
     private const UNREACHABLE_MEMBER_KEY = 'redirect_unreachable_member_id';
+    private const NO_DESTINATION_KEY = 'redirect_no_destination_since';
     private const UNCOVERED_DUTIES_KEY = 'oncall_uncovered_duties';
     private const LAST_LINE_CHECK_KEY = 'redirect_last_check_at';
 
@@ -297,6 +298,16 @@ class SosSettingsService
         return $explicit;
     }
 
+    /**
+     * The member explicitly chosen as the default number, whether or not
+     * the choice still holds; null when nobody was — for the journal of a
+     * change (issue #2039). Where the calls go is resolveDefaultNumber().
+     */
+    public function chosenDefaultNumberMemberId(): ?int
+    {
+        return $this->settingsRepository->findDefaultNumberMemberId();
+    }
+
     private function isStaffOption(int $memberId, int $scoutYearId): bool
     {
         foreach ($this->getDefaultNumberOptions($scoutYearId) as $option) {
@@ -447,6 +458,32 @@ class SosSettingsService
             }
         } catch (\Throwable) {
             // See above.
+        }
+    }
+
+    /**
+     * Since when the SOS line has had nowhere to go — neither a duty nor a
+     * default number with a usable GSM (issue #2039) — or null while it has
+     * somewhere. It only makes the chefs d'unité's alert go out once per
+     * episode; the attention point reads the roster itself.
+     */
+    public function noDestinationSince(): ?\DateTimeImmutable
+    {
+        return DateInput::fromStorage(
+            (string) $this->coreSettingService->get(self::NO_DESTINATION_KEY, 'sos_staff', '')
+        );
+    }
+
+    /** Best-effort, like recordRedirectOutcome(). Null ends the episode. */
+    public function recordNoDestination(?\DateTimeImmutable $since): void
+    {
+        try {
+            $value = $since?->format('Y-m-d H:i:s') ?? '';
+            if ((string) $this->coreSettingService->get(self::NO_DESTINATION_KEY, 'sos_staff', '') !== $value) {
+                $this->coreSettingService->setInternal(self::NO_DESTINATION_KEY, $value, 'sos_staff');
+            }
+        } catch (\Throwable) {
+            // See recordRedirectOutcome().
         }
     }
 

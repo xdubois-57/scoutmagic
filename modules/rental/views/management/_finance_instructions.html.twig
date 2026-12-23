@@ -20,9 +20,14 @@
 
   Requires `booking`, `asset`, `booking_page`, `payment`, `instructions`
   (RentalPaymentService::paymentInstructions(), or null),
-  `refund_candidates` and `refund_since`.
+  `refund_candidates`, `refund_since` and `treasurer_only_refund_cents`
+  (the part of the surplus resting on a manual attachment, which this
+  person leaves to a treasurer — issue #2018).
 #}
 {% set overpaid = payment.overpaid_cents|default(0) %}
+{% set treasurer_only = treasurer_only_refund_cents|default(0) %}
+{# What this person may pick a debit for. #}
+{% set refundable = overpaid - treasurer_only %}
 <div class="card mb-3">
     <div class="card-body">
         <h2 class="h5 mb-3">Informations de paiement</h2>
@@ -34,15 +39,23 @@
                     <span class="font-monospace text-nowrap">{{ payment.communication }}</span> : il sera rapproché
                     automatiquement à l'import de l'extrait.
                 </div>
-                <button type="button" class="btn btn-primary w-100-below-sm"
-                        data-bs-toggle="modal" data-bs-target="#rapprocher-remboursement">
-                    Rapprocher le remboursement
-                </button>
-                <p class="small text-body-secondary mt-2 mb-0">
-                    « Rapprocher » sert si le virement est parti sans la communication : le site propose les
-                    débits non rapprochés de ce compte, d'au plus {{ overpaid|money_cents }}, depuis le
-                    {{ refund_since|date_fr }}.
-                </p>
+                {% if treasurer_only > 0 %}
+                    <p class="alert alert-secondary small" data-finance-refund-treasurer>
+                        {{ treasurer_only|money_cents }} de ce trop-perçu reposent sur un virement rattaché à la
+                        main : adressez-vous à un trésorier pour en enregistrer le remboursement.
+                    </p>
+                {% endif %}
+                {% if refundable > 0 %}
+                    <button type="button" class="btn btn-primary w-100-below-sm"
+                            data-bs-toggle="modal" data-bs-target="#rapprocher-remboursement">
+                        Rapprocher le remboursement
+                    </button>
+                    <p class="small text-body-secondary mt-2 mb-0">
+                        « Rapprocher » sert si le virement est parti sans la communication : le site propose les
+                        débits non rapprochés de ce compte, d'au plus {{ refundable|money_cents }}, depuis le
+                        {{ refund_since|date_fr }}.
+                    </p>
+                {% endif %}
             {% elseif instructions is null and payment.tracked|default(false) %}
                 {# Payments switched off on the asset after the receivable
                    was raised: nothing more is asked of the renter — no QR,
@@ -91,12 +104,12 @@
         } only %}
     {% endif %}
 
-    {% if overpaid > 0 %}
+    {% if refundable > 0 %}
         {% embed 'partials/modal.html.twig' with {
             id: 'rapprocher-remboursement',
             title: 'Rapprocher le remboursement',
             asset: asset, booking: booking, booking_page: booking_page,
-            overpaid: overpaid, refund_since: refund_since, refund_candidates: refund_candidates,
+            overpaid: refundable, refund_since: refund_since, refund_candidates: refund_candidates,
         } only %}
             {% block body %}
                 {% if refund_candidates is empty %}

@@ -2820,6 +2820,8 @@ class RentalManagementController extends AbstractController
         $overpaid = (int) ($payment['overpaid_cents'] ?? 0);
         $movements = $this->paymentService?->movementsFor($booking) ?? [];
 
+        $role = Role::fromString(AuthSession::getRole());
+
         return [
             'payment' => $payment,
             'settlement' => $settlement !== null && $settlement->isValidated ? $settlement : null,
@@ -2833,8 +2835,11 @@ class RentalManagementController extends AbstractController
             // movements of the unit's account that belong to nobody yet.
             'refund_since' => $overpaid > 0 ? $this->refundSince($booking) : null,
             'refund_candidates' => $overpaid > 0
-                ? $this->paymentService?->refundCandidates($booking, $this->refundSince($booking)) ?? []
+                ? $this->paymentService?->refundCandidates($booking, $this->refundSince($booking), $role) ?? []
                 : [],
+            'treasurer_only_refund_cents' => $overpaid > 0
+                ? $this->paymentService?->treasurerOnlyRefundCents($booking, $role) ?? 0
+                : 0,
         ] + $this->transferContext($booking, $payment, $settings, $movements);
     }
 
@@ -2879,7 +2884,8 @@ class RentalManagementController extends AbstractController
                 $transactionId,
                 $this->refundSince($booking),
                 AuthSession::getUserAccountId(),
-                $this->actorMemberId()
+                $this->actorMemberId(),
+                Role::fromString(AuthSession::getRole())
             );
 
             FlashMessage::set('success', 'Remboursement rapproché.');

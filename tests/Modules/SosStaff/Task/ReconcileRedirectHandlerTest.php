@@ -96,6 +96,8 @@ final class ReconcileRedirectHandlerTest extends TestCase
         $this->settings->register('redirect_unreachable_member_id', '', 'text', 'GSM', 'desc', 'sos_staff');
         // The coming duties nobody will hold (issue #1520).
         $this->settings->register('oncall_uncovered_duties', '', 'textarea', 'Gardes', 'desc', 'sos_staff');
+        // Since when nobody at all can take the calls (issue #2039).
+        $this->settings->register('redirect_no_destination_since', '', 'text', 'Destination', 'desc', 'sos_staff');
         $this->settings->register('redirect_last_check_at', '', 'text', 'Contrôle', 'desc', 'sos_staff');
         $this->year = (new ScoutYearService($this->pdo))->getCurrentYear()['id'];
         $journal = new JournalService(new JournalRepository($this->pdo));
@@ -388,21 +390,70 @@ final class ReconcileRedirectHandlerTest extends TestCase
     public function testAnUnusableGsmIsRecordedEvenWhenThereIsNoDefaultNumberToFallBackOn(): void
     {
         $baloo = $this->onDuty('baloo', '0470 12 34');
-        $this->pdo->prepare(
-            'UPDATE member_years SET mobile_encrypted = ?
-              WHERE member_id = (SELECT id FROM members WHERE desk_id = ?)'
-        )->execute([$this->encryption->encrypt('0470', 'member_years.mobile'), 'default']);
+        $this->setDefaultHoldersGsm('0470');
         $this->queueNow(ReconcileRedirectHandler::REFERENCE_HOURLY, []);
 
         $this->runner->processOverdue();
 
         self::assertSame([], $this->changes, 'nowhere to move the line to');
         self::assertSame((string) $baloo, $this->settings->get('redirect_unreachable_member_id', 'sos_staff', ''));
-        self::assertSame(['chef@example.test'], $this->mailedTo);
+        // Two facts, two alerts: whose GSM to correct, and — issue #2039 —
+        // that nobody at all can take the calls.
+        self::assertSame(['chef@example.test', 'chef@example.test'], $this->mailedTo);
         self::assertSame(
             ['redirect_reconcile_no_destination' => 'warning'],
             $this->journal('redirect_reconcile_no_destination')
         );
+    }
+
+    /**
+     * Issue #2039: nobody on duty and no usable default number used to leave
+     * a journal line and nothing else, hour after hour. The chefs d'unité
+     * are told once per episode; a destination found again ends it, so the
+     * next one is told as well.
+     */
+    public function testNoDestinationIsAlertedOncePerEpisode(): void
+    {
+        $this->setDefaultHoldersGsm('0470');
+        $this->queueNow(ReconcileRedirectHandler::REFERENCE_HOURLY, []);
+        $this->runner->processOverdue();
+
+        self::assertSame([], $this->changes, 'nowhere to move the line to');
+        self::assertSame(['chef@example.test'], $this->mailedTo);
+        self::assertNotSame('', $this->settings->get('redirect_no_destination_since', 'sos_staff', ''));
+
+        $this->nextHourlyCheck();
+        self::assertSame(['chef@example.test'], $this->mailedTo, 'the same episode is told once');
+
+        $this->setDefaultHoldersGsm(self::DEFAULT_NUMBER);
+        $this->nextHourlyCheck();
+        self::assertSame([self::DEFAULT_NUMBER], $this->changes);
+        self::assertSame('', $this->settings->get('redirect_no_destination_since', 'sos_staff', ''));
+
+        $this->setDefaultHoldersGsm('0470');
+        $this->nextHourlyCheck();
+        self::assertSame(['chef@example.test', 'chef@example.test'], $this->mailedTo, 'a new episode is told');
+    }
+
+    /** The scheduled transitions find the same gap: they share the episode, and never alert on their own. */
+    public function testATransitionWithNoDestinationSharesTheEpisode(): void
+    {
+        $this->setDefaultHoldersGsm('0470');
+        foreach (['2026-12-20', '2026-12-21'] as $reference) {
+            $this->tasks->create(
+                'sos_staff',
+                'apply_redirect',
+                (new \DateTimeImmutable('-1 minute'))->format('Y-m-d H:i:s'),
+                null,
+                $reference
+            );
+        }
+        $this->queueNow(ReconcileRedirectHandler::REFERENCE_HOURLY, []);
+
+        $this->runner->processOverdue();
+
+        self::assertSame(['redirect_failure' => 'warning'], $this->journal('redirect_failure'));
+        self::assertSame(['chef@example.test'], $this->mailedTo);
     }
 
     /** Desk corrected and re-imported: the next pass puts the line on the person, and the signal goes. */
@@ -762,6 +813,21 @@ final class ReconcileRedirectHandlerTest extends TestCase
         ReconcileRedirectHandler::bootstrap($this->scheduler);
 
         self::assertCount(1, $this->pending(ReconcileRedirectHandler::REFERENCE_HOURLY));
+    }
+
+    /** What Desk holds for the only member who may be the default number. */
+    private function setDefaultHoldersGsm(string $mobile): void
+    {
+        $this->pdo->prepare(
+            'UPDATE member_years SET mobile_encrypted = ?
+              WHERE member_id = (SELECT id FROM members WHERE desk_id = ?)'
+        )->execute([$this->encryption->encrypt($mobile, 'member_years.mobile'), 'default']);
+    }
+
+    private function nextHourlyCheck(): void
+    {
+        $this->makeDue((int) $this->pending(ReconcileRedirectHandler::REFERENCE_HOURLY)[0]['id']);
+        $this->runner->processOverdue();
     }
 
     /** @param array<string, mixed> $payload */

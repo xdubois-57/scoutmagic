@@ -735,7 +735,7 @@ class ReceivableAllocationServiceTest extends TestCase
         $this->credit('Virement ' . $a . ' et ' . $b, 5.00);
 
         $this->assertSame(
-            [$held => ['allocated' => 4500, 'surplus' => 1000, 'refunded' => 0, 'held' => 0]],
+            [$held => ['allocated' => 4500, 'surplus' => 1000, 'refunded' => 0, 'held' => 0, 'unvouched' => 0]],
             $this->service->sharesToFreeze($this->accountId, $this->fiscalYearId, [$held])
         );
     }
@@ -888,8 +888,8 @@ class ReceivableAllocationServiceTest extends TestCase
 
         $this->assertSame(
             [
-                $first => ['allocated' => 4500, 'surplus' => 500, 'refunded' => 0, 'held' => 0],
-                $second => ['allocated' => 1000, 'surplus' => 0, 'refunded' => 0, 'held' => 0],
+                $first => ['allocated' => 4500, 'surplus' => 500, 'refunded' => 0, 'held' => 0, 'unvouched' => 0],
+                $second => ['allocated' => 1000, 'surplus' => 0, 'refunded' => 0, 'held' => 0, 'unvouched' => 0],
             ],
             $shares
         );

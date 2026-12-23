@@ -29,13 +29,23 @@ final class ReceivableAllocation
         public readonly int $amountCents,
         public readonly string $source,
         public readonly ?int $createdBy,
-        public readonly string $createdAt
+        public readonly string $createdAt,
+        public readonly bool $byTreasurer = false
     ) {
     }
 
     public function isManual(): bool
     {
         return $this->source === self::SOURCE_MANUAL;
+    }
+
+    /**
+     * Money attached by hand by somebody without a treasurer's rights: it
+     * settles the receivable, but never opens a refund search (issue #2018).
+     */
+    public function isUnvouched(): bool
+    {
+        return $this->isManual() && !$this->byTreasurer && $this->amountCents > 0;
     }
 
     /** A settlement, as opposed to a refund or a human's "pays nothing". */

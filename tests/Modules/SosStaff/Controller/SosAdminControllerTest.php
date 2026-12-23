@@ -640,6 +640,31 @@ class SosAdminControllerTest extends TestCase
         $decoded = json_decode($response->getBody(), true);
         $this->assertTrue($decoded['success']);
         $this->assertSame('+32470123456', $this->settingsService->getDefaultNumber($this->scoutYearId));
+        // Issue #2039: who was chosen before and after, never the number.
+        $this->assertSame(
+            ['previous_member_id' => null, 'new_member_id' => $memberId],
+            $this->lastJournalContext('default_number_updated')
+        );
+
+        $second = $this->createStaffduMember('Baloo', '+32470123457');
+        $this->controller->updateDefaultNumber(
+            $this->jsonRequest(['member_id' => $second, '_csrf_token' => $token]),
+            []
+        );
+        $this->assertSame(
+            ['previous_member_id' => $memberId, 'new_member_id' => $second],
+            $this->lastJournalContext('default_number_updated')
+        );
+    }
+
+    /** @return array<string, mixed>|null */
+    private function lastJournalContext(string $eventType): ?array
+    {
+        $stmt = $this->pdo->prepare('SELECT context FROM event_log WHERE event_type = ? ORDER BY id DESC LIMIT 1');
+        $stmt->execute([$eventType]);
+        $context = $stmt->fetchColumn();
+
+        return is_string($context) ? json_decode($context, true) : null;
     }
 
     public function testSavingTheDefaultNumberInSimulationDoesNotConfirmTheRealLine(): void
@@ -714,6 +739,10 @@ class SosAdminControllerTest extends TestCase
 
         $this->assertTrue(json_decode($response->getBody(), true)['success']);
         $this->assertSame('08:30', $this->settingsService->getTransitionHour());
+        $this->assertSame(
+            ['transition_hour' => ['before' => '10:00', 'after' => '08:30']],
+            $this->lastJournalContext('settings_updated')
+        );
     }
 
     /**
@@ -750,6 +779,22 @@ class SosAdminControllerTest extends TestCase
         );
 
         $this->assertFalse($this->settingsService->isEmailNotificationsEnabled());
+        $this->assertSame(
+            ['email_notifications_enabled' => ['before' => true, 'after' => false]],
+            $this->lastJournalContext('settings_updated')
+        );
+    }
+
+    /** Nothing posted, nothing changed: no journal line saying otherwise. */
+    public function testUpdateSettingsWithNothingToChangeJournalsNothing(): void
+    {
+        $response = $this->controller->updateSettings(
+            $this->jsonRequest(['_csrf_token' => $this->csrfToken()]),
+            []
+        );
+
+        $this->assertTrue(json_decode($response->getBody(), true)['success']);
+        $this->assertNull($this->lastJournalContext('settings_updated'));
     }
 
     public function testSaveOnCallPersistsAssignmentsAndSchedulesTransitions(): void
@@ -1392,6 +1437,36 @@ class SosAdminControllerTest extends TestCase
             substr_count($before, '}'),
             '.sos-next-transition must not sit inside an @media block'
         );
+    }
+
+    /**
+     * Issue #2039: the list was cut at 500 rows, canceled ones included, so
+     * re-saving a distant month emptied the dashboard of the coming ones.
+     */
+    public function testThePlannedTransitionsAreFoundBehindHundredsOfCanceledOnes(): void
+    {
+        $memberId = $this->createStaffduMember('Akela', '+32470000001');
+        $soon = (new \DateTimeImmutable())->modify('+2 hours');
+        $payload = (string) json_encode(['member_id' => $memberId]);
+        $create = fn(\DateTimeImmutable $at): int => $this->schedulerRepository->create(
+            OnCallService::MODULE_ID,
+            OnCallService::TASK_KEY,
+            $at->format('Y-m-d H:i:s'),
+            $payload,
+            $at->format('Y-m-d')
+        );
+        $create($soon);
+        $far = new \DateTimeImmutable('first day of +7 months 10:00');
+        $this->pdo->beginTransaction();
+        for ($i = 0; $i < 600; $i++) {
+            $this->schedulerRepository->cancel($create($far));
+        }
+        $this->pdo->commit();
+
+        $body = $this->dashboard();
+
+        $this->assertStringContainsString($soon->format('d/m/Y H:i'), $body);
+        $this->assertSame(1, substr_count($body, 'Prochain changement'));
     }
 
     public function testPlannedTransitionsPaginateBeyondTenEntries(): void

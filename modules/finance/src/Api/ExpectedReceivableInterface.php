@@ -190,14 +190,30 @@ interface ExpectedReceivableInterface
      * counterpartyConcords()). The surplus the list is bounded by leaves
      * out what a person attached beyond what was due.
      *
+     * $treasurerRole is the signed-in person's role, as for
+     * findPaymentCandidates(). Without a treasurer's rights on the account,
+     * the surplus also leaves out what rests on attachments made by hand
+     * without them (issue #2018); treasurerOnlyRefundCents() says how much.
+     *
      * @return list<RefundCandidate>
      */
     public function findRefundCandidates(
         string $sourceModule,
         int $receivableId,
         \DateTimeImmutable $since,
-        ?string $recipientName = null
+        ?string $recipientName = null,
+        ?\Core\Security\Role $treasurerRole = null
     ): array;
+
+    /**
+     * The part of this receivable's surplus that only a treasurer may give
+     * back; 0 for a treasurer, and for a receivable that is not this module's.
+     */
+    public function treasurerOnlyRefundCents(
+        string $sourceModule,
+        int $receivableId,
+        ?\Core\Security\Role $treasurerRole = null
+    ): int;
 
     /**
      * Records one candidate debit as the refund of this receivable's
@@ -224,7 +240,8 @@ interface ExpectedReceivableInterface
         int $receivableId,
         int $transactionId,
         \DateTimeImmutable $since,
-        ?int $actorUserAccountId
+        ?int $actorUserAccountId,
+        ?\Core\Security\Role $treasurerRole = null
     ): void;
 
     // ── the incoming side (chantier #980, §2.6) ─────────────────────────
