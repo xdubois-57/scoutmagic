@@ -366,10 +366,19 @@ class RegistrationRequestController extends AbstractController
             $this->decisionService->assertDecidableYear($registrationRequest);
             $deskId = $request->getBody('desk_id', '');
 
-            return $step($registrationRequest, $this->linkPreviewService->preview(
-                $registrationRequest,
-                is_string($deskId) ? $deskId : ''
-            ));
+            try {
+                $preview = $this->linkPreviewService->preview(
+                    $registrationRequest,
+                    is_string($deskId) ? $deskId : ''
+                );
+            } catch (DecryptionException) {
+                // Nobody can confirm a child whose name cannot be shown.
+                throw new RegistrationException(
+                    'Rien n\'a été lié : la fiche de ce membre est illisible et ne peut pas être comparée à la demande.'
+                );
+            }
+
+            return $step($registrationRequest, $preview);
         } catch (RegistrationException $e) {
             FlashMessage::set('error', $e->getMessage());
 

@@ -193,29 +193,4 @@ class TextNormalizerServiceTest extends TestCase
         $this->assertNotSame(TextNormalizerService::placeKey('Αθήνα'), TextNormalizerService::placeKey('Σπάρτη'));
         $this->assertSame(TextNormalizerService::placeKey('Les Marnières (Ohain)'), TextNormalizerService::placeKey('les marnieres - ohain'));
     }
-
-    /**
-     * Without ext-intl the explicit map is all there is (#2029): it must
-     * fold every accented Latin-1 and Latin Extended-A letter, and the
-     * Romanian comma-below ones, exactly as `Normalizer` would.
-     */
-    public function testTheAccentMapAloneFoldsWhatNormalizerFolds(): void
-    {
-        if (!class_exists(\Normalizer::class)) {
-            $this->markTestSkipped('ext-intl gives the reference to compare with.');
-        }
-        $map = (new \ReflectionClassConstant(TextNormalizerService::class, 'FOLD'))->getValue();
-        $this->assertIsArray($map);
-
-        foreach ([...range(0x00E0, 0x017F), 0x0219, 0x021B] as $code) {
-            $letter = mb_chr($code, 'UTF-8');
-            if (mb_strtolower($letter, 'UTF-8') !== $letter) {
-                continue;
-            }
-            $base = preg_replace('/\p{Mn}+/u', '', (string) \Normalizer::normalize($letter, \Normalizer::FORM_D));
-            if (is_string($base) && $base !== $letter && preg_match('/^[a-z]$/', $base) === 1) {
-                $this->assertSame($base, $map[$letter] ?? null, "« {$letter} » is not in the map.");
-            }
-        }
-    }
 }

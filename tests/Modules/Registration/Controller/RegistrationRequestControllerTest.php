@@ -1847,6 +1847,24 @@ class RegistrationRequestControllerTest extends TestCase
         $this->assertStringContainsString('data-resemblance-unknown', (string) $response->getBody());
     }
 
+    /** A member whose name cannot be read cannot be compared: said in French, on both steps, and nothing linked. */
+    public function testAnUnreadableMemberCannotBeLinkedAndSaysSo(): void
+    {
+        $id = $this->createRequest();
+        $memberId = $this->oldMember('DESK2', 'Dupont', 'Léa', '2020-06-01');
+        $shown = $this->shownFor($id, 'DESK2');
+        $this->pdo->prepare('UPDATE member_years SET last_name_encrypted = ? WHERE member_id = ?')
+            ->execute([str_repeat('x', 60), $memberId]);
+
+        foreach (['link' => [], 'link/confirm' => ['shown' => $shown]] as $step => $extra) {
+            $response = $this->postLink($id, $step, $extra + ['desk_id' => 'DESK2']);
+
+            $this->assertSame(302, $response->getStatusCode());
+            $this->assertStringContainsString('illisible', \Core\Http\FlashMessage::get()['message'] ?? '');
+        }
+        $this->assertNothingLinked($id);
+    }
+
     /** The import linked it to the same member first: the choice made here did not apply, and is not said to. */
     public function testALinkAlreadyMadeToTheSameMemberSaysTheChoiceDidNotApply(): void
     {

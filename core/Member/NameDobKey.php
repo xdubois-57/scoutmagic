@@ -66,6 +66,22 @@ final class NameDobKey
     }
 
     /**
+     * The accented letters TextNormalizerService's own map leaves to
+     * ext-intl, which a host may not have (#2029). Here and not there:
+     * that map also feeds the household address index, stored once on a
+     * registration request, which a wider map would stop matching.
+     *
+     * @var array<string, string>
+     */
+    private const MORE_ACCENTS = [
+        'ĉ' => 'c', 'ċ' => 'c', 'ď' => 'd', 'ĝ' => 'g', 'ğ' => 'g', 'ġ' => 'g', 'ģ' => 'g', 'ĥ' => 'h',
+        'ĩ' => 'i', 'ĭ' => 'i', 'ĵ' => 'j', 'ķ' => 'k', 'ĺ' => 'l', 'ļ' => 'l', 'ľ' => 'l', 'ą' => 'a',
+        'ņ' => 'n', 'ň' => 'n', 'ŏ' => 'o', 'ő' => 'o', 'ŕ' => 'r', 'ŗ' => 'r', 'ř' => 'r',
+        'ś' => 's', 'ŝ' => 's', 'ş' => 's', 'š' => 's', 'ș' => 's', 'ţ' => 't', 'ť' => 't', 'ț' => 't',
+        'ũ' => 'u', 'ŭ' => 'u', 'ű' => 'u', 'ų' => 'u', 'ŵ' => 'w', 'ŷ' => 'y',
+    ];
+
+    /**
      * The same three values whatever the spelling (issue #2029): accents
      * (composed or decomposed), hyphens, apostrophes and spaces do not
      * count, so « Lea Du-pont » and « Léa Dupont » share a key. For a
@@ -81,9 +97,18 @@ final class NameDobKey
         return self::spellingOf($lastName) . '|' . self::spellingOf($firstName) . '|' . trim($birthDate);
     }
 
+    /**
+     * $name in lower case, without accents, its words separated by one
+     * space: what a comparison of names that ignores the spelling reads.
+     */
+    public static function words(string $name): string
+    {
+        return TextNormalizerService::placeKey(strtr(mb_strtolower($name, 'UTF-8'), self::MORE_ACCENTS));
+    }
+
     private static function spellingOf(string $name): string
     {
-        $letters = str_replace(' ', '', TextNormalizerService::placeKey($name));
+        $letters = str_replace(' ', '', self::words($name));
 
         return $letters !== '' ? $letters : mb_strtolower(TextNormalizerService::normalizeName($name), 'UTF-8');
     }

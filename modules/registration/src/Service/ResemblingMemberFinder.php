@@ -11,7 +11,6 @@ namespace Modules\Registration\Service;
 use Core\Member\NameDobKey;
 use Core\ScoutYear\ScoutYearResolver;
 use Core\Service\DateInput;
-use Core\Service\TextNormalizerService;
 use Modules\Registration\Repository\ImportedMember;
 use Modules\Registration\Repository\ImportedMemberRepository;
 use Modules\Registration\Repository\RegistrationRequest;
@@ -128,7 +127,7 @@ class ResemblingMemberFinder
     private function words(string $name): array
     {
         return array_values(array_filter(
-            explode(' ', TextNormalizerService::placeKey($name)),
+            explode(' ', NameDobKey::words($name)),
             static fn(string $word): bool => $word !== ''
         ));
     }

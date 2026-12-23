@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Core\Member;
 
 use Core\Member\NameDobKey;
+use Core\Service\TextNormalizerService;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -62,5 +63,33 @@ class NameDobKeyTest extends TestCase
     {
         $this->assertNotSame(NameDobKey::spelling('-', 'A', self::DOB), NameDobKey::spelling('?', 'A', self::DOB));
         $this->assertNotSame(NameDobKey::spelling('Νίκος', 'A', self::DOB), NameDobKey::spelling('Άννα', 'A', self::DOB));
+    }
+
+    /**
+     * Without ext-intl the two maps are all there is (#2029): they must
+     * fold every accented Latin-1 and Latin Extended-A letter, and the
+     * Romanian comma-below ones, exactly as `Normalizer` would.
+     */
+    public function testTheAccentMapsAloneFoldWhatNormalizerFolds(): void
+    {
+        if (!class_exists(\Normalizer::class)) {
+            $this->markTestSkipped('ext-intl gives the reference to compare with.');
+        }
+        $shared = (new \ReflectionClassConstant(TextNormalizerService::class, 'FOLD'))->getValue();
+        $more = (new \ReflectionClassConstant(NameDobKey::class, 'MORE_ACCENTS'))->getValue();
+        $this->assertIsArray($shared);
+        $this->assertIsArray($more);
+        $map = $shared + $more;
+
+        foreach ([...range(0x00E0, 0x017F), 0x0219, 0x021B] as $code) {
+            $letter = mb_chr($code, 'UTF-8');
+            if (mb_strtolower($letter, 'UTF-8') !== $letter) {
+                continue;
+            }
+            $base = preg_replace('/\p{Mn}+/u', '', (string) \Normalizer::normalize($letter, \Normalizer::FORM_D));
+            if (is_string($base) && $base !== $letter && preg_match('/^[a-z]$/', $base) === 1) {
+                $this->assertSame($base, $map[$letter] ?? null, "« {$letter} » is in neither map.");
+            }
+        }
     }
 }
