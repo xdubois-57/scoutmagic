@@ -234,7 +234,8 @@ class JournalRepository
     /**
      * One page of the entries of the given event types, oldest first, after
      * `$afterId` — for a one-time rewrite of what such entries said
-     * (Core\Debug\RequestTimelinePathScrub). Keyset by id, so a caller
+     * (Core\Debug\RequestTimelinePathScrub,
+     * Core\Journal\RgpdFailureTraceScrub). Keyset by id, so a caller
      * rewriting the page it was given never sees a row twice.
      *
      * @param list<string> $eventTypes
@@ -274,7 +275,8 @@ class JournalRepository
      * Replaces what one entry SAYS — its description and context — leaving
      * when, by whom and what kind of event it was untouched. Only for a
      * redaction of something an entry should never have held
-     * (Core\Debug\RequestTimelinePathScrub); the journal is otherwise
+     * (Core\Debug\RequestTimelinePathScrub,
+     * Core\Journal\RgpdFailureTraceScrub); the journal is otherwise
      * written once.
      */
     public function redactEntry(int $id, string $description, ?string $contextJson): void

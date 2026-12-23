@@ -18,6 +18,10 @@
 
 declare(strict_types=1);
 
+// No stack trace of this process carries call arguments, whatever the host's
+// php.ini says (issue #2020). Before anything that can throw.
+ini_set('zend.exception_ignore_args', '1');
+
 // CLI only. This file lives inside the document root (public/) so the same
 // PHP-FPM/CGI runtime that serves the site can run it from crontab, but a
 // web request must never reach it: public/.htaccess only rewrites paths

@@ -276,7 +276,9 @@ class RgpdGenerationRunner
                     'error_class' => get_class($e),
                     'file' => $e->getFile(),
                     'line' => $e->getLine(),
-                    'trace_preview' => array_slice($e->getTrace(), 0, 5),
+                    // Never the raw stack: its arguments are the AI
+                    // provider's key and the whole prompt (issue #2020).
+                    'trace_preview' => array_slice(\Core\Http\ErrorHandler::sanitizeTrace($e), 0, 5),
                 ],
                 $userAccountId
             );

@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+// No stack trace of this process carries call arguments, whatever the host's
+// php.ini says (issue #2020). Before anything that can throw.
+ini_set('zend.exception_ignore_args', '1');
+
 // Marks this process as a real entry point, so the shared composition
 // files it requires (public/scheduler-bootstrap.php) refuse to run when
 // hit directly over HTTP.
@@ -2216,6 +2220,10 @@ $journalService = new JournalService($journalRepo);
 // capability (Core\Debug\RequestTimelinePathScrub). One cached setting
 // lookup on every request after the first.
 (new \Core\Debug\RequestTimelinePathScrub($journalRepo, $settingService, $journalService))->ensure();
+
+// The same, once, for the call arguments a failed RGPD generation wrote into
+// the journal — the AI provider's key and the prompt (issue #2020).
+(new \Core\Journal\RgpdFailureTraceScrub($journalRepo, $settingService, $journalService))->ensure();
 
 // Per-entity change history (Core\Audit, ARCHITECTURE.md §8.66) — the
 // timeline a module renders on an entity's own page, distinct from the
