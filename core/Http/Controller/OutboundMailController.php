@@ -3195,31 +3195,19 @@ class OutboundMailController extends AbstractController
      * An unticked box is absent from the POST, so the form also sends what it
      * showed (#1965): only a box that no longer matches it is a choice. A form
      * opened before that field existed says nothing, and a form gone stale
-     * beside a concurrent change does not undo it. A new server is the
-     * exception: there the box as ticked is the choice, since the delegation
-     * was granted to the server the form showed.
+     * beside a concurrent change does not undo it. That holds for a new
+     * server too: a box left as shown is not a grant to it, and
+     * TransportService then gives the site its signature back.
      */
     private static function changedDelegation(Request $request): ?bool
     {
         $raw = $request->getBody('dkim_delegated', '');
-        if ($raw !== '' && $raw !== '1') {
+        $shown = $request->getBody('dkim_delegated_shown', '');
+        if (($raw !== '' && $raw !== '1') || ($shown !== '0' && $shown !== '1')) {
             return null;
         }
-        $ticked = $raw === '1';
 
-        $shown = $request->getBody('dkim_delegated_shown', '');
-        if ($shown !== '0' && $shown !== '1') {
-            // A form from before that field: a ticked box is still a choice.
-            return $ticked ? true : null;
-        }
-
-        $shownHost = $request->getBody('dkim_delegated_host', '');
-        $newServer = !is_string($shownHost) || !StoredCredentialDestination::sameHost(
-            $shownHost,
-            (string) $request->getBody('host', '')
-        );
-
-        return !$newServer && $ticked === ($shown === '1') ? null : $ticked;
+        return $raw === ($shown === '1' ? '1' : '') ? null : $raw === '1';
     }
 
     private static function isTicked(mixed $value): bool
