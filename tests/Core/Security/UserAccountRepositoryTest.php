@@ -146,6 +146,21 @@ class UserAccountRepositoryTest extends TestCase
         $this->assertSame('first-admin@test.com', $found->email);
     }
 
+    /** Only the accounts still active, in the order asked, unknown ids dropped (#2015). */
+    public function testFindActiveIdsKeepsTheActiveAccountsInTheOrderAsked(): void
+    {
+        $first = $this->repo->create('one@test.com');
+        $deactivated = $this->repo->create('two@test.com');
+        $third = $this->repo->create('three@test.com');
+        $this->repo->deactivate($deactivated->id);
+
+        $this->assertSame(
+            [$third->id, $first->id],
+            $this->repo->findActiveIds([$third->id, $deactivated->id, 4242, $first->id, $third->id])
+        );
+        $this->assertSame([], $this->repo->findActiveIds([]));
+    }
+
     /** A deactivated super admin is not in the staff audience (issue #1537). */
     public function testTheStaffAudienceLeavesOutADeactivatedSuperAdmin(): void
     {

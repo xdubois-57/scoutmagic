@@ -44,7 +44,7 @@ use Modules\Rental\Repository\RentalAssetManagerRepository;
  */
 final class ManagerRecipientResolver
 {
-    public const REASON_NO_ACCOUNT = "n'a pas de compte sur le site";
+    public const REASON_NO_ACCOUNT = "n'a pas de compte actif sur le site";
     public const REASON_INACTIVE = 'est inactif';
 
     /**
@@ -158,7 +158,7 @@ final class ManagerRecipientResolver
         foreach ($this->managerRepository->findAllByAsset($assetId, false) as $manager) {
             if (!$manager->isActive) {
                 $reasons[$manager->memberId] = self::REASON_INACTIVE;
-            } elseif ($this->memberAccounts->accountIdsForMember($manager->memberId) === []) {
+            } elseif ($this->memberAccounts->activeAccountIdsForMembers([$manager->memberId]) === []) {
                 $reasons[$manager->memberId] = self::REASON_NO_ACCOUNT;
             }
         }
@@ -178,9 +178,12 @@ final class ManagerRecipientResolver
     }
 
     /**
-     * Every account of each member, once each. A member with no account is
-     * skipped rather than guessed at: there is no notification to deliver
-     * to an address that never logged in, and none is created for it.
+     * Every active account of each member, once each. A member with no
+     * account is skipped rather than guessed at: there is no notification
+     * to deliver to an address that never logged in, and none is created
+     * for it. A deactivated account is skipped too: dispatch() would drop
+     * it, and a manager counted reachable through it alone would keep the
+     * Staff d'U fallback away while nobody is told.
      *
      * @param int[] $memberIds
      * @return list<array{userAccountId: int, memberId: ?int}>
@@ -188,7 +191,7 @@ final class ManagerRecipientResolver
     private function accountsOf(array $memberIds): array
     {
         $recipients = [];
-        $accountsByMember = $this->memberAccounts->accountIdsForMembers($memberIds);
+        $accountsByMember = $this->memberAccounts->activeAccountIdsForMembers($memberIds);
         foreach (array_values(array_unique($memberIds)) as $memberId) {
             foreach ($accountsByMember[$memberId] ?? [] as $accountId) {
                 $recipients[$accountId] ??= ['userAccountId' => $accountId, 'memberId' => $memberId];
