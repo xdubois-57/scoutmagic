@@ -8889,7 +8889,9 @@ class RentalManagementControllerTest extends TestCase
 
         $body = $this->financesPage($booking);
 
-        $this->assertStringContainsString('adressez-vous à un trésorier', $body);
+        $this->assertStringContainsString('À vérifier par un trésorier avant tout virement', $body);
+        // Nothing of it is announced as money to transfer to the renter.
+        $this->assertStringNotContainsString('À rembourser au locataire', $body);
         $this->assertStringNotContainsString('value="' . $debit . '"', $body);
         $this->assertStringNotContainsString('Rapprocher le remboursement', $body);
 

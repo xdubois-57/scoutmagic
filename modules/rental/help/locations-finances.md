@@ -65,7 +65,8 @@ puis validez le décompte.
 Parti sans la communication, le virement se retrouve avec « Rapprocher
 le remboursement » : choisissez le débit dans la liste, puis
 « Rapprocher ». Aucun e-mail n'est envoyé. La part venant d'un
-rattachement par un gestionnaire revient au trésorier.
+rattachement par un gestionnaire : un trésorier la vérifie avant tout
+virement.
 
 Sans Finances, la restitution se note à la main sur cette page :
 montant, date et « Motif d'une retenue » s'il y en a une, puis

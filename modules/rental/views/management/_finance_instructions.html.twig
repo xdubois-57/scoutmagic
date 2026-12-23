@@ -33,16 +33,22 @@
         <h2 class="h5 mb-3">Informations de paiement</h2>
         <div data-booking-panel="payment-instructions">
             {% if overpaid > 0 %}
-                <div class="alert alert-warning small" data-finance-refund>
-                    <strong>À rembourser au locataire : {{ overpaid|money_cents }}</strong> — faites le virement
-                    depuis la banque vers le compte d'où le locataire a payé, en indiquant la communication
-                    <span class="font-monospace text-nowrap">{{ payment.communication }}</span> : il sera rapproché
-                    automatiquement à l'import de l'extrait.
-                </div>
+                {# Only the part nobody has to check is announced as money to
+                   transfer: the held part may not be the renter's at all. #}
+                {% if refundable > 0 %}
+                    <div class="alert alert-warning small" data-finance-refund>
+                        <strong>À rembourser au locataire : {{ refundable|money_cents }}</strong> — faites le
+                        virement depuis la banque vers le compte d'où le locataire a payé, en indiquant la
+                        communication
+                        <span class="font-monospace text-nowrap">{{ payment.communication }}</span> : il sera
+                        rapproché automatiquement à l'import de l'extrait.
+                    </div>
+                {% endif %}
                 {% if treasurer_only > 0 %}
                     <p class="alert alert-secondary small" data-finance-refund-treasurer>
-                        {{ treasurer_only|money_cents }} de ce trop-perçu reposent sur un virement rattaché à la
-                        main : adressez-vous à un trésorier pour en enregistrer le remboursement.
+                        <strong>À vérifier par un trésorier avant tout virement :
+                        {{ treasurer_only|money_cents }}</strong> de trop-perçu reposent sur un virement rattaché
+                        à la main. C'est le trésorier qui en enregistre le remboursement.
                     </p>
                 {% endif %}
                 {% if refundable > 0 %}
