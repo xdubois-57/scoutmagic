@@ -143,6 +143,67 @@ class CalendarServiceTest extends TestCase
         $this->assertCount(2, $this->calendarRepository->findSectionCalendars());
     }
 
+    /**
+     * Issue #2034: no path but the refused one can reserve a section calendar
+     * to the chefs d'unité — neither its creation, for any branch, nor the
+     * column's default.
+     */
+    public function testNoSectionCalendarIsBornReservedToTheChefsDUnite(): void
+    {
+        foreach ([10, 20, 30, 40, 50, 60, 70] as $index => $sortOrder) {
+            $this->pdo->prepare('INSERT INTO age_branches (desk_code, label, sort_order) VALUES (?, ?, ?)')
+                ->execute(['B' . $index, 'B' . $index, $sortOrder]);
+            $this->pdo->prepare('INSERT INTO sections (desk_code, age_branch_id, name) VALUES (?, ?, ?)')
+                ->execute(['S' . $index, (int) $this->pdo->lastInsertId(), 'Section ' . $index]);
+        }
+        $this->unitStaffSectionService->ensureSection();
+        $this->service->ensureSectionCalendars();
+        $this->pdo->exec('INSERT INTO calendar_calendars (section_id) VALUES (999)');
+
+        $calendars = $this->calendarRepository->findSectionCalendars();
+
+        $this->assertCount(9, $calendars);
+        foreach ($calendars as $calendar) {
+            $this->assertNotSame(Calendar::VISIBILITY_ADMIN, $calendar->visibility);
+        }
+    }
+
+    /** A new writer of `visibility` has to answer the same rule. */
+    public function testOnlyTheCalendarServiceWritesACalendarSVisibility(): void
+    {
+        $root = dirname(__DIR__, 4);
+        $writers = [];
+        foreach (['core', 'modules', 'public'] as $directory) {
+            $tree = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($root . '/' . $directory, \FilesystemIterator::SKIP_DOTS)
+            );
+            foreach ($tree as $file) {
+                if ($file->getExtension() !== 'php') {
+                    continue;
+                }
+                $code = (string) file_get_contents($file->getPathname());
+                if (
+                    preg_match(
+                        '/(INSERT INTO|UPDATE) calendar_calendars\b'
+                            . '|calendarRepository->(createSectionCalendar|createSupplementaryCalendar|updateVisibility)\(/',
+                        $code
+                    ) === 1
+                ) {
+                    $writers[] = substr($file->getPathname(), strlen($root) + 1);
+                }
+            }
+        }
+        sort($writers);
+
+        $this->assertSame(
+            [
+                'modules/calendar/src/Repository/CalendarRepository.php',
+                'modules/calendar/src/Service/CalendarService.php',
+            ],
+            $writers
+        );
+    }
+
     public function testEnsureSectionCalendarsIsIdempotent(): void
     {
         $this->createRegularSection('BAL01', 'Renards');

@@ -376,6 +376,92 @@ class CalendarConfigControllerTest extends TestCase
         $this->assertSame('admin', $this->calendarRepository->findById($calendar->id)->visibility);
     }
 
+    private function sectionCalendar(): \Modules\Calendar\Repository\Calendar
+    {
+        $this->createSection('BAL01', 'Renards');
+        $this->calendarService->ensureSectionCalendars();
+
+        return $this->calendarService->getSectionCalendars()[0];
+    }
+
+    private function postVisibility(int $calendarId, string $visibility): \Core\Http\Response
+    {
+        $token = bin2hex(random_bytes(32));
+        $_SESSION['_csrf_token'] = $token;
+
+        return $this->controller->updateVisibility($this->createJsonRequest([
+            'calendar_id' => $calendarId,
+            'visibility' => $visibility,
+            '_csrf_token' => $token,
+        ]), []);
+    }
+
+    /** The « Vu par » select of one calendar, as rendered. */
+    private function visibilitySelect(int $calendarId): string
+    {
+        $body = $this->controller->index(new Request('GET', '/config/calendar', [], [], [], []), [])->getBody();
+        $pattern = '/<select[^>]*id="calendar-visibility-' . $calendarId . '".*?<\/select>/s';
+        $this->assertSame(1, preg_match($pattern, $body, $match));
+
+        return $match[0];
+    }
+
+    /**
+     * Issue #2034: the presence pages and the multi-day reminder answer to
+     * the section's staff, so a section calendar reserved to the chefs
+     * d'unité would still reach them.
+     */
+    public function testASectionCalendarCannotBeReservedToTheChefsDUnite(): void
+    {
+        $calendar = $this->sectionCalendar();
+        $this->assertStringNotContainsString('value="admin"', $this->visibilitySelect($calendar->id));
+
+        $response = $this->postVisibility($calendar->id, 'admin');
+
+        $this->assertSame(400, $response->getStatusCode());
+        $decoded = json_decode($response->getBody(), true);
+        $this->assertFalse($decoded['success']);
+        $this->assertStringContainsString('Un calendrier de section ne peut pas être réservé', $decoded['error']);
+        $stored = $this->calendarRepository->findById($calendar->id);
+        $this->assertSame($calendar->visibility, $stored->visibility);
+        $this->assertSame($calendar->editRoleMin, $stored->editRoleMin);
+        $this->assertSame(0, $this->journalCount('visibility_changed'));
+    }
+
+    /**
+     * One set so before is shown as it is, cannot be chosen again, says why,
+     * and leaves it only when somebody picks something else.
+     */
+    public function testASectionCalendarAlreadyReservedKeepsItUntilChanged(): void
+    {
+        $calendar = $this->sectionCalendar();
+        $this->calendarRepository->updateVisibility($calendar->id, 'admin');
+
+        $select = $this->visibilitySelect($calendar->id);
+        $this->assertMatchesRegularExpression('/<option value="admin" selected disabled/', $select);
+        $body = $this->controller->index(new Request('GET', '/config/calendar', [], [], [], []), [])->getBody();
+        $this->assertStringContainsString('id="calendar-visibility-' . $calendar->id . '-help"', $body);
+        $this->assertStringContainsString('Cet ancien réglage reste en place', $body);
+
+        $refused = $this->postVisibility($calendar->id, 'admin');
+        $this->assertSame(400, $refused->getStatusCode());
+        $this->assertStringContainsString('Choisissez « Tous »', json_decode($refused->getBody(), true)['error']);
+        $this->assertSame('admin', $this->calendarRepository->findById($calendar->id)->visibility);
+
+        $this->assertSame(200, $this->postVisibility($calendar->id, 'chief')->getStatusCode());
+        $this->assertSame('chief', $this->calendarRepository->findById($calendar->id)->visibility);
+        $this->assertStringNotContainsString('value="admin"', $this->visibilitySelect($calendar->id));
+    }
+
+    public function testACalendarWithoutASectionStillOffersTheChefsDUnite(): void
+    {
+        $calendar = $this->calendarService->addCalendar('Staff', 'chief');
+
+        $this->assertStringContainsString('value="admin"', $this->visibilitySelect($calendar->id));
+        $this->assertSame(200, $this->postVisibility($calendar->id, 'admin')->getStatusCode());
+        $this->assertSame('admin', $this->calendarRepository->findById($calendar->id)->visibility);
+    }
+
     public function testUpdateVisibilityRefusesAnUnknownValueAndWritesNothing(): void
     {
         $calendar = $this->calendarService->addCalendar('Test', 'public');

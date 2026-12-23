@@ -566,7 +566,9 @@ class CalendarPublicControllerTest extends TestCase
 
         $this->calendarService->ensureSectionCalendars();
         $calendar = $this->calendarRepository->findAll()[0];
-        $this->calendarService->updateVisibility($calendar->id, $visibility);
+        // Written by the repository: a calendar set to « Les chefs d'unité » before
+        // issue #2034 keeps it, and the service no longer offers it.
+        $this->calendarRepository->updateVisibility($calendar->id, $visibility);
         $this->eventRepository->create(
             $calendar->id,
             'Réunion du staff',
