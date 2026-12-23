@@ -248,7 +248,8 @@ class SettingsController extends AbstractController
             'setting_changed',
             'info',
             "Paramètre « {$key} » modifié",
-            // WHAT changed, never the two values. A setting is free text
+            // WHAT changed, never the two values — a switch and a time of
+            // day excepted (self::valuesFitForTheJournal()). A setting is free text
             // and several of them hold an address — the unit's alert
             // e-mail, the SOS number, a contact — and `event_log.context`
             // is a plain column any chief reads on /admin/journal and the
@@ -265,11 +266,30 @@ class SettingsController extends AbstractController
                 'key' => $key,
                 'module_id' => $moduleId,
                 'changed' => $oldValue !== $value,
-            ],
+            ] + self::valuesFitForTheJournal($oldValue, $value),
             AuthSession::getUserAccountId()
         );
 
         return $this->json(['success' => true]);
+    }
+
+    /**
+     * Before and after, when neither can be personal data by its shape alone:
+     * a switch (`0`, `1`, empty) or a time of day. The changeover hour of the
+     * emergency phone and its notifications switch are saved here as well as
+     * on the module's page, and both say what they were (issue #2039).
+     *
+     * @return array{}|array{before: string, after: string}
+     */
+    private static function valuesFitForTheJournal(mixed $before, mixed $after): array
+    {
+        foreach ([$before, $after] as $value) {
+            if (!is_string($value) || preg_match('/^(?:[01]?|(?:[01]\d|2[0-3]):[0-5]\d)\z/', $value) !== 1) {
+                return [];
+            }
+        }
+
+        return ['before' => $before, 'after' => $after];
     }
 
     /**

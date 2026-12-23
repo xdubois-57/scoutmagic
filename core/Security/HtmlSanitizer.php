@@ -130,6 +130,57 @@ class HtmlSanitizer
         return trim(str_replace('&nbsp;', "\u{00A0}", HtmlAttributeBrackets::escape($output)));
     }
 
+    /**
+     * The same HTML with absolute addresses only — `http://`, `https://`,
+     * `mailto:`, `tel:`. Any other link loses its address and keeps its
+     * text; any other image goes. For a document already sanitized, on its
+     * way to a PDF, in which values were substituted since, possibly inside
+     * an `href` or a `src`. A relative address means nothing in a PDF, and
+     * dompdf writes it as `file://` with the server's own path.
+     * Returned byte for byte when no address is at fault.
+     */
+    public function withAbsoluteAddressesOnly(string $html): string
+    {
+        if (preg_match('/href|src/i', $html) !== 1) {
+            return $html;
+        }
+
+        $doc = \Dom\HTMLDocument::createFromString(
+            '<!doctype html><html><head></head><body>' . $html . '</body></html>',
+            LIBXML_NOERROR,
+            'UTF-8'
+        );
+        $changed = false;
+        foreach ($doc->querySelectorAll('[href]') as $link) {
+            if (!$this->isAbsoluteAddress((string) $link->getAttribute('href'))) {
+                $link->removeAttribute('href');
+                $changed = true;
+            }
+        }
+        foreach ($doc->querySelectorAll('[src]') as $image) {
+            if (!$this->isAbsoluteAddress((string) $image->getAttribute('src'))) {
+                $image->parentNode?->removeChild($image);
+                $changed = true;
+            }
+        }
+        if (!$changed || $doc->body === null) {
+            return $html;
+        }
+
+        $output = '';
+        foreach ($doc->body->childNodes as $child) {
+            $output .= $doc->saveHTML($child);
+        }
+
+        return HtmlAttributeBrackets::escape($output);
+    }
+
+    private function isAbsoluteAddress(string $value): bool
+    {
+        return $this->isSafeUrlValue($value)
+            && preg_match('~^(?:https?://|mailto:|tel:)~i', $value) === 1;
+    }
+
     private function walkNode(\Dom\Node $node, \Dom\HTMLDocument $doc): void
     {
         // Process children in reverse (removal-safe)
