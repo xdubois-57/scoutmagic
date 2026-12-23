@@ -94,7 +94,7 @@ enum RenterDecision: string
             // the whole mechanism.
             self::CONFIRMED => 'Vous retrouvez le détail de votre réservation sur votre page de suivi — '
                 . 'et si votre facture doit être établie au nom d\'une association ou d\'une société, '
-                . 'vous pouvez y renseigner vos coordonnées de facturation.',
+                . 'vous pouvez y renseigner vos coordonnées de facturation, dans « Coordonnées ».',
             default => null,
         };
     }

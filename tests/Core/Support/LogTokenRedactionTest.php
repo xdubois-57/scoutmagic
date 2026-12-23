@@ -86,6 +86,7 @@ class LogTokenRedactionTest extends TestCase
             'rental follow-up' => ['/locations/suivi/12/abcdef/contrat-signe.pdf', '/locations/suivi/12/[jeton]/contrat-signe.pdf'],
             // « Envoyer un message » from the tracking page (#1966, lot C).
             'rental message' => ['/locations/suivi/12/abcdef/message', '/locations/suivi/12/[jeton]/message'],
+            'rental follow-up page' => ['/locations/suivi/12/abcdef/coordonnees', '/locations/suivi/12/[jeton]/coordonnees'],
             'rental contract to sign' => ['/locations/suivi/12/abcdef/contrat.pdf', '/locations/suivi/12/[jeton]/contrat.pdf'],
             'news QR' => ['/news/qr/7/abcdef', '/news/qr/7/[jeton]'],
             'shared card' => ['/partage/carte/abcdef', '/partage/carte/[jeton]'],

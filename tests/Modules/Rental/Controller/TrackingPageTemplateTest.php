@@ -11,6 +11,7 @@ use Modules\Rental\Booking\BookingStatus;
 use Modules\Rental\Booking\HoldOrigin;
 use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Booking\RenterNextStep;
+use Modules\Rental\Booking\TrackingPage;
 use Modules\Rental\Document\DocumentType;
 use Modules\Rental\Document\RentalDocument;
 use Modules\Rental\Mail\BookingMailTimeline;
@@ -205,8 +206,8 @@ final class TrackingPageTemplateTest extends TestCase
 
         $this->assertMatchesRegularExpression(
             '#<form method="post" action="/locations/suivi/1/' . self::TOKEN . '/message"'
-            . '\s+data-renter-message-form>\s*'
-            . '<input type="hidden" name="_csrf_token"#',
+            . '\s+data-renter-message-form data-thread-message-form\s+data-retry-message="[^"]+">\s*'
+            . '<input type="hidden" name="_csrf_token"[^>]*>\s*<input type="hidden" name="message_key" value="a{32}">#',
             $page
         );
         $this->assertMatchesRegularExpression('/<textarea[^>]*name="body"[^>]*maxlength="2000" required/', $page);
@@ -215,8 +216,8 @@ final class TrackingPageTemplateTest extends TestCase
             $page
         );
         $this->assertStringNotContainsString('type="file"', $this->section($page, 'id="echanges"'));
-        // The token appears where the page already used it, and nowhere new.
-        $this->assertSame(1, substr_count($page, '/' . self::TOKEN . '/message'));
+        // One form, and no other address than it and the navigation's.
+        $this->assertSame(1, substr_count($page, '/' . self::TOKEN . '/message"'));
     }
 
     /** Available for as long as the link works, the booking final or not. */
@@ -422,16 +423,74 @@ final class TrackingPageTemplateTest extends TestCase
         $this->assertMatchesRegularExpression('/Vous · page de suivi · <time[^>]*>19\/12\/2026/', $page);
     }
 
+    // ── The four pages (#2003) ───────────────────────────────────────────
+
+    /** @return array<string, array{0: TrackingPage, 1: list<string>}> */
+    public static function headingsByPage(): array
+    {
+        return [
+            'dashboard' => [TrackingPage::DASHBOARD, ['Où en est votre demande', 'Votre contrat']],
+            'messages' => [TrackingPage::MESSAGES, ['Vos échanges avec nous']],
+            'information' => [TrackingPage::INFORMATION, ['Votre séjour', 'Incidents et dégâts']],
+            'coordinates' => [TrackingPage::COORDINATES, ['Vos contacts']],
+        ];
+    }
+
+    /** @param list<string> $headings */
+    #[\PHPUnit\Framework\Attributes\DataProvider('headingsByPage')]
+    public function testEachBoxIsOnItsOwnPageAndNoOther(TrackingPage $page, array $headings): void
+    {
+        $context = [
+            'contract' => $this->contract(['sent' => $this->document(5, DocumentType::CONTRACT, '2026-12-03')]),
+            'renter_incidents' => new \Modules\Rental\Stay\RenterIncidents([], true),
+            'emergency_phone' => '0470 12 34 56',
+            'shows_contacts' => true,
+        ];
+
+        foreach (TrackingPage::cases() as $rendered) {
+            $html = $this->flat($this->render(BookingStatus::CONFIRMED, $context, only: $rendered));
+            foreach ($headings as $heading) {
+                $this->assertSame(
+                    $rendered === $page,
+                    preg_match('~<h2[^>]*>(?:(?!</h2>).)*' . preg_quote($heading, '~') . '~', $html) === 1,
+                    $heading . ' on ' . $rendered->value
+                );
+            }
+        }
+    }
+
+    /** What waits on another page is said on the one every link opens. */
+    public function testTheDashboardSaysWhatWaitsOnTheOtherPages(): void
+    {
+        $dashboard = fn(array $context): string => $this->render(
+            BookingStatus::CONFIRMED,
+            $context,
+            only: TrackingPage::DASHBOARD
+        );
+        $base = '/locations/suivi/1/' . self::TOKEN;
+
+        $quiet = $dashboard([]);
+        $this->assertStringNotContainsString('data-renter-billing-to-complete', $quiet);
+        $this->assertStringNotContainsString('data-renter-has-incidents', $quiet);
+        $busy = $dashboard(['billing_to_complete' => true, 'has_incidents' => true]);
+        $this->assertStringContainsString('<a href="' . $base . '/coordonnees">', $busy);
+        $this->assertStringContainsString('<a href="' . $base . '/informations#incidents">', $busy);
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────
 
     /** @param array<string, mixed> $context */
-    private function render(BookingStatus $status, array $context = [], ?string $holdUntil = null): string
-    {
+    private function render(
+        BookingStatus $status,
+        array $context = [],
+        ?string $holdUntil = null,
+        ?TrackingPage $only = null
+    ): string {
         $twig = TestTwig::create(['rental']);
         $twig->addGlobal('site_name', '25 SV');
         $booking = $this->booking($status, $holdUntil);
 
-        return $twig->render('@rental/public/tracking.html.twig', $context + [
+        $context += [
             'booking' => $booking,
             'asset' => $this->asset(),
             'quote' => null,
@@ -454,7 +513,28 @@ final class TrackingPageTemplateTest extends TestCase
             'csrf_token' => 'csrf',
             'breadcrumb_current' => $booking->reference,
             'contract' => null,
-        ]);
+            'message_key' => str_repeat('a', 32),
+            'takes_billing' => !$status->isAbandoned(),
+            'billing_to_complete' => false,
+            'has_incidents' => false,
+            'tracking_url' => '/locations/suivi/1/' . self::TOKEN,
+        ];
+        $offered = array_values(array_filter(
+            TrackingPage::cases(),
+            static fn(TrackingPage $p): bool => $p !== TrackingPage::MESSAGES || $context['renter_messages_offered']
+        ));
+
+        // Every page offered, one after the other, unless one is named: what
+        // a test does not find is then on none of them (#2003).
+        $html = '';
+        foreach ($only === null ? $offered : [$only] as $page) {
+            $html .= $twig->render(
+                '@rental/public/tracking_' . $page->value . '.html.twig',
+                ['tracking_page' => $page, 'tracking_pages' => $offered] + $context
+            );
+        }
+
+        return $html;
     }
 
     /** @param array<string, mixed> $context */

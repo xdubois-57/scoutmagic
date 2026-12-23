@@ -97,7 +97,7 @@ import { openModal } from '../support/modal.js';
 import { openSectionEditor } from '../support/section-editor.js';
 import { pngBuffer } from '../support/png.js';
 import { signInventory } from '../support/inventory-signing.js';
-import { fillRenterAddress, giveAssetAddress, giveOnSiteContact } from '../support/rental-contract.js';
+import { fillRenterAddress, giveAssetAddress, giveOnSiteContact, openTrackingPage } from '../support/rental-contract.js';
 import { scaled } from '../support/timeouts.js';
 import { waitOutHumanCheckDelay } from '../support/human-check.js';
 import { waitForServerResponse } from '../support/response.js';
@@ -336,9 +336,11 @@ test.describe('Rentals — one booking from the request to the deposit back', ()
         // ── 3b. The renter writes from their page, the unit reads it ──────
         // (#1966, lot F): back on the thread, as their own, and on the
         // booking's mail for the managers.
+        await openTrackingPage(renter, 'Messages');
         await sendRenterMessage(renter, 'Peut-on arriver vers 17 h ?');
+        await sendRenterMessageAgainAfterALostAnswer(renter, 'Et repartir vers 11 h ?');
         await page.goto(`${dashboard}/courrier`, { waitUntil: 'load' });
-        await expect(page.locator('[data-renter-message]')).toContainText('Peut-on arriver vers 17 h ?');
+        await expect(page.locator('[data-renter-message]').first()).toContainText('Peut-on arriver vers 17 h ?');
 
         await page.goto(dashboard, { waitUntil: 'load' });
         await expect(milestone(page, 'Contrat signé reçu')).toContainText(DONE);
@@ -428,8 +430,11 @@ test.describe('Rentals — one booking from the request to the deposit back', ()
         // not moved.
         await renter.goto(trackingUrl, { waitUntil: 'load' });
         await expect(renter.locator('#contrat')).toContainText("La deuxième page n'est pas signée.");
+        await expectNoRenterChangeAction(renter);
+        await openTrackingPage(renter, 'Informations');
         await expect(stayDates(renter)).toContainText(frenchDate(DEPARTURE));
         await expectNoRenterChangeAction(renter);
+        await openTrackingPage(renter, 'Tableau de bord');
         await uploadSignedCopy(renter, 'nouveau-contrat-complet.png');
         await expect(renter.locator('[data-replacement-copy-received]')).toBeVisible();
 
@@ -455,9 +460,10 @@ test.describe('Rentals — one booking from the request to the deposit back', ()
 
         // The renter's page shows the new dates and the new amount to pay.
         await renter.goto(trackingUrl, { waitUntil: 'load' });
-        await expect(stayDates(renter)).toContainText(frenchDate(NEW_DEPARTURE));
         await expect(renter.locator('#paiement')).toContainText('450,00');
         await expect(renter.locator('[data-renter-payment-communication]')).toContainText(communication);
+        await openTrackingPage(renter, 'Informations');
+        await expect(stayDates(renter)).toContainText(frenchDate(NEW_DEPARTURE));
 
         // ── 9. The renter pays, with the communication ────────────────────
         await importStatement(page, [
@@ -577,6 +583,9 @@ test.describe('Rentals — one booking from the request to the deposit back', ()
         // neither what was seen, nor an amount, nor what it waits for — the
         // page never builds them (§2.7).
         await renter.goto(trackingUrl, { waitUntil: 'load' });
+        // The dashboard says one is there; its link opens it (#2003).
+        await renter.getByRole('link', { name: 'voir « Incidents et dégâts »' }).click();
+        await renter.waitForURL(/\/informations#incidents$/, { waitUntil: 'load' });
         const renterIncidents = renter.locator('#incidents');
         await expect(renterIncidents.locator('[data-renter-incident-assessment]'))
             .toHaveText("Un dégât est en cours d'évaluation ; la caution reste retenue jusqu'à son règlement.");
@@ -652,7 +661,7 @@ test.describe('Rentals — one booking from the request to the deposit back', ()
             () => page.getByRole('button', { name: 'Valider', exact: true }).click());
         await expect(page.getByRole('button', { name: 'Valider', exact: true })).toHaveCount(0);
 
-        await renter.goto(trackingUrl, { waitUntil: 'load' });
+        await renter.goto(`${trackingUrl}/informations`, { waitUntil: 'load' });
         await expect(renterIncidents.locator('[data-renter-incident-assessment]')).toHaveCount(0);
         await expect(renterIncidents.locator('[data-renter-incident]')).toContainText(DAMAGE);
         await expect(renterIncidents.locator('[data-renter-incident]')).toContainText('Facturé : 250,00 €');
@@ -751,7 +760,7 @@ test.describe('Rentals — one booking from the request to the deposit back', ()
         await expect(unrecovered).toContainText(UNRECOVERED_REASON);
 
         // The renter sees the damage billed in full, never the reason.
-        await renter.goto(trackingUrl, { waitUntil: 'load' });
+        await renter.goto(`${trackingUrl}/informations`, { waitUntil: 'load' });
         await expect(renterIncidents.locator('[data-renter-incident]')).toContainText('Facturé : 400,00 €');
         await expect(renterMain).not.toContainText(UNRECOVERED_REASON);
 
@@ -822,22 +831,51 @@ async function expectNoRenterChangeAction(renter) {
 }
 
 /**
- * « Envoyer un message » from the renter's tracking page (#1966, lot F):
- * the page comes back on « Vos échanges avec nous », the message in it as
- * the renter's own, written from the page.
+ * « Envoyer un message » from the renter's « Messages » (#1966, lot F):
+ * without leaving the page (#2003), the message appears as the renter's
+ * own, the field empty and its button ready for the next one.
  *
  * @param {import('@playwright/test').Page} renter
  * @param {string} text
  */
 async function sendRenterMessage(renter, text) {
     const thread = renter.locator('#echanges');
-    await thread.getByLabel('Envoyer un message').fill(text);
-    await thread.getByRole('button', { name: 'Envoyer', exact: true }).click();
-    await renter.waitForURL(/#echanges$/, { waitUntil: 'load' });
-    await expect(renter.getByRole('alert')).toContainText('Votre message a été envoyé');
-    const mine = renter.locator('#echanges [data-thread-message="renter"]').last();
+    const field = thread.getByLabel('Envoyer un message');
+    const send = thread.getByRole('button', { name: 'Envoyer', exact: true });
+    // Gone if the page were loaded again.
+    await renter.evaluate(() => { document.documentElement.dataset.stayed = '1'; });
+    await field.fill(text);
+    await send.click();
+    await expect(renter.locator('.toast-body').last()).toContainText('Votre message a été envoyé');
+    const mine = thread.locator('[data-thread-message="renter"]').last();
     await expect(mine).toContainText(text);
     await expect(mine).toContainText('Vous · page de suivi');
+    await expect(mine).toBeInViewport();
+    await expect(field).toHaveValue('');
+    await expect(send).toBeEnabled();
+    expect(await renter.evaluate(() => document.documentElement.dataset.stayed)).toBe('1');
+}
+
+/**
+ * The server keeps the message but its answer never arrives: the words stay
+ * in the field, and « Envoyer » again shows the message once.
+ *
+ * @param {import('@playwright/test').Page} renter
+ * @param {string} text
+ */
+async function sendRenterMessageAgainAfterALostAnswer(renter, text) {
+    const thread = renter.locator('#echanges');
+    const field = thread.getByLabel('Envoyer un message');
+    await renter.route('**/message', async (route) => {
+        await route.fetch();
+        await route.abort();
+    }, { times: 1 });
+    await field.fill(text);
+    await thread.getByRole('button', { name: 'Envoyer', exact: true }).click();
+    await expect(renter.locator('.toast-body').last()).toContainText('Votre texte est toujours là');
+    await expect(field).toHaveValue(text);
+    await sendRenterMessage(renter, text);
+    await expect(thread.locator('[data-thread-message="renter"]', { hasText: text })).toHaveCount(1);
 }
 
 /**

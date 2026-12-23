@@ -33,8 +33,10 @@ Avant d'afficher, relisez : il lira tout le texte.
 ## Écrire au locataire
 
 « Écrire au locataire », sous le dernier message ou au tableau de bord,
-part par e-mail et s'affiche sur sa page de suivi. L'IA, si configurée,
-rédige un brouillon de ce qui manque : relisez-le.
+part par e-mail et s'affiche sur sa page de suivi. Si l'envoi
+échoue, le texte reste dans la fenêtre : renvoyez-le, il ne partira pas
+deux fois. L'IA, si configurée, rédige un brouillon de ce qui
+manque : relisez-le.
 
 ## Être prévenu
 

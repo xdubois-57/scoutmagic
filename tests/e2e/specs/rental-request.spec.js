@@ -251,6 +251,8 @@ test.describe('Rentals', () => {
         // right there in the URL, so only the token may decide.
         await renter.goto(trackingUrl.replace(/\/(\d+)\//, (_, id) => `/${Number(id) + 1}/`));
         await expect(renter.getByRole('heading', { name: new RegExp(reference) })).toHaveCount(0);
+        await renter.goto(`${trackingUrl.replace(/\/(\d+)\//, (_, id) => `/${Number(id) + 1}/`)}/coordonnees`);
+        await expect(renter.getByRole('heading', { name: new RegExp(reference) })).toHaveCount(0);
 
         // --- And what the unit sees. ---
         // Still signed in: nothing dropped this session in the meantime.
@@ -294,7 +296,11 @@ test.describe('Rentals', () => {
         await renter.goto(trackingUrl);
 
         await expect(renter.getByRole('heading', { name: new RegExp(reference) })).toBeVisible();
-        await expect(renter.locator('body')).not.toContainText(INTERNAL_NOTE);
+        for (const suffix of ['', '/messages', '/informations', '/coordonnees']) {
+            await renter.goto(trackingUrl + suffix);
+            await expect(renter.getByRole('heading', { name: new RegExp(reference) })).toBeVisible();
+            await expect(renter.locator('body')).not.toContainText(INTERNAL_NOTE);
+        }
 
         // --- A change, made by the unit (#927, chantier §2.2-§2.3). ---
         // The renter asks for nothing from their page: they contact the
@@ -303,6 +309,7 @@ test.describe('Rentals', () => {
         // and it is only observable by crossing the boundary twice: written
         // by an authenticated manager, read by an anonymous browser holding
         // a link.
+        await renter.goto(`${trackingUrl}/informations`);
         await expect(stayDates(renter)).toContainText(frenchDate(DEPARTURE));
         await expect(renter.getByText('Modifier votre demande')).toHaveCount(0);
 
@@ -330,7 +337,7 @@ test.describe('Rentals', () => {
 
         // --- The renter's page shows the booking, moved. ---
         await renter.context().clearCookies();
-        await renter.goto(trackingUrl);
+        await renter.goto(`${trackingUrl}/informations`);
         await expect(stayDates(renter)).toContainText(frenchDate(PROPOSED_DEPARTURE));
         await expect(stayDates(renter)).not.toContainText(frenchDate(DEPARTURE));
 

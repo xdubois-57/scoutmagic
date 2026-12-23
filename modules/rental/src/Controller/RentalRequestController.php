@@ -24,8 +24,10 @@ use Modules\Calendar\Api\IcsFeedBuilderInterface;
 use Modules\Rental\Availability\BookingConstraints;
 use Modules\Rental\Booking\BillingIdentity;
 use Modules\Rental\Booking\RentalBooking;
+use Modules\Rental\Booking\TrackingPage;
 use Modules\Rental\Calendar\RenterFeedBuilder;
 use Modules\Rental\Document\RentalDocument;
+use Modules\Rental\Mail\MessageSubmission;
 use Modules\Rental\Pricing\PricingRequest;
 use Modules\Rental\Repository\RentalAsset;
 use Modules\Rental\Repository\RentalAssetRepository;
@@ -165,8 +167,8 @@ class RentalRequestController extends AbstractController
      */
     public function uploadSignedCopy(Request $request, array $params): Response
     {
-        $trackingUrl = '/locations/suivi/' . (int) ($params['id'] ?? 0) . '/' . (string) ($params['token'] ?? '');
-        if (($guard = $this->guardCsrf($request, $trackingUrl)) !== null) {
+        $dashboard = self::trackingUrl($params, TrackingPage::DASHBOARD);
+        if (($guard = $this->guardCsrf($request, $dashboard)) !== null) {
             return $guard;
         }
 
@@ -236,7 +238,7 @@ class RentalRequestController extends AbstractController
             FlashMessage::set('error', $e->getMessage());
         }
 
-        return $this->redirect($trackingUrl . '#contrat');
+        return $this->redirect($dashboard . '#contrat');
     }
 
     /**
@@ -610,11 +612,166 @@ class RentalRequestController extends AbstractController
     }
 
     /**
-     * GET /locations/suivi/{id}/{token} — the renter's tracking page (§6.26).
+     * GET /locations/suivi/{id}/{token} — the renter's tracking page, on its
+     * dashboard (issue #2003): where the booking stands, its contract, its
+     * payment.
      *
      * @param array<string, string> $params
      */
     public function tracking(Request $request, array $params): Response
+    {
+        return $this->trackingPage($params, TrackingPage::DASHBOARD, fn(
+            RentalBooking $booking,
+            RentalAsset $asset,
+            \DateTimeImmutable $now
+        ): array => [
+            // « jusqu'au … » from the one source (#1966, C4): none for dates
+            // held firmly, nor for a hold already lapsed.
+            'held_until' => $booking->heldUntil($now),
+            // What they have to do next, the sentence their e-mails end
+            // with (#708, IT-15): one source, so the two never disagree.
+            'next_step' => $this->mailService->renterNextStep($booking, $asset),
+            // What waits on another page is said on this one (#2003).
+            'billing_to_complete' => self::takesBilling($booking) && self::billingToComplete(
+                $this->operationsService->billingIdentity($booking->id),
+                $this->operationsService->onSiteContact($booking->id)
+            ),
+            'has_incidents' => $this->stayService?->renterIncidents($booking->id)->isEmpty() === false,
+            // How to pay: beneficiary, IBAN, the one communication, what is
+            // due now and the QR of that transfer (chantier #927, §2.4) —
+            // null until a receivable exists.
+            'renter_payment' => $this->paymentService?->paymentInstructions(
+                $booking,
+                $this->paymentService->settingsFor($asset->id)
+            ),
+            'contract' => $this->contractContext($booking, $asset, $now),
+        ]);
+    }
+
+    /**
+     * GET /locations/suivi/{id}/{token}/messages — « Vos échanges avec
+     * nous », and the form that adds to it.
+     *
+     * @param array<string, string> $params
+     */
+    public function trackingMessages(Request $request, array $params): Response
+    {
+        $threads = $this->threadService;
+        if ($threads === null) {
+            return new Response('Not Found', 404);
+        }
+
+        return $this->trackingPage($params, TrackingPage::MESSAGES, fn(RentalBooking $booking): array => [
+            // The exchange as the renter sees it (#1966, D10): never a
+            // message of the unit to somebody else, never an internal note.
+            // Who of the unit wrote is named by their display name only
+            // (lot F) — never a surname nor an address.
+            'renter_thread' => $threads->renterThread(
+                $booking,
+                fn(array $written): array => $this->writtenAuthorNames($written, $this->scoutYearId())
+            ),
+            // D5: the page names the e-mail as a way to answer only when a
+            // reply reaches the thread.
+            'replies_reach_the_thread' => $this->mailService->repliesReachTheThread($booking),
+            'renter_message_max_length' => \Modules\Rental\Service\RentalThreadService::MAX_RENTER_MESSAGE_LENGTH,
+            'message_key' => MessageSubmission::newKey(),
+        ]);
+    }
+
+    /**
+     * GET /locations/suivi/{id}/{token}/informations — the stay, its price,
+     * the calendar link and the incidents.
+     *
+     * @param array<string, string> $params
+     */
+    public function trackingInformation(Request $request, array $params): Response
+    {
+        return $this->trackingPage($params, TrackingPage::INFORMATION, fn(
+            RentalBooking $booking,
+            RentalAsset $asset
+        ): array => [
+            // The price actually in force: the agreed one once it exists,
+            // the estimate until then. `effectivePrice()` is the single
+            // source both sides read (Booking\RentalBooking) — reading
+            // `estimatedPrice` here left this page showing the frozen
+            // estimate for ever while the manager's panel showed the
+            // negotiated total, and the manager was being told "le locataire
+            // le voit immédiatement sur sa page de suivi".
+            'quote' => $booking->effectivePrice(),
+            // « Incidents et dégâts » (#980): the decided ones, and only the
+            // fact that one is being assessed — its description and amount
+            // are never built for this page, and a waive reason never is.
+            'renter_incidents' => $this->stayService?->renterIncidents($booking->id),
+            // Whether the unit is actually holding this booking's deposit:
+            // « la caution reste retenue » would be false on a booking that
+            // never had one, or whose deposit was asked but never paid.
+            'renter_incidents_deposit' => $this->paymentService !== null
+                && $this->paymentService->statusFor(
+                    $booking,
+                    $this->paymentService->settingsFor($asset->id)
+                )['security_deposit']['status']->isHeld(),
+            // Offered only when the calendar module is there to render it
+            // (§6.32); its absence simply hides the link.
+            'ics_available' => $this->icsBuilder !== null && $this->renterFeedBuilder !== null,
+        ]);
+    }
+
+    /**
+     * GET /locations/suivi/{id}/{token}/coordonnees — the billing details,
+     * who is responsible on site, and the unit's contacts.
+     *
+     * @param array<string, string> $params
+     */
+    public function trackingCoordinates(Request $request, array $params): Response
+    {
+        return $this->trackingPage($params, TrackingPage::COORDINATES, function (
+            RentalBooking $booking,
+            RentalAsset $asset,
+            \DateTimeImmutable $now
+        ): array {
+            $showsContacts = $booking->showsRenterContacts($now);
+            // The renter's own billing coordinates (§22.6), decrypted for
+            // the one person entitled to them — a token for THIS booking
+            // reaches this page and nothing else. The block presents itself
+            // as a task while something is still to give.
+            $billing = $this->operationsService->billingIdentity($booking->id);
+            $onSiteContact = $this->operationsService->onSiteContact($booking->id);
+
+            return [
+                'takes_billing' => self::takesBilling($booking),
+                'billing' => $billing,
+                'on_site_contact' => $onSiteContact,
+                'billing_to_complete' => self::billingToComplete($billing, $onSiteContact),
+                // Only the managers explicitly flagged as renter contacts, and
+                // the filter is in SQL rather than in the template: a template
+                // that forgot the condition would hand every manager's details
+                // to an external renter (§6.3, §6.6). And only to the renter of
+                // a confirmed booking (#1538): anyone who fills in the form
+                // lands here — not even loaded before that.
+                'renter_contacts' => $showsContacts
+                    ? $this->managerService->listRenterContactsForAsset($asset->id, $this->scoutYearId())
+                    : [],
+                // Shown only here, never publicly (§6.6), and on the same terms.
+                'emergency_phone' => $showsContacts ? $asset->emergencyPhone : null,
+                'shows_contacts' => $showsContacts,
+            ];
+        });
+    }
+
+    /**
+     * What every page of the tracking space shares: the token checked
+     * before anything else is loaded, the navigation, and the headers. Each
+     * page loads what it shows and nothing more.
+     *
+     * Internal comments are deliberately absent — no page loads them, which
+     * is a stronger guarantee than a template remembering to hide them. Nor
+     * does any offer the renter a change of their own (#927, chantier §2.2):
+     * they contact the unit.
+     *
+     * @param array<string, string> $params
+     * @param \Closure(RentalBooking, RentalAsset, \DateTimeImmutable): array<string, mixed> $context
+     */
+    private function trackingPage(array $params, TrackingPage $page, \Closure $context): Response
     {
         $booking = $this->bookingService->findByTrackingToken(
             (int) ($params['id'] ?? 0),
@@ -632,130 +789,100 @@ class RentalRequestController extends AbstractController
             return new Response('Not Found', 404);
         }
 
-        $scoutYearId = (int) $this->scoutYearService->getCurrentYear()['id'];
-        $now = new \DateTimeImmutable();
-        $showsContacts = $booking->showsRenterContacts($now);
+        $offered = array_values(array_filter(
+            TrackingPage::cases(),
+            fn(TrackingPage $p): bool => $p !== TrackingPage::MESSAGES || $this->threadService !== null
+        ));
+
+        return $this->render(
+            '@rental/public/tracking_' . $page->value . '.html.twig',
+            $context($booking, $asset, new \DateTimeImmutable()) + [
+                'booking' => $booking,
+                'asset' => $asset,
+                'tracking_page' => $page,
+                'tracking_pages' => $offered,
+                'renter_messages_offered' => $this->threadService !== null,
+                // Echoed back so this space's own links and forms carry the
+                // capability. It is already in the address bar; it is never
+                // journaled and never leaves these pages.
+                'tracking_token' => (string) ($params['token'] ?? ''),
+                'tracking_url' => self::trackingUrl($params, TrackingPage::DASHBOARD),
+                'csrf_token' => CsrfGuard::generateToken(),
+                'breadcrumb_current' => $booking->reference,
+            ]
+        // **Not kept by anything between here and the renter.** These pages
+        // carry their name, their dates and their billing coordinates,
+        // behind a capability in the URL rather than a session — so a shared
+        // computer, a browser's back button or an intermediate cache is
+        // exactly where a copy would outlive the link. `no-store` and not
+        // `no-cache`, and the same header `SectionRosterController` and
+        // `MemberContactController` already set for the same reason.
+        )->setHeader('Cache-Control', 'private, no-store');
+    }
+
+    private function scoutYearId(): int
+    {
+        return (int) $this->scoutYearService->getCurrentYear()['id'];
+    }
+
+    /** Nothing is invoiced for a letting that never happened; a closed one is. */
+    private static function takesBilling(RentalBooking $booking): bool
+    {
+        return !$booking->status->isAbandoned();
+    }
+
+    /**
+     * Something of the billing box is still to give: every coordinate, or
+     * the responsible person on site, which only that form asks (#1944).
+     *
+     * @param array<string, string|null> $billing
+     * @param array<string, string|null> $onSiteContact
+     */
+    private static function billingToComplete(array $billing, array $onSiteContact): bool
+    {
+        return array_filter($billing) === [] || ($onSiteContact['name'] ?? '') === '';
+    }
+
+    /**
+     * The contract to sign and send back, and the one signed by both parties
+     * to download (#708, IT-16).
+     *
+     * @return array<string, mixed>|null
+     */
+    private function contractContext(RentalBooking $booking, RentalAsset $asset, \DateTimeImmutable $now): ?array
+    {
+        if ($this->signedContractService === null) {
+            return null;
+        }
         // Asked with the asset, as the upload asks it (#1966): the page never
         // invites a copy the upload would refuse — dates gone to somebody
         // else since the hold lapsed.
-        $whyNoCopy = $this->signedContractService?->whyNoCopy($booking, $asset, $now);
+        $whyNoCopy = $this->signedContractService->whyNoCopy($booking, $asset, $now);
 
-        return $this->render('@rental/public/tracking.html.twig', [
-            'booking' => $booking,
-            'asset' => $asset,
-            // The price actually in force: the agreed one once it exists,
-            // the estimate until then. `effectivePrice()` is the single
-            // source both sides read (Booking\RentalBooking) — reading
-            // `estimatedPrice` here left this page showing the frozen
-            // estimate for ever while the manager's panel showed the
-            // negotiated total, and the manager was being told "le locataire
-            // le voit immédiatement sur sa page de suivi".
-            'quote' => $booking->effectivePrice(),
-            // « jusqu'au … » from the one source (#1966, C4): none for dates
-            // held firmly, nor for a hold already lapsed.
-            'held_until' => $booking->heldUntil($now),
-            // What they have to do next, the sentence their e-mails end
-            // with (#708, IT-15): one source, so the two never disagree.
-            'next_step' => $this->mailService->renterNextStep($booking, $asset),
-            // Only the managers explicitly flagged as renter contacts, and
-            // the filter is in SQL rather than in the template: a template
-            // that forgot the condition would hand every manager's details
-            // to an external renter (§6.3, §6.6). And only to the renter of
-            // a confirmed booking (#1538): anyone who fills in the form
-            // lands here — not even loaded before that.
-            'renter_contacts' => $showsContacts
-                ? $this->managerService->listRenterContactsForAsset($asset->id, $scoutYearId)
-                : [],
-            // Shown only here, never publicly (§6.6), and on the same terms.
-            'emergency_phone' => $showsContacts ? $asset->emergencyPhone : null,
-            'shows_contacts' => $showsContacts,
-            // Internal comments are deliberately absent — the tracking page
-            // does not even load them, which is a stronger guarantee than a
-            // template remembering to hide them. Nor does it offer the
-            // renter any change of their own (#927, chantier §2.2): they
-            // contact the unit.
-            // The renter's own billing coordinates (§22.6), decrypted for
-            // the one person entitled to them — a token for THIS booking
-            // reaches this page and nothing else. The block presents itself
-            // as a task while every field is empty.
-            'billing' => $this->operationsService->billingIdentity($booking->id),
-            'on_site_contact' => $this->operationsService->onSiteContact($booking->id),
-            // How to pay: beneficiary, IBAN, the one communication, what is
-            // due now and the QR of that transfer (chantier #927, §2.4) —
-            // null until a receivable exists.
-            'renter_payment' => $this->paymentService?->paymentInstructions(
-                $booking,
-                $this->paymentService->settingsFor($asset->id)
-            ),
-            // « Incidents et dégâts » (#980): the decided ones, and only the
-            // fact that one is being assessed — its description and amount
-            // are never built for this page, and a waive reason never is.
-            'renter_incidents' => $this->stayService?->renterIncidents($booking->id),
-            // Whether the unit is actually holding this booking's deposit:
-            // « la caution reste retenue » would be false on a booking that
-            // never had one, or whose deposit was asked but never paid.
-            'renter_incidents_deposit' => $this->paymentService !== null
-                && $this->paymentService->statusFor(
-                    $booking,
-                    $this->paymentService->settingsFor($asset->id)
-                )['security_deposit']['status']->isHeld(),
-            // Echoed back so this page's own forms post to a URL that still
-            // carries the capability. It is already in the address bar; it
-            // is never journaled and never leaves this page.
-            'tracking_token' => (string) ($params['token'] ?? ''),
-            // The exchange as the renter sees it (#1966, D10): never a
-            // message of the unit to somebody else, never an internal note.
-            // Who of the unit wrote is named by their display name only
-            // (lot F) — never a surname nor an address.
-            'renter_thread' => $this->threadService?->renterThread(
-                $booking,
-                fn(array $written): array => $this->writtenAuthorNames($written, $scoutYearId)
-            ) ?? [],
-            // D5: the page names the e-mail as a way to answer only when a
-            // reply reaches the thread.
-            'replies_reach_the_thread' => $this->mailService->repliesReachTheThread($booking),
-            'renter_message_max_length' => \Modules\Rental\Service\RentalThreadService::MAX_RENTER_MESSAGE_LENGTH,
-            'renter_messages_offered' => $this->threadService !== null,
-            // Offered only when the calendar module is there to render it
-            // (§6.32); its absence simply hides the link.
-            'ics_available' => $this->icsBuilder !== null && $this->renterFeedBuilder !== null,
-            'csrf_token' => CsrfGuard::generateToken(),
-            'breadcrumb_current' => $booking->reference,
-            // The contract to sign and send back, and the one signed by
-            // both parties to download (#708, IT-16).
-            'contract' => $this->signedContractService !== null ? [
-                'sent' => $this->signedContractService->sentContract($booking->id),
-                // The contract to sign, as sent, offered for download beside
-                // the copy form (#1945) — chosen by the same rule as the
-                // route that serves it, so the page never offers a file the
-                // route would refuse.
-                'to_sign' => $this->signedContractService->contractToSign($booking),
-                'accepts_copy' => $whyNoCopy === null,
-                // Why not, said in the contract box rather than leaving it empty.
-                'why_no_copy' => $whyNoCopy,
-                // A replacement contract whose e-mail failed: no copy is
-                // taken until it reaches the renter, and the page says why.
-                'replacement_not_received' => $whyNoCopy
-                    === \Modules\Rental\Service\RentalSignedContractService::REPLACEMENT_NOT_RECEIVED
-                    ? \Modules\Rental\Service\RentalSignedContractService::REPLACEMENT_NOT_RECEIVED
-                    : null,
-                'pending' => $this->signedContractService->pendingCopy($booking->id),
-                'refused' => $this->signedContractService->lastRefusedCopy($booking->id),
-                'final' => $this->signedContractService->finalContract($booking->id),
-                // A replacement contract out for signature (#927, chantier
-                // §2.4): the copy to send is of that one. Null while none
-                // has gone — a modification in preparation is the unit's.
-                'replacement' => self::sentReplacement($this->signedContractService->replacement($booking->id)),
-            ] : null,
-        // **Not kept by anything between here and the renter.** This page
-        // carries their name, their dates and now their billing
-        // coordinates, behind a capability in the URL rather than a
-        // session — so a shared computer, a browser's back button or an
-        // intermediate cache is exactly where a copy would outlive the
-        // link. `no-store` and not `no-cache`, and the same header
-        // `SectionRosterController` and `MemberContactController` already
-        // set for the same reason.
-        ])->setHeader('Cache-Control', 'private, no-store');
+        return [
+            'sent' => $this->signedContractService->sentContract($booking->id),
+            // The contract to sign, as sent, offered for download beside
+            // the copy form (#1945) — chosen by the same rule as the
+            // route that serves it, so the page never offers a file the
+            // route would refuse.
+            'to_sign' => $this->signedContractService->contractToSign($booking),
+            'accepts_copy' => $whyNoCopy === null,
+            // Why not, said in the contract box rather than leaving it empty.
+            'why_no_copy' => $whyNoCopy,
+            // A replacement contract whose e-mail failed: no copy is
+            // taken until it reaches the renter, and the page says why.
+            'replacement_not_received' => $whyNoCopy
+                === \Modules\Rental\Service\RentalSignedContractService::REPLACEMENT_NOT_RECEIVED
+                ? \Modules\Rental\Service\RentalSignedContractService::REPLACEMENT_NOT_RECEIVED
+                : null,
+            'pending' => $this->signedContractService->pendingCopy($booking->id),
+            'refused' => $this->signedContractService->lastRefusedCopy($booking->id),
+            'final' => $this->signedContractService->finalContract($booking->id),
+            // A replacement contract out for signature (#927, chantier
+            // §2.4): the copy to send is of that one. Null while none
+            // has gone — a modification in preparation is the unit's.
+            'replacement' => self::sentReplacement($this->signedContractService->replacement($booking->id)),
+        ];
     }
 
     /**
@@ -781,10 +908,8 @@ class RentalRequestController extends AbstractController
      */
     public function saveBillingIdentity(Request $request, array $params): Response
     {
-        if (($guard = $this->guardCsrf(
-            $request,
-            '/locations/suivi/' . (int) ($params['id'] ?? 0) . '/' . (string) ($params['token'] ?? '')
-        )) !== null) {
+        $coordinates = self::trackingUrl($params, TrackingPage::COORDINATES);
+        if (($guard = $this->guardCsrf($request, $coordinates)) !== null) {
             return $guard;
         }
 
@@ -814,7 +939,7 @@ class RentalRequestController extends AbstractController
                 'Cette réservation n\'a pas eu lieu : ses coordonnées de facturation ne se modifient plus.'
             );
 
-            return $this->backToTracking($params);
+            return $this->redirect($coordinates);
         }
 
         try {
@@ -834,7 +959,7 @@ class RentalRequestController extends AbstractController
         } catch (RentalException $e) {
             FlashMessage::set('error', $e->getMessage());
 
-            return $this->backToTracking($params);
+            return $this->redirect($coordinates);
         }
 
         // The address and the VAT number are part of what a contract
@@ -853,7 +978,7 @@ class RentalRequestController extends AbstractController
 
         FlashMessage::set('success', 'Vos coordonnées de facturation ont été enregistrées.');
 
-        return $this->backToTracking($params);
+        return $this->redirect($coordinates);
     }
 
     /**
@@ -879,14 +1004,17 @@ class RentalRequestController extends AbstractController
      * text, escaped wherever it is printed; bounded in length and in
      * number per hour (`RentalThreadService`).
      *
+     * The page posts it with fetch (public/assets/js/rental-booking.js) and
+     * re-reads its thread; without JavaScript it comes back to Messages.
+     *
      * @param array<string, string> $params
      */
     public function sendMessage(Request $request, array $params): Response
     {
-        if (($guard = $this->guardCsrf(
-            $request,
-            '/locations/suivi/' . (int) ($params['id'] ?? 0) . '/' . (string) ($params['token'] ?? '')
-        )) !== null) {
+        $wantsJson = $request->getServer('HTTP_X_REQUESTED_WITH') === 'XMLHttpRequest';
+        $messages = self::trackingUrl($params, TrackingPage::MESSAGES);
+        $guard = $wantsJson ? $this->guardCsrfJson($request) : $this->guardCsrf($request, $messages);
+        if ($guard !== null) {
             return $guard;
         }
 
@@ -898,22 +1026,30 @@ class RentalRequestController extends AbstractController
             return new Response('Not Found', 404);
         }
 
-        try {
-            $this->threadService->postRenterMessage(
-                $booking,
-                (string) $request->getBody('body', ''),
-                new \DateTimeImmutable()
-            );
-            FlashMessage::set(
-                'success',
-                'Votre message a été envoyé à l\'unité. Sa réponse apparaîtra sur cette page.'
-            );
-        } catch (RentalException $e) {
-            FlashMessage::set('error', $e->getMessage());
+        $body = (string) $request->getBody('body', '');
+        $submission = MessageSubmission::of($booking->id, $request->getBody(MessageSubmission::FIELD), $body);
+        $answer = $submission->alreadyAnswered();
+        $kept = $answer !== null;
+        if ($answer === null) {
+            try {
+                $this->threadService->postRenterMessage($booking, $body, new \DateTimeImmutable());
+                $kept = true;
+                $answer = [
+                    'type' => 'success',
+                    'message' => 'Votre message a été envoyé à l\'unité. Sa réponse apparaîtra sur cette page.',
+                ];
+                $submission->answered($answer['type'], $answer['message']);
+            } catch (RentalException $e) {
+                $answer = ['type' => 'error', 'message' => $e->getMessage()];
+            }
         }
 
-        // Back on the thread, where the message now shows (lot F).
-        return $this->backToTracking($params, '#echanges');
+        if ($wantsJson) {
+            return $this->json(['success' => $kept, 'message_kept' => $kept] + $answer);
+        }
+        FlashMessage::set($answer['type'], $answer['message']);
+
+        return $this->redirect($messages);
     }
 
     /**
@@ -945,16 +1081,16 @@ class RentalRequestController extends AbstractController
     }
 
     /**
-     * Back to the renter's own page, token included — it is the only way
-     * back in, so a redirect that dropped it would lock them out of their
-     * own booking.
+     * The address of one page of the tracking space, token included — it is
+     * the only way back in, so a redirect that dropped it would lock the
+     * renter out of their own booking.
      *
      * @param array<string, string> $params
      */
-    private function backToTracking(array $params, string $fragment = ''): Response
+    private static function trackingUrl(array $params, TrackingPage $page): string
     {
-        return $this->redirect(
-            '/locations/suivi/' . (int) ($params['id'] ?? 0) . '/' . (string) ($params['token'] ?? '') . $fragment
+        return $page->url(
+            '/locations/suivi/' . (int) ($params['id'] ?? 0) . '/' . (string) ($params['token'] ?? '')
         );
     }
 

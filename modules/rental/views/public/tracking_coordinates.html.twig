@@ -1,0 +1,138 @@
+{% extends '@rental/public/_tracking_frame.html.twig' %}
+{% block tracking_content %}
+    {#
+      **The billing coordinates, corrected here** (§22.6). The public
+      request form asks them since #1944 — the contract needs the
+      address —, so this block mostly shows what the renter gave and lets
+      them fix it; a booking made before then still finds it empty and
+      completes it here. The same fields, from the same partial, and the
+      same rule: the address and the country are required.
+
+      It presents itself as a task while something is still to give,
+      and folds away once done: an open form over data somebody already
+      gave reads as data that was not saved. Since the request brings
+      the address, what is usually left is the responsible person on
+      site, which only this form asks — so the box stays open, « À
+      compléter », until they are named too (#1944 review). A manager keeps the right to correct
+      it from their side; this writes the same encrypted columns.
+    #}
+    {% if takes_billing %}
+        <div class="card mb-4{{ billing_to_complete ? ' border-primary' }}" id="facturation">
+            <h2 class="mb-0">
+                <button type="button"
+                        class="btn w-100 d-flex align-items-center gap-2 p-3 text-start{{ billing_to_complete ? '' : ' collapsed' }}"
+                        data-bs-toggle="collapse" data-bs-target="#facturation-body"
+                        aria-expanded="{{ billing_to_complete ? 'true' : 'false' }}"
+                        aria-controls="facturation-body">
+                    <span class="h5 mb-0 flex-grow-1">Vos coordonnées de facturation</span>
+                    <span class="text-body-secondary small">
+                        {{ billing_to_complete ? 'À compléter' : 'Enregistrées' }}
+                    </span>
+                    <i class="bi bi-chevron-down text-body-tertiary" aria-hidden="true"></i>
+                </button>
+            </h2>
+            <div class="collapse{{ billing_to_complete ? ' show' }}" id="facturation-body">
+                <div class="card-body pt-0">
+                    <p class="text-body-secondary small">
+                        Votre adresse et le responsable du groupe sur place figurent dans le
+                        contrat de location : sans votre adresse, il ne peut pas être établi.
+                        La raison sociale et les numéros ne servent que si votre facture doit être
+                        établie au nom d'une association ou d'une société. Tout est chiffré et
+                        n'est lu que par les gestionnaires du bien.
+                    </p>
+                    <form method="post" action="/locations/suivi/{{ booking.id }}/{{ tracking_token }}/facturation"
+                          class="row g-2">
+                        {{ csrf_field()|raw }}
+                        {% include '@rental/partials/billing_fields.html.twig' with {
+                            prefix: 'renter-billing', size: 'sm',
+                            billing: billing|merge({country: billing.country ?: 'BE'}),
+                        } only %}
+                        <div class="col-12 col-md-6">
+                            {% include 'partials/form_field.html.twig' with {
+                                field_id: 'renter-on-site-contact-name',
+                                field_name: 'on_site_contact_name',
+                                label: 'Responsable du groupe sur place',
+                                value: on_site_contact.name ?? '',
+                                maxlength: 200,
+                                help: 'Une personne majeure présente pendant tout le séjour.',
+                                size: 'sm',
+                                wrapper_class: 'mb-0',
+                            } only %}
+                        </div>
+                        <div class="col-12 col-md-6">
+                            {% include 'partials/form_field.html.twig' with {
+                                field_id: 'renter-on-site-contact-phone',
+                                field_name: 'on_site_contact_phone',
+                                label: 'Téléphone du responsable',
+                                type: 'tel',
+                                value: on_site_contact.phone ?? '',
+                                maxlength: 40,
+                                size: 'sm',
+                                wrapper_class: 'mb-0',
+                            } only %}
+                        </div>
+                        <div class="col-12">
+                            <button type="submit" class="btn btn-sm btn-outline-secondary">Enregistrer</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    {% endif %}
+
+    {#
+      The contacts and the emergency number are a confirmed booking's
+      only (#1538): the controller does not even load them before. Until
+      then the renter reaches the unit the way the page says.
+    #}
+    {% if not shows_contacts %}
+        <p class="text-body-secondary" data-renter-ask-us>
+            {% if renter_messages_offered|default(false) %}
+                Pour toute question sur votre demande, écrivez-nous dans
+                <a href="{{ tracking_url }}/messages">« Messages »</a>.
+            {% else %}
+                Pour toute question sur votre demande, répondez simplement à l'un des e-mails que vous avez
+                reçus à son sujet.
+            {% endif %}
+            Les coordonnées de vos contacts dans l'unité apparaîtront ici une fois la réservation confirmée.
+        </p>
+    {% elseif renter_contacts is not empty or emergency_phone %}
+        <div class="card">
+            <div class="card-body">
+                <h2 class="h5 mb-3">Vos contacts</h2>
+                {#
+                  Only the managers explicitly flagged as renter contacts
+                  reach this list — the filter is in SQL, never here
+                  (§6.3, §6.6). No manager's name, email or phone is ever
+                  shown on a public page.
+                #}
+                {% if renter_contacts is not empty %}
+                    {# Only above a list of managers: when the section shows
+                       nothing but the emergency number, which need not be a
+                       manager's, the sentence would be false (#708, IT-04). #}
+                    <p class="text-body-secondary small">
+                        Les personnes de l'unité qui gèrent cette location. Contactez-les pour toute question sur votre réservation.
+                    </p>
+                    <ul class="list-unstyled mb-2">
+                        {% for contact in renter_contacts %}
+                            <li class="mb-2">
+                                <strong>{{ contact.display_name }}</strong>
+                                {% if contact.email %}
+                                    <br><a href="mailto:{{ contact.email }}">{{ contact.email }}</a>
+                                {% endif %}
+                                {% if contact.phone %}
+                                    <br>{{ phone(contact.phone) }}
+                                {% endif %}
+                            </li>
+                        {% endfor %}
+                    </ul>
+                {% endif %}
+                {% if emergency_phone %}
+                    <p class="mb-0">
+                        <strong>Numéro d'urgence pendant votre séjour</strong> : {{ phone(emergency_phone) }}
+                    </p>
+                {% endif %}
+            </div>
+        </div>
+    {% endif %}
+{% endblock %}

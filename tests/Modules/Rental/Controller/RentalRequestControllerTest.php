@@ -1223,7 +1223,7 @@ class RentalRequestControllerTest extends TestCase
         $this->createAsset();
         [$bookingId, $token] = $this->submitAndTrack();
 
-        $body = (string) preg_replace('/\s+/', ' ', (string) $this->track($bookingId, $token)->getBody());
+        $body = (string) preg_replace('/\s+/', ' ', $this->space($bookingId, $token));
         $this->assertSame(1, preg_match('#<p class="mb-0" data-renter-next-step> (.*?) </p>#', $body, $match));
         $sentence = html_entity_decode($match[1], ENT_QUOTES);
 
@@ -1237,7 +1237,7 @@ class RentalRequestControllerTest extends TestCase
         $this->createAssetWithoutTariff();
         [$bookingId, $token] = $this->submitAndTrack();
 
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
 
         $this->assertStringContainsString('Tarif sur demande', $body);
         $this->assertStringContainsString('proposition de prix', $body);
@@ -1249,7 +1249,7 @@ class RentalRequestControllerTest extends TestCase
         $this->createAsset();
         [$bookingId, $token] = $this->submitAndTrack();
 
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
 
         $this->assertStringContainsString('360,00', $body);
         $this->assertStringNotContainsString('Tarif sur demande', $body);
@@ -1266,7 +1266,7 @@ class RentalRequestControllerTest extends TestCase
         [$bookingId, $token] = $this->submitAndTrack();
         $this->confirm($bookingId);
 
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
 
         $this->assertStringContainsString(
             "Les personnes de l'unité qui gèrent cette location. Contactez-les pour toute question sur votre réservation.",
@@ -1280,7 +1280,7 @@ class RentalRequestControllerTest extends TestCase
         [$bookingId, $token] = $this->submitAndTrack();
         $this->confirm($bookingId);
 
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
 
         $this->assertStringContainsString("Numéro d'urgence pendant votre séjour", $body);
         $this->assertStringNotContainsString("Les personnes de l'unité qui gèrent cette location.", $body);
@@ -1738,12 +1738,38 @@ class RentalRequestControllerTest extends TestCase
         return null;
     }
 
-    private function track(int $bookingId, string $token): \Core\Http\Response
-    {
-        return $this->controller->tracking(
-            new Request('GET', '/locations/suivi/' . $bookingId . '/' . $token, [], [], [], []),
+    private function track(
+        int $bookingId,
+        string $token,
+        \Modules\Rental\Booking\TrackingPage $page = \Modules\Rental\Booking\TrackingPage::DASHBOARD
+    ): \Core\Http\Response {
+        $path = $page->url('/locations/suivi/' . $bookingId . '/' . $token);
+        $action = match ($page) {
+            \Modules\Rental\Booking\TrackingPage::DASHBOARD => 'tracking',
+            \Modules\Rental\Booking\TrackingPage::MESSAGES => 'trackingMessages',
+            \Modules\Rental\Booking\TrackingPage::INFORMATION => 'trackingInformation',
+            \Modules\Rental\Booking\TrackingPage::COORDINATES => 'trackingCoordinates',
+        };
+
+        return $this->controller->{$action}(
+            new Request('GET', $path, [], [], [], []),
             ['id' => (string) $bookingId, 'token' => $token]
         );
+    }
+
+    /**
+     * The four pages of the tracking space, one after the other (#2003):
+     * what a test finds there is on one of them, what it does not find is
+     * on none.
+     */
+    private function space(int $bookingId, string $token): string
+    {
+        $html = '';
+        foreach (\Modules\Rental\Booking\TrackingPage::cases() as $page) {
+            $html .= (string) $this->track($bookingId, $token, $page)->getBody();
+        }
+
+        return $html;
     }
 
     /** @return array{0: int, 1: string} */
@@ -1776,7 +1802,7 @@ class RentalRequestControllerTest extends TestCase
         $this->createAsset();
         [$bookingId, $token] = $this->submitAndTrack();
 
-        $page = (string) preg_replace('/\s+/', ' ', (string) $this->track($bookingId, $token)->getBody());
+        $page = (string) preg_replace('/\s+/', ' ', $this->space($bookingId, $token));
 
         $this->assertMatchesRegularExpression(
             '/<input[^>]*name="billing_address"[^>]*value="Rue des Tilleuls 12, 1300 Wavre"/',
@@ -1797,7 +1823,7 @@ class RentalRequestControllerTest extends TestCase
         $this->createAsset();
         [$bookingId, $token] = $this->submitAndTrack();
 
-        $fresh = (string) $this->track($bookingId, $token)->getBody();
+        $fresh = $this->space($bookingId, $token);
         $this->assertStringContainsString('À compléter', $fresh);
         $this->assertStringContainsString('class="collapse show" id="facturation-body"', $fresh);
 
@@ -1808,7 +1834,7 @@ class RentalRequestControllerTest extends TestCase
             'on_site_contact_phone' => '0470 98 76 54',
         ]);
 
-        $done = (string) $this->track($bookingId, $token)->getBody();
+        $done = $this->space($bookingId, $token);
         $this->assertStringContainsString('Enregistrées', $done);
         $this->assertStringContainsString('class="collapse" id="facturation-body"', $done);
     }
@@ -1870,9 +1896,9 @@ class RentalRequestControllerTest extends TestCase
         $response = $this->postToTracking('sendMessage', $bookingId, $token, ['body' => 'Peut-on arriver à 17h ?']);
 
         $this->assertSame(302, $response->getStatusCode());
-        // Back on the thread, where the message now shows (lot F).
+        // Back on Messages, where the message now shows (#2003).
         $this->assertSame(
-            '/locations/suivi/' . $bookingId . '/' . $token . '#echanges',
+            '/locations/suivi/' . $bookingId . '/' . $token . '/messages',
             $response->getHeaders()['Location']
         );
         $this->assertSame(['Peut-on arriver à 17h ?'], $this->renterMessages($bookingId));
@@ -1976,6 +2002,162 @@ class RentalRequestControllerTest extends TestCase
             \Modules\Rental\Service\RentalThreadService::MAX_RENTER_MESSAGES_PER_HOUR,
             $this->renterMessages($bookingId)
         );
+    }
+
+    // ── The four pages, and a message sent without leaving (#2003) ──────
+
+    public function testEveryPageCarriesTheNavigationTheContextAndTheHeaders(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $this->withThread();
+        $base = '/locations/suivi/' . $bookingId . '/' . $token;
+        $reference = (string) $this->bookingRepository->findById($bookingId)?->reference;
+
+        foreach (\Modules\Rental\Booking\TrackingPage::cases() as $page) {
+            $response = $this->track($bookingId, $token, $page);
+            $body = (string) $response->getBody();
+
+            $this->assertSame(200, $response->getStatusCode(), $page->value);
+            $this->assertSame('private, no-store', $response->getHeaders()['Cache-Control'] ?? null, $page->value);
+            $this->assertStringContainsString($reference, $body);
+            $this->assertStringContainsString('Local Saint-Georges', $body);
+            foreach (\Modules\Rental\Booking\TrackingPage::cases() as $linked) {
+                $this->assertStringContainsString('href="' . $linked->url($base) . '"', $body, $page->value);
+            }
+            $this->assertSame(1, preg_match_all('/<a[^>]*aria-current="page"[^>]*>/', $body, $current));
+            $this->assertStringContainsString('href="' . $page->url($base) . '"', $current[0][0]);
+        }
+    }
+
+    public function testEveryPageRefusesAWrongTokenAnotherBookingAndAnUnknownOneAlike(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $this->withThread();
+
+        foreach (\Modules\Rental\Booking\TrackingPage::cases() as $page) {
+            $wrong = $this->track($bookingId, str_repeat('f', 64), $page);
+            $unknown = $this->track(9999, $token, $page);
+            $this->assertSame(404, $wrong->getStatusCode(), $page->value);
+            $this->assertSame(404, $unknown->getStatusCode(), $page->value);
+            $this->assertSame((string) $unknown->getBody(), (string) $wrong->getBody(), $page->value);
+        }
+    }
+
+    public function testWithoutTheThreadThereIsNoMessagesPage(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        (new \ReflectionProperty(RentalRequestController::class, 'threadService'))->setValue($this->controller, null);
+
+        $messages = \Modules\Rental\Booking\TrackingPage::MESSAGES;
+        $this->assertSame(404, $this->track($bookingId, $token, $messages)->getStatusCode());
+        $this->assertStringNotContainsString(
+            '/' . $token . '/messages',
+            (string) $this->track($bookingId, $token)->getBody()
+        );
+    }
+
+    /** Each action comes back to the page it belongs to, refused or not. */
+    public function testTheBillingFormComesBackToCoordinates(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $coordinates = '/locations/suivi/' . $bookingId . '/' . $token . '/coordonnees';
+
+        foreach ([
+            ['billing_address' => 'Rue Neuve 3, 1000 Bruxelles', 'billing_country' => 'BE'],
+            ['billing_address' => '', 'billing_country' => 'BE'],
+            ['_csrf_token' => 'forged'],
+        ] as $body) {
+            $response = $this->postToTracking('saveBillingIdentity', $bookingId, $token, $body);
+            $this->assertSame($coordinates, $response->getHeaders()['Location'] ?? null);
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private function sendAsync(int $bookingId, string $token, string $body, string $key): array
+    {
+        $response = $this->postToTracking(
+            'sendMessage',
+            $bookingId,
+            $token,
+            ['body' => $body, 'message_key' => $key],
+            async: true
+        );
+
+        return json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR);
+    }
+
+    public function testAMessageSentFromThePageIsAnsweredInJsonAndLeavesNoFlash(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $this->withThread();
+        \Core\Http\FlashMessage::get();
+
+        $data = $this->sendAsync($bookingId, $token, 'Peut-on arriver à 17h ?', str_repeat('a', 32));
+
+        $this->assertTrue($data['success']);
+        $this->assertTrue($data['message_kept']);
+        $this->assertStringContainsString('Votre message a été envoyé', $data['message']);
+        $this->assertSame(['Peut-on arriver à 17h ?'], $this->renterMessages($bookingId));
+        $this->assertNull(\Core\Http\FlashMessage::get());
+    }
+
+    /** The answer was lost and the renter tries again: kept once, said the same. */
+    public function testTheSameSubmissionSentAgainIsKeptOnce(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $this->withThread();
+        $key = str_repeat('a', 32);
+
+        $first = $this->sendAsync($bookingId, $token, 'Bonjour', $key);
+        $this->assertSame($first, $this->sendAsync($bookingId, $token, 'Bonjour', $key));
+        $this->assertSame(['Bonjour'], $this->renterMessages($bookingId));
+
+        // Other words, or the same ones written anew, are another message.
+        $this->sendAsync($bookingId, $token, 'Bonjour encore', $key);
+        $this->sendAsync($bookingId, $token, 'Bonjour', str_repeat('b', 32));
+        $this->assertCount(3, $this->renterMessages($bookingId));
+    }
+
+    public function testARefusedMessageIsNotKeptAndCanBeSentAgain(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $this->withThread();
+        $key = str_repeat('a', 32);
+
+        $refused = $this->sendAsync($bookingId, $token, str_repeat('x', 2001), $key);
+        $this->assertFalse($refused['success']);
+        $this->assertFalse($refused['message_kept']);
+        $this->assertStringContainsString('2000 caractères', $refused['message']);
+
+        $this->assertTrue($this->sendAsync($bookingId, $token, 'Plus court', $key)['message_kept']);
+        $this->assertSame(['Plus court'], $this->renterMessages($bookingId));
+    }
+
+    public function testAnAsynchronousMessageMeetsTheSameChecks(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $this->withThread();
+
+        $forged = $this->postToTracking(
+            'sendMessage',
+            $bookingId,
+            $token,
+            ['_csrf_token' => 'forged', 'body' => 'Bonjour'],
+            async: true
+        );
+        $this->assertSame(403, $forged->getStatusCode());
+        $this->assertFalse(json_decode((string) $forged->getBody(), true)['success']);
+        $wrong = $this->postToTracking('sendMessage', $bookingId, str_repeat('f', 64), ['body' => 'Bonjour'], async: true);
+        $this->assertSame(404, $wrong->getStatusCode());
+        $this->assertSame([], $this->renterMessages($bookingId));
     }
 
     /**
@@ -2082,7 +2264,7 @@ class RentalRequestControllerTest extends TestCase
             billingUnit: $booking->estimatedPrice->billingUnit
         ));
 
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
 
         $this->assertStringContainsString('Forfait négocié', $body);
         $this->assertStringContainsString('400,00', $body);
@@ -2096,7 +2278,7 @@ class RentalRequestControllerTest extends TestCase
         $this->createAsset();
         [$bookingId, $token] = $this->submitAndTrack();
 
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
 
         $arrival = new \DateTimeImmutable($this->arrival());
         $departure = new \DateTimeImmutable($this->departure());
@@ -2163,7 +2345,7 @@ class RentalRequestControllerTest extends TestCase
         [$bookingId, $token] = $this->submitAndTrack();
         $this->confirm($bookingId);
 
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
 
         // The emergency phone is for the renter of the asset and nobody else
         // — it is on this page and on no public one.
@@ -2214,7 +2396,7 @@ class RentalRequestControllerTest extends TestCase
             ));
         }
 
-        $page = (string) $this->track($bookingId, $token)->getBody();
+        $page = $this->space($bookingId, $token);
         $feed = (string) $this->feed($bookingId, $token)->getBody();
 
         foreach (['page' => $page, 'feed' => $feed] as $where => $body) {
@@ -2233,7 +2415,7 @@ class RentalRequestControllerTest extends TestCase
         [$bookingId, $token] = $this->submitAndTrack();
         $this->confirm($bookingId);
 
-        $page = (string) $this->track($bookingId, $token)->getBody();
+        $page = $this->space($bookingId, $token);
         $feed = (string) $this->feed($bookingId, $token)->getBody();
 
         $this->assertStringContainsString('Vos contacts', $page);
@@ -2385,8 +2567,13 @@ class RentalRequestControllerTest extends TestCase
     /**
      * @param array<string, string> $body
      */
-    private function postToTracking(string $action, int $bookingId, string $token, array $body): \Core\Http\Response
-    {
+    private function postToTracking(
+        string $action,
+        int $bookingId,
+        string $token,
+        array $body,
+        bool $async = false
+    ): \Core\Http\Response {
         $body['_csrf_token'] ??= CsrfGuard::generateToken();
         $_POST = $body;
 
@@ -2397,7 +2584,7 @@ class RentalRequestControllerTest extends TestCase
         };
 
         return $this->controller->{$action}(
-            new Request('POST', $path, [], $body, [], []),
+            new Request('POST', $path, [], $body, [], $async ? ['HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest'] : []),
             ['id' => (string) $bookingId, 'token' => $token]
         );
     }
@@ -2414,7 +2601,7 @@ class RentalRequestControllerTest extends TestCase
         // the tracking page is where it is completed.
         $this->bookingRepository->saveBillingIdentity($bookingId, []);
 
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
         $this->assertStringContainsString('Vos coordonnées de facturation', $body);
         $this->assertStringContainsString('À compléter', $body);
         // The country is offered as BE, as on the request form.
@@ -2438,7 +2625,7 @@ class RentalRequestControllerTest extends TestCase
         // Upper-cased on the way in by the repository both sides share.
         $this->assertSame('BE', $stored['country']);
 
-        $filled = (string) $this->track($bookingId, $token)->getBody();
+        $filled = $this->space($bookingId, $token);
         $this->assertStringContainsString('Enregistrées', $filled);
         $this->assertStringNotContainsString('À compléter', $filled);
     }
@@ -2484,7 +2671,7 @@ class RentalRequestControllerTest extends TestCase
         $this->createAsset();
         [$bookingId, $token] = $this->submitAndTrack();
 
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
 
         $this->assertStringNotContainsString('Modifier votre demande', $body);
         $this->assertStringNotContainsString("Demander l'annulation", $body);
@@ -2590,7 +2777,7 @@ class RentalRequestControllerTest extends TestCase
         $this->createAsset();
         [$bookingId, $token] = $this->submitAndTrack();
 
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
         $this->assertStringContainsString('Responsable du groupe sur place', $body);
         $this->assertStringContainsString('sans votre adresse, il ne peut pas être établi', $body);
 
@@ -2604,7 +2791,7 @@ class RentalRequestControllerTest extends TestCase
             ['name' => 'Paul Lemaire', 'phone' => '0470 98 76 54'],
             $this->bookingRepository->findOnSiteContact($bookingId)
         );
-        $this->assertStringContainsString('Paul Lemaire', (string) $this->track($bookingId, $token)->getBody());
+        $this->assertStringContainsString('Paul Lemaire', $this->space($bookingId, $token));
 
         $this->postToTracking('saveBillingIdentity', $bookingId, $token, [
             'billing_name' => 'ASBL',
@@ -2652,7 +2839,7 @@ class RentalRequestControllerTest extends TestCase
 
         $this->operationsService->addComment($booking, 1, 'Groupe difficile, surveiller la cuisine.');
 
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
 
         $this->assertStringNotContainsString('Groupe difficile', $body);
         $this->assertStringNotContainsString('surveiller la cuisine', $body);
@@ -2669,7 +2856,7 @@ class RentalRequestControllerTest extends TestCase
         $this->createAsset();
         [$bookingId, $token] = $this->submitAndTrack();
 
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
 
         $this->assertStringNotContainsString('/fichier/', $body);
         $this->assertStringNotContainsString('/file/', $body);
@@ -2682,7 +2869,7 @@ class RentalRequestControllerTest extends TestCase
         $this->createAsset();
         [$bookingId, $token] = $this->submitAndTrack();
 
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
 
         $this->assertStringContainsString('360,00', $body);
     }
@@ -2743,10 +2930,10 @@ class RentalRequestControllerTest extends TestCase
         $this->createAsset();
         [$bookingId, $token] = $this->submitAndTrack();
 
-        $this->assertStringNotContainsString('id="contrat"', (string) $this->track($bookingId, $token)->getBody());
+        $this->assertStringNotContainsString('id="contrat"', $this->space($bookingId, $token));
 
         $this->sendTheContract($bookingId);
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
 
         $this->assertStringContainsString('id="contrat"', $body);
         $this->assertStringContainsString('Envoyer ma copie signée', $body);
@@ -2769,7 +2956,7 @@ class RentalRequestControllerTest extends TestCase
         $pending = $this->signedContractService->pendingCopy($bookingId);
         $this->assertNotNull($pending);
         $this->assertSame(\Modules\Rental\Document\DocumentType::SIGNED_COPY, $pending->type);
-        $this->assertStringContainsString('est bien reçue', (string) $this->track($bookingId, $token)->getBody());
+        $this->assertStringContainsString('est bien reçue', $this->space($bookingId, $token));
     }
 
     /**
@@ -2871,7 +3058,7 @@ class RentalRequestControllerTest extends TestCase
         // In preparation, the renter sees nothing of it.
         $this->assertStringNotContainsString(
             'data-replacement-sent',
-            (string) $this->track($bookingId, $token)->getBody()
+            $this->space($bookingId, $token)
         );
 
         $this->assertTrue($this->modificationService->sendReplacementContract(
@@ -2881,13 +3068,13 @@ class RentalRequestControllerTest extends TestCase
             null,
             new \DateTimeImmutable()
         ));
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
         $this->assertStringContainsString('data-replacement-sent', $body);
         $this->assertStringContainsString('Envoyer ma copie signée', $body);
 
         $this->postSignedCopy($bookingId, $token, self::jpeg());
         $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
         $this->assertStringContainsString('data-replacement-copy-received', $body);
         $this->assertSame(
             $booking->estimatedPersons,
@@ -2949,7 +3136,7 @@ class RentalRequestControllerTest extends TestCase
             new \DateTimeImmutable()
         ));
 
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
         $this->assertStringContainsString('data-replacement-sent', $body);
         $this->assertStringContainsString('data-final-contract-in-force', $body);
         $this->assertStringContainsString('/' . $token . '/contrat-signe.pdf', $body);
@@ -2957,7 +3144,7 @@ class RentalRequestControllerTest extends TestCase
         // The e-mail failed: frozen, never received.
         $this->pdo->prepare('UPDATE rental_documents SET sent_at = NULL WHERE modification_id = ?')
             ->execute([$project->id]);
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
         $this->assertStringContainsString('data-replacement-not-received', $body);
         $this->assertStringNotContainsString('Envoyer ma copie signée', $body);
         $this->assertStringContainsString('data-final-contract-in-force', $body);
@@ -3035,7 +3222,7 @@ class RentalRequestControllerTest extends TestCase
         $this->assertSame('application/pdf', $response->getHeaders()['Content-Type'] ?? null);
         $this->assertSame('noindex', $response->getHeaders()['X-Robots-Tag'] ?? null, 'SECURITY.md §6: a capability URL is never indexed');
         $this->assertStringStartsWith('%PDF-', (string) $response->getBody());
-        $this->assertStringContainsString('Télécharger le contrat signé', (string) $this->track($bookingId, $token)->getBody());
+        $this->assertStringContainsString('Télécharger le contrat signé', $this->space($bookingId, $token));
     }
 
     // ── The contract box in the exceptional cases (#1966, lot A) ────────
@@ -3043,7 +3230,7 @@ class RentalRequestControllerTest extends TestCase
     /** The page's text with its whitespace folded, as a reader reads it. */
     private function trackedText(int $bookingId, string $token): string
     {
-        return (string) preg_replace('/\s+/', ' ', (string) $this->track($bookingId, $token)->getBody());
+        return (string) preg_replace('/\s+/', ' ', $this->space($bookingId, $token));
     }
 
     /** A contract signed by both parties on file, its e-mail sent or not. */
@@ -3208,7 +3395,7 @@ class RentalRequestControllerTest extends TestCase
         [$bookingId, $token] = $this->submitAndTrack();
 
         $this->assertSame(404, $this->downloadSent($bookingId, $token)->getStatusCode(), 'nothing sent yet');
-        $this->assertStringNotContainsString('data-contract-to-sign', (string) $this->track($bookingId, $token)->getBody());
+        $this->assertStringNotContainsString('data-contract-to-sign', $this->space($bookingId, $token));
 
         $this->sendTheContract($bookingId);
         $sent = $this->signedContractService->sentContract($bookingId);
@@ -3224,7 +3411,7 @@ class RentalRequestControllerTest extends TestCase
         );
         $this->assertGreaterThan($sent->version, $draft->version);
 
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
         $button = strpos($body, 'data-contract-to-sign');
         $this->assertNotFalse($button);
         $this->assertStringContainsString('Télécharger le contrat (PDF)', $body);
@@ -3251,7 +3438,7 @@ class RentalRequestControllerTest extends TestCase
         $this->postSignedCopy($bookingId, $token, self::jpeg());
         $pending = $this->signedContractService->pendingCopy($bookingId);
         $this->assertNotNull($pending);
-        $this->assertStringContainsString('data-contract-to-sign', (string) $this->track($bookingId, $token)->getBody());
+        $this->assertStringContainsString('data-contract-to-sign', $this->space($bookingId, $token));
         $this->assertSame($sentBytes, (string) $this->downloadSent($bookingId, $token)->getBody());
 
         // Refused: the same contract, to sign again.
@@ -3263,7 +3450,7 @@ class RentalRequestControllerTest extends TestCase
             null,
             new \DateTimeImmutable()
         ));
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
         $this->assertStringContainsString('Page 2 manquante.', $body);
         $this->assertStringContainsString('data-contract-to-sign', $body);
         $this->assertSame($sentBytes, (string) $this->downloadSent($bookingId, $token)->getBody());
@@ -3288,7 +3475,7 @@ class RentalRequestControllerTest extends TestCase
             true
         );
 
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
         $this->assertStringContainsString('Télécharger le contrat signé', $body);
         $this->assertStringNotContainsString('data-contract-to-sign', $body);
         $this->assertSame(404, $this->downloadSent($bookingId, $token)->getStatusCode());
@@ -3322,7 +3509,7 @@ class RentalRequestControllerTest extends TestCase
             new \DateTimeImmutable()
         );
         $this->assertSame(404, $this->downloadSent($bookingId, $token)->getStatusCode());
-        $this->assertStringNotContainsString('data-contract-to-sign', (string) $this->track($bookingId, $token)->getBody());
+        $this->assertStringNotContainsString('data-contract-to-sign', $this->space($bookingId, $token));
     }
 
     /**
@@ -3369,7 +3556,7 @@ class RentalRequestControllerTest extends TestCase
         $replacement = $this->signedContractService->replacement($bookingId)?->contract;
         $this->assertNotNull($replacement);
 
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
         $this->assertStringContainsString('Télécharger le nouveau contrat (PDF)', $body);
         $this->assertStringContainsString('data-final-contract-in-force', $body);
         $this->assertStringContainsString('/' . $token . '/contrat-signe.pdf', $body);
@@ -3387,7 +3574,7 @@ class RentalRequestControllerTest extends TestCase
         // Frozen, never received: nothing to sign is offered.
         $this->pdo->prepare('UPDATE rental_documents SET sent_at = NULL WHERE modification_id = ?')
             ->execute([$project->id]);
-        $body = (string) $this->track($bookingId, $token)->getBody();
+        $body = $this->space($bookingId, $token);
         $this->assertStringNotContainsString('data-contract-to-sign', $body);
         $this->assertStringContainsString('data-final-contract-in-force', $body);
         $this->assertSame(404, $this->downloadSent($bookingId, $token)->getStatusCode());

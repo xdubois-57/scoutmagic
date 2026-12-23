@@ -32,6 +32,14 @@
 //      from the same Twig template keeps one renderer and no second
 //      description of what the page says.
 //
+// A form whose words must survive a failure (« Envoyer un message », « Écrire
+// au locataire », #2003) says so with `data-retry-message`, what to say when
+// no readable answer came back; and this file tells it how its submission
+// went — `rental-booking:sending`, then `rental-booking:answered` with the
+// JSON (null without one), then `rental-booking:shown` once the panels were
+// re-read, `detail.refreshed` false when they could not be. The renter's own
+// Messages page uses the same root, forms and panels.
+//
 // Without JavaScript every form still posts, redirects and renders the
 // flash the way it always did: nothing here is load-bearing for the action
 // itself.
@@ -72,7 +80,7 @@
      * line typed in between — an inventory line saves on its own
      * (rental-inventory.js) — would be replaced by its older render.
      *
-     * @returns {Promise<void>}
+     * @returns {Promise<boolean>} whether a fresh render was put in place
      */
     function refreshPanels() {
         var page = /** @type {HTMLElement} */ (root);
@@ -87,13 +95,15 @@
         }).then(function (response) {
             return response.ok ? response.text() : null;
         }).then(function (html) {
-            if (html === null) return;
+            if (html === null) return false;
 
+            var swapped = false;
             var fresh = new DOMParser().parseFromString(html, 'text/html');
             root.querySelectorAll('[data-booking-panel]').forEach(function (panel) {
                 var name = /** @type {HTMLElement} */ (panel).dataset.bookingPanel;
                 var replacement = fresh.querySelector('[data-booking-panel="' + name + '"]');
                 if (replacement) {
+                    swapped = true;
                     // An element still saving on its own — an inventory
                     // line, rental-inventory.js — stays as it is: the
                     // render fetched here may predate its save, and would
@@ -115,10 +125,13 @@
             if (window.ScoutMagicUploadDropZone) {
                 window.ScoutMagicUploadDropZone.bind(document);
             }
+
+            return swapped;
         }).catch(function () {
             // A refresh that fails leaves the panels as they were: the
             // action itself already succeeded and was reported, and a page
             // wiped by a network hiccup would be the worse answer.
+            return false;
         }).finally(function () {
             page.removeAttribute('aria-busy');
             // Said once the panels are in: rental-inventory.js holds on to
@@ -136,6 +149,19 @@
     function readJson(response) {
         return response.json().catch(function () { return null; });
     }
+
+    /**
+     * @param {HTMLFormElement} form
+     * @param {string} name
+     * @param {any} [detail]
+     * @returns {void}
+     */
+    function tell(form, name, detail) {
+        form.dispatchEvent(new CustomEvent('rental-booking:' + name, { bubbles: true, detail: detail }));
+    }
+
+    /** Forms waiting for their answer: a second submit adds nothing. */
+    var inFlight = new WeakSet();
 
     /**
      * @param {HTMLFormElement} form
@@ -158,6 +184,13 @@
                 : form.querySelector('button[type="submit"]')
         );
 
+        var label = button?.dataset.busyLabel ? button.textContent : null;
+        if (button && label !== null) {
+            button.textContent = button.dataset.busyLabel || label;
+        }
+        inFlight.add(form);
+        tell(form, 'sending');
+
         void api.withDisabled(button, function () {
             return fetch(form.action, {
                 method: 'POST',
@@ -172,8 +205,13 @@
                 // question again, forever.
                 delete form.dataset.confirmed;
 
+                tell(form, 'answered', data);
+
                 if (data === null) {
-                    toast('L\'action n\'a pas abouti. Rechargez la page et réessayez.', 'error');
+                    toast(
+                        form.dataset.retryMessage || 'L\'action n\'a pas abouti. Rechargez la page et réessayez.',
+                        'error'
+                    );
                     // Explicit rather than a bare `return`: the other path
                     // returns refreshPanels()'s promise, and mixing the two
                     // trips the JS typecheck's noImplicitReturns.
@@ -181,10 +219,18 @@
                 }
                 toast(data.message || data.error || '', data.success ? (data.type || 'success') : 'error');
 
-                return refreshPanels();
+                return refreshPanels().then(function (refreshed) {
+                    tell(form, 'shown', { data: data, refreshed: refreshed });
+                });
             }).catch(function () {
-                toast('Erreur réseau. Rien n\'a été enregistré.', 'error');
+                tell(form, 'answered', null);
+                toast(form.dataset.retryMessage || 'Erreur réseau. Rien n\'a été enregistré.', 'error');
             });
+        }).finally(function () {
+            inFlight.delete(form);
+            if (button && label !== null) {
+                button.textContent = label;
+            }
         });
     }
 
@@ -210,6 +256,7 @@
         if (form.dataset.confirm && form.dataset.confirmed !== '1') return;
 
         e.preventDefault();
+        if (inFlight.has(form)) return;
         submitAsync(form, /** @type {HTMLElement|null} */ (/** @type {any} */ (e).submitter || null));
     });
 })();
