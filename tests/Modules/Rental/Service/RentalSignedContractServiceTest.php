@@ -2080,7 +2080,76 @@ class RentalSignedContractServiceTest extends TestCase
      */
     public function testAFileGhostscriptRanOutOfTimeOnIsNotRunAgain(): void
     {
-        $rewriter = new class ($this->storagePath . '/temp') extends PdfCompressor {
+        $rewriter = $this->timingOutGhostscript();
+        $service = $this->buildService(null, null, $rewriter);
+        $booking = $this->booking();
+        $copy = $service->receiveCopy(
+            $booking,
+            $this->asset(),
+            $this->storedPdf(\Tests\AnnotatedPdf::signatureAsAnnotation('Lu et approuve, Jeanne Martin'))
+        );
+
+        $this->assertSame('browser', $service->prepareForReview($booking, $copy->id)['state']);
+        $this->assertSame('browser', $service->prepareForReview($booking, $copy->id)['state']);
+
+        $this->assertSame(1, $rewriter->runs);
+        $fresh = $this->documentRepository->findById($copy->id);
+        $this->assertTrue($fresh?->ghostscriptTimedOut);
+        $this->assertNull($fresh->reviewSource);
+    }
+
+    /**
+     * #1995: the browser's review copy says who drew it and nothing about
+     * Ghostscript — its file gone, the original is still not run again.
+     */
+    public function testTheTimeoutMarkSurvivesTheBrowserReviewThatFollows(): void
+    {
+        $rewriter = $this->timingOutGhostscript();
+        $service = $this->buildService(null, null, $rewriter);
+        $booking = $this->booking();
+        $copy = $service->receiveCopy(
+            $booking,
+            $this->asset(),
+            $this->storedPdf(\Tests\AnnotatedPdf::signatureAsAnnotation('Lu et approuve'))
+        );
+        $service->prepareForReview($booking, $copy->id);
+        $this->keepBrowserReviewThenLoseItsFile($service, $booking, $copy);
+
+        $this->assertSame('browser', $service->prepareForReview($booking, $copy->id)['state']);
+
+        $this->assertSame(1, $rewriter->runs);
+        $this->assertSame(
+            RentalSignedContractService::REVIEW_BROWSER,
+            $this->documentRepository->findById($copy->id)?->reviewSource
+        );
+    }
+
+    /** A row written before #1995 holds the mark in `review_source`: it keeps it through a review. */
+    public function testAnOlderTimeoutMarkIsHonouredAndCarriedOver(): void
+    {
+        $rewriter = $this->timingOutGhostscript();
+        $service = $this->buildService(null, null, $rewriter);
+        $booking = $this->booking();
+        $copy = $service->receiveCopy(
+            $booking,
+            $this->asset(),
+            $this->storedPdf(\Tests\AnnotatedPdf::signatureAsAnnotation('Lu et approuve'))
+        );
+        $this->pdo->prepare('UPDATE rental_documents SET review_source = ? WHERE id = ?')
+            ->execute([RentalSignedContractService::REVIEW_GHOSTSCRIPT_TIMED_OUT, $copy->id]);
+
+        $this->assertSame('browser', $service->prepareForReview($booking, $copy->id)['state']);
+        $this->keepBrowserReviewThenLoseItsFile($service, $booking, $copy);
+        $this->assertSame('browser', $service->prepareForReview($booking, $copy->id)['state']);
+
+        $this->assertSame(0, $rewriter->runs);
+        $this->assertTrue($this->documentRepository->findById($copy->id)?->ghostscriptTimedOut);
+    }
+
+    /** A host whose Ghostscript never finishes in time, counting what it is given. */
+    private function timingOutGhostscript(): PdfCompressor
+    {
+        return new class ($this->storagePath . '/temp') extends PdfCompressor {
             public int $runs = 0;
 
             public function ghostscriptAvailable(): bool
@@ -2100,22 +2169,23 @@ class RentalSignedContractServiceTest extends TestCase
                 return true;
             }
         };
-        $service = $this->buildService(null, null, $rewriter);
-        $booking = $this->booking();
-        $copy = $service->receiveCopy(
+    }
+
+    private function keepBrowserReviewThenLoseItsFile(
+        RentalSignedContractService $service,
+        RentalBooking $booking,
+        \Modules\Rental\Document\RentalDocument $copy
+    ): void {
+        $kept = $service->keepBrowserReview(
             $booking,
-            $this->asset(),
-            $this->storedPdf(\Tests\AnnotatedPdf::signatureAsAnnotation('Lu et approuve, Jeanne Martin'))
+            $copy->id,
+            $copy->fileId,
+            \Tests\AnnotatedPdf::signatureFlattened('Lu et approuve')
         );
-
-        $this->assertSame('browser', $service->prepareForReview($booking, $copy->id)['state']);
-        $this->assertSame('browser', $service->prepareForReview($booking, $copy->id)['state']);
-
-        $this->assertSame(1, $rewriter->runs);
-        $this->assertSame(
-            RentalSignedContractService::REVIEW_GHOSTSCRIPT_TIMED_OUT,
-            $this->documentRepository->findById($copy->id)?->reviewSource
-        );
+        $file = $this->fileRepository->findById($kept['fileId']);
+        $this->assertNotNull($file);
+        unlink($this->storagePath . '/' . $file->relativePath);
+        $this->documents->releaseReadablePaths();
     }
 
     /**

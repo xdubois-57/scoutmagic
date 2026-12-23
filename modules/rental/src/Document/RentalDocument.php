@@ -92,7 +92,9 @@ final class RentalDocument
          * `RentalSignedContractService::REVIEW_*` values, null for a review
          * copy made before it.
          */
-        public readonly ?string $reviewSource = null
+        public readonly ?string $reviewSource = null,
+        /** Ghostscript ran out of time on this file, and is not run on it again (`review_gs_timed_out`). */
+        public readonly bool $ghostscriptTimedOut = false
     ) {
     }
 
