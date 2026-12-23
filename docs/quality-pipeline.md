@@ -2152,6 +2152,10 @@ nothing**:
 
 - Database-backed tests **skip** rather than fail without a server, so
   `phpunit` is green having tested none of them.
+- `Claude review` and `All checks` are defined by the pull request's own
+  copy of the workflows, so one that rewrites them can show both green with
+  no review and no test — see § The required checks are defined by the pull
+  request itself.
 - `Claude review` exits **success** when it refuses to run over a
   workflow-file mismatch, so the check is green having reviewed nothing —
   and that happens precisely on a pull request editing the reviewer. This

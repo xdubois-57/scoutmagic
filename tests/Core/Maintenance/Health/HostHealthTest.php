@@ -616,6 +616,14 @@ final class HostHealthTest extends TestCase
         );
     }
 
+    public function testACronThatRunsNoCommandIsSaidSoBesideTheBoundedWebPhp(): void
+    {
+        $line = $this->line('command_time_limit', $this->facts(cronExecution: self::cron(works: false)));
+
+        $this->assertSame(HostCheck::STATE_OK, $line->state);
+        $this->assertStringContainsString('le PHP du cron n\'en lance aucune', $line->status);
+    }
+
     public function testAMissingTimeoutUtilityIsSaidForTheWebPhp(): void
     {
         $line = $this->line('command_time_limit', $this->facts(webCommandsBounded: false));

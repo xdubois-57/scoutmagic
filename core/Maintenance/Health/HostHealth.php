@@ -416,12 +416,18 @@ final class HostHealth
             );
         }
 
+        // A cron measured as running nothing has no command to bound: say so,
+        // rather than let « nothing unbounded » read as « all bounded ».
+        $allBounded = $cron?->shellWorks === false
+            ? 'Aucune commande sans limite de temps constatée ; le PHP du cron n\'en lance aucune'
+            : 'Aucune commande sans limite de temps constatée';
+
         return new HostCheck(
             'command_time_limit',
             $label,
             $unbounded === [] ? HostCheck::STATE_OK : HostCheck::STATE_DEGRADED,
             $unbounded === []
-                ? 'Aucune commande sans limite de temps constatée'
+                ? $allBounded
                 : 'Commandes externes non bornées pour ' . implode(' et ', $unbounded)
                     . ' : l\'utilitaire « timeout » est absent',
             $consequence,
