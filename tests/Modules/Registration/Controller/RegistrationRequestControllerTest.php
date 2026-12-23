@@ -1738,16 +1738,35 @@ class RegistrationRequestControllerTest extends TestCase
         $this->assertSame(0, $this->memberEmailCount());
     }
 
-    /** The number designates somebody else since the page was shown. */
-    public function testAConfirmationForAnotherMemberShowsThePageAgain(): void
+    /** Another member, or the same one renamed by an import since the page was shown. */
+    public function testAConfirmationForAnotherIdentityShowsThePageAgain(): void
+    {
+        $id = $this->createRequest();
+        $memberId = $this->oldMember('DESK2', 'Dupont', 'Lea', '2020-06-01');
+        $shown = $this->shownFor($id, 'DESK2');
+        $this->pdo->prepare('UPDATE member_years SET first_name_encrypted = ? WHERE member_id = ?')
+            ->execute([$this->encryption->encrypt('Tom', 'member_years.first_name'), $memberId]);
+
+        $response = $this->confirmLink($id, 'DESK2', ['shown' => $shown, 'same_child' => '1']);
+
+        $this->assertStringContainsString('le membre trouvé a changé', (string) $response->getBody());
+        $this->assertStringContainsString('<td>Tom</td>', (string) $response->getBody());
+        $this->assertNothingLinked($id);
+    }
+
+    /** Linked by an import or another admin while the page was open: never moved. */
+    public function testARequestLinkedInTheMeantimeIsNotMovedToAnotherMember(): void
     {
         $id = $this->createRequest();
         $this->newMember('DESK2');
+        $shown = $this->shownFor($id, 'DESK2');
+        $first = $this->newMember('DESK3');
+        $this->requestRepository->linkToMemberAndEncode($id, $first, new \DateTimeImmutable());
 
-        $response = $this->confirmLink($id, 'DESK2', ['member_id' => '9999', 'same_child' => '1']);
+        $this->confirmLink($id, 'DESK2', ['shown' => $shown]);
 
-        $this->assertStringContainsString('un autre membre', (string) $response->getBody());
-        $this->assertNothingLinked($id);
+        $this->assertStringContainsString('déjà liée à un autre membre', \Core\Http\FlashMessage::get()['message'] ?? '');
+        $this->assertSame($first, $this->requestRepository->findById($id)->linkedMemberId);
     }
 
     public function testAMemberOfAnotherRequestIsRefusedBeforeThePage(): void
@@ -1764,11 +1783,10 @@ class RegistrationRequestControllerTest extends TestCase
     public function testConfirmingWithoutATokenLinksNothing(): void
     {
         $id = $this->createRequest();
-        $memberId = $this->newMember('DESK2');
+        $this->newMember('DESK2');
+        $shown = $this->shownFor($id, 'DESK2');
 
-        $this->postLink($id, 'link/confirm', [
-            '_csrf_token' => 'bad', 'desk_id' => 'DESK2', 'member_id' => (string) $memberId,
-        ]);
+        $this->postLink($id, 'link/confirm', ['_csrf_token' => 'bad', 'desk_id' => 'DESK2', 'shown' => $shown]);
 
         $this->assertNothingLinked($id);
     }
@@ -1800,6 +1818,7 @@ class RegistrationRequestControllerTest extends TestCase
             'one more first name' => ['Dupont', 'Léa Marie', '2020-06-01', true],
             'a hyphenated first name' => ['Dupont', 'Marie-Léa', '2020-06-01', true],
             'a second surname' => ['Dupont-Martin', 'Léa', '2020-06-01', true],
+            'a second surname, the first one split' => ['Du-pont Martin', 'Léa', '2020-06-01', true],
             'the day after' => ['Dupont', 'Léa', '2020-06-02', true],
             'the day before, the month before' => ['Dupont', 'Léa', '2020-05-31', true],
             'swapped' => ['Léa', 'Dupont', '2020-06-01', true],
@@ -1809,6 +1828,38 @@ class RegistrationRequestControllerTest extends TestCase
             'a twin' => ['Dupont', 'Tom', '2020-06-01', false],
             'another family' => ['Durand', 'Léa', '2020-06-01', false],
         ];
+    }
+
+    /** One unreadable member must not close the page, nor pass for « nobody resembles ». */
+    public function testAnUnreadableMemberLeavesThePageOpenAndSaysSo(): void
+    {
+        $id = $this->createRequest();
+        $memberId = $this->oldMember('DESK2', 'Durand', 'Tom', '2015-01-01');
+        $this->pdo->prepare('UPDATE member_years SET last_name_encrypted = ? WHERE member_id = ?')
+            ->execute([str_repeat('x', 60), $memberId]);
+
+        $response = $this->controller->show(
+            new Request('GET', "/config/inscriptions/demandes/{$id}", [], [], [], []),
+            ['id' => (string) $id]
+        );
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringContainsString('data-resemblance-unknown', (string) $response->getBody());
+    }
+
+    /** The import linked it to the same member first: the choice made here did not apply, and is not said to. */
+    public function testALinkAlreadyMadeToTheSameMemberSaysTheChoiceDidNotApply(): void
+    {
+        $id = $this->createRequest();
+        $memberId = $this->newMember('DESK2');
+        $shown = $this->shownFor($id, 'DESK2');
+        $this->requestRepository->linkToMemberAndEncode($id, $memberId, new \DateTimeImmutable());
+
+        $this->confirmLink($id, 'DESK2', ['shown' => $shown, 'addresses' => 'leave']);
+
+        $flash = \Core\Http\FlashMessage::get();
+        $this->assertSame('warning', $flash['type'] ?? null);
+        $this->assertStringContainsString('déjà liée à ce membre', $flash['message'] ?? '');
     }
 
     private function newMember(
@@ -1862,13 +1913,18 @@ class RegistrationRequestControllerTest extends TestCase
     /** @param array<string, mixed> $extra */
     private function confirmLink(int $id, string $deskId, array $extra = []): \Core\Http\Response
     {
-        $stmt = $this->pdo->prepare('SELECT id FROM members WHERE desk_id = ?');
-        $stmt->execute([$deskId]);
+        $extra['shown'] ??= $this->shownFor($id, $deskId);
 
-        return $this->postLink($id, 'link/confirm', $extra + [
-            'desk_id' => $deskId,
-            'member_id' => (string) $stmt->fetchColumn(),
-        ]);
+        return $this->postLink($id, 'link/confirm', $extra + ['desk_id' => $deskId]);
+    }
+
+    /** What the first page puts in its form about the member. */
+    private function shownFor(int $id, string $deskId): string
+    {
+        $body = (string) $this->postLink($id, 'link', ['desk_id' => $deskId])->getBody();
+        $this->assertSame(1, preg_match('/name="shown" value="([0-9a-f]{64})"/', $body, $match));
+
+        return $match[1];
     }
 
     private function memberEmailCount(): int

@@ -91,7 +91,11 @@ class ResemblingMemberFinder
         return $first->diff($second)->days <= 1;
     }
 
-    /** The same name, or one that holds every word of the other. */
+    /**
+     * The same name, or one that holds the other: every word of it, or
+     * words in a row that spell it once joined (« Du-pont » in « Dupont
+     * Martin »).
+     */
     private function namesMeet(string $a, string $b): bool
     {
         $left = $this->words($a);
@@ -100,9 +104,24 @@ class ResemblingMemberFinder
             return false;
         }
 
-        return implode('', $left) === implode('', $right)
-            || array_diff($left, $right) === []
-            || array_diff($right, $left) === [];
+        return array_diff($left, $right) === []
+            || array_diff($right, $left) === []
+            || $this->spelledWithin(implode('', $left), $right)
+            || $this->spelledWithin(implode('', $right), $left);
+    }
+
+    /** @param list<string> $words */
+    private function spelledWithin(string $name, array $words): bool
+    {
+        for ($from = 0, $count = count($words); $from < $count; $from++) {
+            for ($length = 1; $from + $length <= $count; $length++) {
+                if (implode('', array_slice($words, $from, $length)) === $name) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /** @return list<string> */

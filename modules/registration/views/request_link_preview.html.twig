@@ -56,7 +56,7 @@
                 <form method="post" action="/config/inscriptions/demandes/{{ r.id }}/link/confirm">
                     {{ csrf_field()|raw }}
                     <input type="hidden" name="desk_id" value="{{ preview.deskId }}">
-                    <input type="hidden" name="member_id" value="{{ preview.memberId }}">
+                    <input type="hidden" name="shown" value="{{ preview.fingerprint }}">
 
                     {% if preview.addresses is empty %}
                         <p data-no-address>Aucune adresse de la demande ne deviendrait une connexion sur ce membre.</p>

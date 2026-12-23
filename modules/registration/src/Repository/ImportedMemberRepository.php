@@ -71,8 +71,10 @@ class ImportedMemberRepository
     }
 
     /**
-     * Every active member of $scoutYearId with the name and birth date of
-     * that year, decrypted — bounded by one year, never every historical
+     * Every active member of $scoutYearId Desk gives a birth date for, with
+     * their name and birth date of that year, decrypted. A row without one
+     * can match nobody, so it is left out before anything of it is
+     * decrypted: an unreadable name there must stop no comparison. Bounded by one year, never every historical
      * one, and never handed to a public page (issue #2029).
      *
      * @return list<ImportedMember> in the order the database reads them
@@ -81,7 +83,8 @@ class ImportedMemberRepository
     {
         $stmt = $this->pdo->prepare(
             'SELECT id, member_id, first_name_encrypted, last_name_encrypted, birth_date_encrypted
-             FROM member_years WHERE scout_year_id = ? AND is_active = 1'
+             FROM member_years
+             WHERE scout_year_id = ? AND is_active = 1 AND birth_date_encrypted IS NOT NULL'
         );
         $stmt->execute([$scoutYearId]);
 

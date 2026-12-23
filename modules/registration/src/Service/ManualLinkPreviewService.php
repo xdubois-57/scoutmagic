@@ -57,6 +57,10 @@ class ManualLinkPreviewService
             throw new RegistrationException(self::ALREADY_LINKED);
         }
 
+        if ($request->status === RegistrationRequest::STATUS_ENCODED && $request->linkedMemberId !== $memberId) {
+            throw new RegistrationException(MigrationService::ALREADY_ENCODED);
+        }
+
         $identity = $this->importedMembers->findIdentity($memberId);
         $member = $identity['member'] ?? null;
 

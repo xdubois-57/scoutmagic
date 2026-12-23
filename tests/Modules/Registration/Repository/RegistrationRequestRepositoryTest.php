@@ -1128,9 +1128,8 @@ class RegistrationRequestRepositoryTest extends TestCase
         )['id'];
         $refused = $create(['child_last_name' => 'Dupont', 'child_first_name' => 'Léa']);
         $this->repository->updateStatus($refused, 'refused', new \DateTimeImmutable());
-        $this->pdo->exec(
-            "UPDATE registration_requests SET received_at = '2026-10-01 10:00:00' WHERE id = {$refused}"
-        );
+        $this->pdo->prepare('UPDATE registration_requests SET received_at = ? WHERE id = ?')
+            ->execute(['2026-10-01 10:00:00', $refused]);
 
         return $create(['child_last_name' => $lastName, 'child_first_name' => $firstName]);
     }

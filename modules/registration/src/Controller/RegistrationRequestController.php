@@ -22,9 +22,11 @@ use Core\Member\SectionService;
 use Core\ScoutYear\ScoutYearResolver;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
+use Core\Security\DecryptionException;
 use Core\Security\UserAccountRepository;
 use Core\Service\IntegerInput;
 use Modules\Registration\Repository\AgeBracketRepository;
+use Modules\Registration\Repository\ImportedMember;
 use Modules\Registration\Repository\RegistrationRequest;
 use Modules\Registration\Repository\RegistrationRequestRepository;
 use Modules\Registration\Service\ManualLinkPreview;
@@ -284,7 +286,8 @@ class RegistrationRequestController extends AbstractController
      * spec: "un seul chemin de code, pas deux").
      *
      * Nothing the first page said is taken on trust: the preview is read
-     * again. A member who is no longer the one shown, or a difference
+     * again. A member who is no longer as shown (another one, or renamed by
+     * an import in between: ManualLinkPreview::fingerprint()), or a difference
      * nobody confirmed, shows the page again instead of linking. The
      * addresses are taken over only on the explicit « take_over » choice,
      * and only those the page listed — one the family confirmed in between
@@ -298,11 +301,12 @@ class RegistrationRequestController extends AbstractController
             $request,
             $params,
             function (RegistrationRequest $r, ManualLinkPreview $preview) use ($request): Response {
-                if ((int) $request->getBody('member_id', '0') !== $preview->memberId) {
+                $shown = $request->getBody('shown', '');
+                if (!is_string($shown) || !hash_equals($preview->fingerprint(), $shown)) {
                     return $this->renderLinkPreview(
                         $r,
                         $preview,
-                        'Ce numéro désigne maintenant un autre membre : vérifiez à nouveau avant de lier.'
+                        'Rien n\'a été lié : le membre trouvé a changé depuis l\'affichage. Vérifiez-le à nouveau.'
                     );
                 }
                 if ($preview->needsConfirmation() && $request->getBody('same_child', '') !== '1') {
@@ -319,13 +323,19 @@ class RegistrationRequestController extends AbstractController
                         IntegerInput::idList($request->getBody('address_ids', [])) ?? []
                     ))
                     : [];
-                $this->migrationService->migrate(
+                $linked = $this->migrationService->migrate(
                     $r->id,
                     $preview->memberId,
                     AuthSession::getUserAccountId(),
                     $takenOver
                 );
-                FlashMessage::set('success', 'Demande liée au membre Desk et encodée.');
+                $linked
+                    ? FlashMessage::set('success', 'Demande liée au membre Desk et encodée.')
+                    : FlashMessage::set(
+                        'warning',
+                        'Cette demande était déjà liée à ce membre : votre choix sur les adresses n\'a pas été appliqué. '
+                            . 'Vérifiez les adresses sur la fiche du membre.'
+                    );
 
                 return $this->redirectToFiche($r->id);
             }
@@ -523,7 +533,7 @@ class RegistrationRequestController extends AbstractController
             // Members this child looks like (issue #2029), as long as the
             // request can still be accepted or linked.
             'resembling_members' => $decidable && $registrationRequest->status !== RegistrationRequest::STATUS_ENCODED
-                ? $this->resemblingMembers->find($registrationRequest)
+                ? $this->resemblingMembers($registrationRequest)
                 : [],
             // « E-mail de décision » (issue #843, IT-08): null while the
             // request holds no decision, and the block is then absent.
@@ -536,6 +546,21 @@ class RegistrationRequestController extends AbstractController
             'last_decision' => $this->lastDecision($registrationRequest),
             'csrf_token' => CsrfGuard::generateToken(),
         ];
+    }
+
+    /**
+     * Null when a member's row cannot be read: the page stays usable, and
+     * says that nothing was compared rather than showing no warning.
+     *
+     * @return list<ImportedMember>|null
+     */
+    private function resemblingMembers(RegistrationRequest $registrationRequest): ?array
+    {
+        try {
+            return $this->resemblingMembers->find($registrationRequest);
+        } catch (DecryptionException) {
+            return null;
+        }
     }
 
     /**

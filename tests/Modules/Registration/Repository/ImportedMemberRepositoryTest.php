@@ -123,6 +123,18 @@ class ImportedMemberRepositoryTest extends TestCase
         $this->assertFalse($this->repository->hasActiveMemberNamed('Dupont', 'Léa', '2019-01-01', []));
     }
 
+    /** A row without a birth date can match nobody: its unreadable name stops no comparison (#2029). */
+    public function testAnUnreadableRowWithoutABirthDateStopsNothing(): void
+    {
+        $member = $this->insertMemberYear($this->yearId, 'Abîmé', 'Sans date', null);
+        $this->pdo->prepare('UPDATE member_years SET last_name_encrypted = ? WHERE member_id = ?')
+            ->execute([str_repeat('x', 60), $member]);
+        $this->insertMemberYear($this->yearId, 'Dupont', 'Léa', '2019-01-01');
+
+        $this->assertTrue($this->repository->hasActiveMemberNamed('Dupont', 'Lea', '2019-01-01', [$this->yearId]));
+        $this->assertCount(1, $this->repository->findNameDobBlindIndexesForYear($this->yearId));
+    }
+
     /**
      * Issue #1518 — « existed before the request »: created before it was
      * filed, or on the roster of a scout year that starts before the

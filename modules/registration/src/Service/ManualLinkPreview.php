@@ -37,6 +37,25 @@ final class ManualLinkPreview
     }
 
     /**
+     * What the person linking was shown about the member: sent back with
+     * the confirmation, so that a yes given to one identity is never read
+     * as a yes to another — another member behind the number, or the same
+     * one renamed by a Desk import in between. The addresses are not part
+     * of it: they are confirmed one by one.
+     */
+    public function fingerprint(): string
+    {
+        return hash('sha256', json_encode([
+            $this->memberId,
+            $this->member?->lastName,
+            $this->member?->firstName,
+            $this->member?->birthDate,
+            $this->memberSince,
+            $this->predatesRequest,
+        ], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
+    }
+
+    /**
      * Whether the link must be confirmed explicitly, and defaults to
      * leaving the addresses behind.
      */
