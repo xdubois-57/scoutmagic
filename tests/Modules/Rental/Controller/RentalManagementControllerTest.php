@@ -8887,6 +8887,14 @@ class RentalManagementControllerTest extends TestCase
         $this->cancel($booking);
         $debit = $this->debitWithoutCommunication(250.00);
 
+        // The renter is promised none of it either.
+        $instructions = $this->paymentService->paymentInstructions(
+            $booking,
+            $this->paymentService->settingsFor($booking->assetId)
+        );
+        $this->assertSame(25000, $instructions['overpaid_cents'] ?? null);
+        $this->assertSame(0, $instructions['announced_overpaid_cents'] ?? null);
+
         $body = $this->financesPage($booking);
 
         $this->assertStringContainsString('À vérifier par un trésorier avant tout virement', $body);

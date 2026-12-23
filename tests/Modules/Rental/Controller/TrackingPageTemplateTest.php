@@ -369,6 +369,7 @@ final class TrackingPageTemplateTest extends TestCase
             ]),
             'renter_payment' => [
                 'overpaid_cents' => 0,
+                'announced_overpaid_cents' => 0,
                 'amount_cents' => 24000,
                 'communication' => '+++123/4567/89012+++',
                 'qr_data_uri' => 'data:image/png;base64,AAAA',
@@ -388,6 +389,25 @@ final class TrackingPageTemplateTest extends TestCase
         $this->assertStringNotContainsString('data:image/png', $page);
         $this->assertStringNotContainsString('+++123/4567/89012+++', $page);
         $this->assertStringContainsString('data-renter-message-form', $page);
+    }
+
+    /** Issue #2018: what rests on an unchecked manual attachment is not promised to the renter. */
+    public function testAnUncheckedSurplusIsNotPromisedToTheRenter(): void
+    {
+        $page = $this->flat($this->render(BookingStatus::CANCELLED, [
+            'next_step' => new RenterNextStep('Rien à faire de votre côté : cette réservation est annulée.'),
+            'contract' => $this->contract(['sent' => $this->document(5, DocumentType::CONTRACT, '2026-12-03')]),
+            'renter_payment' => [
+                'overpaid_cents' => 24000,
+                'announced_overpaid_cents' => 0,
+                'amount_cents' => 0,
+                'communication' => '+++123/4567/89012+++',
+                'qr_data_uri' => null,
+            ],
+        ]));
+
+        $this->assertStringContainsString("L'unité vérifie les montants reçus", html_entity_decode($page));
+        $this->assertStringNotContainsString('240,00', $page);
     }
 
     /** « Annulée » with no receivable at all: no payment box, the thread still there. */

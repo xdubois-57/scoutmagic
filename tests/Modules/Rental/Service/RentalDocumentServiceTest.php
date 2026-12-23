@@ -2236,6 +2236,7 @@ class RentalDocumentServiceTest extends TestCase
             'due_date' => null,
             'qr_data_uri' => null,
             'overpaid_cents' => 0,
+            'announced_overpaid_cents' => 0,
             'includes_security_deposit' => true,
         ]);
 
@@ -2517,6 +2518,7 @@ class RentalDocumentServiceTest extends TestCase
         $service = $this->serviceWithPayments([
             'amount_cents' => 0,
             'overpaid_cents' => 3000,
+            'announced_overpaid_cents' => 3000,
             'qr_data_uri' => self::QR_PNG,
         ]);
 

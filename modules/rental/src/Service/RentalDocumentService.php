@@ -914,11 +914,13 @@ class RentalDocumentService
         if ($instructions !== null) {
             $dueCents = (int) ($instructions['amount_cents'] ?? 0);
             $overpaidCents = (int) ($instructions['overpaid_cents'] ?? 0);
+            $announcedCents = (int) ($instructions['announced_overpaid_cents'] ?? 0);
         } else {
             // Without Finance the payments are recorded by hand, and the
             // settlement's own balance is what is left.
             $dueCents = max(0, $settlement->balanceCents);
             $overpaidCents = max(0, -$settlement->balanceCents);
+            $announcedCents = $overpaidCents;
         }
 
         if ($dueCents > 0) {
@@ -934,9 +936,12 @@ class RentalDocumentService
             return 'Restant dû : ' . Support::euros($dueCents) . ', à verser au plus tard le '
                 . $dueDate->format('d/m/Y') . $account . $communication . '.';
         }
-        if ($overpaidCents > 0) {
-            return 'Montant à rembourser au locataire (trop-perçu) : ' . Support::euros($overpaidCents)
+        if ($announcedCents > 0) {
+            return 'Montant à rembourser au locataire (trop-perçu) : ' . Support::euros($announcedCents)
                 . '. Le bailleur le rembourse ; rien n\'est à payer.';
+        }
+        if ($overpaidCents > 0) {
+            return 'Rien n\'est à payer. Le bailleur vérifie les montants reçus avant tout remboursement.';
         }
 
         return 'Rien ne reste à payer : les paiements reçus couvrent le décompte final.';
