@@ -236,6 +236,158 @@ class BnpParserTest extends TestCase
     }
 
     /**
+     * The payer's communication comes before the bank's reference in
+     * « Détails »: a payer who writes "REFERENCE BANQUE : <a reference
+     * already on the account>" must not give their line that key, or the
+     * import sets their payment aside as a duplicate (#2038).
+     */
+    public function testAReferenceWrittenByThePayerIsNotTheDuplicateKey(): void
+    {
+        $path = $this->writeCsv([
+            ['2026-', '01/12/2026', '01/12/2026', '95,00', 'EUR', 'BE00000000000001', 'Virement', 'BE00000000000002',
+             'Léa', 'Cotisation',
+             'VIREMENT COMMUNICATION : COTISATION REFERENCE BANQUE : 2612010000001 DATE VALEUR : 01/12/2026',
+             'Accepté', ''],
+            ['2026-', '02/12/2026', '02/12/2026', '150,00', 'EUR', 'BE00000000000001', 'Virement', 'BE00000000000003',
+             'Payeur', 'CAMP REFERENCE BANQUE : 2612010000001',
+             'VIREMENT COMMUNICATION : CAMP REFERENCE BANQUE : 2612010000001 REFERENCE BANQUE : 2612020000002'
+                 . ' DATE VALEUR : 02/12/2026',
+             'Accepté', ''],
+        ]);
+
+        $lines = (new BnpParser())->parse($path);
+
+        $this->assertSame('2612010000001', $lines[0]->bankReference);
+        $this->assertSame('2612020000002', $lines[1]->bankReference);
+
+        unlink($path);
+    }
+
+    /**
+     * A file whose rows name two accounts is refused: taking the first
+     * filed the second account's movements under it, with the importer's
+     * right checked on the first only (#2038).
+     */
+    public function testAFileNamingTwoAccountsIsRefused(): void
+    {
+        $path = $this->writeCsv([
+            ['2026-', '01/12/2026', '01/12/2026', '95,00', 'EUR', 'BE00000000000001', 'Virement', '', '', 'A',
+             'REFERENCE BANQUE : 1', 'Accepté', ''],
+            ['2026-', '02/12/2026', '02/12/2026', '-420,50', 'EUR', 'BE00 0000 0000 0001', 'Virement', '', '', 'B',
+             'REFERENCE BANQUE : 2', 'Accepté', ''],
+            ['2026-', '03/12/2026', '03/12/2026', '-420,50', 'EUR', 'BE00000000000009', 'Virement', '', '', 'C',
+             'REFERENCE BANQUE : 3', 'Accepté', ''],
+        ]);
+
+        foreach (['parse', 'extractAccountIbans'] as $method) {
+            try {
+                (new BnpParser())->{$method}($path);
+                $this->fail($method . ' must refuse a file naming two accounts.');
+            } catch (FinanceException $e) {
+                $this->assertSame(
+                    'Le relevé BNP porte plusieurs comptes (ligne 4) : importez un fichier par compte.',
+                    $e->getMessage()
+                );
+            }
+        }
+
+        unlink($path);
+    }
+
+    /**
+     * A value that is not a plain decimal refuses the file with its line,
+     * rather than being read as a number it may not be (#2038).
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('ambiguousAmounts')]
+    public function testAnAmountThatIsNotAPlainDecimalIsRefused(string $raw): void
+    {
+        $path = $this->writeCsv([
+            ['2026-', '01/09/2026', '01/09/2026', $raw, 'EUR', 'BE00000000000001', 'Virement', '', '', 'Test',
+             'REFERENCE BANQUE : 1', 'Accepté', ''],
+        ]);
+
+        try {
+            (new BnpParser())->parse($path);
+            $this->fail('"' . $raw . '" must refuse the file.');
+        } catch (FinanceException $e) {
+            $this->assertSame('Montant invalide dans le relevé BNP (ligne 2).', $e->getMessage());
+        } finally {
+            unlink($path);
+        }
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function ambiguousAmounts(): array
+    {
+        return [
+            'exponent' => ['1e3'],
+            'dot with three decimals' => ['1.234'],
+            'hexadecimal' => ['0x1A'],
+            'misplaced thousands' => ['12.34,50'],
+            'three decimals after a comma' => ['12,345'],
+            'two commas' => ['1,234,56'],
+            'leading plus' => ['+12,50'],
+            'empty' => [''],
+        ];
+    }
+
+    /**
+     * A day the calendar does not have refuses the file with its line;
+     * PHP alone rolls "31/02/2026" over to the 3rd of March (#2038).
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('impossibleDates')]
+    public function testADateThatDoesNotExistIsRefused(string $executionDate, string $valueDate): void
+    {
+        $path = $this->writeCsv([
+            ['2026-', '01/09/2026', '01/09/2026', '10,00', 'EUR', 'BE00000000000001', 'Virement', '', '', 'Bon',
+             'REFERENCE BANQUE : 1', 'Accepté', ''],
+            ['2026-', $executionDate, $valueDate, '10,00', 'EUR', 'BE00000000000001', 'Virement', '', '', 'Test',
+             'REFERENCE BANQUE : 2', 'Accepté', ''],
+        ]);
+
+        try {
+            (new BnpParser())->parse($path);
+            $this->fail($executionDate . ' / ' . $valueDate . ' must refuse the file.');
+        } catch (FinanceException $e) {
+            $this->assertSame('Date invalide dans le relevé BNP (ligne 3).', $e->getMessage());
+        } finally {
+            unlink($path);
+        }
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function impossibleDates(): array
+    {
+        return [
+            'february 31st' => ['31/02/2026', '31/02/2026'],
+            'month 13' => ['01/13/2026', '01/13/2026'],
+            'day zero' => ['00/09/2026', '00/09/2026'],
+            'two-digit year' => ['01/09/26', '01/09/26'],
+            'impossible value date' => ['01/09/2026', '31/09/2026'],
+        ];
+    }
+
+    /** A day written without its leading zero is still that day. */
+    public function testADayWithoutItsLeadingZeroIsStillRead(): void
+    {
+        $path = $this->writeCsv([
+            ['2026-', '1/9/2026', '3/9/2026', '10,00', 'EUR', 'BE00000000000001', 'Virement', '', '', 'Test',
+             'REFERENCE BANQUE : 1', 'Accepté', ''],
+        ]);
+
+        $line = (new BnpParser())->parse($path)[0];
+
+        $this->assertSame('2026-09-01', $line->transactionDate->format('Y-m-d'));
+        $this->assertSame('Date valeur : 3/9/2026 ; Type : Virement', $line->extraDetails);
+
+        unlink($path);
+    }
+
+    /**
      * @param array<int, array<int, string>> $rows
      */
     private function writeCsv(array $rows): string

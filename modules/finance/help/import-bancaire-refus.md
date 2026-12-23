@@ -43,6 +43,16 @@ pas été importées, et dit pourquoi :
 - **Un fichier CODA incohérent** : les mouvements d'un relevé ne mènent pas à
   son solde final. Le fichier est probablement tronqué ; exportez-le à
   nouveau.
+- **Un CSV BNP qui porte plusieurs comptes** : ce format ne donne pas de solde
+  par compte, et le site ne range pas les lignes d'un compte sous un autre.
+  Exportez un fichier par compte depuis votre banque en ligne, et importez-les
+  l'un après l'autre.
+- **Un montant ou une date illisible dans un CSV BNP** : la page nomme la ligne
+  du fichier. Un montant s'écrit `1.234,56`, `35,98` ou `35.98` ; une date,
+  `31/12/2026`. Le site refuse plutôt que deviner : `1.234` peut valoir
+  1,234 € comme 1 234 €, et un « 31/02 » n'existe pas. Si la ligne vient
+  telle quelle de la banque, exportez le fichier à nouveau sans l'ouvrir dans
+  un tableur, qui réécrit souvent montants et dates.
 
 Dans tous ces cas, **rien n'est importé**, sur aucun compte : un
 fichier entre en entier ou pas du tout.

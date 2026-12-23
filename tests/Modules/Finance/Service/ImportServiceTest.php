@@ -551,6 +551,68 @@ class ImportServiceTest extends TestCase
      * An IBAN no site account carries is set aside and named — never
      * written, and never the occasion to create an account.
      */
+    /**
+     * A real BNP export naming two accounts, the importer allowed on the
+     * first only: the file is refused and nothing is written into either.
+     * Before #2038 the parser filed every line under the first account's
+     * IBAN, so the right was checked there — and the second account's
+     * movements landed in an account they never belonged to.
+     */
+    public function testABnpFileNamingTwoAccountsIsRefusedWhateverTheImportersRights(): void
+    {
+        $this->activeAccount('Réservé', 'BE00000000000002', 'admin');
+        $path = tempnam(sys_get_temp_dir(), 'finance_bnp_') . '.csv';
+        $rows = [
+            ['Nº de séquence', "Date d'exécution", 'Date valeur', 'Montant', 'Devise du compte', 'Numéro de compte',
+             'Type de transaction', 'Contrepartie', 'Nom de la contrepartie', 'Communication', 'Détails', 'Statut',
+             'Motif du refus'],
+            ['2026-', '01/10/2026', '01/10/2026', '95,00', 'EUR', 'BE00000000000001', 'Virement', '', '', 'A',
+             'REFERENCE BANQUE : 1', 'Accepté', ''],
+            ['2026-', '02/10/2026', '02/10/2026', '-420,50', 'EUR', 'BE00000000000002', 'Virement', '', '', 'B',
+             'REFERENCE BANQUE : 2', 'Accepté', ''],
+        ];
+        $handle = fopen($path, 'w');
+        fwrite($handle, "\xEF\xBB\xBF");
+        foreach ($rows as $row) {
+            fputcsv($handle, $row, ';', '"', '\\');
+        }
+        fclose($handle);
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $statementImports = new StatementImportRepository($this->pdo);
+        $ruleEngine = new CategoryRuleEngine($this->transactionRepository, $this->categoryRuleRepository);
+        $service = new ImportService(
+            $this->pdo, $encryption, new BankStatementParserFactory(), $this->accountRepository,
+            $this->transactionRepository, $this->checkpointRepository, $statementImports, $this->fiscalYearRepository,
+            $ruleEngine, new BalanceService($this->checkpointRepository, $this->transactionRepository),
+            new ReceiptMatchingService(
+                $this->attachmentRepository, $this->transactionRepository, $this->transactionAttachmentRepository,
+                new JournalService(new JournalRepository($this->pdo))
+            ),
+            $this->bulkCategorizationService, FinanceTestHelper::allocationService($this->pdo, $encryption),
+            new FinanceJournal(new JournalService(new JournalRepository($this->pdo)))
+        );
+
+        try {
+            $service->import(
+                'bnp',
+                $path,
+                'releve.csv',
+                1000.0,
+                1,
+                fn (Account $account): bool => $account->id === $this->account->id
+            );
+            $this->fail('A BNP file naming two accounts must be refused.');
+        } catch (FinanceException $e) {
+            $this->assertStringContainsString('plusieurs comptes', $e->getMessage());
+        }
+
+        $count = $this->pdo->prepare('SELECT COUNT(*) FROM finance_transactions');
+        $count->execute();
+        $this->assertSame(0, (int) $count->fetchColumn());
+        $this->assertSame(0, $this->countStatementImports());
+        $this->assertFileDoesNotExist($path);
+    }
+
     public function testAnUnknownIbanIsSkippedAndReportedWithoutCreatingAnything(): void
     {
         $this->parserFactory->ibans = ['BE00000000000001', 'BE99999999999999'];

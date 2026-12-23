@@ -8,7 +8,6 @@ declare(strict_types=1);
 
 namespace Modules\Finance\Parser;
 
-use Core\Service\DateInput;
 use Modules\Finance\Api\FinanceException;
 use Modules\Finance\Service\IbanNormalizer;
 
@@ -25,6 +24,12 @@ use Modules\Finance\Service\IbanNormalizer;
  * "Nº de séquence" is not usable as a dedup key — BNP Fortis exports it
  * identically ("2026-") on every row. The bank's true unique per-line
  * reference is embedded inside "Détails" as "REFERENCE BANQUE : <digits>".
+ *
+ * It refuses rather than guesses (#2038): a file naming more than one
+ * account, an amount that is not a plain decimal and a date that does not
+ * exist each refuse the whole file, naming the line. A guess there files
+ * a payment under the wrong account, for the wrong amount or on the wrong
+ * day, and nothing in this format — it states no balance — would show it.
  *
  * **Changing anything here changes the reference dataset too.**
  * `tests/fixtures/reference-dataset/` holds six committed statements built to
@@ -80,7 +85,8 @@ final class BnpParser implements BankStatementParserInterface
     }
 
     /**
-     * A BNP export covers one account: its IBAN is repeated on every row.
+     * A BNP export covers one account: its IBAN is repeated on every row,
+     * and a file whose rows name two is refused (findAccountIban()).
      *
      * Normalized (uppercase, no spaces or punctuation), because
      * Service\ImportService looks the account up by the blind index of
@@ -118,17 +124,10 @@ final class BnpParser implements BankStatementParserInterface
                 continue;
             }
 
-            $dateStr = trim($row[self::COL_EXECUTION_DATE] ?? '');
-            // exact: false — the shape of the bank's own CSV is BNP's
-            // decision, not this project's, so a day it writes without a
-            // leading zero is still that day.
-            $date = DateInput::parse('!d/m/Y', $dateStr, exact: false);
-            if ($date === null) {
-                throw new FinanceException("Date invalide dans le relevé BNP : \"{$dateStr}\".");
-            }
-
             // +2: the header is line 1, and $rows counts from 0.
-            $amount = $this->parseAmount((string) ($row[self::COL_AMOUNT] ?? ''), $index + 2);
+            $line = $index + 2;
+            $date = $this->parseDate(trim($row[self::COL_EXECUTION_DATE] ?? ''), $line);
+            $amount = $this->parseAmount((string) ($row[self::COL_AMOUNT] ?? ''), $line);
 
             $communication = trim($row[self::COL_COMMUNICATION] ?? '');
             $label = $communication !== '' ? $communication : trim($row[self::COL_DETAILS] ?? '');
@@ -144,7 +143,7 @@ final class BnpParser implements BankStatementParserInterface
                 label: $label,
                 counterpartyAccount: $counterpartyAccount !== '' ? $counterpartyAccount : null,
                 counterpartyName: $counterpartyName !== '' ? $counterpartyName : null,
-                extraDetails: $this->buildExtraDetails($row, $date->format('Y-m-d'))
+                extraDetails: $this->buildExtraDetails($row, $date->format('Y-m-d'), $line)
             );
         }
 
@@ -160,14 +159,14 @@ final class BnpParser implements BankStatementParserInterface
      *
      * @param array<int, string> $row
      */
-    private function buildExtraDetails(array $row, string $executionDateStr): ?string
+    private function buildExtraDetails(array $row, string $executionDateStr, int $line): ?string
     {
         $parts = [];
 
         $valueDateRaw = trim($row[self::COL_VALUE_DATE] ?? '');
         if ($valueDateRaw !== '') {
-            $valueDate = DateInput::parse('!d/m/Y', $valueDateRaw, exact: false);
-            if ($valueDate !== null && $valueDate->format('Y-m-d') !== $executionDateStr) {
+            $valueDate = $this->parseDate($valueDateRaw, $line);
+            if ($valueDate->format('Y-m-d') !== $executionDateStr) {
                 $parts[] = 'Date valeur : ' . $valueDateRaw;
             }
         }
@@ -184,11 +183,18 @@ final class BnpParser implements BankStatementParserInterface
      * Belgian/French formatting: "." as thousands separator, "," as
      * decimal separator (e.g. "1.234,56" or plain "35,98").
      *
-     * The "." is only stripped when a "," is actually present. Stripping it
-     * unconditionally silently turned a dot-decimal "35.98" into 3598,00 €
-     * — no error, just a wrong amount, and a wrong balance checkpoint
-     * behind it. With no comma in the value, a single "." is read as the
-     * decimal separator instead.
+     * Only the shapes a bank writes are read, and anything else refuses
+     * the file (#2038), because each other reading is a guess:
+     *
+     *  - with a decimal comma, the dots are thousands separators, in groups
+     *    of three ("1.234,56");
+     *  - without one, a single "." followed by one or two digits is the
+     *    decimal point ("35.98" — stripping it once turned that into
+     *    3598,00 €), and several dots in groups of three are thousands
+     *    separators ("1.234.567");
+     *  - "1.234" is refused: a decimal point with three digits after it is
+     *    1,234 € or 1 234 €, and nothing in the file says which. So are
+     *    "1e3", "0x1A", " 12" and the like, which is_numeric() accepted.
      *
      * The refusal names the line, never the value: no amount leaves the
      * import, not even in an error message (specifications.md §48.3).
@@ -197,15 +203,13 @@ final class BnpParser implements BankStatementParserInterface
     {
         $raw = trim($raw);
 
-        if (str_contains($raw, ',')) {
+        if (preg_match('/^-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{1,2}$/', $raw) === 1) {
             $normalized = str_replace(['.', ','], ['', '.'], $raw);
+        } elseif (preg_match('/^-?\d+(?:\.\d{1,2})?$/', $raw) === 1) {
+            $normalized = $raw;
+        } elseif (preg_match('/^-?\d{1,3}(?:\.\d{3}){2,}$/', $raw) === 1) {
+            $normalized = str_replace('.', '', $raw);
         } else {
-            // No decimal comma: a lone "." is the decimal point, but
-            // several ("1.234.567") can only be thousands separators.
-            $normalized = substr_count($raw, '.') > 1 ? str_replace('.', '', $raw) : $raw;
-        }
-
-        if ($normalized === '' || !is_numeric($normalized)) {
             throw new FinanceException("Montant invalide dans le relevé BNP (ligne {$line}).");
         }
 
@@ -213,28 +217,68 @@ final class BnpParser implements BankStatementParserInterface
     }
 
     /**
-     * The first non-empty "Numéro de compte" — the column the counterparty
-     * columns (COL_COUNTERPARTY_ACCOUNT, COL_COUNTERPARTY_NAME) sit next
-     * to and must never be confused with.
+     * A day the calendar has, as d/m/Y. A day written without its leading
+     * zero is still that day — the shape of the bank's own CSV is BNP's
+     * decision, not this project's —, but a day that does not exist
+     * ("31/02/2026", which PHP rolls over to the 3rd of March) refuses the
+     * file with its line, rather than filing the payment on another day.
+     */
+    private function parseDate(string $raw, int $line): \DateTimeImmutable
+    {
+        if (preg_match('#^(\d{1,2})/(\d{1,2})/(\d{4})$#', $raw, $parts) === 1
+            && checkdate((int) $parts[2], (int) $parts[1], (int) $parts[3])
+        ) {
+            return new \DateTimeImmutable(sprintf('%04d-%02d-%02d', $parts[3], $parts[2], $parts[1]));
+        }
+
+        throw new FinanceException("Date invalide dans le relevé BNP (ligne {$line}).");
+    }
+
+    /**
+     * The one "Numéro de compte" the file's rows name — the column the
+     * counterparty columns (COL_COUNTERPARTY_ACCOUNT, COL_COUNTERPARTY_NAME)
+     * sit next to and must never be confused with.
+     *
+     * A file whose rows name two accounts is refused (#2038). Taking the
+     * first filed every movement of the second under it, and
+     * ImportService::resolveAccount() checked the importer's right on that
+     * first account only. Unlike CODA, whose statements each carry their
+     * account, this format has nothing to split the file by but the column
+     * itself: one export per account, as the bank produces them.
      *
      * @param array<int, array<int, string>> $rows
      */
     private function findAccountIban(array $rows): ?string
     {
-        foreach ($rows as $row) {
+        $found = null;
+        foreach ($rows as $index => $row) {
             $iban = IbanNormalizer::normalize($row[self::COL_ACCOUNT_NUMBER] ?? '');
-            if ($iban !== '') {
-                return $iban;
+            if ($iban === '') {
+                continue;
             }
+            if ($found !== null && $iban !== $found) {
+                $line = $index + 2;
+                throw new FinanceException(
+                    "Le relevé BNP porte plusieurs comptes (ligne {$line}) : importez un fichier par compte."
+                );
+            }
+            $found = $iban;
         }
 
-        return null;
+        return $found;
     }
 
+    /**
+     * The LAST "REFERENCE BANQUE :" of « Détails » (#2038). The payer's own
+     * communication comes before the bank's reference in that field, so a
+     * payer who writes "REFERENCE BANQUE : <a reference already on the
+     * account>" made the first occurrence theirs — and insertOrSkip() then
+     * set their payment aside as a duplicate, without a trace.
+     */
     private function extractBankReference(string $details): string
     {
-        if (preg_match('/REFERENCE BANQUE\s*:\s*(\S+)/u', $details, $matches) === 1) {
-            return $matches[1];
+        if (preg_match_all('/REFERENCE BANQUE\s*:\s*(\S+)/u', $details, $matches) > 0) {
+            return $matches[1][array_key_last($matches[1])];
         }
 
         // Not observed in real exports, but the format doesn't guarantee
