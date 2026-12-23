@@ -522,6 +522,25 @@ class MailAuthenticationResultsTest extends TestCase
         $this->assertSame($address, MailAuthenticationResults::spfVouchedAddress($headers, 'Exemple.be'));
     }
 
+    /** @return iterable<string, array{string, ?string}> */
+    public static function spfFields(): iterable
+    {
+        yield 'the envelope sender was checked' => ['identity=mailfrom; client-ip=198.51.100.7', '198.51.100.7'];
+        yield 'quoted' => ['identity="mailfrom"; client-ip="2a01:111:f40::7"', '2a01:111:f40::7'];
+        yield 'a forwarder passing for its own name' => ['identity=helo; client-ip=198.51.100.7', null];
+        yield 'said after the address' => ['client-ip=198.51.100.7; helo=x.example; identity="helo"', null];
+        yield 'an identity nobody can read' => ['identity="a b"; client-ip=198.51.100.7', null];
+        yield 'an address inside another value' => ['helo="client-ip=198.51.100.7"', null];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('spfFields')]
+    public function testOnlyAPassForTheEnvelopeSenderCounts(string $fields, ?string $address): void
+    {
+        $headers = "Return-Path: <info@exemple.be>\r\nReceived-SPF: Pass (mx.test: ok) {$fields};\r\n";
+
+        $this->assertSame($address, MailAuthenticationResults::spfVouchedAddress($headers, 'exemple.be'));
+    }
+
     public function testNoAddressWithoutHeadersOrWithoutADomainOfOurs(): void
     {
         $headers = "Return-Path: <>\r\nReceived-SPF: pass client-ip=198.51.100.7;\r\n";

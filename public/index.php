@@ -816,32 +816,10 @@ $settingService->register(
 // the seed copies and return checks that came back (issue #2016): the only
 // way to place the local PHP send, which has no host to resolve. Written by
 // the consumers that recognise those messages, never by hand.
-$settingService->register(
-    \Core\Mail\Feedback\Dmarc\ObservedSenders::SETTING_KEY,
-    '',
-    'text',
-    'Adresses d\'où partent les messages du site',
-    'Adresses IP relevées sur les messages du site revenus dans ses propres boîtes, avec leur date.',
-    null,
-    null,
-    null,
-    false,
-    58
-);
+\Core\Mail\Feedback\Dmarc\ObservedSenders::declareSetting($settingService);
 // The public DNS names of the servers the DMARC reports list (issue #2016),
 // kept by a daily task alone, so no request ever resolves them.
-$settingService->register(
-    \Core\Mail\Feedback\Dmarc\SourceNames::SETTING_KEY,
-    '',
-    'text',
-    'Noms publics des serveurs expéditeurs',
-    'Noms DNS confirmés des serveurs cités par les rapports DMARC, avec la date de chaque recherche.',
-    null,
-    null,
-    null,
-    false,
-    58
-);
+\Core\Mail\Feedback\Dmarc\SourceNames::declareSetting($settingService);
 // Whether the mailing lane also writes to the unit's seed mailboxes
 // (roadmap IT-07). Off unless somebody turns it on: a copy of every
 // mailing carries real members' data into however many boxes are

@@ -97,6 +97,25 @@ class PurgeDmarcReportsHandlerTest extends TestCase
         $this->assertSame(1, $this->scalar('SELECT COUNT(*) FROM mail_dmarc_reports'));
     }
 
+    /** The addresses the site was seen sending from are promised the same ninety days. */
+    public function testALapsedSightingIsDeletedToo(): void
+    {
+        $settings = $this->context->settings;
+        $settings->register('mail_from_address', 'info@unite.be', 'email', 'Expédition', '');
+        \Core\Mail\Feedback\Dmarc\ObservedSenders::observe(
+            $settings,
+            "Return-Path: <info@unite.be>\r\nReceived-SPF: pass (mx.test: ok) client-ip=198.51.100.7;\r\n",
+            0,
+            new \DateTimeImmutable('-91 days')
+        );
+        $key = \Core\Mail\Feedback\Dmarc\ObservedSenders::SETTING_KEY;
+        $this->assertStringContainsString('198.51.100.7', (string) $settings->get($key));
+
+        (new PurgeDmarcReportsHandler())->handle([], $this->context);
+
+        $this->assertSame('', (string) $settings->get($key));
+    }
+
     /**
      * **The window is wider than the screen's**, and deliberately: the
      * page reports on thirty days, so ninety leaves two further windows

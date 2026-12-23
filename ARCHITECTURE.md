@@ -6140,9 +6140,12 @@ when the relay that accepted them is known and the last receiving server
 wrote an SPF `pass` for the site's envelope domain together with the
 connecting address (`MailAuthenticationResults::spfVouchedAddress()`). The
 SPF half is what stops a forwarding mailbox from having the forwarder's
-address recorded as the unit's; the `Received` chain is deliberately not a
+address recorded as the unit's — a `pass` reported for the HELO name
+(`identity=helo`) does not count; the `Received` chain is deliberately not a
 fallback, a large provider's internal hops sitting on top of it with public
-addresses. A sighting stands ninety days. **Without a mailbox of the unit's
+addresses. A sighting stands ninety
+days, for the sending domain it was made under, and `PurgeDmarcReportsHandler`
+deletes it after that. **Without a mailbox of the unit's
 receiving those messages, the local send stays unrecognised**, and the page
 says so rather than guess.
 

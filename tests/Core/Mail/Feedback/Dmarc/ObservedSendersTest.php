@@ -27,7 +27,7 @@ final class ObservedSendersTest extends TestCase
     protected function setUp(): void
     {
         $this->settings = new SettingService(new SettingRepository(DatabaseTestHelper::createTestDatabase()));
-        $this->settings->register(ObservedSenders::SETTING_KEY, '', 'text', 'Vues', '', null, null, null, false, 58);
+        ObservedSenders::declareSetting($this->settings);
         $this->settings->register('mail_from_address', 'info@unite.be', 'email', 'Expédition', '');
     }
 
@@ -90,11 +90,66 @@ final class ObservedSendersTest extends TestCase
         $this->assertStringNotContainsString('198.51.100.7', $stored);
     }
 
+    /** Ninety days hold even when no message ever comes back again. */
+    public function testThePurgeDeletesWhatHasLapsedAndNothingElse(): void
+    {
+        $this->observe(self::headers('198.51.100.7'), 0);
+        $this->observe(self::headers('198.51.100.8'), 0, '2027-01-15 08:00:00');
+
+        ObservedSenders::purge($this->settings, new \DateTimeImmutable('2027-03-02 08:00:00'));
+        $stored = (string) $this->settings->get(ObservedSenders::SETTING_KEY);
+        $this->assertStringNotContainsString('198.51.100.7', $stored);
+        $this->assertStringContainsString('198.51.100.8', $stored);
+
+        ObservedSenders::purge($this->settings, new \DateTimeImmutable('2027-06-01 08:00:00'));
+        $this->assertSame('', (string) $this->settings->get(ObservedSenders::SETTING_KEY));
+    }
+
+    public function testAnotherSendingDomainStartsFromNothing(): void
+    {
+        $this->observe(self::headers('198.51.100.7'), 0);
+        $this->settings->setInternal('mail_from_address', 'info@autre.be');
+
+        $this->assertNull($this->relayFor('198.51.100.7'));
+    }
+
+    /** Two passes at once: the second must not write back the list it read before the first. */
+    public function testAnAddressWrittenMeanwhileIsNotLost(): void
+    {
+        $pdo = DatabaseTestHelper::createTestDatabase();
+        $ours = new SettingService(new SettingRepository($pdo));
+        $theirs = new SettingService(new SettingRepository($pdo));
+        $ours->register('mail_from_address', 'info@unite.be', 'email', 'Expédition', '');
+        ObservedSenders::declareSetting($ours);
+        $ours->get(ObservedSenders::SETTING_KEY);
+        $at = new \DateTimeImmutable('2026-12-01 08:00:00');
+
+        ObservedSenders::observe($theirs, self::headers('198.51.100.7'), 0, $at);
+        ObservedSenders::observe($ours, self::headers('198.51.100.8'), 3, $at);
+
+        $seen = ObservedSenders::remembered($ours);
+        $this->assertSame(0, $seen->relayFor('198.51.100.7', $at));
+        $this->assertSame(3, $seen->relayFor('198.51.100.8', $at));
+    }
+
+    /** After an update the scheduler may run before any page declares the setting. */
+    public function testASettingNobodyDeclaredYetIsStillWritten(): void
+    {
+        $settings = new SettingService(new SettingRepository(DatabaseTestHelper::createTestDatabase()));
+        $settings->register('mail_from_address', 'info@unite.be', 'email', 'Expédition', '');
+        $at = new \DateTimeImmutable('2026-12-01 08:00:00');
+
+        ObservedSenders::observe($settings, self::headers('198.51.100.7'), 0, $at);
+
+        $this->assertSame(0, ObservedSenders::remembered($settings)->relayFor('198.51.100.7', $at));
+    }
+
     public function testTheListIsBoundedAndKeepsTheLatest(): void
     {
         $rows = [];
         for ($i = 0; $i < ObservedSenders::MAX_ADDRESSES; $i++) {
-            $rows[] = ['a' => '198.51.' . intdiv($i, 250) . '.' . $i % 250, 'r' => 1, 'at' => '2026-11-30 08:00:00'];
+            $rows[] = ['a' => '198.51.' . intdiv($i, 250) . '.' . $i % 250, 'r' => 1, 'd' => 'unite.be',
+                'at' => '2026-11-30 08:00:00'];
         }
         $rows[0]['at'] = '2026-11-01 08:00:00';
         $this->settings->setInternal(ObservedSenders::SETTING_KEY, (string) json_encode($rows));
@@ -109,8 +164,8 @@ final class ObservedSendersTest extends TestCase
 
     public function testAnUnreadableReadingPlacesNobody(): void
     {
-        $noAddress = '[{"a":"x","r":0,"at":"2026-12-01 08:00:00"}]';
-        $noDate = '[{"a":"198.51.100.7","r":0}]';
+        $noAddress = '[{"a":"x","r":0,"d":"unite.be","at":"2026-12-01 08:00:00"}]';
+        $noDate = '[{"a":"198.51.100.7","r":0,"d":"unite.be"}]';
         foreach (['pas du JSON', '[1]', $noAddress, $noDate] as $raw) {
             $this->settings->setInternal(ObservedSenders::SETTING_KEY, $raw);
             $this->assertNull($this->relayFor('198.51.100.7'));

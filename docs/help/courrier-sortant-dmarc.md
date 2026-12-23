@@ -47,8 +47,9 @@ rapports ne nomment aucun destinataire, ce sont des compteurs.
 Un badge vert nomme le relais, ou l'envoi local, dont le site a la
 **preuve** qu'il se sert. Pour l'envoi local, cette preuve vient de vos
 propres messages revenus dans une boîte témoin ou par « Vérification des
-retours » : sans l'un des deux, il reste « Source non reconnue ». Ce n'est
-pas un soupçon.
+retours ». Il reste « Source non reconnue » sans l'un des deux, si la boîte
+n'indique pas l'adresse d'arrivée, ou si l'hébergeur remplace l'adresse
+d'enveloppe. Ce n'est pas un soupçon.
 
 Le **nom public** dit à qui appartient le serveur, pas que l'envoi vient
 de vous.
@@ -62,7 +63,7 @@ fournisseur annoncé. « Envoyé depuis » donne le domaine prouvé. Un rapport 
 **échouent** à DMARC ; chacun garde sa propre politique. Regardez donc la
 colonne « Non authentifiés » :
 
-- **sur un serveur reconnu**, ce sont vos messages : corrigez leur SPF ou
+- **sur un serveur reconnu**, ce sont sans doute vos messages : corrigez leur SPF ou
   leur DKIM avant de durcir ;
 - **sur une source non reconnue**, c'est souvent une usurpation, parfois un
   outil de l'unité mal configuré.

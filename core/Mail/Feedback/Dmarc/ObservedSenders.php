@@ -64,22 +64,56 @@ final class ObservedSenders
 
     /**
      * How many addresses are kept, the latest first. A large relay sends
-     * from dozens; at some eighty bytes each this stays far inside the
+     * from dozens; at some hundred bytes each this stays far inside the
      * setting's 65 535.
      */
     public const MAX_ADDRESSES = 200;
 
     /**
-     * @param array<string, array{relay: int, at: \DateTimeImmutable}> $sightings
+     * @param array<string, array{relay: int, domain: string, at: \DateTimeImmutable}> $sightings
      *        by packed address, prefixed so PHP never turns a key into an int
      */
     private function __construct(private array $sightings)
     {
     }
 
+    /**
+     * The one declaration of the setting. {@see self::observe()} makes it
+     * too: after an update the scheduler can run before any page does, and
+     * a write to a setting nobody declared is refused.
+     */
+    public static function declareSetting(SettingService $settings): void
+    {
+        $settings->register(
+            self::SETTING_KEY,
+            '',
+            'text',
+            'Adresses d\'où partent les messages du site',
+            'Adresses IP relevées sur les messages du site revenus dans ses propres boîtes, avec leur date.',
+            null,
+            null,
+            null,
+            false,
+            58
+        );
+    }
+
+    /**
+     * What was seen for the domain the site sends under TODAY: a sighting
+     * vouched for the domain it was made under, and says nothing once the
+     * site writes from another.
+     */
     public static function remembered(SettingService $settings): self
     {
-        $decoded = json_decode((string) ($settings->get(self::SETTING_KEY) ?? ''), true);
+        return self::decode(
+            (string) ($settings->get(self::SETTING_KEY) ?? ''),
+            MailIdentity::fromSettings($settings)->spfDomain()
+        );
+    }
+
+    private static function decode(string $stored, string $domain): self
+    {
+        $decoded = json_decode($stored, true);
         $sightings = [];
 
         foreach (is_array($decoded) ? $decoded : [] as $row) {
@@ -89,12 +123,46 @@ final class ObservedSenders
 
             $at = DateInput::fromStorage(is_string($row['at'] ?? null) ? $row['at'] : null);
             $key = self::key($row['a']);
-            if ($at !== null && $key !== null) {
-                $sightings[$key] = ['relay' => $row['r'], 'at' => $at];
+            if ($at !== null && $key !== null && ($row['d'] ?? null) === $domain) {
+                $sightings[$key] = ['relay' => $row['r'], 'domain' => $domain, 'at' => $at];
             }
         }
 
         return new self($sightings);
+    }
+
+    /**
+     * Delete what is past its ninety days, whether or not another message
+     * ever comes back: {@see Task\PurgeDmarcReportsHandler} runs it daily.
+     */
+    public static function purge(SettingService $settings, ?\DateTimeImmutable $now = null): void
+    {
+        self::rewrite($settings, $now ?? new \DateTimeImmutable(), static function (self $observed): void {
+            // Rewriting is what drops the expired ones.
+        });
+    }
+
+    /**
+     * Read, change and write back under the row's lock, never through the
+     * settings cache: two passes recording different messages at once must
+     * not lose each other's address.
+     *
+     * @param callable(self): void $change
+     */
+    private static function rewrite(SettingService $settings, \DateTimeImmutable $now, callable $change): void
+    {
+        $domain = MailIdentity::fromSettings($settings)->spfDomain();
+
+        $settings->transactionally(static function () use ($settings, $now, $change, $domain): void {
+            $stored = $settings->lockedValue(self::SETTING_KEY);
+            $observed = self::decode($stored, $domain);
+            $change($observed);
+            $kept = $observed->encode($now);
+
+            if ($kept !== $stored) {
+                $settings->setInternal(self::SETTING_KEY, $kept);
+            }
+        });
     }
 
     /**
@@ -119,19 +187,18 @@ final class ObservedSenders
         }
 
         try {
-            $address = MailAuthenticationResults::spfVouchedAddress(
-                $rawHeaders,
-                MailIdentity::fromSettings($settings)->spfDomain()
-            );
+            $domain = MailIdentity::fromSettings($settings)->spfDomain();
+            $address = MailAuthenticationResults::spfVouchedAddress($rawHeaders, $domain);
             $key = $address === null ? null : self::key($address);
             if ($address === null || $key === null) {
                 return;
             }
 
             $now ??= new \DateTimeImmutable();
-            $observed = self::remembered($settings);
-            $observed->sightings[$key] = ['relay' => $relayId, 'at' => $now];
-            $observed->store($settings, $now);
+            self::declareSetting($settings);
+            self::rewrite($settings, $now, static function (self $observed) use ($key, $relayId, $domain, $now): void {
+                $observed->sightings[$key] = ['relay' => $relayId, 'domain' => $domain, 'at' => $now];
+            });
         } catch (\Throwable) {
             // Not recorded: the source stays « non reconnue » until the next
             // message says it again.
@@ -149,7 +216,7 @@ final class ObservedSenders
         return $sighting['relay'];
     }
 
-    private function store(SettingService $settings, \DateTimeImmutable $now): void
+    private function encode(\DateTimeImmutable $now): string
     {
         $cut = self::cut($now);
         $kept = array_filter($this->sightings, static fn(array $sighting): bool => $sighting['at'] >= $cut);
@@ -160,11 +227,12 @@ final class ObservedSenders
             $rows[] = [
                 'a' => (string) inet_ntop((string) hex2bin(substr($key, 1))),
                 'r' => $sighting['relay'],
+                'd' => $sighting['domain'],
                 'at' => $sighting['at']->format('Y-m-d H:i:s'),
             ];
         }
 
-        $settings->setInternal(self::SETTING_KEY, json_encode($rows, JSON_THROW_ON_ERROR));
+        return $rows === [] ? '' : json_encode($rows, JSON_THROW_ON_ERROR);
     }
 
     private static function cut(\DateTimeImmutable $now): \DateTimeImmutable

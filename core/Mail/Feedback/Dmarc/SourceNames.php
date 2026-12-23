@@ -82,6 +82,23 @@ final class SourceNames
     {
     }
 
+    /** The one declaration of the setting; {@see self::refresh()} makes it too, the scheduler may run first. */
+    public static function declareSetting(SettingService $settings): void
+    {
+        $settings->register(
+            self::SETTING_KEY,
+            '',
+            'text',
+            'Noms publics des serveurs expéditeurs',
+            'Noms DNS confirmés des serveurs cités par les rapports DMARC, avec la date de chaque recherche.',
+            null,
+            null,
+            null,
+            false,
+            58
+        );
+    }
+
     public static function remembered(SettingService $settings): self
     {
         $decoded = json_decode((string) ($settings->get(self::SETTING_KEY) ?? ''), true);
@@ -130,6 +147,7 @@ final class SourceNames
         float $budgetSeconds,
         ?\DateTimeImmutable $now = null
     ): array {
+        self::declareSetting($settings);
         $now ??= new \DateTimeImmutable();
         $known = self::remembered($settings);
         $deadline = microtime(true) + $budgetSeconds;

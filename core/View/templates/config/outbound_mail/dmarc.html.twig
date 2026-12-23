@@ -54,7 +54,9 @@
                     Sur les {{ window_days }} derniers jours. Un serveur est <strong>reconnu</strong> quand
                     ce site a la preuve qu'il s'en sert : c'est l'adresse d'un de vos relais, ou celle
                     d'où sont arrivés des messages du site revenus dans vos propres boîtes (boîtes témoins,
-                    vérification des retours) — seul moyen de reconnaître l'envoi local. Tous les autres sont
+                    vérification des retours) — seul moyen de reconnaître l'envoi local, et
+                    il échoue si la boîte n'indique pas l'adresse d'arrivée ou si votre hébergeur remplace
+                    l'adresse d'enveloppe. Tous les autres sont
                     des <strong>sources non reconnues</strong> : nous n'en savons pas plus, ce qui n'est pas
                     un soupçon. Le nom public ou l'<code>include:</code> de votre SPF qui s'affiche alors
                     dit à qui appartient le serveur, pas que l'envoi vient de vous.
