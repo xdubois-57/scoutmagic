@@ -214,7 +214,8 @@ class MassMailPageTest extends TestCase
             new AudienceImportService(
                 $this->audienceRepository,
                 new MemberResolutionRepository($this->pdo, $encryption),
-                new JournalService(new JournalRepository($this->pdo))
+                new JournalService(new JournalRepository($this->pdo)),
+                \Tests\Modules\MassMail\MassMailAccessFactory::create($this->pdo, $encryption, $sectionService)
             ),
             $this->listBlockService
         );

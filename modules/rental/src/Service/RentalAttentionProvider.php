@@ -15,7 +15,10 @@ use Core\Config\SettingService;
 use Core\Service\DateInput;
 use Modules\Rental\Booking\BookingPage;
 use Modules\Rental\Booking\BookingStatus;
+use Core\View\EditableContentService;
+use Modules\Rental\Document\DocumentType;
 use Modules\Rental\Document\Landlord;
+use Modules\Rental\Document\PlainIban;
 use Modules\Rental\Repository\RentalAsset;
 use Modules\Rental\Repository\RentalAssetRepository;
 use Modules\Rental\Repository\RentalBookingRepository;
@@ -30,6 +33,8 @@ use Modules\Rental\Repository\RentalStayRepository;
  *   print « — » where it belongs. Until now that warning only appeared on
  *   a booking's Documents tab and when a document was generated, which is
  *   to say once a renter was already waiting for the paper;
+ * - **a contract or invoice template stating another IBAN** than the
+ *   asset's account (issue #1921), for as long as it does;
  * - **a compliance entry already expired**. Only expired: the register's
  *   own reminder (`RentalComplianceService::dueForReminder()`) already
  *   speaks up before the date, and a point before it would say the same
@@ -50,6 +55,15 @@ use Modules\Rental\Repository\RentalStayRepository;
  */
 class RentalAttentionProvider implements AttentionPointProvider
 {
+    private const FOREIGN_IBAN = "Ce gabarit écrit un IBAN qui n'est pas celui du compte choisi pour ce bien : "
+        . 'les locataires suivants paieraient ailleurs. Remplacez-le par le champ « IBAN », ou choisissez le bon '
+        . 'compte dans les réglages du bien.';
+
+    /** No account chosen, or one deactivated in Finance: there is nothing to compare with. */
+    private const UNCHECKABLE_IBAN = "Ce gabarit écrit un IBAN alors qu'aucun compte bancaire actif n'est choisi "
+        . "pour ce bien : il ne peut pas être vérifié. Choisissez un compte actif dans les réglages du bien, puis "
+        . 'remplacez-le par le champ « IBAN ».';
+
     /** Longer than this, an automatic hold is worth a manager's look (issue #1114). */
     public const LONG_AUTOMATIC_HOLD_NIGHTS = 14;
 
@@ -60,7 +74,10 @@ class RentalAttentionProvider implements AttentionPointProvider
         /** Null leaves the damages out (a caller without the stay features). */
         private ?RentalStayRepository $stay = null,
         /** Null leaves the long automatic holds out. */
-        private ?RentalBookingRepository $bookings = null
+        private ?RentalBookingRepository $bookings = null,
+        /** Both null leave the templates' IBANs out. */
+        private ?EditableContentService $editableContent = null,
+        private ?RentalPaymentService $payments = null
     ) {
     }
 
@@ -81,10 +98,48 @@ class RentalAttentionProvider implements AttentionPointProvider
 
         return array_merge(
             $this->missingLandlordAddresses($assets),
+            $this->foreignTemplateIbans($assets),
             $this->expiredCompliance($assets),
             $this->longAssessments($assets),
             $this->longAutomaticHolds($assets)
         );
+    }
+
+    /**
+     * @param array<int, RentalAsset> $assets
+     * @return AttentionPoint[]
+     */
+    private function foreignTemplateIbans(array $assets): array
+    {
+        if ($this->editableContent === null || $this->payments === null) {
+            return [];
+        }
+
+        $points = [];
+        foreach ($assets as $asset) {
+            foreach ([DocumentType::CONTRACT, DocumentType::INVOICE] as $type) {
+                $html = (string) $this->editableContent->get($type->templateKey($asset->id), '');
+                // The account is read only when a number is written at all.
+                if (PlainIban::foundIn($html) === []) {
+                    continue;
+                }
+                $accountIban = $this->payments->accountIbanFor($asset->id);
+                if (!PlainIban::statesAnotherThan($html, $accountIban)) {
+                    continue;
+                }
+                $points[] = new AttentionPoint(
+                    title: ($accountIban === null ? 'IBAN à vérifier' : 'Autre IBAN') . ' dans le gabarit « '
+                        . $type->label() . ' » de « ' . $asset->name . ' »',
+                    why: $accountIban === null ? self::UNCHECKABLE_IBAN : self::FOREIGN_IBAN,
+                    actionLabel: 'Relire le gabarit',
+                    actionUrl: '/mes-locations/' . rawurlencode($asset->slug) . '/gabarits/'
+                        . ($type === DocumentType::CONTRACT ? 'contrat' : 'facture'),
+                    severity: AttentionPoint::SEVERITY_URGENT
+                );
+            }
+        }
+
+        return $points;
     }
 
     /**

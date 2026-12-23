@@ -58,6 +58,67 @@ class RentalAttentionProviderTest extends TestCase
         );
     }
 
+    public function testATemplateStatingAnotherIbanIsAPointUntilItIsCorrected(): void
+    {
+        $assetId = $this->asset('Local', 'local');
+        $content = new \Core\View\EditableContentService(new \Core\View\EditableContentRepository($this->pdo));
+        $key = \Modules\Rental\Document\DocumentType::CONTRACT->templateKey($assetId);
+        $payments = $this->createStub(\Modules\Rental\Service\RentalPaymentService::class);
+        $payments->method('accountIbanFor')->willReturn('BE71096123456769');
+        $provider = new RentalAttentionProvider(
+            $this->assets,
+            $this->compliance,
+            $this->settings,
+            null,
+            null,
+            $content,
+            $payments
+        );
+        $titles = static fn(): array => array_values(array_filter(
+            array_map(static fn(AttentionPoint $p): string => $p->title, $provider->collect(1)),
+            static fn(string $title): bool => str_contains($title, 'IBAN')
+        ));
+
+        $content->set($key, '<p>BE68 5390 0754 7034</p>', 'rich_text', 1);
+        $this->assertSame(['Autre IBAN dans le gabarit « Contrat » de « Local »'], $titles());
+
+        $content->set($key, '<p>{{ iban }}</p>', 'rich_text', 1);
+        $this->assertSame([], $titles());
+    }
+
+    /** No account chosen, or a deactivated one: the alert stays and says so (issue #1921). */
+    public function testAWrittenIbanWithNoActiveAccountIsSaidToBeUncheckable(): void
+    {
+        $assetId = $this->asset('Local', 'local');
+        $content = new \Core\View\EditableContentService(new \Core\View\EditableContentRepository($this->pdo));
+        $content->set(
+            \Modules\Rental\Document\DocumentType::CONTRACT->templateKey($assetId),
+            '<p>BE68 5390 0754 7034</p>',
+            'rich_text',
+            1
+        );
+        $payments = $this->createStub(\Modules\Rental\Service\RentalPaymentService::class);
+        $payments->method('accountIbanFor')->willReturn(null);
+        $provider = new RentalAttentionProvider(
+            $this->assets,
+            $this->compliance,
+            $this->settings,
+            null,
+            null,
+            $content,
+            $payments
+        );
+
+        $points = array_values(array_filter(
+            $provider->collect(1),
+            static fn(AttentionPoint $p): bool => str_contains($p->title, 'IBAN')
+        ));
+
+        $this->assertCount(1, $points);
+        $this->assertSame('IBAN à vérifier dans le gabarit « Contrat » de « Local »', $points[0]->title);
+        $this->assertStringContainsString('aucun compte bancaire actif', $points[0]->why);
+    }
+
     private function asset(string $name, string $slug): int
     {
         return $this->assets->create('Local', $name, $slug, 20, 1, null, null, null, true);

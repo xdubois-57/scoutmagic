@@ -51,21 +51,36 @@ class AudienceImportService
      */
     public const MAX_ROWS = 5000;
 
+    /**
+     * Above this many members, the journal line keeps the counts alone: it
+     * is an audit entry, not a copy of the file.
+     */
+    public const MAX_JOURNALED_MEMBER_IDS = 500;
+
     private const TIERS_ALIASES = ['tiers', 'identifiantdesk'];
     private const EMAIL_ALIASES = ['email', 'emails', 'contact', 'adresseemail', 'courriel'];
 
     public function __construct(
         private AudienceRepository $audienceRepository,
         private MemberResolutionRepository $memberResolutionRepository,
-        private JournalService $journalService
+        private JournalService $journalService,
+        private MassMailAccessService $accessService
     ) {
     }
 
     /**
+     * @param string|null $importerEmail whose sections the « Tiers » rows are measured against
+     * @param bool $importerMayTargetAnyone a chef d'unité or above: naming members outside
+     *     their sections is their job, so only former members raise the journal line
      * @throws AudienceImportException when the file is refused — nothing is stored in that case
      */
-    public function import(string $filePath, string $originalFilename, ?int $createdBy): AudienceImportResult
-    {
+    public function import(
+        string $filePath,
+        string $originalFilename,
+        ?int $createdBy,
+        ?string $importerEmail,
+        bool $importerMayTargetAnyone = false
+    ): AudienceImportResult {
         [$sheetName, $rows] = $this->readFirstSheet($filePath);
 
         if ($rows === []) {
@@ -176,16 +191,21 @@ class AudienceImportService
             );
         }
 
+        $tiers = $this->tiersTrace($resolved, $importerEmail);
+        $unusual = $tiers['former_member_count']
+            + ($importerMayTargetAnyone ? 0 : $tiers['outside_sections_count']);
         $this->journalService->log(
             'mass_mail',
             'audience_imported',
-            'info',
+            // Not a refusal and no notification: a line that stands out for
+            // whoever reads the journal (issue #1921).
+            $unusual > 0 ? 'warning' : 'info',
             'Audience de publipostage importée depuis un fichier Excel',
             [
                 'audience_id' => $audienceId,
                 'row_count' => count($resolved),
-                'column_count' => count($columns)
-            ],
+                'column_count' => count($columns),
+            ] + $tiers,
             $createdBy
         );
 
@@ -199,6 +219,45 @@ class AudienceImportService
                 self::rowWarnings($ignoredEmailLines, $repeatedInCell)
             )
         );
+    }
+
+    /**
+     * Which member records this file looked up by « Tiers »: a Tiers
+     * reaches any member, former ones included (#1541), and the preview
+     * shows their name and addresses even if the draft is then abandoned.
+     * Internal ids only — never a name, an address or a Desk number.
+     *
+     * `outside_sections_count` counts every member who is not, this year, in
+     * a section the importer staffs — former members included, who are in
+     * none.
+     *
+     * @param array<int, array{line: int, member_id: ?int, email: ?string, data: array<string, string>}> $resolved
+     * @return array{tiers_row_count: int, outside_sections_count: int, former_member_count: int,
+     *     member_ids?: int[]}
+     */
+    private function tiersTrace(array $resolved, ?string $importerEmail): array
+    {
+        $tiersRows = array_values(array_filter(array_column($resolved, 'member_id')));
+        $memberIds = array_values(array_unique($tiersRows));
+        $trace = ['tiers_row_count' => count($tiersRows), 'outside_sections_count' => 0, 'former_member_count' => 0];
+        if ($memberIds === []) {
+            return $trace;
+        }
+
+        $yearId = $this->accessService->authorizationYearId();
+        $sectionIds = $importerEmail === null || $importerEmail === ''
+            ? []
+            : $this->accessService->getUserSectionIds($importerEmail, $yearId);
+        $active = $this->memberResolutionRepository->activeAmong($memberIds, $yearId);
+        $own = $this->memberResolutionRepository->inSectionsAmong($memberIds, $sectionIds, $yearId);
+
+        $trace['outside_sections_count'] = count($memberIds) - count($own);
+        $trace['former_member_count'] = count($memberIds) - count($active);
+        if (count($memberIds) <= self::MAX_JOURNALED_MEMBER_IDS) {
+            $trace['member_ids'] = $memberIds;
+        }
+
+        return $trace;
     }
 
     /**

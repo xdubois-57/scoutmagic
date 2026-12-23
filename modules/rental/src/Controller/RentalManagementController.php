@@ -53,6 +53,7 @@ use Modules\Rental\Document\AssetPresentation;
 use Modules\Rental\Document\DocumentKeywords;
 use Modules\Rental\Document\DocumentType;
 use Modules\Rental\Document\StandardTemplates;
+use Modules\Rental\Document\TemplateDiff;
 use Modules\Rental\Payment\DepositMode;
 use Modules\Rental\Payment\PaymentSettings;
 use Modules\Rental\Reminder\ReminderKind;
@@ -3331,6 +3332,7 @@ class RentalManagementController extends AbstractController
                     ? 'Modèle standard'
                     : 'Personnalisé',
                 'since' => null,
+                'has_previous' => $this->documentService->previousTemplate($asset, $type) !== null,
                 'has_unknown_keywords' => DocumentKeywords::unknownIn($body) !== [],
             ];
         }
@@ -3433,9 +3435,35 @@ class RentalManagementController extends AbstractController
             'unknown_keywords' => DocumentKeywords::unknownIn($body),
             'keywords' => DocumentKeywords::catalogue(),
             'vat_note' => $asset->vatExemptionNote,
+            'previous_version' => $this->previousTemplateContext($asset, $type, $body),
             'csrf_token' => CsrfGuard::generateToken(),
             'nav_page' => 'templates',
         ]);
+    }
+
+    /**
+     * The wording before the last change (issue #1921). Every manager is told
+     * that it exists, and from when and whom; only the Staff d'U reads it.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function previousTemplateContext(RentalAsset $asset, DocumentType $type, string $current): ?array
+    {
+        $previous = $this->documentService?->previousTemplate($asset, $type);
+        if ($previous === null) {
+            return null;
+        }
+
+        $readable = $this->authorizationService->hasUnitWideAuthority(AuthSession::getEmail(), $this->scoutYearId());
+        $row = $this->decorateWithAuthors([$previous], 'replaced_by_member_id', 'replaced_by_account_id')[0];
+
+        return [
+            'replaced_at' => $previous['replaced_at'],
+            'author_name' => $row['author_name'],
+            'readable' => $readable,
+            'body' => $readable ? $previous['body_html'] : null,
+            'diff' => $readable ? TemplateDiff::lines($previous['body_html'], $current) : [],
+        ];
     }
 
     /**

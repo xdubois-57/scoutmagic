@@ -1150,6 +1150,27 @@ CREATE TABLE IF NOT EXISTS rental_documents (
 
 
 -- ─────────────────────────────────────────────────────────────────────
+-- The previous wording of an asset's template (issue #1921)
+-- ─────────────────────────────────────────────────────────────────────
+--
+-- ONE version per asset and document type: the text as it stood before the
+-- last change. The template in force stays in `editable_contents`; this is
+-- what lets the Staff d'U read what it said before.
+CREATE TABLE IF NOT EXISTS rental_template_versions (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    asset_id INT UNSIGNED NOT NULL,
+    document_type VARCHAR(30) NOT NULL,
+    body_html MEDIUMTEXT NOT NULL,
+    replaced_at DATETIME NOT NULL,
+    replaced_by_member_id INT UNSIGNED NULL,
+    replaced_by_account_id INT UNSIGNED NULL,
+
+    UNIQUE KEY uniq_rental_template_versions (asset_id, document_type),
+    CONSTRAINT fk_rental_template_versions_asset
+        FOREIGN KEY (asset_id) REFERENCES rental_assets (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ─────────────────────────────────────────────────────────────────────
 -- The booking's own copy of a document template (§6.25, level 2)
 -- ─────────────────────────────────────────────────────────────────────
 --
