@@ -259,6 +259,44 @@ final class DetachedCredentialsServiceTest extends TestCase
         $this->assertTrue($this->accounts->hasPassword($this->accountId));
     }
 
+    /** One account failing at every pass neither stops the others nor starts their delay over. */
+    public function testAnAccountThatKeepsFailingDoesNotHoldTheOthersBack(): void
+    {
+        $this->import('2026-09-20 10:00:00');
+        $failing = $this->accountId;
+        $this->accountId = $this->accounts->create('autre@example.be')->id;
+        $this->accounts->updatePasswordHash($this->accountId, password_hash('Ancien1!', PASSWORD_DEFAULT));
+        $this->accounts = new class ($this->pdo, $this->encryption, $failing) extends UserAccountRepository {
+            public function __construct(\PDO $pdo, EncryptionService $encryption, private int $failing)
+            {
+                parent::__construct($pdo, $encryption);
+            }
+
+            public function setUnreferencedSince(int $id, ?\DateTimeImmutable $since): void
+            {
+                if ($id === $this->failing) {
+                    throw new \PDOException('refused');
+                }
+                parent::setUnreferencedSince($id, $since);
+            }
+        };
+
+        $previous = null;
+        for ($i = 0; $i <= 30; $i++) {
+            $day = new \DateTimeImmutable('2026-10-01 +' . $i . ' days');
+            try {
+                $this->runOn($day->format('Y-m-d'), $previous);
+                $this->fail('the failure is for the scheduler to record');
+            } catch (\PDOException) {
+                $previous = $this->recordedPass;
+                $this->assertSame($day->format('Y-m-d') . ' 03:00:00', $previous);
+            }
+            $this->assertSame($i < 30, $this->accounts->hasPassword($this->accountId));
+        }
+
+        $this->assertTrue($this->accounts->hasPassword($failing));
+    }
+
     public function testAPassMissedForAWeekChangesNothing(): void
     {
         $this->import('2026-09-20 10:00:00');

@@ -162,6 +162,26 @@ final class EventDescriptionEnrichmentFeedTest extends TestCase
         return $this->personalFeed->getOrCreateToken((int) $this->pdo->lastInsertId());
     }
 
+    /** The address of a member of the current year: only then is the feed's reader identified (#2043). */
+    private function memberToken(string $email): string
+    {
+        $this->pdo->prepare('INSERT INTO members (desk_id) VALUES (?)')->execute(['D-feed']);
+        $memberId = (int) $this->pdo->lastInsertId();
+        $this->pdo->prepare(
+            'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted,
+                                       email_encrypted, email_blind_index) VALUES (?, ?, ?, ?, ?, ?)'
+        )->execute([
+            $memberId,
+            (new ScoutYearService($this->pdo))->getCurrentYear()['id'],
+            $this->encryption->encrypt('Jo', 'member_years.first_name'),
+            $this->encryption->encrypt('Test', 'member_years.last_name'),
+            $this->encryption->encrypt($email, 'member_years.email'),
+            $this->encryption->blindIndex($email, 'email'),
+        ]);
+
+        return $this->personalToken($email);
+    }
+
     /** ICS folds long lines; the assertions read the unfolded text. */
     private static function unfolded(string $ics): string
     {
@@ -170,7 +190,7 @@ final class EventDescriptionEnrichmentFeedTest extends TestCase
 
     public function testThePersonalFeedCarriesTheLineUnderTheEventsOwnDescription(): void
     {
-        $token = $this->personalToken('parent@test.be');
+        $token = $this->memberToken('parent@test.be');
 
         $ics = self::unfolded(
             $this->controller->personalFeed(new Request('GET', '/x', [], [], [], []), ['token' => $token])->getBody()
@@ -192,13 +212,27 @@ final class EventDescriptionEnrichmentFeedTest extends TestCase
     public function testThePersonalFeedKeepsTheLocationsPointUnderTheLine(): void
     {
         $this->pdo->exec('UPDATE calendar_events SET latitude = 50.12, longitude = 5.19');
-        $token = $this->personalToken('parent@test.be');
+        $token = $this->memberToken('parent@test.be');
 
         $ics = self::unfolded(
             $this->controller->personalFeed(new Request('GET', '/x', [], [], [], []), ['token' => $token])->getBody()
         );
 
         $this->assertStringContainsString("\r\nGEO:50.120000;5.190000\r\n", $ics);
+    }
+
+    /** An address no member carries is nobody: the public event, and no enricher asked. */
+    public function testThePersonalFeedOfAnAddressWithoutMemberNeverCarriesIt(): void
+    {
+        $token = $this->personalToken('partie@test.be');
+
+        $ics = self::unfolded(
+            $this->controller->personalFeed(new Request('GET', '/x', [], [], [], []), ['token' => $token])->getBody()
+        );
+
+        $this->assertStringContainsString("Fête d'unité", $ics);
+        $this->assertStringNotContainsString('Covoiturage', $ics);
+        $this->assertSame([], $this->calls);
     }
 
     public function testACalendarsOwnFeedNeverCarriesIt(): void
