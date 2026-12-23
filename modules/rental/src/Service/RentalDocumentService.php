@@ -27,6 +27,7 @@ use Modules\Rental\Document\ConditionsVersion;
 use Modules\Rental\Document\DocumentKeywords;
 use Modules\Rental\Document\DocumentType;
 use Modules\Rental\Document\Landlord;
+use Modules\Rental\Document\PlainIban;
 use Modules\Rental\Document\RentalDocument;
 use Modules\Rental\Document\StandardTemplates;
 use Modules\Rental\Document\SupplementOffer;
@@ -35,6 +36,7 @@ use Modules\Rental\Payment\PaymentSettings;
 use Modules\Rental\Repository\RentalAsset;
 use Modules\Rental\Repository\RentalBookingRepository;
 use Modules\Rental\Repository\RentalDocumentRepository;
+use Modules\Rental\Repository\RentalTemplateVersionRepository;
 use Modules\Rental\Stay\Settlement;
 use Modules\Rental\Stay\SettlementLine;
 use Modules\Rental\Support;
@@ -119,7 +121,12 @@ class RentalDocumentService
          * Nullable like Finance itself; without it the contract says the
          * landlord communicates the account in writing.
          */
-        private ?RentalPaymentService $payments = null
+        private ?RentalPaymentService $payments = null,
+        /**
+         * Where the previous wording of a template is kept (issue #1921).
+         * Null where no template is ever saved.
+         */
+        private ?RentalTemplateVersionRepository $templateVersions = null
     ) {
     }
 
@@ -204,26 +211,87 @@ class RentalDocumentService
         ?int $actorAccountId,
         ?int $actorMemberId = null
     ): array {
-        $this->editableContentService->set(
-            $type->templateKey($asset->id),
-            $bodyHtml,
-            'rich_text',
-            $actorAccountId ?? 0
-        );
+        $save = function () use ($asset, $type, $bodyHtml, $actorAccountId, $actorMemberId): void {
+            // The text in force, not the stored row: while nobody has written
+            // any, that is the standard body, and it is what this save replaces.
+            $previous = $this->templateOrStandard($asset, $type);
+            $stored = $this->editableContentService->set(
+                $type->templateKey($asset->id),
+                $bodyHtml,
+                'rich_text',
+                $actorAccountId ?? 0
+            );
+            // What is in force now: an emptied template falls back on the
+            // standard body, which may well be what it already was.
+            $current = $this->templateOrStandard($asset, $type);
+            if ($current !== $previous) {
+                $this->templateVersions?->keep($asset->id, $type, $previous, $actorMemberId, $actorAccountId);
+            }
 
-        // Who, which asset, when — never the content. A contract template
-        // is not personal data, but copying a whole document into the audit
-        // journal on every keystroke-sized edit is not what a journal is
-        // for (SECURITY.md §5).
-        $this->journal->log(
-            'rental',
-            'rental_document_template_saved',
-            'info',
-            'Gabarit « ' . $type->label() . ' » modifié',
-            ['asset_id' => $asset->id, 'document_type' => $type->value, 'member_id' => $actorMemberId]
-        );
+            // Who, which asset, when, and the fingerprint of the two texts —
+            // never the content: copying a whole document into the audit journal
+            // on every keystroke-sized edit is not what a journal is for
+            // (SECURITY.md §5). The fingerprints date a change and prove which
+            // wording a contract was made from (issue #1921).
+            $context = [
+                'asset_id' => $asset->id,
+                'document_type' => $type->value,
+                'member_id' => $actorMemberId,
+                'previous_sha256' => hash('sha256', $previous),
+                'new_sha256' => hash('sha256', $current),
+            ];
+            $this->journal->log(
+                'rental',
+                'rental_document_template_saved',
+                'info',
+                'Gabarit « ' . $type->label() . ' » modifié',
+                $context
+            );
+
+            // A template saying where to pay, in clear, somewhere else than the
+            // asset's account. Never the number itself.
+            if ($this->statesForeignIban($asset, $stored)) {
+                $this->journal->log(
+                    'rental',
+                    'rental_template_foreign_iban',
+                    'security',
+                    'Un IBAN différent de celui du compte figure dans le gabarit « ' . $type->label() . ' »',
+                    $context,
+                    $actorAccountId
+                );
+            }
+        };
+        // One transaction: a version that cannot be kept leaves the template
+        // as it was, and two saves at once keep what each one replaced.
+        if ($this->templateVersions === null) {
+            $save();
+        } else {
+            $this->templateVersions->serialised($asset->id, $save);
+        }
 
         return DocumentKeywords::unknownIn($this->template($asset, $type));
+    }
+
+    /**
+     * The wording a template had before its last change, or null when it
+     * never changed since versions are kept (issue #1921).
+     *
+     * @return array{body_html: string, replaced_at: string, replaced_by_member_id: ?int,
+     *     replaced_by_account_id: ?int}|null
+     */
+    public function previousTemplate(RentalAsset $asset, DocumentType $type): ?array
+    {
+        return $this->templateVersions?->find($asset->id, $type);
+    }
+
+    /**
+     * Without the payment service there is no account to compare with, and
+     * nothing is said.
+     */
+    private function statesForeignIban(RentalAsset $asset, string $html): bool
+    {
+        return $this->payments !== null
+            && PlainIban::statesAnotherThan($html, $this->payments->accountIbanFor($asset->id));
     }
 
     // ── Level 2: the booking's own copy (§6.25) ─────────────────────────
