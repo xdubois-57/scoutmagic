@@ -779,6 +779,44 @@ class BackupService implements BackupServiceInterface
     }
 
     /**
+     * Refuses an archive holding a member that cannot be read whole: altered
+     * since it was written (the authentication code of an AES member, the
+     * checksum of a clear one) or damaged. restoreFiles() alone does not say
+     * so: extractTo() never reaches the authentication code of a compressed
+     * AES member. A restore calls this before it replaces anything; a
+     * rollback does not, since it must put back all it can.
+     *
+     * @throws BackupException
+     */
+    public function assertArchiveReadsWhole(string $archivePath, ?string $password = null): void
+    {
+        $zip = new \ZipArchive();
+        if (!is_file($archivePath) || $zip->open($archivePath, \ZipArchive::RDONLY) !== true) {
+            throw new BackupException('Impossible d\'ouvrir l\'archive de sauvegarde.');
+        }
+
+        try {
+            if ($password !== null) {
+                $zip->setPassword($password);
+            }
+            // First: it bounds what there is to read (zip bomb).
+            $this->assertArchiveEntriesAreSafe($zip);
+
+            for ($index = 0; $index < $zip->numFiles; $index++) {
+                $name = (string) $zip->getNameIndex($index);
+                if (!str_ends_with($name, '/') && !RestoreArchiveCheck::readsToTheEnd($zip, $name)) {
+                    throw new BackupException(
+                        'Cette archive de sauvegarde est endommagée : au moins un de ses fichiers ne peut pas '
+                        . 'être relu en entier.'
+                    );
+                }
+            }
+        } finally {
+            $zip->close();
+        }
+    }
+
+    /**
      * Top-level trees a legitimate ScoutMagic backup archive may contain.
      *
      * A SUPERSET check, never a required set: nothing here has to be
@@ -806,6 +844,7 @@ class BackupService implements BackupServiceInterface
     private function assertArchiveEntriesAreSafe(\ZipArchive $zip): void
     {
         $totalUncompressed = 0;
+        $seen = [];
 
         for ($i = 0; $i < $zip->numFiles; $i++) {
             $stat = $zip->statIndex($i);
@@ -813,6 +852,14 @@ class BackupService implements BackupServiceInterface
                 throw new BackupException('Archive de sauvegarde illisible.');
             }
             $name = (string) $stat['name'];
+
+            // Two entries of one name: a read by name answers the first,
+            // extractTo() writes the last, so the one written would never
+            // have been read. No archive of ours holds any.
+            if (isset($seen[$name])) {
+                throw new BackupException('Archive de sauvegarde invalide (entrée en double).');
+            }
+            $seen[$name] = true;
 
             // Absolute paths, Windows drive prefixes, and any parent-dir
             // segment. extractTo() normalizes '..' itself, but an archive
