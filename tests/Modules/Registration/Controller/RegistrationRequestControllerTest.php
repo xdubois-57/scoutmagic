@@ -10,7 +10,6 @@ use Core\Config\SettingService;
 use Core\Database\Connection;
 use Core\Http\Request;
 use Core\Import\FeeCategoryRepository;
-use Core\Import\MemberRepository;
 use Core\Import\MemberYearRepository;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
@@ -199,7 +198,6 @@ class RegistrationRequestControllerTest extends TestCase
         $memberEmailRepository = new MemberEmailRepository($this->pdo, $encryption);
         $migrationService = new MigrationService($this->pdo, $this->requestRepository, $secondaryEmailRepository, $memberEmailRepository, $journalService);
 
-        $memberRepository = new MemberRepository($this->pdo);
         $memberYearRepository = new MemberYearRepository($this->pdo);
         $memberService = new MemberService(
     $memberYearRepository,
@@ -227,9 +225,14 @@ class RegistrationRequestControllerTest extends TestCase
         );
         $this->controller = new RegistrationRequestController(
             $twig, $this->requestRepository, $ageBracketRepository, $sectionService, $feeCategoryRepository,
-            $feeEstimationService, $statusService, $emailService, $migrationService, $memberRepository,
+            $feeEstimationService, $statusService, $emailService, $migrationService,
+            RegistrationTestHelper::linkPreviewService($this->pdo, $encryption),
             $memberYearRepository, $scoutYearResolver, $scoutYearService, $memberService,
-            $decisionService, $this->accounts = new \Core\Security\UserAccountRepository($this->pdo, $encryption)
+            $decisionService, $this->accounts = new \Core\Security\UserAccountRepository($this->pdo, $encryption),
+            new \Modules\Registration\Service\ResemblingMemberFinder(
+                new \Modules\Registration\Repository\ImportedMemberRepository($this->pdo, $encryption),
+                $scoutYearResolver
+            )
         );
         $this->emailController = new RequestDecisionEmailController(
             $twig,
@@ -849,10 +852,7 @@ class RegistrationRequestControllerTest extends TestCase
         );
 
         foreach ([$pending => 'DESK7', $accepted => 'DESK8'] as $id => $deskId) {
-            $this->controller->link(new Request(
-                'POST', "/config/inscriptions/demandes/{$id}/link", [],
-                $this->csrfBody(['desk_id' => $deskId]), [], []
-            ), ['id' => (string) $id]);
+            $this->confirmLink($id, $deskId, ['same_child' => '1']);
         }
 
         $this->assertSame([$chiefId, $chiefId], $this->journalAccounts('registration_request_migrated'));
@@ -1599,16 +1599,13 @@ class RegistrationRequestControllerTest extends TestCase
         $this->assertSame('accepted', $this->requestRepository->findById($id2)->status);
     }
 
-    public function testLinkWithValidDeskNumberMigratesAndEncodes(): void
+    public function testAConfirmedLinkWithAValidDeskNumberMigratesAndEncodes(): void
     {
-        $memberId = RegistrationTestHelper::insertMember($this->pdo, 'DESK2');
         $id = $this->createRequest();
+        $memberId = $this->newMember('DESK2');
         $this->requestRepository->updateStatus($id, 'accepted', null);
 
-        $this->controller->link(new Request(
-            'POST', "/config/inscriptions/demandes/{$id}/link", [],
-            $this->csrfBody(['desk_id' => 'DESK2']), [], []
-        ), ['id' => (string) $id]);
+        $this->confirmLink($id, 'DESK2');
 
         $updated = $this->requestRepository->findById($id);
         $this->assertSame('encoded', $updated->status);
@@ -1617,6 +1614,363 @@ class RegistrationRequestControllerTest extends TestCase
             ['type' => 'success', 'message' => 'Demande liée au membre Desk et encodée.'],
             \Core\Http\FlashMessage::get()
         );
+    }
+
+    // ── The manual link, shown before it is made (issue #2029) ──────────
+
+    /**
+     * A Desk number alone writes nothing: it shows the member beside the
+     * request's child, and the addresses that would become logins.
+     */
+    public function testANumberFirstShowsTheMemberAndTheAddressesAndWritesNothing(): void
+    {
+        $id = $this->createRequest();
+        $this->oldMember('DESK2', 'Dupont', 'Lea', '2020-06-02');
+        $this->confirmedAddress($id, 'autre@example.com');
+        $this->pendingAddress($id, 'attente@example.com');
+
+        $response = $this->postLink($id, 'link', ['desk_id' => ' DESK2 ']);
+
+        $body = (string) $response->getBody();
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringContainsString('<td>Léa</td>', $body);
+        $this->assertStringContainsString('<td>Lea</td>', $body);
+        $this->assertStringContainsString('1 juin 2020', $body);
+        $this->assertStringContainsString('2 juin 2020', $body);
+        $this->assertStringContainsString('Membre depuis 2026-2027', $body);
+        $this->assertStringContainsString('autre@example.com', $body);
+        $this->assertStringNotContainsString('attente@example.com', $body);
+        $this->assertNothingLinked($id);
+    }
+
+    /**
+     * An accent, a birth date or a member older than the request: each one
+     * alone asks for the box and leaves the addresses behind by default.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('differencesToConfirm')]
+    public function testADifferenceMustBeConfirmedAndDefaultsToNoAddress(
+        string $firstName,
+        string $birthDate,
+        bool $old
+    ): void {
+        $id = $this->createRequest();
+        $old
+            ? $this->oldMember('DESK2', 'Dupont', $firstName, $birthDate)
+            : $this->newMember('DESK2', 'Dupont', $firstName, $birthDate);
+        $addressId = $this->confirmedAddress($id, 'autre@example.com');
+
+        $body = (string) $this->postLink($id, 'link', ['desk_id' => 'DESK2'])->getBody();
+        $this->assertStringContainsString('data-link-warning', $body);
+        $this->assertMatchesRegularExpression('/value="leave" checked/', $body);
+        $this->assertDoesNotMatchRegularExpression('/value="take_over" checked/', $body);
+        $this->assertMatchesRegularExpression('/name="same_child"[^>]*required/', $body);
+
+        $refused = $this->confirmLink($id, 'DESK2', [
+            'addresses' => 'take_over', 'address_ids' => [(string) $addressId],
+        ]);
+        $this->assertSame(200, $refused->getStatusCode());
+        $this->assertStringContainsString('Rien n&#039;a été lié', (string) $refused->getBody());
+        $this->assertNothingLinked($id);
+
+        $this->confirmLink($id, 'DESK2', ['same_child' => '1', 'addresses' => 'leave']);
+        $this->assertSame('encoded', $this->requestRepository->findById($id)->status);
+        $this->assertSame(0, $this->memberEmailCount());
+    }
+
+    /** @return array<string, array{string, string, bool}> */
+    public static function differencesToConfirm(): array
+    {
+        return [
+            'an accent' => ['Lea', '2020-06-01', false],
+            'a birth date' => ['Léa', '2020-06-02', false],
+            'a member before the request' => ['Léa', '2020-06-01', true],
+        ];
+    }
+
+    /** The child the import just created: nothing to confirm, addresses taken over by default. */
+    public function testANewMemberWithTheSameIdentityNeedsNoConfirmation(): void
+    {
+        $id = $this->createRequest();
+        $this->newMember('DESK2');
+        $addressId = $this->confirmedAddress($id, 'autre@example.com');
+
+        $body = (string) $this->postLink($id, 'link', ['desk_id' => 'DESK2'])->getBody();
+        $this->assertStringNotContainsString('data-link-warning', $body);
+        $this->assertStringNotContainsString('name="same_child"', $body);
+        $this->assertMatchesRegularExpression('/value="take_over" checked/', $body);
+
+        $this->confirmLink($id, 'DESK2', ['addresses' => 'take_over', 'address_ids' => [(string) $addressId]]);
+        $this->assertSame(1, $this->memberEmailCount());
+    }
+
+    /**
+     * Only what the page showed is taken over: an address confirmed after
+     * the page was read stays behind, and so does everything when the form
+     * says nothing about the addresses.
+     */
+    public function testOnlyTheAddressesShownAreTakenOver(): void
+    {
+        $id = $this->createRequest();
+        $this->newMember('DESK2');
+        $shown = $this->confirmedAddress($id, 'vue@example.com');
+        $this->confirmedAddress($id, 'apres@example.com');
+
+        $this->confirmLink($id, 'DESK2', ['addresses' => 'take_over', 'address_ids' => [(string) $shown, '9999']]);
+
+        $this->assertSame(1, $this->memberEmailCount());
+        $row = $this->journalRow('registration_request_migrated');
+        $this->assertSame('security', $row['level']);
+        $this->assertSame(1, json_decode((string) $row['context'], true)['addresses_taken_over']);
+        foreach (['example.com', 'Dupont', 'Léa', 'DESK2'] as $personal) {
+            $this->assertStringNotContainsString($personal, $row['description'] . $row['context']);
+        }
+    }
+
+    public function testAFormSilentAboutTheAddressesTakesNoneOver(): void
+    {
+        $id = $this->createRequest();
+        $this->newMember('DESK2');
+        $addressId = $this->confirmedAddress($id, 'autre@example.com');
+
+        $this->confirmLink($id, 'DESK2', ['address_ids' => [(string) $addressId]]);
+
+        $this->assertSame('encoded', $this->requestRepository->findById($id)->status);
+        $this->assertSame(0, $this->memberEmailCount());
+    }
+
+    /** Another member, or the same one renamed by an import since the page was shown. */
+    public function testAConfirmationForAnotherIdentityShowsThePageAgain(): void
+    {
+        $id = $this->createRequest();
+        $memberId = $this->oldMember('DESK2', 'Dupont', 'Lea', '2020-06-01');
+        $shown = $this->shownFor($id, 'DESK2');
+        $this->pdo->prepare('UPDATE member_years SET first_name_encrypted = ? WHERE member_id = ?')
+            ->execute([$this->encryption->encrypt('Tom', 'member_years.first_name'), $memberId]);
+
+        $response = $this->confirmLink($id, 'DESK2', ['shown' => $shown, 'same_child' => '1']);
+
+        $this->assertStringContainsString('le membre trouvé a changé', (string) $response->getBody());
+        $this->assertStringContainsString('<td>Tom</td>', (string) $response->getBody());
+        $this->assertNothingLinked($id);
+    }
+
+    /** Linked by an import or another admin while the page was open: never moved. */
+    public function testARequestLinkedInTheMeantimeIsNotMovedToAnotherMember(): void
+    {
+        $id = $this->createRequest();
+        $this->newMember('DESK2');
+        $shown = $this->shownFor($id, 'DESK2');
+        $first = $this->newMember('DESK3');
+        $this->requestRepository->linkToMemberAndEncode($id, $first, new \DateTimeImmutable());
+
+        $this->confirmLink($id, 'DESK2', ['shown' => $shown]);
+
+        $this->assertStringContainsString('déjà liée à un autre membre', \Core\Http\FlashMessage::get()['message'] ?? '');
+        $this->assertSame($first, $this->requestRepository->findById($id)->linkedMemberId);
+    }
+
+    public function testAMemberOfAnotherRequestIsRefusedBeforeThePage(): void
+    {
+        $first = $this->createRequest();
+        $memberId = $this->newMember('DESK2');
+        $this->requestRepository->linkToMemberAndEncode($first, $memberId, new \DateTimeImmutable());
+        $id = $this->createRequest('2020-07-01');
+
+        $this->assertSame(302, $this->postLink($id, 'link', ['desk_id' => 'DESK2'])->getStatusCode());
+        $this->assertStringContainsString('déjà lié', \Core\Http\FlashMessage::get()['message'] ?? '');
+    }
+
+    public function testConfirmingWithoutATokenLinksNothing(): void
+    {
+        $id = $this->createRequest();
+        $this->newMember('DESK2');
+        $shown = $this->shownFor($id, 'DESK2');
+
+        $this->postLink($id, 'link/confirm', ['_csrf_token' => 'bad', 'desk_id' => 'DESK2', 'shown' => $shown]);
+
+        $this->assertNothingLinked($id);
+    }
+
+    // ── The members a child resembles (issue #2029) ─────────────────────
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('resemblances')]
+    public function testTheFicheNamesTheMemberTheChildResembles(
+        string $lastName,
+        string $firstName,
+        string $birthDate,
+        bool $warned
+    ): void {
+        $id = $this->createRequest();
+        $this->oldMember('DESK2', $lastName, $firstName, $birthDate);
+
+        $body = (string) $this->controller->show(
+            new Request('GET', "/config/inscriptions/demandes/{$id}", [], [], [], []),
+            ['id' => (string) $id]
+        )->getBody();
+
+        $this->assertSame($warned, str_contains($body, 'data-resembling-members'));
+    }
+
+    /** @return array<string, array{string, string, string, bool}> the request is « Léa Dupont », 1 June 2020 */
+    public static function resemblances(): array
+    {
+        return [
+            'one more first name' => ['Dupont', 'Léa Marie', '2020-06-01', true],
+            'a hyphenated first name' => ['Dupont', 'Marie-Léa', '2020-06-01', true],
+            'a second surname' => ['Dupont-Martin', 'Léa', '2020-06-01', true],
+            'a second surname, the first one split' => ['Du-pont Martin', 'Léa', '2020-06-01', true],
+            'the day after' => ['Dupont', 'Léa', '2020-06-02', true],
+            'the day before, the month before' => ['Dupont', 'Léa', '2020-05-31', true],
+            'swapped' => ['Léa', 'Dupont', '2020-06-01', true],
+            'an accent' => ['DUPONT', 'LEA', '2020-06-01', true],
+            'the same child' => ['Dupont', 'Léa', '2020-06-01', true],
+            'two days apart' => ['Dupont', 'Léa', '2020-06-03', false],
+            'a twin' => ['Dupont', 'Tom', '2020-06-01', false],
+            'another family' => ['Durand', 'Léa', '2020-06-01', false],
+        ];
+    }
+
+    /** One unreadable member must not close the page, nor pass for « nobody resembles ». */
+    public function testAnUnreadableMemberLeavesThePageOpenAndSaysSo(): void
+    {
+        $id = $this->createRequest();
+        $memberId = $this->oldMember('DESK2', 'Durand', 'Tom', '2015-01-01');
+        $this->pdo->prepare('UPDATE member_years SET last_name_encrypted = ? WHERE member_id = ?')
+            ->execute([str_repeat('x', 60), $memberId]);
+
+        $response = $this->controller->show(
+            new Request('GET', "/config/inscriptions/demandes/{$id}", [], [], [], []),
+            ['id' => (string) $id]
+        );
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringContainsString('data-resemblance-unknown', (string) $response->getBody());
+    }
+
+    /** A member whose name cannot be read cannot be compared: said in French, on both steps, and nothing linked. */
+    public function testAnUnreadableMemberCannotBeLinkedAndSaysSo(): void
+    {
+        $id = $this->createRequest();
+        $memberId = $this->oldMember('DESK2', 'Dupont', 'Léa', '2020-06-01');
+        $shown = $this->shownFor($id, 'DESK2');
+        $this->pdo->prepare('UPDATE member_years SET last_name_encrypted = ? WHERE member_id = ?')
+            ->execute([str_repeat('x', 60), $memberId]);
+
+        foreach (['link' => [], 'link/confirm' => ['shown' => $shown]] as $step => $extra) {
+            $response = $this->postLink($id, $step, $extra + ['desk_id' => 'DESK2']);
+
+            $this->assertSame(302, $response->getStatusCode());
+            $this->assertStringContainsString('illisible', \Core\Http\FlashMessage::get()['message'] ?? '');
+        }
+        $this->assertNothingLinked($id);
+    }
+
+    /** The import linked it to the same member first: the choice made here did not apply, and is not said to. */
+    public function testALinkAlreadyMadeToTheSameMemberSaysTheChoiceDidNotApply(): void
+    {
+        $id = $this->createRequest();
+        $memberId = $this->newMember('DESK2');
+        $shown = $this->shownFor($id, 'DESK2');
+        $this->requestRepository->linkToMemberAndEncode($id, $memberId, new \DateTimeImmutable());
+
+        $this->confirmLink($id, 'DESK2', ['shown' => $shown, 'addresses' => 'leave']);
+
+        $flash = \Core\Http\FlashMessage::get();
+        $this->assertSame('warning', $flash['type'] ?? null);
+        $this->assertStringContainsString('déjà liée à ce membre', $flash['message'] ?? '');
+    }
+
+    private function newMember(
+        string $deskId,
+        string $lastName = 'Dupont',
+        string $firstName = 'Léa',
+        string $birthDate = '2020-06-01'
+    ): int {
+        $memberId = RegistrationTestHelper::insertMember($this->pdo, $deskId, new \DateTimeImmutable('+1 hour'));
+        RegistrationTestHelper::insertMemberYearRow(
+            $this->pdo, $this->encryption, $memberId, $this->targetYearId, $lastName, $firstName, $birthDate
+        );
+
+        return $memberId;
+    }
+
+    private function oldMember(string $deskId, string $lastName, string $firstName, string $birthDate): int
+    {
+        $memberId = RegistrationTestHelper::insertMember($this->pdo, $deskId, new \DateTimeImmutable('-1 year'));
+        RegistrationTestHelper::insertMemberYearRow(
+            $this->pdo, $this->encryption, $memberId, $this->publicYearId, $lastName, $firstName, $birthDate
+        );
+
+        return $memberId;
+    }
+
+    private function confirmedAddress(int $requestId, string $email): int
+    {
+        return (new RegistrationSecondaryEmailRepository($this->pdo, $this->encryption))
+            ->createImported($requestId, $email, 'valid');
+    }
+
+    private function pendingAddress(int $requestId, string $email): int
+    {
+        return (new RegistrationSecondaryEmailRepository($this->pdo, $this->encryption))
+            ->createImported($requestId, $email, 'pending');
+    }
+
+    /** @param array<string, mixed> $extra */
+    private function postLink(int $id, string $step, array $extra): \Core\Http\Response
+    {
+        $request = new Request(
+            'POST', "/config/inscriptions/demandes/{$id}/{$step}", [], $this->csrfBody($extra), [], []
+        );
+
+        return $step === 'link'
+            ? $this->controller->link($request, ['id' => (string) $id])
+            : $this->controller->confirmLink($request, ['id' => (string) $id]);
+    }
+
+    /** @param array<string, mixed> $extra */
+    private function confirmLink(int $id, string $deskId, array $extra = []): \Core\Http\Response
+    {
+        $extra['shown'] ??= $this->shownFor($id, $deskId);
+
+        return $this->postLink($id, 'link/confirm', $extra + ['desk_id' => $deskId]);
+    }
+
+    /** What the first page puts in its form about the member. */
+    private function shownFor(int $id, string $deskId): string
+    {
+        $body = (string) $this->postLink($id, 'link', ['desk_id' => $deskId])->getBody();
+        $this->assertSame(1, preg_match('/name="shown" value="([0-9a-f]{64})"/', $body, $match));
+
+        return $match[1];
+    }
+
+    private function memberEmailCount(): int
+    {
+        return (int) $this->pdo->query('SELECT COUNT(*) FROM member_emails')->fetchColumn();
+    }
+
+    private function assertNothingLinked(int $id): void
+    {
+        $request = $this->requestRepository->findById($id);
+        $this->assertSame('pending', $request->status);
+        $this->assertNull($request->linkedMemberId);
+        $this->assertSame(0, $this->memberEmailCount());
+        $stmt = $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'registration_request_migrated'"
+        );
+        $this->assertSame(0, (int) $stmt->fetchColumn());
+    }
+
+    /** @return array{level: string, description: string, context: ?string} */
+    private function journalRow(string $type): array
+    {
+        $stmt = $this->pdo->prepare('SELECT level, description, context FROM event_log WHERE event_type = ?');
+        $stmt->execute([$type]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($row);
+
+        return $row;
     }
 
     /**

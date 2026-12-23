@@ -14,7 +14,6 @@ use Core\Http\FlashMessage;
 use Core\Http\Request;
 use Core\Http\Response;
 use Core\Import\FeeCategoryRepository;
-use Core\Import\MemberRepository;
 use Core\Import\MemberYearRepository;
 use Core\Member\FeeEstimationService;
 use Core\Member\MemberService;
@@ -23,15 +22,22 @@ use Core\Member\SectionService;
 use Core\ScoutYear\ScoutYearResolver;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
+use Core\Security\DecryptionException;
 use Core\Security\UserAccountRepository;
+use Core\Service\IntegerInput;
 use Modules\Registration\Repository\AgeBracketRepository;
+use Modules\Registration\Repository\ImportedMember;
+use Modules\Registration\Repository\RegistrationRequest;
 use Modules\Registration\Repository\RegistrationRequestRepository;
+use Modules\Registration\Service\ManualLinkPreview;
+use Modules\Registration\Service\ManualLinkPreviewService;
 use Modules\Registration\Service\MigrationService;
 use Modules\Registration\Service\RecommendationService;
 use Modules\Registration\Service\RegistrationException;
 use Modules\Registration\Service\RequestDecisionService;
 use Modules\Registration\Service\RequestEmailService;
 use Modules\Registration\Service\RequestStatusService;
+use Modules\Registration\Service\ResemblingMemberFinder;
 use Modules\Registration\Service\SlotMath;
 use Modules\Registration\Service\SlotService;
 use Twig\Environment;
@@ -68,13 +74,14 @@ class RegistrationRequestController extends AbstractController
         private RequestStatusService $statusService,
         private RequestEmailService $emailService,
         private MigrationService $migrationService,
-        private MemberRepository $memberRepository,
+        private ManualLinkPreviewService $linkPreviewService,
         private MemberYearRepository $memberYearRepository,
         private ScoutYearResolver $scoutYearResolver,
         private ScoutYearService $scoutYearService,
         private MemberService $memberService,
         private RequestDecisionService $decisionService,
-        private UserAccountRepository $userAccountRepository
+        private UserAccountRepository $userAccountRepository,
+        private ResemblingMemberFinder $resemblingMembers
     ) {
     }
 
@@ -256,54 +263,138 @@ class RegistrationRequestController extends AbstractController
 
     /**
      * POST /config/inscriptions/demandes/{id}/link — « Lier à un membre
-     * Desk »: manual linking by Desk "numéro de tiers" (members.desk_id). Refuses an unknown
-     * number and one already linked to another request; on success this
-     * goes through the exact same Service\MigrationService::migrate() an
-     * automatic reconciliation match would (module spec: "un seul chemin
-     * de code, pas deux").
+     * Desk », first step: shows the member the Desk « numéro de tiers »
+     * designates beside the request's child, and the addresses that would
+     * become logins on their record (issue #2029). **Writes nothing.**
+     * Refuses an unknown number and a member linked to another request.
      *
      * @param array<string, string> $params
      */
     public function link(Request $request, array $params): Response
     {
+        return $this->withLinkPreview(
+            $request,
+            $params,
+            fn(RegistrationRequest $r, ManualLinkPreview $preview): Response => $this->renderLinkPreview($r, $preview)
+        );
+    }
+
+    /**
+     * POST /config/inscriptions/demandes/{id}/link/confirm — the second
+     * step, which links, through the exact same Service\MigrationService::
+     * migrate() an automatic reconciliation match goes through (module
+     * spec: "un seul chemin de code, pas deux").
+     *
+     * Nothing the first page said is taken on trust: the preview is read
+     * again. A member who is no longer as shown (another one, or renamed by
+     * an import in between: ManualLinkPreview::fingerprint()), or a difference
+     * nobody confirmed, shows the page again instead of linking. The
+     * addresses are taken over only on the explicit « take_over » choice,
+     * and only those the page listed — one the family confirmed in between
+     * was seen by nobody.
+     *
+     * @param array<string, string> $params
+     */
+    public function confirmLink(Request $request, array $params): Response
+    {
+        return $this->withLinkPreview(
+            $request,
+            $params,
+            function (RegistrationRequest $r, ManualLinkPreview $preview) use ($request): Response {
+                $shown = $request->getBody('shown', '');
+                if (!is_string($shown) || !hash_equals($preview->fingerprint(), $shown)) {
+                    return $this->renderLinkPreview(
+                        $r,
+                        $preview,
+                        'Rien n\'a été lié : le membre trouvé a changé depuis l\'affichage. Vérifiez-le à nouveau.'
+                    );
+                }
+                if ($preview->needsConfirmation() && $request->getBody('same_child', '') !== '1') {
+                    return $this->renderLinkPreview(
+                        $r,
+                        $preview,
+                        'Rien n\'a été lié : cochez la case pour confirmer qu\'il s\'agit bien du même enfant.'
+                    );
+                }
+
+                $takenOver = $request->getBody('addresses', '') === 'take_over'
+                    ? array_values(array_intersect(
+                        array_keys($preview->addresses),
+                        IntegerInput::idList($request->getBody('address_ids', [])) ?? []
+                    ))
+                    : [];
+                $linked = $this->migrationService->migrate(
+                    $r->id,
+                    $preview->memberId,
+                    AuthSession::getUserAccountId(),
+                    $takenOver
+                );
+                $linked
+                    ? FlashMessage::set('success', 'Demande liée au membre Desk et encodée.')
+                    : FlashMessage::set(
+                        'warning',
+                        'Cette demande était déjà liée à ce membre : votre choix sur les adresses n\'a pas été '
+                            . 'appliqué. Vérifiez les adresses sur la fiche du membre.'
+                    );
+
+                return $this->redirectToFiche($r->id);
+            }
+        );
+    }
+
+    /**
+     * What both steps of the manual link check before anything else.
+     *
+     * @param array<string, string> $params
+     * @param callable(RegistrationRequest, ManualLinkPreview): Response $step
+     */
+    private function withLinkPreview(Request $request, array $params, callable $step): Response
+    {
         $registrationRequest = $this->findOrNull($params);
         if ($registrationRequest === null) {
             return new Response('Not Found', 404);
         }
-        if (($guard = $this->guardCsrf(
-            $request,
-            '/config/inscriptions/demandes/' . $registrationRequest->id
-        )) !== null) {
+        $guard = $this->guardCsrf($request, '/config/inscriptions/demandes/' . $registrationRequest->id);
+        if ($guard !== null) {
             return $guard;
         }
 
         try {
             // Encoding a request is a decision too: not on a past year (issue #1936).
             $this->decisionService->assertDecidableYear($registrationRequest);
+            $deskId = $request->getBody('desk_id', '');
+
+            try {
+                $preview = $this->linkPreviewService->preview(
+                    $registrationRequest,
+                    is_string($deskId) ? $deskId : ''
+                );
+            } catch (DecryptionException) {
+                // Nobody can confirm a child whose name cannot be shown.
+                throw new RegistrationException(
+                    'Rien n\'a été lié : la fiche de ce membre est illisible et ne peut pas être comparée à la demande.'
+                );
+            }
+
+            return $step($registrationRequest, $preview);
         } catch (RegistrationException $e) {
             FlashMessage::set('error', $e->getMessage());
+
             return $this->redirectToFiche($registrationRequest->id);
         }
+    }
 
-        $deskId = trim((string) $request->getBody('desk_id', ''));
-        $member = $deskId !== '' ? $this->memberRepository->findByDeskId($deskId) : null;
-        if ($member === null) {
-            FlashMessage::set('error', "Aucun membre importé de Desk ne correspond à ce numéro de tiers.");
-            return $this->redirectToFiche($registrationRequest->id);
-        }
-
-        try {
-            $this->migrationService->migrate(
-                $registrationRequest->id,
-                $member['id'],
-                AuthSession::getUserAccountId()
-            );
-            FlashMessage::set('success', 'Demande liée au membre Desk et encodée.');
-        } catch (RegistrationException $e) {
-            FlashMessage::set('error', $e->getMessage());
-        }
-
-        return $this->redirectToFiche($registrationRequest->id);
+    private function renderLinkPreview(
+        RegistrationRequest $registrationRequest,
+        ManualLinkPreview $preview,
+        ?string $error = null
+    ): Response {
+        return $this->render('@registration/request_link_preview.html.twig', [
+            'r' => $registrationRequest,
+            'preview' => $preview,
+            'error' => $error,
+            'csrf_token' => CsrfGuard::generateToken(),
+        ]);
     }
 
     /**
@@ -311,7 +402,7 @@ class RegistrationRequestController extends AbstractController
      * and answers the confirmation to show.
      *
      * @param array<string, string> $params
-     * @param callable(\Modules\Registration\Repository\RegistrationRequest): string $transition
+     * @param callable(RegistrationRequest): string $transition
      */
     private function applyTransition(Request $request, array $params, callable $transition): Response
     {
@@ -343,7 +434,7 @@ class RegistrationRequestController extends AbstractController
      * @throws RegistrationException when the decision cannot be taken
      */
     private function decide(
-        \Modules\Registration\Repository\RegistrationRequest $registrationRequest,
+        RegistrationRequest $registrationRequest,
         string $decision,
         ?string $reason
     ): string {
@@ -366,7 +457,7 @@ class RegistrationRequestController extends AbstractController
     /**
      * @param array<string, string> $params
      */
-    private function findOrNull(array $params): ?\Modules\Registration\Repository\RegistrationRequest
+    private function findOrNull(array $params): ?RegistrationRequest
     {
         $id = (int) ($params['id'] ?? 0);
         return $id > 0 ? $this->requestRepository->findById($id) : null;
@@ -380,7 +471,7 @@ class RegistrationRequestController extends AbstractController
     /**
      * @return array<string, mixed>
      */
-    private function buildContext(\Modules\Registration\Repository\RegistrationRequest $registrationRequest): array
+    private function buildContext(RegistrationRequest $registrationRequest): array
     {
         $scoutYear = $this->scoutYearService->findById($registrationRequest->scoutYearId);
         $scoutYearLabel = $scoutYear['label'] ?? '';
@@ -410,10 +501,12 @@ class RegistrationRequestController extends AbstractController
         );
 
         // Only a request still waiting for a decision is concerned (issue #1936).
-        $pending = \Modules\Registration\Repository\RegistrationRequest::STATUS_PENDING;
+        $pending = RegistrationRequest::STATUS_PENDING;
         $earlierRefusal = $registrationRequest->status === $pending
             ? $this->requestRepository->findEarlierRefusal($registrationRequest)
             : null;
+
+        $decidable = $this->decisionService->isDecidableYear($registrationRequest->scoutYearId);
 
         $linkedMemberYearId = null;
         if ($registrationRequest->linkedMemberId !== null) {
@@ -443,7 +536,12 @@ class RegistrationRequestController extends AbstractController
             'visible_status' => $this->statusService->visibleStatus($registrationRequest),
             // A past year is consultation only (issue #1936): no button.
             'earlier_refusal' => $earlierRefusal,
-            'decidable' => $this->decisionService->isDecidableYear($registrationRequest->scoutYearId),
+            'decidable' => $decidable,
+            // Members this child looks like (issue #2029), as long as the
+            // request can still be accepted or linked.
+            'resembling_members' => $decidable && $registrationRequest->status !== RegistrationRequest::STATUS_ENCODED
+                ? $this->resemblingMembers($registrationRequest)
+                : [],
             // « E-mail de décision » (issue #843, IT-08): null while the
             // request holds no decision, and the block is then absent.
             'email_panel' => $this->emailService->panel($registrationRequest),
@@ -455,6 +553,21 @@ class RegistrationRequestController extends AbstractController
             'last_decision' => $this->lastDecision($registrationRequest),
             'csrf_token' => CsrfGuard::generateToken(),
         ];
+    }
+
+    /**
+     * Null when a member's row cannot be read: the page stays usable, and
+     * says that nothing was compared rather than showing no warning.
+     *
+     * @return list<ImportedMember>|null
+     */
+    private function resemblingMembers(RegistrationRequest $registrationRequest): ?array
+    {
+        try {
+            return $this->resemblingMembers->find($registrationRequest);
+        } catch (DecryptionException) {
+            return null;
+        }
     }
 
     /**
@@ -472,7 +585,7 @@ class RegistrationRequestController extends AbstractController
      *
      * @return array{at: \DateTimeImmutable, author: ?string, account_id: ?int}|null
      */
-    private function lastDecision(\Modules\Registration\Repository\RegistrationRequest $registrationRequest): ?array
+    private function lastDecision(RegistrationRequest $registrationRequest): ?array
     {
         if ($registrationRequest->decidedAt === null) {
             return null;
@@ -507,7 +620,7 @@ class RegistrationRequestController extends AbstractController
      * @return array<int, array{name: string, section_label: string}>
      */
     private function siblingDetails(
-        \Modules\Registration\Repository\RegistrationRequest $registrationRequest,
+        RegistrationRequest $registrationRequest,
         string $targetScoutYearLabel
     ): array
     {
@@ -544,7 +657,7 @@ class RegistrationRequestController extends AbstractController
      * @return array{age_branch_id: int, year_in_branch: int}|null
      */
     private function requestSlot(
-        \Modules\Registration\Repository\RegistrationRequest $registrationRequest,
+        RegistrationRequest $registrationRequest,
         array $brackets,
         string $scoutYearLabel
     ): ?array
@@ -555,7 +668,7 @@ class RegistrationRequestController extends AbstractController
     }
 
     private function sectionBelongsToRequestSlot(
-        \Modules\Registration\Repository\RegistrationRequest $registrationRequest,
+        RegistrationRequest $registrationRequest,
         int $sectionId
     ): bool
     {

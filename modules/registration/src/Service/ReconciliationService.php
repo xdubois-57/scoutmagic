@@ -12,6 +12,7 @@ use Core\Database\ConstraintViolation;
 use Core\Journal\JournalService;
 use Modules\Registration\Api\ReconciliationTrigger;
 use Modules\Registration\Repository\ImportedMemberRepository;
+use Modules\Registration\Repository\RegistrationRequest;
 use Modules\Registration\Repository\RegistrationRequestRepository;
 
 /**
@@ -150,6 +151,12 @@ class ReconciliationService implements ReconciliationTrigger
                 // other database error is not this case and goes up.
                 if ($e instanceof \PDOException && !ConstraintViolation::isDuplicateKey($e)) {
                     throw $e;
+                }
+                // An admin linked this very request to somebody else in the
+                // meantime (#2029): their decision stands, the others go on.
+                $current = $this->requestRepository->findById($requestIds[0]);
+                if ($current !== null && $current->status === RegistrationRequest::STATUS_ENCODED) {
+                    continue;
                 }
                 $raced = $this->requestRepository->findByLinkedMemberId($memberIds[0]);
                 if ($raced === null || $raced->id === $requestIds[0]) {

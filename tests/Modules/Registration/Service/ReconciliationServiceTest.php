@@ -305,12 +305,14 @@ class ReconciliationServiceTest extends TestCase
                 parent::__construct($pdo, $requests, $secondary, $memberEmails, $journal);
             }
 
-            public function migrate(int $requestId, int $memberId, ?int $actorUserAccountId): void
-            {
+            public function migrate(
+                int $requestId,
+                int $memberId,
+                ?int $actorUserAccountId,
+                ?array $takeOverSecondaryEmailIds = null
+            ): bool {
                 if ($memberId !== $this->contestedMemberId) {
-                    parent::migrate($requestId, $memberId, $actorUserAccountId);
-
-                    return;
+                    return parent::migrate($requestId, $memberId, $actorUserAccountId);
                 }
                 // The competing request commits its link first; this write
                 // then meets the unique index.
@@ -364,6 +366,31 @@ class ReconciliationServiceTest extends TestCase
     }
 
     /**
+     * Issue #2029: an admin links the very request to somebody else after
+     * the loop read it. Their link stands, and the next one is reconciled.
+     */
+    public function testARequestLinkedByHandInTheMeantimeKeepsItsLinkAndTheLoopGoesOn(): void
+    {
+        $requestId = $this->createAcceptedRequest('Dupont', 'Léa', '2019-01-01');
+        $this->insertImportedMember('D14', 'Dupont', 'Léa', '2019-01-01');
+        $this->createAcceptedRequest('Martin', 'Noé', '2018-05-05');
+        $this->insertImportedMember('D15', 'Martin', 'Noé', '2018-05-05');
+        $chosen = RegistrationTestHelper::insertMember($this->pdo, 'D16');
+        $seen = [];
+
+        $this->serviceWhoseMigration(function (int $id) use ($requestId, $chosen, &$seen): void {
+            $seen[] = $id;
+            if ($id === $requestId) {
+                $this->requestRepository->linkToMemberAndEncode($id, $chosen, new \DateTimeImmutable());
+                throw new RegistrationException(MigrationService::ALREADY_ENCODED);
+            }
+        })->reconcileForYear($this->scoutYearId);
+
+        $this->assertCount(2, $seen);
+        $this->assertSame($chosen, $this->requestRepository->findById($requestId)?->linkedMemberId);
+    }
+
+    /**
      * Anything that is not a lost race goes up: a refusal with no competing
      * link, or a database error other than the duplicate key.
      *
@@ -389,7 +416,7 @@ class ReconciliationServiceTest extends TestCase
         })->reconcileForYear($this->scoutYearId);
     }
 
-    /** @param callable(int, int): never $migrate */
+    /** @param callable(int, int): void $migrate */
     private function serviceWhoseMigration(callable $migrate): ReconciliationService
     {
         $journalService = new JournalService($this->journalRepository);
@@ -401,7 +428,7 @@ class ReconciliationServiceTest extends TestCase
             $journalService,
             $migrate
         ) extends MigrationService {
-            /** @var callable(int, int): never */
+            /** @var callable(int, int): void */
             private $migrate;
 
             public function __construct(
@@ -416,9 +443,15 @@ class ReconciliationServiceTest extends TestCase
                 $this->migrate = $migrate;
             }
 
-            public function migrate(int $requestId, int $memberId, ?int $actorUserAccountId): void
-            {
+            public function migrate(
+                int $requestId,
+                int $memberId,
+                ?int $actorUserAccountId,
+                ?array $takeOverSecondaryEmailIds = null
+            ): bool {
                 ($this->migrate)($requestId, $memberId);
+
+                return true;
             }
         };
 

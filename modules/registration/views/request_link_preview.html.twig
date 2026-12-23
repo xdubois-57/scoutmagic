@@ -1,0 +1,99 @@
+{% extends 'base.html.twig' %}
+{% block title %}Lier la demande #{{ r.id }} — Formulaire d'inscription — {{ site_name }}{% endblock %}
+{# Issue #2029 — what « Lier à un membre Desk » would do, before it does it:
+   nothing is written until the form below is sent. #}
+{% block content %}
+    <div class="page-wide">
+        {% include 'partials/page_header.html.twig' with { title: "Formulaire d'inscription" } only %}
+        {% include '@registration/config/_nav.html.twig' %}
+
+        {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+
+        <div class="card mb-4">
+            <div class="card-body">
+                <h2 class="h5 mb-3">Lier la demande #{{ r.id }} à un membre Desk</h2>
+                <p>Rien n'est encore lié. Comparez l'enfant de la demande et le membre trouvé.</p>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle" data-link-comparison>
+                        <thead>
+                            <tr><td></td><th scope="col">Demande</th><th scope="col">Membre Desk {{ preview.deskId }}</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr{% if preview.nameDiffers %} class="table-warning"{% endif %}>
+                                <th scope="row">Nom</th>
+                                <td>{{ r.childLastName }}</td>
+                                <td>{{ preview.member ? preview.member.lastName : '—' }}</td>
+                            </tr>
+                            <tr{% if preview.nameDiffers %} class="table-warning"{% endif %}>
+                                <th scope="row">Prénom</th>
+                                <td>{{ r.childFirstName }}</td>
+                                <td>{{ preview.member ? preview.member.firstName : '—' }}</td>
+                            </tr>
+                            <tr{% if preview.birthDateDiffers %} class="table-warning"{% endif %}>
+                                <th scope="row">Date de naissance</th>
+                                <td>{{ r.birthDate|french_date }}</td>
+                                <td>{{ preview.member and preview.member.birthDate ? preview.member.birthDate|french_date : '—' }}</td>
+                            </tr>
+                            <tr{% if preview.predatesRequest %} class="table-warning"{% endif %}>
+                                <th scope="row">Depuis</th>
+                                <td>Demande reçue le {{ r.receivedAt|french_date }}</td>
+                                <td>{{ preview.memberSince ? 'Membre depuis ' ~ preview.memberSince : '—' }}</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                {% if preview.needsConfirmation %}
+                    <div class="alert alert-warning" data-link-warning>
+                        <ul class="mb-0 ps-3">
+                            {% if preview.nameDiffers %}<li>Le nom ou le prénom diffère.</li>{% endif %}
+                            {% if preview.birthDateDiffers %}<li>La date de naissance diffère.</li>{% endif %}
+                            {% if preview.predatesRequest %}<li>Ce membre existait déjà avant la demande : sa famille a peut-être déjà ses accès, et la demande peut venir de quelqu'un d'autre.</li>{% endif %}
+                        </ul>
+                    </div>
+                {% endif %}
+
+                <form method="post" action="/config/inscriptions/demandes/{{ r.id }}/link/confirm">
+                    {{ csrf_field()|raw }}
+                    <input type="hidden" name="desk_id" value="{{ preview.deskId }}">
+                    <input type="hidden" name="shown" value="{{ preview.fingerprint }}">
+
+                    {% if preview.addresses is empty %}
+                        <p data-no-address>Aucune adresse de la demande ne deviendrait une connexion sur ce membre.</p>
+                    {% else %}
+                        <p class="mb-1">Adresses confirmées de la demande qui ne sont pas encore sur ce membre :</p>
+                        <ul>
+                            {% for id, address in preview.addresses %}
+                                <li class="text-break">{{ address }}<input type="hidden" name="address_ids[]" value="{{ id }}"></li>
+                            {% endfor %}
+                        </ul>
+                        <fieldset class="mb-3">
+                            <legend class="fs-6">Que faire de ces adresses ?</legend>
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="addresses" id="link-leave" value="leave"{% if preview.needsConfirmation %} checked{% endif %}>
+                                <label class="form-check-label" for="link-leave">Lier sans reprendre les adresses</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="addresses" id="link-take-over" value="take_over"{% if not preview.needsConfirmation %} checked{% endif %}>
+                                <label class="form-check-label" for="link-take-over">Lier et reprendre les adresses</label>
+                                <div class="form-text">Chacune pourra se connecter et voir la fiche de l'enfant, fiche santé comprise.</div>
+                            </div>
+                        </fieldset>
+                    {% endif %}
+
+                    {% if preview.needsConfirmation %}
+                        <div class="form-check mb-3">
+                            <input class="form-check-input" type="checkbox" name="same_child" id="link-same-child" value="1" required>
+                            <label class="form-check-label" for="link-same-child">Je confirme qu'il s'agit du même enfant.</label>
+                        </div>
+                    {% endif %}
+
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="submit" class="btn btn-primary">Lier et encoder</button>
+                        <a class="btn btn-outline-secondary" href="/config/inscriptions/demandes/{{ r.id }}">Annuler</a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+{% endblock %}

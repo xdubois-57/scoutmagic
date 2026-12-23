@@ -141,6 +141,7 @@ class RegistrationTestHelper
             phone2_encrypted BLOB,
             remarks_encrypted BLOB,
             name_dob_blind_index TEXT NOT NULL,
+            name_dob_spelling_blind_index TEXT,
             desired_section_id INTEGER,
             status TEXT NOT NULL DEFAULT "pending",
             received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -404,6 +405,20 @@ class RegistrationTestHelper
         $stmt->execute([$deskId, ($createdAt ?? new \DateTimeImmutable())->format('Y-m-d H:i:s')]);
 
         return (int) $pdo->lastInsertId();
+    }
+
+    /** Service\ManualLinkPreviewService over this database. */
+    public static function linkPreviewService(
+        \PDO $pdo,
+        \Core\Security\EncryptionService $encryption
+    ): \Modules\Registration\Service\ManualLinkPreviewService {
+        return new \Modules\Registration\Service\ManualLinkPreviewService(
+            new \Core\Import\MemberRepository($pdo),
+            new \Modules\Registration\Repository\RegistrationRequestRepository($pdo, $encryption),
+            new \Modules\Registration\Repository\ImportedMemberRepository($pdo, $encryption),
+            new \Modules\Registration\Repository\RegistrationSecondaryEmailRepository($pdo, $encryption),
+            new \Core\Member\MemberEmailRepository($pdo, $encryption)
+        );
     }
 
     /**

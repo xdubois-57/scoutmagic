@@ -581,7 +581,48 @@
       "action": "link",
       "menu": "espace_admin",
       "role_min": "admin",
-      "label": ""
+      "label": "",
+      "breadcrumb": {
+        "label": "Lier à un membre Desk",
+        "parents": [
+          "Espace chefs d'U"
+        ],
+        "ancestors": [
+          {
+            "label": "Formulaire d'inscription",
+            "path": "/config/inscriptions"
+          },
+          {
+            "label": "Demandes",
+            "path": "/config/inscriptions/demandes"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/config/inscriptions/demandes/{id}/link/confirm",
+      "method": "POST",
+      "controller": "Modules\\Registration\\Controller\\RegistrationRequestController",
+      "action": "confirmLink",
+      "menu": "espace_admin",
+      "role_min": "admin",
+      "label": "",
+      "breadcrumb": {
+        "label": "Lier à un membre Desk",
+        "parents": [
+          "Espace chefs d'U"
+        ],
+        "ancestors": [
+          {
+            "label": "Formulaire d'inscription",
+            "path": "/config/inscriptions"
+          },
+          {
+            "label": "Demandes",
+            "path": "/config/inscriptions/demandes"
+          }
+        ]
+      }
     },
     {
       "path": "/config/inscriptions/demandes/{id}/e-mail/envoyer",

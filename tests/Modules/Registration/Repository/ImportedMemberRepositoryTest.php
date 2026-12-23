@@ -104,8 +104,7 @@ class ImportedMemberRepositoryTest extends TestCase
 
     /**
      * Issue #1518 — the public form's question: name AND birth date, an
-     * active row, one of the years asked about — normalised as the
-     * reconciliation normalises (case and spacing do not matter).
+     * active row, one of the years asked about.
      */
     public function testHasActiveMemberNamedLooksAtActiveRowsOfTheYearsAskedOnly(): void
     {
@@ -122,6 +121,18 @@ class ImportedMemberRepositoryTest extends TestCase
         $this->assertFalse($this->repository->hasActiveMemberNamed('Dupont', 'Léo', '2019-01-01', $other));
         $this->assertFalse($this->repository->hasActiveMemberNamed('Parti', 'Inactif', '2018-01-01', [$this->yearId]));
         $this->assertFalse($this->repository->hasActiveMemberNamed('Dupont', 'Léa', '2019-01-01', []));
+    }
+
+    /** A row without a birth date can match nobody: its unreadable name stops no comparison (#2029). */
+    public function testAnUnreadableRowWithoutABirthDateStopsNothing(): void
+    {
+        $member = $this->insertMemberYear($this->yearId, 'Abîmé', 'Sans date', null);
+        $this->pdo->prepare('UPDATE member_years SET last_name_encrypted = ? WHERE member_id = ?')
+            ->execute([str_repeat('x', 60), $member]);
+        $this->insertMemberYear($this->yearId, 'Dupont', 'Léa', '2019-01-01');
+
+        $this->assertTrue($this->repository->hasActiveMemberNamed('Dupont', 'Lea', '2019-01-01', [$this->yearId]));
+        $this->assertCount(1, $this->repository->findNameDobBlindIndexesForYear($this->yearId));
     }
 
     /**

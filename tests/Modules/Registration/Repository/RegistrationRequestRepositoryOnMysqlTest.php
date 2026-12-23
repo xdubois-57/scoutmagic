@@ -272,6 +272,33 @@ class RegistrationRequestRepositoryOnMysqlTest extends TestCase
     }
 
     /**
+     * Issue #2029, on rows as the update leaves them — the new column
+     * NULL: a request refused then filed again under another accent is
+     * held, and both rows now carry their spelling index.
+     */
+    public function testRowsFromBeforeTheSpellingIndexAreComputedAndCompared(): void
+    {
+        $refused = $this->create($this->yearId, 'Léa');
+        $this->repository->updateStatus($refused, 'refused', new \DateTimeImmutable());
+        $again = $this->create($this->yearId, 'Lea');
+        $this->pdo->exec('UPDATE registration_requests SET name_dob_spelling_blind_index = NULL');
+
+        $candidates = $this->repository->findQueueCandidatesForYear($this->yearId);
+        $this->assertSame([$again], array_map(static fn($c) => $c->id, $candidates));
+        $this->assertNotNull($candidates[0]->earlierRefusalAt);
+        $request = $this->repository->findById($again);
+        $this->assertNotNull($request);
+        $this->assertNotNull($this->repository->findEarlierRefusal($request));
+
+        $indexes = $this->pdo->query(
+            'SELECT name_dob_spelling_blind_index FROM registration_requests'
+        )->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertCount(2, $indexes);
+        $this->assertNotNull($indexes[0]);
+        $this->assertSame($indexes[0], $indexes[1]);
+    }
+
+    /**
      * « E-mails de décision à envoyer » (issue #843, IT-01 then IT-05): a
      * correlated NOT EXISTS over registration_decision_emails, choosing the
      * decision with a CASE on the request's status — on the engine that

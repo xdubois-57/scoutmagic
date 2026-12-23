@@ -1048,6 +1048,115 @@ class RegistrationRequestRepositoryTest extends TestCase
     }
 
     /**
+     * Issue #2029 — « refusée, puis redéposée » sees the same child under
+     * another spelling, in the queue and on the request alike; another
+     * child, or one more first name, is not that child.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('refiledSpellings')]
+    public function testAnEarlierRefusalIsFoundWhateverTheSpelling(
+        string $lastName,
+        string $firstName,
+        bool $found
+    ): void {
+        $again = $this->refuseThenFileAgain($lastName, $firstName);
+
+        $this->assertEarlierRefusal($found, $again);
+    }
+
+    /** @return array<string, array{string, string, bool}> the refused one is « Léa Dupont » */
+    public static function refiledSpellings(): array
+    {
+        return [
+            'identical' => ['Dupont', 'Léa', true],
+            'no accent' => ['Dupont', 'Lea', true],
+            'a decomposed accent' => ['Dupont', "Le\u{0301}a", true],
+            'a hyphen' => ['Du-pont', 'Léa', true],
+            'an apostrophe' => ["D'upont", 'Léa', true],
+            'a typographic apostrophe' => ['D’upont', 'Léa', true],
+            'spaces' => ['Du pont', ' Lé a ', true],
+            'one more first name' => ['Dupont', 'Léa Marie', false],
+            'another child' => ['Dupont', 'Tom', false],
+        ];
+    }
+
+    /**
+     * Issue #2029 — requests written before the column existed: their
+     * spelling index is computed at the next comparison, to the very value
+     * create() writes, and a row that no longer decrypts stops nobody.
+     */
+    public function testTheSpellingIndexOfOlderRequestsIsComputedAtTheNextComparison(): void
+    {
+        $again = $this->refuseThenFileAgain('Dupont', 'Lea');
+        $unreadable = $this->repository->create(
+            $this->scoutYearId,
+            $this->sampleFields(['child_first_name' => 'Illisible']),
+            null,
+            []
+        )['id'];
+        $written = $this->spellingIndexes();
+        $this->pdo->exec('UPDATE registration_requests SET name_dob_spelling_blind_index = NULL');
+        $this->pdo->prepare('UPDATE registration_requests SET child_last_name_encrypted = ? WHERE id = ?')
+            ->execute([str_repeat('x', 60), $unreadable]);
+
+        $this->assertEarlierRefusal(true, $again);
+
+        $written[$unreadable] = null;
+        $this->assertSame($written, $this->spellingIndexes());
+    }
+
+    /** An identical child is still recognised on a row whose index cannot be computed. */
+    public function testTheExactIndexStillFindsARefusalThatNoLongerDecrypts(): void
+    {
+        $again = $this->refuseThenFileAgain('Dupont', 'Léa');
+        $this->pdo->prepare(
+            "UPDATE registration_requests SET name_dob_spelling_blind_index = NULL, child_last_name_encrypted = ?
+             WHERE status = 'refused'"
+        )->execute([str_repeat('x', 60)]);
+
+        $request = $this->repository->findById($again);
+        $this->assertNotNull($request);
+        $this->assertNotNull($this->repository->findEarlierRefusal($request));
+    }
+
+    private function refuseThenFileAgain(string $lastName, string $firstName): int
+    {
+        $create = fn(array $fields): int => $this->repository->create(
+            $this->scoutYearId,
+            $this->sampleFields($fields),
+            null,
+            []
+        )['id'];
+        $refused = $create(['child_last_name' => 'Dupont', 'child_first_name' => 'Léa']);
+        $this->repository->updateStatus($refused, 'refused', new \DateTimeImmutable());
+        $this->pdo->prepare('UPDATE registration_requests SET received_at = ? WHERE id = ?')
+            ->execute(['2026-10-01 10:00:00', $refused]);
+
+        return $create(['child_last_name' => $lastName, 'child_first_name' => $firstName]);
+    }
+
+    private function assertEarlierRefusal(bool $expected, int $requestId): void
+    {
+        $candidates = array_values(array_filter(
+            $this->repository->findQueueCandidatesForYear($this->scoutYearId),
+            static fn($candidate): bool => $candidate->id === $requestId
+        ));
+        $this->assertCount(1, $candidates);
+        $this->assertSame($expected, $candidates[0]->earlierRefusalAt !== null);
+
+        $request = $this->repository->findById($requestId);
+        $this->assertNotNull($request);
+        $this->assertSame($expected, $this->repository->findEarlierRefusal($request) !== null);
+    }
+
+    /** @return array<int, ?string> */
+    private function spellingIndexes(): array
+    {
+        return $this->pdo->query(
+            'SELECT id, name_dob_spelling_blind_index FROM registration_requests ORDER BY id'
+        )->fetchAll(\PDO::FETCH_KEY_PAIR);
+    }
+
+    /**
      * « Ancienne demande restée sans place »: per child key, the most recent
      * EARLIER year with a refusal « Pas de place » — not « Autre », not a
      * refusal without a reason, not a refusal of the same year or a later

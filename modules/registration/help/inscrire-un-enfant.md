@@ -48,7 +48,8 @@ revenir vers vous.
 
 Un enfant déjà membre n'a pas besoin d'une nouvelle demande : le
 formulaire la refuse quand le nom, le prénom et la date de naissance
-sont ceux d'un membre actif. Pour l'année prochaine, répondez à la
+sont ceux d'un membre actif, même écrits sans accent ou sans trait
+d'union. Pour l'année prochaine, répondez à la
 réinscription depuis l'Espace membres, page « Réinscription ». Une
 erreur — un homonyme né le même jour ? Contactez le Staff d'Unité.
 

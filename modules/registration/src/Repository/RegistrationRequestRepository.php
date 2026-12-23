@@ -13,6 +13,7 @@ use Core\Member\Household\HouseholdKey;
 use Core\Member\Household\HouseholdRepository;
 use Core\Member\NameDobKey;
 use Core\Security\CapabilityToken;
+use Core\Security\DecryptionException;
 use Core\Security\EncryptionService;
 use Core\Service\DateInput;
 use Modules\Registration\Service\TrackingLinkValidity;
@@ -30,6 +31,15 @@ use Modules\Registration\Service\TrackingLinkValidity;
 class RegistrationRequestRepository
 {
     private const CTX_TRACKING_TOKEN = 'registration_requests.tracking_token';
+
+    /**
+     * Requests `r` and `x` name the same child, whatever the spelling
+     * (issue #2029). The exact index is the fallback for a row whose
+     * spelling index could not be computed (fillMissingSpellingIndexes()):
+     * NULL equals nothing, and it must not hide an identical child.
+     */
+    private const SAME_CHILD_ANY_SPELLING = '(x.name_dob_spelling_blind_index = r.name_dob_spelling_blind_index'
+        . ' OR x.name_dob_blind_index = r.name_dob_blind_index)';
 
     /**
      * A declared sibling, under the identity it was merged into when it
@@ -120,6 +130,11 @@ class RegistrationRequestRepository
             ),
             'registration_name_dob'
         );
+        $spellingBlind = $this->spellingBlindIndex(
+            $fields['child_last_name'],
+            $fields['child_first_name'],
+            $fields['birth_date']
+        );
 
         // The household is the core's to derive (issue #630): this module
         // stores the identity it is handed and never learns how an address
@@ -148,6 +163,7 @@ class RegistrationRequestRepository
             $scoutYearId,
             $fields,
             $nameDobBlind,
+            $spellingBlind,
             $desiredSectionId,
             $trackingTokenHash,
             $trackingTokenEncrypted,
@@ -178,6 +194,7 @@ class RegistrationRequestRepository
                     ? $this->encryption->encrypt($fields['remarks'], 'registration_requests.remarks')
                     : null,
                 $nameDobBlind,
+                $spellingBlind,
                 $desiredSectionId,
                 RegistrationRequest::STATUS_PENDING,
                 $trackingTokenHash,
@@ -215,10 +232,10 @@ class RegistrationRequestRepository
                 gender_encrypted, birth_date_encrypted, street_encrypted, number_encrypted,
                 postal_code_encrypted, city_encrypted, email_encrypted, email_blind_index,
                 phone1_encrypted, phone2_encrypted, remarks_encrypted, name_dob_blind_index,
-                desired_section_id, status, tracking_token_hash, tracking_token_encrypted, received_at,
-                tracking_expires_at, address_normalized_blind_index,
+                name_dob_spelling_blind_index, desired_section_id, status, tracking_token_hash,
+                tracking_token_encrypted, received_at, tracking_expires_at, address_normalized_blind_index,
                 previous_unit_answer, previous_unit_name_encrypted
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute($requestParams);
 
@@ -993,15 +1010,20 @@ class RegistrationRequestRepository
      * encoded one only for its child key and its filing. Ordered by filing
      * (received_at, then id), the queue's own tie-break.
      *
+     * « The same child » of the earlier refusal is read whatever the
+     * spelling (SAME_CHILD_ANY_SPELLING, issue #2029); the child key each
+     * candidate carries stays the exact one.
+     *
      * @return array<QueueCandidate>
      */
     public function findQueueCandidatesForYear(int $scoutYearId): array
     {
+        $this->fillMissingSpellingIndexes();
         $stmt = $this->pdo->prepare(
             "SELECT r.id, r.status, r.received_at, r.name_dob_blind_index, r.birth_date_encrypted,
                     (SELECT MAX(COALESCE(x.decided_at, x.received_at)) FROM registration_requests x
                      WHERE x.scout_year_id = r.scout_year_id AND x.status = 'refused'
-                       AND x.name_dob_blind_index = r.name_dob_blind_index
+                       AND " . self::SAME_CHILD_ANY_SPELLING . "
                        AND (x.received_at < r.received_at OR (x.received_at = r.received_at AND x.id < r.id)))
                     AS earlier_refusal_at
              FROM registration_requests r
@@ -1032,7 +1054,9 @@ class RegistrationRequestRepository
      * was refused (issue #1936): what the fiche says under a request the
      * automatic acceptance leaves to a person, and what the acceptance
      * re-checks once the request is locked. A refused later duplicate does
-     * not count. `at` is the date of that decision, null when none is
+     * not count. The same child whatever the spelling (issue #2029): an
+     * accent or a hyphen changed between the two filings hides nothing.
+     * `at` is the date of that decision, null when none is
      * recorded (an imported refusal): the filing date would be a wrong
      * answer to « refusée le … ».
      *
@@ -1040,11 +1064,12 @@ class RegistrationRequestRepository
      */
     public function findEarlierRefusal(RegistrationRequest $request): ?array
     {
+        $this->fillMissingSpellingIndexes();
         $stmt = $this->pdo->prepare(
             "SELECT COUNT(*), MAX(x.decided_at)
              FROM registration_requests r
              JOIN registration_requests x ON x.scout_year_id = r.scout_year_id
-                 AND x.name_dob_blind_index = r.name_dob_blind_index AND x.status = 'refused'
+                 AND " . self::SAME_CHILD_ANY_SPELLING . " AND x.status = 'refused'
                  AND (x.received_at < r.received_at OR (x.received_at = r.received_at AND x.id < r.id))
              WHERE r.id = ?"
         );
@@ -1055,6 +1080,56 @@ class RegistrationRequestRepository
         }
 
         return ['at' => DateInput::fromStorage(is_string($row[1]) ? $row[1] : null)];
+    }
+
+    /**
+     * Computes `name_dob_spelling_blind_index` on every request written
+     * before the column existed (issue #2029) — by an update of the site,
+     * or by the restore of an older backup. The value needs the encryption
+     * key, so no SQL migration can write it; the two reads that compare on
+     * it call this first, and once every row has one it is a single query
+     * that finds nothing.
+     *
+     * A row whose identity no longer decrypts is left as it is: it goes on
+     * being compared on its exact index (SAME_CHILD_ANY_SPELLING), and one
+     * unreadable request must not stop the others from being decided.
+     */
+    private function fillMissingSpellingIndexes(): void
+    {
+        $rows = $this->pdo->query(
+            'SELECT id, child_last_name_encrypted, child_first_name_encrypted, birth_date_encrypted
+             FROM registration_requests WHERE name_dob_spelling_blind_index IS NULL'
+        );
+        $update = null;
+        foreach ($rows !== false ? $rows->fetchAll(\PDO::FETCH_ASSOC) : [] as $row) {
+            try {
+                $index = $this->spellingBlindIndex(
+                    $this->encryption->decrypt(
+                        $row['child_last_name_encrypted'],
+                        'registration_requests.child_last_name'
+                    ),
+                    $this->encryption->decrypt(
+                        $row['child_first_name_encrypted'],
+                        'registration_requests.child_first_name'
+                    ),
+                    $this->encryption->decrypt($row['birth_date_encrypted'], 'registration_requests.birth_date')
+                );
+            } catch (DecryptionException) {
+                continue;
+            }
+            $update ??= $this->pdo->prepare(
+                'UPDATE registration_requests SET name_dob_spelling_blind_index = ? WHERE id = ?'
+            );
+            $update->execute([$index, (int) $row['id']]);
+        }
+    }
+
+    private function spellingBlindIndex(string $lastName, string $firstName, string $birthDate): string
+    {
+        return $this->encryption->blindIndex(
+            NameDobKey::spelling($lastName, $firstName, $birthDate),
+            NameDobKey::SPELLING_BLIND_INDEX_CONTEXT
+        );
     }
 
     /**

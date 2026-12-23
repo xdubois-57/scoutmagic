@@ -29,8 +29,11 @@ use Modules\Registration\Repository\ImportedMemberRepository;
  * the check would see nothing at the moment it matters.
  *
  * **On what.** Surname AND first name AND date of birth
- * (`Core\Member\NameDobKey`, the reconciliation's own key) — never a name
- * alone: two children may share one.
+ * — never a name alone: two children may share one — whatever the spelling
+ * (`Core\Member\NameDobKey::spelling()`, issue #2029): accents, hyphens,
+ * apostrophes and spaces do not count. A request that got in as « Lea »
+ * for « Léa » was one an admin would link by hand. Anything further away
+ * is accepted, and named to the admin by {@see ResemblingMemberFinder}.
  *
  * The answer reveals whether a child is a member to whoever types a name
  * and a date of birth. The maintainer accepted that; SECURITY.md §16 says

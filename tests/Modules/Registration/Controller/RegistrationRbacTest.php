@@ -190,14 +190,18 @@ class RegistrationRbacTest extends TestCase
             $twig, $requestRepository, $ageBracketRepository, $sectionService, $feeCategoryRepository, $feeEstimationService,
             $statusService, $emailService,
             $this->createStub(\Modules\Registration\Service\MigrationService::class),
-            new MemberRepository($this->pdo), new MemberYearRepository($this->pdo),
+            RegistrationTestHelper::linkPreviewService($this->pdo, $encryption), new MemberYearRepository($this->pdo),
             $scoutYearResolver, $scoutYearService,
             new MemberService(
     new MemberYearRepository($this->pdo),
     new MemberProfileRepository($connection, $encryption)
 ),
             $decisionService,
-            new \Core\Security\UserAccountRepository($this->pdo, $encryption)
+            new \Core\Security\UserAccountRepository($this->pdo, $encryption),
+            new \Modules\Registration\Service\ResemblingMemberFinder(
+                new \Modules\Registration\Repository\ImportedMemberRepository($this->pdo, $encryption),
+                $scoutYearResolver
+            )
         );
 
         if (session_status() === PHP_SESSION_NONE) {
@@ -306,6 +310,29 @@ class RegistrationRbacTest extends TestCase
         $this->assertSame(403, $response->getStatusCode());
         $this->assertSame('1', $this->settingService->get('registration_waitlist_enabled', 'registration', ''));
         $this->assertSame('', $this->settingService->get('registration_priority_order', 'registration', ''));
+    }
+
+    /**
+     * The two steps of the manual Desk link (issue #2029): an admin gets
+     * past the role check — no number was sent, so both answer with a
+     * redirect — and a chief, one rung below, reaches neither.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('manualLinkRoutes')]
+    public function testOnlyAnAdminReachesTheManualLink(string $suffix, string $action): void
+    {
+        AuthSession::login(1, 'admin@test.be', 'admin');
+        $admin = $this->dispatchFichePost($suffix, RegistrationRequestController::class, $action);
+        $this->assertSame(302, $admin->getStatusCode(), (string) $admin->getBody());
+
+        AuthSession::login(1, 'chief@test.be', 'chief');
+        $chief = $this->dispatchFichePost($suffix, RegistrationRequestController::class, $action);
+        $this->assertSame(403, $chief->getStatusCode());
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function manualLinkRoutes(): array
+    {
+        return ['the preview' => ['/link', 'link'], 'the confirmation' => ['/link/confirm', 'confirmLink']];
     }
 
     /**

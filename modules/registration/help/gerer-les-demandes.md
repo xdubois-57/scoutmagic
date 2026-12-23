@@ -8,7 +8,7 @@ question: Comment accepter ou refuser une demande d'inscription ?
 question: Comment répondre à une famille qui attend une place ?
 question: Combien de demandes reste-t-il à traiter ?
 paths: /config/inscriptions, /config/inscriptions/demandes, /config/inscriptions/demandes/*, /config/inscriptions/reglages
-related: capacites-et-listes-d-attente, envoyer-l-e-mail-de-decision, rediger-les-e-mails-de-demande, inscrire-un-enfant, passage, annee-scoute
+related: lier-une-demande-a-un-membre, capacites-et-listes-d-attente, envoyer-l-e-mail-de-decision, rediger-les-e-mails-de-demande, inscrire-un-enfant, passage, annee-scoute
 ---
 
 La page « Formulaire d'inscription » a quatre onglets : « Tableau de
@@ -51,9 +51,8 @@ interne**, jamais visible par la famille ni journalisée.
 À chaque import Desk, une demande acceptée qui correspond à un seul
 membre importé (nom, prénom, date de naissance) est encodée toute
 seule. En cas d'ambiguïté — jumeaux, homonymes — ou si ce membre
-existait déjà avant la demande, rien n'est deviné :
-utilisez « Lier à un membre Desk » sur la fiche, avec le numéro de
-tiers.
+existait déjà avant la demande, rien n'est deviné : utilisez « Lier à
+un membre Desk » sur la fiche (voir le sujet lié).
 
 ## Les réglages
 

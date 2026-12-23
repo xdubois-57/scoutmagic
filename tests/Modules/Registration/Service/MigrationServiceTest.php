@@ -195,6 +195,89 @@ class MigrationServiceTest extends TestCase
         );
     }
 
+    /** Issue #2029: no login is granted without its journal line. */
+    public function testAJournalThatCannotBeWrittenUndoesTheLink(): void
+    {
+        $journal = $this->createStub(JournalService::class);
+        $journal->method('log')->willThrowException(new \RuntimeException('journal down'));
+        $service = new MigrationService(
+            $this->pdo,
+            $this->requestRepository,
+            $this->secondaryEmailRepository,
+            $this->memberEmailRepository,
+            $journal
+        );
+        $requestId = $this->createAcceptedRequest();
+        $this->createConfirmedSecondaryEmail($requestId, 'secondary@example.com');
+        $memberId = RegistrationTestHelper::insertMember($this->pdo, 'M12');
+
+        try {
+            $service->migrate($requestId, $memberId, null);
+            $this->fail('The failure was swallowed.');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('journal down', $e->getMessage());
+        }
+
+        $this->assertSame('accepted', $this->requestRepository->findById($requestId)?->status);
+        $this->assertNull($this->memberEmailRepository->findByMemberAndEmail($memberId, 'secondary@example.com'));
+    }
+
+    /** Issue #2029: a request keeps the member it was linked to, and the second one gets no login. */
+    public function testALinkedRequestIsNeverMovedToAnotherMember(): void
+    {
+        $requestId = $this->createAcceptedRequest();
+        $this->createConfirmedSecondaryEmail($requestId, 'secondary@example.com');
+        $first = RegistrationTestHelper::insertMember($this->pdo, 'M10');
+        $second = RegistrationTestHelper::insertMember($this->pdo, 'M11');
+        $this->service->migrate($requestId, $first, null);
+
+        try {
+            $this->service->migrate($requestId, $second, null);
+            $this->fail('The request was moved.');
+        } catch (\Modules\Registration\Service\RegistrationException $e) {
+            $this->assertSame(MigrationService::ALREADY_ENCODED, $e->getMessage());
+        }
+
+        $this->assertFalse($this->pdo->inTransaction());
+        $this->assertSame($first, $this->requestRepository->findById($requestId)?->linkedMemberId);
+        $this->assertNull($this->memberEmailRepository->findByMemberAndEmail($second, 'secondary@example.com'));
+    }
+
+    /**
+     * Issue #2029: a link by hand takes over the addresses it names and
+     * no other — an unconfirmed one never, named or not — and the journal
+     * counts them at `security` level.
+     */
+    public function testOnlyTheNamedAddressesAreTakenOverAndCounted(): void
+    {
+        $requestId = $this->createAcceptedRequest();
+        $this->createConfirmedSecondaryEmail($requestId, 'choisie@example.com');
+        $this->createConfirmedSecondaryEmail($requestId, 'laissee@example.com');
+        $pending = $this->secondaryEmailRepository->create(
+            $requestId,
+            'attente@example.com',
+            'hash',
+            new \DateTimeImmutable('+1 day')
+        );
+        $chosen = $this->secondaryEmailRepository->findByRequestAndEmail($requestId, 'choisie@example.com');
+        $this->assertNotNull($chosen);
+        $memberId = RegistrationTestHelper::insertMember($this->pdo, 'M8');
+
+        $this->service->migrate($requestId, $memberId, null, [$chosen->id, $pending]);
+
+        $this->assertNotNull($this->memberEmailRepository->findByMemberAndEmail($memberId, 'choisie@example.com'));
+        $this->assertNull($this->memberEmailRepository->findByMemberAndEmail($memberId, 'laissee@example.com'));
+        $this->assertNull($this->memberEmailRepository->findByMemberAndEmail($memberId, 'attente@example.com'));
+        $row = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'registration_request_migrated'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertSame('security', $row['level']);
+        $this->assertSame(
+            ['request_id' => $requestId, 'member_id' => $memberId, 'addresses_taken_over' => 1],
+            json_decode((string) $row['context'], true)
+        );
+    }
+
     public function testMigrationJournalNeverContainsPersonalData(): void
     {
         $requestId = $this->createAcceptedRequest();
