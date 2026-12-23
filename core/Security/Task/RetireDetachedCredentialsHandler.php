@@ -60,7 +60,8 @@ class RetireDetachedCredentialsHandler implements TaskHandlerInterface
                         new DeviceCredentialRepository($pdo),
                         $context->journal,
                         $context->notifications
-                    )
+                    ),
+                    $context->settings
                 ))->run();
             },
             static function () use ($pdo): void {

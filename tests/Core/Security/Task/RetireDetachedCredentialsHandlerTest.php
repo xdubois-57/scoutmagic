@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Tests\Core\Security\Task;
 
+use Core\Config\SettingRepository;
 use Core\Config\SettingService;
 use Core\Database\Connection;
 use Core\Journal\JournalService;
@@ -16,6 +17,8 @@ use Core\Scheduler\CoreTaskHandlers;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
+use Core\ScoutYear\ScoutYearResolver;
+use Core\Security\DetachedCredentialsService;
 use Core\Security\EncryptionService;
 use Core\Security\Task\RetireDetachedCredentialsHandler;
 use Core\Security\UserAccountRepository;
@@ -42,8 +45,15 @@ final class RetireDetachedCredentialsHandlerTest extends TestCase
         )->execute([$yearId, $account->id, (new \DateTimeImmutable('-50 days'))->format('Y-m-d H:i:s')]);
         $connection = $this->createStub(Connection::class);
         $connection->method('getPdo')->willReturn($pdo);
-        $settings = $this->createStub(SettingService::class);
-        $settings->method('get')->willReturn((string) $yearId);
+        // The real service: the time of the pass is a setting it declares itself.
+        $settings = new SettingService(new SettingRepository($pdo));
+        $settings->register(ScoutYearResolver::SETTING_PUBLIC_YEAR, '', 'text', 'Année', 'D');
+        $settings->setInternal(ScoutYearResolver::SETTING_PUBLIC_YEAR, (string) $yearId);
+        $settings->register(DetachedCredentialsService::LAST_PASS_SETTING, '', 'text', 'L', 'D', editable: false);
+        $settings->setInternal(
+            DetachedCredentialsService::LAST_PASS_SETTING,
+            (new \DateTimeImmutable('-1 day'))->format('Y-m-d H:i:s')
+        );
 
         (new RetireDetachedCredentialsHandler())->handle([], new TaskContext(
             $connection,
@@ -56,6 +66,10 @@ final class RetireDetachedCredentialsHandlerTest extends TestCase
         ));
 
         $this->assertFalse($accounts->hasPassword($account->id));
+        $this->assertGreaterThan(
+            (new \DateTimeImmutable('-1 hour'))->format('Y-m-d H:i:s'),
+            $settings->get(DetachedCredentialsService::LAST_PASS_SETTING)
+        );
         $next = (new SchedulerService(new SchedulerRepository($pdo)))->find(
             'core',
             RetireDetachedCredentialsHandler::TASK_KEY,

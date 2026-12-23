@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Core\Security;
 
 use Core\Config\AppClock;
+use Core\Config\SettingService;
 use Core\Import\ImportJournalRepository;
 use Core\ScoutYear\AuthorizationYears;
 use Core\ScoutYear\AuthorizationYearService;
@@ -33,6 +34,9 @@ use Core\Service\DateInput;
  * - the address must have stayed without a member for GRACE_DAYS, and that
  *   import must be as old, so a late or corrected import takes nothing
  *   from anybody;
+ * - the delay counts only while the passes follow one another: after more
+ *   than MAX_GAP_DAYS without one, an address may have come back and gone
+ *   again unseen, so every delay starts over;
  * - a super-admin is never concerned.
  *
  * Whoever comes back later signs in with the e-mail link and sets a new
@@ -41,6 +45,10 @@ use Core\Service\DateInput;
 final class DetachedCredentialsService
 {
     public const GRACE_DAYS = 30;
+    public const MAX_GAP_DAYS = 7;
+
+    /** Internal: when the last pass ran, `Y-m-d H:i:s`. */
+    public const LAST_PASS_SETTING = 'detached_credentials_last_pass';
 
     public function __construct(
         private \PDO $pdo,
@@ -49,6 +57,7 @@ final class DetachedCredentialsService
         private AuthorizationYearService $years,
         private ImportJournalRepository $imports,
         private AccountAccessRevoker $revoker,
+        private SettingService $settings,
         private ?\DateTimeImmutable $now = null
     ) {
     }
@@ -72,21 +81,42 @@ final class DetachedCredentialsService
 
         $now = $this->now ?? AppClock::now();
         $limit = $now->modify('-' . self::GRACE_DAYS . ' days');
+        $followed = $this->previousPassIsRecent($now);
         $this->accounts->clearUnreferencedSinceOfSuperAdmins();
         $retired = 0;
         $failure = null;
         foreach ($this->accounts->findHoldingCredentials() as $account) {
             try {
-                $retired += $this->handle($account, $years, $now, $limit, $firstImport <= $limit) ? 1 : 0;
+                $retired += $this->handle($account, $years, $now, $limit, $firstImport <= $limit, $followed) ? 1 : 0;
             } catch (\Throwable $error) {
                 $failure ??= $error;
             }
         }
+        $this->settings->setInternal(self::LAST_PASS_SETTING, $now->format('Y-m-d H:i:s'));
         if ($failure !== null) {
             throw $failure;
         }
 
         return $retired;
+    }
+
+    private function previousPassIsRecent(\DateTimeImmutable $now): bool
+    {
+        $this->settings->register(
+            self::LAST_PASS_SETTING,
+            '',
+            'text',
+            'Retrait des moyens de connexion : dernier passage',
+            'Horodatage interne : dernier contrôle des comptes dont l\'adresse n\'est plus celle d\'un membre. '
+                . 'Non modifiable.',
+            editable: false
+        );
+        $last = DateInput::fromStorage(
+            (string) $this->settings->get(self::LAST_PASS_SETTING, null, ''),
+            AppClock::zone()
+        );
+
+        return $last !== null && $last >= $now->modify('-' . self::MAX_GAP_DAYS . ' days');
     }
 
     /**
@@ -98,7 +128,8 @@ final class DetachedCredentialsService
         AuthorizationYears $years,
         \DateTimeImmutable $now,
         \DateTimeImmutable $limit,
-        bool $importIsOldEnough
+        bool $importIsOldEnough,
+        bool $followed
     ): bool {
         if ($this->roleResolver->addressReachesAMember($account['email_blind_index'], $years)) {
             if ($account['unreferenced_since'] !== null) {
@@ -109,7 +140,7 @@ final class DetachedCredentialsService
         }
 
         $since = DateInput::fromStorage($account['unreferenced_since'], AppClock::zone());
-        if ($since === null) {
+        if ($since === null || !$followed) {
             $this->accounts->setUnreferencedSince($account['id'], $now);
 
             return false;

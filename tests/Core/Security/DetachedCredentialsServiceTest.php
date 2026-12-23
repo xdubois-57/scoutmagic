@@ -47,6 +47,7 @@ final class DetachedCredentialsServiceTest extends TestCase
     private RoleResolver $roles;
     private int $yearId;
     private int $accountId;
+    private ?string $recordedPass = null;
 
     protected function setUp(): void
     {
@@ -181,11 +182,54 @@ final class DetachedCredentialsServiceTest extends TestCase
         $this->assertNull($login->attempt(['email' => self::ADDRESS, 'password' => 'Ancien1!'])['account']);
     }
 
-    private function runOn(string $day): int
+    /**
+     * The address came back and went again while the scheduler was stopped:
+     * the mark of the first loss does not count for the second.
+     */
+    public function testAGapInThePassesStartsTheDelayAgain(): void
+    {
+        $this->import('2026-09-20 10:00:00');
+        $this->runOn('2026-11-01');
+
+        $this->assertSame(0, $this->runOn('2026-12-10', '2026-11-01 03:00:00'));
+        $this->assertTrue($this->accounts->hasPassword($this->accountId));
+        $this->assertSame('2026-12-10 03:00:00', $this->unreferencedSince());
+
+        $this->assertSame(0, $this->runOn('2027-01-08'));
+        $this->assertSame(1, $this->runOn('2027-01-09'));
+    }
+
+    public function testAPassMissedForAWeekChangesNothing(): void
+    {
+        $this->import('2026-09-20 10:00:00');
+        $this->runOn('2026-10-01');
+
+        $this->assertSame(1, $this->runOn('2026-11-01', '2026-10-25 03:00:00'));
+    }
+
+    public function testEachPassLeavesItsTimeBehind(): void
+    {
+        $this->import('2026-09-20 10:00:00');
+        $this->runOn('2026-10-01');
+
+        $this->assertSame('2026-10-01 03:00:00', $this->recordedPass);
+    }
+
+    /** @param string|null $previousPass the day before when null: the passes follow one another */
+    private function runOn(string $day, ?string $previousPass = null): int
     {
         $now = new \DateTimeImmutable($day . ' 03:00:00');
+        $previousPass ??= $now->modify('-1 day')->format('Y-m-d H:i:s');
         $settings = $this->createStub(SettingService::class);
-        $settings->method('get')->willReturn((string) $this->yearId);
+        $settings->method('get')->willReturnCallback(
+            fn(string $key): string => $key === DetachedCredentialsService::LAST_PASS_SETTING
+                ? $previousPass
+                : (string) $this->yearId
+        );
+        $settings->method('setInternal')->willReturnCallback(function (string $key, string $value): void {
+            $this->assertSame(DetachedCredentialsService::LAST_PASS_SETTING, $key);
+            $this->recordedPass = $value;
+        });
 
         return (new DetachedCredentialsService(
             $this->pdo,
@@ -198,6 +242,7 @@ final class DetachedCredentialsServiceTest extends TestCase
                 $this->devices,
                 new JournalService(new JournalRepository($this->pdo))
             ),
+            $settings,
             $now
         ))->run();
     }
