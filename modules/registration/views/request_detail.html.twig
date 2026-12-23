@@ -44,7 +44,7 @@
                 {% endif %}
                 {% if resembling_members is not empty %}
                     <div class="alert alert-warning small mb-3" data-resembling-members>
-                        <strong>Cet enfant ressemble à {{ resembling_members|length > 1 ? 'des membres existants' : 'un membre existant' }}&nbsp;:</strong>
+                        <strong>{% if resembling_members|length > 1 %}Cet enfant ressemble à des membres existants{% else %}Cet enfant ressemble à un membre existant{% endif %}&nbsp;:</strong>
                         <ul class="mb-1 ps-3">
                             {% for member in resembling_members %}
                                 <li><a href="/members/{{ member.memberYearId }}">{{ member.firstName|normalize_name }} {{ member.lastName|normalize_name }}</a>, né·e le {{ member.birthDate|french_date }}</li>
