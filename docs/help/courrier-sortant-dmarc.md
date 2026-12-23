@@ -1,7 +1,7 @@
 ---
 id: courrier-sortant-dmarc
 title: Qui envoie du courrier en votre nom
-summary: Ce que racontent les rapports DMARC, comment les recevoir, et le piège à éviter avant de durcir votre politique.
+summary: Ce que racontent les rapports DMARC, comment les recevoir, et ce qu'il faut regarder avant de durcir votre politique.
 category: Configuration
 role_min: superadmin
 discovery: off
@@ -44,31 +44,34 @@ rapport.
 Chaque ligne est un **serveur expéditeur**, jamais une personne : ces
 rapports ne nomment aucun destinataire, ce sont des compteurs.
 
-Un badge portant un nom de fournisseur est un de vos relais déclarés :
-rien à faire. Un badge « Autre » veut dire que nous ne l'avons pas
-reconnu — ce qui ne veut pas dire malveillant.
+Un badge vert nomme le relais, ou l'envoi local, dont le site a la
+**preuve** qu'il se sert. Pour l'envoi local, cette preuve vient de vos
+propres messages revenus dans une boîte témoin ou par « Vérification des
+retours ». Il reste « Source non reconnue » sans l'un des deux, si la boîte
+n'indique pas l'adresse d'arrivée, ou si l'hébergeur remplace l'adresse
+d'enveloppe. Ce n'est pas un soupçon.
+
+Le **nom public** dit à qui appartient le serveur, pas que l'envoi vient
+de vous.
 
 « Expéditeur non vérifié » : rien ne prouve que ce rapport vient du
 fournisseur annoncé. « Envoyé depuis » donne le domaine prouvé. Un rapport sur un autre domaine est ignoré.
 
-## Le piège, avant de durcir
+## Avant de durcir votre politique
 
-Un serveur inconnu qui envoie en votre nom **et dont les messages sont
-authentifiés** n'est presque jamais une usurpation : un usurpateur n'a
-pas vos clés, ses messages échouent. C'est neuf fois sur dix un outil de
-l'unité que plus personne n'a en tête — ancienne plateforme
-d'inscription, service d'infolettre, boîte personnelle paramétrée avec
-l'adresse de l'unité, formulaire de l'ancien site.
+`p=reject` demande aux fournisseurs de rejeter les messages qui
+**échouent** à DMARC ; chacun garde sa propre politique. Regardez donc la
+colonne « Non authentifiés » :
 
-**Identifiez-les avant de passer votre politique à `p=reject`**, qui
-demande aux fournisseurs de jeter tout ce qui n'est pas authentifié. Le
-jour où vous durcissez, ces outils cessent de fonctionner, et vous
-l'apprenez par la personne qui ne reçoit plus rien, des semaines plus
-tard. L'ordre qui marche : `p=none`, attendre, faire le tour des serveurs
-inconnus qui réussissent, durcir ensuite.
+- **sur un serveur reconnu**, ce sont sans doute vos messages : corrigez leur SPF ou
+  leur DKIM avant de durcir ;
+- **sur une source non reconnue**, c'est souvent une usurpation, parfois un
+  outil de l'unité mal configuré.
 
-À l'inverse, un serveur inconnu dont **tout échoue** n'est pas une
-urgence : ces messages sont déjà écartés chez le destinataire.
+Une source non reconnue dont les messages **réussissent** n'est pas visée
+par `p=reject`. C'est le plus souvent votre hébergeur, un service
+d'infolettre ou une ancienne plateforme : vérifiez-en l'origine si elle ne
+vous dit rien.
 
 ## Ce que ces rapports ne disent pas
 

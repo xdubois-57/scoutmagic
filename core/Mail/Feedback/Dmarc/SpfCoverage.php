@@ -30,9 +30,9 @@ use Core\Service\DateInput;
  * **Named, not cleared.** This is the trap the issue names, and it is a
  * trap because the truthful reading is the reassuring one: an address in
  * the record is an address somebody authorised, which says nothing about
- * whether they still want to. So a source this class places keeps its
- * « À identifier » badge and stays in the count that warns before
- * `p=reject` — see {@see \Core\Http\Controller\OutboundMailController
+ * whether they still want to. So a source this class places stays « Source
+ * non reconnue » and stays in the count of the ones whose origin is worth
+ * checking — see {@see \Core\Http\Controller\OutboundMailController
  * ::unknownAuthenticatingCount()}. Naming it tells the volunteer WHERE to
  * look; it does not tell them the answer is fine.
  *

@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Core\Mail\Feedback\Dmarc\Task;
 
 use Core\Mail\Feedback\Dmarc\DmarcReportRepository;
+use Core\Mail\Feedback\Dmarc\ObservedSenders;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -62,6 +63,10 @@ class PurgeDmarcReportsHandler implements TaskHandlerInterface
                 ['dropped' => $dropped, 'retention_days' => self::RETENTION_DAYS]
             );
         }
+
+        // The addresses the site's own messages were seen leaving from are
+        // promised to be forgotten after ninety days too (issue #2016).
+        ObservedSenders::purge($context->settings);
 
         (new SchedulerService(new SchedulerRepository($pdo)))
             ->rearmAfter('core', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);

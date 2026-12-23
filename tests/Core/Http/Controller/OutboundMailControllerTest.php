@@ -1089,11 +1089,14 @@ class OutboundMailControllerTest extends TestCase
         $this->assertStringNotContainsString('unite-scoute.be', $body, 'Neither a column nor a list of domains.');
         $this->assertStringContainsString('<th scope="col">gmail.com</th>', $body);
         $this->assertStringContainsString(
-            'text-bg-warning-subtle">Indésirables</span>',
+            'bg-warning-subtle text-warning-emphasis">Indésirables</span>',
             $body,
             'The worse verdict of the shared cell.'
         );
-        $this->assertStringNotContainsString('text-bg-success-subtle">Boîte de réception</span>', $body);
+        $this->assertStringNotContainsString(
+            'bg-success-subtle text-success-emphasis">Boîte de réception</span>',
+            $body
+        );
         $this->assertStringContainsString('enregistrements MX', $body);
         $this->assertMatchesRegularExpression('/<strong>1<\/strong> domaine\(s\) destinataire\(s\)/', $body);
     }
@@ -1613,7 +1616,7 @@ class OutboundMailControllerTest extends TestCase
     public function testTheDmarcPageMarksAReportFromAnUnverifiedSender(): void
     {
         $this->recordDmarcReport('google.com', 'r-1', [['203.0.113.7', 4, true]]);
-        $badge = '<span class="badge text-bg-warning-subtle ms-1">Expéditeur non vérifié</span>';
+        $badge = '<span class="badge bg-warning-subtle text-warning-emphasis ms-1">Expéditeur non vérifié</span>';
 
         $this->assertStringContainsString($badge, (string) $this->controller->dmarc($this->getRequest(), [])->getBody());
 
@@ -1662,41 +1665,170 @@ class OutboundMailControllerTest extends TestCase
         $this->assertStringContainsString('google.com', $body, 'Who reported.');
         $this->assertStringContainsString('120', $body);
         $this->assertStringNotContainsString('smtp-relay.brevo.test', $body, 'A relay host is infrastructure.');
-        // No warning: a source we recognise needs no investigation.
-        $this->assertStringNotContainsString('Un outil oublié', $body);
+        // No notice: a source we recognise needs no investigation.
+        $this->assertStringNotContainsString(self::UNRECOGNISED_NOTICE, $body);
     }
 
     /**
-     * **The one thing this screen exists to prevent.** An unrecognised
-     * source that AUTHENTICATES is almost always a forgotten tool of the
-     * unit's own, and moving to `p=reject` without finding it rejects
-     * precisely those messages. The warning is therefore tied to
-     * « inconnue ET qui réussit », not to « inconnue ».
+     * An unrecognised source that AUTHENTICATES may be worth tracing, and
+     * that is all: `p=reject` asks recipients to refuse what fails, so the
+     * page never says these messages would be rejected (issue #2016).
      */
-    public function testAnUnknownSourceThatAuthenticatesRaisesTheWarningBeforeReject(): void
+    public function testAnUnrecognisedSourceThatAuthenticatesIsNeverSaidToBeRejected(): void
     {
         $this->recordDmarcReport('google.com', 'r-2', [['203.0.113.42', 40, true]]);
 
         $body = (string) $this->controller->dmarc($this->getRequest(), [])->getBody();
 
-        $this->assertStringContainsString('Un outil oublié', $body);
-        $this->assertStringContainsString('p=reject', $body);
+        $this->assertStringContainsString('Source non reconnue', $body);
+        $this->assertStringContainsString(self::UNRECOGNISED_NOTICE, $body);
+        $this->assertStringContainsString('ne vise pas ces messages', $body);
+        $this->assertStringNotContainsString('seront rejetés', $body);
+        $this->assertStringNotContainsString(self::FAILURE_NOTICE, $body, 'Nothing failed.');
     }
 
     /**
-     * And the other side of that same condition: an unknown source whose
-     * messages all FAIL is a spoof being stopped, which is the system
-     * working. A warning there would cry wolf on every page, and the
-     * volunteer would stop reading the one that matters.
+     * An unrecognised source whose messages all FAIL is shown as failing,
+     * as information and not as an alert: a spoof being stopped is the
+     * system working, and an alert on every page is one nobody reads.
      */
-    public function testAnUnknownSourceThatFailsRaisesNoWarning(): void
+    public function testAnUnrecognisedSourceThatFailsIsReportedWithoutAlarm(): void
     {
         $this->recordDmarcReport('google.com', 'r-3', [['203.0.113.99', 40, false]]);
 
         $body = (string) $this->controller->dmarc($this->getRequest(), [])->getBody();
 
         $this->assertStringContainsString('203.0.113.99', $body, 'It is still listed.');
-        $this->assertStringNotContainsString('Un outil oublié', $body);
+        $this->assertStringContainsString(self::FAILURE_NOTICE, $body);
+        $this->assertStringContainsString('40 message(s) partis de sources non reconnues', $body);
+        $this->assertStringContainsString('<div class="alert alert-secondary">', $body);
+        $this->assertStringNotContainsString('partis de serveurs reconnus', $body);
+        $this->assertStringNotContainsString(self::UNRECOGNISED_NOTICE, $body);
+    }
+
+    /** The unit's own messages failing are the ones `p=reject` would have refused: that is an alert. */
+    public function testARecognisedSourceThatFailsRaisesAnAlert(): void
+    {
+        $this->recordDmarcReport('google.com', 'r-own', [['198.51.100.7', 12, false]]);
+
+        $body = (string) $this->controller->dmarc($this->getRequest(), [])->getBody();
+
+        $this->assertStringContainsString('12 message(s) partis de serveurs reconnus', $body);
+        $this->assertMatchesRegularExpression(
+            '/<div class="alert alert-warning">\s*<h2 class="h6">' . self::FAILURE_NOTICE . '/',
+            $body
+        );
+        $this->assertStringContainsString('<strong>ces messages-là</strong>, ceux qui échouent', $body);
+        $this->assertStringNotContainsString(self::UNRECOGNISED_NOTICE, $body);
+    }
+
+    /** Mixed results keep both counters, and count on both sides. */
+    public function testASourceWithMixedResultsKeepsBothCounters(): void
+    {
+        $this->recordDmarcReport('google.com', 'r-mix', [['203.0.113.42', 31, true], ['203.0.113.42', 9, false]]);
+
+        $body = (string) $this->controller->dmarc($this->getRequest(), [])->getBody();
+
+        $this->assertMatchesRegularExpression(
+            '#<td class="text-end">40</td>\s*<td class="text-end">31</td>\s*<td class="text-end">\s*'
+            . '<span class="text-danger">9</span>#',
+            $body
+        );
+        $this->assertStringContainsString('9 message(s) partis de sources non reconnues', $body);
+        $this->assertStringContainsString(self::UNRECOGNISED_NOTICE, $body);
+    }
+
+    // ── what recognises a source, and what only names it (issue #2016) ─
+
+    /** The local send has no host to resolve: its own messages coming back place it. */
+    public function testTheLocalSendIsRecognisedFromItsOwnMessages(): void
+    {
+        $this->theSiteSendsFromTheFixturesDomain();
+        $this->observe('192.0.2.10', \Core\Mail\Transport\MailProvider::LOCAL_ID);
+        $this->recordDmarcReport('google.com', 'r-local', [['192.0.2.10', 2, true]]);
+
+        $body = (string) $this->controller->dmarc($this->getRequest(), [])->getBody();
+
+        $this->assertStringContainsString(
+            '<span class="badge bg-success-subtle text-success-emphasis ms-1">Envoi local</span>',
+            $body
+        );
+        $this->assertStringNotContainsString(self::UNRECOGNISED_NOTICE, $body);
+    }
+
+    /** A relay deleted since the sighting is no longer something the site uses. */
+    public function testASightingForADeletedRelayRecognisesNothing(): void
+    {
+        $this->theSiteSendsFromTheFixturesDomain();
+        $this->observe('192.0.2.10', 9999);
+        $this->recordDmarcReport('google.com', 'r-gone', [['192.0.2.10', 2, true]]);
+
+        $body = (string) $this->controller->dmarc($this->getRequest(), [])->getBody();
+
+        $this->assertStringContainsString('Source non reconnue', $body);
+        $this->assertStringContainsString(self::UNRECOGNISED_NOTICE, $body);
+    }
+
+    /** A public name says who runs the machine, never that the site uses it. */
+    public function testAPublicNameIdentifiesWithoutRecognising(): void
+    {
+        $this->storeNames([['a' => '203.0.113.42', 's' => 'named', 'n' => 'mail7.hebergeur.example']]);
+        $this->recordDmarcReport('google.com', 'r-ptr', [['203.0.113.42', 5, true]]);
+
+        $body = (string) $this->controller->dmarc($this->getRequest(), [])->getBody();
+
+        $this->assertStringContainsString('mail7.hebergeur.example', $body);
+        $this->assertStringContainsString('Source non reconnue', $body);
+        $this->assertStringContainsString(self::UNRECOGNISED_NOTICE, $body, 'And it stays in the count.');
+    }
+
+    public function testThePageSaysWhatItDoesNotKnowAboutTheNames(): void
+    {
+        $this->storeNames([
+            ['a' => '203.0.113.1', 's' => 'unconfirmed', 'n' => ''],
+            ['a' => '203.0.113.2', 's' => 'failed', 'n' => ''],
+        ]);
+        $this->recordDmarcReport('google.com', 'r-names', [
+            ['203.0.113.1', 5, true],
+            ['203.0.113.2', 5, true],
+            ['203.0.113.3', 5, true],
+        ]);
+
+        $body = (string) $this->controller->dmarc($this->getRequest(), [])->getBody();
+
+        $this->assertStringContainsString('annonce un nom que le DNS ne confirme pas', $body);
+        $this->assertStringContainsString("n'a pas répondu pour 1 serveur(s)", $body);
+        $this->assertStringContainsString("Le nom public de 1 serveur(s) du tableau n'a pas encore", $body);
+    }
+
+    private const UNRECOGNISED_NOTICE = 'Des sources non reconnues envoient des messages authentifiés';
+    private const FAILURE_NOTICE = 'Des messages échouent à DMARC';
+
+    /** A message of the site's own, seen arriving from this address. */
+    private function observe(string $address, int $relayId): void
+    {
+        $this->registerReading(\Core\Mail\Feedback\Dmarc\ObservedSenders::SETTING_KEY);
+        \Core\Mail\Feedback\Dmarc\ObservedSenders::observe(
+            $this->settings,
+            "Return-Path: <info@unite.be>\r\nReceived-SPF: pass (mx.test: ok) client-ip={$address};\r\n",
+            $relayId
+        );
+    }
+
+    /** @param list<array{a: string, s: string, n: string}> $rows */
+    private function storeNames(array $rows): void
+    {
+        $this->registerReading(\Core\Mail\Feedback\Dmarc\SourceNames::SETTING_KEY);
+        $at = (new \DateTimeImmutable('-1 hour'))->format('Y-m-d H:i:s');
+        $this->settings->setInternal(
+            \Core\Mail\Feedback\Dmarc\SourceNames::SETTING_KEY,
+            (string) json_encode(array_map(static fn(array $row): array => $row + ['at' => $at], $rows))
+        );
+    }
+
+    private function registerReading(string $key): void
+    {
+        $this->settings->register($key, '', 'text', 'Relevé', '', null, null, null, false, 58);
     }
 
     /**
@@ -1729,7 +1861,7 @@ class OutboundMailControllerTest extends TestCase
 
         $body = (string) $this->controller->dmarc($this->getRequest(), [])->getBody();
 
-        $this->assertStringContainsString('Un outil oublié', $body);
+        $this->assertStringContainsString(self::UNRECOGNISED_NOTICE, $body);
         $this->assertStringContainsString('le tableau', $body, 'And it says it is showing fewer than there are.');
         $this->assertStringNotContainsString(
             '198.51.100.200',
@@ -1796,8 +1928,8 @@ class OutboundMailControllerTest extends TestCase
         $body = (string) $this->controller->dmarc($this->getRequest(), [])->getBody();
 
         $this->assertStringContainsString('Déclarée dans votre SPF, via', $body);
-        $this->assertStringContainsString('À identifier', $body);
-        $this->assertStringContainsString('Un outil oublié', $body);
+        $this->assertStringContainsString('Source non reconnue', $body);
+        $this->assertStringContainsString(self::UNRECOGNISED_NOTICE, $body);
     }
 
     /**

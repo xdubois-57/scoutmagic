@@ -6114,14 +6114,51 @@ this site did not produce.
 screen demanding both would show a unit's own relay as failing while
 every message it sends arrives perfectly well.
 
-*The warning is « unknown AND authenticating », never « unknown ».* An
-unrecognised source whose messages **pass** is almost always a forgotten
-tool of the unit's own — an old registration platform, a newsletter
-service, somebody's mailbox configured with the unit's address — and
-moving to `p=reject` without finding it rejects precisely those messages,
-which is learned weeks later from the person receiving nothing. An
-unrecognised source whose messages all fail is a spoof being stopped,
-and a warning there would cry wolf on every page.
+*Failing and unrecognised are two findings, and only the first concerns
+`p=reject`* (issue #2016). A reject policy asks recipients to refuse the
+messages that FAIL DMARC, subject to their own policy (RFC 9989, which
+replaces RFC 7489); it says nothing against the ones that pass, whoever sent
+them. The page long claimed the opposite — « sinon ce sont ces messages-là
+qui seront rejetés » about authenticated sources. It now counts the failing
+messages over every source (`failingSourcesSince()`), the unit's own apart
+from everybody else's: its own are an alert, a stranger's alone are
+information, since a spoof being stopped is the system working. An
+unrecognised source that passes gets a notice suggesting its origin be
+checked, never a threat.
+
+*A row carries three facts and none implies another*: whether the site is
+known to USE the server, who RUNS it as the public DNS confirms it, and how
+its messages FARED. « Source non reconnue » is an absence of evidence, not a
+suspicion.
+
+*`ObservedSenders` places what no host name can* (issue #2016): the local
+PHP send, which has no host, and a relay whose outgoing address is not its
+SMTP name's. The web server's own address is not assumed to be the mail
+server's. The evidence is the site's own messages coming back — a seed copy
+(keyed stamp, first recorded landing) or a return-path check (random key) —
+when the relay that accepted them is known and the last receiving server
+wrote an SPF `pass` for the site's envelope domain together with the
+connecting address (`MailAuthenticationResults::spfVouchedAddress()`). The
+SPF half is what stops a forwarding mailbox from having the forwarder's
+address recorded as the unit's — a `pass` reported for the HELO name
+(`identity=helo`) does not count; the `Received` chain is deliberately not a
+fallback, a large provider's internal hops sitting on top of it with public
+addresses. A sighting stands ninety
+days, for the sending domain it was made under, and `PurgeDmarcReportsHandler`
+deletes it after that. **Without a mailbox of the unit's
+receiving those messages, the local send stays unrecognised**, and the page
+says so rather than guess.
+
+*`SourceNames` identifies and never recognises* (issue #2016). It keeps the
+reverse name of each listed server, only when that name's own zone answers
+with the same address: whoever holds an address writes its reverse zone, so
+an unconfirmed name is not shown. Only a daily task asks
+(`Task\ResolveDmarcSourceNamesHandler`, twenty seconds), never a request,
+« Vérifier les enregistrements » included: anybody can write a report naming
+an address whose zone they run, and `dns_get_record()` takes no timeout, so
+they would decide how long the request hangs. Addresses that failed last
+time are asked last. A name stands thirty days, an
+absence seven, a failure one.
 
 *`KnownSenders` renders a remembered reading and never a lookup*, which
 is the rule §8.106's own `DnsCheckMemory` had already written down for
@@ -6150,7 +6187,7 @@ authorises, and the page says « déclarée dans votre SPF, via
 deep the range was found**: `_netblocks3.google.com` is where the addresses
 actually are and appears nowhere in the operator's zone, so naming it would
 send them hunting for a string they cannot find. **Naming is not
-clearing** — a source this places keeps its « À identifier » and stays in
+clearing** — a source this places stays « Source non reconnue » and stays in
 the warning's count, because « je l'ai mis dans le SPF il y a trois ans » is
 the commonest way a forgotten tool got there. Three of its bounds are
 borrowed rather than chosen: ten lookups, the number RFC 7208 §4.6.4 gives

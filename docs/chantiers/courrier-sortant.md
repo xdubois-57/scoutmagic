@@ -2422,6 +2422,10 @@ rien dire. C'est le test à deux relais qui l'a attrapé.
   l'unité y touche : au-delà, la page ne nomme plus personne et dit
   pourquoi.
 
+  *Corrigé par #2016 : `p=reject` ne vise que les messages qui échouent à
+  DMARC. Une telle source s'affiche désormais « Source non reconnue », et le
+  compte n'annonce plus aucun rejet.*
+
   Trois bornes sont empruntées plutôt que choisies : dix résolutions, le
   nombre que RFC 7208 §4.6.4 donne aux destinataires ; 256 plages, un
   **compte** dont la taille stockée est bornée à part — chaque attribution

@@ -30,7 +30,9 @@ class SeedCopy
         public readonly SeedVerdict $verdict,
         /** The folder as the provider names it, once it is known. */
         public readonly ?string $landedFolder = null,
-        public readonly ?\DateTimeImmutable $recordedAt = null
+        public readonly ?\DateTimeImmutable $recordedAt = null,
+        /** The relay that accepted it, 0 being the local send; null when unknown. */
+        public readonly ?int $relayId = null
     ) {
     }
 

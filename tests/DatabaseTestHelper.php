@@ -1030,7 +1030,8 @@ class DatabaseTestHelper
             sent_at TEXT NOT NULL,
             expires_at TEXT NOT NULL,
             received_at TEXT,
-            mailbox_id INTEGER
+            mailbox_id INTEGER,
+            relay_id INTEGER
         )');
 
         $pdo->exec('CREATE TABLE mail_probes (

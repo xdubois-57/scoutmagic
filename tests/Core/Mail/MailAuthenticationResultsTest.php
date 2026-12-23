@@ -465,4 +465,90 @@ class MailAuthenticationResultsTest extends TestCase
             );
         }
     }
+
+    // ── the address a message of the site's own arrived from (#2016) ──
+
+    /** @return array<string, array{string, ?string}> */
+    public static function arrivals(): array
+    {
+        $returnPath = "Return-Path: <info@exemple.be>\r\n";
+
+        return [
+            'Gmail: the address after the comment' => [
+                "Delivered-To: x@gmail.com\r\nReceived: by 2002:a05:6a10:1 with SMTP id a\r\n" . $returnPath
+                . "Received-SPF: pass (google.com: domain of info@exemple.be designates 198.51.100.7 as permitted"
+                . " sender) client-ip=198.51.100.7;\r\n",
+                '198.51.100.7',
+            ],
+            'Microsoft: folded, and its own internal hops ignored' => [
+                "Received: from A (2603:10a6:20b:1::2) by B (2603:10a6:20b:2::3)\r\n"
+                . "Received-SPF: Pass (protection.outlook.com: domain of exemple.be designates 198.51.100.7 as\r\n"
+                . " permitted sender) receiver=protection.outlook.com;\r\n client-ip=198.51.100.7;"
+                . " helo=mail.test; pr=C\r\n" . $returnPath,
+                '198.51.100.7',
+            ],
+            'IPv6' => [$returnPath . "Received-SPF: Pass (mailfrom) client-ip=2a01:111:f40::7;\r\n", '2a01:111:f40::7'],
+            'only the topmost Received-SPF, the last receiver' => [
+                $returnPath . "Received-SPF: pass client-ip=198.51.100.7;\r\n"
+                . "Received-SPF: pass client-ip=198.51.100.8;\r\n",
+                '198.51.100.7',
+            ],
+            'the topmost failed' => [
+                $returnPath . "Received-SPF: fail client-ip=198.51.100.7;\r\n"
+                . "Received-SPF: pass client-ip=198.51.100.8;\r\n",
+                null,
+            ],
+            'a softfail' => [$returnPath . "Received-SPF: softfail client-ip=198.51.100.7;\r\n", null],
+            'a pass for the domain of a forwarder' => [
+                "Return-Path: <info=exemple.be@redirection.example>\r\n"
+                . "Received-SPF: pass client-ip=198.51.100.7;\r\n",
+                null,
+            ],
+            'an address only the comment gives' => [
+                $returnPath . "Received-SPF: pass (client-ip=198.51.100.7) receiver=mx.test;\r\n",
+                null,
+            ],
+            'an unreadable header' => [$returnPath . "Received-SPF: pass (open client-ip=198.51.100.7;\r\n", null],
+            'a private address' => [$returnPath . "Received-SPF: pass client-ip=10.0.0.4;\r\n", null],
+            'not an address' => [$returnPath . "Received-SPF: pass client-ip=1.2.3;\r\n", null],
+            'no Return-Path' => ["Received-SPF: pass client-ip=198.51.100.7;\r\n", null],
+            'no Received-SPF' => [$returnPath, null],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('arrivals')]
+    public function testTheAddressAMessageOfOursArrivedFrom(string $headers, ?string $address): void
+    {
+        $this->assertSame($address, MailAuthenticationResults::spfVouchedAddress($headers, 'Exemple.be'));
+    }
+
+    /** @return iterable<string, array{string, ?string}> */
+    public static function spfFields(): iterable
+    {
+        yield 'the envelope sender was checked' => ['identity=mailfrom; client-ip=198.51.100.7', '198.51.100.7'];
+        yield 'quoted' => ['identity="mailfrom"; client-ip="2a01:111:f40::7"', '2a01:111:f40::7'];
+        yield 'a forwarder passing for its own name' => ['identity=helo; client-ip=198.51.100.7', null];
+        yield 'said after the address' => ['client-ip=198.51.100.7; helo=x.example; identity="helo"', null];
+        yield 'spaces around the equals sign' => ['identity = mailfrom; client-ip ="198.51.100.7"', '198.51.100.7'];
+        yield 'another identity behind a space' => ['identity =helo; client-ip=198.51.100.7', null];
+        yield 'or behind a comment' => ['identity (rfc 7208) = "helo"; client-ip=198.51.100.7', null];
+        yield 'an identity nobody can read' => ['identity="a b"; client-ip=198.51.100.7', null];
+        yield 'an address inside another value' => ['helo="client-ip=198.51.100.7"', null];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('spfFields')]
+    public function testOnlyAPassForTheEnvelopeSenderCounts(string $fields, ?string $address): void
+    {
+        $headers = "Return-Path: <info@exemple.be>\r\nReceived-SPF: Pass (mx.test: ok) {$fields};\r\n";
+
+        $this->assertSame($address, MailAuthenticationResults::spfVouchedAddress($headers, 'exemple.be'));
+    }
+
+    public function testNoAddressWithoutHeadersOrWithoutADomainOfOurs(): void
+    {
+        $headers = "Return-Path: <>\r\nReceived-SPF: pass client-ip=198.51.100.7;\r\n";
+
+        $this->assertNull(MailAuthenticationResults::spfVouchedAddress(null, 'exemple.be'));
+        $this->assertNull(MailAuthenticationResults::spfVouchedAddress($headers, ''));
+    }
 }
