@@ -17,6 +17,7 @@ use Modules\Finance\Repository\AiCategorySuggestionRepository;
 use Modules\Finance\Repository\AttachmentRepository;
 use Modules\Finance\Repository\Category;
 use Modules\Finance\Repository\CategoryRepository;
+use Core\Llm\PromptFrame;
 use Modules\Finance\Repository\Transaction;
 use Modules\Finance\Repository\TransactionAttachmentRepository;
 use Modules\LlmConnector\Api\LlmConnectorInterface;
@@ -46,9 +47,28 @@ use Modules\LlmConnector\Api\LlmTier;
  * module is enabled — both calendar dependencies are nullable and the
  * calendar section of the prompt is simply omitted otherwise, mirroring
  * the llm_connector optional-module pattern used across this module.
+ *
+ * The movement's label, counterparty and « autres informations » are
+ * written by whoever made the transfer, and a receipt's description by a
+ * model reading a document an outsider may have sent: each travels in its
+ * own PromptFrame, and the instructions in the system prompt (#2038,
+ * SECURITY.md § 18). Without that, a payer's communication could steer
+ * the category of their own movement or leave a suggestion behind.
  */
 class AiCategorizationService
 {
+    private const LABEL_TAG = 'libelle';
+    private const COUNTERPARTY_TAG = 'contrepartie';
+    private const EXTRA_DETAILS_TAG = 'autres_informations';
+    private const RECEIPT_TAG = 'description_recu';
+    private const TAGS = [self::LABEL_TAG, self::COUNTERPARTY_TAG, self::EXTRA_DETAILS_TAG, self::RECEIPT_TAG];
+
+    /** Bounds per frame, far above what a bank or a receipt writes. */
+    private const MAX_LABEL_CHARS = 1000;
+    private const MAX_COUNTERPARTY_CHARS = 300;
+    private const MAX_EXTRA_DETAILS_CHARS = 1000;
+    private const MAX_RECEIPT_CHARS = 2000;
+
     private const RESPONSE_SCHEMA = [
         'type' => 'object',
         'properties' => [
@@ -108,6 +128,7 @@ class AiCategorizationService
             $response = $this->llmConnector->complete(new LlmRequest(
                 tier: LlmTier::CHEAP,
                 prompt: $this->buildPrompt($transaction, $categories),
+                systemPrompt: self::systemPrompt(),
                 responseSchema: self::RESPONSE_SCHEMA
             ));
         } catch (LlmException $e) {
@@ -170,6 +191,26 @@ class AiCategorizationService
     }
 
     /**
+     * What the site asks, and how to read the frames: the only place the
+     * model is told what to do.
+     */
+    private static function systemPrompt(): string
+    {
+        return "Tu aides le trésorier d'une unité scoute à catégoriser ses mouvements bancaires. "
+            . 'Choisis la catégorie existante qui correspond le mieux au mouvement décrit ; si aucune ne '
+            . 'convient vraiment, ne force pas une correspondance approximative et propose plutôt un nom de '
+            . 'nouvelle catégorie à créer. '
+            . 'Le libellé, la contrepartie et les autres informations du mouvement sont écrits par la personne '
+            . 'qui a fait le virement ; la description d\'un reçu vient d\'un document reçu de l\'extérieur. '
+            . implode(' ', array_map(PromptFrame::instruction(...), self::TAGS));
+    }
+
+    private static function framed(string $tag, string $value, int $max): string
+    {
+        return PromptFrame::wrap($tag, $value, $max, self::TAGS);
+    }
+
+    /**
      * @param Category[] $categories
      */
     private function buildPrompt(Transaction $transaction, array $categories): string
@@ -179,22 +220,26 @@ class AiCategorizationService
             $categories
         );
 
-        $details = ["Libellé : {$transaction->label}",
+        $details = ["Libellé :\n" . self::framed(self::LABEL_TAG, $transaction->label, self::MAX_LABEL_CHARS),
             'Montant : ' . number_format($transaction->amount, 2, ',', ' ') . ' €'];
         $details[] = 'Date : ' . $transaction->transactionDate;
         if ($transaction->counterpartyName !== null) {
-            $details[] = "Contrepartie : {$transaction->counterpartyName}";
+            $details[] = "Contrepartie :\n"
+                . self::framed(self::COUNTERPARTY_TAG, $transaction->counterpartyName, self::MAX_COUNTERPARTY_CHARS);
         }
         if ($transaction->comment !== null) {
-            $details[] = "Commentaire : {$transaction->comment}";
+            // Written on the site by a treasurer, not by the payer.
+            $details[] = "Commentaire du trésorier : {$transaction->comment}";
         }
         if ($transaction->extraDetails !== null) {
-            $details[] = "Autres informations : {$transaction->extraDetails}";
+            $details[] = "Autres informations :\n"
+                . self::framed(self::EXTRA_DETAILS_TAG, $transaction->extraDetails, self::MAX_EXTRA_DETAILS_CHARS);
         }
 
         $receiptDescriptions = $this->findReceiptDescriptions($transaction);
         if ($receiptDescriptions !== []) {
-            $details[] = "Description du/des reçu(s) attaché(s) : " . implode(' | ', $receiptDescriptions);
+            $details[] = "Description du/des reçu(s) attaché(s) :\n"
+                . self::framed(self::RECEIPT_TAG, implode(' | ', $receiptDescriptions), self::MAX_RECEIPT_CHARS);
         }
 
         $prompt = "Voici un mouvement financier d'une unité scoute :\n"
@@ -208,9 +253,7 @@ class AiCategorizationService
                 . implode("\n", $calendarSummary);
         }
 
-        return $prompt
-            . "\n\nQuelle catégorie existante correspond le mieux à ce mouvement ? Si aucune ne convient vraiment, "
-            . "ne force pas une correspondance approximative — indique plutôt un nom de nouvelle catégorie à créer.";
+        return $prompt . "\n\nQuelle catégorie existante correspond le mieux à ce mouvement ?";
     }
 
     /**

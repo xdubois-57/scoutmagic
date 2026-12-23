@@ -63,7 +63,8 @@ the answer going wrong.
 4. **Is sanitised text transformed after sanitising?** Splitting,
    substituting variables or removing blocks on HTML that `HtmlSanitizer`
    already cleaned; a value put into an `href` without its scheme checked.
-   *(#1540; conditional blocks in mail merge.)*
+   *(#1540; conditional blocks in mail merge; #2041: embedded images removed
+   from a mail, split keywords repaired in a rental contract.)*
 5. **Does a new e-mail or notification have a ceiling?** Above all towards
    an address somebody typed, or from a button that can be pressed again.
    *(#1536, #1914.)*

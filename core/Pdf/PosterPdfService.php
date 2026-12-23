@@ -9,7 +9,6 @@ declare(strict_types=1);
 namespace Core\Pdf;
 
 use Dompdf\Dompdf;
-use Dompdf\Options;
 use Endroid\QrCode\Builder\Builder;
 use Endroid\QrCode\Writer\PngWriter;
 
@@ -51,11 +50,7 @@ class PosterPdfService
 
         $html = $this->renderHtml($titleExcerpt, $excerpt, $qrDataUri, $qrUrl, $unitShortName, $date, $imageDataUri);
 
-        $options = new Options();
-        $options->set('isRemoteEnabled', false);
-        $options->set('defaultFont', 'DejaVu Sans');
-
-        $dompdf = new Dompdf($options);
+        $dompdf = new Dompdf(DompdfOptions::restricted());
         $dompdf->loadHtml($html);
         $dompdf->setPaper('A4', 'portrait');
         $dompdf->render();

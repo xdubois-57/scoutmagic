@@ -602,6 +602,16 @@ class CalendarService implements
             throw new CalendarException('Calendrier introuvable.');
         }
         $this->assertValidVisibility($visibility);
+        // A section calendar is never reserved to the chefs d'unité (issue
+        // #2034): the presence pages and the multi-day reminder answer to the
+        // section's staff, not to `visibility`, so its events would still
+        // reach them. Calendars set so before keep it until it is changed.
+        if ($visibility === Calendar::VISIBILITY_ADMIN && $calendar->isSectionCalendar()) {
+            throw new CalendarException(
+                "Un calendrier de section ne peut pas être réservé aux chefs d'unité : les animateurs de la section "
+                    . 'voient ses évènements dans les présences. Choisissez « Tous » ou « Les animateurs ».'
+            );
+        }
         $this->calendarRepository->updateVisibility($id, $visibility);
 
         // Narrowing WHO SEES implies narrowing WHO WRITES: a calendar only

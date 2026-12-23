@@ -287,6 +287,10 @@ class MailService
         // an image (issue #1765) — {@see InlineImageGuard}. Stripped here,
         // before the deferral payload is built, so a message kept for
         // later is the message that would have left now.
+        //
+        // Not sanitized again: this is a whole message, layout included,
+        // which the rich-text allowlist would take apart. The guard itself
+        // can only remove images — it never makes markup (issue #2041).
         $stripped = InlineImageGuard::strip($bodyHtml);
         if ($stripped['removed'] > 0) {
             $bodyHtml = $stripped['html'];

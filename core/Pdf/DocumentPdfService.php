@@ -9,7 +9,6 @@ declare(strict_types=1);
 namespace Core\Pdf;
 
 use Dompdf\Dompdf;
-use Dompdf\Options;
 
 /**
  * Generic multi-page A4 document generator (Core\Pdf) — a contract, an
@@ -120,11 +119,7 @@ class DocumentPdfService
      */
     private function renderPdf(string $html): string
     {
-        $options = new Options();
-        $options->set('isRemoteEnabled', false);
-        $options->set('defaultFont', 'DejaVu Sans');
-
-        $dompdf = new Dompdf($options);
+        $dompdf = new Dompdf(DompdfOptions::restricted());
         $dompdf->loadHtml($html);
         $dompdf->setPaper('A4', 'portrait');
         $dompdf->render();
