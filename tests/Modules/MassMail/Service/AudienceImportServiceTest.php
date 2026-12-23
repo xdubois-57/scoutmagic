@@ -87,6 +87,23 @@ class AudienceImportServiceTest extends TestCase
         $this->assertStringNotContainsString('example.test', (string) json_encode($context));
     }
 
+    /** A chef d'unité targets every section: only a former member stands out. */
+    public function testAUnitWideImportIsOrdinaryUnlessItReachesAFormerMember(): void
+    {
+        [$year, $own, $other] = $this->seedSections();
+        $this->identifiedMember('200', $year, $other);
+        $this->createMember('300');
+
+        $this->service->import($this->writeXlsx([['Tiers'], ['200']]), 'f.xlsx', 7, 'cu@example.test', true);
+        $line = $this->journalLine();
+        $this->assertSame('info', $line['level']);
+        $this->assertSame(1, $line['context']['outside_sections_count']);
+
+        $this->pdo->exec('DELETE FROM event_log');
+        $this->service->import($this->writeXlsx([['Tiers'], ['300']]), 'f.xlsx', 7, 'cu@example.test', true);
+        $this->assertSame('warning', $this->journalLine()['level']);
+    }
+
     public function testAFileOfOnesOwnSectionIsAnOrdinaryLine(): void
     {
         [$year, $own] = $this->seedSections();

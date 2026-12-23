@@ -55,6 +55,15 @@ use Modules\Rental\Repository\RentalStayRepository;
  */
 class RentalAttentionProvider implements AttentionPointProvider
 {
+    private const FOREIGN_IBAN = "Ce gabarit écrit un IBAN qui n'est pas celui du compte choisi pour ce bien : "
+        . 'les locataires suivants paieraient ailleurs. Remplacez-le par le champ « IBAN », ou choisissez le bon '
+        . 'compte dans les réglages du bien.';
+
+    /** No account chosen, or one deactivated in Finance: there is nothing to compare with. */
+    private const UNCHECKABLE_IBAN = "Ce gabarit écrit un IBAN alors qu'aucun compte bancaire actif n'est choisi "
+        . "pour ce bien : il ne peut pas être vérifié. Choisissez un compte actif dans les réglages du bien, puis "
+        . 'remplacez-le par le champ « IBAN ».';
+
     /** Longer than this, an automatic hold is worth a manager's look (issue #1114). */
     public const LONG_AUTOMATIC_HOLD_NIGHTS = 14;
 
@@ -111,16 +120,17 @@ class RentalAttentionProvider implements AttentionPointProvider
             foreach ([DocumentType::CONTRACT, DocumentType::INVOICE] as $type) {
                 $html = (string) $this->editableContent->get($type->templateKey($asset->id), '');
                 // The account is read only when a number is written at all.
-                if (PlainIban::foundIn($html) === []
-                    || !PlainIban::statesAnotherThan($html, $this->payments->accountIbanFor($asset->id))
-                ) {
+                if (PlainIban::foundIn($html) === []) {
+                    continue;
+                }
+                $accountIban = $this->payments->accountIbanFor($asset->id);
+                if (!PlainIban::statesAnotherThan($html, $accountIban)) {
                     continue;
                 }
                 $points[] = new AttentionPoint(
-                    title: 'Autre IBAN dans le gabarit « ' . $type->label() . ' » de « ' . $asset->name . ' »',
-                    why: "Ce gabarit écrit un IBAN qui n'est pas celui du compte choisi pour ce bien : les "
-                        . 'locataires suivants paieraient ailleurs. Remplacez-le par le champ « IBAN », ou '
-                        . 'choisissez le bon compte dans les réglages du bien.',
+                    title: ($accountIban === null ? 'IBAN à vérifier' : 'Autre IBAN') . ' dans le gabarit « '
+                        . $type->label() . ' » de « ' . $asset->name . ' »',
+                    why: $accountIban === null ? self::UNCHECKABLE_IBAN : self::FOREIGN_IBAN,
                     actionLabel: 'Relire le gabarit',
                     actionUrl: '/mes-locations/' . rawurlencode($asset->slug) . '/gabarits/'
                         . ($type === DocumentType::CONTRACT ? 'contrat' : 'facture'),

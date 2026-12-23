@@ -70,13 +70,16 @@ class AudienceImportService
 
     /**
      * @param string|null $importerEmail whose sections the « Tiers » rows are measured against
+     * @param bool $importerMayTargetAnyone a chef d'unité or above: naming members outside
+     *     their sections is their job, so only former members raise the journal line
      * @throws AudienceImportException when the file is refused — nothing is stored in that case
      */
     public function import(
         string $filePath,
         string $originalFilename,
         ?int $createdBy,
-        ?string $importerEmail
+        ?string $importerEmail,
+        bool $importerMayTargetAnyone = false
     ): AudienceImportResult {
         [$sheetName, $rows] = $this->readFirstSheet($filePath);
 
@@ -189,12 +192,14 @@ class AudienceImportService
         }
 
         $tiers = $this->tiersTrace($resolved, $importerEmail);
+        $unusual = $tiers['former_member_count']
+            + ($importerMayTargetAnyone ? 0 : $tiers['outside_sections_count']);
         $this->journalService->log(
             'mass_mail',
             'audience_imported',
             // Not a refusal and no notification: a line that stands out for
             // whoever reads the journal (issue #1921).
-            $tiers['outside_sections_count'] + $tiers['former_member_count'] > 0 ? 'warning' : 'info',
+            $unusual > 0 ? 'warning' : 'info',
             'Audience de publipostage importée depuis un fichier Excel',
             [
                 'audience_id' => $audienceId,
