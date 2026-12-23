@@ -213,4 +213,22 @@ class PasskeyVerifyThrottleTest extends TestCase
         $this->assertTrue($this->throttle->admitOptions('198.51.100.9'), 'another source is not held to it');
         $this->assertTrue($this->throttle->admit(self::SOURCE), 'and the sign-in itself still goes through');
     }
+
+    /** Options cost nothing to ask for: past their ceiling they must not hide a flood of verifications. */
+    public function testEachCeilingHasItsOwnLine(): void
+    {
+        for ($i = 0; $i <= PasskeyVerifyThrottle::MAX_OPTIONS_PER_IP_PER_HOUR; $i++) {
+            $this->throttle->admitOptions(self::SOURCE);
+        }
+        $this->exhaust(self::SOURCE);
+        $this->throttle->admit(self::SOURCE);
+
+        $contexts = $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'login_request_throttled' ORDER BY id"
+        )->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertSame(
+            ['passkey_options', 'passkey'],
+            array_map(static fn(string $context): string => json_decode($context, true)['mechanism'], $contexts)
+        );
+    }
 }

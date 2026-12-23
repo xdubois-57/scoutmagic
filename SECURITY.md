@@ -117,7 +117,8 @@ appliquées, mots de passe et clés gérés par l'unité déployante.
   `passkey`) **once per source and per hour**, aggregated like the sign-in e-mails'. The figure is wide on purpose
   (§16): a legitimate sign-in is one request, and a hall behind one connection shares one address. **The options request
   before it, `GET /login/passkey/options`, has its own ceiling** (issue #2043): 60 an hour per source, `form_key`
-  `passkey_options`, asked before the challenge is written — each call leaves a session file. The visitor's answer
+  `passkey_options`, asked before the challenge is written — each call leaves a session file. Its refusals have a line of their own
+  (mechanism `passkey_options`), so that they never take the hour's line from a flood of verifications. The visitor's answer
   is the one it always was, whichever check failed. A body that is not even JSON, answered 400 by the controller
   before the service reads it, is journaled as `malformed_request` too, without the body. **The record is
   best-effort; the login is not.**

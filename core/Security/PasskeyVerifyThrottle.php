@@ -69,16 +69,27 @@ final class PasskeyVerifyThrottle
      */
     public function admit(?string $ipAddress): bool
     {
-        return $this->admitUpTo(self::MAX_PER_IP_PER_HOUR, self::FORM_KEY, $ipAddress);
+        return $this->admitUpTo(
+            self::MAX_PER_IP_PER_HOUR,
+            self::FORM_KEY,
+            LoginRequestThrottleJournal::MECHANISM_PASSKEY,
+            $ipAddress
+        );
     }
 
     /** The same for `GET /login/passkey/options`, on a counter of its own. */
     public function admitOptions(?string $ipAddress): bool
     {
-        return $this->admitUpTo(self::MAX_OPTIONS_PER_IP_PER_HOUR, self::OPTIONS_FORM_KEY, $ipAddress);
+        return $this->admitUpTo(
+            self::MAX_OPTIONS_PER_IP_PER_HOUR,
+            self::OPTIONS_FORM_KEY,
+            LoginRequestThrottleJournal::MECHANISM_PASSKEY_OPTIONS,
+            $ipAddress
+        );
     }
 
-    private function admitUpTo(int $ceiling, string $formKey, ?string $ipAddress): bool
+    /** @param LoginRequestThrottleJournal::MECHANISM_* $mechanism */
+    private function admitUpTo(int $ceiling, string $formKey, string $mechanism, ?string $ipAddress): bool
     {
         if ($ipAddress === null || trim($ipAddress) === '') {
             return true;
@@ -89,7 +100,7 @@ final class PasskeyVerifyThrottle
             ->format('Y-m-d H:i:s');
 
         if (!$this->attempts->admit($sourceHash, $formKey, $since, $ceiling)) {
-            $this->report($sourceHash);
+            $this->report($mechanism, $sourceHash);
 
             return false;
         }
@@ -98,14 +109,16 @@ final class PasskeyVerifyThrottle
     }
 
     /**
-     * One line per source and hour. A journal that refuses it costs the
+     * One line per ceiling, source and hour. A journal that refuses it costs the
      * refusal nothing: the request is turned away all the same, and the
      * failure is reported to the PHP error log (the class only).
+     *
+     * @param LoginRequestThrottleJournal::MECHANISM_* $mechanism
      */
-    private function report(string $sourceHash): void
+    private function report(string $mechanism, string $sourceHash): void
     {
         try {
-            $this->throttleJournal->record($this->journal, LoginRequestThrottleJournal::MECHANISM_PASSKEY, $sourceHash);
+            $this->throttleJournal->record($this->journal, $mechanism, $sourceHash);
         } catch (\Throwable $e) {
             // A fixed sentence and the class, never the message (SECURITY.md
             // §2): the journal goes through the same database that may just
