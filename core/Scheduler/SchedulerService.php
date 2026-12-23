@@ -519,6 +519,18 @@ class SchedulerService
     }
 
     /**
+     * The task's rows of one period, by ISO-date reference, canceled ones
+     * excepted and uncapped —
+     * {@see SchedulerRepository::findUncanceledByReferenceRange()}.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function findUncanceledForPeriod(string $moduleId, string $taskKey, string $from, string $before): array
+    {
+        return $this->repository->findUncanceledByReferenceRange($moduleId, $taskKey, $from, $before);
+    }
+
+    /**
      * Makes one queued row due after $delaySeconds under $reference — false
      * when it was already claimed or no longer exists, in which case nothing
      * changed ({@see SchedulerRepository::takeOverPending()}).

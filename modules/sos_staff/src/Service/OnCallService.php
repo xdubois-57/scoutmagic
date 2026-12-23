@@ -494,7 +494,9 @@ class OnCallService
     /**
      * The next transition still to run, as saved — what the planning page
      * announces after a save (« prochaine bascule »). Null when none is
-     * pending.
+     * pending. Read from the live rows, uncapped (issue #2039): every save
+     * leaves the transitions it replaced behind as canceled rows, and a
+     * capped list ended up holding nothing else.
      *
      * @return array{date: string, member_id: ?int, run_at: \DateTimeImmutable}|null
      */
@@ -502,7 +504,7 @@ class OnCallService
     {
         $now = $this->now();
         $next = null;
-        foreach ($this->schedulerService->findAllForTask(self::MODULE_ID, self::TASK_KEY, 1000) as $row) {
+        foreach ($this->schedulerService->findLiveForTask(self::MODULE_ID, self::TASK_KEY) as $row) {
             if ($row['status'] !== 'pending') {
                 continue;
             }
@@ -549,9 +551,10 @@ class OnCallService
         return null;
     }
 
+    /** Uncapped like nextPendingTransition(): a transition missed here would run although the planning changed. */
     private function cancelPendingTransitionsInRange(string $fromDate, string $toDate): void
     {
-        foreach ($this->schedulerService->findAllForTask(self::MODULE_ID, self::TASK_KEY, 1000) as $row) {
+        foreach ($this->schedulerService->findLiveForTask(self::MODULE_ID, self::TASK_KEY) as $row) {
             if ($row['status'] !== 'pending') {
                 continue;
             }

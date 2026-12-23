@@ -482,6 +482,30 @@ class SchedulerRepository
     }
 
     /**
+     * Every row of a task whose reference falls in [$from, $before[, except
+     * the canceled ones, oldest run_at first — for a task whose reference is
+     * an ISO date, one period of its schedule. Uncapped (issue #2039): the
+     * period bounds the result, and canceled rows, which a caller that
+     * re-plans at every save accumulates by the hundred, never count.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function findUncanceledByReferenceRange(
+        string $moduleId,
+        string $taskKey,
+        string $from,
+        string $before
+    ): array {
+        $stmt = $this->pdo->prepare(
+            "SELECT * FROM scheduled_actions WHERE module_id = ? AND task_key = ?
+             AND reference >= ? AND reference < ? AND status <> 'canceled' ORDER BY run_at ASC, id ASC"
+        );
+        $stmt->execute([$moduleId, $taskKey, $from, $before]);
+
+        return array_values($stmt->fetchAll(\PDO::FETCH_ASSOC) ?: []);
+    }
+
+    /**
      * All scheduled actions for a given module/task key, any status,
      * newest run_at first — for a module's own "planned actions" page (e.g.
      * the SOS module's list of upcoming/past redirect changes), unlike

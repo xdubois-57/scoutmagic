@@ -612,4 +612,27 @@ class SchedulerRepositoryTest extends TestCase
         // Canceled with the rest; the scheduler marks it done by id next.
         $this->assertSame('canceled', $this->repo->findById($runningId)['status']);
     }
+
+    /** Issue #2039: one period, both statuses a page shows, canceled rows never. */
+    public function testAPeriodOfATaskLeavesOutCanceledRowsAndItsUpperBound(): void
+    {
+        $row = fn(string $date, string $task = 'move'): int => $this->repo->create(
+            'sos',
+            $task,
+            $date . ' 10:00:00',
+            null,
+            $date
+        );
+        $row('2026-05-31');
+        $second = $row('2026-06-20');
+        $first = $row('2026-06-01');
+        $this->repo->cancel($row('2026-06-10'));
+        $row('2026-07-01');
+        $row('2026-06-15', 'other');
+        $this->pdo->exec("UPDATE scheduled_actions SET status = 'done' WHERE id = {$first}");
+
+        $rows = $this->repo->findUncanceledByReferenceRange('sos', 'move', '2026-06-01', '2026-07-01');
+
+        $this->assertSame([$first, $second], array_map(intval(...), array_column($rows, 'id')));
+    }
 }

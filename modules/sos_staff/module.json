@@ -2,7 +2,7 @@
   "id": "sos_staff",
   "name": "Téléphone d'urgence",
   "description": "Dévie le numéro d'urgence de l'unité vers le staff de garde.",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "privacy": {
     "declarations": "Modules\\SosStaff\\Privacy\\SosStaffProcessingDeclarations",
     "data_provider": "Modules\\SosStaff\\Privacy\\SosStaffPersonalDataProvider"
@@ -226,6 +226,14 @@
       "type": "text",
       "label": "Personne de garde injoignable",
       "description": "Identifiant interne : la personne prévue de garde a un GSM invalide dans Desk, et la redirection prévue est le numéro par défaut. Vide quand la personne de garde est joignable. Non modifiable.",
+      "editable": false
+    },
+    {
+      "key": "redirect_no_destination_since",
+      "default_value": "",
+      "type": "text",
+      "label": "Numéro SOS sans destinataire",
+      "description": "Horodatage interne : depuis ce moment, ni une garde ni le numéro par défaut ne peut recevoir les appels du numéro SOS. Sert à n'alerter les chefs d'unité qu'une fois. Vide dès qu'un destinataire existe. Non modifiable.",
       "editable": false
     },
     {

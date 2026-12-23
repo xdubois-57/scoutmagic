@@ -37,6 +37,11 @@ use Core\Service\DateInput;
  *   the coming month to somebody no longer in the Staff d'U with a GSM.
  *   Urgent, named with the date, from what the last check of the line found.
  *
+ * - **Nowhere to send the calls** (issue #2039): no Staff d'U member of the
+ *   year has a usable GSM, so there is neither a default number nor anybody
+ *   a duty could reach. Urgent, read from the roster, so it goes as soon as
+ *   a destination exists.
+ *
  * - **A default number that no longer holds**, or **Staff d'U GSMs that
  *   are no phone number** (issue #1125): read from the roster of the year,
  *   so a Desk import or a new scout year is taken into account at once.
@@ -139,9 +144,11 @@ class SosAttentionProvider implements AttentionPointProvider
             $points[] = $uncovered;
         }
 
-        $stale = $this->staleDefaultNumberPoint($scoutYearId);
-        if ($stale !== null) {
-            $points[] = $stale;
+        // Nowhere at all says more than « the choice no longer holds », and
+        // names the same way out: one point, not two.
+        $defaultNumber = $this->noDestinationPoint($scoutYearId) ?? $this->staleDefaultNumberPoint($scoutYearId);
+        if ($defaultNumber !== null) {
+            $points[] = $defaultNumber;
         }
 
         $unusable = $this->settings->getStaffWithUnusableMobile($scoutYearId);
@@ -230,9 +237,34 @@ class SosAttentionProvider implements AttentionPointProvider
     }
 
     /**
+     * Neither a duty nor a default number can take the calls (issue #2039).
+     * The default number falls back on any Staff d'U member with a usable
+     * GSM, and a duty only counts for one of them: without a default number,
+     * nobody on duty can be reached either, so this one reading is the
+     * line's « no destination » (RedirectReconciler::NO_DESTINATION).
+     */
+    private function noDestinationPoint(int $scoutYearId): ?AttentionPoint
+    {
+        if ($this->settings->getDefaultNumber($scoutYearId) !== null) {
+            return null;
+        }
+
+        return new AttentionPoint(
+            title: "Le numéro SOS n'a aucun destinataire",
+            why: "Aucun membre du Staff d'U de cette année n'a de GSM valide dans Desk : ni une garde ni le "
+                . 'numéro par défaut ne peuvent recevoir les appels. La ligne reste où elle était, et les appels '
+                . 'peuvent rester sans réponse. Corrigez les GSM dans Desk, puis réimportez.',
+            actionLabel: "Voir le téléphone d'urgence",
+            actionUrl: '/admin/sos',
+            severity: AttentionPoint::SEVERITY_URGENT
+        );
+    }
+
+    /**
      * The default number a chef d'unité chose no longer holds (issue
      * #1125): the line has fallen back on somebody else, and stays there
-     * until somebody confirms or changes the choice.
+     * until somebody confirms or changes the choice. There is always a
+     * somebody else here: without one, noDestinationPoint() answered first.
      */
     private function staleDefaultNumberPoint(int $scoutYearId): ?AttentionPoint
     {
@@ -243,7 +275,8 @@ class SosAttentionProvider implements AttentionPointProvider
 
         $chosen = $this->settings->labelForMember($staleId, $scoutYearId) ?? 'La personne choisie';
         $usedId = $this->settings->resolveDefaultNumberMemberId($scoutYearId);
-        $used = $usedId !== null ? $this->settings->labelForMember($usedId, $scoutYearId) : null;
+        $used = ($usedId !== null ? $this->settings->labelForMember($usedId, $scoutYearId) : null)
+            ?? "un autre membre du Staff d'U";
 
         return new AttentionPoint(
             title: "Le numéro par défaut choisi pour le numéro SOS n'est plus valable",
@@ -251,14 +284,11 @@ class SosAttentionProvider implements AttentionPointProvider
             // now: that is the operator's, and the redirection to the fallback
             // may not have happened yet, or failed (review of #1194).
             why: $chosen . " ne fait plus partie du Staff d'U de cette année avec un GSM utilisable. "
-                . ($used !== null
-                    ? "Les jours sans garde, la redirection est désormais prévue vers {$used}."
-                    : "Aucun autre membre du Staff d'U n'a de GSM utilisable : les jours sans garde, le site n'a "
-                        . 'plus de numéro vers lequel rediriger le numéro SOS.')
+                . "Les jours sans garde, la redirection est désormais prévue vers {$used}."
                 . ' Confirmez ce choix ou changez-le dans les réglages.',
             actionLabel: 'Choisir le numéro par défaut',
             actionUrl: '/admin/sos/reglages',
-            severity: $used !== null ? AttentionPoint::SEVERITY_ATTENTION : AttentionPoint::SEVERITY_URGENT
+            severity: AttentionPoint::SEVERITY_ATTENTION
         );
     }
 }
