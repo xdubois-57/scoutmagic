@@ -104,7 +104,9 @@ class FinanceMailNotifierTest extends TestCase
     public function testEveryAccountOfATreasurerIsTold(): void
     {
         $desk = $this->treasurer('tresorier@unite.be');
-        $memberId = (int) $this->pdo->query('SELECT MAX(member_id) FROM member_years')->fetchColumn();
+        $statement = $this->pdo->prepare('SELECT MAX(member_id) FROM member_years');
+        $statement->execute();
+        $memberId = (int) $statement->fetchColumn();
         (new MemberEmailRepository($this->pdo, $this->encryption))
             ->create($memberId, 'perso@unite.be', 'manual', 'valid', null, null);
         $personal = $this->accounts->create('perso@unite.be')->id;

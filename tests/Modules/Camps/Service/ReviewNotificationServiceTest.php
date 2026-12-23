@@ -213,7 +213,9 @@ class ReviewNotificationServiceTest extends TestCase
     {
         $campId = $this->camp('2026-07-19');
         $this->linkAnimatorAccount();
-        $memberId = (int) $this->pdo->query("SELECT id FROM members WHERE desk_id = 'M-1'")->fetchColumn();
+        $statement = $this->pdo->prepare('SELECT id FROM members WHERE desk_id = ?');
+        $statement->execute(['M-1']);
+        $memberId = (int) $statement->fetchColumn();
         $emails = new \Core\Member\MemberEmailRepository($this->pdo, $this->encryption);
         $emails->create($memberId, 'perso@example.org', 'manual', 'valid', null, null);
         $emails->create($memberId, 'attente@example.org', 'manual', 'pending', null, null);

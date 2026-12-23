@@ -975,9 +975,10 @@ class SendDecisionEmailsHandlerTest extends TestCase
      */
     private function unitLeaderAccounts(EncryptionService $encryption): array
     {
-        $this->pdo->exec("INSERT INTO functions (desk_code, label, role) VALUES ('CU', 'Chef d''unité', 'admin')");
+        $this->pdo->prepare('INSERT INTO functions (desk_code, label, role) VALUES (?, ?, ?)')
+            ->execute(['CU', "Chef d'unité", 'admin']);
         $functionId = (int) $this->pdo->lastInsertId();
-        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('CU-1')");
+        $this->pdo->prepare('INSERT INTO members (desk_id) VALUES (?)')->execute(['CU-1']);
         $memberId = (int) $this->pdo->lastInsertId();
         $this->pdo->prepare(
             'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted,
@@ -991,10 +992,9 @@ class SendDecisionEmailsHandlerTest extends TestCase
             $encryption->blindIndex('cu@unite.be', 'email'),
         ]);
         $memberYearId = (int) $this->pdo->lastInsertId();
-        $this->pdo->exec(
-            "INSERT INTO member_functions (member_year_id, function_id, is_main_function)
-             VALUES ({$memberYearId}, {$functionId}, 1)"
-        );
+        $this->pdo->prepare(
+            'INSERT INTO member_functions (member_year_id, function_id, is_main_function) VALUES (?, ?, 1)'
+        )->execute([$memberYearId, $functionId]);
         (new \Core\Member\MemberEmailRepository($this->pdo, $encryption))
             ->create($memberId, 'cu.perso@unite.be', 'manual', 'valid', null, null);
         $accounts = new UserAccountRepository($this->pdo, $encryption);
