@@ -65,13 +65,19 @@ final class RentalProcessingDeclarations implements ProcessingDeclarationProvide
                 'ai_assistance',
                 'Aides par intelligence artificielle des gestionnaires',
                 'Aider un gestionnaire, à sa demande, à lire l\'index d\'un compteur sur une photo, à repérer ce '
-                    . 'qui manque dans une demande et à résumer un échange de courrier. L\'IA propose, le '
+                    . 'qui manque encore à un dossier et à résumer un échange de courrier. L\'IA propose, le '
                     . 'gestionnaire décide.',
                 [DataSubjectCategory::ThirdParty],
                 [
                     'Photo d\'un compteur (sans le nom ni les coordonnées du locataire)',
-                    'Bien, dates, nombre de personnes annoncé, objet, type d\'organisation et message du '
-                        . 'locataire, adresses e-mail et numéros de téléphone masqués',
+                    'Bien et ses horaires, dates, date et statut de la demande, nombre de personnes annoncé, '
+                        . 'objet, type d\'organisation et message du locataire, adresses e-mail et numéros de '
+                        . 'téléphone masqués',
+                    'État du dossier, sans son contenu : coordonnées et facturation renseignées ou non, '
+                        . 'conditions acceptées ou non, étapes du contrat et des paiements faites ou à venir, '
+                        . 'sans aucun montant',
+                    'Fin de l\'échange avec le locataire pour repérer ce qui manque (3 000 caractères au plus), '
+                        . 'sans les e-mails automatiques du site ni ceux d\'un tiers, masquée',
                     'Messages échangés avec le locataire (8 000 caractères au plus, les plus récents), '
                         . 'adresses e-mail et numéros de téléphone masqués, sans pièce jointe',
                 ],

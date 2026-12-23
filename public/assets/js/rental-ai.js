@@ -20,6 +20,11 @@
  */
 
 const NOTHING = 'Pas de proposition de l\'IA.';
+/**
+ * The missing points could not be looked for (#2002): said as such, never
+ * as « nothing is missing » — nothing was checked.
+ */
+const NOT_CHECKED = 'L\'IA n\'a pas pu répondre : rien n\'a été vérifié.';
 
 /** The address of one helper, from the frame's single declaration; '' when absent. */
 export function urlOf(doc, name) {
@@ -56,9 +61,12 @@ export function sameIndex(a, b) {
     return x !== null && y !== null && x === y;
 }
 
-/** @param {string} message */
-function toast(message) {
-    window.ScoutMagicToast?.show(message, { variant: 'error' });
+/**
+ * @param {string} message
+ * @param {'error'|'info'} [variant] an error by default: most toasts here say nothing came back
+ */
+function toast(message, variant = 'error') {
+    window.ScoutMagicToast?.show(message, { variant });
 }
 
 /**
@@ -272,11 +280,28 @@ export async function runMissing(card, wand) {
     try {
         const data = await ask(urlOf(document, 'aiMissingUrl'));
         const list = card.querySelector('[data-ai-items]');
+        const none = card.querySelector('[data-ai-none]');
         if (data === null || !Array.isArray(data.items) || !(list instanceof HTMLElement)) {
-            toast(NOTHING);
+            toast(NOT_CHECKED);
 
             return;
         }
+        card.querySelector('[data-ai-wait]')?.setAttribute('hidden', '');
+        if (data.none === true) {
+            // The model answered and nothing is left to ask (#2002): said
+            // plainly, with the next step as the booking's rules give it.
+            list.hidden = true;
+            card.querySelector('[data-ai-by]')?.setAttribute('hidden', '');
+            if (none instanceof HTMLElement) {
+                none.textContent = [data.message, data.next_step]
+                    .filter((/** @type {unknown} */ part) => typeof part === 'string' && part !== '')
+                    .join(' ');
+                none.hidden = false;
+            }
+
+            return;
+        }
+        none?.setAttribute('hidden', '');
         list.replaceChildren(...data.items.map((/** @type {string} */ item) => {
             const li = document.createElement('li');
             li.textContent = String(item);
@@ -285,7 +310,6 @@ export async function runMissing(card, wand) {
         }));
         list.hidden = false;
         card.querySelector('[data-ai-by]')?.removeAttribute('hidden');
-        card.querySelector('[data-ai-wait]')?.setAttribute('hidden', '');
     } finally {
         busy(wand, false);
     }
@@ -307,9 +331,10 @@ export function placeDraft(field, draft) {
 }
 
 /**
- * The wand of « Écrire au locataire » (#1966, lot E): what the request
- * leaves out, as the draft of the message that asks for it, written into
- * the field for the manager to read and complete before sending.
+ * The wand of « Écrire au locataire » (#1966, lot E): what is left to ask
+ * the renter, from the booking as it stands (#2002), as the draft of the
+ * message that asks it, written into the field for the manager to read and
+ * complete before sending. Nothing left to ask writes nothing.
  *
  * @param {HTMLFormElement} form
  * @param {HTMLButtonElement|null} wand
@@ -323,8 +348,14 @@ export async function runDraft(form, wand) {
     busy(wand, true);
     try {
         const data = await ask(urlOf(document, 'aiMissingUrl'));
+        if (data !== null && data.none === true) {
+            // Nothing left to ask: no draft, and no reason to write (#2002).
+            toast(typeof data.message === 'string' ? data.message : NOTHING, 'info');
+
+            return;
+        }
         if (data === null || typeof data.draft !== 'string' || data.draft === '') {
-            toast(NOTHING);
+            toast(NOT_CHECKED);
 
             return;
         }
@@ -332,7 +363,7 @@ export async function runDraft(form, wand) {
         form.querySelector('[data-ai-by]')?.removeAttribute('hidden');
         field.focus();
     } catch {
-        toast(NOTHING);
+        toast(NOT_CHECKED);
     } finally {
         busy(wand, false);
     }

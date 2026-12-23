@@ -14765,7 +14765,10 @@ if ($isEnabled('rental')) {
                 $rentalAiAssistant,
                 new \Modules\Rental\Repository\RentalPricingRepository($pdo),
                 $rentalCommunicationService,
-                new \Modules\Rental\Repository\RentalSentEmailRepository($pdo, $encryptionService)
+                new \Modules\Rental\Repository\RentalSentEmailRepository($pdo, $encryptionService),
+                $rentalThreadService,
+                $rentalJourneyService,
+                $rentalBookingRepository
             )
         )
     );

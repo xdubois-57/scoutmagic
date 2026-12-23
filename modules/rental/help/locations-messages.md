@@ -30,8 +30,11 @@ jointes, « Marquer comme non lu » et « Détacher ».
 
 Le champ en bas de la page part par e-mail au locataire et s'affiche
 sur sa page de suivi ; « Écrire au locataire », au tableau de bord, y
-mène. L'IA, si configurée, rédige un brouillon de ce qui manque à la
-demande : relisez-le.
+mène. L'IA, si configurée, rédige un brouillon des précisions qui
+manquent encore au dossier : relisez-le. Elle ne redemande jamais ce que
+le dossier contient déjà, ni le contrat ou les paiements, que le site
+suit lui-même ; s'il ne reste rien à demander, elle le dit et n'écrit
+rien.
 
 ## Être prévenu
 

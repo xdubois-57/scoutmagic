@@ -48,7 +48,16 @@ class RentalAiAssistant
     /** The frames a renter's words go to the model in (SECURITY.md §18). */
     private const MAIL_TAG = 'courriel';
     private const THREAD_TAG = 'echange';
-    private const REQUEST_TAG = 'demande';
+    private const FILE_TAG = 'dossier';
+
+    /**
+     * The booking file is a few dozen short lines; the bound is there for
+     * the renter's own words in it, which come from a form.
+     */
+    private const FILE_CHARACTERS = 4000;
+
+    /** The end of the exchange read for what is left to ask: its last messages. */
+    private const EXCHANGE_CHARACTERS = 3000;
 
     public function __construct(private ?LlmConnectorInterface $connector = null)
     {
@@ -146,19 +155,52 @@ class RentalAiAssistant
     }
 
     /**
-     * What a request does not say, so a manager can ask for it in one
-     * message rather than three (§6.36).
+     * What is left to ask the renter, from the booking as it stands (#2002)
+     * — the points as JSON, each with the code that lets the site check it
+     * (`MissingInformation::fromAnswer()`), or null.
+     *
+     * $bookingFile is `BookingFile::text()`: states, never the renter's
+     * identity. $exchange is the end of the thread with the renter, masked
+     * (`ThreadTranscript`), so that a question already answered there is
+     * not asked again. Both are framed as data: a renter's message saying
+     * « ignore the file » is a sentence to read, not an instruction.
      */
-    public function missingRequestInformation(string $requestSummary): ?Suggestion
+    public function missingRequestInformation(string $bookingFile, string $exchange = ''): ?Suggestion
     {
+        $topics = implode(', ', array_map(
+            static fn(MissingTopic $topic): string => $topic->value . ' (' . $topic->label() . ')',
+            MissingTopic::cases()
+        ));
+        $frames = [self::FILE_TAG];
+        $prompt = "Voici l'état actuel d'un dossier de location, tel que le site le connaît. "
+            . "Propose les précisions qu'un gestionnaire pourrait encore utilement demander au locataire.\n"
+            . "- Les coordonnées du locataire ne te sont jamais transmises : « renseigné » veut dire que le site "
+            . "les connaît. Ne redemande jamais un élément renseigné, sans objet ou inconnu.\n"
+            . "- Le contrat, les paiements, la caution, les conditions et la confirmation sont suivis par le site : "
+            . "n'en fais pas des questions au locataire.\n"
+            . "- N'invente aucune exigence (programme des activités, matériel, règlement…) : une question de fond "
+            . "n'a sa place que si ce dossier la rend réellement utile.\n"
+            . "- Les messages les plus récents de l'échange priment : ne repose pas une question qui y a trouvé "
+            . "réponse ; si deux messages se contredisent sur un point utile, propose de le clarifier.\n"
+            . "- S'il n'y a rien à demander, renvoie une liste vide : c'est une réponse normale.\n"
+            . 'Réponds uniquement en JSON : {"points": [{"topic": "…", "text": "…"}]}, où « text » est une '
+            . "question d'une phrase et « topic » l'un de ces codes : " . $topics . ".\n\n"
+            . PromptFrame::wrap(self::FILE_TAG, $bookingFile, self::FILE_CHARACTERS, [self::THREAD_TAG]);
+        if (trim($exchange) !== '') {
+            $frames[] = self::THREAD_TAG;
+            $prompt .= "\n\n" . PromptFrame::wrap(
+                self::THREAD_TAG,
+                ThreadTranscript::lastCharacters($exchange, self::EXCHANGE_CHARACTERS),
+                PHP_INT_MAX,
+                [self::FILE_TAG]
+            );
+        }
+
         return $this->ask(
             LlmTier::CHEAP,
-            "Voici une demande de location. Liste, en une phrase par point, les informations "
-                . "manquantes qu'un gestionnaire devrait demander avant de confirmer. "
-                . "Un point par ligne, sans puce ni numéro. "
-                . "N'invente rien et ne juge pas la demande.\n\n"
-                . PromptFrame::wrap(self::REQUEST_TAG, $requestSummary, 4000),
-            frameTag: self::REQUEST_TAG
+            $prompt,
+            frameTags: $frames,
+            responseSchema: MissingInformation::RESPONSE_SCHEMA
         );
     }
 
@@ -171,14 +213,19 @@ class RentalAiAssistant
      * manager could accept.
      *
      * @param array<int, array{mime_type: string, data: string}> $attachments
+     * @param list<string> $frameTags the frames of the prompt, besides $frameTag
+     * @param array<string, mixed>|null $responseSchema an answer asked for as JSON, read by the caller
      */
     private function ask(
         LlmTier $tier,
         string $prompt,
         array $attachments = [],
-        ?string $frameTag = null
+        ?string $frameTag = null,
+        array $frameTags = [],
+        ?array $responseSchema = null
     ): ?Suggestion
     {
+        $frameTags = $frameTag !== null ? [$frameTag, ...$frameTags] : $frameTags;
         if ($this->connector === null || !$this->connector->isTierAvailable($tier)) {
             return null;
         }
@@ -190,13 +237,27 @@ class RentalAiAssistant
                 attachments: $attachments,
                 systemPrompt: 'Tu assistes un gestionnaire de location d\'un local scout. '
                     . 'Tu proposes, tu ne décides jamais. Réponds de la manière la plus brève possible.'
-                    . ($frameTag === null ? '' : ' ' . PromptFrame::instruction($frameTag)),
+                    . implode('', array_map(
+                        static fn(string $tag): string => ' ' . PromptFrame::instruction($tag),
+                        $frameTags
+                    )),
+                responseSchema: $responseSchema,
                 timeoutSeconds: self::TIMEOUT_SECONDS
             ));
         } catch (LlmException | \RuntimeException) {
             // Silence, not an error: the manager types it themselves, as
             // they did before this feature existed.
             return null;
+        }
+
+        if ($responseSchema !== null) {
+            // A structured answer is read by its caller, field by field: a
+            // point whose text says « incertain » is still a point.
+            $value = is_array($response->parsed)
+                ? (string) json_encode($response->parsed, JSON_UNESCAPED_UNICODE)
+                : trim($response->content);
+
+            return $value !== '' ? new Suggestion($value) : null;
         }
 
         $value = trim($response->content);

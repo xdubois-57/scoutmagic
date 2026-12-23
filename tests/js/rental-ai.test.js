@@ -7,6 +7,8 @@ import { parseIndex, placeDraft, proposeReading, readMeter, runDraft, runMissing
     from '../../public/assets/js/rental-ai.js';
 
 const NOTHING = "Pas de proposition de l'IA.";
+const NOT_CHECKED = "L'IA n'a pas pu répondre : rien n'a été vérifié.";
+const NONE = 'Aucune précision supplémentaire identifiée.';
 
 function page() {
     document.body.innerHTML = `
@@ -22,7 +24,8 @@ function page() {
         </form>
         <div data-ai-card="missing">
             <button type="button" data-ai-run="missing"><i class="bi bi-magic"></i></button>
-            <p data-ai-wait>attente</p><ul data-ai-items hidden></ul><p data-ai-by hidden></p>
+            <p data-ai-wait>attente</p><ul data-ai-items hidden></ul><p data-ai-none hidden></p>
+            <p data-ai-by hidden></p>
         </div>
         <div data-ai-card="summary">
             <button type="button" data-ai-run="summary"><i class="bi bi-magic"></i></button>
@@ -212,13 +215,44 @@ describe('the cards', () => {
         expect(card.querySelector('[data-ai-by]').hidden).toBe(false);
     });
 
-    it('toasts and shows nothing when no point comes back', async () => {
+    it('says nothing was checked when the model could not answer, never that nothing is missing', async () => {
         page();
         window.ScoutMagicApi.postJson.mockResolvedValue({ ok: true, status: 200, data: { success: false } });
         const card = document.querySelector('[data-ai-card="missing"]');
         await runMissing(card, card.querySelector('[data-ai-run]'));
-        expect(toast).toHaveBeenCalledWith(NOTHING, { variant: 'error' });
+        expect(toast).toHaveBeenCalledWith(NOT_CHECKED, { variant: 'error' });
         expect(card.querySelector('[data-ai-items]').hidden).toBe(true);
+        expect(card.querySelector('[data-ai-none]').hidden).toBe(true);
+    });
+
+    it('says plainly when nothing is left to ask, with the next step of the booking (#2002)', async () => {
+        page();
+        window.ScoutMagicApi.postJson.mockResolvedValue({
+            ok: true,
+            status: 200,
+            data: {
+                success: true, items: [], draft: '', none: true, message: NONE, next_step: "En attente de l'acompte.",
+            },
+        });
+        const card = document.querySelector('[data-ai-card="missing"]');
+        await runMissing(card, card.querySelector('[data-ai-run]'));
+        const none = card.querySelector('[data-ai-none]');
+        expect(none.hidden).toBe(false);
+        expect(none.textContent).toBe(NONE + " En attente de l'acompte.");
+        expect(card.querySelector('[data-ai-items]').hidden).toBe(true);
+        expect(card.querySelector('[data-ai-by]').hidden).toBe(true);
+        expect(card.querySelector('[data-ai-wait]').hidden).toBe(true);
+        expect(toast).not.toHaveBeenCalled();
+    });
+
+    it('writes the next step with textContent, never as markup', async () => {
+        page();
+        window.ScoutMagicApi.postJson.mockResolvedValue({
+            ok: true, status: 200, data: { success: true, items: [], none: true, message: NONE, next_step: '<b>x</b>' },
+        });
+        const card = document.querySelector('[data-ai-card="missing"]');
+        await runMissing(card, card.querySelector('[data-ai-run]'));
+        expect(card.querySelector('[data-ai-none] b')).toBeNull();
     });
 
     it('writes the summary with textContent, never as markup', async () => {
@@ -256,14 +290,26 @@ describe('the wand of « Écrire au locataire » (#1966, lot E)', () => {
         expect(field.value).toBe('Merci pour les photos.\n\nBonjour');
     });
 
-    it('toasts and leaves the field alone when the model has nothing', async () => {
+    it('toasts and leaves the field alone when the model could not answer', async () => {
         page();
         window.ScoutMagicApi.postJson.mockResolvedValue({ ok: true, status: 200, data: { success: false } });
         const form = document.querySelector('form[data-write-to-renter]');
         form.querySelector('textarea').value = 'Déjà écrit';
         await runDraft(form, form.querySelector('[data-ai-draft]'));
-        expect(toast).toHaveBeenCalledWith(NOTHING, { variant: 'error' });
+        expect(toast).toHaveBeenCalledWith(NOT_CHECKED, { variant: 'error' });
         expect(form.querySelector('textarea').value).toBe('Déjà écrit');
+    });
+
+    it('writes no draft when nothing is left to ask, and says so (#2002)', async () => {
+        page();
+        window.ScoutMagicApi.postJson.mockResolvedValue({
+            ok: true, status: 200, data: { success: true, items: [], draft: '', none: true, message: NONE },
+        });
+        const form = document.querySelector('form[data-write-to-renter]');
+        await runDraft(form, form.querySelector('[data-ai-draft]'));
+        expect(toast).toHaveBeenCalledWith(NONE, { variant: 'info' });
+        expect(form.querySelector('textarea').value).toBe('');
+        expect(form.querySelector('[data-ai-by]').hidden).toBe(true);
     });
 
     it('runs from a click on the wand once wired', async () => {
