@@ -81,8 +81,9 @@ the answer going wrong.
    `StoredCredentialDestination` applied? *(#1542; the AI provider's key.)*
 9. **Does a new durable access** — address, key, token, device, link —
    **require a recent sign-in (`RecentAuthentication`), warn its holder,
-   and fall with « Déconnecter partout » (`AccountAccessRevoker`)?**
-   *(#1115, #1531, #1915.)*
+   and fall with « Déconnecter partout » (`AccountAccessRevoker`)?** And
+   does it end when the account can no longer sign in, or when its address
+   passes to somebody else? *(#1115, #1531, #1915, #2043.)*
 10. **Does text from outside enter an AI prompt?** Is it delimited as data,
     does the call have a budget, and does the model's output decide
     anything on its own? *(#1837, #1835, #1526.)*

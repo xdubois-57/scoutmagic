@@ -71,6 +71,12 @@ CREATE TABLE user_accounts (
     -- keeps pointing at something. DEFAULT TRUE, so existing rows are
     -- unaffected when this column is added on deploy.
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    -- Since when no member carries this account's address, NULL while one
+    -- does: after a grace period the daily task takes back the password,
+    -- the passkeys and the device credentials (Core\Security\
+    -- DetachedCredentialsService, issue #2043). Written only for an
+    -- account that holds one of them.
+    unreferenced_since DATETIME,
     -- Per-account overrides for Core\Notification\NotificationService's
     -- push dispatch (Configuration > Notifications preferences, "Mon
     -- compte"). NULL on both means "follow the global

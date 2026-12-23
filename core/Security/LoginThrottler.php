@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Security;
 
+use Core\Database\AdvisoryLock;
 use Core\Database\Connection;
 use Core\Service\DateInput;
 
@@ -50,6 +51,12 @@ class LoginThrottler
         30 => 60,    // 1 minute
     ];
 
+    /** How long an attempt waits for the ones being counted before it. */
+    private const LOCK_WAIT_SECONDS = 5;
+
+    /** What an attempt that could not be counted is told to wait. */
+    private const BUSY_SECONDS = 5;
+
     private \PDO $pdo;
 
     /**
@@ -77,6 +84,50 @@ class LoginThrottler
             'INSERT INTO login_attempts (email_blind_index, ip_blind_index, attempted_at) VALUES (?, ?, ?)'
         );
         $stmt->execute([$emailBlindIndex, $this->ipBlindIndex($ip), $now]);
+    }
+
+    /**
+     * Count an attempt BEFORE its password is compared, or refuse it
+     * (issue #2043): the seconds of lockout left, 0 when the attempt is
+     * admitted — and then already counted as a failure, which a right
+     * password takes back with clearFailures().
+     *
+     * Reading the lockout, comparing, then counting let a burst through:
+     * every request of it read the count before any had added to it. The
+     * read and the write are now one step, held under a lock on the address
+     * and one on the source — in that order for everybody, so two attempts
+     * never wait for each other — and never during the slow comparison. A
+     * lock not obtained in time refuses the attempt: it is not known to be
+     * within the limit.
+     */
+    public function admitAttempt(string $emailBlindIndex, ?string $ip = null): int
+    {
+        $locks = ['login-attempt:email:' . $emailBlindIndex];
+        $ipBlindIndex = $this->ipBlindIndex($ip);
+        if ($ipBlindIndex !== null) {
+            $locks[] = 'login-attempt:ip:' . $ipBlindIndex;
+        }
+
+        $held = [];
+        try {
+            foreach ($locks as $lock) {
+                if (!AdvisoryLock::acquire($this->pdo, $lock, self::LOCK_WAIT_SECONDS)) {
+                    return self::BUSY_SECONDS;
+                }
+                $held[] = $lock;
+            }
+
+            $remaining = $this->getLockoutRemaining($emailBlindIndex, $ip);
+            if ($remaining === 0) {
+                $this->recordFailure($emailBlindIndex, $ip);
+            }
+
+            return $remaining;
+        } finally {
+            foreach (array_reverse($held) as $lock) {
+                AdvisoryLock::release($this->pdo, $lock);
+            }
+        }
     }
 
     /**

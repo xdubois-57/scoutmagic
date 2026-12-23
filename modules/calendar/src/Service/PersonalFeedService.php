@@ -11,9 +11,11 @@ namespace Modules\Calendar\Service;
 use Core\Member\MemberService;
 use Core\Member\SectionContactAccess;
 use Core\Member\SectionService;
+use Core\ScoutYear\AuthorizationYears;
 use Core\ScoutYear\AuthorizationYearService;
 use Core\Security\Role;
 use Core\Security\RoleResolver;
+use Core\Security\UserAccount;
 use Core\Security\UserAccountRepository;
 use Modules\Calendar\Api\VirtualEventViewer;
 use Modules\Calendar\Repository\CalendarEvent;
@@ -112,6 +114,36 @@ class PersonalFeedService
     }
 
     /**
+     * The account behind a token and the role its feed is built with, or
+     * null when there is nothing to serve.
+     *
+     * A token has no session, so SessionRevalidator never asks the login
+     * question for it: it is asked here, on every fetch (issue #2043). A
+     * deactivated account gets nothing — its role alone would still say
+     * `superadmin`. An account whose address reaches no member any more
+     * could not sign in either, and reads what an anonymous visitor would.
+     *
+     * @return array{account: UserAccount, role: Role}|null
+     */
+    private function readerOf(string $token, int $scoutYearId): ?array
+    {
+        $userAccountId = $this->tokenRepository->findUserAccountIdByToken($token);
+        $account = $userAccountId === null ? null : $this->userAccountRepository->findById($userAccountId);
+        if ($account === null || !$account->isActive) {
+            return null;
+        }
+
+        $years = $this->authorizationYearService?->resolve() ?? new AuthorizationYears($scoutYearId, [$scoutYearId]);
+
+        return [
+            'account' => $account,
+            'role' => $this->roleResolver->isEmailAuthorizedToLoginAcrossYears($account->email, $years)
+                ? Role::fromString($this->roleResolver->resolve($account->email, $scoutYearId))
+                : Role::PUBLIC,
+        ];
+    }
+
+    /**
      * How far the personal feed reaches, either way — the same bound the
      * public feeds use (§6.31).
      */
@@ -145,15 +177,11 @@ class PersonalFeedService
             return [];
         }
 
-        $userAccountId = $this->tokenRepository->findUserAccountIdByToken($token);
-        if ($userAccountId === null) {
+        $reader = $this->readerOf($token, $scoutYearId);
+        if ($reader === null) {
             return [];
         }
-
-        $userAccount = $this->userAccountRepository->findById($userAccountId);
-        if ($userAccount === null) {
-            return [];
-        }
+        ['account' => $userAccount, 'role' => $role] = $reader;
 
         $today = new \DateTimeImmutable('today');
 
@@ -161,10 +189,10 @@ class PersonalFeedService
             $today->modify('-' . self::FEED_MONTHS_BACK . ' months'),
             $today->modify('+' . self::FEED_MONTHS_AHEAD . ' months'),
             new VirtualEventViewer(
-                Role::fromString($this->roleResolver->resolve($userAccount->email, $scoutYearId)),
+                $role,
                 $userAccount->email,
                 $scoutYearId,
-                $this->resolveCalendarIdsForEmail($userAccount->email, $scoutYearId),
+                $this->calendarIdsFor($userAccount->email, $role, $scoutYearId),
                 // The years a provider may establish this reader's rights
                 // in. The feed's own CONTENT stays on $scoutYearId — one
                 // year, as every list does; this only says which years may
@@ -188,17 +216,13 @@ class PersonalFeedService
      */
     public function getEventsForToken(string $token, int $scoutYearId): array
     {
-        $userAccountId = $this->tokenRepository->findUserAccountIdByToken($token);
-        if ($userAccountId === null) {
+        $reader = $this->readerOf($token, $scoutYearId);
+        if ($reader === null) {
             return [];
         }
+        ['account' => $userAccount, 'role' => $role] = $reader;
 
-        $userAccount = $this->userAccountRepository->findById($userAccountId);
-        if ($userAccount === null) {
-            return [];
-        }
-
-        $calendarIds = $this->resolveCalendarIdsForEmail($userAccount->email, $scoutYearId);
+        $calendarIds = $this->calendarIdsFor($userAccount->email, $role, $scoutYearId);
         if (count($calendarIds) === 0) {
             return [];
         }
@@ -218,8 +242,6 @@ class PersonalFeedService
         // attendance-sheet link must ever appear there. Both are resolved
         // HERE, at generation time, for this reader: a token that
         // remembered yesterday's rights would be a permanent leak.
-        $role = Role::fromString($this->roleResolver->resolve($userAccount->email, $scoutYearId));
-
         // One call per enricher for the whole feed (§7.6's first rule),
         // with the reader's rights resolved here, at generation time.
         $enrichedLines = $enrichers?->linesFor(
@@ -340,7 +362,18 @@ class PersonalFeedService
      */
     public function resolveCalendarIdsForEmail(string $email, int $scoutYearId): array
     {
-        $role = Role::fromString($this->roleResolver->resolve($email, $scoutYearId));
+        return $this->calendarIdsFor(
+            $email,
+            Role::fromString($this->roleResolver->resolve($email, $scoutYearId)),
+            $scoutYearId
+        );
+    }
+
+    /**
+     * @return int[]
+     */
+    private function calendarIdsFor(string $email, Role $role, int $scoutYearId): array
+    {
         $linkedMembers = $this->memberService->getLinkedMembers($email, $scoutYearId);
 
         // The one reading of « which sections concern this account »: the same

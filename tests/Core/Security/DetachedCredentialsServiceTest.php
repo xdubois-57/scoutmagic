@@ -1,0 +1,240 @@
+<?php
+/**
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Tests\Core\Security;
+
+use Core\Config\ScoutYearService;
+use Core\Config\SettingService;
+use Core\Contact\Device\DeviceCredentialRepository;
+use Core\Database\Connection;
+use Core\Import\ImportJournalRepository;
+use Core\Import\MemberYearRepository;
+use Core\Journal\JournalRepository;
+use Core\Journal\JournalService;
+use Core\Member\MemberEmailRepository;
+use Core\ScoutYear\AuthorizationYearService;
+use Core\Security\AccountAccessRevoker;
+use Core\Security\DetachedCredentialsService;
+use Core\Security\EncryptionService;
+use Core\Security\LoginThrottler;
+use Core\Security\PasswordAuthMethod;
+use Core\Security\RoleResolver;
+use Core\Security\UserAccountRepository;
+use Core\Security\WebAuthnCredentialRepository;
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\TestCase;
+use Tests\DatabaseTestHelper;
+
+/**
+ * Issue #2043: an address handed on opened again to its former holder, whose
+ * password had never been removed, with the new holder's role.
+ */
+#[Group('database')]
+final class DetachedCredentialsServiceTest extends TestCase
+{
+    private const ADDRESS = 'animateur.loups@example.be';
+
+    private \PDO $pdo;
+    private EncryptionService $encryption;
+    private UserAccountRepository $accounts;
+    private DeviceCredentialRepository $devices;
+    private WebAuthnCredentialRepository $passkeys;
+    private RoleResolver $roles;
+    private int $yearId;
+    private int $accountId;
+
+    protected function setUp(): void
+    {
+        $this->pdo = DatabaseTestHelper::createTestDatabase();
+        $this->encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $this->accounts = new UserAccountRepository($this->pdo, $this->encryption);
+        $this->devices = new DeviceCredentialRepository($this->pdo);
+        $this->passkeys = new WebAuthnCredentialRepository($this->pdo);
+        $this->roles = new RoleResolver(
+            new MemberYearRepository($this->pdo),
+            $this->encryption,
+            $this->pdo,
+            new MemberEmailRepository($this->pdo, $this->encryption)
+        );
+        $this->pdo->exec(
+            "INSERT INTO scout_years (label, start_date, end_date) VALUES ('2026-2027', '2026-09-01', '2027-08-31')"
+        );
+        $this->yearId = (int) $this->pdo->lastInsertId();
+
+        $this->accountId = $this->accounts->create(self::ADDRESS)->id;
+        $this->accounts->updatePasswordHash($this->accountId, password_hash('Ancien1!', PASSWORD_DEFAULT));
+        $this->passkeys->create($this->accountId, 'cred', 'key', 'Téléphone');
+        $this->devices->create($this->accountId, 'Contacts', 'secret');
+    }
+
+    public function testNothingIsJudgedNorMarkedBeforeTheYearsFirstImport(): void
+    {
+        $this->assertSame(0, $this->runOn('2026-09-05'));
+        $this->assertSame(0, $this->runOn('2026-12-05'));
+
+        $this->assertNull($this->unreferencedSince());
+        $this->assertTrue($this->accounts->hasPassword($this->accountId));
+    }
+
+    public function testTheCredentialsStayDuringTheDelayAndGoAfterIt(): void
+    {
+        $this->import('2026-09-20 10:00:00');
+
+        $this->assertSame(0, $this->runOn('2026-10-01'));
+        $this->assertSame(0, $this->runOn('2026-10-30'), 'twenty-nine days');
+        $this->assertTrue($this->accounts->hasPassword($this->accountId));
+
+        $this->assertSame(1, $this->runOn('2026-10-31'));
+        $this->assertFalse($this->accounts->hasPassword($this->accountId));
+        $this->assertSame([], $this->passkeys->findByUserAccountId($this->accountId));
+        $this->assertSame(0, $this->devices->countLiveForAccount($this->accountId));
+        $this->assertNull($this->unreferencedSince());
+        $this->assertSame(0, $this->runOn('2026-12-31'), 'once');
+
+        $entries = array_values(array_filter(
+            (new JournalRepository($this->pdo))->search(),
+            static fn(array $entry): bool => $entry['event_type'] === 'account_accesses_revoked'
+        ));
+        $this->assertCount(1, $entries);
+        $context = (array) json_decode((string) $entries[0]['context'], true);
+        $this->assertSame('no_member', $context['reason']);
+        $this->assertSame($this->accountId, $context['user_account_id']);
+        $this->assertTrue($context['password_removed']);
+        $this->assertCount(1, $context['passkey_ids']);
+        $this->assertCount(1, $context['device_credential_ids']);
+        $this->assertStringNotContainsString(self::ADDRESS, (string) $entries[0]['context']);
+    }
+
+    /** A mark older than the import does not shorten what the import gives. */
+    public function testTheDelayAlsoRunsFromTheFirstImport(): void
+    {
+        $this->import('2026-11-01 10:00:00');
+        $this->accounts->setUnreferencedSince($this->accountId, new \DateTimeImmutable('2026-08-01'));
+
+        $this->assertSame(0, $this->runOn('2026-11-25'));
+        $this->assertSame(1, $this->runOn('2026-12-02'));
+    }
+
+    public function testAnAddressThatComesBackInTimeKeepsEverythingAndStartsAgain(): void
+    {
+        $this->import('2026-09-20 10:00:00');
+        $this->runOn('2026-10-01');
+        $memberId = $this->memberWith(self::ADDRESS);
+
+        $this->assertSame(0, $this->runOn('2026-11-15'));
+        $this->assertNull($this->unreferencedSince());
+        $this->assertTrue($this->accounts->hasPassword($this->accountId));
+
+        $this->pdo->exec("UPDATE member_years SET email_blind_index = NULL WHERE member_id = {$memberId}");
+        $this->assertSame(0, $this->runOn('2026-11-16'), 'a new delay, not the old one');
+        $this->assertTrue($this->accounts->hasPassword($this->accountId));
+    }
+
+    /** A confirmed secondary address signs in too: it is carried by its member. */
+    public function testASecondaryAddressIsCarried(): void
+    {
+        $this->import('2026-09-20 10:00:00');
+        $memberId = $this->memberWith('autre@example.be');
+        (new MemberEmailRepository($this->pdo, $this->encryption))->createConfirmed(
+            $memberId,
+            self::ADDRESS,
+            new \DateTimeImmutable('2026-09-20'),
+            new \DateTimeImmutable('2026-09-20')
+        );
+
+        $this->runOn('2026-10-01');
+        $this->assertSame(0, $this->runOn('2026-12-01'));
+        $this->assertTrue($this->accounts->hasPassword($this->accountId));
+    }
+
+    public function testASuperAdminIsNeverConcernedNorAMarkFromBefore(): void
+    {
+        $this->import('2026-09-20 10:00:00');
+        $this->runOn('2026-10-01');
+        $this->accounts->grantSuperAdmin($this->accountId);
+
+        $this->assertSame(0, $this->runOn('2026-12-01'));
+        $this->assertTrue($this->accounts->hasPassword($this->accountId));
+
+        $this->accounts->revokeSuperAdmin($this->accountId);
+        $this->assertSame(0, $this->runOn('2026-12-02'), 'the delay starts when the right goes');
+        $this->assertTrue($this->accounts->hasPassword($this->accountId));
+    }
+
+    /** The scenario the audit replayed, from the lost address to the next holder. */
+    public function testTheFormerHoldersPasswordDoesNotOpenTheNextHoldersAccount(): void
+    {
+        $this->import('2026-09-20 10:00:00');
+        $this->runOn('2026-10-01');
+        $this->runOn('2026-11-01');
+        $this->memberWith(self::ADDRESS);
+
+        $this->assertTrue($this->roles->isEmailAuthorizedToLogin(self::ADDRESS, $this->yearId));
+        $connection = $this->createStub(Connection::class);
+        $connection->method('getPdo')->willReturn($this->pdo);
+        $login = new PasswordAuthMethod($this->accounts, $this->encryption, new LoginThrottler($connection));
+        $this->assertNull($login->attempt(['email' => self::ADDRESS, 'password' => 'Ancien1!'])['account']);
+    }
+
+    private function runOn(string $day): int
+    {
+        $now = new \DateTimeImmutable($day . ' 03:00:00');
+        $settings = $this->createStub(SettingService::class);
+        $settings->method('get')->willReturn((string) $this->yearId);
+
+        return (new DetachedCredentialsService(
+            $this->pdo,
+            $this->accounts,
+            $this->roles,
+            new AuthorizationYearService(new ScoutYearService($this->pdo), $settings, $now),
+            new ImportJournalRepository($this->pdo),
+            new AccountAccessRevoker(
+                $this->passkeys,
+                $this->devices,
+                new JournalService(new JournalRepository($this->pdo))
+            ),
+            $now
+        ))->run();
+    }
+
+    private function import(string $at): void
+    {
+        $this->pdo->prepare(
+            'INSERT INTO import_journal (scout_year_id, user_account_id, line_count, member_count, imported_at)
+             VALUES (?, ?, 1, 1, ?)'
+        )->execute([$this->yearId, $this->accountId, $at]);
+    }
+
+    private function memberWith(string $email): int
+    {
+        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('" . uniqid('D', true) . "')");
+        $memberId = (int) $this->pdo->lastInsertId();
+        $this->pdo->prepare(
+            'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted,
+                                       email_encrypted, email_blind_index) VALUES (?, ?, ?, ?, ?, ?)'
+        )->execute([
+            $memberId,
+            $this->yearId,
+            $this->encryption->encrypt('Jo', 'member_years.first_name'),
+            $this->encryption->encrypt('Test', 'member_years.last_name'),
+            $this->encryption->encrypt($email, 'member_years.email'),
+            $this->encryption->blindIndex($email, 'email'),
+        ]);
+
+        return $memberId;
+    }
+
+    private function unreferencedSince(): ?string
+    {
+        $value = $this->pdo->query(
+            'SELECT unreferenced_since FROM user_accounts WHERE id = ' . $this->accountId
+        )->fetchColumn();
+
+        return is_string($value) ? $value : null;
+    }
+}

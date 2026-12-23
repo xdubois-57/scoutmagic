@@ -43,6 +43,14 @@ final class PasskeyVerifyThrottle
     /** The key of this limit among the human-check counters. */
     public const FORM_KEY = 'passkey_verify';
 
+    /**
+     * The options request's own ceiling (issue #2043): each one leaves a
+     * challenge in a session file. Twice the other, since a sign-in that
+     * the person cancels asks for options and verifies nothing.
+     */
+    public const MAX_OPTIONS_PER_IP_PER_HOUR = 60;
+    public const OPTIONS_FORM_KEY = 'passkey_options';
+
     /** The answer to a refused request. It names no limit and no remedy beyond waiting. */
     public const REFUSAL_MESSAGE = 'Trop de tentatives de connexion. Veuillez réessayer plus tard.';
 
@@ -61,6 +69,17 @@ final class PasskeyVerifyThrottle
      */
     public function admit(?string $ipAddress): bool
     {
+        return $this->admitUpTo(self::MAX_PER_IP_PER_HOUR, self::FORM_KEY, $ipAddress);
+    }
+
+    /** The same for `GET /login/passkey/options`, on a counter of its own. */
+    public function admitOptions(?string $ipAddress): bool
+    {
+        return $this->admitUpTo(self::MAX_OPTIONS_PER_IP_PER_HOUR, self::OPTIONS_FORM_KEY, $ipAddress);
+    }
+
+    private function admitUpTo(int $ceiling, string $formKey, ?string $ipAddress): bool
+    {
         if ($ipAddress === null || trim($ipAddress) === '') {
             return true;
         }
@@ -69,13 +88,13 @@ final class PasskeyVerifyThrottle
         $since = (new \DateTimeImmutable('-' . LoginRequestThrottleJournal::WINDOW_SECONDS . ' seconds'))
             ->format('Y-m-d H:i:s');
 
-        if ($this->attempts->countSince($sourceHash, self::FORM_KEY, $since) >= self::MAX_PER_IP_PER_HOUR) {
+        if ($this->attempts->countSince($sourceHash, $formKey, $since) >= $ceiling) {
             $this->report($sourceHash);
 
             return false;
         }
 
-        $this->attempts->record($sourceHash, self::FORM_KEY);
+        $this->attempts->record($sourceHash, $formKey);
 
         return true;
     }

@@ -270,4 +270,17 @@ class PasswordAuthMethodTest extends TestCase
 
         return $found;
     }
+
+    /** Issue #2043: counted before the comparison, and taken back by a right password. */
+    public function testARightPasswordLeavesNoAttemptCounted(): void
+    {
+        $account = $this->userRepo->create('juste@example.com');
+        $this->userRepo->updatePasswordHash($account->id, password_hash('Correct1', PASSWORD_DEFAULT));
+
+        $this->authMethod->attempt(['email' => 'juste@example.com', 'password' => 'faux']);
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM login_attempts')->fetchColumn());
+
+        $this->authMethod->attempt(['email' => 'juste@example.com', 'password' => 'Correct1']);
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM login_attempts')->fetchColumn());
+    }
 }

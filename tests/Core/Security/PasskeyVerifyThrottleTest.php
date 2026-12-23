@@ -201,4 +201,16 @@ class PasskeyVerifyThrottleTest extends TestCase
 
         return (int) $statement->fetchColumn();
     }
+
+    /** Issue #2043: the options request writes a session file, so it has a ceiling, and its own counter. */
+    public function testTheOptionsRequestHasACeilingOfItsOwn(): void
+    {
+        for ($i = 1; $i <= PasskeyVerifyThrottle::MAX_OPTIONS_PER_IP_PER_HOUR; $i++) {
+            $this->assertTrue($this->throttle->admitOptions(self::SOURCE), "request {$i} is within the ceiling");
+        }
+
+        $this->assertFalse($this->throttle->admitOptions(self::SOURCE));
+        $this->assertTrue($this->throttle->admitOptions('198.51.100.9'), 'another source is not held to it');
+        $this->assertTrue($this->throttle->admit(self::SOURCE), 'and the sign-in itself still goes through');
+    }
 }

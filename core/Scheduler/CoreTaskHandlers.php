@@ -66,6 +66,10 @@ final class CoreTaskHandlers
             'purge_expired_magic_links' => \Core\Security\Task\PurgeExpiredMagicLinksHandler::class,
             \Core\Security\Task\PurgeExpiredPasswordResetTokensHandler::TASK_KEY =>
                 \Core\Security\Task\PurgeExpiredPasswordResetTokensHandler::class,
+            // The credentials of an address no member carries any more
+            // (issue #2043).
+            \Core\Security\Task\RetireDetachedCredentialsHandler::TASK_KEY =>
+                \Core\Security\Task\RetireDetachedCredentialsHandler::class,
             // The session directory, which PHP's own collector often never
             // empties (issue #1537).
             \Core\Security\Task\PurgeSessionFilesHandler::TASK_KEY =>

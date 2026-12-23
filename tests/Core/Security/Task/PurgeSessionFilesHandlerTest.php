@@ -69,6 +69,10 @@ class PurgeSessionFilesHandlerTest extends TestCase
             'and the page to return to after signing in' => [
                 '_login_return|s:13:"/members/|;"x";_csrf_token|s:64:"' . str_repeat('b', 64) . '";',
             ],
+            'a passkey challenge never answered' => [
+                'webauthn_auth_challenge|a:2:{s:9:"challenge";s:44:"' . str_repeat('d', 43) . '=";'
+                . 's:9:"issued_at";i:1766500000;}_csrf_token|s:64:"' . str_repeat('d', 64) . '";',
+            ],
             'a flash message never shown' => [
                 '_flash_message|a:2:{s:4:"type";s:5:"error";s:7:"message";s:9:"Expiré !";}'
                 . '_csrf_token|s:64:"' . str_repeat('c', 64) . '";',
@@ -97,6 +101,10 @@ class PurgeSessionFilesHandlerTest extends TestCase
             'a signed-in session' => ['auth|a:1:{s:5:"email";s:11:"a@example.be";}' . $token],
             'a sign-in link awaited' => [$token . '_pending_magic_link|i:12;'],
             'a key this does not know' => [$token . 'something|s:1:"x";'],
+            'a passkey being registered' => [
+                $token . 'webauthn_challenge|a:2:{s:9:"challenge";s:1:"x";s:9:"issued_at";i:1;}',
+            ],
+            'an integer never ended' => ['webauthn_auth_challenge|i:12'],
             'a value cut short' => ['_csrf_token|s:64:"abc'],
             'a length that lies' => ['_csrf_token|s:2:"abc";'],
             'an array never closed' => ['_flash_message|a:1:{s:4:"type";s:5:"error";'],

@@ -688,6 +688,55 @@ class UserAccountRepository
     }
 
     /**
+     * The accounts DetachedCredentialsService has to look at: those that
+     * hold a password, a passkey or a live device credential, and those it
+     * marked earlier. Never a super-admin, whose access depends on no
+     * member (issue #2043).
+     *
+     * @return list<array{id: int, email_blind_index: string, unreferenced_since: string|null}>
+     */
+    public function findHoldingCredentials(): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT u.id, u.email_blind_index, u.unreferenced_since
+               FROM user_accounts u
+              WHERE u.is_super_admin = 0
+                AND (u.password_hash IS NOT NULL
+                     OR u.unreferenced_since IS NOT NULL
+                     OR EXISTS (SELECT 1 FROM webauthn_credentials w WHERE w.user_account_id = u.id)
+                     OR EXISTS (SELECT 1 FROM device_credentials d
+                                 WHERE d.user_account_id = u.id AND d.revoked_at IS NULL))
+              ORDER BY u.id'
+        );
+        $stmt->execute();
+
+        return array_map(static fn(array $row): array => [
+            'id' => (int) $row['id'],
+            'email_blind_index' => (string) $row['email_blind_index'],
+            'unreferenced_since' => $row['unreferenced_since'] === null ? null : (string) $row['unreferenced_since'],
+        ], array_values($stmt->fetchAll(\PDO::FETCH_ASSOC)));
+    }
+
+    /**
+     * A mark set before the account became super-admin says nothing about
+     * the day it stops being one: the delay starts again from there.
+     */
+    public function clearUnreferencedSinceOfSuperAdmins(): void
+    {
+        $this->pdo->prepare(
+            'UPDATE user_accounts SET unreferenced_since = NULL
+              WHERE is_super_admin = 1 AND unreferenced_since IS NOT NULL'
+        )->execute();
+    }
+
+    /** Since when no member carries this account's address; null when one does. */
+    public function setUnreferencedSince(int $id, ?\DateTimeImmutable $since): void
+    {
+        $stmt = $this->pdo->prepare('UPDATE user_accounts SET unreferenced_since = ? WHERE id = ?');
+        $stmt->execute([$since?->format('Y-m-d H:i:s'), $id]);
+    }
+
+    /**
      * Give the access back. Deliberately does NOT touch
      * sessions_valid_from: the sessions that stamp revoked are gone for
      * good, and re-stamping it on the way back in would revoke sessions

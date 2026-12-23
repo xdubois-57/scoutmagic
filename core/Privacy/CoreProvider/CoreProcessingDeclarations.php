@@ -100,7 +100,8 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                 [DataSubjectCategory::AccountHolder],
                 [
                     'Adresse e-mail, nom et prénom',
-                    'Mot de passe (sous forme protégée) ou clé d\'accès',
+                    'Mot de passe (sous forme protégée) ou clé d\'accès, retirés quand l\'adresse n\'est plus celle '
+                        . 'd\'aucun membre depuis 30 jours, et la date qui fait courir ce délai',
                     'Photo et signature, si vous en enregistrez',
                     'Préférences de notification',
                     'Choix d\'affichage : propositions de clé et de notifications refusées, carte « Bien démarrer » '

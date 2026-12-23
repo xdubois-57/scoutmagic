@@ -1209,6 +1209,14 @@ function scoutmagicBootstrapScheduler(
         \Core\Security\Task\PurgeSessionFilesHandler::REFERENCE,
         new \DateTimeImmutable()
     );
+    // The removal of the password, passkeys and device credentials of an
+    // address no member has carried for weeks (issue #2043).
+    $schedulerService->seed(
+        'core',
+        \Core\Security\Task\RetireDetachedCredentialsHandler::TASK_KEY,
+        \Core\Security\Task\RetireDetachedCredentialsHandler::REFERENCE,
+        new \DateTimeImmutable()
+    );
     // The removal of the push devices of accounts that can no longer sign in
     // (issue #1915).
     $schedulerService->seed(

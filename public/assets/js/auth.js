@@ -464,6 +464,11 @@
             try {
                 var optRes = await fetch('/login/passkey/options');
                 var options = await optRes.json();
+                if (!options.challenge) {
+                    errorEl.textContent = options.error || 'L\'authentification a échoué.';
+                    errorEl.classList.remove('d-none');
+                    return;
+                }
 
                 options.challenge = base64ToBuffer(options.challenge);
                 if (options.allowCredentials) {

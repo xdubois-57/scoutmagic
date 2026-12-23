@@ -218,6 +218,7 @@ class DatabaseTestHelper
             sessions_valid_from TEXT,
             is_super_admin INTEGER NOT NULL DEFAULT 0,
             is_active INTEGER NOT NULL DEFAULT 1,
+            unreferenced_since TEXT,
             quiet_hours_start TEXT,
             quiet_hours_end TEXT,
             notification_discretion INTEGER NOT NULL DEFAULT 0,

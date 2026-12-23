@@ -272,4 +272,30 @@ class AuthControllerPasskeyTest extends TestCase
         $this->assertTrue($data['success']);
         $this->assertTrue(\Core\Security\RecentAuthentication::isRecent());
     }
+
+    /** Issue #2043: past the ceiling, a 429 and no challenge left in the session. */
+    public function testOptionsPastTheCeilingLeaveNothingInTheSession(): void
+    {
+        $this->controller->setPasskeyThrottle(new \Core\Security\PasskeyVerifyThrottle(
+            new \Core\Security\HumanCheck\HumanCheckRateLimitRepository($this->pdo),
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32)),
+            new \Core\Security\LoginRequestThrottleJournal(
+                new \Core\Security\LoginRequestThrottleRepository($this->pdo)
+            )
+        ));
+        $request = new Request('GET', '/login/passkey/options', [], [], [], ['REMOTE_ADDR' => '203.0.113.7']);
+        for ($i = 0; $i < \Core\Security\PasskeyVerifyThrottle::MAX_OPTIONS_PER_IP_PER_HOUR; $i++) {
+            $this->assertSame(200, $this->controller->passkeyOptions($request, [])->getStatusCode());
+        }
+        $_SESSION = [];
+
+        $response = $this->controller->passkeyOptions($request, []);
+
+        $this->assertSame(429, $response->getStatusCode());
+        $this->assertSame(
+            ['error' => \Core\Security\PasskeyVerifyThrottle::REFUSAL_MESSAGE],
+            json_decode($response->getBody(), true)
+        );
+        $this->assertArrayNotHasKey('webauthn_auth_challenge', $_SESSION);
+    }
 }

@@ -21,14 +21,16 @@ use Core\Notification\NotificationService;
  * A password reset used to end every open session and stop there. Someone
  * who had held a stolen session long enough to register a passkey or mint
  * a device credential of their own kept that, and signed straight back in
- * after the reset that was meant to throw them out. Two callers now use
+ * after the reset that was meant to throw them out. Three callers now use
  * this class:
  *
  * - **a password reset by link** (Core\Security\PasswordResetService):
  *   the reset page lists every live passkey and device, each ticked, and
  *   the holder unticks the ones they recognise;
  * - **« Déconnecter partout »** on « Mon compte »
- *   (Core\Http\Controller\AccountController): everything, no exception.
+ *   (Core\Http\Controller\AccountController): everything, no exception;
+ * - **an address no member has carried for weeks**
+ *   (Core\Security\DetachedCredentialsService, issue #2043): everything.
  *
  * **What is kept is named, never what is revoked.** revoke() is handed
  * the identifiers the holder chose to keep and takes back everything else
@@ -60,6 +62,7 @@ final class AccountAccessRevoker
 {
     public const REASON_PASSWORD_RESET = 'password_reset';
     public const REASON_SIGN_OUT_EVERYWHERE = 'sign_out_everywhere';
+    public const REASON_NO_MEMBER = 'no_member';
 
     public function __construct(
         private WebAuthnCredentialRepository $passkeys,
@@ -143,11 +146,16 @@ final class AccountAccessRevoker
             'core',
             'account_accesses_revoked',
             'security',
-            $reason === self::REASON_PASSWORD_RESET
-                ? 'Clés numériques et appareils retirés lors d\'une réinitialisation du mot de passe'
-                : ($passwordRemoved
-                    ? 'Déconnexion partout : sessions, clés numériques, appareils et mot de passe retirés'
-                    : 'Déconnexion partout : sessions, clés numériques et appareils retirés'),
+            match (true) {
+                $reason === self::REASON_PASSWORD_RESET =>
+                    'Clés numériques et appareils retirés lors d\'une réinitialisation du mot de passe',
+                $reason === self::REASON_NO_MEMBER =>
+                    'Mot de passe, clés numériques et appareils retirés : l\'adresse du compte n\'est plus celle '
+                        . 'd\'aucun membre',
+                $passwordRemoved =>
+                    'Déconnexion partout : sessions, clés numériques, appareils et mot de passe retirés',
+                default => 'Déconnexion partout : sessions, clés numériques et appareils retirés',
+            },
             [
                 'reason' => $reason,
                 'password_removed' => $passwordRemoved,

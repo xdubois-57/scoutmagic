@@ -980,6 +980,23 @@ describe('auth.js: passkey login', () => {
         void auth;
     });
 
+    it('shows what the server says when it refuses the options (issue #2043)', async () => {
+        buildCoreDom();
+        buildPasskeyDom();
+        window.PublicKeyCredential = function () {};
+        global.fetch = vi.fn().mockResolvedValueOnce({ json: () => Promise.resolve({ error: 'Trop de tentatives.' }) });
+        const getSpy = vi.fn();
+        Object.defineProperty(navigator, 'credentials', { configurable: true, value: { get: getSpy } });
+        await boot();
+
+        document.getElementById('passkey-login-btn').dispatchEvent(new Event('click'));
+
+        const error = document.getElementById('passkey-error');
+        await vi.waitFor(() => expect(error.classList.contains('d-none')).toBe(false));
+        expect(error.textContent).toBe('Trop de tentatives.');
+        expect(getSpy).not.toHaveBeenCalled();
+    });
+
     it('handles a response with no allowCredentials at all', async () => {
         buildCoreDom();
         buildPasskeyDom();

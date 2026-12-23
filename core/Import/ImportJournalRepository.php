@@ -155,6 +155,16 @@ class ImportJournalRepository
         return (int) $stmt->fetchColumn();
     }
 
+    /** When this scout year received its first import still on record; null when it has none. */
+    public function findFirstImportedAt(int $scoutYearId): ?\DateTimeImmutable
+    {
+        $stmt = $this->pdo->prepare('SELECT MIN(imported_at) FROM import_journal WHERE scout_year_id = ?');
+        $stmt->execute([$scoutYearId]);
+        $first = $stmt->fetchColumn();
+
+        return DateInput::fromStorage(is_string($first) ? $first : null, AppClock::zone());
+    }
+
     /**
      * When the most recent import still on record was taken, across every
      * scout year — null when none is. "On record" matters: the retention

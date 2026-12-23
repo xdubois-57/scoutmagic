@@ -14,6 +14,7 @@ use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
 use Core\Security\SessionManager;
+use Core\Security\WebAuthnService;
 
 /**
  * Empties the session directory of what no browser can use any more
@@ -35,7 +36,8 @@ use Core\Security\SessionManager;
  * - a PASSING file older than a day: empty, or holding nothing but what a
  *   visit leaves behind by itself — the CSRF token every page writes, the
  *   page to return to after signing in, a flash message never shown
- *   (issue #1918). Such a visitor never signed in and did not come back; a
+ *   (issue #1918), a passkey challenge never answered (issue #2043).
+ *   Such a visitor never signed in and did not come back; a
  *   form left open longer is answered « Votre session a expiré », which a
  *   reload settles.
  *
@@ -72,10 +74,17 @@ class PurgeSessionFilesHandler implements TaskHandlerInterface
 
     /**
      * What a visit writes without anybody doing anything: CsrfGuard's token,
-     * LoginReturn's path and FlashMessage's message. Any other key — a
+     * LoginReturn's path and FlashMessage's message — and the challenge of a
+     * passkey sign-in never finished, which lapses within minutes and which
+     * anybody can ask for (issue #2043). Any other key — a
      * sign-in, a link awaited, a code typed — keeps the file its 30 days.
      */
-    private const PASSING_KEYS = ['_csrf_token', '_login_return', '_flash_message'];
+    private const PASSING_KEYS = [
+        '_csrf_token',
+        '_login_return',
+        '_flash_message',
+        WebAuthnService::SESSION_AUTHENTICATION_CHALLENGE,
+    ];
 
     private const INTERVAL_SECONDS = 86400;
 
@@ -248,7 +257,7 @@ class PurgeSessionFilesHandler implements TaskHandlerInterface
     }
 
     /**
-     * The offset past one serialized string, or one array of them, starting
+     * The offset past one serialized string or integer, or one array of them, starting
      * at $offset — null for anything else.
      */
     private static function skipValue(string $data, int $offset): ?int
@@ -257,6 +266,9 @@ class PurgeSessionFilesHandler implements TaskHandlerInterface
             $end = $offset + strlen($string[0]) + (int) $string[1];
 
             return substr($data, $end, 2) === '";' ? $end + 2 : null;
+        }
+        if (preg_match('/\Gi:\d{1,20};/', $data, $integer, 0, $offset) === 1) {
+            return $offset + strlen($integer[0]);
         }
         if (preg_match('/\Ga:(\d{1,2}):\{/', $data, $array, 0, $offset) !== 1) {
             return null;

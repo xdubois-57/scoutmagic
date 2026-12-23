@@ -303,6 +303,17 @@ class RoleResolver
             return true;
         }
 
+        return $this->addressReachesAMember($blindIndex, $years);
+    }
+
+    /**
+     * Whether an address is one of a member's in any of these years — the
+     * member half of the login gate, on its own for the task that takes
+     * back the credentials of an address nobody carries any more
+     * (DetachedCredentialsService, issue #2043).
+     */
+    public function addressReachesAMember(string $blindIndex, AuthorizationYears $years): bool
+    {
         foreach ($years->ids() as $scoutYearId) {
             if (count($this->findAllMatchingMemberYears($blindIndex, $scoutYearId)) > 0) {
                 return true;
