@@ -642,7 +642,11 @@ class SosAdminControllerTest extends TestCase
         $this->assertSame('+32470123456', $this->settingsService->getDefaultNumber($this->scoutYearId));
         // Issue #2039: who was chosen before and after, never the number.
         $this->assertSame(
-            ['previous_member_id' => null, 'new_member_id' => $memberId],
+            [
+                'previous_member_id' => null,
+                'previous_effective_member_id' => $memberId,
+                'new_member_id' => $memberId,
+            ],
             $this->lastJournalContext('default_number_updated')
         );
 
@@ -652,7 +656,29 @@ class SosAdminControllerTest extends TestCase
             []
         );
         $this->assertSame(
-            ['previous_member_id' => $memberId, 'new_member_id' => $second],
+            [
+                'previous_member_id' => $memberId,
+                'previous_effective_member_id' => $memberId,
+                'new_member_id' => $second,
+            ],
+            $this->lastJournalContext('default_number_updated')
+        );
+    }
+
+    /** Nobody chosen: the line says who the site had resolved, the one the calls leave. */
+    public function testTheFirstChoiceNamesWhoReceivedTheCallsUntilThen(): void
+    {
+        $resolved = $this->createStaffduMember('Akela', '+32470123456');
+        $chosen = $this->createStaffduMember('Baloo', '+32470123457');
+        $this->assertSame($resolved, $this->settingsService->resolveDefaultNumberMemberId($this->scoutYearId));
+
+        $this->controller->updateDefaultNumber(
+            $this->jsonRequest(['member_id' => $chosen, '_csrf_token' => $this->csrfToken()]),
+            []
+        );
+
+        $this->assertSame(
+            ['previous_member_id' => null, 'previous_effective_member_id' => $resolved, 'new_member_id' => $chosen],
             $this->lastJournalContext('default_number_updated')
         );
     }

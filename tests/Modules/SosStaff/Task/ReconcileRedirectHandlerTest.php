@@ -435,6 +435,30 @@ final class ReconcileRedirectHandlerTest extends TestCase
         self::assertSame(['chef@example.test', 'chef@example.test'], $this->mailedTo, 'a new episode is told');
     }
 
+    /**
+     * The start of a year, before the staff's functions are imported: nobody
+     * to warn. The episode is not « told » for all that — the first chef
+     * d'unité to exist is.
+     */
+    public function testAnAlertThatReachedNobodyIsTriedAgain(): void
+    {
+        $this->setDefaultHoldersGsm('0470');
+        $this->pdo->exec('UPDATE user_accounts SET is_active = 0');
+        $this->queueNow(ReconcileRedirectHandler::REFERENCE_HOURLY, []);
+        $this->runner->processOverdue();
+
+        self::assertSame([], $this->mailedTo);
+        self::assertSame(['admin_alert_skipped' => 'warning'], $this->journal('admin_alert_skipped'));
+        self::assertSame('', $this->settings->get('redirect_no_destination_since', 'sos_staff', ''));
+
+        $this->pdo->exec('UPDATE user_accounts SET is_active = 1');
+        $this->nextHourlyCheck();
+        self::assertSame(['chef@example.test'], $this->mailedTo);
+
+        $this->nextHourlyCheck();
+        self::assertSame(['chef@example.test'], $this->mailedTo, 'told once it has reached somebody');
+    }
+
     /** The scheduled transitions find the same gap: they share the episode, and never alert on their own. */
     public function testATransitionWithNoDestinationSharesTheEpisode(): void
     {

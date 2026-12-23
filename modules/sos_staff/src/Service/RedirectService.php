@@ -352,7 +352,9 @@ class RedirectService
      * it was, and until now only a journal line said so. The chefs d'unité
      * are alerted when it starts, not on every hourly pass nor on every
      * transition; a destination found again ends the episode, so the next
-     * one is alerted. Called from apply() and from every reconciliation.
+     * one is alerted. An alert that reached nobody — no chef d'unité
+     * imported yet, a mail relay down — does not open the episode: the next
+     * pass tries again. Called from apply() and from every reconciliation.
      */
     public function noteDestination(bool $exists, int $scoutYearId): void
     {
@@ -365,7 +367,7 @@ class RedirectService
             return;
         }
 
-        $this->sendAdminAlert(
+        $reached = $this->sendAdminAlert(
             "Le numéro SOS n'a plus aucun destinataire : personne n'est joignable pour la garde et aucun membre "
                 . "du Staff d'U de cette année n'a de GSM valide pour servir de numéro par défaut. La ligne reste "
                 . "où elle était, et les appels peuvent rester sans réponse. Corrigez les GSM du Staff d'U dans "
@@ -374,7 +376,9 @@ class RedirectService
             'Numéro SOS sans destinataire',
             "Plus personne ne peut recevoir les appels du numéro SOS. Vérifiez les GSM du Staff d'U."
         );
-        $this->settingsService->recordNoDestination(AppClock::now());
+        if ($reached) {
+            $this->settingsService->recordNoDestination(AppClock::now());
+        }
     }
 
     /**
@@ -609,6 +613,8 @@ class RedirectService
      * mask it. But not silent — an alert nobody received is itself worth a
      * journal line, or « the chefs were warned » is a belief nobody can
      * check (issue #1102).
+     *
+     * @return bool whether the alert left for at least one person
      */
     private function sendAdminAlert(
         string $message,
@@ -616,7 +622,7 @@ class RedirectService
         string $notificationTitle = 'Redirection du numéro SOS en échec',
         string $notificationBody = "Le numéro SOS n'a pas pu être redirigé vers la personne de garde. "
             . 'Vérifiez la redirection.'
-    ): void {
+    ): bool {
         // Two lookups, each on its own: the notification audience reads
         // member_emails, which the e-mail list never needed, so a failure
         // there must not cost the chefs the e-mail they would have had.
@@ -642,7 +648,7 @@ class RedirectService
         }
         if ($accountIds === [] && $notifiedIds === [] && $lookupFailed) {
             // Already journaled above; « nobody to tell » would be untrue.
-            return;
+            return false;
         }
         if ($accountIds === [] && $notifiedIds === []) {
             $this->journalService->log(
@@ -652,9 +658,10 @@ class RedirectService
                 "Alerte de redirection SOS non envoyée : aucun chef d'unité ni superadmin.",
                 []
             );
-            return;
+            return false;
         }
 
+        $reached = false;
         try {
             // Through the register (ARCHITECTURE.md §8.7bis) rather than
             // Twig directly, so a unit that reworded this alert gets its
@@ -675,6 +682,7 @@ class RedirectService
                         bodyHtml: $email->bodyHtml,
                         bodyText: $email->bodyText
                     );
+                    $reached = true;
                 } catch (\Throwable $e) {
                     $this->logAlertFailure('email', $e);
                 }
@@ -684,7 +692,7 @@ class RedirectService
         }
 
         if ($this->notificationService === null || $notifiedIds === []) {
-            return;
+            return $reached;
         }
         try {
             // No operator message in the payload: a push renders on a lock
@@ -694,9 +702,12 @@ class RedirectService
                 array_map(static fn(int $id): array => ['userAccountId' => $id, 'memberId' => null], $notifiedIds),
                 ['title' => $notificationTitle, 'body' => $notificationBody, 'url' => '/admin/sos']
             );
+            $reached = true;
         } catch (\Throwable $e) {
             $this->logAlertFailure('notification', $e);
         }
+
+        return $reached;
     }
 
     private function logAlertFailure(string $channel, \Throwable $e): void

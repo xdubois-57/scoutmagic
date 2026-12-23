@@ -433,6 +433,23 @@ class RentalDocumentService
     }
 
     /**
+     * The template with this booking's values in it. A keyword can stand in
+     * a link's address, and the sanitizer judged that address before the
+     * value was there: a renter named `javascript:…` would be the link. The
+     * links are therefore judged again, alone — the document itself is never
+     * sanitized once it carries renter values.
+     *
+     * @param array<string, string|null> $values
+     * @param array<string, string> $links
+     */
+    private function fillTemplate(string $body, array $values, array $links = []): string
+    {
+        return $this->sanitizer->withoutUnsafeLinks(
+            DocumentKeywords::substitute($this->cleanTemplate($body), $values, $links)
+        );
+    }
+
+    /**
      * Renders a new version of a generated document.
      *
      * **Never overwrites.** The version comes from `MAX(version) + 1`, so a
@@ -499,8 +516,8 @@ class RentalDocumentService
         // Repaired here as well as at save time, because a text stored
         // before the repair pass existed is still out there.
         $conditionsUrl = $this->acceptedConditionsUrl($booking, $asset);
-        $rendered = DocumentKeywords::substitute(
-            $this->cleanTemplate($body),
+        $rendered = $this->fillTemplate(
+            $body,
             $values,
             // A real link, not an address printed as text (issue #977).
             $conditionsUrl !== null ? ['conditions_acceptees' => $conditionsUrl] : []
@@ -763,10 +780,7 @@ class RentalDocumentService
                     $this->valuesFor($booking, $asset, $paymentSettings, $instructions['communication'] ?? null),
                     $this->supplementValues($booking, $offer, $version, $instructions)
                 );
-                $rendered = DocumentKeywords::substitute(
-                    $this->cleanTemplate($body),
-                    $values
-                );
+                $rendered = $this->fillTemplate($body, $values);
 
                 $original = $offer->originalInvoice;
                 $pdf = $this->pdfService->generate(

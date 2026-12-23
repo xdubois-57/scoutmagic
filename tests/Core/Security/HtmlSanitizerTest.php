@@ -22,6 +22,20 @@ class HtmlSanitizerTest extends TestCase
         $this->assertStringContainsString('href="{{ lien_suivi }}"', $html);
     }
 
+    public function testAnUnsafeLinkLosesItsAddressAndNothingElse(): void
+    {
+        $safe = '<p>É &amp; <a href="https://exemple.org">un</a> <a href="mailto:a@exemple.org">deux</a><br></p>';
+        $this->assertSame($safe, $this->sanitizer->withoutUnsafeLinks($safe));
+        $this->assertSame('<p>rien</p>', $this->sanitizer->withoutUnsafeLinks('<p>rien</p>'));
+
+        $this->assertSame(
+            '<p>É <a>un</a> <a href="https://exemple.org">deux</a></p>',
+            $this->sanitizer->withoutUnsafeLinks(
+                '<p>É <a href="java&#9;script:alert(1)">un</a> <a href="https://exemple.org">deux</a></p>'
+            )
+        );
+    }
+
     public function testAllowedTagsPassThrough(): void
     {
         $html = '<p>Hello <strong>world</strong></p>';

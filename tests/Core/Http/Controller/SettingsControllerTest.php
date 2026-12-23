@@ -401,7 +401,44 @@ class SettingsControllerTest extends TestCase
         // Already in event_log.ip_address; a second copy is the same
         // personal datum stored twice in one row.
         $this->assertArrayNotHasKey('ip', $context);
+        $this->assertArrayNotHasKey('before', $context);
+        $this->assertArrayNotHasKey('after', $context);
         $this->assertStringNotContainsString('exemple.org', (string) $row['context']);
+    }
+
+    /** Issue #2039: a switch and a time of day carry nothing personal, and say what they were. */
+    #[\PHPUnit\Framework\Attributes\TestWith(['text', '10:00', '03:00', true])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['boolean', '1', '0', true])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['text', '', '0470123456', false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['text', '10:00', 'Marie', false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['text', 'Marie', '10:00', false])]
+    public function testOnlyASwitchOrATimeOfDayIsJournaledWithItsValues(
+        string $type,
+        string $before,
+        string $after,
+        bool $journaled
+    ): void {
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+        $token = bin2hex(random_bytes(32));
+        $_SESSION['_csrf_token'] = $token;
+        $this->settingService->register('a_setting', $before, $type, 'L', 'D');
+        $this->settingService->clearCache();
+
+        $response = $this->controller->update(
+            $this->createJsonRequest(['key' => 'a_setting', 'value' => $after, '_csrf_token' => $token]),
+            []
+        );
+
+        $this->assertTrue(json_decode($response->getBody(), true)['success']);
+        $context = json_decode((string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'setting_changed' ORDER BY id DESC LIMIT 1"
+        )->fetchColumn(), true);
+        $this->assertSame(
+            $journaled ? ['before' => $before, 'after' => $after] : [],
+            array_intersect_key($context, ['before' => 1, 'after' => 1])
+        );
     }
 
     /**

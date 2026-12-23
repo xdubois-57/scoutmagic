@@ -130,6 +130,42 @@ class HtmlSanitizer
         return trim(str_replace('&nbsp;', "\u{00A0}", HtmlAttributeBrackets::escape($output)));
     }
 
+    /**
+     * The same HTML, minus the address of every link whose scheme sanitize()
+     * would refuse; the link's text stays. For a document already sanitized
+     * in which values were substituted since, possibly inside an `href`.
+     * Returned byte for byte when no link is at fault.
+     */
+    public function withoutUnsafeLinks(string $html): string
+    {
+        if (stripos($html, 'href') === false) {
+            return $html;
+        }
+
+        $doc = \Dom\HTMLDocument::createFromString(
+            '<!doctype html><html><head></head><body>' . $html . '</body></html>',
+            LIBXML_NOERROR,
+            'UTF-8'
+        );
+        $removed = false;
+        foreach ($doc->querySelectorAll('[href]') as $element) {
+            if (!$this->isSafeUrlValue((string) $element->getAttribute('href'))) {
+                $element->removeAttribute('href');
+                $removed = true;
+            }
+        }
+        if (!$removed || $doc->body === null) {
+            return $html;
+        }
+
+        $output = '';
+        foreach ($doc->body->childNodes as $child) {
+            $output .= $doc->saveHTML($child);
+        }
+
+        return HtmlAttributeBrackets::escape($output);
+    }
+
     private function walkNode(\Dom\Node $node, \Dom\HTMLDocument $doc): void
     {
         // Process children in reverse (removal-safe)
