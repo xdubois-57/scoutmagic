@@ -66,7 +66,7 @@ class SendDecisionEmailsHandlerTest extends TestCase
     private int $notificationFailures = 0;
     private int $deferralBypasses = 0;
     /** @var list<int> every account of the year's chef d'unité, Desk first */
-    private array $chefAccounts = [];
+    private array $unitLeaderAccountIds = [];
     /** @var list<array{type: string, recipients: array, payload: array}> */
     private array $alerts = [];
 
@@ -130,7 +130,7 @@ class SendDecisionEmailsHandlerTest extends TestCase
             $notifications
         );
         $this->yearId = RegistrationTestHelper::insertScoutYear($this->pdo, '2027-2028', '2027-09-01', '2028-08-31');
-        $this->chefAccounts = $this->chefDUnite($encryption);
+        $this->unitLeaderAccountIds = $this->unitLeaderAccounts($encryption);
     }
 
     // ── The due date ────────────────────────────────────────────────────
@@ -573,8 +573,8 @@ class SendDecisionEmailsHandlerTest extends TestCase
         $this->assertSame([[
             'type' => 'registration.decision_email_failed',
             'recipients' => [
-                ['userAccountId' => $this->chefAccounts[0], 'memberId' => null],
-                ['userAccountId' => $this->chefAccounts[1], 'memberId' => null],
+                ['userAccountId' => $this->unitLeaderAccountIds[0], 'memberId' => null],
+                ['userAccountId' => $this->unitLeaderAccountIds[1], 'memberId' => null],
             ],
             'payload' => [
                 'title' => 'E-mail de décision à vérifier',
@@ -973,7 +973,7 @@ class SendDecisionEmailsHandlerTest extends TestCase
      *
      * @return list<int> the Desk account, then the secondary one
      */
-    private function chefDUnite(EncryptionService $encryption): array
+    private function unitLeaderAccounts(EncryptionService $encryption): array
     {
         $this->pdo->exec("INSERT INTO functions (desk_code, label, role) VALUES ('CU', 'Chef d''unité', 'admin')");
         $functionId = (int) $this->pdo->lastInsertId();
