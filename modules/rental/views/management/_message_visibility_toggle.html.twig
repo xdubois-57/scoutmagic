@@ -1,0 +1,34 @@
+{#
+  « Afficher au locataire » or « Masquer au locataire » in a message's « … »
+  menu (#1998): the one that changes what the renter's page does now. Showing
+  asks first — what a renter has read cannot be taken back.
+
+  Expects entry, asset, booking and booking_page.
+#}
+{% set key = entry.key|split(':') %}
+{% set show = not entry.visible_to_renter %}
+{% if show %}
+    {% set question %}
+        {%- if entry.sent and not entry.visible_by_rule -%}
+            Cet e-mail n'est pas arrivé au locataire : sa page de suivi le dira.
+        {%- elseif entry.message and not entry.visible_by_rule -%}
+            Ce message ne fait pas partie de l'échange avec le locataire, ou son expéditeur n'est pas vérifié : vérifiez qu'il ne contient rien sur une autre personne.
+        {%- else -%}
+            Relisez le message avant de le partager.
+        {%- endif %} Son sujet et son texte seront visibles sur la page de suivi, par toute personne qui en a le lien. Les pièces jointes ne sont pas partagées.
+    {%- endset %}
+{% endif %}
+<form method="post" action="/mes-locations/messages/visibilite" data-message-visibility
+      {%- if show %} data-confirm="Afficher ce message au locataire ? {{ question|striptags|trim }}"{% endif %}>
+    {{ csrf_field()|raw }}
+    <input type="hidden" name="asset_id" value="{{ asset.id }}">
+    <input type="hidden" name="booking_id" value="{{ booking.id }}">
+    <input type="hidden" name="booking_page" value="{{ booking_page.value }}">
+    <input type="hidden" name="source" value="{{ key[0] }}">
+    <input type="hidden" name="message_id" value="{{ key[1] }}">
+    <input type="hidden" name="visible" value="{{ show ? '1' : '0' }}">
+    <button type="submit" class="dropdown-item">
+        <i class="bi {{ show ? 'bi-eye' : 'bi-eye-slash' }}" aria-hidden="true"></i>
+        {{ show ? 'Afficher au locataire' : 'Masquer au locataire' }}
+    </button>
+</form>

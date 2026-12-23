@@ -1,0 +1,51 @@
+{#
+  What a bubble of a booking's thread holds (#1966, #1998), the same on the
+  managers' « Messages » and on the renter's tracking page: an e-mail's
+  subject with its envelope and « Voir », then the words somebody wrote —
+  what they quote of the earlier exchange folded, the end of a long message
+  behind « Lire la suite » (`Mail\MessageText`). Everything is plain text,
+  auto-escaped.
+
+  Expects:
+    subject    an e-mail's subject; null for a message typed on the site
+    open       null, or what « Voir » opens: {id, title, meta}
+               (mail-message-dialog.js)
+    parts      the text in parts; null when the subject stands alone (an
+               e-mail the site wrote by itself)
+    no_open    said in place of « Voir » when there is nothing to open
+    empty      said in place of a text that is empty
+#}
+{% if subject is not null %}
+    <div class="rental-thread-subject">
+        <i class="bi bi-envelope" aria-hidden="true"></i>
+        <span class="visually-hidden">E-mail :</span>
+        <span>{{ subject }}
+            {%- if open %} ·
+                <button type="button" class="rental-thread-link needs-js"
+                        data-mail-message-open="{{ open.id }}"
+                        data-mail-message-title="{{ open.title }}"
+                        data-mail-message-meta="{{ open.meta }}"
+                        aria-label="Voir « {{ subject }} »">Voir</button>
+            {%- elseif no_open|default('') %} · <span class="fst-italic">{{ no_open }}</span>
+            {%- endif %}</span>
+    </div>
+{% endif %}
+{% if parts is not null %}
+    {%- if parts.shown != '' -%}
+        <div class="rental-thread-text">{{ parts.shown }}</div>
+    {%- else -%}
+        <div class="text-body-secondary fst-italic">{{ empty }}</div>
+    {%- endif -%}
+    {% if parts.more != '' %}
+        <details class="rental-thread-more">
+            <summary>Lire la suite</summary>
+            <div class="rental-thread-text">{{ parts.more }}</div>
+        </details>
+    {% endif %}
+    {% if parts.quoted != '' %}
+        <details class="rental-thread-quote" data-thread-quote>
+            <summary>{{ parts.quote_intro }} … <span class="link-primary">afficher</span></summary>
+            <div class="rental-thread-text">{{ parts.quoted }}</div>
+        </details>
+    {% endif %}
+{% endif %}

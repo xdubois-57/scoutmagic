@@ -4912,7 +4912,42 @@ class RentalManagementController extends AbstractController
     }
 
     /**
-     * The message a « lu / non lu » form names — checked against the
+     * POST /mes-locations/messages/visibilite — « Afficher au locataire » or
+     * « Masquer au locataire » (#1998): one message of the thread, decided
+     * for the whole unit. Which of the two is in the form, not deduced from
+     * the current state: a page left open says what its button said.
+     *
+     * @param array<string, string> $params
+     */
+    public function decideMessageVisibility(Request $request, array $params): Response
+    {
+        return $this->bookingAction($request, function (RentalBooking $booking) use ($request): void {
+            [$source, $messageId] = $this->messageOf($request);
+            $visible = match ($request->getBody('visible', '')) {
+                '1' => true,
+                '0' => false,
+                default => throw new RentalException('Choisissez d\'afficher ou de masquer le message.'),
+            };
+            if ($this->threadService === null) {
+                throw new RentalException('La visibilité des messages n\'est pas modifiable ici.');
+            }
+            $this->threadService->decideVisibility(
+                $booking,
+                $source,
+                $messageId,
+                $visible,
+                new \DateTimeImmutable(),
+                $this->actorMemberId()
+            );
+            $outcome = $visible
+                ? 'Le locataire voit maintenant ce message sur sa page de suivi.'
+                : 'Le locataire ne voit plus ce message sur sa page de suivi.';
+            FlashMessage::set('success', $outcome);
+        });
+    }
+
+    /**
+     * The message a form of the thread names — checked against the
      * booking by the service, never trusted here.
      *
      * @return array{0: MessageSource, 1: int}

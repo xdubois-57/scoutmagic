@@ -29,6 +29,11 @@ use Modules\InboundMail\Api\InboundMessage;
  *   (comments are not even a source here). No headers, no addresses, no
  *   attachments.
  *
+ * **One decision of what the renter sees** (#1998), read by both views: the
+ * rule above, unless a manager decided otherwise about that one message
+ * (`ThreadSources::$visibilityDecisions`). Showing a message never says it
+ * is the renter's: `shared` and `side` keep telling whose words they are.
+ *
  * Pure: everything comes in through `ThreadSources`.
  */
 final class BookingMailTimeline
@@ -43,6 +48,15 @@ final class BookingMailTimeline
     public const CHANNEL_PAGE = 'page';
     /** Written from the unit's own mailbox, read in its « Envoyés ». */
     public const CHANNEL_BOX = 'box';
+
+    /** Somebody else's e-mail. */
+    public const SHARED_FROM_ANOTHER = 'from_another';
+    /** The renter's address, on a message nothing vouches for. */
+    public const SHARED_UNVERIFIED = 'unverified';
+    /** The unit's box, writing to somebody else. */
+    public const SHARED_TO_ANOTHER = 'to_another';
+
+    public const NO_SUBJECT = 'Sans objet';
 
     /**
      * The managers' view of the mail alone, oldest first.
@@ -62,7 +76,8 @@ final class BookingMailTimeline
      * page opens at the bottom, on what came in last. Keys: key, direction
      * (received|sent), channel, at, excerpt, has_body, text, parts (the text
      * as a bubble shows it, `MessageText`), automatic, from_renter,
-     * visible_to_renter, unread, author_name, message, sent, renter_message,
+     * visible_to_renter, visible_by_rule (what it would be with no manager's
+     * decision), unread, author_name, message, sent, renter_message,
      * attachment_names.
      *
      * @return list<array<string, mixed>>
@@ -87,49 +102,43 @@ final class BookingMailTimeline
 
     /**
      * What the renter's page shows (D10), oldest first, as a conversation
-     * reads. Built from the same sources and the same visibility rules as
-     * the managers' « Non visible par le locataire ».
+     * reads. Built from the same sources and the same visibility decision as
+     * the managers' « Non visible par le locataire ». A hidden entry is not
+     * in the list at all, so nothing downstream can leak it.
      *
      * Each text comes with `parts` (`MessageText`): what a renter's e-mail
      * reply quotes of the earlier exchange folded, as the managers read it.
      *
-     * @return list<array{
-     *     side: string, channel: string, at: \DateTimeImmutable, automatic: bool,
-     *     subject: ?string, text: string, author_name: ?string,
-     *     parts: array{shown: string, more: string, quote_intro: string, quoted: string}
-     * }>
+     * - `side`: whose words — `renter`, `unit`, or `other` for somebody
+     *   else's, on the page only because a manager put it there.
+     * - `shared`: why such an entry is not simply one of the exchange's
+     *   (`SHARED_*`), null for all that are.
+     * - `subject`: an e-mail's; null for what was typed on the site.
+     * - `undelivered`: an automatic e-mail that never left.
+     * - `withheld`: its text is not shown here (any more).
+     *
+     * Keys: side, channel, at, automatic, subject, text, parts, author_name,
+     * shared, undelivered, withheld.
+     *
+     * @return list<array<string, mixed>>
      */
     public static function forRenter(ThreadSources $sources): array
     {
         $entries = [];
         foreach ($sources->received as $message) {
             if (self::receivedVisible($message, $sources)) {
-                // A message of the unit's box is signed by the unit alone:
-                // its From name is whatever the member's mail client put
-                // there — a surname, an address — never the display name
-                // the renter's page promises (PRIVACY.md).
-                $sentByUnit = $message->isSent();
-                $entries[] = self::renterEntry(
-                    $sentByUnit ? 'unit' : 'renter',
-                    self::CHANNEL_EMAIL,
-                    $message->sentAt,
-                    self::plainBodyOf($message),
-                    null
-                );
+                $entries[] = self::receivedForRenter($message, $sources);
             }
         }
         foreach ($sources->sent as $email) {
-            if (!self::sentVisible($email)) {
-                continue;
+            if (self::sentVisible($email, $sources)) {
+                $entries[] = self::sentForRenter($email, $sources);
             }
-            $entries[] = $email->isWritten()
-                ? self::renterEntry('unit', self::CHANNEL_EMAIL, $email->sentAt, (string) $email->writtenText,
-                    $sources->authorNames[$email->id] ?? null)
-                // An automatic e-mail is one line: what it was about.
-                : self::renterEntry('unit', self::CHANNEL_EMAIL, $email->sentAt, '', null, $email->subject);
         }
         foreach ($sources->renterMessages as $message) {
-            $entries[] = self::renterEntry('renter', self::CHANNEL_PAGE, $message->createdAt, $message->body, null);
+            if (self::writtenVisible($message, $sources)) {
+                $entries[] = self::renterEntry('renter', self::CHANNEL_PAGE, $message->createdAt, $message->body);
+            }
         }
 
         usort($entries, static fn(array $a, array $b): int => $a['at'] <=> $b['at']);
@@ -138,30 +147,98 @@ final class BookingMailTimeline
     }
 
     /**
-     * @return array{
-     *     side: string, channel: string, at: \DateTimeImmutable, automatic: bool,
-     *     subject: ?string, text: string, author_name: ?string,
-     *     parts: array{shown: string, more: string, quote_intro: string, quoted: string}
-     * }
+     * A message of the unit's box is signed by the unit alone: its From name
+     * is whatever the member's mail client put there — a surname, an address
+     * — never the display name the renter's page promises (PRIVACY.md). And
+     * a message only a manager's decision puts on the page is never signed
+     * « Vous », nor with its sender's name: the page says what it is.
+     *
+     * @return array<string, mixed>
+     */
+    private static function receivedForRenter(InboundMessage $message, ThreadSources $sources): array
+    {
+        $byRule = self::receivedVisibleByRule($message, $sources);
+
+        return self::renterEntry(
+            match (true) {
+                $message->isSent() => 'unit',
+                $byRule => 'renter',
+                default => 'other',
+            },
+            self::CHANNEL_EMAIL,
+            $message->sentAt,
+            self::plainBodyOf($message),
+            [
+                'subject' => self::subjectOf($message->subject),
+                'shared' => match (true) {
+                    $byRule => null,
+                    $message->isSent() => self::SHARED_TO_ANOTHER,
+                    $sources->isPageAddress($message->fromEmail) => self::SHARED_UNVERIFIED,
+                    default => self::SHARED_FROM_ANOTHER,
+                },
+            ]
+        );
+    }
+
+    /**
+     * The unit's contacts leave the renter's page a while after the stay
+     * (#1538); the e-mail that carried them must not keep them there, not
+     * even by a manager's decision.
+     *
+     * @return array<string, mixed>
+     */
+    private static function sentForRenter(SentEmail $email, ThreadSources $sources): array
+    {
+        if ($email->isWritten()) {
+            return self::renterEntry('unit', self::CHANNEL_EMAIL, $email->sentAt, (string) $email->writtenText, [
+                'author_name' => $sources->authorNames[$email->id] ?? null,
+            ]);
+        }
+        $withheld = $email->kind === SentEmail::KIND_PRACTICAL_INFO && !$sources->contactsShown;
+
+        return self::renterEntry(
+            'unit',
+            self::CHANNEL_EMAIL,
+            $email->sentAt,
+            $withheld ? '' : $email->displayText(),
+            [
+                'automatic' => true,
+                'subject' => self::subjectOf($email->subject),
+                'undelivered' => $email->failed() || $email->beingResent(),
+                'withheld' => $withheld,
+            ]
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $fields
+     * @return array<string, mixed>
      */
     private static function renterEntry(
         string $side,
         string $channel,
         \DateTimeImmutable $at,
         string $text,
-        ?string $authorName,
-        ?string $automaticSubject = null
+        array $fields = []
     ): array {
-        return [
+        return $fields + [
             'side' => $side,
             'channel' => $channel,
             'at' => $at,
-            'automatic' => $automaticSubject !== null,
-            'subject' => $automaticSubject,
+            'automatic' => false,
+            'subject' => null,
             'text' => $text,
-            'author_name' => $authorName,
+            'author_name' => null,
+            'shared' => null,
+            'undelivered' => false,
+            'withheld' => false,
             'parts' => MessageText::of($text),
         ];
+    }
+
+    private static function subjectOf(string $subject): string
+    {
+        return trim($subject) !== '' ? $subject : self::NO_SUBJECT;
     }
 
     /**
@@ -192,13 +269,13 @@ final class BookingMailTimeline
      * box counts when one of its recipients is one of their addresses; to
      * anybody else — the caretaker, a colleague — it stays the managers'.
      */
-    private static function receivedVisible(InboundMessage $message, ThreadSources $sources): bool
+    private static function receivedVisibleByRule(InboundMessage $message, ThreadSources $sources): bool
     {
         if (!$message->isSent()) {
-            return $sources->isRenterAddress($message->fromEmail) && !$message->senderUnverified();
+            return $sources->isPageAddress($message->fromEmail) && !$message->senderUnverified();
         }
         foreach ($message->toEmails as $address) {
-            if ($sources->isRenterAddress($address)) {
+            if ($sources->isPageAddress($address)) {
                 return true;
             }
         }
@@ -211,9 +288,25 @@ final class BookingMailTimeline
      * e-mail failed — the page is the other way it reaches them. An
      * automatic e-mail that never left told them nothing.
      */
-    private static function sentVisible(SentEmail $email): bool
+    private static function sentVisibleByRule(SentEmail $email): bool
     {
         return $email->isWritten() || (!$email->failed() && !$email->beingResent());
+    }
+
+    private static function receivedVisible(InboundMessage $message, ThreadSources $sources): bool
+    {
+        return $sources->visibilityDecisions[MessageSource::INBOUND->key($message->id)]
+            ?? self::receivedVisibleByRule($message, $sources);
+    }
+
+    private static function sentVisible(SentEmail $email, ThreadSources $sources): bool
+    {
+        return $sources->visibilityDecisions[MessageSource::SENT->key($email->id)] ?? self::sentVisibleByRule($email);
+    }
+
+    private static function writtenVisible(RenterMessage $message, ThreadSources $sources): bool
+    {
+        return $sources->visibilityDecisions[MessageSource::PAGE->key($message->id)] ?? true;
     }
 
     /** @return array<string, mixed> */
@@ -236,6 +329,7 @@ final class BookingMailTimeline
             'html_only' => trim($message->bodyHtml) !== '',
             'from_renter' => $fromRenter,
             'visible_to_renter' => self::receivedVisible($message, $sources),
+            'visible_by_rule' => self::receivedVisibleByRule($message, $sources),
             'unread' => in_array($key, $sources->unreadKeys, true),
             'author_name' => $sentByUnit ? $message->fromName : null,
             'message' => $message,
@@ -248,13 +342,14 @@ final class BookingMailTimeline
         $written = $email->isWritten();
 
         return self::entry([
-            'key' => 'sent:' . $email->id,
+            'key' => MessageSource::SENT->key($email->id),
             'direction' => 'sent',
             'channel' => self::CHANNEL_EMAIL,
             'at' => $email->sentAt,
             'text' => $written ? (string) $email->writtenText : $email->displayText(),
             'automatic' => !$written,
-            'visible_to_renter' => self::sentVisible($email),
+            'visible_to_renter' => self::sentVisible($email, $sources),
+            'visible_by_rule' => self::sentVisibleByRule($email),
             'author_name' => $written ? ($sources->authorNames[$email->id] ?? null) : null,
             'sent' => $email,
             // A document deleted since keeps a line, so the entry still
@@ -278,7 +373,8 @@ final class BookingMailTimeline
             'at' => $message->createdAt,
             'text' => $message->body,
             'from_renter' => true,
-            'visible_to_renter' => true,
+            'visible_to_renter' => self::writtenVisible($message, $sources),
+            'visible_by_rule' => true,
             'unread' => in_array($key, $sources->unreadKeys, true),
             'renter_message' => $message,
         ]);
@@ -301,6 +397,7 @@ final class BookingMailTimeline
             'automatic' => false,
             'from_renter' => false,
             'visible_to_renter' => false,
+            'visible_by_rule' => false,
             'unread' => false,
             'author_name' => null,
             'message' => null,

@@ -197,7 +197,7 @@
                     {% if renter_thread is not empty %}
                         <div class="rental-thread mb-3" data-renter-thread>
                             {% for entry in renter_thread %}
-                                {% include '@rental/public/_thread_entry.html.twig' with { entry: entry } only %}
+                                {% include '@rental/public/_thread_entry.html.twig' with { entry: entry, position: loop.index } only %}
                             {% endfor %}
                         </div>
                     {% endif %}
@@ -218,6 +218,19 @@
                     </form>
                 </div>
             </div>
+        {% endif %}
+
+        {# « Voir »: the ids mail-message-dialog.js looks for. #}
+        {% if renter_thread is not empty %}
+            {% embed 'partials/modal.html.twig' with { id: 'mail-message-modal', title: 'Message', scrollable: true, size: 'lg' } only %}
+                {% block body %}
+                    <p id="mail-message-modal-meta" class="small text-body-secondary"></p>
+                    <div id="mail-message-modal-body"></div>
+                {% endblock %}
+                {% block footer %}
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Fermer</button>
+                {% endblock %}
+            {% endembed %}
         {% endif %}
 
         {% include '@rental/public/_incidents.html.twig' %}
@@ -478,4 +491,5 @@
     {# Opens the folded box a fragment points at — « #facturation » from an
        email. #}
     <script src="{{ asset('/assets/js/collapse-anchor.js') }}" defer></script>
+    <script src="{{ asset('/assets/js/mail-message-dialog.js') }}" defer></script>
 {% endblock %}

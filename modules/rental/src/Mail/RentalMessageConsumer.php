@@ -149,7 +149,14 @@ class RentalMessageConsumer implements
          * scheduled synchronisation is where most mail is filed. Null:
          * nothing is ever counted unread.
          */
-        private ?\Modules\Rental\Repository\RentalUnreadMessageRepository $unreadMessages = null
+        private ?\Modules\Rental\Repository\RentalUnreadMessageRepository $unreadMessages = null,
+        /**
+         * What a manager decided about a message on the renter's page
+         * (#1998): void once the message leaves the booking, and no older
+         * decision greets it when it is filed there again. Wired on both
+         * paths, like the « lu » state.
+         */
+        private ?\Modules\Rental\Repository\RentalMessageVisibilityRepository $messageVisibility = null
     ) {
     }
 
@@ -835,7 +842,7 @@ class RentalMessageConsumer implements
      * the notification, the attachments and the documents still follow.
      * The booking and the message, never an address.
      *
-     * @param 'read'|'unread' $state
+     * @param 'read'|'unread'|'visibility' $state
      */
     private function unreadMarker(RentalBooking $booking, InboundMessage $message, string $state, \Closure $write): void
     {
@@ -851,7 +858,11 @@ class RentalMessageConsumer implements
                     'rental',
                     'rental_message_marker_not_written',
                     'warning',
-                    'L\'état « ' . ($state === 'read' ? 'lu' : 'non lu') . ' » d\'un message de '
+                    'L\'état « ' . match ($state) {
+                        'read' => 'lu',
+                        'unread' => 'non lu',
+                        'visibility' => 'visible par le locataire',
+                    } . ' » d\'un message de '
                         . $booking->reference . ' n\'a pas pu être enregistré (' . $cause . ').',
                     ['booking_id' => $booking->id, 'message_id' => $message->id]
                 );
@@ -867,6 +878,39 @@ class RentalMessageConsumer implements
                 ));
             }
         }
+    }
+
+    /**
+     * What was decided about this message on this booking's page is void
+     * (#1998). Under the booking's lock, like the decision itself: one being
+     * written while the message is detached is either refused, the message
+     * being gone, or removed here. Filed there again before this ran, the
+     * message keeps its row: a decision names the filing it was taken on, so
+     * an earlier one no longer counts and a new one must stay.
+     *
+     * Only when the association ends, never when one is announced: a manager
+     * may have decided since it was made, and moving a message onto a booking
+     * that already holds it announces it again.
+     */
+    private function forgetVisibility(RentalBooking $booking, InboundMessage $message): void
+    {
+        $this->unreadMarker(
+            $booking,
+            $message,
+            'visibility',
+            fn() => $this->bookingRepository->withBookingLocked(
+                $booking->id,
+                function () use ($booking, $message): void {
+                    if ($this->inboundMail->findOneForReference(
+                        self::CONSUMER_ID,
+                        $booking->reference,
+                        $message->id
+                    ) === null) {
+                        $this->messageVisibility?->forget($booking->id, MessageSource::INBOUND, $message->id);
+                    }
+                }
+            )
+        );
     }
 
     /**
@@ -1083,6 +1127,11 @@ class RentalMessageConsumer implements
         $booking = $this->bookingRepository->findByReference($link->businessReference);
         if ($booking === null) {
             return;
+        }
+
+        // First, whatever else follows: what was decided about it here.
+        if ($link->attachmentId === 0) {
+            $this->forgetVisibility($booking, $message);
         }
 
         // The message was not about this booking, so neither is the address

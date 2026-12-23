@@ -3150,13 +3150,14 @@ old `/courrier` a 301 to it, while the POST routes under
 under that booking — `findForReference()`, nothing wider — **oldest first**
 (`Mail\BookingMailTimeline`), a conversation that opens at the bottom
 (`rental-messages.js`, D9): the renter's side on the left, the unit's on the
-right, the site's automatic e-mails as grey lines that « Messages seulement »
-hides, « Nouveaux messages » before what was unread until this opening, and
+right with the site's own e-mails among it, all of it with no filter (#1998),
+« Nouveaux messages » before what was unread until this opening, and
 each original opened in the same dialog as the inbound mail screens. The
 text is plain and escaped; `Mail\MessageText` folds what it quotes of the
-earlier exchange and the rest of a long message. « Écrire au locataire »
-sits at the bottom (`#ecrire-au-locataire`, where the dashboard's button
-leads), with the wand of #1836 (`RentalAiAdvisor::missingInformation()`,
+earlier exchange and the rest of a long message. « Écrire au locataire »,
+under the last message, opens a dialog (`#ecrire-au-locataire` opens it
+too, where the dashboard's button leads; a refused text comes back in it),
+with the wand of #1836 (`RentalAiAdvisor::missingInformation()`,
 at any status since #1966 — the clarification hooked on « Demander des
 précisions » is gone). It is
 offered on every booking, whatever the mailboxes: dedicated or shared makes
@@ -3234,13 +3235,20 @@ one assembler of everything said with the renter — inbound mail, the site's
 sent-mail log, « Écrire au locataire » (`SentEmail::KIND_WRITTEN`, its
 author and words kept beside the e-mail) and the renter's page messages
 (`rental_booking_renter_messages`, encrypted, no address and no IP), fed by
-`Mail\ThreadSources`. `forManager()` shows everything, each entry marked
-« Non visible par le locataire » or not; `forRenter()` (D10) shows only
+`Mail\ThreadSources`. `forManager()` shows everything, a struck-out eye on
+what the renter does not see; `forRenter()` (D10) shows by rule only
 what the unit wrote to the renter and what they wrote: never a message of
 the unit's box to anybody but the renter's addresses, never a stranger or
 an unverified sender as the renter, never an internal comment (not even a
-source), an automatic e-mail as its subject alone, and a written message
-even when its e-mail failed. Both forms are bounded per booking and hour
+source), and a written message even when its e-mail failed. **A manager's
+decision about one message prevails over that rule** (#1998):
+`rental_booking_message_visibility`, one row per `(booking, source, id)`
+(`sent`, `inbound`, `page`), written by
+`RentalThreadService::decideVisibility()` under the booking's lock, read by
+`BookingMailTimeline`'s `*Visible()` methods — the one answer both views
+take, so the managers' eye and the renter's page cannot disagree. No row
+means the rule. A row goes with the booking, and with the association:
+`RentalMessageConsumer::onUnlinked()` drops it under the same lock, and `filed_at` names the filing it was taken on, so a row the clean-up missed counts for no later one. Both forms are bounded per booking and hour
 (`RentalThreadService::MAX_*`), in their own tables, **counted and reserved
 under the booking's row lock** (`Repository\BookingLock`, the lock
 `RentalDocumentRepository::withBookingLocked()` takes too), so two requests
@@ -3267,8 +3275,11 @@ views, as the text of its HTML (`Core\Template\HtmlTextExtractor`).
 
 **The renter's page draws that view** (#1966, lot F): « Vos échanges avec
 nous » on `tracking.html.twig`, one `public/_thread_entry.html.twig` per
-entry — the site's own e-mails as grey lines (subject and date), bubbles
-for what somebody wrote, the text auto-escaped and split by
+entry, all of them bubbles (#1998): the reader's own side on the right, on
+this page as on the managers'; an e-mail's subject above its words, or alone
+for one the site wrote, and « Voir » opening the whole text in
+`mail_message_dialog`. The bubble's inside is `_thread_text.html.twig`, one
+for both pages, the text auto-escaped and split by
 `Mail\MessageText` so what an e-mail reply quotes stays folded under a
 `<details>`. The unit's side is signed « display name, unit »: the
 controller resolves the authors of « Écrire au locataire » through

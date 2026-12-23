@@ -199,6 +199,7 @@ final class RentalThreadCeilingOnMysqlTest extends TestCase
         return new RentalThreadService(
             $messages ?? new RentalRenterMessageRepository($pdo, $this->encryption),
             new RentalUnreadMessageRepository($pdo),
+            new \Modules\Rental\Repository\RentalMessageVisibilityRepository($pdo),
             $sentEmails,
             new RentalBookingRepository($pdo, $this->encryption),
             new RentalBookingMailService(

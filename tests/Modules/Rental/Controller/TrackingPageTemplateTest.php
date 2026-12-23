@@ -59,14 +59,17 @@ final class TrackingPageTemplateTest extends TestCase
         ]);
 
         $this->assertStringContainsString('<h2 class="h5 mb-3">Vos échanges avec nous</h2>', $page);
-        $this->assertMatchesRegularExpression('/Votre contrat de location · <time[^>]*>03\/12\/2026<\/time>/', $page);
+        $this->assertMatchesRegularExpression('/>Votre contrat de location · <button[^>]*>Voir<\/button><\/span>.*?25 SV · e-mail automatique · <time[^>]*>03\/12\/2026<\/time>/', $page);
         $this->assertMatchesRegularExpression('/Vous · e-mail · <time[^>]*>09\/12\/2026/', $page);
         $this->assertMatchesRegularExpression('/Xavier, 25 SV · <time[^>]*>10\/12\/2026/', $page);
         $this->assertMatchesRegularExpression('/Vous · page de suivi · <time[^>]*>11\/12\/2026/', $page);
         // Oldest first, as a conversation reads.
         $this->assertLessThan(strpos($page, 'Nous serons 14'), (int) strpos($page, 'dans le brasero'));
         $this->assertSame(2, substr_count($page, 'data-thread-message="renter"'));
-        $this->assertSame(1, substr_count($page, 'data-thread-message="unit"'));
+        $this->assertSame(2, substr_count($page, 'data-thread-message="unit"'));
+        // The reader's own side on the right, what they received on the left (#1998).
+        $this->assertSame(2, substr_count($page, 'class="rental-thread-msg is-ours" data-thread-message="renter"'));
+        $this->assertSame(2, substr_count($page, 'class="rental-thread-msg is-theirs" data-thread-message="unit"'));
     }
 
     /**
@@ -98,6 +101,61 @@ final class TrackingPageTemplateTest extends TestCase
         // the mail client put in its From header.
         $this->assertStringNotContainsString('Xavier, 25 SV', $page);
         $this->assertMatchesRegularExpression('/<div class="rental-thread-meta"> 25 SV · <time/', $page);
+    }
+
+    /**
+     * #1998: what a manager chose to show says whose words it is — never
+     * « Vous », no name, no address — and a failed e-mail says it failed.
+     */
+    public function testWhatAManagerSharesIsNeverSignedAsTheRenters(): void
+    {
+        $sources = static fn(array $decisions): ThreadSources => new ThreadSources(
+            [
+                self::received(26, 'inconnu@ailleurs.be', '2026-12-10 12:00', 'Le chemin est barré.'),
+                self::sentFromBox(24, ['paul@25sv.be'], '2026-12-10 10:00', 'Paul, vérifie le brasero.', 'Xavier'),
+            ],
+            [self::sent(10, 'rental.contract', 'Votre contrat', '2026-12-03 08:00', status: SentEmail::STATUS_FAILED)],
+            renterAddresses: [self::RENTER],
+            visibilityDecisions: $decisions
+        );
+        $hidden = $this->renderFlat(BookingStatus::CONFIRMED, [
+            'renter_thread' => BookingMailTimeline::forRenter($sources([])),
+        ]);
+        foreach (['Le chemin est barré', 'vérifie le brasero', 'Votre contrat'] as $words) {
+            $this->assertStringNotContainsString($words, $hidden, 'not even in the hidden markup');
+        }
+
+        $page = $this->renderFlat(BookingStatus::CONFIRMED, [
+            'renter_thread' => BookingMailTimeline::forRenter(
+                $sources(['inbound:26' => true, 'inbound:24' => true, 'sent:10' => true])
+            ),
+        ]);
+
+        $this->assertStringContainsString("E-mail d'une autre personne, partagé par 25 SV · <time", $page);
+        $this->assertStringContainsString('25 SV · e-mail à une autre personne · <time', $page);
+        $this->assertStringContainsString('cet e-mail ne vous est pas parvenu', $page);
+        $this->assertStringNotContainsString('Vous ·', $page);
+        $this->assertStringNotContainsString('is-ours', $page);
+        $this->assertStringNotContainsString('inconnu@ailleurs.be', $page);
+        $this->assertStringNotContainsString('paul@25sv.be', $page);
+        $this->assertStringNotContainsString('/mes-locations', $page);
+    }
+
+    /** « Voir » opens the text, escaped; no internal id tells where it comes from. */
+    public function testAnEmailOpensItsTextEscapedWithNoInternalId(): void
+    {
+        $page = $this->renderFlat(BookingStatus::CONFIRMED, [
+            'renter_thread' => BookingMailTimeline::forRenter(new ThreadSources(
+                [self::received(4321, self::RENTER, '2026-12-10 12:00', '<img src=x onerror=alert(1)>')],
+                renterAddresses: [self::RENTER]
+            )),
+        ]);
+
+        $this->assertStringContainsString('data-mail-message-open="renter-thread-body-1"', $page);
+        $this->assertStringContainsString('id="renter-thread-body-1"', $page);
+        $this->assertStringContainsString('id="mail-message-modal"', $page);
+        $this->assertStringNotContainsString('<img src=x', $page);
+        $this->assertStringNotContainsString('4321', $page);
     }
 
     /** What an e-mail reply quotes of the earlier exchange stays folded. */
@@ -357,7 +415,7 @@ final class TrackingPageTemplateTest extends TestCase
         ]));
 
         $this->assertMatchesRegularExpression(
-            '/<div class="rental-thread-msg is-theirs" data-thread-message="renter"> <div class="rental-thread-bubble">'
+            '/<div class="rental-thread-msg is-ours" data-thread-message="renter"> <div class="rental-thread-bubble">'
             . '<div class="rental-thread-text">Peut-on arriver à 17 h \?<\/div>/u',
             $page
         );
@@ -494,7 +552,7 @@ final class TrackingPageTemplateTest extends TestCase
         );
     }
 
-    private function received(int $id, string $from, string $at, string $body): InboundMessage
+    private static function received(int $id, string $from, string $at, string $body): InboundMessage
     {
         return new InboundMessage(
             id: $id,
@@ -515,7 +573,7 @@ final class TrackingPageTemplateTest extends TestCase
     }
 
     /** @param list<string> $to */
-    private function sentFromBox(int $id, array $to, string $at, string $body, string $fromName): InboundMessage
+    private static function sentFromBox(int $id, array $to, string $at, string $body, string $fromName): InboundMessage
     {
         return new InboundMessage(
             id: $id,
@@ -536,8 +594,14 @@ final class TrackingPageTemplateTest extends TestCase
         );
     }
 
-    private function sent(int $id, string $kind, string $subject, string $at, ?string $written = null): SentEmail
-    {
+    private static function sent(
+        int $id,
+        string $kind,
+        string $subject,
+        string $at,
+        ?string $written = null,
+        string $status = SentEmail::STATUS_SENT
+    ): SentEmail {
         return new SentEmail(
             $id,
             1,
@@ -548,7 +612,7 @@ final class TrackingPageTemplateTest extends TestCase
             '',
             [],
             '<x' . $id . '@25sv.be>',
-            SentEmail::STATUS_SENT,
+            $status,
             new \DateTimeImmutable($at),
             $written === null ? null : 5,
             null,

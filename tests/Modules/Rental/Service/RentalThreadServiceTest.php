@@ -12,6 +12,7 @@ use Core\Mail\MailService;
 use Core\Security\EncryptionService;
 use Modules\InboundMail\Api\InboundMessage;
 use Modules\InboundMail\Api\LinkOrigin;
+use Modules\InboundMail\Api\MessageLink;
 use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Mail\MessageSource;
 use Modules\Rental\Mail\NewMessageNotifier;
@@ -46,6 +47,7 @@ final class RentalThreadServiceTest extends TestCase
     private RentalBookingRepository $bookings;
     private RentalSentEmailRepository $sentEmails;
     private RentalUnreadMessageRepository $unread;
+    private \Modules\Rental\Repository\RentalMessageVisibilityRepository $visibility;
     private RentalAsset $asset;
     /** @var list<array{to: string, subject: string, html: string, text: string, reply_to: ?string}> */
     private array $mails = [];
@@ -64,6 +66,7 @@ final class RentalThreadServiceTest extends TestCase
         $this->bookings = new RentalBookingRepository($this->pdo, $this->encryption);
         $this->sentEmails = new RentalSentEmailRepository($this->pdo, $this->encryption);
         $this->unread = new RentalUnreadMessageRepository($this->pdo);
+        $this->visibility = new \Modules\Rental\Repository\RentalMessageVisibilityRepository($this->pdo);
         $assets = new RentalAssetRepository($this->pdo, $this->encryption);
         $assetId = $assets->create('Local Saint-Georges', 'Local', 'local-saint-georges', 60, 1, '18:00', '11:00', null, true);
         $asset = $assets->findById($assetId);
@@ -210,6 +213,107 @@ final class RentalThreadServiceTest extends TestCase
     {
         $this->expectException(RentalException::class);
         $this->service()->markUnread($this->booking(), MessageSource::INBOUND, 77, $this->now());
+    }
+
+    // ── What the renter's page shows, decided by a manager (#1998) ──────
+
+    public function testADecisionIsTheUnitsAndMovesNothingElse(): void
+    {
+        $booking = $this->booking();
+        $this->service()->postRenterMessage($booking, 'Bonjour', $this->now());
+        $this->service()->writeToRenter(
+            $booking,
+            $this->asset,
+            new WrittenBy('Réponse', 42, null),
+            'Marie',
+            $this->now()
+        );
+        $page = (int) $this->scalar('SELECT id FROM rental_booking_renter_messages WHERE booking_id = ?', [$booking->id]);
+        $sent = $this->sentEmails->findForBooking($booking->id)[0]->id;
+        $this->announced = 0;
+        $this->mails = [];
+
+        $this->service()->decideVisibility($booking, MessageSource::PAGE, $page, false, $this->now(), 42);
+        $this->service()->decideVisibility($booking, MessageSource::SENT, $sent, false, $this->now(), 42);
+
+        $this->assertSame([], $this->service()->renterThread($booking));
+        $this->assertCount(2, $this->service()->managerThread($booking), 'the managers keep both');
+        $this->assertSame(1, $this->service()->unreadCount($booking));
+        $this->assertSame(0, $this->announced);
+        $this->assertSame([], $this->mails);
+
+        $this->service()->decideVisibility($booking, MessageSource::SENT, $sent, true, $this->now(), 42);
+        $this->assertSame(['Réponse'], array_column($this->service()->renterThread($booking), 'text'));
+
+        $stmt = $this->pdo->prepare('SELECT * FROM event_log WHERE event_type = ?');
+        $stmt->execute(['rental_message_visibility_decided']);
+        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(3, $rows);
+        $this->assertStringNotContainsString('Réponse', (string) json_encode($rows, JSON_UNESCAPED_UNICODE));
+    }
+
+    /** @return iterable<string, array{MessageSource}> */
+    public static function everySource(): iterable
+    {
+        foreach (MessageSource::cases() as $source) {
+            yield $source->value => [$source];
+        }
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('everySource')]
+    public function testAMessageOfAnotherBookingIsNotThisOnesToShow(MessageSource $source): void
+    {
+        $booking = $this->booking();
+        $other = $this->booking('LOC-W9Y8X7');
+        $this->service()->postRenterMessage($other, 'Bonjour', $this->now());
+        $this->service()->writeToRenter(
+            $other,
+            $this->asset,
+            new WrittenBy('Réponse', 42, null),
+            'Marie',
+            $this->now()
+        );
+        $id = match ($source) {
+            MessageSource::PAGE => (int) $this->scalar('SELECT MAX(id) FROM rental_booking_renter_messages', []),
+            MessageSource::SENT => $this->sentEmails->findForBooking($other->id)[0]->id,
+            MessageSource::INBOUND => 77,
+        };
+
+        try {
+            $this->service()->decideVisibility($booking, $source, $id, true, $this->now());
+            $this->fail('not a message of this booking');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString('n\'appartient pas', $e->getMessage());
+        }
+        $this->assertSame([], $this->visibility->decisionsFor($booking->id));
+    }
+
+    /**
+     * The decision holds for the filing it was taken on: detached then filed
+     * again, the message follows the rule even if the clean-up never ran.
+     */
+    public function testADecisionDoesNotOutliveTheFilingItWasTakenOn(): void
+    {
+        $booking = $this->booking();
+        $filedAt = new \DateTimeImmutable('2027-01-02 11:00:00');
+        $communication = $this->createStub(RentalCommunicationService::class);
+        $read = function () use (&$filedAt): InboundMessage {
+            return $this->filed(31, 'voisin@ailleurs.be', LinkOrigin::MANUAL, 'Du voisin', $filedAt);
+        };
+        $communication->method('timeline')->willReturnCallback(static fn(): array => [$read()]);
+        $communication->method('filedMessage')->willReturnCallback($read);
+        $service = $this->service(communication: $communication);
+        $texts = static fn(): array => array_column($service->renterThread($booking), 'text');
+
+        $this->assertSame([], $texts(), 'somebody else\'s e-mail, by rule');
+        $service->decideVisibility($booking, MessageSource::INBOUND, 31, true, $this->now());
+        $this->assertSame(['Du voisin'], $texts());
+
+        $filedAt = new \DateTimeImmutable('2027-01-03 09:00:00');
+        $this->assertSame([], $texts());
+
+        $service->decideVisibility($booking, MessageSource::INBOUND, 31, true, $this->now());
+        $this->assertSame(['Du voisin'], $texts());
     }
 
     // ── « Écrire au locataire » ─────────────────────────────────────────
@@ -501,8 +605,13 @@ final class RentalThreadServiceTest extends TestCase
         $this->assertSame($filed, $shown);
     }
 
-    private function filed(int $id, string $from, LinkOrigin $origin, string $body): InboundMessage
-    {
+    private function filed(
+        int $id,
+        string $from,
+        LinkOrigin $origin,
+        string $body,
+        ?\DateTimeImmutable $filedAt = null
+    ): InboundMessage {
         return new InboundMessage(
             id: $id,
             mailboxId: 1,
@@ -517,6 +626,9 @@ final class RentalThreadServiceTest extends TestCase
             sentAt: new \DateTimeImmutable('2027-01-02 10:0' . ($id - 30) . ':00'),
             bodyText: $body,
             bodyHtml: '',
+            links: $filedAt === null
+                ? []
+                : [new MessageLink('rental', 'LOC-K7Q2MX', $origin, createdAt: $filedAt)],
             senderVerified: true
         );
     }
@@ -535,6 +647,7 @@ final class RentalThreadServiceTest extends TestCase
         return new RentalThreadService(
             new RentalRenterMessageRepository($this->pdo, $this->encryption),
             $this->unread,
+            $this->visibility,
             $sentEmails ?? $this->sentEmails,
             $this->bookings,
             $this->mailService($journal, $sentEmails),
