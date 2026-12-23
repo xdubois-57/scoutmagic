@@ -853,6 +853,17 @@ function scoutmagicBootstrapScheduler(
                                 new \Core\Member\MemberEmailRepository($pdo, $encryptionService),
                                 $userAccountRepo
                             ),
+                            new \Modules\Finance\Mail\MailPropositionVisibility(
+                                $financeAccountRepository,
+                                $financeTreasurerScope,
+                                new \Core\Security\RoleResolver(
+                                    new \Core\Import\MemberYearRepository($pdo),
+                                    $encryptionService,
+                                    $pdo,
+                                    new \Core\Member\MemberEmailRepository($pdo, $encryptionService)
+                                ),
+                                $financeScoutYearId
+                            ),
                             $financeScoutYearId
                         ),
                         // The other silence on this path: the bytes were

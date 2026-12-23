@@ -10099,6 +10099,12 @@ if ($isEnabled('finance')) {
                         $memberBadgeRepository,
                         $userAccountRepo,
                         $memberAccountResolver,
+                        new \Modules\Finance\Mail\MailPropositionVisibility(
+                            $financeAccountRepo,
+                            $financeTreasurerScopeService,
+                            $roleResolver,
+                            $authorizationScoutYear->id
+                        ),
                         $authorizationScoutYear->id
                     ),
                     // The other silence on this path, and the one the

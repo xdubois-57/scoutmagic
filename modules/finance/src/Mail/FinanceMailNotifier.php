@@ -21,11 +21,15 @@ use Core\Security\UserAccountRepository;
  * (`finance.mail_proposition`).
  *
  * The treasurers are whoever holds the treasurer badge this scout year
- * and has an account here — the same people « Courrier à trier » is
- * shown to. A treasurer is a MEMBER: every account of theirs is told
- * (#2015) — the one of the address on the badge's year record, and each
- * one MemberAccountResolver finds for them — each once. Nothing personal travels: the account's name, never the
- * sender, the subject or the amount.
+ * and has an account here. A treasurer is a MEMBER: every account of
+ * theirs is told (#2015) — the one of the address on the badge's year
+ * record, and each one MemberAccountResolver finds for them — each once.
+ *
+ * Each account is told only of the propositions « Courrier à trier » would
+ * show it (MailPropositionVisibility): a section's account to that
+ * section's treasurers, the pile to whoever may sort it. An account that
+ * may see none of them is told nothing. Nothing personal travels: the
+ * account's name, never the sender, the subject or the amount.
  */
 class FinanceMailNotifier
 {
@@ -42,33 +46,70 @@ class FinanceMailNotifier
         private MemberBadgeRepository $memberBadges,
         private UserAccountRepository $userAccounts,
         private MemberAccountResolver $memberAccounts,
+        private MailPropositionVisibility $visibility,
         private int $scoutYearId
     ) {
     }
 
     /**
-     * @param string[] $accountLabels how a treasurer names each account proposed
+     * @param array<string, string> $labels business reference => how a
+     *                                      treasurer names that account
      * @param bool $senderVerified false when the receiving server did not
      *                             vouch for the sender (issue #1121): the
      *                             notification says so
      */
-    public function proposed(array $accountLabels, bool $senderVerified): void
+    public function proposed(array $labels, bool $senderVerified): void
     {
-        $recipients = $this->treasurers();
-        if ($recipients === [] || $accountLabels === []) {
+        if ($labels === []) {
             return;
         }
 
+        // One dispatch per distinct set of accounts named: two treasurers
+        // of the same section get the same notification, in one call.
+        $audiences = [];
+        foreach ($this->treasurers() as $treasurer) {
+            $named = [];
+            foreach ($this->visibility->visibleReferences(
+                $treasurer['email'],
+                $treasurer['memberIds'],
+                array_keys($labels)
+            ) as $reference) {
+                if (!in_array($labels[$reference], $named, true)) {
+                    $named[] = $labels[$reference];
+                }
+            }
+            if ($named === []) {
+                continue;
+            }
+            $key = implode("\0", $named);
+            $audiences[$key]['named'] = $named;
+            $audiences[$key]['recipients'][] = [
+                'userAccountId' => $treasurer['userAccountId'],
+                'memberId' => $treasurer['memberId'],
+            ];
+        }
+
+        foreach ($audiences as $audience) {
+            $this->dispatch($audience['named'], $audience['recipients'], $senderVerified);
+        }
+    }
+
+    /**
+     * @param string[] $named
+     * @param list<array{userAccountId: int, memberId: ?int}> $recipients
+     */
+    private function dispatch(array $named, array $recipients, bool $senderVerified): void
+    {
         $this->notifications->dispatch(
             self::TYPE_PROPOSITION,
             $recipients,
             [
                 'title' => 'Un reçu reçu par e-mail attend votre confirmation',
-                'body' => (count($accountLabels) === 1
-                    ? 'Une pièce jointe pourrait être un reçu du compte « ' . $accountLabels[0]
+                'body' => (count($named) === 1
+                    ? 'Une pièce jointe pourrait être un reçu du compte « ' . $named[0]
                         . ' ». Confirmez ou écartez la proposition dans « Courrier à trier ».'
                     : 'Une pièce jointe pourrait être un reçu de l\'un de ces comptes : « '
-                        . implode(' », « ', $accountLabels) . ' ». Tranchez dans « Courrier à trier ».')
+                        . implode(' », « ', $named) . ' ». Tranchez dans « Courrier à trier ».')
                     . ($senderVerified ? '' : ' ' . self::UNVERIFIED_SENDER),
                 'url' => '/finance/receipts',
             ]
@@ -76,7 +117,10 @@ class FinanceMailNotifier
     }
 
     /**
-     * @return array<int, array{userAccountId: int, memberId: ?int}>
+     * Every account of every treasurer, once each, with the address it signs
+     * in by and the treasurer members that reached it.
+     *
+     * @return list<array{userAccountId: int, memberId: int, email: string, memberIds: list<int>}>
      */
     private function treasurers(): array
     {
@@ -108,15 +152,34 @@ class FinanceMailNotifier
             if ($account === null) {
                 continue;
             }
-            $recipients[$account->id] ??= ['userAccountId' => $account->id, 'memberId' => (int) $row['member_id']];
+            $this->reach($recipients, $account->id, $account->email, (int) $row['member_id']);
         }
         $memberIds = array_map(static fn(array $row): int => (int) $row['member_id'], $rows);
         foreach ($this->memberAccounts->accountIdsForMembers($memberIds) as $memberId => $accountIds) {
             foreach ($accountIds as $accountId) {
-                $recipients[$accountId] ??= ['userAccountId' => $accountId, 'memberId' => $memberId];
+                $email = $recipients[$accountId]['email'] ?? $this->userAccounts->findById($accountId)?->email;
+                if ($email !== null) {
+                    $this->reach($recipients, $accountId, $email, $memberId);
+                }
             }
         }
 
         return array_values($recipients);
+    }
+
+    /**
+     * @param array<int, array{userAccountId: int, memberId: int, email: string, memberIds: list<int>}> $recipients
+     */
+    private function reach(array &$recipients, int $accountId, string $email, int $memberId): void
+    {
+        $recipients[$accountId] ??= [
+            'userAccountId' => $accountId,
+            'memberId' => $memberId,
+            'email' => $email,
+            'memberIds' => [],
+        ];
+        if (!in_array($memberId, $recipients[$accountId]['memberIds'], true)) {
+            $recipients[$accountId]['memberIds'][] = $memberId;
+        }
     }
 }

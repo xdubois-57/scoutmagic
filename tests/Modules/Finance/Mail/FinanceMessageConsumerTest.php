@@ -122,7 +122,12 @@ class FinanceMessageConsumerTest extends TestCase
     public function testAPropositionTellsTheTreasurersWhichAccounts(): void
     {
         $notifier = $this->createMock(\Modules\Finance\Mail\FinanceMailNotifier::class);
-        $notifier->expects($this->once())->method('proposed')->with(['Compte courant', 'compte inconnu']);
+        // By reference, so each treasurer can be told only of the accounts
+        // they may see (#2015); a reference proposed twice is named once.
+        $notifier->expects($this->once())->method('proposed')->with([
+            FinanceMessageConsumer::referenceFor($this->accountId) => 'Compte courant',
+            FinanceMessageConsumer::REFERENCE_UNKNOWN => 'compte inconnu',
+        ]);
 
         $consumer = $this->consumer(notifier: $notifier);
         $consumer->onProposed($this->storedMessage(), [
