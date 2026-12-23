@@ -673,8 +673,11 @@ function scoutmagicBootstrapScheduler(
                                 $notificationService,
                                 new \Modules\Rental\Service\ManagerRecipientResolver(
                                     new \Modules\Rental\Repository\RentalAssetManagerRepository($pdo),
-                                    new \Core\Import\MemberYearRepository($pdo),
-                                    $userAccountRepo,
+                                    new \Core\Member\MemberAccountResolver(
+                                        new \Core\Import\MemberYearRepository($pdo),
+                                        new \Core\Member\MemberEmailRepository($pdo, $encryptionService),
+                                        $userAccountRepo
+                                    ),
                                     $journalService,
                                     \Modules\Rental\Service\ManagerRecipientResolver::unitStaffOfTheCurrentYear(
                                         new \Core\Member\Repository\SectionRepository(

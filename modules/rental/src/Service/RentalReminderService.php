@@ -8,11 +8,10 @@ declare(strict_types=1);
 
 namespace Modules\Rental\Service;
 
-use Core\Import\MemberYearRepository;
 use Core\Journal\JournalService;
+use Core\Member\MemberAccountResolver;
 use Core\Config\SettingService;
 use Core\Notification\NotificationService;
-use Core\Security\UserAccountRepository;
 use Modules\Rental\Booking\BookingMilestones;
 use Modules\Rental\Reminder\DueReminder;
 use Modules\Rental\Reminder\ReminderKind;
@@ -60,8 +59,8 @@ class RentalReminderService
         private RentalComplianceService $complianceService,
         private RentalReminderRepository $reminderRepository,
         private ReminderPlanner $planner,
-        private MemberYearRepository $memberYearRepository,
-        private UserAccountRepository $userAccountRepository,
+        /** Every account of a manager is told (#2015). */
+        private MemberAccountResolver $memberAccounts,
         private JournalService $journal,
         private ?NotificationService $notificationService = null,
         private ?RentalPaymentService $paymentService = null,
@@ -442,8 +441,7 @@ class RentalReminderService
     {
         return $this->recipientResolver ??= new ManagerRecipientResolver(
             $this->managerRepository,
-            $this->memberYearRepository,
-            $this->userAccountRepository,
+            $this->memberAccounts,
             $this->journal
         );
     }

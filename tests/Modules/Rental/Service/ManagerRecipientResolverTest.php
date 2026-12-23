@@ -11,6 +11,8 @@ namespace Tests\Modules\Rental\Service;
 use Core\Import\MemberYearRepository;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
+use Core\Member\MemberEmail;
+use Core\Member\MemberEmailRepository;
 use Core\Security\EncryptionService;
 use Core\Security\UserAccountRepository;
 use Modules\Rental\Repository\RentalAssetManagerRepository;
@@ -61,8 +63,11 @@ class ManagerRecipientResolverTest extends TestCase
     {
         return new ManagerRecipientResolver(
             $this->managerRepository,
-            new MemberYearRepository($this->pdo),
-            new UserAccountRepository($this->pdo, $this->encryption),
+            new \Core\Member\MemberAccountResolver(
+                new MemberYearRepository($this->pdo),
+                new \Core\Member\MemberEmailRepository($this->pdo, $this->encryption),
+                new UserAccountRepository($this->pdo, $this->encryption)
+            ),
             new JournalService(new JournalRepository($this->pdo)),
             $withStaff ? fn(): array => $this->staff : null
         );
@@ -82,6 +87,27 @@ class ManagerRecipientResolverTest extends TestCase
         }
 
         return $memberId;
+    }
+
+    private function account(string $email, bool $superAdmin = false): int
+    {
+        return (new UserAccountRepository($this->pdo, $this->encryption))->create($email, $superAdmin)->id;
+    }
+
+    /** A secondary address the member added, in the given status. */
+    private function secondary(int $memberId, string $email, string $status = MemberEmail::STATUS_VALID): void
+    {
+        (new MemberEmailRepository($this->pdo, $this->encryption))
+            ->create($memberId, $email, MemberEmail::SOURCE_MANUAL, $status, null, null);
+    }
+
+    /** @return list<int> */
+    private function accountIdsOf(array $recipients): array
+    {
+        $ids = array_map(static fn(array $r): int => (int) $r['userAccountId'], $recipients);
+        sort($ids);
+
+        return $ids;
     }
 
     /** @return list<int> */
@@ -186,5 +212,137 @@ class ManagerRecipientResolverTest extends TestCase
             $inactive => ManagerRecipientResolver::REASON_INACTIVE,
         ], $this->resolver()->unreachableManagers($this->assetId));
         $this->assertTrue($this->resolver()->hasReachableManager($this->assetId));
+    }
+
+    /**
+     * The case reported in #2015: a manager signs in through a confirmed
+     * secondary address — an account that is also a super-administrator —
+     * besides the account of their Desk address. Both are told, once each;
+     * another asset's manager and a super-administrator who manages nothing
+     * are not.
+     */
+    public function testEveryAccountOfAManagerIsTold(): void
+    {
+        $manager = $this->member('gestion@unite.be', true);
+        $desk = (int) $this->pdo->query("SELECT MAX(id) FROM user_accounts")->fetchColumn();
+        $this->secondary($manager, 'perso@exemple.be');
+        $secondary = $this->account('perso@exemple.be', superAdmin: true);
+        $this->managerRepository->grant($this->assetId, $manager, false);
+        $other = $this->member('autre.gestion@unite.be', true);
+        $this->managerRepository->grant($this->assetId, $other, false);
+        $this->account('admin@unite.be', superAdmin: true);
+        $this->staff = [$this->member('staffdu@unite.be', true)];
+
+        $recipients = $this->resolver()->recipientsFor($this->assetId, 'new_message');
+
+        $accountIds = $this->accountIdsOf($recipients);
+        $this->assertCount(3, $recipients);
+        $this->assertContains($desk, $accountIds);
+        $this->assertContains($secondary, $accountIds);
+        $this->assertSame(
+            [$manager, $manager, $other],
+            array_values(array_map(static fn(array $r): int => (int) $r['memberId'], $recipients))
+        );
+    }
+
+    /** A manager whose only account is behind a secondary address is reachable. */
+    public function testAManagerReachedOnlyThroughASecondaryAddressIsReachable(): void
+    {
+        $manager = $this->member('desk.sans.compte@unite.be', false);
+        $this->secondary($manager, 'perso@exemple.be');
+        $account = $this->account('perso@exemple.be');
+        $this->managerRepository->grant($this->assetId, $manager, false);
+        $this->staff = [$this->member('staffdu@unite.be', true)];
+
+        $this->assertSame([$account], $this->accountIdsOf($this->resolver()->recipientsFor($this->assetId, 'x')));
+        $this->assertSame([], $this->resolver()->unreachableManagers($this->assetId));
+        $this->assertTrue($this->resolver()->hasReachableManager($this->assetId));
+        $this->assertStringNotContainsString('rental_staff_fallback', $this->journal());
+    }
+
+    /**
+     * An address that grants no login grants no notification either: a
+     * pending secondary address, a confirmed one that never signed in, and
+     * a Desk address the member's record marks inactive. No account is
+     * created on the way.
+     */
+    public function testAnAddressThatCannotSignInAsTheManagerTellsNobody(): void
+    {
+        $manager = $this->member('ancienne.adresse@unite.be', true);
+        $this->pdo->prepare(
+            "INSERT INTO member_emails (member_id, email_encrypted, email_blind_index, source, status)
+             VALUES (?, ?, ?, 'desk', 'inactive')"
+        )->execute([
+            $manager,
+            $this->encryption->encrypt('ancienne.adresse@unite.be', 'member_emails.email'),
+            $this->encryption->blindIndex('ancienne.adresse@unite.be', 'email'),
+        ]);
+        $this->secondary($manager, 'en.attente@exemple.be', MemberEmail::STATUS_PENDING);
+        $this->account('en.attente@exemple.be');
+        $this->secondary($manager, 'jamais.connecte@exemple.be');
+        $this->managerRepository->grant($this->assetId, $manager, false);
+        $staff = $this->member('staffdu@unite.be', true);
+        $this->staff = [$staff];
+        $accounts = (int) $this->pdo->query('SELECT COUNT(*) FROM user_accounts')->fetchColumn();
+
+        $this->assertSame([$staff], $this->memberIdsOf($this->resolver()->recipientsFor($this->assetId, 'x')));
+        $this->assertSame(
+            [$manager => ManagerRecipientResolver::REASON_NO_ACCOUNT],
+            $this->resolver()->unreachableManagers($this->assetId)
+        );
+        $this->assertSame($accounts, (int) $this->pdo->query('SELECT COUNT(*) FROM user_accounts')->fetchColumn());
+    }
+
+    /**
+     * A manager whose only account — a confirmed secondary address's — was
+     * deactivated has nobody to tell: dispatch() would drop that account, so
+     * counting the manager reachable kept the Staff d'U away and told
+     * nobody. The fallback runs, and the manager is listed as unreachable.
+     */
+    public function testAManagerWhoseOnlyAccountIsDeactivatedLetsTheStaffBeTold(): void
+    {
+        $manager = $this->member('desk.sans.compte@unite.be', false);
+        $this->secondary($manager, 'perso@exemple.be');
+        $deactivated = $this->account('perso@exemple.be');
+        $this->pdo->prepare('UPDATE user_accounts SET is_active = 0 WHERE id = ?')->execute([$deactivated]);
+        $this->managerRepository->grant($this->assetId, $manager, false);
+        $staff = $this->member('staffdu@unite.be', true);
+        $this->staff = [$staff];
+
+        $this->assertSame([$staff], $this->memberIdsOf($this->resolver()->recipientsFor($this->assetId, 'x')));
+        $this->assertSame(
+            [$manager => ManagerRecipientResolver::REASON_NO_ACCOUNT],
+            $this->resolver()->unreachableManagers($this->assetId)
+        );
+    }
+
+    /** Two managers sharing an address — two children of one parent — make one recipient. */
+    public function testAnAccountLinkedToTwoManagersIsToldOnce(): void
+    {
+        $first = $this->member('parent@unite.be', true);
+        $second = RentalTestHelper::insertMember($this->pdo, 'D-SECOND');
+        RentalTestHelper::insertMemberYear(
+            $this->pdo,
+            $this->encryption,
+            $second,
+            $this->scoutYearId,
+            'parent@unite.be'
+        );
+        $this->managerRepository->grant($this->assetId, $first, false);
+        $this->managerRepository->grant($this->assetId, $second, false);
+
+        $this->assertCount(1, $this->resolver()->recipientsFor($this->assetId, 'x'));
+    }
+
+    /** Every account of each Staff d'U member is told when no manager can be. */
+    public function testTheStaffFallbackReachesEveryAccountOfEachStaffMember(): void
+    {
+        $staff = $this->member('staffdu@unite.be', true);
+        $this->secondary($staff, 'staff.perso@exemple.be');
+        $secondary = $this->account('staff.perso@exemple.be');
+        $this->staff = [$staff];
+
+        $this->assertContains($secondary, $this->accountIdsOf($this->resolver()->recipientsFor($this->assetId, 'x')));
+        $this->assertCount(2, $this->resolver()->recipientsFor($this->assetId, 'x'));
     }
 }

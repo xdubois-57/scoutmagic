@@ -154,6 +154,82 @@ class NewMessageNotifierTest extends TestCase
         $this->notifier($notifications)->messageWritten($booking);
     }
 
+    /**
+     * The case reported in #2015, end to end: a manager has a Desk account
+     * and a confirmed secondary one, the latter a super-administrator. The
+     * renter's message lands in BOTH bells, once each, with the link to the
+     * booking's « Messages »; another asset's manager and a
+     * super-administrator who manages nothing hear nothing.
+     */
+    public function testEveryAccountOfTheManagerFindsTheMessageInItsBell(): void
+    {
+        $assetId = $this->asset('Local Saint-Georges', 'local-saint-georges');
+        $otherAsset = $this->asset('Chalet', 'chalet');
+        $desk = $this->manager($assetId, 'gestionnaire@unite.be');
+        $memberId = (int) $this->pdo->query('SELECT MAX(member_id) FROM rental_asset_managers')->fetchColumn();
+        (new \Core\Member\MemberEmailRepository($this->pdo, $this->encryption))->create(
+            $memberId,
+            'perso@exemple.be',
+            \Core\Member\MemberEmail::SOURCE_MANUAL,
+            \Core\Member\MemberEmail::STATUS_VALID,
+            null,
+            null
+        );
+        $secondary = $this->accounts->create('perso@exemple.be', true)->id;
+        $otherManager = $this->manager($otherAsset, 'chalet@unite.be');
+        $bystander = $this->accounts->create('admin@unite.be', true)->id;
+        $booking = $this->booking($assetId, 'LOC-K7Q2MX');
+
+        $this->notifier($this->realNotifications())->messageFiled($booking, true);
+
+        $repository = new \Core\Notification\NotificationRepository($this->pdo, $this->encryption);
+        foreach ([$desk, $secondary] as $accountId) {
+            $this->assertNotNull($accountId);
+            $records = $repository->findByUserAccountId($accountId);
+            $this->assertCount(1, $records, 'one notification per account, never a duplicate');
+            $this->assertSame(NewMessageNotifier::TYPE, $records[0]->typeId);
+            $this->assertSame(
+                '/mes-locations/local-saint-georges/reservations/' . $booking->id . '/messages',
+                $records[0]->url
+            );
+        }
+        $this->assertNotNull($otherManager);
+        $this->assertSame([], $repository->findByUserAccountId($otherManager));
+        $this->assertSame([], $repository->findByUserAccountId($bystander));
+    }
+
+    private function realNotifications(): NotificationService
+    {
+        $settings = new \Core\Config\SettingService(new \Core\Config\SettingRepository($this->pdo));
+        $journal = new JournalService(new JournalRepository($this->pdo));
+        $scheduler = new \Core\Scheduler\SchedulerService(new \Core\Scheduler\SchedulerRepository($this->pdo));
+        $memberEmails = new \Core\Member\MemberEmailRepository($this->pdo, $this->encryption);
+        $service = new NotificationService(
+            new \Core\Notification\NotificationRepository($this->pdo, $this->encryption),
+            new \Core\Notification\PushSubscriptionRepository($this->pdo, $this->encryption),
+            new \Core\Notification\NotificationPreferenceRepository($this->pdo),
+            null,
+            $settings,
+            $journal,
+            $scheduler,
+            $this->accounts,
+            new \Core\Security\RoleResolver(
+                new MemberYearRepository($this->pdo),
+                $this->encryption,
+                $this->pdo,
+                $memberEmails
+            ),
+            new \Core\Config\ScoutYearService($this->pdo)
+        );
+        $manifest = json_decode(
+            (string) file_get_contents(dirname(__DIR__, 4) . '/modules/rental/module.json'),
+            true
+        );
+        $service->registerModuleTypes('rental', $manifest['notifications']);
+
+        return $service;
+    }
+
     public function testTheTypeIsDeclaredInTheManifest(): void
     {
         $manifest = json_decode(
@@ -194,8 +270,11 @@ class NewMessageNotifierTest extends TestCase
             $notifications,
             new ManagerRecipientResolver(
                 $this->managers,
-                new MemberYearRepository($this->pdo),
-                $this->accounts,
+                new \Core\Member\MemberAccountResolver(
+                    new MemberYearRepository($this->pdo),
+                    new \Core\Member\MemberEmailRepository($this->pdo, $this->encryption),
+                    $this->accounts
+                ),
                 new JournalService(new JournalRepository($this->pdo))
             ),
             $this->assets,

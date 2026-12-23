@@ -616,8 +616,11 @@ class RentalConfigControllerTest extends TestCase
             $this->settingService,
             recipientResolver: new \Modules\Rental\Service\ManagerRecipientResolver(
                 $this->managerRepository,
-                new \Core\Import\MemberYearRepository($this->pdo),
-                new \Core\Security\UserAccountRepository($this->pdo, $this->encryption),
+                new \Core\Member\MemberAccountResolver(
+                    new \Core\Import\MemberYearRepository($this->pdo),
+                    new \Core\Member\MemberEmailRepository($this->pdo, $this->encryption),
+                    new \Core\Security\UserAccountRepository($this->pdo, $this->encryption)
+                ),
                 new JournalService(new JournalRepository($this->pdo))
             )
         );
@@ -625,7 +628,7 @@ class RentalConfigControllerTest extends TestCase
         $body = $this->assetPage($assetId, $controller);
 
         $this->assertStringContainsString(
-            "Ne peut pas être prévenu des demandes : n'a pas de compte sur le site",
+            "Ne peut pas être prévenu des demandes : n'a pas de compte actif sur le site",
             html_entity_decode((string) preg_replace('/\s+/', ' ', $body), ENT_QUOTES)
         );
         $this->assertStringContainsString('data-managers-unreachable', $body);

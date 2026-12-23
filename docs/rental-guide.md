@@ -193,7 +193,9 @@ préférences. **Elle ne contient aucune donnée du locataire** — le bien,
 les dates, la référence et un lien vers la fiche protégée.
 
 Elle va aux **gestionnaires déclarés sur le bien qui ont un compte** sur
-le site, comme les rappels. Le Staff d'U n'est prévenu que si aucun
+le site, comme les rappels — à chacun de leurs comptes : celui de leur
+adresse Desk et celui de chaque adresse personnelle confirmée avec
+laquelle ils se connectent. Le Staff d'U n'est prévenu que si aucun
 d'eux ne peut l'être : la page du bien le signale, et la liste des
 gestionnaires dit qui ne peut pas être prévenu, et pourquoi.
 

@@ -152,8 +152,7 @@ class SendRentalRemindersHandler implements TaskHandlerInterface
             ),
             new RentalReminderRepository($pdo),
             new ReminderPlanner(),
-            new MemberYearRepository($pdo),
-            $context->userAccounts,
+            self::memberAccounts($pdo, $context),
             $context->journal,
             $context->notifications,
             $paymentService,
@@ -207,8 +206,7 @@ class SendRentalRemindersHandler implements TaskHandlerInterface
             // (#708, IT-05) — the same rule as a new request.
             new \Modules\Rental\Service\ManagerRecipientResolver(
                 new RentalAssetManagerRepository($pdo),
-                new MemberYearRepository($pdo),
-                $context->userAccounts,
+                self::memberAccounts($pdo, $context),
                 $context->journal,
                 \Modules\Rental\Service\ManagerRecipientResolver::unitStaffOfTheCurrentYear(
                     new \Core\Member\Repository\SectionRepository($context->connection),
@@ -254,6 +252,19 @@ class SendRentalRemindersHandler implements TaskHandlerInterface
      * (ARCHITECTURE.md §8.7bis). A customisation is honoured all the same;
      * it lives in the database, not in the registry.
      */
+    /**
+     * Every account of a member — Desk and confirmed secondary addresses —
+     * as the web side resolves it (#2015).
+     */
+    private static function memberAccounts(\PDO $pdo, TaskContext $context): \Core\Member\MemberAccountResolver
+    {
+        return new \Core\Member\MemberAccountResolver(
+            new MemberYearRepository($pdo),
+            new \Core\Member\MemberEmailRepository($pdo, $context->encryption),
+            $context->userAccounts
+        );
+    }
+
     private static function emailTemplateRenderer(TaskContext $context): \Core\Mail\Template\EmailTemplateRenderer
     {
         $registry = new \Core\Mail\Template\EmailTemplateRegistry();
