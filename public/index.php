@@ -13544,13 +13544,23 @@ if ($isEnabled('registration')) {
             $registrationStatusService,
             $registrationEmailService,
             $registrationMigrationService,
-            $memberRepo,
+            new \Modules\Registration\Service\ManualLinkPreviewService(
+                $memberRepo,
+                $registrationRequestRepo,
+                $registrationImportedMemberRepo,
+                $registrationSecondaryEmailRepo,
+                $memberEmailRepository
+            ),
             $memberYearRepo,
             $scoutYearResolver,
             $scoutYearService,
             $memberService,
             $registrationDecisionService,
-            $userAccountRepo
+            $userAccountRepo,
+            new \Modules\Registration\Service\ResemblingMemberFinder(
+                $registrationImportedMemberRepo,
+                $scoutYearResolver
+            )
         )
     );
     // The fiche's « E-mail de décision » buttons (issue #843, IT-08):

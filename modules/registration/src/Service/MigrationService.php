@@ -53,6 +53,14 @@ class MigrationService
      * manual link of a request that was NOT accepted makes it one, and is
      * recorded as the request's last decision.
      *
+     * $takeOverSecondaryEmailIds names the secondary addresses that may
+     * become logins on the member — the ones the person linking by hand
+     * was shown and chose to take over (issue #2029), an empty list for a
+     * link without any. Null, the automatic reconciliation's, takes every
+     * confirmed one. An address not confirmed is never taken over, named
+     * or not.
+     *
+     * @param array<int>|null $takeOverSecondaryEmailIds
      * @throws RegistrationException when $memberId is already linked to a
      *         different request
      * @throws \PDOException on a write the database refuses — among them
@@ -60,8 +68,12 @@ class MigrationService
      *         request links $memberId between the check above and the
      *         UPDATE (the transaction is rolled back first)
      */
-    public function migrate(int $requestId, int $memberId, ?int $actorUserAccountId): void
-    {
+    public function migrate(
+        int $requestId,
+        int $memberId,
+        ?int $actorUserAccountId,
+        ?array $takeOverSecondaryEmailIds = null
+    ): void {
         $request = $this->requestRepository->findById($requestId);
         if ($request === null) {
             throw new RegistrationException('Demande introuvable.');
@@ -80,7 +92,9 @@ class MigrationService
         $added = [];
         try {
             foreach ($this->secondaryEmailRepository->findByRequest($requestId) as $secondaryEmail) {
-                if (!$secondaryEmail->isValid()) {
+                $chosen = $takeOverSecondaryEmailIds === null
+                    || in_array($secondaryEmail->id, $takeOverSecondaryEmailIds, true);
+                if (!$chosen || !$secondaryEmail->isValid()) {
                     continue;
                 }
                 if ($this->memberEmailRepository->findByMemberAndEmail($memberId, $secondaryEmail->email) === null) {
@@ -116,12 +130,15 @@ class MigrationService
             $this->memberEmails?->reportAddressAdded($memberId, $address);
         }
 
+        // `security`, as an ordinary added address is (`member_email_added`):
+        // each address taken over is a login on the member's record. How
+        // many, never which (issue #2029).
         $this->journalService->log(
             'registration',
             'registration_request_migrated',
-            'info',
+            'security',
             "Demande d'inscription migrée vers un membre existant",
-            ['request_id' => $requestId, 'member_id' => $memberId],
+            ['request_id' => $requestId, 'member_id' => $memberId, 'addresses_taken_over' => count($added)],
             $actorUserAccountId
         );
     }

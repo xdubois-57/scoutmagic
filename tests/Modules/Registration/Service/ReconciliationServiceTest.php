@@ -305,7 +305,12 @@ class ReconciliationServiceTest extends TestCase
                 parent::__construct($pdo, $requests, $secondary, $memberEmails, $journal);
             }
 
-            public function migrate(int $requestId, int $memberId, ?int $actorUserAccountId): void
+            public function migrate(
+                int $requestId,
+                int $memberId,
+                ?int $actorUserAccountId,
+                ?array $takeOverSecondaryEmailIds = null
+            ): void
             {
                 if ($memberId !== $this->contestedMemberId) {
                     parent::migrate($requestId, $memberId, $actorUserAccountId);
@@ -416,7 +421,12 @@ class ReconciliationServiceTest extends TestCase
                 $this->migrate = $migrate;
             }
 
-            public function migrate(int $requestId, int $memberId, ?int $actorUserAccountId): void
+            public function migrate(
+                int $requestId,
+                int $memberId,
+                ?int $actorUserAccountId,
+                ?array $takeOverSecondaryEmailIds = null
+            ): void
             {
                 ($this->migrate)($requestId, $memberId);
             }

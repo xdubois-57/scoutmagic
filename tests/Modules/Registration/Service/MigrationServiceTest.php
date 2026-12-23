@@ -195,6 +195,41 @@ class MigrationServiceTest extends TestCase
         );
     }
 
+    /**
+     * Issue #2029: a link by hand takes over the addresses it names and
+     * no other — an unconfirmed one never, named or not — and the journal
+     * counts them at `security` level.
+     */
+    public function testOnlyTheNamedAddressesAreTakenOverAndCounted(): void
+    {
+        $requestId = $this->createAcceptedRequest();
+        $this->createConfirmedSecondaryEmail($requestId, 'choisie@example.com');
+        $this->createConfirmedSecondaryEmail($requestId, 'laissee@example.com');
+        $pending = $this->secondaryEmailRepository->create(
+            $requestId,
+            'attente@example.com',
+            'hash',
+            new \DateTimeImmutable('+1 day')
+        );
+        $chosen = $this->secondaryEmailRepository->findByRequestAndEmail($requestId, 'choisie@example.com');
+        $this->assertNotNull($chosen);
+        $memberId = RegistrationTestHelper::insertMember($this->pdo, 'M8');
+
+        $this->service->migrate($requestId, $memberId, null, [$chosen->id, $pending]);
+
+        $this->assertNotNull($this->memberEmailRepository->findByMemberAndEmail($memberId, 'choisie@example.com'));
+        $this->assertNull($this->memberEmailRepository->findByMemberAndEmail($memberId, 'laissee@example.com'));
+        $this->assertNull($this->memberEmailRepository->findByMemberAndEmail($memberId, 'attente@example.com'));
+        $row = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'registration_request_migrated'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertSame('security', $row['level']);
+        $this->assertSame(
+            ['request_id' => $requestId, 'member_id' => $memberId, 'addresses_taken_over' => 1],
+            json_decode((string) $row['context'], true)
+        );
+    }
+
     public function testMigrationJournalNeverContainsPersonalData(): void
     {
         $requestId = $this->createAcceptedRequest();

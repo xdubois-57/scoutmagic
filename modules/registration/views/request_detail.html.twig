@@ -42,6 +42,17 @@
                 {% if earlier_refusal %}
                     <p class="small mb-3" data-earlier-refusal>Une demande précédente pour cet enfant a été refusée{% if earlier_refusal.at %} le {{ earlier_refusal.at|date_fr }}{% endif %} : cette demande n'est pas acceptée automatiquement, elle attend une décision.</p>
                 {% endif %}
+                {% if resembling_members is not empty %}
+                    <div class="alert alert-warning small mb-3" data-resembling-members>
+                        <strong>Cet enfant ressemble à {{ resembling_members|length > 1 ? 'des membres existants' : 'un membre existant' }}&nbsp;:</strong>
+                        <ul class="mb-1 ps-3">
+                            {% for member in resembling_members %}
+                                <li><a href="/members/{{ member.memberYearId }}">{{ member.firstName|normalize_name }} {{ member.lastName|normalize_name }}</a>, né·e le {{ member.birthDate|french_date }}</li>
+                            {% endfor %}
+                        </ul>
+                        S'il s'agit du même enfant, une nouvelle demande n'est pas nécessaire. Vérifiez qui l'a déposée avant de l'accepter ou de la lier.
+                    </div>
+                {% endif %}
                 {% if not decidable %}
                     <p class="text-body-secondary small mb-0" data-past-year>Cette demande appartient à une année passée : elle se consulte seulement.</p>
                 {% endif %}
@@ -222,12 +233,12 @@
                 <div class="card-body">
                     <h2 class="h5 mb-3">Lier à un membre Desk</h2>
                     <p class="small text-body-secondary">
-                        Si l'import Desk n'a pas pu relier automatiquement cette demande à un membre (ou si le membre existe déjà dans Desk sans passer par un nouvel import), saisissez son numéro de tiers Desk ci-dessous : la demande sera encodée dans Desk.
+                        Si l'import Desk n'a pas pu relier automatiquement cette demande à un membre (ou si le membre existe déjà dans Desk sans passer par un nouvel import), saisissez son numéro de tiers Desk ci-dessous. Vous verrez le membre trouvé avant de confirmer.
                     </p>
                     <form method="post" action="/config/inscriptions/demandes/{{ r.id }}/link" class="d-flex flex-column flex-sm-row gap-2">
                         {{ csrf_field()|raw }}
                         <input type="text" name="desk_id" class="form-control form-control-sm" style="max-width:220px;" placeholder="Numéro de tiers Desk" aria-label="Numéro de tiers Desk" required>
-                        <button type="submit" class="btn btn-sm btn-outline-primary text-nowrap">Lier et encoder</button>
+                        <button type="submit" class="btn btn-sm btn-outline-primary text-nowrap">Vérifier le membre</button>
                     </form>
                 </div>
             </div>

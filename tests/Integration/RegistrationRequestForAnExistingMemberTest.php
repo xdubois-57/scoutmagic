@@ -204,10 +204,67 @@ class RegistrationRequestForAnExistingMemberTest extends TestCase
         $this->assertTrue($this->opensRecordAndHealthRecord(self::TARGET_FAMILY, $targetNextYear));
 
         // The assertions above can fail: the link an admin may still make
-        // by hand, from the fiche, is exactly what would open it — which
-        // is why it is a person's decision and never the import's.
+        // by hand, choosing to take the addresses over, is exactly what
+        // would open it — which is why it is a person's decision, shown
+        // before it is made (#2029), and never the import's.
         $migration->migrate($requestId, $this->targetMemberId, null);
         $this->assertTrue($this->opensRecordAndHealthRecord(self::ATTACKER_SECOND, $targetNextYear));
+    }
+
+    /**
+     * Issue #2029 — the same request under another spelling is refused at
+     * the public form; one that only resembles the member gets in, and the
+     * manual link without the addresses opens nothing.
+     */
+    public function testAnotherSpellingIsRefusedAndALinkWithoutTheAddressesOpensNothing(): void
+    {
+        AuthSession::login(1, self::ATTACKER, 'identified');
+        $service = $this->registrationService();
+        $slot = 'Louveteaux — 1ère année';
+        foreach ([['Dupont', 'Lea'], ['Du-pont', 'Léa'], ["D'upont", 'Léa']] as [$last, $first]) {
+            try {
+                $service->submit(
+                    $this->nextYearId,
+                    '2027-2028',
+                    ['child_last_name' => $last, 'child_first_name' => $first] + $this->fields(),
+                    null,
+                    [],
+                    $slot,
+                    true
+                );
+                $this->fail("« {$first} {$last} » was filed for a child who is a member.");
+            } catch (RegistrationException $e) {
+                $this->assertSame(ExistingMemberGuard::MESSAGE, $e->getMessage());
+            }
+        }
+        $this->assertSame([], $this->sent);
+
+        $service->submit(
+            $this->nextYearId,
+            '2027-2028',
+            ['child_first_name' => 'Léa Marie'] + $this->fields(),
+            null,
+            [],
+            $slot,
+            true
+        );
+        AuthSession::logout();
+        $requestId = (int) $this->pdo->query('SELECT id FROM registration_requests')->fetchColumn();
+        (new RegistrationSecondaryEmailRepository($this->pdo, $this->encryption))
+            ->createImported($requestId, self::ATTACKER_SECOND, 'valid');
+
+        $preview = RegistrationTestHelper::linkPreviewService($this->pdo, $this->encryption)
+            ->preview($this->requireRequest($requestId), 'TARGET');
+        $this->assertTrue($preview->needsConfirmation());
+        $this->assertSame([self::ATTACKER_SECOND], array_values($preview->addresses));
+
+        $this->migrationService(new JournalService(new JournalRepository($this->pdo)))
+            ->migrate($requestId, $this->targetMemberId, 1, []);
+
+        $this->assertSame('encoded', $this->requireRequest($requestId)->status);
+        $targetYear = (int) $this->pdo->query('SELECT id FROM member_years')->fetchColumn();
+        $this->assertFalse($this->opensRecordAndHealthRecord(self::ATTACKER_SECOND, $targetYear));
+        $this->assertTrue($this->opensRecordAndHealthRecord(self::TARGET_FAMILY, $targetYear));
     }
 
     /**

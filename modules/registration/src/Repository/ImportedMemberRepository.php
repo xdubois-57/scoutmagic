@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Registration\Repository;
 
+use Core\Member\NameDobKey;
 use Core\Security\EncryptionService;
 
 /**
@@ -50,24 +51,18 @@ class ImportedMemberRepository
      */
     public function findNameDobBlindIndexesForYear(int $scoutYearId): array
     {
-        $stmt = $this->pdo->prepare(
-            'SELECT member_id, first_name_encrypted, last_name_encrypted, birth_date_encrypted
-             FROM member_years WHERE scout_year_id = ? AND is_active = 1'
-        );
-        $stmt->execute([$scoutYearId]);
-
         $indexes = [];
-        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
-            if ($row['birth_date_encrypted'] === null) {
+        foreach ($this->findActiveForYear($scoutYearId) as $member) {
+            if ($member->birthDate === null) {
                 continue;
             }
             $normalized = RegistrationRequestRepository::normalizeForNameDobBlindIndex(
-                $this->encryption->decrypt($row['last_name_encrypted'], 'member_years.last_name'),
-                $this->encryption->decrypt($row['first_name_encrypted'], 'member_years.first_name'),
-                $this->encryption->decrypt($row['birth_date_encrypted'], 'member_years.birth_date')
+                $member->lastName,
+                $member->firstName,
+                $member->birthDate
             );
             $indexes[] = [
-                'member_id' => (int) $row['member_id'],
+                'member_id' => $member->memberId,
                 'name_dob_blind_index' => $this->encryption->blindIndex($normalized, 'registration_name_dob'),
             ];
         }
@@ -76,15 +71,62 @@ class ImportedMemberRepository
     }
 
     /**
-     * Whether the child these three values name is an ACTIVE member of any
-     * of $scoutYearIds — the same `registration_name_dob` index, built by
-     * the same normalisation, that the reconciliation links on (issue
-     * #1518): surname AND first name AND date of birth, never fewer.
+     * Every active member of $scoutYearId with the name and birth date of
+     * that year, decrypted — bounded by one year, never every historical
+     * one, and never handed to a public page (issue #2029).
      *
-     * Read through findNameDobBlindIndexesForYear(), so the comparison is
-     * the one the reconciliation makes and nothing an engine decides. It
-     * decrypts the active rows of at most the years given — the public
-     * form passes two — and stops at the first year that holds the child.
+     * @return list<ImportedMember> in the order the database reads them
+     */
+    public function findActiveForYear(int $scoutYearId): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT id, member_id, first_name_encrypted, last_name_encrypted, birth_date_encrypted
+             FROM member_years WHERE scout_year_id = ? AND is_active = 1'
+        );
+        $stmt->execute([$scoutYearId]);
+
+        return array_map($this->hydrateMember(...), $stmt->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    /**
+     * Who $memberId is, on the most recent scout year that holds them —
+     * active there or not — and since when: the label of the first one.
+     * Null for a member no scout year holds.
+     *
+     * @return array{member: ImportedMember, since: string}|null
+     */
+    public function findIdentity(int $memberId): ?array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT my.id, my.member_id, my.first_name_encrypted, my.last_name_encrypted, my.birth_date_encrypted,
+                    sy.label
+             FROM member_years my JOIN scout_years sy ON sy.id = my.scout_year_id
+             WHERE my.member_id = ?
+             ORDER BY sy.start_date DESC'
+        );
+        $stmt->execute([$memberId]);
+        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+        if ($rows === []) {
+            return null;
+        }
+
+        return [
+            'member' => $this->hydrateMember($rows[0]),
+            'since' => (string) $rows[array_key_last($rows)]['label'],
+        ];
+    }
+
+    /**
+     * Whether the child these three values name is an ACTIVE member of any
+     * of $scoutYearIds (issue #1518): surname AND first name AND date of
+     * birth, never fewer — whatever the spelling (issue #2029): accents,
+     * hyphens, apostrophes and spaces do not count
+     * (`Core\Member\NameDobKey::spelling()`). The reconciliation does NOT
+     * link on this comparison; it keeps the exact index above.
+     *
+     * No index of this kind is stored on a member: the active rows of at
+     * most the years given — the public form passes two — are decrypted,
+     * and the read stops at the first year that holds the child.
      *
      * @param array<int, int> $scoutYearIds
      */
@@ -94,20 +136,33 @@ class ImportedMemberRepository
         string $birthDate,
         array $scoutYearIds
     ): bool {
-        $wanted = $this->encryption->blindIndex(
-            RegistrationRequestRepository::normalizeForNameDobBlindIndex($lastName, $firstName, $birthDate),
-            'registration_name_dob'
-        );
+        $wanted = NameDobKey::spelling($lastName, $firstName, $birthDate);
 
         foreach (array_unique($scoutYearIds) as $scoutYearId) {
-            foreach ($this->findNameDobBlindIndexesForYear($scoutYearId) as $member) {
-                if (hash_equals($member['name_dob_blind_index'], $wanted)) {
+            foreach ($this->findActiveForYear($scoutYearId) as $member) {
+                if ($member->birthDate !== null
+                    && NameDobKey::spelling($member->lastName, $member->firstName, $member->birthDate) === $wanted
+                ) {
                     return true;
                 }
             }
         }
 
         return false;
+    }
+
+    /** @param array<string, mixed> $row */
+    private function hydrateMember(array $row): ImportedMember
+    {
+        return new ImportedMember(
+            memberId: (int) $row['member_id'],
+            memberYearId: (int) $row['id'],
+            lastName: $this->encryption->decrypt((string) $row['last_name_encrypted'], 'member_years.last_name'),
+            firstName: $this->encryption->decrypt((string) $row['first_name_encrypted'], 'member_years.first_name'),
+            birthDate: $row['birth_date_encrypted'] !== null
+                ? $this->encryption->decrypt((string) $row['birth_date_encrypted'], 'member_years.birth_date')
+                : null
+        );
     }
 
     /**

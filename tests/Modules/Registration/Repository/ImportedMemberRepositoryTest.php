@@ -104,8 +104,7 @@ class ImportedMemberRepositoryTest extends TestCase
 
     /**
      * Issue #1518 — the public form's question: name AND birth date, an
-     * active row, one of the years asked about — normalised as the
-     * reconciliation normalises (case and spacing do not matter).
+     * active row, one of the years asked about.
      */
     public function testHasActiveMemberNamedLooksAtActiveRowsOfTheYearsAskedOnly(): void
     {

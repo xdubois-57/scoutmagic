@@ -49,6 +49,14 @@ CREATE TABLE registration_requests (
     -- exact-match key against freshly Desk-imported members. Comparison
     -- only, never displayed.
     name_dob_blind_index CHAR(64) NOT NULL,
+    -- The same triple whatever its spelling (issue #2029): accents,
+    -- hyphens, apostrophes and spaces do not count (Core\Member\
+    -- NameDobKey::spelling(), a blind-index context of its own). What
+    -- « refusée, puis redéposée » compares; never the reconciliation, which
+    -- keeps the exact index above. NULL only on a row written before the
+    -- column: Repository\RegistrationRequestRepository computes it the
+    -- next time it compares. Comparison only, never displayed.
+    name_dob_spelling_blind_index CHAR(64) NULL,
     -- NULL = "pas de préférence". Deliberately no ON DELETE behavior
     -- beyond the FK default (RESTRICT) — a section actually referenced by
     -- a pending request should not silently disappear from under it.
@@ -183,6 +191,7 @@ CREATE TABLE registration_requests (
         REFERENCES user_accounts(id) ON DELETE SET NULL,
     INDEX idx_rr_email_blind (email_blind_index),
     INDEX idx_rr_name_dob_blind (name_dob_blind_index),
+    INDEX idx_rr_name_dob_spelling (name_dob_spelling_blind_index),
     INDEX idx_rr_year (scout_year_id),
     INDEX idx_rr_status (status),
     INDEX idx_rr_final_at (final_at),
