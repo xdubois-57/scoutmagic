@@ -88,9 +88,15 @@ class GroupRecipientResolver
      * their session refuses, and one whose child is in it in the public
      * year was never told.
      *
-     * **Each candidate year brings the Desk account its members have in
-     * THAT year**, besides the account their mail goes to now
-     * (accountIdForMember(), the latest record's). Desk may give a member
+     * **Every account of each member is a candidate** (#2015): the Desk
+     * account and the account of each confirmed secondary address
+     * (Core\Member\MemberAccountResolver::accountIdsForMembers()), not
+     * merely the first — a parent who signs in through their own address
+     * reads the group exactly as the Desk account does.
+     *
+     * **Each candidate year also brings the Desk account its members have in
+     * THAT year**, besides the accounts their addresses reach now (the
+     * latest record's). Desk may give a member
      * another address in the year being prepared than in the public one:
      * the latest record's account is then the new parent's, served the
      * public year in which it reaches nobody, and the parent whose address
@@ -131,43 +137,45 @@ class GroupRecipientResolver
     }
 
     /**
-     * The account behind $memberId — the one their mail goes to — when
-     * that account can open $group in its own authorization year AND
-     * $memberId is still in the group in that year; null otherwise, or
-     * when the member has no account.
+     * Every account behind $memberId that can open $group in its own
+     * authorization year AND for which $memberId is still in the group in
+     * that year; empty when none, or when the member has no account.
      *
-     * The audience of a mention and of a reaction (Service\GroupNotificationService::
-     * recipientsForMember()). It used to ask
+     * The audience of a mention (Service\GroupNotificationService::
+     * recipientsForMember()): a mention names a MEMBER, so each of their
+     * accounts is told (#2015) — the Desk one and the one of each confirmed
+     * secondary address — not the first alone. It used to ask
      * isCurrentMember() in the ACTOR's year, which during a transition
      * told a parent about a group their session refuses, and forgot one
      * it would open (issue #1539).
      *
-     * The account their mail goes to is asked first; when it fails, the
-     * Desk account the member has in each candidate year is asked next —
-     * the parent whose address the public year still carries, when Desk
-     * gave the year being prepared another one (see forGroup()).
+     * Besides the accounts their addresses reach now, the Desk account the
+     * member has in each candidate year is asked too — the parent whose
+     * address the public year still carries, when Desk gave the year being
+     * prepared another one (see forGroup()).
+     *
+     * @return list<int> ascending
      */
-    public function readerAccountForMember(DiscussionGroup $group, int $memberId, int $effectiveScoutYearId): ?int
+    public function readerAccountsForMember(DiscussionGroup $group, int $memberId, int $effectiveScoutYearId): array
     {
-        // The account their mail goes to first, then — as in forGroup() —
-        // the Desk account the member has in each year a reader can be
-        // served: the first of them that passes both tests is the one told.
-        $candidates = [$this->accountIdForMember($memberId)];
+        $candidates = $this->accountIdsForMember($memberId);
         foreach ($this->readerYearIds($effectiveScoutYearId) as $yearId) {
             $candidates[] = $this->deskAccountIdsInYear([$memberId], $yearId)[$memberId] ?? null;
         }
 
+        $readers = [];
         foreach (array_unique(array_filter($candidates, static fn(?int $id): bool => $id !== null)) as $accountId) {
             $yearId = $this->authorizationYearIdFor($accountId, $effectiveScoutYearId);
             if (
                 in_array($memberId, $this->memberIdsFor($group, $yearId), true)
                 && $this->accountsThatCanRead($group, $effectiveScoutYearId, [$accountId]) !== []
             ) {
-                return $accountId;
+                $readers[] = $accountId;
             }
         }
+        sort($readers);
 
-        return null;
+        return $readers;
     }
 
     /**
@@ -530,24 +538,14 @@ class GroupRecipientResolver
     }
 
     /**
-     * One member id to the account that reads their mail, or null when no
-     * account has ever been created for them (an animé with no login of
-     * their own — the common case for a young member, not an error).
-     */
-    public function accountIdForMember(int $memberId): ?int
-    {
-        return $this->accountIdsForMember($memberId)[0] ?? null;
-    }
-
-    /**
      * EVERY account that can log in as this member: their Desk address
      * first, then any confirmed secondary one — the same two sources, in
      * the same order, that login itself resolves (SECURITY.md §2).
      *
-     * accountIdForMember() above answers "where does their mail go" and
-     * takes the first; this answers "who could be sitting behind this
-     * membership", which is the question the moderator grant asks, since
-     * the flag names one login and a member can be reachable by several.
+     * It answers "who could be sitting behind this membership", which is
+     * the question every notification addressed to a member asks (#2015)
+     * and the one the moderator grant asks, since the flag names one login
+     * and a member can be reachable by several.
      *
      * @return int[] account ids, Desk address first
      */
@@ -693,9 +691,8 @@ class GroupRecipientResolver
     private function toRecipients(array $memberIds): array
     {
         $recipients = [];
-        foreach ($memberIds as $memberId) {
-            $accountId = $this->accountIdForMember($memberId);
-            if ($accountId !== null) {
+        foreach ($this->memberAccounts()->accountIdsForMembers($memberIds) as $memberId => $accountIds) {
+            foreach ($accountIds as $accountId) {
                 $recipients[] = ['userAccountId' => $accountId, 'memberId' => $memberId];
             }
         }

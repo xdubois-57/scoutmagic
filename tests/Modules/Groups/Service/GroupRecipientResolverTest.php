@@ -219,7 +219,7 @@ class GroupRecipientResolverTest extends TestCase
      * account while the member is in the group and that account can open
      * it; nobody for a member outside it, or one without an account.
      */
-    public function testReaderAccountForMemberIsTheAccountOfAMemberStillInTheGroup(): void
+    public function testReaderAccountsForMemberAreTheAccountsOfAMemberStillInTheGroup(): void
     {
         $inside = $this->memberInSection('INSIDE', 'inside@test.be');
         $outside = $this->memberWithAccount('OUTSIDE', 'outside@test.be');
@@ -227,11 +227,11 @@ class GroupRecipientResolverTest extends TestCase
 
         $resolver = $this->resolver();
         $this->assertSame(
-            $this->accountIdFor('inside@test.be'),
-            $resolver->readerAccountForMember($this->group(), $inside, $this->currentYearId)
+            [$this->accountIdFor('inside@test.be')],
+            $resolver->readerAccountsForMember($this->group(), $inside, $this->currentYearId)
         );
-        $this->assertNull($resolver->readerAccountForMember($this->group(), $outside, $this->currentYearId));
-        $this->assertNull($resolver->readerAccountForMember($this->group(), $noAccount, $this->currentYearId));
+        $this->assertSame([], $resolver->readerAccountsForMember($this->group(), $outside, $this->currentYearId));
+        $this->assertSame([], $resolver->readerAccountsForMember($this->group(), $noAccount, $this->currentYearId));
     }
 
     // ---- accounts that can still read (issue #1349) ----

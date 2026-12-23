@@ -241,13 +241,9 @@ class GroupNotificationService
 
         $this->send(
             self::TYPE_REACTION_RECEIVED,
-            // The author's two identities, not the member alone: a site
-            // admin's reply is signed with a borrowed member that is not
-            // in this group, and asking membership alone would tell them
-            // nothing about a reaction to their own words (issue #158,
-            // same fallback as recipientsForAuthorOf() above).
+            // The account that wrote the reply, as for a post
+            // (recipientsForAuthor()).
             fn(): array => $this->recipientsForAuthor(
-                $reply->authorMemberId,
                 $reply->authorUserAccountId,
                 $group,
                 $actorUserAccountId,
@@ -444,11 +440,8 @@ class GroupNotificationService
         return $item . ' de ce groupe a été ' . $verb . ' et attend votre relecture.';
     }
     /**
-     * The post's author as a recipient list, minus the actor — the
-     * group's own audience first, so an author who has since left is not
-     * notified about a group they can no longer open (the deep link would
-     * 404 for them). See recipientsForAuthor() for the one author that
-     * rule cannot describe.
+     * The post's author as a recipient list, minus the actor: the account
+     * that wrote it, when it can still open the group (recipientsForAuthor()).
      *
      * @return array<int, array{userAccountId: int, memberId: ?int}>
      */
@@ -459,7 +452,6 @@ class GroupNotificationService
         int $effectiveScoutYearId
     ): array {
         return $this->recipientsForAuthor(
-            $post->authorMemberId,
             $post->authorUserAccountId,
             $group,
             $actorUserAccountId,
@@ -468,64 +460,34 @@ class GroupNotificationService
     }
 
     /**
-     * An item's author as a recipient list, from the two identities every
-     * row in this module carries: the member whose membership opens the
-     * group, and the ACCOUNT that actually typed (schema.sql:168-176).
+     * An item's author as a recipient list: the ACCOUNT that typed it
+     * (schema.sql:168-176), never the account behind the membership it was
+     * signed with, nor another login of that member (#2015). A parent who
+     * answered under their child's membership is the one who reads « on a
+     * réagi à votre réponse », not whoever else reads the child's mail.
      *
-     * Membership is asked first and answers almost always — see
-     * recipientsForMember() for why it is the right question.
-     *
-     * The account is the fallback for the one case where it is not, and
-     * issue #158 is what it is for. A site admin posting in a group none
-     * of their own members belongs to signs the message with a BORROWED
-     * member (Service\GroupAccessService::authorMemberIdFor(), the
-     * fallback PR #152 added so the composer stops refusing them): a
-     * member of theirs, but one with no relation to this group. That
-     * member is not in the group's audience, so the membership question
-     * answers "nobody" and the author of the message was never told
-     * anyone had replied to it.
-     *
-     * The membership filter is not wrong — it is what stops an author who
-     * has LEFT the group being sent to a page that would 404 for them.
-     * Its reasoning simply does not hold for a site admin, who can open
-     * every group (Service\GroupAccessService::canRead()). So the
-     * fallback is exactly as wide as that: an account the group's own
-     * membership does not contain is notified only when it can still open
-     * the group, which today means only a site admin. An ordinary author
-     * who left is filtered out here as before.
-     *
-     * `memberId: null` because there is no membership to attach — the
-     * shape dispatch() already takes for a site admin (see
-     * GroupRecipientResolver::moderatorsFor()).
+     * That account is told only while it can still open the group, asked
+     * per account in its own authorization year as for a reply
+     * (GroupRecipientResolver::accountsThatCanRead()): an author who left
+     * the section is not sent to a page that would refuse them, and no
+     * other account of theirs is told in their place. A site admin who
+     * posted with a borrowed member (issue #158) can open every group, so
+     * keeps hearing about reactions to their own words. The actor is never
+     * told about their own reaction.
      *
      * @return array<int, array{userAccountId: int, memberId: ?int}>
      */
     private function recipientsForAuthor(
-        int $authorMemberId,
         int $authorUserAccountId,
         DiscussionGroup $group,
         int $actorUserAccountId,
         int $effectiveScoutYearId
     ): array {
-        $byMembership = $this->recipientsForMember(
-            $authorMemberId,
-            $group,
-            $actorUserAccountId,
-            $effectiveScoutYearId
-        );
-        if ($byMembership !== []) {
-            return $byMembership;
-        }
-
         if ($authorUserAccountId === $actorUserAccountId) {
             return [];
         }
 
-        if (!$this->recipientResolver->isSiteAdminAccount($authorUserAccountId)) {
-            return [];
-        }
-
-        return [['userAccountId' => $authorUserAccountId, 'memberId' => null]];
+        return $this->recipientResolver->accountsThatCanRead($group, $effectiveScoutYearId, [$authorUserAccountId]);
     }
 
     /**
@@ -552,12 +514,14 @@ class GroupNotificationService
         int $actorUserAccountId,
         int $effectiveScoutYearId
     ): array {
-        $accountId = $this->recipientResolver->readerAccountForMember($group, $memberId, $effectiveScoutYearId);
-        if ($accountId === null || $accountId === $actorUserAccountId) {
-            return [];
+        $recipients = [];
+        foreach ($this->recipientResolver->readerAccountsForMember($group, $memberId, $effectiveScoutYearId) as $id) {
+            if ($id !== $actorUserAccountId) {
+                $recipients[] = ['userAccountId' => $id, 'memberId' => $memberId];
+            }
         }
 
-        return [['userAccountId' => $accountId, 'memberId' => $memberId]];
+        return $recipients;
     }
 
     /**
