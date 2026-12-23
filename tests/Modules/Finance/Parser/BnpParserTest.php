@@ -285,6 +285,29 @@ class BnpParserTest extends TestCase
     }
 
     /**
+     * On a row where the bank wrote no reference, the only one in
+     * « Détails » is the payer's: it must not become the key, or a payer
+     * repeating a reference already on the account is set aside as a
+     * duplicate. The row falls back to its own hash.
+     */
+    public function testAReferenceOnlyThePayerWroteFallsBackToTheRowsHash(): void
+    {
+        $path = $this->writeCsv([
+            ['2026-', '02/12/2026', '02/12/2026', '150,00', 'EUR', 'BE00000000000001', 'Virement', '', 'Payeur',
+             'CAMP REFERENCE BANQUE : 2612010000001',
+             'VIREMENT COMMUNICATION : CAMP REFERENCE BANQUE : 2612010000001',
+             'Accepté', ''],
+        ]);
+
+        $reference = (new BnpParser())->parse($path)[0]->bankReference;
+
+        $this->assertNotSame('2612010000001', $reference);
+        $this->assertStringStartsWith('bnp-', $reference);
+
+        unlink($path);
+    }
+
+    /**
      * @return array<string, array{string}>
      */
     public static function payerWrittenLabels(): array

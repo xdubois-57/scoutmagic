@@ -144,7 +144,7 @@ final class BnpParser implements BankStatementParserInterface
 
             $lines[] = new StatementLine(
                 accountIban: $accountIban,
-                bankReference: $this->extractBankReference((string) ($row[self::COL_DETAILS] ?? '')),
+                bankReference: $this->extractBankReference((string) ($row[self::COL_DETAILS] ?? ''), $communication),
                 transactionDate: $date,
                 amount: $amount,
                 label: $label,
@@ -296,10 +296,17 @@ final class BnpParser implements BankStatementParserInterface
      * bare label « REFERENCE BANQUE : » made the scan capture the next
      * word — « REFERENCE », the start of the bank's own marker — and step
      * over that marker, so every such payer got the same constant key.
+     *
+     * The bank wrote a reference only if « Détails » holds more of these
+     * labels than the payer's own « Communication » does: on a row where
+     * the bank wrote none, the last one is the payer's, and the row falls
+     * back to its hash instead.
      */
-    private function extractBankReference(string $details): string
+    private function extractBankReference(string $details, string $communication): string
     {
-        if (preg_match_all('/REFERENCE BANQUE\s*:\s*(\d+)/u', $details, $matches) > 0) {
+        $labels = '/REFERENCE\s*BANQUE/iu';
+        $writtenByBank = preg_match_all($labels, $details) > preg_match_all($labels, $communication);
+        if ($writtenByBank && preg_match_all('/REFERENCE BANQUE\s*:\s*(\d+)/u', $details, $matches) > 0) {
             return $matches[1][array_key_last($matches[1])];
         }
 
