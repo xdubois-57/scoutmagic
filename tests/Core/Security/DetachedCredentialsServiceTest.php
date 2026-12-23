@@ -111,6 +111,26 @@ final class DetachedCredentialsServiceTest extends TestCase
         $this->assertStringNotContainsString(self::ADDRESS, (string) $entries[0]['context']);
     }
 
+    /** The line must not say a password went when there was none. */
+    public function testTheJournalClaimsNoPasswordForAnAccountThatHadNone(): void
+    {
+        $this->accounts->clearPassword($this->accountId);
+        $this->import('2026-09-20 10:00:00');
+        $this->runOn('2026-10-01');
+
+        $this->assertSame(1, $this->runOn('2026-10-31'));
+
+        $entries = array_values(array_filter(
+            (new JournalRepository($this->pdo))->search(),
+            static fn(array $entry): bool => $entry['event_type'] === 'account_accesses_revoked'
+        ));
+        $this->assertCount(1, $entries);
+        $context = (array) json_decode((string) $entries[0]['context'], true);
+        $this->assertFalse($context['password_removed']);
+        $this->assertCount(1, $context['passkey_ids']);
+        $this->assertStringNotContainsStringIgnoringCase('mot de passe', (string) $entries[0]['description']);
+    }
+
     /** A mark older than the import does not shorten what the import gives. */
     public function testTheDelayAlsoRunsFromTheFirstImport(): void
     {

@@ -150,8 +150,8 @@ final class AccountAccessRevoker
                 $reason === self::REASON_PASSWORD_RESET =>
                     'Clés numériques et appareils retirés lors d\'une réinitialisation du mot de passe',
                 $reason === self::REASON_NO_MEMBER =>
-                    'Mot de passe, clés numériques et appareils retirés : l\'adresse du compte n\'est plus celle '
-                        . 'd\'aucun membre',
+                    // Which ones is in the context: an account may have held a single one.
+                    'Moyens de connexion retirés : l\'adresse du compte n\'est plus celle d\'aucun membre',
                 $passwordRemoved =>
                     'Déconnexion partout : sessions, clés numériques, appareils et mot de passe retirés',
                 default => 'Déconnexion partout : sessions, clés numériques et appareils retirés',
