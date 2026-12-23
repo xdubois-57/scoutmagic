@@ -28,6 +28,8 @@
     color            -- string|null, the section's colour dot (sections only)
     badges           -- string[], optional badges after the name
     visibility       -- 'public'|'chief'|'admin'
+    is_section       -- bool, a section calendar is never offered 'admin'
+                        (issue #2034); one already set so shows it, disabled
     edit_role_min    -- 'chief'|'admin'
     edit_chief_label -- the wording of the 'chief' option ("ses animateurs"
                         on a section calendar, "les animateurs" elsewhere)
@@ -46,6 +48,16 @@
             <span class="badge text-bg-secondary">{{ badge }}</span>
         {% endfor %}
     </div>
+    {% set section_calendar = is_section|default(false) %}
+    {% set visibility_options = [
+        { value: 'public', label: 'Tous', selected: visibility == 'public' },
+        { value: 'chief', label: 'Les animateurs', selected: visibility == 'chief' },
+    ] %}
+    {% if not section_calendar or visibility == 'admin' %}
+        {% set visibility_options = visibility_options|merge([
+            { value: 'admin', label: "Les chefs d'unité", selected: visibility == 'admin', disabled: section_calendar },
+        ]) %}
+    {% endif %}
     <div class="row g-2">
         <div class="col-12 col-sm-6">
             {% include 'partials/form_field.html.twig' with {
@@ -54,11 +66,11 @@
                 control_class_extra: 'visibility-select',
                 data: { 'calendar-id': calendar_id },
                 label_suffix: ' — ' ~ name,
-                options: [
-                    { value: 'public', label: 'Tous', selected: visibility == 'public' },
-                    { value: 'chief', label: 'Les animateurs', selected: visibility == 'chief' },
-                    { value: 'admin', label: "Les chefs d'unité", selected: visibility == 'admin' },
-                ],
+                options: visibility_options,
+                help: section_calendar and visibility == 'admin'
+                    ? "« Les chefs d'unité » n'est plus proposé pour un calendrier de section. Cet ancien réglage reste "
+                        ~ "en place tant que vous ne choisissez pas une autre visibilité."
+                    : null,
             } only %}
         </div>
         <div class="col-12 col-sm-6">

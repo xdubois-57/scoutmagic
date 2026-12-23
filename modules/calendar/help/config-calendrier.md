@@ -22,10 +22,12 @@ d'office. Chacun porte deux réglages : l'un pour la lecture, l'autre
 pour l'écriture.
 
 « Vu par » dit qui consulte le calendrier : **tous** (y compris les
-familles et les visiteurs), **les animateurs** (l'encadrement) ou
-**les chefs d'unité** (le Staff d'Unité). Les calendriers des sections
-d'animés naissent vus par tous ; ceux du Staff d'U et des branches
-aînées, réservés à l'encadrement.
+familles et les visiteurs), **les animateurs** (l'encadrement) ou,
+pour un calendrier supplémentaire seulement, **les chefs d'unité**.
+Un calendrier de section ne peut pas leur être réservé : ses
+animateurs voient ses évènements dans les présences. Les calendriers
+des sections d'animés naissent vus par tous ; ceux du Staff d'U et des
+branches aînées, réservés à l'encadrement.
 
 « Modifié par » dit qui y encode des activités : **ses animateurs**,
 le réglage d'origine, ou **les chefs d'unité**. Sur un calendrier de
@@ -40,9 +42,8 @@ pas confier la modification à des personnes qui ne voient pas le
 calendrier. Restreindre « Vu par » aux chefs d'unité remonte donc
 « Modifié par » avec lui ; l'inverse est refusé avec un message.
 
-Les deux se règlent de la même façon pour un calendrier de section et
-pour un calendrier supplémentaire, et **s'enregistrent dès que vous
-les changez** : pas de bouton « Enregistrer », un message confirme.
+Les deux **s'enregistrent dès que vous les changez** : pas de bouton
+« Enregistrer », un message confirme.
 
 ## Les valeurs par défaut
 

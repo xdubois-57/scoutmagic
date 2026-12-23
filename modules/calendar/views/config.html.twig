@@ -118,8 +118,8 @@
         Les deux réglages répondent à deux questions différentes&nbsp;: <strong>qui voit</strong> le calendrier, et
         <strong>qui peut y modifier les évènements</strong>. Un calendrier de section n'est de toute façon modifiable
         que par les animateurs de cette section&nbsp;; le second réglage permet de le réserver aux chefs d'unité.
-        Un calendrier ne peut pas être modifiable par un rôle qui ne le voit pas&nbsp;: réservé aux chefs d'unité, un
-        calendrier de section est caché aux animateurs, ceux de sa section compris.
+        En revanche, un calendrier de section ne peut pas être réservé en lecture aux chefs d'unité&nbsp;: les
+        animateurs de la section voient ses évènements dans les présences.
         Chaque changement est enregistré immédiatement&nbsp;: il n'y a pas de bouton «&nbsp;Enregistrer&nbsp;».
     </p>
     <div class="d-flex flex-column gap-2 mb-4">
@@ -132,6 +132,7 @@
                 visibility: item.calendar.visibility,
                 edit_role_min: item.calendar.editRoleMin,
                 edit_chief_label: 'Ses animateurs',
+                is_section: true,
             } only %}{% endembed %}
         {% else %}
             {% include 'partials/empty_state.html.twig' with {

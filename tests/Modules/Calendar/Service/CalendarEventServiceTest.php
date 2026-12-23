@@ -457,6 +457,17 @@ class CalendarEventServiceTest extends TestCase
         $this->assertContains($theirsCalendar, $viewable, 'narrowing the WRITE must never narrow the READ');
     }
 
+    /** As a calendar reserved before issue #2034 is stored: written by the repository. */
+    private function reserveToTheChefsDUnite(int $calendarId): void
+    {
+        $repository = new CalendarRepository(
+            $this->pdo,
+            new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        );
+        $repository->updateVisibility($calendarId, Calendar::VISIBILITY_ADMIN);
+        $repository->updateEditRoleMin($calendarId, Calendar::EDIT_ROLE_ADMIN);
+    }
+
     /**
      * Maintainer's decision on #1928: a section calendar set to « Les chefs
      * d'unité » is hidden from the animateurs, its own section's included;
@@ -467,7 +478,8 @@ class CalendarEventServiceTest extends TestCase
     {
         [$sectionId, $calendarId] = $this->createSectionWithCalendar('BAL01', 'Baladins', 10);
         [, $openCalendarId] = $this->createSectionWithCalendar('ECL01', 'Éclaireurs', 30);
-        $this->calendarService->updateVisibility($calendarId, Calendar::VISIBILITY_ADMIN);
+        // A calendar set so before issue #2034 keeps it; the service no longer offers it.
+        $this->reserveToTheChefsDUnite($calendarId);
 
         $ids = static fn(array $calendars): array => array_map(static fn(Calendar $c) => $c->id, $calendars);
 
@@ -481,7 +493,8 @@ class CalendarEventServiceTest extends TestCase
     public function testAnAnimateurCannotWriteInAHiddenSectionCalendarEvenOfTheirOwnSection(): void
     {
         [$sectionId, $calendarId] = $this->createSectionWithCalendar('BAL01', 'Baladins', 10);
-        $this->calendarService->updateVisibility($calendarId, Calendar::VISIBILITY_ADMIN);
+        // A calendar set so before issue #2034 keeps it; the service no longer offers it.
+        $this->reserveToTheChefsDUnite($calendarId);
 
         $this->expectException(CalendarException::class);
         $this->service->createEvent(
