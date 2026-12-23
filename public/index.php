@@ -14098,8 +14098,7 @@ if ($isEnabled('rental')) {
     // IT-05): its managers with an account, the Staff d'U when none.
     $rentalManagerRecipients = new \Modules\Rental\Service\ManagerRecipientResolver(
         $rentalManagerRepository,
-        $memberYearRepo,
-        $userAccountRepo,
+        $memberAccountResolver,
         $journalService,
         \Modules\Rental\Service\ManagerRecipientResolver::unitStaffOfTheCurrentYear(
             new \Core\Member\Repository\SectionRepository($connection),

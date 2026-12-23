@@ -148,6 +148,16 @@ class RentalReminderServiceTest extends TestCase
         return $service;
     }
 
+    /** Every account of a member, as production resolves it (#2015). */
+    private function memberAccounts(): \Core\Member\MemberAccountResolver
+    {
+        return new \Core\Member\MemberAccountResolver(
+            new MemberYearRepository($this->pdo),
+            new \Core\Member\MemberEmailRepository($this->pdo, $this->encryption),
+            new UserAccountRepository($this->pdo, $this->encryption)
+        );
+    }
+
     private function service(
         ?\Core\Notification\NotificationService $notifications = null,
         ?\Modules\Rental\Service\RentalBookingMailService $mail = null
@@ -159,8 +169,7 @@ class RentalReminderServiceTest extends TestCase
             $this->complianceService,
             $this->reminderRepository,
             new ReminderPlanner(),
-            new MemberYearRepository($this->pdo),
-            new UserAccountRepository($this->pdo, $this->encryption),
+            $this->memberAccounts(),
             new JournalService(new JournalRepository($this->pdo)),
             $notifications,
             null,
@@ -188,8 +197,7 @@ class RentalReminderServiceTest extends TestCase
             $this->complianceService,
             $this->reminderRepository,
             new ReminderPlanner(),
-            new MemberYearRepository($this->pdo),
-            new UserAccountRepository($this->pdo, $this->encryption),
+            $this->memberAccounts(),
             $journal,
             mailService: $mail,
             managerService: new \Modules\Rental\Service\RentalManagerService(
@@ -219,8 +227,7 @@ class RentalReminderServiceTest extends TestCase
             $this->complianceService,
             $this->reminderRepository,
             new ReminderPlanner(),
-            new MemberYearRepository($this->pdo),
-            new UserAccountRepository($this->pdo, $this->encryption),
+            $this->memberAccounts(),
             new JournalService(new JournalRepository($this->pdo)),
             $notifications,
             null,
@@ -410,8 +417,7 @@ class RentalReminderServiceTest extends TestCase
             $this->complianceService,
             $this->reminderRepository,
             new ReminderPlanner(),
-            new MemberYearRepository($this->pdo),
-            new UserAccountRepository($this->pdo, $this->encryption),
+            $this->memberAccounts(),
             new JournalService(new JournalRepository($this->pdo)),
             $this->notificationService(),
             stayService: $stay,
@@ -517,8 +523,7 @@ class RentalReminderServiceTest extends TestCase
             $this->complianceService,
             $this->reminderRepository,
             new ReminderPlanner(),
-            new MemberYearRepository($this->pdo),
-            new UserAccountRepository($this->pdo, $this->encryption),
+            $this->memberAccounts(),
             new JournalService(new JournalRepository($this->pdo)),
             mailService: $this->mailService(),
             managerService: $managers,
@@ -586,14 +591,12 @@ class RentalReminderServiceTest extends TestCase
             $this->complianceService,
             $this->reminderRepository,
             new ReminderPlanner(),
-            new MemberYearRepository($this->pdo),
-            new UserAccountRepository($this->pdo, $this->encryption),
+            $this->memberAccounts(),
             new JournalService(new JournalRepository($this->pdo)),
             $this->notificationService(),
             recipientResolver: new \Modules\Rental\Service\ManagerRecipientResolver(
                 $this->managerRepository,
-                new MemberYearRepository($this->pdo),
-                new UserAccountRepository($this->pdo, $this->encryption),
+                $this->memberAccounts(),
                 new JournalService(new JournalRepository($this->pdo)),
                 static fn(): array => [$staffMember]
             )
@@ -627,8 +630,7 @@ class RentalReminderServiceTest extends TestCase
             $this->complianceService,
             $this->reminderRepository,
             new ReminderPlanner(),
-            new MemberYearRepository($this->pdo),
-            new UserAccountRepository($this->pdo, $this->encryption),
+            $this->memberAccounts(),
             new JournalService(new JournalRepository($this->pdo)),
             $this->notificationService(),
             documentService: $this->createStub(\Modules\Rental\Service\RentalDocumentService::class),
@@ -699,8 +701,7 @@ class RentalReminderServiceTest extends TestCase
                 $this->complianceService,
                 $this->reminderRepository,
                 new ReminderPlanner(),
-                new MemberYearRepository($this->pdo),
-                new UserAccountRepository($this->pdo, $this->encryption),
+                $this->memberAccounts(),
                 new JournalService(new JournalRepository($this->pdo)),
                 $this->notificationService(),
                 documentService: $documents,

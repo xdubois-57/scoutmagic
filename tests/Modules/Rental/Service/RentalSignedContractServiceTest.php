@@ -2336,8 +2336,11 @@ class RentalSignedContractServiceTest extends TestCase
             ]);
         $resolver = new \Modules\Rental\Service\ManagerRecipientResolver(
             $managers,
-            new \Core\Import\MemberYearRepository($this->pdo),
-            new UserAccountRepository($this->pdo, $this->encryption),
+            new \Core\Member\MemberAccountResolver(
+                new \Core\Import\MemberYearRepository($this->pdo),
+                new \Core\Member\MemberEmailRepository($this->pdo, $this->encryption),
+                new UserAccountRepository($this->pdo, $this->encryption)
+            ),
             $this->journal
         );
         $this->assertCount(1, $resolver->recipientsFor($this->assetId, 'test'), 'the premise: one manager to tell');
@@ -2391,8 +2394,11 @@ class RentalSignedContractServiceTest extends TestCase
             ]);
         $resolver = new \Modules\Rental\Service\ManagerRecipientResolver(
             $managers,
-            new \Core\Import\MemberYearRepository($this->pdo),
-            new UserAccountRepository($this->pdo, $this->encryption),
+            new \Core\Member\MemberAccountResolver(
+                new \Core\Import\MemberYearRepository($this->pdo),
+                new \Core\Member\MemberEmailRepository($this->pdo, $this->encryption),
+                new UserAccountRepository($this->pdo, $this->encryption)
+            ),
             $this->journal
         );
         $failingRepository = new class ($this->pdo) extends \Core\Journal\JournalRepository {

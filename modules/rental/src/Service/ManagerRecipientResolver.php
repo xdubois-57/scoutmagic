@@ -11,9 +11,9 @@ namespace Modules\Rental\Service;
 use Core\Config\ScoutYearService;
 use Core\Import\MemberYearRepository;
 use Core\Journal\JournalService;
+use Core\Member\MemberAccountResolver;
 use Core\Member\Repository\SectionRepository;
 use Core\Member\UnitStaffSectionService;
-use Core\Security\UserAccountRepository;
 use Modules\Rental\Repository\RentalAssetManagerRepository;
 
 /**
@@ -26,6 +26,14 @@ use Modules\Rental\Repository\RentalAssetManagerRepository;
  * asset can be reached** — no active manager, or none with an account — the
  * Staff d'U members of the current year who have an account are told
  * instead, and the journal says so; a request must never land nowhere.
+ *
+ * **A manager is a member, so every account of theirs is told** (#2015):
+ * their Desk address and each confirmed secondary address they added
+ * (Core\Member\MemberAccountResolver), not the Desk address alone. A
+ * manager who signs in only through a secondary address is reachable. An
+ * account linked to two managers — or to a manager and a Staff d'U member —
+ * is told once. A super-administrator is told as the account of a manager
+ * or of a Staff d'U member, never for being one.
  *
  * The journal carries ids and counts only, never a name or an address.
  *
@@ -46,8 +54,7 @@ final class ManagerRecipientResolver
      */
     public function __construct(
         private RentalAssetManagerRepository $managerRepository,
-        private MemberYearRepository $memberYearRepository,
-        private UserAccountRepository $userAccountRepository,
+        private MemberAccountResolver $memberAccounts,
         private JournalService $journal,
         private ?\Closure $unitStaffMemberIds = null
     ) {
@@ -151,7 +158,7 @@ final class ManagerRecipientResolver
         foreach ($this->managerRepository->findAllByAsset($assetId, false) as $manager) {
             if (!$manager->isActive) {
                 $reasons[$manager->memberId] = self::REASON_INACTIVE;
-            } elseif ($this->accountIdOf($manager->memberId) === null) {
+            } elseif ($this->memberAccounts->accountIdsForMember($manager->memberId) === []) {
                 $reasons[$manager->memberId] = self::REASON_NO_ACCOUNT;
             }
         }
@@ -171,8 +178,9 @@ final class ManagerRecipientResolver
     }
 
     /**
-     * A member with no account is skipped rather than guessed at: there is
-     * no notification to deliver to somebody who has never logged in.
+     * Every account of each member, once each. A member with no account is
+     * skipped rather than guessed at: there is no notification to deliver
+     * to an address that never logged in, and none is created for it.
      *
      * @param int[] $memberIds
      * @return list<array{userAccountId: int, memberId: ?int}>
@@ -180,23 +188,13 @@ final class ManagerRecipientResolver
     private function accountsOf(array $memberIds): array
     {
         $recipients = [];
-        foreach ($memberIds as $memberId) {
-            $accountId = $this->accountIdOf($memberId);
-            if ($accountId !== null) {
+        $accountsByMember = $this->memberAccounts->accountIdsForMembers($memberIds);
+        foreach (array_values(array_unique($memberIds)) as $memberId) {
+            foreach ($accountsByMember[$memberId] ?? [] as $accountId) {
                 $recipients[$accountId] ??= ['userAccountId' => $accountId, 'memberId' => $memberId];
             }
         }
 
         return array_values($recipients);
-    }
-
-    private function accountIdOf(int $memberId): ?int
-    {
-        $blindIndex = $this->memberYearRepository->findMostRecentEmailBlindIndexForMember($memberId);
-        if ($blindIndex === null || $blindIndex === '') {
-            return null;
-        }
-
-        return $this->userAccountRepository->findByBlindIndex($blindIndex)?->id;
     }
 }

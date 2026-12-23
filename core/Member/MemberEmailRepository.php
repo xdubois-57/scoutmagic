@@ -287,6 +287,55 @@ class MemberEmailRepository
     }
 
     /**
+     * The batched twin of findValidBlindIndexesByMember(): the login blind
+     * index of every confirmed secondary address of each of these members,
+     * oldest first, derived the same way (from the decrypted address).
+     *
+     * @param int[] $memberIds
+     * @return array<int, list<string>> member id => blind indexes
+     */
+    public function findValidBlindIndexesByMemberIds(array $memberIds): array
+    {
+        $indexes = [];
+        foreach ($this->findValidByMemberIds($memberIds) as $memberId => $emails) {
+            foreach ($emails as $email) {
+                $indexes[$memberId][] = $this->encryption->blindIndex(strtolower(trim($email->email)), 'email');
+            }
+        }
+
+        return $indexes;
+    }
+
+    /**
+     * The batched twin of isBlindIndexInactiveForMember(): every (member,
+     * address) pair of these members that is explicitly inactive.
+     *
+     * @param int[] $memberIds
+     * @return array<int, list<string>> member id => inactive blind indexes
+     */
+    public function findInactiveBlindIndexesByMemberIds(array $memberIds): array
+    {
+        $memberIds = array_values(array_unique(array_map('intval', $memberIds)));
+        if ($memberIds === []) {
+            return [];
+        }
+
+        $placeholders = implode(',', array_fill(0, count($memberIds), '?'));
+        $stmt = $this->pdo->prepare(
+            "SELECT member_id, email_blind_index FROM member_emails
+             WHERE member_id IN ($placeholders) AND status = 'inactive'"
+        );
+        $stmt->execute($memberIds);
+
+        $indexes = [];
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $indexes[(int) $row['member_id']][] = (string) $row['email_blind_index'];
+        }
+
+        return $indexes;
+    }
+
+    /**
      * Whether this exact (member, address) pair is explicitly inactive.
      * RoleResolver excludes it for login; group-mail opt-outs never set
      * this status. Pure blind-index lookup, no decryption needed.

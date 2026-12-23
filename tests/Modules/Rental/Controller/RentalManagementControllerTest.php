@@ -351,8 +351,11 @@ class RentalManagementControllerTest extends TestCase
             // The overview warns when nobody on the asset can be told (#708, IT-05).
             new \Modules\Rental\Service\ManagerRecipientResolver(
                 $this->managerRepository,
-                new \Core\Import\MemberYearRepository($this->pdo),
-                new \Core\Security\UserAccountRepository($this->pdo, $this->encryption),
+                new \Core\Member\MemberAccountResolver(
+                    new \Core\Import\MemberYearRepository($this->pdo),
+                    new \Core\Member\MemberEmailRepository($this->pdo, $this->encryption),
+                    new \Core\Security\UserAccountRepository($this->pdo, $this->encryption)
+                ),
                 $journal
             ),
             // Dates the conditions on the Gabarits list (#708, IT-10).

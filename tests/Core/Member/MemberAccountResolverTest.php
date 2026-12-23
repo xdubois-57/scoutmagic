@@ -106,6 +106,54 @@ final class MemberAccountResolverTest extends TestCase
     }
 
     /**
+     * A Desk address the member's record marks inactive does not sign in as
+     * that member (Core\Security\RoleResolver), so it is not told about them
+     * either (#2015); their confirmed secondary address still is.
+     */
+    public function testADeskAddressMarkedInactiveForTheMemberIsNotTheirs(): void
+    {
+        $this->accounts->create('former@test.com');
+        $kept = $this->accounts->create('own@test.com')->id;
+        $member = $this->member([$this->currentYear => 'former@test.com']);
+        $this->address($member, 'former@test.com', MemberEmail::SOURCE_DESK, MemberEmail::STATUS_INACTIVE);
+        $this->address($member, 'own@test.com', MemberEmail::SOURCE_MANUAL, MemberEmail::STATUS_VALID);
+
+        $this->assertSame([$kept], $this->resolver->accountIdsForMember($member));
+        $this->assertSame([$member => [$kept]], $this->resolver->accountIdsForMembers([$member]));
+    }
+
+    /**
+     * The batched answer is the singular one, member by member: Desk first,
+     * then each confirmed secondary address; a pending one, or a member with
+     * no account, gives nothing; an account two members share is listed
+     * under each.
+     */
+    public function testTheBatchedAnswerIsTheSingularOneForEachMember(): void
+    {
+        $desk = $this->accounts->create('desk@test.com')->id;
+        $second = $this->accounts->create('second@test.com')->id;
+        $this->accounts->create('pending@test.com');
+        $both = $this->member([$this->currentYear => 'desk@test.com']);
+        $this->address($both, 'second@test.com', MemberEmail::SOURCE_MANUAL, MemberEmail::STATUS_VALID);
+        $this->address($both, 'pending@test.com', MemberEmail::SOURCE_MANUAL, MemberEmail::STATUS_PENDING);
+        $sibling = $this->member([$this->currentYear => 'desk@test.com']);
+        $nobody = $this->member([$this->currentYear => 'no-account@test.com']);
+
+        $batched = $this->resolver->accountIdsForMembers([$both, $sibling, $nobody, $both]);
+
+        $this->assertSame([$both => [$desk, $second], $sibling => [$desk]], $batched);
+        foreach ([$both, $sibling, $nobody] as $member) {
+            $this->assertSame($this->resolver->accountIdsForMember($member), $batched[$member] ?? []);
+        }
+        $this->assertSame([], $this->resolver->accountIdsForMembers([]));
+    }
+
+    private function address(int $member, string $email, string $source, string $status): void
+    {
+        $this->secondary->create($member, $email, $source, $status, null, null);
+    }
+
+    /**
      * @param array<int, string|null> $addressByYear scout year id => Desk address
      */
     private function member(array $addressByYear): int
