@@ -40,6 +40,7 @@
                         <div class="small text-body-secondary">
                             {{ item.state }}
                             {% if item.since %} · version en vigueur depuis le {{ item.since|date_fr }}{% endif %}
+                            {% if item.has_previous|default(false) %} · version précédente conservée{% endif %}
                         </div>
                     {% endblock %}
                     {% block item_edit %}

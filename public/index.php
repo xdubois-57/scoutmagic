@@ -10633,10 +10633,18 @@ if ($isEnabled('mass_mail')) {
     $massMailAudienceRepo = new \Modules\MassMail\Repository\AudienceRepository($pdo, $encryptionService);
     $massMailSuppressedRepo = new \Modules\MassMail\Repository\SuppressedAddressRepository($pdo);
     $massMailMergeRenderer = new \Modules\MassMail\Service\MergeRenderer();
+    // The sections an animateur may target and see the mailings of are the
+    // ones they STAFF — the core's role-filtered resolution, never « any
+    // function » of a linked member (issue #1105) — in the authorization year.
+    $massMailAccessService = new \Modules\MassMail\Service\MassMailAccessService(
+        $sectionStaffAuthorizationService,
+        $scoutYearResolver
+    );
     $massMailAudienceImportService = new \Modules\MassMail\Service\AudienceImportService(
         $massMailAudienceRepo,
         $massMailResolutionRepo,
-        $journalService
+        $journalService,
+        $massMailAccessService
     );
 
     // No registration module here (this block runs whether or not it is
@@ -10686,13 +10694,6 @@ if ($isEnabled('mass_mail')) {
         new \Modules\MassMail\Service\MailingListBadgeUsageService($massMailBlockRepo)
     );
 
-    // The sections an animateur may target and see the mailings of are the
-    // ones they STAFF — the core's role-filtered resolution, never « any
-    // function » of a linked member (issue #1105) — in the authorization year.
-    $massMailAccessService = new \Modules\MassMail\Service\MassMailAccessService(
-        $sectionStaffAuthorizationService,
-        $scoutYearResolver
-    );
     $massMailService = new \Modules\MassMail\Service\MassMailService(
         $massMailEmailRepo,
         $massMailDeliveryRepo,
@@ -13950,7 +13951,8 @@ if ($isEnabled('registration')) {
                 new \Modules\MassMail\Service\AudienceImportService(
                     new \Modules\MassMail\Repository\AudienceRepository($pdo, $encryptionService),
                     new \Modules\MassMail\Repository\MemberResolutionRepository($pdo, $encryptionService),
-                    $journalService
+                    $journalService,
+                    $massMailAccessService
                 ),
                 $massMailListBlockService
             )
@@ -14347,7 +14349,9 @@ if ($isEnabled('rental')) {
         // accepted with the request (#708, IT-16).
         $rentalConditionsService,
         // ...and the account the renter pays on (issue #977).
-        $rentalPaymentService
+        $rentalPaymentService,
+        // ...and the previous wording of a template (issue #1921).
+        new \Modules\Rental\Repository\RentalTemplateVersionRepository($pdo)
     );
     $rentalStayRepository = new \Modules\Rental\Repository\RentalStayRepository(
         $pdo,
@@ -14495,7 +14499,10 @@ if ($isEnabled('rental')) {
         // ...and a damage still assessed a month after the departure (#980).
         $rentalStayRepository,
         // ...and an automatic hold over a long stay nobody answered (#1114).
-        $rentalBookingRepository
+        $rentalBookingRepository,
+        // ...and a template stating another IBAN than the account (#1921).
+        $editableContentService,
+        $rentalPaymentService
     );
 
     // Its documents follow the same rule as a booking's: readable only by
