@@ -81,13 +81,18 @@ final class DetachedCredentialsService
 
         $now = $this->now ?? AppClock::now();
         $limit = $now->modify('-' . self::GRACE_DAYS . ' days');
-        $followed = $this->previousPassIsRecent($now);
+        if (!$this->previousPassIsRecent($now)) {
+            // In one statement, before anything is judged: either every
+            // delay starts over, or the pass stops here and the next one
+            // still sees the gap.
+            $this->accounts->clearUnreferencedSince();
+        }
         $this->accounts->clearUnreferencedSinceOfSuperAdmins();
         $retired = 0;
         $failure = null;
         foreach ($this->accounts->findHoldingCredentials() as $account) {
             try {
-                $retired += $this->handle($account, $years, $now, $limit, $firstImport <= $limit, $followed) ? 1 : 0;
+                $retired += $this->handle($account, $years, $now, $limit, $firstImport <= $limit) ? 1 : 0;
             } catch (\Throwable $error) {
                 $failure ??= $error;
             }
@@ -128,8 +133,7 @@ final class DetachedCredentialsService
         AuthorizationYears $years,
         \DateTimeImmutable $now,
         \DateTimeImmutable $limit,
-        bool $importIsOldEnough,
-        bool $followed
+        bool $importIsOldEnough
     ): bool {
         if ($this->roleResolver->addressReachesAMember($account['email_blind_index'], $years)) {
             if ($account['unreferenced_since'] !== null) {
@@ -140,7 +144,7 @@ final class DetachedCredentialsService
         }
 
         $since = DateInput::fromStorage($account['unreferenced_since'], AppClock::zone());
-        if ($since === null || !$followed) {
+        if ($since === null) {
             $this->accounts->setUnreferencedSince($account['id'], $now);
 
             return false;
@@ -151,6 +155,16 @@ final class DetachedCredentialsService
 
         $this->pdo->beginTransaction();
         try {
+            // Asked again, the account's row held: a right granted or an
+            // import finished since the list was read keeps everything.
+            if (
+                !$this->accounts->lockUnlessSuperAdmin($account['id'])
+                || $this->roleResolver->addressReachesAMember($account['email_blind_index'], $years)
+            ) {
+                $this->pdo->rollBack();
+
+                return false;
+            }
             $this->revoker->revoke(
                 $account['id'],
                 [],

@@ -134,8 +134,11 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                 RetentionRule::fixed(
                     DetachedCredentialsService::GRACE_DAYS,
                     RetentionUnit::Days,
-                    'Tant que le compte existe et que son adresse est celle d\'un membre ; supprimés {duration} au '
-                        . 'plus tôt après qu\'elle a cessé de l\'être, sauf pour un administrateur du site.'
+                    'Tant que le compte existe et que son adresse est celle d\'un membre. {duration} au plus tôt '
+                        . 'après que le site a constaté qu\'elle ne l\'est plus, le mot de passe et les clés sont '
+                        . 'supprimés et les mots de passe d\'appareil révoqués : ils n\'ouvrent plus rien, mais leur '
+                        . 'empreinte et le nom de l\'appareil restent avec le compte. Sauf pour un administrateur '
+                        . 'du site.'
                 )
             ),
             new ProcessingDeclaration(

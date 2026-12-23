@@ -88,13 +88,11 @@ final class PasskeyVerifyThrottle
         $since = (new \DateTimeImmutable('-' . LoginRequestThrottleJournal::WINDOW_SECONDS . ' seconds'))
             ->format('Y-m-d H:i:s');
 
-        if ($this->attempts->countSince($sourceHash, $formKey, $since) >= $ceiling) {
+        if (!$this->attempts->admit($sourceHash, $formKey, $since, $ceiling)) {
             $this->report($sourceHash);
 
             return false;
         }
-
-        $this->attempts->record($sourceHash, $formKey);
 
         return true;
     }

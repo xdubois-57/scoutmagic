@@ -15,7 +15,6 @@ use Core\ScoutYear\AuthorizationYears;
 use Core\ScoutYear\AuthorizationYearService;
 use Core\Security\Role;
 use Core\Security\RoleResolver;
-use Core\Security\UserAccount;
 use Core\Security\UserAccountRepository;
 use Modules\Calendar\Api\VirtualEventViewer;
 use Modules\Calendar\Repository\CalendarEvent;
@@ -121,9 +120,11 @@ class PersonalFeedService
      * question for it: it is asked here, on every fetch (issue #2043). A
      * deactivated account gets nothing — its role alone would still say
      * `superadmin`. An account whose address reaches no member any more
-     * could not sign in either, and reads what an anonymous visitor would.
+     * could not sign in either, and reads what an anonymous visitor would:
+     * `email` is null, so that no other module takes them for an identified
+     * reader and names somebody or shows their own trips.
      *
-     * @return array{account: UserAccount, role: Role}|null
+     * @return array{email: string|null, role: Role}|null
      */
     private function readerOf(string $token, int $scoutYearId): ?array
     {
@@ -135,11 +136,13 @@ class PersonalFeedService
 
         $years = $this->authorizationYearService?->resolve() ?? new AuthorizationYears($scoutYearId, [$scoutYearId]);
 
+        if (!$this->roleResolver->isEmailAuthorizedToLoginAcrossYears($account->email, $years)) {
+            return ['email' => null, 'role' => Role::PUBLIC];
+        }
+
         return [
-            'account' => $account,
-            'role' => $this->roleResolver->isEmailAuthorizedToLoginAcrossYears($account->email, $years)
-                ? Role::fromString($this->roleResolver->resolve($account->email, $scoutYearId))
-                : Role::PUBLIC,
+            'email' => $account->email,
+            'role' => Role::fromString($this->roleResolver->resolve($account->email, $scoutYearId)),
         ];
     }
 
@@ -181,7 +184,7 @@ class PersonalFeedService
         if ($reader === null) {
             return [];
         }
-        ['account' => $userAccount, 'role' => $role] = $reader;
+        ['email' => $email, 'role' => $role] = $reader;
 
         $today = new \DateTimeImmutable('today');
 
@@ -190,9 +193,9 @@ class PersonalFeedService
             $today->modify('+' . self::FEED_MONTHS_AHEAD . ' months'),
             new VirtualEventViewer(
                 $role,
-                $userAccount->email,
+                $email,
                 $scoutYearId,
-                $this->calendarIdsFor($userAccount->email, $role, $scoutYearId),
+                $this->calendarIdsFor($email, $role, $scoutYearId),
                 // The years a provider may establish this reader's rights
                 // in. The feed's own CONTENT stays on $scoutYearId — one
                 // year, as every list does; this only says which years may
@@ -220,14 +223,18 @@ class PersonalFeedService
         if ($reader === null) {
             return [];
         }
-        ['account' => $userAccount, 'role' => $role] = $reader;
+        ['email' => $email, 'role' => $role] = $reader;
 
-        $calendarIds = $this->calendarIdsFor($userAccount->email, $role, $scoutYearId);
+        $calendarIds = $this->calendarIdsFor($email, $role, $scoutYearId);
         if (count($calendarIds) === 0) {
             return [];
         }
 
         $events = $this->eventRepository->findByCalendarIds($calendarIds);
+        if ($email === null) {
+            // Nobody identified: the events alone, as on the public feeds.
+            return $events;
+        }
 
         $enrichers = $this->descriptionEnrichers !== null && $this->descriptionEnrichers->hasEnrichers()
             ? $this->descriptionEnrichers
@@ -248,7 +255,7 @@ class PersonalFeedService
             array_values(array_map(static fn(CalendarEvent $event): int => $event->id, $events)),
             new VirtualEventViewer(
                 $role,
-                $userAccount->email,
+                $email,
                 $scoutYearId,
                 $calendarIds,
                 $this->authorizationYearService?->resolve()->ids() ?? []
@@ -257,7 +264,7 @@ class PersonalFeedService
 
         return array_map(function (CalendarEvent $event) use (
             $role,
-            $userAccount,
+            $email,
             $scoutYearId,
             $enrichedLines
         ): CalendarEvent {
@@ -266,7 +273,7 @@ class PersonalFeedService
             $board = $this->retroEventLinkLookup?->findLinkedBoardLink(
                 $event->id,
                 $role,
-                $userAccount->email,
+                $email,
                 $scoutYearId
             );
             if ($board !== null) {
@@ -276,7 +283,7 @@ class PersonalFeedService
             $sheet = $this->presenceSheetLinkLookup?->findSheetLink(
                 $event->id,
                 $role,
-                $userAccount->email,
+                $email,
                 $scoutYearId
             );
             if ($sheet !== null) {
@@ -372,9 +379,9 @@ class PersonalFeedService
     /**
      * @return int[]
      */
-    private function calendarIdsFor(string $email, Role $role, int $scoutYearId): array
+    private function calendarIdsFor(?string $email, Role $role, int $scoutYearId): array
     {
-        $linkedMembers = $this->memberService->getLinkedMembers($email, $scoutYearId);
+        $linkedMembers = $email === null ? [] : $this->memberService->getLinkedMembers($email, $scoutYearId);
 
         // The one reading of « which sections concern this account »: the same
         // as the staffs page and the gallery (issue #1348).

@@ -867,7 +867,7 @@ class PersonalFeedServiceTest extends TestCase
     public function testADeactivatedAccountReadsNothing(): void
     {
         $accountId = $this->createUserAccount('ancien@example.be');
-        $this->pdo->exec("UPDATE user_accounts SET is_super_admin = 1 WHERE id = {$accountId}");
+        (new UserAccountRepository($this->pdo, $this->encryption))->grantSuperAdmin($accountId);
         $this->supplementaryEventFor('admin', 'Réunion');
         $token = $this->service->getOrCreateToken($accountId);
         $registry = new VirtualEventRegistry();
@@ -893,6 +893,7 @@ class PersonalFeedServiceTest extends TestCase
         $this->assertSame(['Fête'], $this->titlesFor($token));
         $this->service->getVirtualEventsForToken($token, $this->scoutYearId, $registry);
         $this->assertSame(\Core\Security\Role::PUBLIC, $provider->lastViewer?->role);
+        $this->assertNull($provider->lastViewer->email, 'no other module takes them for an identified reader');
     }
 
     private function supplementaryEventFor(string $visibility, string $title): void

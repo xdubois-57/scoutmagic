@@ -131,7 +131,8 @@ final class DetachedCredentialsServiceTest extends TestCase
         $this->assertNull($this->unreferencedSince());
         $this->assertTrue($this->accounts->hasPassword($this->accountId));
 
-        $this->pdo->exec("UPDATE member_years SET email_blind_index = NULL WHERE member_id = {$memberId}");
+        $this->pdo->prepare('UPDATE member_years SET email_blind_index = NULL WHERE member_id = ?')
+            ->execute([$memberId]);
         $this->assertSame(0, $this->runOn('2026-11-16'), 'a new delay, not the old one');
         $this->assertTrue($this->accounts->hasPassword($this->accountId));
     }
@@ -199,6 +200,65 @@ final class DetachedCredentialsServiceTest extends TestCase
         $this->assertSame(1, $this->runOn('2027-01-09'));
     }
 
+    /** The list of accounts is read first: what changed since then is asked again. */
+    #[\PHPUnit\Framework\Attributes\TestWith(['superadmin'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['member'])]
+    public function testWhatChangedSinceTheListWasReadKeepsEverything(string $change): void
+    {
+        $this->import('2026-09-20 10:00:00');
+        $this->runOn('2026-10-01');
+        $before = $change === 'superadmin'
+            ? function (): void {
+                (new UserAccountRepository($this->pdo, $this->encryption))->grantSuperAdmin($this->accountId);
+            }
+            : function (): void {
+                $this->memberWith(self::ADDRESS);
+            };
+        $this->accounts = new class ($this->pdo, $this->encryption, $before) extends UserAccountRepository {
+            public function __construct(\PDO $pdo, EncryptionService $encryption, private \Closure $before)
+            {
+                parent::__construct($pdo, $encryption);
+            }
+
+            public function lockUnlessSuperAdmin(int $id): bool
+            {
+                ($this->before)();
+
+                return parent::lockUnlessSuperAdmin($id);
+            }
+        };
+
+        $this->assertSame(0, $this->runOn('2026-11-15'));
+        $this->assertTrue($this->accounts->hasPassword($this->accountId));
+        $this->assertCount(1, $this->passkeys->findByUserAccountId($this->accountId));
+    }
+
+    /** The marks go together or not at all: a pass that could not start the delays over leaves no time behind. */
+    public function testAResetThatFailsIsTriedAgain(): void
+    {
+        $this->import('2026-09-20 10:00:00');
+        $this->runOn('2026-11-01');
+        $real = $this->accounts;
+        $this->recordedPass = null;
+        $this->accounts = new class ($this->pdo, $this->encryption) extends UserAccountRepository {
+            public function clearUnreferencedSince(): void
+            {
+                throw new \PDOException('refused');
+            }
+        };
+
+        try {
+            $this->runOn('2026-12-10', '2026-11-01 03:00:00');
+            $this->fail('the failure is for the scheduler to record');
+        } catch (\PDOException) {
+            $this->assertNull($this->recordedPass);
+        }
+
+        $this->accounts = $real;
+        $this->assertSame(0, $this->runOn('2026-12-11', '2026-11-01 03:00:00'));
+        $this->assertTrue($this->accounts->hasPassword($this->accountId));
+    }
+
     public function testAPassMissedForAWeekChangesNothing(): void
     {
         $this->import('2026-09-20 10:00:00');
@@ -257,7 +317,7 @@ final class DetachedCredentialsServiceTest extends TestCase
 
     private function memberWith(string $email): int
     {
-        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('" . uniqid('D', true) . "')");
+        $this->pdo->prepare('INSERT INTO members (desk_id) VALUES (?)')->execute([uniqid('D', true)]);
         $memberId = (int) $this->pdo->lastInsertId();
         $this->pdo->prepare(
             'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted,
@@ -276,15 +336,15 @@ final class DetachedCredentialsServiceTest extends TestCase
 
     private function unreferencedSince(): ?string
     {
-        $value = $this->pdo->query(
-            'SELECT unreferenced_since FROM user_accounts WHERE id = ' . $this->accountId
-        )->fetchColumn();
+        $stmt = $this->pdo->prepare('SELECT unreferenced_since FROM user_accounts WHERE id = ?');
+        $stmt->execute([$this->accountId]);
+        $value = $stmt->fetchColumn();
 
         return is_string($value) ? $value : null;
     }
 
     /** The pages a member or the unit reads in Markdown cannot take the constant: they must not drift from it. */
-    #[\PHPUnit\Framework\Attributes\TestWith(['docs/privacy/core.md', 'Après %d jours, ces accès sont supprimés'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['docs/privacy/core.md', 'Au plus tôt %d jours après cette date'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['docs/privacy/inventory.md', 'retirés après %d jours sans membre'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['docs/help/se-connecter.md', 'aucun membre pendant %d jours'])]
     public function testTheWrittenDelayIsTheOneApplied(string $page, string $sentence): void

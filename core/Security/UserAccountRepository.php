@@ -729,6 +729,31 @@ class UserAccountRepository
         )->execute();
     }
 
+    /** Forgets every mark: each delay starts over at the next look. */
+    public function clearUnreferencedSince(): void
+    {
+        $this->pdo->prepare(
+            'UPDATE user_accounts SET unreferenced_since = NULL WHERE unreferenced_since IS NOT NULL'
+        )->execute();
+    }
+
+    /**
+     * Holds the account's row until the caller's transaction ends, and says
+     * whether it is still no super-admin's — read now, not when a list of
+     * accounts was made. SQLite has no FOR UPDATE and serialises its writers
+     * itself.
+     */
+    public function lockUnlessSuperAdmin(int $id): bool
+    {
+        $lock = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+        $stmt = $this->pdo->prepare('SELECT is_super_admin FROM user_accounts WHERE id = ?' . $lock);
+        $stmt->execute([$id]);
+        $isSuperAdmin = $stmt->fetchColumn();
+        $stmt->closeCursor();
+
+        return $isSuperAdmin !== false && !(bool) $isSuperAdmin;
+    }
+
     /** Since when no member carries this account's address; null when one does. */
     public function setUnreferencedSince(int $id, ?\DateTimeImmutable $since): void
     {

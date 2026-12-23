@@ -8,6 +8,10 @@ declare(strict_types=1);
 
 namespace Tests\Core\Security;
 
+use Core\Security\EncryptionService;
+use Core\Security\HumanCheck\HumanCheckRateLimitRepository;
+use Core\Security\PasskeyVerifyThrottle;
+use Core\Security\RateLimitAddress;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Tests\UsesProductionEngine;
@@ -27,7 +31,6 @@ final class LoginAttemptBurstOnMysqlTest extends TestCase
     public function testABurstOfWrongPasswordsStopsAtTheFirstTier(): void
     {
         $pdo = $this->productionEngine();
-        $credentials = self::productionEngineCredentials();
         $code = <<<'PHP'
             require 'vendor/autoload.php';
             [, $host, $port, $database, $user, $password] = $argv;
@@ -45,6 +48,48 @@ final class LoginAttemptBurstOnMysqlTest extends TestCase
             fwrite(STDOUT, $result['locked_seconds'] > 0 ? "REFUSED\n" : "COMPARED\n");
             PHP;
 
+        $counts = array_count_values($this->sentTogether($pdo, $code));
+        $this->assertSame(5, $counts['COMPARED'] ?? 0, 'the first tier is five attempts, sent together or not');
+        $this->assertSame(self::PROCESSES - 5, $counts['REFUSED'] ?? 0);
+        $this->assertSame(5, (int) $pdo->query('SELECT COUNT(*) FROM login_attempts')->fetchColumn());
+    }
+
+    /** Issue #2043: one place left under the ceiling is one place, however many ask for it at once. */
+    public function testABurstOfPasskeyOptionsStopsAtTheCeiling(): void
+    {
+        $pdo = $this->productionEngine();
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $attempts = new HumanCheckRateLimitRepository($pdo);
+        $source = $encryption->blindIndex(RateLimitAddress::key('203.0.113.7'), 'human_check_ip');
+        for ($i = 1; $i < PasskeyVerifyThrottle::MAX_OPTIONS_PER_IP_PER_HOUR; $i++) {
+            $attempts->record($source, PasskeyVerifyThrottle::OPTIONS_FORM_KEY);
+        }
+        $code = <<<'PHP'
+            require 'vendor/autoload.php';
+            [, $host, $port, $database, $user, $password] = $argv;
+            $pdo = (new Core\Database\Connection($host, (int) $port, $database, $user, $password))->getPdo();
+            $throttle = new Core\Security\PasskeyVerifyThrottle(
+                new Core\Security\HumanCheck\HumanCheckRateLimitRepository($pdo),
+                new Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)),
+                new Core\Security\LoginRequestThrottleJournal(new Core\Security\LoginRequestThrottleRepository($pdo))
+            );
+            fwrite(STDOUT, "READY\n");
+            fgets(STDIN);
+            fwrite(STDOUT, $throttle->admitOptions('203.0.113.7') ? "ADMITTED\n" : "REFUSED\n");
+            PHP;
+
+        $counts = array_count_values($this->sentTogether($pdo, $code));
+
+        $this->assertSame(['ADMITTED' => 1, 'REFUSED' => self::PROCESSES - 1], [
+            'ADMITTED' => $counts['ADMITTED'] ?? 0,
+            'REFUSED' => $counts['REFUSED'] ?? 0,
+        ]);
+    }
+
+    /** @return list<string> what each process answered, all released at once */
+    private function sentTogether(\PDO $pdo, string $code): array
+    {
+        $credentials = self::productionEngineCredentials();
         $running = [];
         for ($i = 0; $i < self::PROCESSES; $i++) {
             $process = proc_open(
@@ -74,9 +119,6 @@ final class LoginAttemptBurstOnMysqlTest extends TestCase
             proc_close($one['process']);
         }
 
-        $counts = array_count_values($answers);
-        $this->assertSame(5, $counts['COMPARED'] ?? 0, 'the first tier is five attempts, sent together or not');
-        $this->assertSame(self::PROCESSES - 5, $counts['REFUSED'] ?? 0);
-        $this->assertSame(5, (int) $pdo->query('SELECT COUNT(*) FROM login_attempts')->fetchColumn());
+        return $answers;
     }
 }

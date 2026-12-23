@@ -310,7 +310,10 @@ class RoleResolver
      * Whether an address is one of a member's in any of these years — the
      * member half of the login gate, on its own for the task that takes
      * back the credentials of an address nobody carries any more
-     * (DetachedCredentialsService, issue #2043).
+     * (DetachedCredentialsService, issue #2043) — which asks twice, since the
+     * answer changes with every import.
+     *
+     * @phpstan-impure
      */
     public function addressReachesAMember(string $blindIndex, AuthorizationYears $years): bool
     {
