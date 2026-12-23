@@ -2840,6 +2840,10 @@ class RentalManagementController extends AbstractController
             'treasurer_only_refund_cents' => $overpaid > 0
                 ? $this->paymentService?->treasurerOnlyRefundCents($booking, $role) ?? 0
                 : 0,
+            // The same part whoever reads: a treasurer is told what to check.
+            'unchecked_refund_cents' => $overpaid > 0
+                ? $this->paymentService?->treasurerOnlyRefundCents($booking) ?? 0
+                : 0,
         ] + $this->transferContext($booking, $payment, $settings, $movements);
     }
 
