@@ -21,14 +21,15 @@ use Core\Member\TemporaryMemberExitJournal;
 use Core\Member\TemporaryMemberSession;
 use Core\ScoutYear\ScoutYearResolver;
 use Core\Security\AuthSession;
+use Core\Security\SessionStore;
 use Core\Security\CsrfGuard;
 use Core\Security\Role;
 use Core\View\ConfigurationMode;
 use Twig\Environment;
 
 /**
- * Adds one member to the current session's own list of animés, for the
- * lifetime of that session only (ARCHITECTURE.md §8.42).
+ * Adds one member to the current session's own list of animés, for one hour
+ * and never beyond that session (ARCHITECTURE.md §8.42).
  *
  * The route's role_min gets an admin session in the door; the role check
  * below is the actual enforcement point, same route/service split as
@@ -115,6 +116,17 @@ class TemporaryMemberController extends AbstractController
             return $this->redirectBack($request);
         }
 
+        // Whoever it replaces leaves here, with its own line (issue #2021).
+        // Read under the session lock, not from this request's snapshot.
+        SessionStore::ensureWritable();
+        $previous = TemporaryMemberSession::stored();
+        if ($previous !== null && $previous !== $target->memberYearId) {
+            (new TemporaryMemberExitJournal($this->journalService))->record(
+                TemporaryMemberExitJournal::CAUSE_REPLACED,
+                AuthSession::getUserAccountId()
+            );
+        }
+
         TemporaryMemberSession::set($target->memberYearId);
         ConfigurationMode::activate($role);
         // The override is a row of the authorization year, which a preview
@@ -134,7 +146,7 @@ class TemporaryMemberController extends AbstractController
             AuthSession::getUserAccountId()
         );
 
-        FlashMessage::set('success', 'Membre ajouté temporairement à votre liste.');
+        FlashMessage::set('success', 'Membre ajouté temporairement à votre liste, pour une heure.');
 
         return $this->redirectBack($request);
     }
@@ -178,19 +190,11 @@ class TemporaryMemberController extends AbstractController
             return $guard;
         }
 
-        $memberYearId = TemporaryMemberSession::get();
+        (new TemporaryMemberExitJournal($this->journalService))->record(
+            TemporaryMemberExitJournal::CAUSE_REMOVED,
+            AuthSession::getUserAccountId()
+        );
         TemporaryMemberSession::clear();
-
-        if ($memberYearId !== null) {
-            $this->journalService->log(
-                'core',
-                'temporary_member_removed',
-                'security',
-                'Retrait du membre temporaire de la liste d\'animés d\'une session',
-                ['member_year_id' => $memberYearId, 'cause' => TemporaryMemberExitJournal::CAUSE_REMOVED],
-                AuthSession::getUserAccountId()
-            );
-        }
 
         FlashMessage::set('success', 'Membre temporaire retiré de votre liste.');
 

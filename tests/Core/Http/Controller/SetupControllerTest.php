@@ -156,6 +156,26 @@ class SetupControllerTest extends TestCase
         ]);
     }
 
+    /** Issue #2021: the wizard is one of the ways out of the temporary member mode. */
+    public function testDiscardingTheIdentityJournalsTheTemporaryMembersExit(): void
+    {
+        \Core\Security\AuthSession::login(1, 'previous@example.com', 'superadmin', str_repeat('a', 64));
+        \Core\Member\TemporaryMemberSession::set(17);
+        $journal = $this->createMock(\Core\Journal\JournalService::class);
+        $journal->expects($this->once())->method('log')->with(
+            'core',
+            'temporary_member_removed',
+            'security',
+            $this->anything(),
+            ['member_year_id' => 17, 'cause' => 'setup'],
+            1
+        );
+        $controller = new SetupController($this->twig, $this->secretManager, $this->dkimManager, $this->schemaPath);
+        $controller->setJournalService($journal);
+
+        $controller->index(new Request('GET', '/setup', [], [], [], []), []);
+    }
+
     private function invokeCleanupFailedSetup(SetupController $controller, bool $createdThisRun): void
     {
         $method = new \ReflectionMethod(SetupController::class, 'cleanupFailedSetup');

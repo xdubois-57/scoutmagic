@@ -235,6 +235,54 @@ class TemporaryMemberControllerTest extends TestCase
         $this->assertStringNotContainsString('Dupont', (string) $entries[0]['context']);
     }
 
+    public function testReplacingTheMemberJournalsTheFirstOnesExit(): void
+    {
+        $first = $this->seedMember();
+        TemporaryMemberSession::set($first + 1000);
+
+        $this->controller->add($this->post("/admin/members/{$first}/temporary-access"), ['id' => (string) $first]);
+
+        $removed = $this->journalEntries('temporary_member_removed');
+        $this->assertCount(1, $removed);
+        $this->assertSame(
+            ['member_year_id' => $first + 1000, 'cause' => 'replaced'],
+            json_decode((string) $removed[0]['context'], true)
+        );
+    }
+
+    /** The member replaced is the one the session holds now, not this request's snapshot. */
+    public function testReplacementIsReadFromTheSessionNotFromAStaleSnapshot(): void
+    {
+        $memberYearId = $this->seedMember();
+        // Under the application's own session settings, so that what is written is what is reloaded.
+        session_write_close();
+        \Core\Security\SessionManager::start();
+        AuthSession::login(1, 'admin@test.be', 'admin');
+        $request = $this->post("/admin/members/{$memberYearId}/temporary-access");
+        TemporaryMemberSession::set($memberYearId + 1000);
+        session_write_close();
+        unset($_SESSION['_temporary_member']);
+
+        $this->controller->add($request, ['id' => (string) $memberYearId]);
+
+        $this->assertCount(1, $this->journalEntries('temporary_member_removed'));
+    }
+
+    public function testAddingTheSameMemberAgainStartsItsHourAgainWithoutAnExit(): void
+    {
+        $memberYearId = $this->seedMember();
+        TemporaryMemberSession::set($memberYearId, time() - 1800);
+
+        $this->controller->add(
+            $this->post("/admin/members/{$memberYearId}/temporary-access"),
+            ['id' => (string) $memberYearId]
+        );
+
+        $this->assertGreaterThan(time() + 3500, TemporaryMemberSession::expiresAt());
+        $this->assertSame([], $this->journalEntries('temporary_member_removed'));
+        $this->assertCount(1, $this->journalEntries('temporary_member_added'));
+    }
+
     public function testChiefIsDeniedOneLevelBelowRoleMin(): void
     {
         $memberYearId = $this->seedMember();

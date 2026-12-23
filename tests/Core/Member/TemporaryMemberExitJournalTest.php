@@ -133,4 +133,58 @@ final class TemporaryMemberExitJournalTest extends TestCase
 
         $this->assertSame([], $this->lines());
     }
+
+    /** Issue #2021: an hour, then the mode is over, journaled and dropped. */
+    public function testAnOverridePastItsHourIsEndedAndSaidSo(): void
+    {
+        TemporaryMemberSession::set(42, time() - TemporaryMemberSession::MAX_DURATION_SECONDS);
+
+        $this->assertNull(TemporaryMemberSession::get());
+        $this->assertTrue($this->exitJournal->endIfExpired(null));
+        $this->assertNull(TemporaryMemberSession::stored());
+        $this->assertSame([['context' => ['member_year_id' => 42, 'cause' => 'expired']]], $this->lines());
+        $this->assertFalse($this->exitJournal->endIfExpired(null));
+    }
+
+    public function testAnOverrideWithinItsHourStays(): void
+    {
+        TemporaryMemberSession::set(42, time() - TemporaryMemberSession::MAX_DURATION_SECONDS + 60);
+
+        $this->assertFalse($this->exitJournal->endIfExpired(null));
+        $this->assertSame(42, TemporaryMemberSession::get());
+        $this->assertSame([], $this->lines());
+    }
+
+    /** A session opened before the hour existed holds a bare id: it is over. */
+    public function testAnOverrideWithoutAStartTimeIsOver(): void
+    {
+        $_SESSION['_temporary_member'] = 42;
+
+        $this->assertNull(TemporaryMemberSession::get());
+        $this->assertTrue($this->exitJournal->endIfExpired(null));
+    }
+
+    public function testAnotherExitAfterTheHourIsStillAnExpiry(): void
+    {
+        TemporaryMemberSession::set(42, time() - TemporaryMemberSession::MAX_DURATION_SECONDS);
+
+        $this->exitJournal->record(TemporaryMemberExitJournal::CAUSE_LOGOUT, null);
+
+        $this->assertSame('expired', $this->lines()[0]['context']['cause']);
+    }
+
+    /** A renewal made since this request read its session keeps its hour. */
+    public function testAStaleSnapshotDoesNotEndARenewedOverride(): void
+    {
+        // Under the application's own session settings, so that what is written is what is reloaded.
+        session_write_close();
+        \Core\Security\SessionManager::start();
+        TemporaryMemberSession::set(42);
+        session_write_close();
+        $_SESSION['_temporary_member'] = ['id' => 42, 'since' => time() - TemporaryMemberSession::MAX_DURATION_SECONDS];
+
+        $this->assertFalse($this->exitJournal->endIfExpired(null));
+        $this->assertSame(42, TemporaryMemberSession::get());
+        $this->assertSame([], $this->lines());
+    }
 }

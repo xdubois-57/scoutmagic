@@ -22,7 +22,9 @@ use Core\Security\SessionStore;
  * #1932). Every place that ends the session or the mode now calls this
  * before it clears the override, with the cause that tells them apart:
  * the sign-out, the revoked session, « Déconnecter partout », the
- * session closed under a password change, the password reset.
+ * session closed under a password change, the password reset, the setup
+ * wizard, another member taking its place, and the end of its hour (issue
+ * #2021). A session that simply dies writes nothing; the hour bounds it.
  */
 final class TemporaryMemberExitJournal
 {
@@ -32,6 +34,9 @@ final class TemporaryMemberExitJournal
     public const CAUSE_SESSION_REVOKED = 'session_revoked';
     public const CAUSE_SIGN_OUT_EVERYWHERE = 'sign_out_everywhere';
     public const CAUSE_PASSWORD_RESET = 'password_reset';
+    public const CAUSE_SETUP = 'setup';
+    public const CAUSE_REPLACED = 'replaced';
+    public const CAUSE_EXPIRED = 'expired';
 
     public function __construct(private readonly JournalService $journalService)
     {
@@ -54,9 +59,13 @@ final class TemporaryMemberExitJournal
         // may have replaced the member since), and the stored one is what
         // ensureWritable() brings back.
         SessionStore::ensureWritable();
-        $memberYearId = TemporaryMemberSession::get();
+        $memberYearId = TemporaryMemberSession::stored();
         if ($memberYearId === null) {
             return;
+        }
+        // Past its hour the mode had already ended, whatever closes it now.
+        if (TemporaryMemberSession::isExpired()) {
+            $cause = self::CAUSE_EXPIRED;
         }
 
         try {
@@ -73,5 +82,28 @@ final class TemporaryMemberExitJournal
             // that name no member, no account and no exception text.
             error_log('ScoutMagic: the temporary member exit could not be journaled.');
         }
+    }
+
+    /**
+     * The end of the hour, seen on the first request after it: journaled,
+     * then dropped.
+     *
+     * @return bool true when the session held an override that is now over
+     */
+    public function endIfExpired(?int $userAccountId): bool
+    {
+        if (!TemporaryMemberSession::isExpired()) {
+            return false;
+        }
+        // Asked again under the session lock: this request's snapshot may be
+        // older than a renewal made since, which must keep its hour.
+        SessionStore::ensureWritable();
+        if (!TemporaryMemberSession::isExpired()) {
+            return false;
+        }
+        $this->record(self::CAUSE_EXPIRED, $userAccountId);
+        TemporaryMemberSession::clear();
+
+        return true;
     }
 }

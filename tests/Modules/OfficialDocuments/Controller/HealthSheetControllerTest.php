@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Tests\Modules\OfficialDocuments\Controller;
 
 use Core\Http\Request;
+use Core\Journal\JournalService;
 use Core\Member\MemberFunctionInfo;
 use Core\Member\MemberProfile;
 use Core\Member\MemberService;
@@ -396,6 +397,49 @@ final class HealthSheetControllerTest extends TestCase
             new Request('POST', '/members/7/fiche-sante/pdf', [], ['_csrf_token' => $token], [], []),
             ['id' => '7']
         );
+    }
+
+    /**
+     * Issue #2021: each opening and each PDF leaves a line naming the member
+     * and the account, and nothing of what the sheet says.
+     */
+    public function testOpeningAndPrintingTheSheetAreJournaledWithoutItsContent(): void
+    {
+        $token = $this->signIn();
+        $this->memberService->method('isOwnAddressOfMemberYear')->willReturn(true);
+        $this->memberService->method('getMemberProfile')->willReturn(self::profile());
+        $this->repository->method('findForMember')->willReturn(HealthSheet::fromArray(['allergies' => 'Arachides']));
+        $lines = [];
+        $journal = $this->createStub(JournalService::class);
+        $journal->method('log')->willReturnCallback(
+            function (
+                string $category,
+                string $event,
+                string $level,
+                string $text,
+                array $context,
+                ?int $account
+            ) use (&$lines): void {
+                $lines[] = [$category, $event, $level, $context, $account];
+            }
+        );
+        $controller = new HealthSheetController(
+            $this->twig,
+            new OwnMemberOnly($this->memberService),
+            new HealthSheetService($this->repository, $journal),
+            new HealthSheetPdfService(TemplateLibrary::shipped())
+        );
+
+        $controller->show(new Request('GET', '/members/7/fiche-sante', [], [], [], []), ['id' => '7']);
+        $controller->download(
+            new Request('POST', '/members/7/fiche-sante/pdf', [], ['_csrf_token' => $token], [], []),
+            ['id' => '7']
+        );
+
+        $this->assertSame([
+            ['official_documents', 'health_sheet_opened', 'security', ['member_id' => 42], 1],
+            ['official_documents', 'health_sheet_printed', 'security', ['member_id' => 42], 1],
+        ], $lines);
     }
 
     /**

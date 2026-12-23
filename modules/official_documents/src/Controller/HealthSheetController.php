@@ -189,6 +189,7 @@ class HealthSheetController extends AbstractController
         // a family that downloads their form every September has not
         // abandoned it (IT-05's purge reads this same date).
         $this->sheets->markUsed($member->memberId, new \DateTimeImmutable('now'));
+        $this->sheets->recordPrinted($member->memberId, AuthSession::getUserAccountId());
 
         return (new Response($result['pdf']))
             ->setHeader('Content-Type', 'application/pdf')
@@ -245,6 +246,9 @@ class HealthSheetController extends AbstractController
         // A refused save shows what was typed rather than what is stored
         // (nothing, in that case): the family lost nothing by forgetting a tick.
         $sheet = $draft ?? $this->sheets->forMember($member->memberId);
+        if ($draft === null) {
+            $this->sheets->recordOpened($member->memberId, AuthSession::getUserAccountId());
+        }
 
         $overflowing = [];
         if ($error === null) {

@@ -2289,6 +2289,12 @@ class SetupController extends AbstractController
 
     private function clearPreviousAuthentication(): void
     {
+        if ($this->journalService !== null) {
+            (new \Core\Member\TemporaryMemberExitJournal($this->journalService))->record(
+                \Core\Member\TemporaryMemberExitJournal::CAUSE_SETUP,
+                AuthSession::getUserAccountId()
+            );
+        }
         if (AuthSession::isAuthenticated()) {
             AuthSession::logout();
         }
