@@ -1,0 +1,67 @@
+{% extends '@rental/public/_tracking_frame.html.twig' %}
+{% block tracking_content %}
+    {# `data-rental-booking`: rental-booking.js posts the form with fetch and
+       re-reads the panel, as on the managers' pages (#2003). #}
+    <div data-rental-booking>
+        {#
+          « Vos échanges avec nous » (#1966, lot F, D4 and D10): what the unit
+          wrote to the renter and what they wrote, oldest first, as
+          `RentalThreadService::renterThread()` gives it — never a message of
+          the unit's box to somebody else, never an internal note. The form
+          stays for as long as the link works, whatever the status: a
+          cancelled or closed stay still has things to say (a refund, the
+          deposit). An e-mail reply is named as a way to answer only when it
+          reaches this thread (D5, `Mail\ReplyCall`).
+        #}
+        <div class="card mb-4" id="echanges">
+            <div class="card-body">
+                <h2 class="h5 mb-3">Vos échanges avec nous</h2>
+                <div data-booking-panel="renter-thread">
+                {% if renter_thread is not empty %}
+                    <div class="rental-thread mb-3" data-renter-thread>
+                        {% for entry in renter_thread %}
+                            {% include '@rental/public/_thread_entry.html.twig' with { entry: entry, position: loop.index } only %}
+                        {% endfor %}
+                    </div>
+                {% endif %}
+                </div>
+                <form method="post" action="/locations/suivi/{{ booking.id }}/{{ tracking_token }}/message"
+                      data-renter-message-form data-thread-message-form
+                      data-retry-message="Nous n'avons pas reçu de réponse du site. Votre texte est toujours là : envoyez-le à nouveau, il ne partira pas deux fois.">
+                    {{ csrf_field()|raw }}
+                    <input type="hidden" name="message_key" value="{{ message_key }}">
+                    <label class="form-label" for="renter-message">Envoyer un message</label>
+                    <textarea class="form-control" id="renter-message" name="body" rows="3"
+                              maxlength="{{ renter_message_max_length }}" required
+                              aria-describedby="renter-message-help"></textarea>
+                    <p class="form-text" id="renter-message-help" data-renter-reply-call>
+                        {{ renter_message_max_length|number_format(0, ',', ' ') }} caractères au plus.
+                        {{ replies_reach_the_thread|default(false)
+                            ? 'Vous pouvez aussi répondre à nos e-mails.'
+                            : 'Répondez depuis cette page.' }}
+                    </p>
+                    <button type="submit" class="btn btn-primary" data-busy-label="Envoi…">Envoyer</button>
+                </form>
+                <div data-thread-end></div>
+            </div>
+        </div>
+
+        {# « Voir »: the ids mail-message-dialog.js looks for. Always there: a
+           message sent re-reads the thread, and may bring the first e-mail. #}
+        {% embed 'partials/modal.html.twig' with { id: 'mail-message-modal', title: 'Message', scrollable: true, size: 'lg' } only %}
+            {% block body %}
+                <p id="mail-message-modal-meta" class="small text-body-secondary"></p>
+                <div id="mail-message-modal-body"></div>
+            {% endblock %}
+            {% block footer %}
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Fermer</button>
+            {% endblock %}
+        {% endembed %}
+    </div>
+{% endblock %}
+
+{% block scripts %}
+    <script src="{{ asset('/assets/js/rental-booking.js') }}" defer></script>
+    <script src="{{ asset('/assets/js/mail-message-dialog.js') }}" defer></script>
+    <script type="module" src="{{ asset('/assets/js/rental-messages.js') }}"></script>
+{% endblock %}

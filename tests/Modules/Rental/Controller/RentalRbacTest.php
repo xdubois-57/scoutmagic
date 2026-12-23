@@ -481,6 +481,67 @@ class RentalRbacTest extends TestCase
         );
     }
 
+    /** @return array<string, array{0: string, 1: string}> */
+    public static function trackingPages(): array
+    {
+        return [
+            'tableau de bord' => ['', 'tracking'],
+            'messages' => ['/messages', 'trackingMessages'],
+            'informations' => ['/informations', 'trackingInformation'],
+            'coordonnées' => ['/coordonnees', 'trackingCoordinates'],
+        ];
+    }
+
+    /**
+     * The renter has no account: every page of their space is `public` in
+     * the manifest, reaches its own action, and hands it the token — which
+     * is the authorisation, checked by the controller (#2003).
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('trackingPages')]
+    public function testEveryTrackingPageIsReachedWithoutAnAccountAndHandsItsTokenOver(
+        string $suffix,
+        string $action
+    ): void {
+        $manifest = json_decode(
+            (string) file_get_contents(dirname(__DIR__, 4) . '/modules/rental/module.json'),
+            true
+        );
+        $router = new Router();
+        foreach ($manifest['routes'] as $route) {
+            $router->addRoute(
+                $route['method'],
+                $route['path'],
+                $route['controller'],
+                $route['action'],
+                $route['role_min']
+            );
+        }
+        $this->assertSame('public', $this->manifestRoute('GET', '/locations/suivi/{id}/{token}' . $suffix)['role_min']);
+
+        $given = null;
+        $controller = $this->createStub(\Modules\Rental\Controller\RentalRequestController::class);
+        $controller->method($action)->willReturnCallback(
+            function (Request $request, array $params) use (&$given): Response {
+                $given = $params;
+
+                return new Response('page', 200);
+            }
+        );
+        $configFile = sys_get_temp_dir() . '/test_rental_config_' . uniqid() . '.php';
+        file_put_contents($configFile, "<?php\nreturn ['site_name' => 'Test', 'debug' => false];");
+        $frontController = new FrontController($router, $this->twig, new AppConfig($configFile));
+        $frontController->registerController(\Modules\Rental\Controller\RentalRequestController::class, $controller);
+        $token = str_repeat('a', 64);
+        $response = $frontController->handle(
+            new Request('GET', '/locations/suivi/12/' . $token . $suffix, [], [], [], [])
+        );
+        @unlink($configFile);
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame('12', $given['id'] ?? null);
+        $this->assertSame($token, $given['token'] ?? null);
+    }
+
     // ── Configuration space: admin ──────────────────────────────────────
 
     public function testAdminReachesTheConfigurationPage(): void

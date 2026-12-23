@@ -17,6 +17,7 @@ use Core\Service\DateInput;
 use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Booking\RenterDecision;
 use Modules\Rental\Booking\RenterNextStep;
+use Modules\Rental\Booking\TrackingPage;
 use Modules\Rental\Mail\ReplyCall;
 use Modules\Rental\Mail\ResendRelevance;
 use Modules\Rental\Mail\SentEmail;
@@ -1022,24 +1023,36 @@ class RentalBookingMailService
         ?string $trackingToken,
         ?\Closure $admit = null
     ): void {
-        $email = $this->renderFor($booking, $asset, SentEmail::KIND_WRITTEN, [
-            'written_message' => $writtenBy->text,
-            'author_name' => $authorName,
-            'tracking_url' => $trackingToken !== null && $trackingToken !== ''
-                ? $this->trackingUrl($booking, $trackingToken)
-                : '',
-        ]);
+        try {
+            $messageId = $this->messageIdFor($booking);
+            $email = $this->renderFor($booking, $asset, SentEmail::KIND_WRITTEN, [
+                'written_message' => $writtenBy->text,
+                'author_name' => $authorName,
+                // Straight to the conversation (#2003), where the answer goes.
+                'tracking_url' => $trackingToken !== null && $trackingToken !== ''
+                    ? TrackingPage::MESSAGES->url($this->trackingUrl($booking, $trackingToken))
+                    : '',
+            ]);
+        } catch (\Throwable) {
+            // Nothing is kept yet: past this point only, a failure is a
+            // message the thread holds and « Renvoyer » sends again.
+            throw new RentalException(self::WRITTEN_NOT_KEPT);
+        }
 
-        $this->deliverWritten($booking, $email, $this->messageIdFor($booking), $trackingToken, $writtenBy, $admit);
+        $this->deliverWritten($booking, $email, $messageId, $trackingToken, $writtenBy, $admit);
 
         // The reference, never the words nor who they went to.
-        $this->journal->log(
-            'rental',
-            'rental_message_sent',
-            'info',
-            'Message écrit au locataire envoyé pour ' . $booking->reference,
-            ['booking_id' => $booking->id]
-        );
+        try {
+            $this->journal->log(
+                'rental',
+                'rental_message_sent',
+                'info',
+                'Message écrit au locataire envoyé pour ' . $booking->reference,
+                ['booking_id' => $booking->id]
+            );
+        } catch (\Throwable) {
+            // It went out: the caller would announce the opposite.
+        }
     }
 
     /**
@@ -1376,7 +1389,8 @@ class RentalBookingMailService
     }
 
     /**
-     * The renter's tracking URL, token included.
+     * The renter's tracking URL, token included — its dashboard; the other
+     * pages are `TrackingPage::url()` of it.
      *
      * Never logged and never shown to anyone but the renter: possession of
      * this URL *is* the authorisation.

@@ -2378,9 +2378,10 @@ class RentalManagementControllerTest extends TestCase
         $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
         $this->assertStringContainsString('Les clés sont chez le voisin.', $page);
         $this->assertMatchesRegularExpression('#<div class="rental-thread-msg is-ours" data-sent-entry="\d+" data-mail-direction="sent">#', $page);
-        // The form posts as a page, which comes back with its field empty:
-        // a message sent once is not on screen to be sent twice.
-        $this->assertStringContainsString('data-write-to-renter data-async="off"', $page);
+        // Posted without leaving the page (#2003), under a key that tells
+        // this submission from the next.
+        $this->assertMatchesRegularExpression('/data-write-to-renter data-thread-message-form\s/', $page);
+        $this->assertMatchesRegularExpression('/name="message_key" value="[0-9a-f]{32}"/', $page);
     }
 
     public function testAManagerOfAnotherAssetCannotWriteToThisRenter(): void
@@ -2466,6 +2467,72 @@ class RentalManagementControllerTest extends TestCase
         $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
         $this->assertStringContainsString('<div class="rental-thread-failure">', $page);
         $this->assertStringContainsString('action="/mes-locations/courrier/renvoyer"', $page);
+    }
+
+    /** @return array<string, mixed> */
+    private function writeAsync(int $bookingId, string $body, string $key): array
+    {
+        $response = $this->postAsync('/mes-locations/messages/ecrire', 'writeToRenter', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $bookingId,
+            'booking_page' => 'messages',
+            'message_key' => $key,
+            'body' => $body,
+        ]);
+
+        return json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR);
+    }
+
+    /** Sent without leaving the page, and once however often it is retried (#2003). */
+    public function testAMessageWrittenFromThePageIsSentOnce(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $this->withThread();
+
+        $first = $this->writeAsync($booking->id, 'Bonjour', str_repeat('a', 32));
+        $this->assertTrue($first['success']);
+        $this->assertTrue($first['message_kept']);
+        $this->assertSame('Message envoyé au locataire.', $first['message']);
+        $this->assertSame($first, $this->writeAsync($booking->id, 'Bonjour', str_repeat('a', 32)));
+        $this->assertCount(1, $this->writtenMails);
+
+        $this->writeAsync($booking->id, 'Bonjour', str_repeat('b', 32));
+        $this->assertCount(2, $this->writtenMails);
+    }
+
+    /** Kept, not sent: the page is told both, and a retry adds no second copy. */
+    public function testAFailedEmailIsSaidKeptSoThatThePageOffersRenvoyer(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $this->withThread(null, transportFails: true);
+
+        $data = $this->writeAsync($booking->id, 'Bonjour', str_repeat('a', 32));
+        $this->assertFalse($data['success']);
+        $this->assertTrue($data['message_kept']);
+        $this->assertStringContainsString('renvoyer', $data['message']);
+        $this->writeAsync($booking->id, 'Bonjour', str_repeat('a', 32));
+
+        $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
+        $this->assertSame(1, substr_count($page, '<div class="rental-thread-failure">'));
+    }
+
+    /** Refused: the page still shows the words, so none come back at the next visit. */
+    public function testARefusalToThePageIsNotKeptAndLeavesNoDraft(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $this->withThread();
+        $tooLong = 'Les clés' . str_repeat('x', \Modules\Rental\Service\RentalThreadService::MAX_WRITTEN_LENGTH);
+
+        $data = $this->writeAsync($booking->id, $tooLong, str_repeat('a', 32));
+
+        $this->assertFalse($data['success']);
+        $this->assertArrayNotHasKey('message_kept', $data);
+        $this->assertSame([], $this->writtenMails);
+        $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
+        $this->assertStringNotContainsString('Les clés', $page);
     }
 
     public function testMarkingUnreadPutsTheMessageBackForTheWholeUnit(): void
@@ -2640,7 +2707,8 @@ class RentalManagementControllerTest extends TestCase
 
         $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
         $this->assertMatchesRegularExpression(
-            '#<form method="post" action="/mes-locations/messages/ecrire" id="ecrire-au-locataire" data-write-to-renter data-async="off" data-submit-once>#',
+            '#<form method="post" action="/mes-locations/messages/ecrire" id="ecrire-au-locataire"'
+                . ' data-write-to-renter data-thread-message-form\s#',
             $page
         );
         // One form, in the site's dialog, which the button under the thread opens.

@@ -110,13 +110,18 @@ class RentalThreadService
 
         // The reference, never the words — nor the address of whoever wrote
         // them: no IP is kept for a page message (#1966, lot C).
-        $this->journal->logWithoutClient(
-            'rental',
-            'rental_renter_message_received',
-            'info',
-            'Message du locataire reçu sur la page de suivi de ' . $booking->reference,
-            ['booking_id' => $booking->id]
-        );
+        try {
+            $this->journal->logWithoutClient(
+                'rental',
+                'rental_renter_message_received',
+                'info',
+                'Message du locataire reçu sur la page de suivi de ' . $booking->reference,
+                ['booking_id' => $booking->id]
+            );
+        } catch (\Throwable) {
+            // The message is kept: a failure here would have the renter
+            // write it a second time (#2003).
+        }
     }
 
     /**
@@ -134,14 +139,23 @@ class RentalThreadService
         string $authorName,
         \DateTimeImmutable $now
     ): void {
-        $text = $this->writableText($booking, $writtenBy->text, $now);
+        try {
+            $text = $this->writableText($booking, $writtenBy->text, $now);
+            $trackingToken = $this->bookingRepository->trackingTokenOf($booking->id);
+        } catch (RentalException $e) {
+            throw $e;
+        } catch (\Throwable) {
+            // Said as what it is: any other exception from here means a
+            // message kept whose e-mail failed (#2003).
+            throw new RentalException(RentalBookingMailService::WRITTEN_NOT_KEPT);
+        }
 
         $this->mailService->sendWrittenMessage(
             $booking,
             $asset,
             new WrittenBy($text, $writtenBy->memberId, $writtenBy->accountId),
             $authorName,
-            $this->bookingRepository->trackingTokenOf($booking->id),
+            $trackingToken,
             // Checked again where the place is taken: under the booking's
             // lock, just before the message's row is written — the check in
             // writableText() only spares a refused message its rendering.

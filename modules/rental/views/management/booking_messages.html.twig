@@ -179,9 +179,9 @@
        thread, where it covered that message's menu (#1998).
        The button and its dialog are no booking panel: a refresh after an
        unrelated action (an address added, a message hidden) would replace
-       them and lose what is being typed, and sending already reloads the
-       page (`data-async="off"`), once (submit-once.js). Without a script the
-       dialog is the end of the page (components.css). #}
+       them and lose what is being typed; rental-messages.js empties and
+       closes the dialog once the message is in the thread (#2003). Without a
+       script the dialog is the end of the page (components.css). #}
     <div data-thread-end>
         {%- if can_write_to_renter|default(false) %}
             <div class="d-flex justify-content-end mb-3 needs-js">
@@ -197,12 +197,14 @@
         {% embed 'partials/modal.html.twig' with {
             id: 'write-to-renter-modal', title: 'Écrire au locataire', size: 'lg', readable_without_js: true,
             asset: asset, booking: booking, booking_page: booking_page,
-            written_max_length: written_max_length, written_draft: written_draft|default(''),
+            written_max_length: written_max_length, written_draft: written_draft|default(''), message_key: message_key|default(''),
             rental_ai: rental_ai|default(false),
         } only %}
             {% block body %}
-                <form method="post" action="/mes-locations/messages/ecrire" id="ecrire-au-locataire" data-write-to-renter data-async="off" data-submit-once>
+                <form method="post" action="/mes-locations/messages/ecrire" id="ecrire-au-locataire" data-write-to-renter data-thread-message-form
+                      data-retry-message="Nous n'avons pas reçu de réponse du site. Votre texte est toujours là : envoyez-le à nouveau, il ne partira pas deux fois.">
                     {{ csrf_field()|raw }}
+                    <input type="hidden" name="message_key" value="{{ message_key }}">
                     <input type="hidden" name="asset_id" value="{{ asset.id }}">
                     <input type="hidden" name="booking_id" value="{{ booking.id }}">
                     <input type="hidden" name="booking_page" value="{{ booking_page.value }}">
@@ -231,7 +233,7 @@
             {% endblock %}
             {% block footer %}
                 <button type="button" class="btn btn-outline-secondary needs-js" data-bs-dismiss="modal">Annuler</button>
-                <button type="submit" class="btn btn-primary" form="ecrire-au-locataire">Envoyer</button>
+                <button type="submit" class="btn btn-primary" form="ecrire-au-locataire" data-busy-label="Envoi…">Envoyer</button>
             {% endblock %}
         {% endembed %}
     {% endif %}
@@ -253,6 +255,5 @@
 
 {% block booking_scripts %}
     <script src="{{ asset('/assets/js/mail-message-dialog.js') }}" defer></script>
-    <script src="{{ asset('/assets/js/submit-once.js') }}" defer></script>
     <script type="module" src="{{ asset('/assets/js/rental-messages.js') }}"></script>
 {% endblock %}

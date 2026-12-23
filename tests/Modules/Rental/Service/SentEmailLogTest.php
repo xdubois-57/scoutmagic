@@ -160,6 +160,32 @@ final class SentEmailLogTest extends TestCase
         $this->assertStringContainsString(SentEmail::MASKED_LINK_LABEL, $logged->displayText());
     }
 
+    /** « Écrire au locataire » opens the conversation itself (#2003), sent or sent again. */
+    public function testAWrittenMessageLinksToMessagesAndItsMaskReadsWhole(): void
+    {
+        $this->smtpUp = false;
+        try {
+            $this->service->sendWrittenMessage(
+                $this->booking(),
+                $this->asset(),
+                new \Modules\Rental\Mail\WrittenBy('Bonjour', 7, null),
+                'Xavier',
+                self::TOKEN
+            );
+            $this->fail('The caller hears of the failure.');
+        } catch (MailException) {
+        }
+        $logged = $this->log->findForBooking(42)[0];
+        $this->assertStringNotContainsString(self::TOKEN, $logged->bodyText . $logged->bodyHtml);
+        $this->assertStringContainsString(SentEmail::MASKED_LINK_LABEL, $logged->displayText());
+        $this->assertStringNotContainsString(SentEmail::MASKED_LINK_LABEL . '/', $logged->displayText());
+
+        $this->smtpUp = true;
+        $this->service->resend($logged, $this->booking(), self::FRESH_TOKEN, static fn(int $id): ?array => null);
+        $this->assertStringContainsString('/' . self::FRESH_TOKEN . '/messages', $this->outbox[0]['text']);
+        $this->assertStringContainsString('/' . self::FRESH_TOKEN . '/messages"', $this->outbox[0]['html']);
+    }
+
     public function testAFailedSendIsLoggedAsNotSentAndTheCallerStillHearsOfIt(): void
     {
         $this->smtpUp = false;

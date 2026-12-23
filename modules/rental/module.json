@@ -40,6 +40,51 @@
       }
     },
     {
+      "path": "/locations/suivi/{id}/{token}/messages",
+      "method": "GET",
+      "controller": "Modules\\Rental\\Controller\\RentalRequestController",
+      "action": "trackingMessages",
+      "menu": "notre_unite",
+      "role_min": "public",
+      "label": "",
+      "breadcrumb": {
+        "label": "Suivi de votre demande",
+        "parents": [
+          "Notre unité"
+        ]
+      }
+    },
+    {
+      "path": "/locations/suivi/{id}/{token}/informations",
+      "method": "GET",
+      "controller": "Modules\\Rental\\Controller\\RentalRequestController",
+      "action": "trackingInformation",
+      "menu": "notre_unite",
+      "role_min": "public",
+      "label": "",
+      "breadcrumb": {
+        "label": "Suivi de votre demande",
+        "parents": [
+          "Notre unité"
+        ]
+      }
+    },
+    {
+      "path": "/locations/suivi/{id}/{token}/coordonnees",
+      "method": "GET",
+      "controller": "Modules\\Rental\\Controller\\RentalRequestController",
+      "action": "trackingCoordinates",
+      "menu": "notre_unite",
+      "role_min": "public",
+      "label": "",
+      "breadcrumb": {
+        "label": "Suivi de votre demande",
+        "parents": [
+          "Notre unité"
+        ]
+      }
+    },
+    {
       "path": "/locations/suivi/{id}/{token}/message",
       "method": "POST",
       "controller": "Modules\\Rental\\Controller\\RentalRequestController",
