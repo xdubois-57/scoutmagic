@@ -38,6 +38,7 @@ final class RentalMergeListener extends RepointingMergeListener
         'rental_incidents' => ['created_by_member_id', 'decided_by_member_id'],
         'rental_incident_photos' => ['created_by_member_id'],
         'rental_settlements' => ['created_by_member_id', 'validated_by_member_id'],
+        'rental_template_versions' => ['replaced_by_member_id'],
     ];
 
     protected const PREVIEW = [

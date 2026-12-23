@@ -484,6 +484,54 @@ class MemberResolutionRepository
     }
 
     /**
+     * Of $memberIds, those with an active record in $scoutYearId — the
+     * others are former members. Ids only: nothing is decrypted.
+     *
+     * @param int[] $memberIds
+     * @return int[]
+     */
+    public function activeAmong(array $memberIds, int $scoutYearId): array
+    {
+        if ($memberIds === []) {
+            return [];
+        }
+
+        $stmt = $this->pdo->prepare(
+            'SELECT DISTINCT member_id FROM member_years WHERE scout_year_id = ? AND is_active = 1 '
+            . 'AND member_id IN (' . self::placeholders($memberIds) . ')'
+        );
+        $stmt->execute([$scoutYearId, ...array_values($memberIds)]);
+
+        return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    /**
+     * Of $memberIds, those holding a function in one of $sectionIds in
+     * $scoutYearId.
+     *
+     * @param int[] $memberIds
+     * @param int[] $sectionIds
+     * @return int[]
+     */
+    public function inSectionsAmong(array $memberIds, array $sectionIds, int $scoutYearId): array
+    {
+        if ($memberIds === [] || $sectionIds === []) {
+            return [];
+        }
+
+        $stmt = $this->pdo->prepare(
+            'SELECT DISTINCT my.member_id FROM member_years my '
+            . 'JOIN member_functions mf ON mf.member_year_id = my.id '
+            . 'WHERE my.scout_year_id = ? AND my.is_active = 1 '
+            . 'AND mf.section_id IN (' . self::placeholders($sectionIds) . ') '
+            . 'AND my.member_id IN (' . self::placeholders($memberIds) . ')'
+        );
+        $stmt->execute([$scoutYearId, ...array_values($sectionIds), ...array_values($memberIds)]);
+
+        return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    /**
      * Mail-merge freeze: each member's most recent member_years profile
      * (by the year's real start_date, not row id) — its Desk email and
      * its scout_year_id, which is what the frozen recipient row gets

@@ -23,7 +23,7 @@
   (EditableContentService, SECURITY.md §7). Saving goes back to the list.
 
   Requires `asset`, `document_type`, `body`, `is_standard`, `standard`,
-  `unknown_keywords`, `keywords` and `vat_note`.
+  `unknown_keywords`, `keywords`, `vat_note` and `previous_version`.
 #}
 {% block content %}
     <div class="page-wide">
@@ -91,6 +91,40 @@
             {% endif %}
         {% endif %}
 
+        {% if previous_version %}
+            <div class="card mb-4">
+                <div class="card-body">
+                    <h2 class="h5 mb-1">Version précédente</h2>
+                    <p class="small text-body-secondary mb-2">
+                        Remplacée le {{ previous_version.replaced_at|date_fr }}
+                        {% if previous_version.author_name %}par {{ previous_version.author_name }}{% endif %}.
+                        {% if not previous_version.readable %}Le Staff d'U peut la relire.{% endif %}
+                    </p>
+                    {% if previous_version.readable %}
+                        <details class="mb-2">
+                            <summary>Voir ce qui a changé</summary>
+                            <p class="small text-body-secondary mt-2 mb-1">
+                                Le texte seul est comparé, pas sa mise en forme. Barré : retiré. Souligné : ajouté.
+                            </p>
+                            {% for line in previous_version.diff %}
+                                {% if line.kind == 'removed' %}
+                                    <del class="d-block text-danger-emphasis bg-danger-subtle">{{ line.text }}</del>
+                                {% elseif line.kind == 'added' %}
+                                    <ins class="d-block text-success-emphasis bg-success-subtle">{{ line.text }}</ins>
+                                {% else %}
+                                    <span class="d-block">{{ line.text }}</span>
+                                {% endif %}
+                            {% endfor %}
+                        </details>
+                        <details>
+                            <summary>Lire la version précédente en entier</summary>
+                            <div class="border rounded-3 p-3 mt-2 bg-body">{{ previous_version.body|raw }}</div>
+                        </details>
+                    {% endif %}
+                </div>
+            </div>
+        {% endif %}
+
         <div class="row g-4">
             <div class="col-12 col-xl-8">
                 <form method="post" action="/mes-locations/gabarit">
@@ -105,7 +139,9 @@
                         label: 'Texte du gabarit',
                         help: 'Mettez en forme le texte comme ailleurs sur le site. Les champs
                                insérés — en bleu — sont remplacés par les valeurs de la réservation
-                               au moment où le document est généré.',
+                               au moment où le document est généré. Pour le numéro de compte, insérez
+                               le champ IBAN : un IBAN tapé à la main qui diffère du compte du bien
+                               est signalé au Staff d\'U.',
                         placeholders: keywords,
                         rows_height: '28rem',
                     } %}

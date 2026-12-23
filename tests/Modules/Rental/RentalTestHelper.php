@@ -70,6 +70,18 @@ class RentalTestHelper
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )');
 
+        $pdo->exec('CREATE TABLE rental_template_versions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            asset_id INTEGER NOT NULL,
+            document_type TEXT NOT NULL,
+            body_html TEXT NOT NULL,
+            replaced_at TEXT NOT NULL,
+            replaced_by_member_id INTEGER NULL,
+            replaced_by_account_id INTEGER NULL,
+            UNIQUE (asset_id, document_type),
+            FOREIGN KEY (asset_id) REFERENCES rental_assets(id) ON DELETE CASCADE
+        )');
+
         $pdo->exec('CREATE TABLE rental_price_periods (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             asset_id INTEGER NOT NULL,

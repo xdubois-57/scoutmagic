@@ -417,7 +417,9 @@ class MassMailController extends AbstractController
             $result = $this->audienceImportService->import(
                 (string) $uploadedFile['tmp_name'],
                 $originalName,
-                AuthSession::getUserAccountId()
+                AuthSession::getUserAccountId(),
+                AuthSession::getEmail(),
+                Role::fromString(AuthSession::getRole())->hasAccess(Role::ADMIN)
             );
         } catch (AudienceImportException $e) {
             return $this->json(['success' => false, 'errors' => $e->errors], 422);

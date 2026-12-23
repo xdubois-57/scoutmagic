@@ -46,6 +46,7 @@ class RentalPrivacyRepository
         'SELECT COUNT(*) FROM rental_settlements'
             . ' WHERE validated_by_member_id IN ({in}) OR created_by_member_id IN ({in})',
         'SELECT COUNT(*) FROM rental_booking_sent_emails WHERE author_member_id IN ({in})',
+        'SELECT COUNT(*) FROM rental_template_versions WHERE replaced_by_member_id IN ({in})',
     ];
 
     private const CLEAR_MEMBER_ACTIONS = [
@@ -65,12 +66,14 @@ class RentalPrivacyRepository
         'UPDATE rental_settlements SET created_by_member_id = NULL WHERE created_by_member_id IN ({in})',
         // « Écrire au locataire » (#1966): the message stays the booking's, without its author.
         'UPDATE rental_booking_sent_emails SET author_member_id = NULL WHERE author_member_id IN ({in})',
+        'UPDATE rental_template_versions SET replaced_by_member_id = NULL WHERE replaced_by_member_id IN ({in})',
     ];
 
     private const COUNT_ACCOUNT_ACTIONS = [
         // The account twins of the member columns above (issue #1418): a
         // superadmin acts as their account, never as a member.
         'SELECT COUNT(*) FROM rental_blocks WHERE created_by_account_id IN ({in})',
+        'SELECT COUNT(*) FROM rental_template_versions WHERE replaced_by_account_id IN ({in})',
         'SELECT COUNT(*) FROM rental_booking_comments WHERE author_account_id IN ({in})',
         'SELECT COUNT(*) FROM rental_booking_milestone_marks WHERE marked_by_account_id IN ({in})',
         'SELECT COUNT(*) FROM rental_booking_modifications WHERE created_by_account_id IN ({in})
@@ -93,6 +96,7 @@ class RentalPrivacyRepository
 
     private const CLEAR_ACCOUNT_ACTIONS = [
         'UPDATE rental_blocks SET created_by_account_id = NULL WHERE created_by_account_id IN ({in})',
+        'UPDATE rental_template_versions SET replaced_by_account_id = NULL WHERE replaced_by_account_id IN ({in})',
         'UPDATE rental_booking_comments SET author_account_id = NULL WHERE author_account_id IN ({in})',
         'UPDATE rental_booking_milestone_marks SET marked_by_account_id = NULL WHERE marked_by_account_id IN ({in})',
         'UPDATE rental_booking_modifications SET created_by_account_id = NULL'
