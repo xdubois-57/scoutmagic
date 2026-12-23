@@ -61,6 +61,8 @@ final class HostFacts
          * not measured.
          */
         public readonly ?bool $siteGhostscript = null,
+        /** The web PHP can give up on a command after a time limit (ShellExecutor::isBounded()). */
+        public readonly bool $webCommandsBounded = true,
     ) {
     }
 }

@@ -88,6 +88,13 @@ final class CronExecutionFacts
          * measurement, taken before this field existed, is all there is.
          */
         public readonly ?bool $pdfRasterBounded = null,
+        /**
+         * Whether the cron's PHP can give up on a command after a time limit
+         * ({@see ShellExecutor::isBounded()}: a working `timeout` utility,
+         * issue #1922). Null while nothing can be run at all, or while an
+         * older measurement is all there is.
+         */
+        public readonly ?bool $commandsBounded = null,
     ) {
     }
 
@@ -113,6 +120,7 @@ final class CronExecutionFacts
             RuntimeVersions::measure(),
             (new \Core\File\PdfTextExtractor())->isolates(),
             (new \Core\File\PdfRasterizer())->isBounded(),
+            $shell['works'] ? ShellExecutor::isBounded() : null,
         );
     }
 
@@ -176,6 +184,7 @@ final class CronExecutionFacts
             'PDF reçus lus dans un processus séparé (PHP du cron) : ' . $yesNo($this->pdfTextIsolated),
             'PDF sans texte transformés en image sous limite de temps (PHP du cron) : '
                 . $yesNo($this->pdfRasterBounded),
+            'Commandes externes limitées dans le temps (PHP du cron) : ' . $yesNo($this->commandsBounded),
             'Version de PHP (PHP du cron) : ' . ($this->runtime !== null ? $this->runtime->php : 'pas encore mesurée'),
         ];
     }
@@ -259,6 +268,7 @@ final class CronExecutionFacts
             'runtime' => $this->runtime?->toArray(),
             'pdf_text_isolated' => $this->pdfTextIsolated,
             'pdf_raster_bounded' => $this->pdfRasterBounded,
+            'commands_bounded' => $this->commandsBounded,
         ];
     }
 
@@ -291,6 +301,8 @@ final class CronExecutionFacts
             is_bool($data['pdf_text_isolated'] ?? null) ? $data['pdf_text_isolated'] : null,
             // Absent from what was stored before #1901: « not measured yet ».
             is_bool($data['pdf_raster_bounded'] ?? null) ? $data['pdf_raster_bounded'] : null,
+            // Absent from what was stored before #1922: « not measured yet ».
+            is_bool($data['commands_bounded'] ?? null) ? $data['commands_bounded'] : null,
         );
     }
 }

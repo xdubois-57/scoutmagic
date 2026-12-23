@@ -1410,6 +1410,7 @@ An extra list type on the composition page: the recipients of one email come fro
 ### 24.2 Who, and the rest of the flow
 
 - Available to **every chief** (deliberate: the file, not a section list, names the recipients). An imported audience can only be used by the account that imported it, or a chef d'unité; every import is journaled.
+- A « Tiers » code resolves any member of the unit, former members included, so that they can be invited to events (accepted by the maintainer, issue #1541).
 - Scout-year selection does not apply — the file defines the audience.
 - The normal draft → test → send workflow is unchanged. Test mode adds a **per-row preview** paging through the file's rows with the real substituted values (plus warnings for unknown variables and empty values), naming the addresses the row will go to, each separately; the test email carries the previewed row's values. The tracking page shows one line per message with its row number; a row left with no address appears as « Aucune adresse valide ».
 - Every message carries the same one-click unsubscribe; an unsubscribed address is remembered (as an irreversible hash) and excluded from every future mailing.
