@@ -11,6 +11,7 @@ namespace Modules\News\Service;
 use Core\Journal\JournalService;
 use Core\Mail\MailException;
 use Core\Mail\MailService;
+use Core\Mail\SendTracking;
 use Core\Mail\Template\EmailTemplateRenderer;
 use Core\Member\SectionService;
 use Core\Security\Role;
@@ -842,9 +843,10 @@ class ResponseService
         // error for a submission that otherwise fully succeeded. Journaled
         // without personal data (no email address/answers), same
         // convention as everywhere else in the app.
+        $standing = $this->standingOf($response);
+        $tracking = new SendTracking();
         try {
-            $this->sendConfirmationEmail($article, $form, $fields, $response, $total);
-            $this->responseRepository->markConfirmationSent($response->id, (int) round($total * 100), false);
+            $this->sendConfirmationEmail($article, $form, $fields, $response, $total, null, $standing, $tracking);
         } catch (MailException $e) {
             // `error`: the respondent was not told, and nothing resends
             // the confirmation on its own (issue #1450).
@@ -856,9 +858,179 @@ class ResponseService
                 ['article_id' => $article->id, 'form_id' => $form->id, 'response_id' => $response->id],
                 $response->userAccountId
             );
+
+            return $response;
+        }
+
+        // What it announced, once it has left (issue #1974): a message the
+        // queue only kept may still be abandoned, and recording it would
+        // hold back the edit that tells the family what it owes.
+        if (!$tracking->wasDeferred()) {
+            try {
+                $this->responseRepository->markConfirmationSent(
+                    $response->id,
+                    self::announcedCents($standing, $total),
+                    false
+                );
+            } catch (\PDOException $e) {
+                // The message is out; only its record failed — never the
+                // submission's acknowledgement (issue #1974).
+                $this->journalBookkeepingFailure($article, $form, $response, $e);
+            }
         }
 
         return $response;
+    }
+
+    /**
+     * The confirmation an edit that moved the amount due sends — not at any
+     * price (issue #1914): never to an address typed in THIS edit (the one
+     * the response held before is the one the site has already been
+     * writing to, and the new one hears from the next edit), never again
+     * within CONFIRMATION_MIN_INTERVAL_SECONDS of the previous one, and
+     * never to announce the amount the previous one already announced (an
+     * edit that flips a quantity back and forth would otherwise send one
+     * message per flip). The right to send is reserved by ONE conditional
+     * UPDATE before the message leaves, so edits racing each other cannot
+     * all pass the check.
+     *
+     * Three limits of that bound closed by issue #1974:
+     * - **the amount compared is the one the message asks for**
+     *   (announcedCents()): the balance still owed, not the form's total —
+     *   after a payment, an edit back to a total already announced asks
+     *   for another amount and is told;
+     * - **a message the queue only kept is not one that left**: what was
+     *   announced becomes unknown (forgetConfirmationAmount()), since the
+     *   queue may deliver it or abandon it, so the next edit after the
+     *   pause is told the amount whatever it is — but the time stays: the
+     *   pause still runs from the reservation, or every edit during a mail
+     *   outage would queue a message of its own;
+     * - **the bookkeeping never costs the save**: the edit is committed by
+     *   now, and a database failure on the record is journaled instead of
+     *   reaching the controller, which would lose its redirect. A record
+     *   that cannot be read or written sends nothing: an unbounded series
+     *   of messages is the defect the record exists to prevent.
+     *
+     * @param FormField[] $fields
+     */
+    private function confirmEdit(
+        Article $article,
+        NewsForm $form,
+        array $fields,
+        FormResponse $updated,
+        float $total,
+        string $to
+    ): void {
+        $standing = $this->standingOf($updated);
+        $cents = self::announcedCents($standing, $total);
+        try {
+            $before = $this->responseRepository->confirmationState($updated->id);
+            $claimed = $this->responseRepository->claimConfirmation(
+                $updated->id,
+                $cents,
+                self::CONFIRMATION_MIN_INTERVAL_SECONDS
+            );
+        } catch (\PDOException $e) {
+            $this->journalBookkeepingFailure($article, $form, $updated, $e);
+
+            return;
+        }
+        if (!$claimed) {
+            return;
+        }
+
+        $tracking = new SendTracking();
+        try {
+            $this->sendConfirmationEmail($article, $form, $fields, $updated, $total, $to, $standing, $tracking);
+        } catch (MailException $e) {
+            // Nothing left: the next edit may try again.
+            $this->giveConfirmationBack($article, $form, $updated, $cents, $before);
+            $this->journalService?->log(
+                'news',
+                'confirmation_email_failed',
+                'error',
+                'Échec de l\'envoi de l\'email de confirmation pour une réponse de formulaire modifiée',
+                ['article_id' => $article->id, 'form_id' => $form->id, 'response_id' => $updated->id],
+                $updated->userAccountId
+            );
+
+            return;
+        }
+        if ($tracking->wasDeferred()) {
+            // Kept for later, not delivered: nothing is announced yet, but
+            // the pause keeps running from this claim — during a mail
+            // outage every edit would otherwise queue its own message.
+            $this->giveConfirmationBack($article, $form, $updated, $cents, $before, keepPause: true);
+        }
+    }
+
+    /**
+     * What a confirmation announces, in cents — the amount the record of
+     * the last one compares (issue #1974). With a receivable, the balance
+     * still owed that the message's payment block asks for (none when it is
+     * settled); without one, the form's total, the only amount there is.
+     */
+    private static function announcedCents(?ReceivableStanding $standing, float $total): int
+    {
+        return $standing !== null ? max(0, $standing->amountRemainingCents) : (int) round($total * 100);
+    }
+
+    /**
+     * releaseConfirmation(), which may itself meet the database failure
+     * that made the send fail: journaled, never thrown at a saved edit.
+     *
+     * @param array{amount_cents: ?int, sent_at: ?string} $before
+     */
+    private function giveConfirmationBack(
+        Article $article,
+        NewsForm $form,
+        FormResponse $response,
+        int $cents,
+        array $before,
+        bool $keepPause = false
+    ): void {
+        try {
+            if ($keepPause) {
+                $this->responseRepository->forgetConfirmationAmount($response->id, $cents);
+            } else {
+                $this->responseRepository->releaseConfirmation($response->id, $cents, $before);
+            }
+        } catch (\PDOException $e) {
+            $this->journalBookkeepingFailure($article, $form, $response, $e);
+        }
+    }
+
+    private function journalBookkeepingFailure(
+        Article $article,
+        NewsForm $form,
+        FormResponse $response,
+        \PDOException $e
+    ): void {
+        try {
+            $this->journalService?->log(
+                'news',
+                'confirmation_record_failed',
+                'error',
+                'Le suivi des emails de confirmation d\'une réponse de formulaire n\'a pas pu être lu ou mis à jour',
+                [
+                    'article_id' => $article->id,
+                    'form_id' => $form->id,
+                    'response_id' => $response->id,
+                    'error_class' => $e::class,
+                ],
+                $response->userAccountId
+            );
+        } catch (\Throwable $journalFailure) {
+            // The journal goes through the database that has just refused:
+            // the saved response stands, and the line goes to the PHP log
+            // instead (SchedulerRunner::journalSafely()'s fallback).
+            error_log(sprintf(
+                'ScoutMagic news: could not journal confirmation_record_failed for response %d (%s, then %s)',
+                $response->id,
+                $e::class,
+                $journalFailure::class
+            ));
+        }
     }
 
     /**
@@ -1125,6 +1297,14 @@ class ResponseService
             // and the running total moves by the difference.
             $previousAnswers = $this->responseRepository->getValues($response->id);
             $held = $this->lockNumberFields($fields);
+            // The address the response holds as COMMITTED now, under its
+            // row lock and before this edit writes its own (issue #1974):
+            // the confirmation goes to the address this transition
+            // replaces, never to the copy loaded before it — a concurrent
+            // edit may have changed it since, and the second confirmation
+            // would then leave for an address already replaced.
+            $previousContact = $this->responseRepository->lockContactEmail($response->id)
+                ?? $response->contactEmail;
 
             foreach ($fields as $field) {
                 if ($field->capacityMax === null) {
@@ -1165,48 +1345,8 @@ class ResponseService
         $updated = $this->responseRepository->findById($response->id);
         \assert($updated !== null);
 
-        // What the respondent owes changed: they are told, with what is
-        // left to pay and how — the same confirmation as at submission,
-        // and the same rule that a mail failure never undoes the save.
-        //
-        // Not at any price (issue #1914): never to an address typed in THIS
-        // edit — the one the response held before is the one the site has
-        // already been writing to, and the new one hears from the next
-        // edit — never again within CONFIRMATION_MIN_INTERVAL_SECONDS of
-        // the previous one, and never to announce the amount the previous
-        // one already announced (an edit that flips a quantity back and
-        // forth would otherwise send one message per flip). The right to
-        // send is reserved by ONE conditional UPDATE before the message
-        // leaves, so edits racing each other cannot all pass the check.
-        $cents = (int) round($total * 100);
-        $before = $amountChanged && $article !== null
-            ? $this->responseRepository->confirmationState($updated->id)
-            : null;
-        if (
-            $before !== null
-            && $this->responseRepository->claimConfirmation(
-                $updated->id,
-                $cents,
-                self::CONFIRMATION_MIN_INTERVAL_SECONDS
-            )
-        ) {
-            try {
-                // Always the address THIS edit found: re-read after the
-                // commit, the response may already carry the one a
-                // concurrent edit has just typed.
-                $this->sendConfirmationEmail($article, $form, $fields, $updated, $total, $response->contactEmail);
-            } catch (MailException $e) {
-                // Nothing left: the next edit may try again.
-                $this->responseRepository->releaseConfirmation($updated->id, $cents, $before);
-                $this->journalService?->log(
-                    'news',
-                    'confirmation_email_failed',
-                    'error',
-                    'Échec de l\'envoi de l\'email de confirmation pour une réponse de formulaire modifiée',
-                    ['article_id' => $article->id, 'form_id' => $form->id, 'response_id' => $updated->id],
-                    $updated->userAccountId
-                );
-            }
+        if ($amountChanged && $article !== null) {
+            $this->confirmEdit($article, $form, $fields, $updated, $total, $previousContact);
         }
 
         return $updated;
@@ -1501,7 +1641,13 @@ class ResponseService
         array $fields,
         FormResponse $response,
         float $total,
-        ?string $to = null
+        ?string $to = null,
+        // The standing the caller already read (issue #1974): the amount
+        // its record compares and the one the payment block asks for are
+        // then the same reading, never two that a payment landing in
+        // between could tell apart.
+        ?ReceivableStanding $standing = null,
+        ?SendTracking $tracking = null
     ): void
     {
         $recipient = $to ?? $response->contactEmail;
@@ -1516,7 +1662,7 @@ class ResponseService
             $answerLines[] = ['label' => $field->label, 'value' => $answers[$field->id]];
         }
 
-        $payment = $this->buildPaymentSummary($form, $response, $total);
+        $payment = $this->buildPaymentSummary($form, $response, $total, $standing);
         $ticket = $response->hasTicket() ? (string) $response->ticketReference : null;
 
         $editUrl = null;
@@ -1584,7 +1730,8 @@ class ResponseService
                 $recipient,
                 $email->subject,
                 $email->bodyHtml,
-                $email->bodyText
+                $email->bodyText,
+                $tracking
             );
 
             return;
@@ -1594,7 +1741,8 @@ class ResponseService
             to: $recipient,
             subject: $email->subject,
             bodyHtml: $email->bodyHtml,
-            bodyText: $email->bodyText
+            bodyText: $email->bodyText,
+            tracking: $tracking
         );
     }
 

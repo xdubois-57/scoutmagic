@@ -87,6 +87,35 @@ final class FormResponseRepositoryOnMysqlTest extends TestCase
         }
     }
 
+    /**
+     * Issue #1974: the address an edit's confirmation goes to is the one its
+     * transaction replaces — a competing edit's committed address, not the
+     * snapshot's.
+     */
+    public function testTheAddressACompetingEditCommittedIsSeenInsideAnOlderSnapshot(): void
+    {
+        $this->pdo->beginTransaction();
+        try {
+            $this->assertSame('a@test.com', $this->responses->findById($this->responseId)?->contactEmail);
+
+            $database = (string) $this->pdo->query('SELECT DATABASE()')->fetchColumn();
+            $other = new FormResponseRepository(
+                self::productionEngineConnection($database)->getPdo(),
+                new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+            );
+            $other->update($this->responseId, 'b@test.com', []);
+
+            $this->assertSame(
+                'a@test.com',
+                $this->responses->findById($this->responseId)?->contactEmail,
+                'this engine shows the edit a snapshot, which the locking read must see past'
+            );
+            $this->assertSame('b@test.com', $this->responses->lockContactEmail($this->responseId));
+        } finally {
+            $this->pdo->rollBack();
+        }
+    }
+
     public function testTheRowStaysHeldUntilTheEditEnds(): void
     {
         $this->pdo->beginTransaction();

@@ -390,6 +390,29 @@ class FormResponseRepository
     }
 
     /**
+     * Forgets the AMOUNT of a claimConfirmation() whose message the
+     * deferred queue only kept (issue #1974), and leaves its time alone.
+     *
+     * The amount becomes unknown (NULL), never the one announced before:
+     * the drain will most likely deliver the queued message, and what the
+     * family was last told is then that message's amount, not the earlier
+     * one — restoring the earlier one would silence a later edit coming
+     * back to it. Unknown fails toward one message too many, which the
+     * pause still bounds: the time stays, so the pause runs from the claim
+     * and a mail outage does not let every edit queue a message of its
+     * own. Same guard as releaseConfirmation(): a later claim is not
+     * undone.
+     */
+    public function forgetConfirmationAmount(int $responseId, int $claimedCents): void
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE news_form_responses SET confirmation_amount_cents = NULL '
+            . 'WHERE id = ? AND confirmation_amount_cents = ?'
+        );
+        $stmt->execute([$responseId, $claimedCents]);
+    }
+
+    /**
      * A confirmation announcing this amount has just been sent (#1914).
      * `$startsInterval` is false for the one a submission sends: it records
      * the amount, but the pause between two confirmations only runs from an
@@ -401,7 +424,10 @@ class FormResponseRepository
     public function markConfirmationSent(int $responseId, int $amountCents, bool $startsInterval = true): void
     {
         $sql = 'UPDATE news_form_responses SET confirmation_amount_cents = ?, confirmation_sent_at = ? WHERE id = ?'
-            . ($startsInterval ? '' : ' AND confirmation_amount_cents IS NULL');
+            // Both NULL: an edit whose message the queue kept leaves the
+            // amount unknown but its time set (issue #1974), and the
+            // submission's late record must not clear that pause.
+            . ($startsInterval ? '' : ' AND confirmation_amount_cents IS NULL AND confirmation_sent_at IS NULL');
         $stmt = $this->pdo->prepare($sql);
         $stmt->execute([$amountCents, $startsInterval ? date('Y-m-d H:i:s') : null, $responseId]);
     }
@@ -442,6 +468,29 @@ class FormResponseRepository
                 ? (string) $row['structured_communication']
                 : null,
         ];
+    }
+
+    /**
+     * The contact address as COMMITTED now, read under a lock on the
+     * response's row — the address an edit's confirmation goes to (issue
+     * #1974, Service\ResponseService::update()). The caller's copy of the
+     * response was loaded before the transaction: a concurrent edit may
+     * have replaced the address since. Null when the row is gone. Same
+     * clause as lockReceivableLink(), for the same REPEATABLE READ reason.
+     */
+    public function lockContactEmail(int $responseId): ?string
+    {
+        $sql = 'SELECT contact_email FROM news_form_responses WHERE id = ?';
+        if ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $sql .= ' FOR UPDATE';
+        }
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute([$responseId]);
+        $value = $stmt->fetchColumn();
+
+        return is_string($value)
+            ? $this->encryption->decrypt($value, 'news_form_responses.contact_email')
+            : null;
     }
 
     /**
