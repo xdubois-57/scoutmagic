@@ -172,4 +172,19 @@ final class TemporaryMemberExitJournalTest extends TestCase
 
         $this->assertSame('expired', $this->lines()[0]['context']['cause']);
     }
+
+    /** A renewal made since this request read its session keeps its hour. */
+    public function testAStaleSnapshotDoesNotEndARenewedOverride(): void
+    {
+        // Under the application's own session settings, so that what is written is what is reloaded.
+        session_write_close();
+        \Core\Security\SessionManager::start();
+        TemporaryMemberSession::set(42);
+        session_write_close();
+        $_SESSION['_temporary_member'] = ['id' => 42, 'since' => time() - TemporaryMemberSession::MAX_DURATION_SECONDS];
+
+        $this->assertFalse($this->exitJournal->endIfExpired(null));
+        $this->assertSame(42, TemporaryMemberSession::get());
+        $this->assertSame([], $this->lines());
+    }
 }

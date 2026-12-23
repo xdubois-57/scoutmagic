@@ -21,6 +21,7 @@ use Core\Member\TemporaryMemberExitJournal;
 use Core\Member\TemporaryMemberSession;
 use Core\ScoutYear\ScoutYearResolver;
 use Core\Security\AuthSession;
+use Core\Security\SessionStore;
 use Core\Security\CsrfGuard;
 use Core\Security\Role;
 use Core\View\ConfigurationMode;
@@ -116,6 +117,8 @@ class TemporaryMemberController extends AbstractController
         }
 
         // Whoever it replaces leaves here, with its own line (issue #2021).
+        // Read under the session lock, not from this request's snapshot.
+        SessionStore::ensureWritable();
         $previous = TemporaryMemberSession::stored();
         if ($previous !== null && $previous !== $target->memberYearId) {
             (new TemporaryMemberExitJournal($this->journalService))->record(

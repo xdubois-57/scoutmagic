@@ -80,6 +80,11 @@ class TemporaryMemberSession
         return (is_array($value) ? (int) ($value['since'] ?? 0) : 0) + self::MAX_DURATION_SECONDS;
     }
 
+    /**
+     * Impure: the clock moves, and the session can be reloaded between two calls.
+     *
+     * @phpstan-impure
+     */
     public static function isExpired(?int $now = null): bool
     {
         $expiresAt = self::expiresAt();

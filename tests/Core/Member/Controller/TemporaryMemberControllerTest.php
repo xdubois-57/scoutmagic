@@ -250,6 +250,24 @@ class TemporaryMemberControllerTest extends TestCase
         );
     }
 
+    /** The member replaced is the one the session holds now, not this request's snapshot. */
+    public function testReplacementIsReadFromTheSessionNotFromAStaleSnapshot(): void
+    {
+        $memberYearId = $this->seedMember();
+        // Under the application's own session settings, so that what is written is what is reloaded.
+        session_write_close();
+        \Core\Security\SessionManager::start();
+        AuthSession::login(1, 'admin@test.be', 'admin');
+        $request = $this->post("/admin/members/{$memberYearId}/temporary-access");
+        TemporaryMemberSession::set($memberYearId + 1000);
+        session_write_close();
+        unset($_SESSION['_temporary_member']);
+
+        $this->controller->add($request, ['id' => (string) $memberYearId]);
+
+        $this->assertCount(1, $this->journalEntries('temporary_member_removed'));
+    }
+
     public function testAddingTheSameMemberAgainStartsItsHourAgainWithoutAnExit(): void
     {
         $memberYearId = $this->seedMember();

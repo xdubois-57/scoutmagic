@@ -95,6 +95,12 @@ final class TemporaryMemberExitJournal
         if (!TemporaryMemberSession::isExpired()) {
             return false;
         }
+        // Asked again under the session lock: this request's snapshot may be
+        // older than a renewal made since, which must keep its hour.
+        SessionStore::ensureWritable();
+        if (!TemporaryMemberSession::isExpired()) {
+            return false;
+        }
         $this->record(self::CAUSE_EXPIRED, $userAccountId);
         TemporaryMemberSession::clear();
 
