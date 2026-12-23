@@ -52,7 +52,9 @@ use Core\Security\SessionManager;
  * **Never a file in use**: PHP holds an exclusive lock on a session file
  * while a request uses it. A file is deleted only under that same lock,
  * after its age and size are read again — a request that wrote to it since
- * keeps it, and one that holds it right now makes the purge pass it by.
+ * keeps it, and one that holds it right now makes the purge pass it by. One
+ * that had opened it and was still waiting for that lock finds it gone, and
+ * SessionManager::reopenIfPurged() puts its file back (issue #2000).
  */
 class PurgeSessionFilesHandler implements TaskHandlerInterface
 {
@@ -224,9 +226,10 @@ class PurgeSessionFilesHandler implements TaskHandlerInterface
      * Whether a session file holds nothing but the passing keys, in the
      * format of PHP's `php` serialize handler, which SessionManager sets.
      * The file is read, never unserialized: nothing is built from it, and
-     * anything this does not recognise keeps the file.
+     * anything this does not recognise keeps the file. SessionManager asks
+     * the same of a session before putting its purged file back.
      */
-    private static function isPassing(string $data): bool
+    public static function isPassing(string $data): bool
     {
         $offset = 0;
         while ($offset < strlen($data)) {
