@@ -1145,11 +1145,14 @@ class ReceivableAllocationService
         return $this->receivableRepository->withReceivableLocked(
             $receivable->id,
             function () use ($receivable, $treasurer): array {
-                $settlement = $this->refreshAndSettle([$receivable])[$receivable->id];
+                // Loaded again: a purge may have frozen totals since the caller read it.
+                $current = $this->receivableRepository->findById($receivable->id, $this->currentReads())
+                    ?? $receivable;
+                $settlement = $this->refreshAndSettle([$current])[$current->id];
 
                 return [
                     $settlement->amountOverpaidCents,
-                    $this->refundableCents($receivable, $settlement, $treasurer),
+                    $this->refundableCents($current, $settlement, $treasurer),
                 ];
             }
         );

@@ -812,6 +812,24 @@ final class ReceivableRefundTest extends TestCase
         $this->assertSame(50000, $this->receivables->findById($id)?->purgedUnvouchedCents);
     }
 
+    /** A purge between the page's read and the lock must not widen what the list shows. */
+    public function testTheListReadsTheReceivableAgainUnderTheLock(): void
+    {
+        $id = $this->receivable(50000, '0909337554');
+        $credit = $this->movement('2027-03-08', 500.00, 'Camp');
+        $this->movement('2027-03-20', -500.00, 'Loyer');
+        $since = new \DateTimeImmutable('2027-03-01');
+        $this->api->reconcilePayment('rental', $id, $credit, 50000, $since, 7);
+        $this->api->updateReceivableAmount($id, 0, true);
+        $stale = $this->receivables->findById($id);
+        $this->assertNotNull($stale);
+        $this->receivables->addPurgedAllocations($id, 0, 50000, 0, 0, 50000);
+        $this->pdo->exec('DELETE FROM finance_receivable_allocations WHERE receivable_id = ' . $id);
+
+        $this->assertSame([], $this->allocationService->refundCandidatesFor($stale, '2027-03-01'));
+        $this->assertSame(50000, $this->allocationService->treasurerOnlyRefundCents($stale, null));
+    }
+
     /** The purge of the movements must not forget that the money was attached by hand. */
     public function testAPurgedHandAttachmentStillOpensNothing(): void
     {
