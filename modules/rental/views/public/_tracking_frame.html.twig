@@ -1,0 +1,50 @@
+{% extends 'base.html.twig' %}
+{% block title %}Suivi {{ booking.reference }}{% if tracking_page.value != 'dashboard' %} — {{ tracking_page.label }}{% endif %} — {{ site_name }}{% endblock %}
+{#
+  What every page of the renter's tracking space shares (§6.26, issue
+  #2003): its title and its navigation. Reached with a capability token and
+  no account at all; `RentalRequestController::trackingPage()` checks it
+  before anything is loaded, on every page.
+
+  What these pages show is deliberate, and so is what they do not. The renter gets the
+  full, live price breakdown and the status of their booking; they never get
+  an internal comment, a note on a damage still being assessed, or any
+  manager's contact details beyond the ones explicitly marked as renter
+  contacts. Nothing here offers a change to the
+  booking — dates, participants, a cancellation (#927, chantier §2.2): for
+  that they write to the unit, on « Messages », or reach the contacts of
+  « Coordonnées » once the booking is confirmed.
+  The TWO files offered are the contract signed by
+  both parties (#708, IT-16), once there is one, and the contract to sign as it was sent (#1945), while a copy
+  of it is due or being checked — each chosen by the server, served only for this booking, behind the same
+  token. Everything else, the invoice included, arrives by email only.
+
+  The URL of these pages contains the token, so it is never logged and never
+  shown to anyone else.
+
+  Requires `booking`, `asset`, `tracking_page` (a Booking\TrackingPage),
+  `tracking_pages` (the ones offered) and `tracking_url` (the dashboard's
+  address, token included).
+#}
+{% block content %}
+    <div class="page-medium">
+        {% include 'partials/page_header.html.twig' with {
+            title: 'Votre demande ' ~ booking.reference,
+            subtitle: asset.name,
+        } only %}
+
+        {% set pages = [] %}
+        {% for page in tracking_pages %}
+            {% set pages = pages|merge([{url: page.url(tracking_url), label: page.label}]) %}
+        {% endfor %}
+        {% include 'partials/page_picker.html.twig' with {
+            picker_id: 'rental-tracking-picker',
+            pages: pages,
+            current_path: tracking_page.url(tracking_url),
+            sheet_title: 'Choisir une page',
+            aria_label: 'Pages de votre demande',
+        } only %}
+
+        {% block tracking_content %}{% endblock %}
+    </div>
+{% endblock %}

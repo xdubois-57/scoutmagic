@@ -268,14 +268,21 @@ class RentalTrackingPaymentTest extends TestCase
         ?RentalPaymentService $payments = null,
         ?RentalStayService $stay = null
     ): string {
-        $response = $this->controller($payments ?? $this->payments, $stay)->tracking(
-            new Request('GET', '/locations/suivi/' . $booking['id'] . '/' . $booking['token'], [], [], [], []),
-            ['id' => (string) $booking['id'], 'token' => $booking['token']]
-        );
-        $this->assertInstanceOf(Response::class, $response);
-        $this->assertSame(200, $response->getStatusCode());
+        // The pages of the tracking space (#2003), Messages apart — not wired
+        // here: what is not found in them is on none.
+        $controller = $this->controller($payments ?? $this->payments, $stay);
+        $html = '';
+        foreach (['tracking', 'trackingInformation', 'trackingCoordinates'] as $action) {
+            $response = $controller->{$action}(
+                new Request('GET', '/locations/suivi/' . $booking['id'] . '/' . $booking['token'], [], [], [], []),
+                ['id' => (string) $booking['id'], 'token' => $booking['token']]
+            );
+            $this->assertInstanceOf(Response::class, $response);
+            $this->assertSame(200, $response->getStatusCode());
+            $html .= (string) $response->getBody();
+        }
 
-        return (string) preg_replace('/\s+/', ' ', (string) $response->getBody());
+        return (string) preg_replace('/\s+/', ' ', $html);
     }
 
     public function testTheRenterSeesHowToPayWithTheQrOnceAReceivableExists(): void

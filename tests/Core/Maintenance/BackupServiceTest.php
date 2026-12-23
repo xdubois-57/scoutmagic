@@ -9,6 +9,7 @@ use Core\Maintenance\BackupException;
 use Core\Maintenance\BackupService;
 use Core\Storage\Location\DeclaredStorageDirectories;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\ZipTampering;
 use Tests\UsesProductionEngine;
 
 #[\PHPUnit\Framework\Attributes\Group('database')]
@@ -449,6 +450,79 @@ class BackupServiceTest extends TestCase
         $this->assertContains('storage/gallery/1/photo.jpg', $entries);
 
         unlink($zipPath);
+    }
+
+    public function testAnArchiveWhoseMembersAllReadWholeIsAccepted(): void
+    {
+        $this->service->assertArchiveReadsWhole($this->archiveOfOneFile('mot de passe'), 'mot de passe');
+        $this->service->assertArchiveReadsWhole($this->archiveOfOneFile(null));
+    }
+
+    /**
+     * A compressed AES member whose authentication code no longer matches:
+     * extractTo() writes it without a word.
+     */
+    public function testAnArchiveHoldingAnAlteredEncryptedMemberIsRefused(): void
+    {
+        $archive = $this->archiveOfOneFile('mot de passe');
+        ZipTampering::flipLastByteOfFirstMember($archive);
+
+        $this->expectException(BackupException::class);
+        $this->expectExceptionMessage('ne peut pas être relu en entier');
+        $this->service->assertArchiveReadsWhole($archive, 'mot de passe');
+    }
+
+    public function testAnArchiveHoldingAClearMemberWithAWrongChecksumIsRefused(): void
+    {
+        $archive = $this->archiveOfOneFile(null, \ZipArchive::CM_STORE);
+        ZipTampering::flipLastByteOfFirstMember($archive);
+
+        $this->expectException(BackupException::class);
+        $this->expectExceptionMessage('ne peut pas être relu en entier');
+        $this->service->assertArchiveReadsWhole($archive);
+    }
+
+    public function testAnArchiveThatCannotBeOpenedIsRefusedBeforeItsMembersAreRead(): void
+    {
+        $this->expectException(BackupException::class);
+        $this->expectExceptionMessage('Impossible d\'ouvrir');
+        $this->service->assertArchiveReadsWhole($this->basePath . '/no_such_archive.zip');
+    }
+
+    /**
+     * extractTo() writes the last of two entries of one name, a read by name
+     * answers the first: neither check would see the one written.
+     */
+    public function testAnArchiveHoldingTwoEntriesOfOneNameIsRefused(): void
+    {
+        $path = $this->basePath . '/twice.zip';
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open($path, \ZipArchive::CREATE) === true);
+        $zip->addFromString('public/a.txt', 'first');
+        $zip->addFromString('public/b.txt', 'second');
+        $zip->close();
+        // libzip never writes a name twice: renamed in the bytes, both headers.
+        file_put_contents($path, str_replace('public/b.txt', 'public/a.txt', (string) file_get_contents($path)));
+
+        $this->expectException(BackupException::class);
+        $this->expectExceptionMessage('entrée en double');
+        $this->service->assertArchiveReadsWhole($path);
+    }
+
+    /** One file under a restorable tree, encrypted when a password is given. */
+    private function archiveOfOneFile(?string $password, int $compression = \ZipArchive::CM_DEFLATE): string
+    {
+        $path = $this->basePath . '/one_' . bin2hex(random_bytes(4)) . '.zip';
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open($path, \ZipArchive::CREATE) === true);
+        $zip->addFromString('public/page.php', str_repeat("<?php // page\n", 200));
+        $zip->setCompressionName('public/page.php', $compression);
+        if ($password !== null) {
+            $this->assertTrue($zip->setEncryptionName('public/page.php', \ZipArchive::EM_AES_256, $password));
+        }
+        $zip->close();
+
+        return $path;
     }
 
     public function testCreateFullBackupRejectsInvalidScope(): void

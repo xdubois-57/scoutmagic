@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Modules\Rental\Mail;
 
+use Modules\Rental\Booking\TrackingPage;
+
 /**
  * One e-mail the site sent the renter about a booking, as the « Messages »
  * page shows it (#720, `rental_booking_sent_emails`): decrypted, with the
@@ -105,6 +107,12 @@ final class SentEmail
     /** The text as the page shows it: the link said to be masked. */
     public function displayText(): string
     {
-        return str_replace(self::MASKED_LINK, self::MASKED_LINK_LABEL, $this->bodyText);
+        // The page the link opens goes with it (#2003): « [lien masqué]/messages »
+        // would read as an address.
+        return str_replace(
+            [self::MASKED_LINK . TrackingPage::MESSAGES->pathSuffix(), self::MASKED_LINK],
+            self::MASKED_LINK_LABEL,
+            $this->bodyText
+        );
     }
 }

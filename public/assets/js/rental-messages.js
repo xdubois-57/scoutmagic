@@ -13,11 +13,20 @@
  *   back a message it refused, so the words are in front of whoever wrote
  *   them. Cancelling keeps what was typed for the next opening.
  *
+ * - **A message sent stays on the page** (#2003, `wireSending()`): the form
+ *   is posted by rental-booking.js, which says how it went.
+ *
+ * The renter's own « Messages » page
+ * (modules/rental/views/public/tracking_messages.html.twig) is read and
+ * written to the same way, its form in the page rather than in a dialog.
+ *
  * Without JavaScript the page reads the same, from the top, with the form
  * at its end.
  */
 
 export const WRITE_HASH = '#ecrire-au-locataire';
+
+const NOT_REFRESHED = 'Votre message est enregistré, mais la page ne s\'est pas mise à jour : rechargez-la pour le voir.';
 
 /**
  * Where the page opens: the first new message, else the bottom of the
@@ -67,6 +76,61 @@ export function wireWriting(doc, hash) {
     }
 }
 
+/** What tells one message from the next (`Mail\MessageSubmission`). */
+function newKey() {
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * A message form posted without leaving the page. `message_kept` is the
+ * server's word that the thread holds the message, e-mailed or not: only
+ * then is the field emptied, its key renewed and the dialog closed — an
+ * e-mail that failed is sent again with « Renvoyer », not by writing twice.
+ * Anything else leaves the words where they are, under the same key, so
+ * that « Envoyer » again cannot write a message already kept.
+ *
+ * @param {Document} doc
+ * @returns {void}
+ */
+export function wireSending(doc) {
+    const form = doc.querySelector('form[data-thread-message-form]');
+    const field = form?.querySelector('textarea');
+    if (!(form instanceof HTMLFormElement) || !(field instanceof HTMLTextAreaElement)) {
+        return;
+    }
+    form.addEventListener('rental-booking:sending', () => {
+        field.readOnly = true;
+    });
+    form.addEventListener('rental-booking:answered', (e) => {
+        field.readOnly = false;
+        if (/** @type {CustomEvent} */ (e).detail?.message_kept !== true) {
+            return;
+        }
+        field.value = '';
+        form.querySelector('[data-ai-by]')?.setAttribute('hidden', '');
+        const key = form.querySelector('input[name="message_key"]');
+        if (key instanceof HTMLInputElement) {
+            key.value = newKey();
+        }
+        const modal = form.closest('.modal');
+        if (modal !== null && typeof bootstrap !== 'undefined') {
+            bootstrap.Modal.getOrCreateInstance(modal).hide();
+        }
+    });
+    form.addEventListener('rental-booking:shown', (e) => {
+        const { data, refreshed } = /** @type {CustomEvent} */ (e).detail;
+        if (data?.message_kept !== true) {
+            return;
+        }
+        if (!refreshed) {
+            window.ScoutMagicToast.show(NOT_REFRESHED, { variant: 'warning' });
+
+            return;
+        }
+        doc.querySelector('[data-thread-end]')?.scrollIntoView({ block: 'end' });
+    });
+}
+
 /**
  * @param {Document} doc
  * @returns {void}
@@ -78,6 +142,7 @@ export function wire(doc) {
     const hash = doc.location?.hash ?? '';
     openAtTheBottom(doc);
     wireWriting(doc, hash);
+    wireSending(doc);
 }
 
 wire(document);

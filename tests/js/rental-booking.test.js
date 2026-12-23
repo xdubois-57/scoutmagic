@@ -389,3 +389,73 @@ describe('rental-booking.js: a step ticked by hand from its disc (#708, IT-14)',
         expect(init.body.get('done')).toBe('1');
     });
 });
+
+describe('rental-booking.js: a form that keeps its words (#2003)', () => {
+    const messageHtml = (thread = '') => `
+        <div data-rental-booking>
+            <div data-booking-panel="renter-thread">${thread}</div>
+            <form method="post" action="/locations/suivi/1/t/message" id="message-form"
+                  data-retry-message="Votre texte est toujours là.">
+                <textarea name="body">Bonjour</textarea>
+                <button type="submit" data-busy-label="Envoi…">Envoyer</button>
+            </form>
+        </div>`;
+    const heard = () => {
+        const events = [];
+        ['sending', 'answered', 'shown'].forEach((name) => {
+            document.addEventListener('rental-booking:' + name, (e) => events.push([name, e.detail]), { once: true });
+        });
+
+        return events;
+    };
+    const button = () => document.querySelector('#message-form button');
+
+    it('says it is sending, posts once, then tells how it went', async () => {
+        document.body.innerHTML = messageHtml();
+        const answer = { success: true, type: 'success', message: 'Envoyé.', message_kept: true };
+        global.fetch = actionThenRefresh(answer, messageHtml('<p>Bonjour</p>'));
+        await boot();
+        const events = heard();
+
+        submit('message-form');
+        expect(button().textContent).toBe('Envoi…');
+        expect(button().disabled).toBe(true);
+        submit('message-form');
+
+        await vi.waitFor(() => expect(events).toHaveLength(3));
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(events.map(([name]) => name)).toEqual(['sending', 'answered', 'shown']);
+        expect(events[1][1]).toEqual(answer);
+        expect(events[2][1]).toEqual({ data: answer, refreshed: true });
+        expect(document.querySelector('[data-booking-panel]').textContent).toBe('Bonjour');
+        await vi.waitFor(() => expect(button().textContent).toBe('Envoyer'));
+        expect(button().disabled).toBe(false);
+    });
+
+    it('never claims nothing was saved when the answer is lost, and can be sent again', async () => {
+        document.body.innerHTML = messageHtml();
+        global.fetch = vi.fn(() => Promise.reject(new Error('offline')));
+        await boot();
+
+        submit('message-form');
+        await vi.waitFor(() => expect(document.querySelector('.toast-body')).not.toBeNull());
+        expect(document.querySelector('.toast-body').textContent).toContain('Votre texte est toujours là.');
+        expect(document.querySelector('.toast-body').textContent).not.toContain('Rien n');
+        expect(document.querySelector('textarea').value).toBe('Bonjour');
+
+        await vi.waitFor(() => expect(button().disabled).toBe(false));
+        submit('message-form');
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    });
+
+    it('tells when the page could not be re-read', async () => {
+        document.body.innerHTML = messageHtml();
+        global.fetch = actionThenRefresh({ success: true, message: 'Envoyé.' }, '<p>Connexion</p>');
+        await boot();
+        const events = heard();
+
+        submit('message-form');
+        await vi.waitFor(() => expect(events).toHaveLength(3));
+        expect(events[2][1].refreshed).toBe(false);
+    });
+});

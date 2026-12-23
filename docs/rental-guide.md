@@ -92,7 +92,14 @@ confirmée**, et jusqu'à trente jours après le départ. Les mêmes contacts
 « Vos contacts sur place » ; un gestionnaire que vous n'avez pas marqué n'y
 figure pas. N'importe qui peut remplir le formulaire public et recevoir une
 page de suivi : une simple demande, refusée ou expirée ne montre aucun
-contact, et la page invite à répondre aux e-mails de l'unité.
+contact, et la page invite à écrire depuis « Messages ».
+
+La page de suivi est répartie en quatre pages, que le même lien ouvre :
+**Tableau de bord** (où en est la demande, le contrat, le paiement),
+**Messages** (l'échange avec l'unité), **Informations** (le séjour, le prix,
+l'agenda, les incidents et dégâts) et **Coordonnées** (la facturation, le
+responsable sur place, les contacts de l'unité). Le tableau de bord signale
+des coordonnées à compléter ou un dégât constaté.
 
 ## 4. Le prix
 
@@ -468,7 +475,11 @@ déjà reçu. Détacher un message oublie ce choix.
 (« Écrire au locataire » sur le tableau de bord ouvre la même fenêtre) : un e-mail du site, signé
 de votre nom, avec le lien de suivi et, quand une boîte relève les
 réponses, l'adresse de réponse de la réservation, sans pièce jointe — un document passe par « Documents ».
-**Le locataire, lui, écrit depuis sa page de suivi** (« Envoyer un
+Le message envoyé apparaît aussitôt dans la conversation et la fenêtre se
+ferme, sans recharger la page. Si l'envoi est refusé, ou si le site ne
+répond pas, votre texte reste dans la fenêtre : « Envoyer » à nouveau ne
+l'enverra pas deux fois.
+**Le locataire, lui, écrit depuis sa page de suivi, dans « Messages »** (« Envoyer un
 message », 2 000 caractères, tant que son lien fonctionne, même après une
 annulation). Sa page lui montre l'échange, « Vos échanges avec nous » :
 ce qu'il a écrit et ce que l'unité lui a écrit, signé du nom d'affichage
