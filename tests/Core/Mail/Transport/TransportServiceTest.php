@@ -659,6 +659,45 @@ class TransportServiceTest extends TestCase
         $this->assertSame('Brevo', $removal['provider'] ?? null);
     }
 
+    public function testADelegationThatCannotBeRemovedStopsTheSaveAndSaysWhy(): void
+    {
+        $relay = $this->service->addProvider('Brevo', 'smtp.brevo.test', 587, 'u', 'p', null, 50, 10, null, true);
+        $this->pdo->exec(
+            "CREATE TRIGGER refuse_provider_update BEFORE UPDATE ON mail_providers
+             BEGIN SELECT RAISE(ABORT, 'refused by the test'); END"
+        );
+
+        try {
+            $this->service->updateProvider($relay, 'B', 'smtp.brevo.test', 587, 'u', null, null, 50, 10, null, false);
+            $this->fail('The removal should have been refused.');
+        } catch (TransportException $e) {
+            $this->assertStringContainsString('n’a pas pu être enregistré', $e->getMessage());
+        }
+
+        $this->assertTrue($this->providers->findById($relay)['dkim_delegated'] ?? null);
+        $this->assertSame($relay, $this->lastContext('mail_provider_save_failed')['provider_id'] ?? null);
+    }
+
+    public function testARemovalTheJournalCannotRecordStopsTheRestOfTheSave(): void
+    {
+        $relay = $this->service->addProvider('Brevo', 'smtp.brevo.test', 587, 'u', 'p', null, 50, 10, null, true);
+        $this->pdo->exec(
+            "CREATE TRIGGER refuse_journal BEFORE INSERT ON event_log
+             BEGIN SELECT RAISE(ABORT, 'refused by the test'); END"
+        );
+
+        try {
+            $this->service->updateProvider($relay, 'B', 'smtp.brevo.test', 587, 'u', null, null, 50, 10, null, false);
+            $this->fail('An unrecorded removal should stop the save.');
+        } catch (TransportException $e) {
+            $this->assertStringContainsString('journal est indisponible', $e->getMessage());
+        }
+
+        $stored = $this->providers->findById($relay);
+        $this->assertFalse($stored['dkim_delegated'] ?? null);
+        $this->assertSame('Brevo', $stored['name'] ?? null);
+    }
+
     /** A delegation was granted to one server, not to whichever replaces it (#1965). */
     public function testAServerChangeThatDoesNotChooseGivesTheSiteItsSignatureBack(): void
     {
