@@ -14,8 +14,7 @@ paths: /mes-locations/*/reservations/*, /mes-locations/*/reservations/*/messages
 related: gerer-les-locations, locations-adresses, courrier-entrant, courrier-reponse, courrier-unite
 ---
 
-« Messages » est l'onglet qui suit le tableau de bord. Il se lit comme
-une conversation, du plus ancien au plus récent, et s'ouvre en bas : le
+L'onglet « Messages » se lit comme une conversation, du plus ancien au plus récent, et s'ouvre en bas : le
 locataire à gauche, l'unité à droite, avec sous chaque message son auteur
 et son canal. Un e-mail montre son sujet, et « Voir » l'ouvre en entier.
 
