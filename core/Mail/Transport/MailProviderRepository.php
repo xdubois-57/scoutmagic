@@ -164,9 +164,14 @@ final class MailProviderRepository
     }
 
     /** Give the site its signature back on one relay, and touch nothing else (#1965). */
-    public function stopDelegating(int $id): void
+    public function stopDelegating(int $id): bool
     {
-        $this->pdo->prepare('UPDATE mail_providers SET dkim_delegated = 0 WHERE id = ?')->execute([$id]);
+        $statement = $this->pdo->prepare(
+            'UPDATE mail_providers SET dkim_delegated = 0 WHERE id = ? AND dkim_delegated = 1'
+        );
+        $statement->execute([$id]);
+
+        return $statement->rowCount() === 1;
     }
 
     public function delete(int $id): void

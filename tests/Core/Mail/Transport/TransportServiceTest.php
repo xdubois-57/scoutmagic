@@ -654,7 +654,20 @@ class TransportServiceTest extends TestCase
         }
 
         $this->assertFalse($this->providers->findById($relay)['dkim_delegated'] ?? null);
-        $this->assertSame($relay, $this->lastContext('mail_provider_dkim_delegation_removed')['provider_id'] ?? null);
+        $removal = $this->lastContext('mail_provider_dkim_delegation_removed');
+        $this->assertSame($relay, $removal['provider_id'] ?? null);
+        $this->assertSame('Brevo', $removal['provider'] ?? null);
+    }
+
+    /** A delegation was granted to one server, not to whichever replaces it (#1965). */
+    public function testAServerChangeThatDoesNotChooseGivesTheSiteItsSignatureBack(): void
+    {
+        $relay = $this->service->addProvider('Brevo', 'smtp.brevo.test', 587, 'u', 'p', null, 50, 10, null, true);
+
+        $this->service->updateProvider($relay, 'Brevo', 'smtp.autre.test', 587, 'u', 'n', null, 50, 10);
+
+        $this->assertFalse($this->providers->findById($relay)['dkim_delegated'] ?? null);
+        $this->assertSame(false, $this->lastContext('mail_provider_updated')['dkim_delegated'] ?? null);
     }
 
     /** A caller that does not ask about the signature leaves the stored choice alone. */

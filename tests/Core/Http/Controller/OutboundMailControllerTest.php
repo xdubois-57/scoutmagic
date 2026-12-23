@@ -3641,6 +3641,8 @@ class OutboundMailControllerTest extends TestCase
         $this->assertDoesNotMatchRegularExpression('/name="dkim_delegated"[^>]*checked/', $form());
 
         $fields = ['name' => 'Brevo', 'host' => 'smtp.brevo.test', 'port' => '587'];
+        $fields += ['dkim_delegated_host' => 'smtp.brevo.test'];
+        $this->controller->update($this->formRequest($fields), ['id' => (string) $id]);
         $shownOff = $fields + ['dkim_delegated_shown' => '0'];
         $this->controller->update($this->formRequest($shownOff + ['dkim_delegated' => '1']), ['id' => (string) $id]);
         $this->assertTrue($this->providers->findById($id)['dkim_delegated'] ?? null);
@@ -3653,7 +3655,14 @@ class OutboundMailControllerTest extends TestCase
             $this->assertTrue($this->providers->findById($id)['dkim_delegated'] ?? null);
         }
 
+        // A malformed box is no choice either.
         $shownOn = $fields + ['dkim_delegated_shown' => '1'];
+        $this->controller->update(
+            $this->formRequest($shownOn + ['dkim_delegated' => ['x']]),
+            ['id' => (string) $id]
+        );
+        $this->assertTrue($this->providers->findById($id)['dkim_delegated'] ?? null);
+
         $this->controller->update($this->formRequest($shownOn), ['id' => (string) $id]);
         $this->assertFalse($this->providers->findById($id)['dkim_delegated'] ?? null);
     }

@@ -197,12 +197,19 @@ final class TransportService
             throw new TransportException(StoredCredentialDestination::PASSWORD_REQUIRED);
         }
 
+        // A delegation was granted to one server: a save that moves the relay
+        // without choosing gives the site its signature back.
+        $moved = !StoredCredentialDestination::sameHost($this->connections->host($prefix), $host);
+        if ($moved && $dkimDelegated === null) {
+            $dkimDelegated = false;
+        }
+
         // One exception to the order below (#1965): taking the delegation
         // away is written before the credentials. A new server saved beside a
         // delegation the database then failed to remove would leave unsigned;
         // signing for a relay that signs too is harmless.
         if ($dkimDelegated === false && $row['dkim_delegated']) {
-            $this->stopDelegating($id, $name, $actorId);
+            $this->stopDelegating($id, $row['name'], $actorId);
         }
 
         // Credentials first, metadata second — the same reasoning as
@@ -274,7 +281,10 @@ final class TransportService
                 'port' => $this->normalisePort($port),
                 // Turning the site's own signature off is a security-relevant
                 // change (issue #1962): the journal says which way it went.
-                'dkim_delegated' => $dkimDelegated ?? $row['dkim_delegated'],
+                // Read back when this save did not choose: another one may have.
+                'dkim_delegated' => $dkimDelegated
+                    ?? $this->providers->findById($id)['dkim_delegated']
+                    ?? $row['dkim_delegated'],
             ],
             $actorId
         );
@@ -287,7 +297,7 @@ final class TransportService
     private function stopDelegating(int $id, string $name, ?int $actorId): void
     {
         try {
-            $this->providers->stopDelegating($id);
+            $removed = $this->providers->stopDelegating($id);
         } catch (\Throwable $e) {
             $this->journalSaveFailure('update', $id, $e, $actorId);
 
@@ -299,15 +309,28 @@ final class TransportService
             );
         }
 
+        if (!$removed) {
+            return;
+        }
         $this->directory->refresh();
-        $this->journal->log(
-            'core',
-            'mail_provider_dkim_delegation_removed',
-            'security',
-            'Délégation DKIM retirée à un fournisseur d’envoi',
-            ['provider_id' => $id, 'provider' => $name],
-            $actorId
-        );
+
+        try {
+            $this->journal->log(
+                'core',
+                'mail_provider_dkim_delegation_removed',
+                'security',
+                'Délégation DKIM retirée à un fournisseur d’envoi',
+                ['provider_id' => $id, 'provider' => $name],
+                $actorId
+            );
+        } catch (\Throwable $e) {
+            throw new TransportException(
+                'La délégation DKIM a été retirée, mais le journal est indisponible et le reste n’a pas été '
+                . 'enregistré. Réessayez.',
+                0,
+                $e
+            );
+        }
     }
 
     /**
