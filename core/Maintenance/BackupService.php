@@ -779,6 +779,44 @@ class BackupService implements BackupServiceInterface
     }
 
     /**
+     * Refuses an archive holding a member that cannot be read whole: altered
+     * since it was written (the authentication code of an AES member, the
+     * checksum of a clear one) or damaged. restoreFiles() alone does not say
+     * so: extractTo() never reaches the authentication code of a compressed
+     * AES member. A restore calls this before it replaces anything; a
+     * rollback does not, since it must put back all it can.
+     *
+     * @throws BackupException
+     */
+    public function assertArchiveReadsWhole(string $archivePath, ?string $password = null): void
+    {
+        $zip = new \ZipArchive();
+        if (!is_file($archivePath) || $zip->open($archivePath, \ZipArchive::RDONLY) !== true) {
+            throw new BackupException('Impossible d\'ouvrir l\'archive de sauvegarde.');
+        }
+
+        try {
+            if ($password !== null) {
+                $zip->setPassword($password);
+            }
+            // First: it bounds what there is to read (zip bomb).
+            $this->assertArchiveEntriesAreSafe($zip);
+
+            for ($index = 0; $index < $zip->numFiles; $index++) {
+                $name = (string) $zip->getNameIndex($index);
+                if (!str_ends_with($name, '/') && !RestoreArchiveCheck::readsToTheEnd($zip, $name)) {
+                    throw new BackupException(
+                        'Cette archive de sauvegarde est endommagée : au moins un de ses fichiers ne peut pas '
+                        . 'être relu en entier.'
+                    );
+                }
+            }
+        } finally {
+            $zip->close();
+        }
+    }
+
+    /**
      * Top-level trees a legitimate ScoutMagic backup archive may contain.
      *
      * A SUPERSET check, never a required set: nothing here has to be

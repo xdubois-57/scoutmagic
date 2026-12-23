@@ -294,6 +294,11 @@ class RestoreBackupHandler implements TaskHandlerInterface
                     $applied = (new ConfigOnlyRestore($pdo))->apply($restoreDbDumpPath);
                     $this->cancelTasksOfModules($context, $applied['disabled'], $requestedBy);
                 } else {
+                    // Every member read before anything is replaced: an
+                    // altered archive is refused with the site as it was.
+                    if ($restoreZipPath !== null) {
+                        $backupService->assertArchiveReadsWhole($restoreZipPath, $password);
+                    }
                     // Today's storage bindings, kept on disk before the
                     // database that holds them is replaced (#832) — put back
                     // on the pass that finishes the migration.
