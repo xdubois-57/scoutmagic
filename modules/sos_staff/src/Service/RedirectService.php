@@ -584,13 +584,31 @@ class RedirectService
         string $notificationBody = "Le numéro SOS n'a pas pu être redirigé vers la personne de garde. "
             . 'Vérifiez la redirection.'
     ): void {
+        // Two lookups, each on its own: the notification audience reads
+        // member_emails, which the e-mail list never needed, so a failure
+        // there must not cost the chefs the e-mail they would have had.
+        $lookupFailed = false;
         try {
             $accountIds = $this->userAccountRepository->findStaffAndSuperAdminIds([$scoutYearId], ['admin']);
-            $notifiedIds = $this->notificationService === null
-                ? []
-                : $this->cadreAccounts->cadreAccountIds([$scoutYearId], ['admin']);
         } catch (\Throwable $e) {
             $this->logAlertFailure('recipients', $e);
+            $accountIds = [];
+            $lookupFailed = true;
+        }
+        $notifiedIds = [];
+        if ($this->notificationService !== null) {
+            try {
+                $notifiedIds = $this->cadreAccounts->cadreAccountIds([$scoutYearId], ['admin']);
+            } catch (\Throwable $e) {
+                if (!$lookupFailed) {
+                    // One line per alert: a database that is down fails both.
+                    $this->logAlertFailure('recipients', $e);
+                }
+                $lookupFailed = true;
+            }
+        }
+        if ($accountIds === [] && $notifiedIds === [] && $lookupFailed) {
+            // Already journaled above; « nobody to tell » would be untrue.
             return;
         }
         if ($accountIds === [] && $notifiedIds === []) {

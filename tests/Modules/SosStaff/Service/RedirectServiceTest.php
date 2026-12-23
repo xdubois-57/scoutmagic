@@ -86,8 +86,9 @@ class RedirectServiceTest extends TestCase
     {
         $cadres = $this->createStub(SectionAccountRepository::class);
         $cadres->method('cadreAccountIds')->willReturnCallback(
-            fn(array $years, array $roles): array => $this->cadreIds
-                ?? $this->userAccountRepository->findStaffAndSuperAdminIds($years, $roles)
+            fn(array $years, array $roles): array => $this->cadreLookupFails
+                ? throw new \PDOException('member_emails unreadable')
+                : ($this->cadreIds ?? $this->userAccountRepository->findStaffAndSuperAdminIds($years, $roles))
         );
 
         return $cadres;
@@ -95,6 +96,8 @@ class RedirectServiceTest extends TestCase
 
     /** @var list<int>|null */
     private ?array $cadreIds = null;
+
+    private bool $cadreLookupFails = false;
 
     private function profile(int $memberId, string $displayName, ?string $mobile, ?string $email): MemberProfile
     {
@@ -667,6 +670,38 @@ class RedirectServiceTest extends TestCase
         }
 
         self::assertSame(['chef@test.be'], $sentTo);
+    }
+
+    /**
+     * The notification audience reads member_emails, which the e-mail list
+     * never needed: when that lookup fails, the chefs still get the e-mail,
+     * and the failure is journaled rather than passed off as « nobody to
+     * tell » (#2015).
+     */
+    public function testAFailedNotificationLookupStillLetsTheEmailGo(): void
+    {
+        $this->providerConfigService->method('getActiveProvider')->willReturn(null);
+        $this->userAccountRepository->method('findStaffAndSuperAdminIds')->willReturn([1]);
+        $this->cadreLookupFails = true;
+        $this->userAccountRepository->method('findById')
+            ->willReturn(new UserAccount(1, 'chef@test.be', null, null, null, false, null));
+        $sentTo = [];
+        $this->mailService->method('send')->willReturnCallback(
+            static function (string $to) use (&$sentTo): void {
+                $sentTo[] = $to;
+            }
+        );
+        $this->notificationService->expects($this->never())->method('dispatch');
+        $logged = $this->recordJournal();
+
+        try {
+            $this->service()->apply(1, null, 100);
+        } catch (SosException) {
+        }
+
+        self::assertSame(['chef@test.be'], $sentTo);
+        self::assertSame('warning', $logged['admin_alert_failed'] ?? null);
+        self::assertArrayNotHasKey('admin_alert_skipped', $logged);
     }
 
     /**
