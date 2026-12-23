@@ -3641,11 +3641,20 @@ class OutboundMailControllerTest extends TestCase
         $this->assertDoesNotMatchRegularExpression('/name="dkim_delegated"[^>]*checked/', $form());
 
         $fields = ['name' => 'Brevo', 'host' => 'smtp.brevo.test', 'port' => '587'];
-        $this->controller->update($this->formRequest($fields + ['dkim_delegated' => '1']), ['id' => (string) $id]);
+        $shownOff = $fields + ['dkim_delegated_shown' => '0'];
+        $this->controller->update($this->formRequest($shownOff + ['dkim_delegated' => '1']), ['id' => (string) $id]);
         $this->assertTrue($this->providers->findById($id)['dkim_delegated'] ?? null);
         $this->assertMatchesRegularExpression('/name="dkim_delegated"[^>]*checked/', $form());
 
-        $this->controller->update($this->formRequest($fields), ['id' => (string) $id]);
+        // A form that does not say what it showed, or one still showing the
+        // box unticked, is no choice: the delegation stays (#1965).
+        foreach ([$fields, $shownOff] as $stale) {
+            $this->controller->update($this->formRequest($stale), ['id' => (string) $id]);
+            $this->assertTrue($this->providers->findById($id)['dkim_delegated'] ?? null);
+        }
+
+        $shownOn = $fields + ['dkim_delegated_shown' => '1'];
+        $this->controller->update($this->formRequest($shownOn), ['id' => (string) $id]);
         $this->assertFalse($this->providers->findById($id)['dkim_delegated'] ?? null);
     }
 

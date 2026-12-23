@@ -1537,9 +1537,7 @@ class OutboundMailController extends AbstractController
                 (int) $request->getBody('batch_size', 50),
                 (int) $request->getBody('batch_interval_minutes', 10),
                 AuthSession::getUserAccountId(),
-                // A checkbox: absent when unticked, so its absence is a « no »
-                // and never « keep » (issue #1962).
-                self::isTicked($request->getBody('dkim_delegated', ''))
+                self::changedDelegation($request)
             );
         } catch (TransportException $e) {
             FlashMessage::set('error', $e->getMessage());
@@ -3188,6 +3186,25 @@ class OutboundMailController extends AbstractController
         }
 
         return $labels;
+    }
+
+    /**
+     * The delegation the operator asked for, or null to leave the stored one.
+     *
+     * An unticked box is absent from the POST, so the form also sends what it
+     * showed (#1965): only a box that no longer matches it is a choice. A form
+     * opened before that field existed says nothing, and a form gone stale
+     * beside a concurrent change does not undo it.
+     */
+    private static function changedDelegation(Request $request): ?bool
+    {
+        $shown = $request->getBody('dkim_delegated_shown', '');
+        if ($shown !== '0' && $shown !== '1') {
+            return null;
+        }
+        $ticked = self::isTicked($request->getBody('dkim_delegated', ''));
+
+        return $ticked === ($shown === '1') ? null : $ticked;
     }
 
     private static function isTicked(mixed $value): bool

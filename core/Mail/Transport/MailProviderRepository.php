@@ -163,6 +163,12 @@ final class MailProviderRepository
         $statement->execute([$name, $dailyQuota, $batchSize, $batchIntervalMinutes, $dkimDelegated ? 1 : 0, $id]);
     }
 
+    /** Give the site its signature back on one relay, and touch nothing else (#1965). */
+    public function stopDelegating(int $id): void
+    {
+        $this->pdo->prepare('UPDATE mail_providers SET dkim_delegated = 0 WHERE id = ?')->execute([$id]);
+    }
+
     public function delete(int $id): void
     {
         $statement = $this->pdo->prepare('DELETE FROM mail_providers WHERE id = ?');

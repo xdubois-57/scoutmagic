@@ -634,6 +634,29 @@ class TransportServiceTest extends TestCase
         $this->assertSame(false, $this->lastContext('mail_provider_updated')['dkim_delegated'] ?? null);
     }
 
+    /**
+     * Taking the delegation away is written first (#1965): a save that then
+     * fails must not leave the new server beside a relay still left to sign.
+     */
+    public function testARemovedDelegationStaysRemovedWhenTheRestOfTheSaveFails(): void
+    {
+        $relay = $this->service->addProvider('Brevo', 'smtp.brevo.test', 587, 'u', 'p', null, 50, 10, null, true);
+        $this->pdo->exec(
+            "CREATE TRIGGER refuse_provider_rename BEFORE UPDATE OF name ON mail_providers
+             BEGIN SELECT RAISE(ABORT, 'refused by the test'); END"
+        );
+
+        try {
+            $this->service->updateProvider($relay, 'B', 'smtp.autre.test', 587, 'u', 'n', null, 50, 10, null, false);
+            $this->fail('The save should have been refused.');
+        } catch (TransportException) {
+            // Expected: only the signature was saved.
+        }
+
+        $this->assertFalse($this->providers->findById($relay)['dkim_delegated'] ?? null);
+        $this->assertSame($relay, $this->lastContext('mail_provider_dkim_delegation_removed')['provider_id'] ?? null);
+    }
+
     /** A caller that does not ask about the signature leaves the stored choice alone. */
     public function testAnUpdateThatDoesNotMentionTheDelegationKeepsIt(): void
     {

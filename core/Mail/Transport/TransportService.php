@@ -197,6 +197,14 @@ final class TransportService
             throw new TransportException(StoredCredentialDestination::PASSWORD_REQUIRED);
         }
 
+        // One exception to the order below (#1965): taking the delegation
+        // away is written before the credentials. A new server saved beside a
+        // delegation the database then failed to remove would leave unsigned;
+        // signing for a relay that signs too is harmless.
+        if ($dkimDelegated === false && $row['dkim_delegated']) {
+            $this->stopDelegating($id, $name, $actorId);
+        }
+
         // Credentials first, metadata second — the same reasoning as
         // `deleteProvider()`. Written the other way round, a failed secret
         // write left the new name, quota and cadence saved beside the OLD
@@ -268,6 +276,36 @@ final class TransportService
                 // change (issue #1962): the journal says which way it went.
                 'dkim_delegated' => $dkimDelegated ?? $row['dkim_delegated'],
             ],
+            $actorId
+        );
+    }
+
+    /**
+     * Turn a relay's DKIM delegation off on its own, ahead of the rest of
+     * the save, and journal it: the save that follows may still fail.
+     */
+    private function stopDelegating(int $id, string $name, ?int $actorId): void
+    {
+        try {
+            $this->providers->stopDelegating($id);
+        } catch (\Throwable $e) {
+            $this->journalSaveFailure('update', $id, $e, $actorId);
+
+            throw new TransportException(
+                'Ce fournisseur n’a pas pu être enregistré en base de données. Réessayez ; si cela se '
+                . 'reproduit, consultez le journal.',
+                0,
+                $e
+            );
+        }
+
+        $this->directory->refresh();
+        $this->journal->log(
+            'core',
+            'mail_provider_dkim_delegation_removed',
+            'security',
+            'Délégation DKIM retirée à un fournisseur d’envoi',
+            ['provider_id' => $id, 'provider' => $name],
             $actorId
         );
     }

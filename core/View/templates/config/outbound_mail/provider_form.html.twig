@@ -134,6 +134,8 @@
             {# Per relay, never for the local send, which has nobody to
                delegate to (issue #1962). #}
             <div class="form-check mt-3 mb-0">
+                <input type="hidden" name="dkim_delegated_shown"
+                       value="{{ provider is not null and provider.dkim_delegated ? '1' : '0' }}">
                 <input class="form-check-input" type="checkbox" name="dkim_delegated" value="1"
                        id="provider-dkim-delegated" aria-describedby="provider-dkim-delegated-help"
                        {{ provider is not null and provider.dkim_delegated ? 'checked' : '' }}>
