@@ -476,13 +476,12 @@ class RentalDocumentRepository implements AttachedFileRepository
     }
 
     /**
-     * Records that no review copy could be drawn in time (#1913). A review
-     * copy somebody kept meanwhile says who drew it, and is left as it is.
+     * Records that Ghostscript ran out of time on this copy's file (#1913),
+     * apart from who drew its review copy (#1995).
      */
-    public function noteReviewTimedOut(int $id, string $source): void
+    public function noteGhostscriptTimedOut(int $id): void
     {
-        $this->pdo->prepare('UPDATE rental_documents SET review_source = ? WHERE id = ? AND review_source IS NULL')
-            ->execute([$source, $id]);
+        $this->pdo->prepare('UPDATE rental_documents SET review_gs_timed_out = 1 WHERE id = ?')->execute([$id]);
     }
 
     /**
@@ -492,8 +491,13 @@ class RentalDocumentRepository implements AttachedFileRepository
     public function setReview(int $id, int $fileId, bool $flattened, ?string $source = null): void
     {
         $this->atomically(function () use ($id, $fileId, $flattened, $source): void {
+            // The mark an older row holds in `review_source` moves to its own
+            // column before the provenance overwrites it. First in the list:
+            // MySQL reads a column assigned earlier in the same SET.
             $this->pdo->prepare(
-                'UPDATE rental_documents SET review_file_id = ?, review_flattened = ?, review_source = ? WHERE id = ?'
+                "UPDATE rental_documents SET review_gs_timed_out = CASE WHEN review_source = 'gs_timeout' THEN 1
+                    ELSE review_gs_timed_out END,
+                    review_file_id = ?, review_flattened = ?, review_source = ? WHERE id = ?"
             )->execute([$fileId, $flattened ? 1 : 0, $source, $id]);
             // Owned by the booking the copy belongs to NOW — not the one it
             // had when the file was stored, should it have moved since.
@@ -782,7 +786,8 @@ class RentalDocumentRepository implements AttachedFileRepository
                 : null,
             reviewFileId: isset($row['review_file_id']) ? (int) $row['review_file_id'] : null,
             reviewFlattened: (int) ($row['review_flattened'] ?? 0) === 1,
-            reviewSource: isset($row['review_source']) ? (string) $row['review_source'] : null
+            reviewSource: isset($row['review_source']) ? (string) $row['review_source'] : null,
+            ghostscriptTimedOut: (int) ($row['review_gs_timed_out'] ?? 0) === 1
         );
     }
 }
