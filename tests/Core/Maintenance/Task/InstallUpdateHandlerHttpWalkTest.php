@@ -29,6 +29,7 @@ class InstallUpdateHandlerHttpWalkTest extends TestCase
     private function handlerAnswering(array $responses): object
     {
         return new class ($responses) extends InstallUpdateHandler {
+            use \Tests\Support\PublishesTheDownloadedDigest;
             /** @var array<int, array{0: string, 1: string}> [url, method] per hop */
             public array $requests = [];
 

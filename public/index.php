@@ -1095,6 +1095,19 @@ $settingService->register(
     116
 );
 $settingService->register(
+    'update_integrity_refusal',
+    '',
+    'text',
+    'Mise à jour refusée pour son intégrité',
+    'Version et date de la dernière archive de mise à jour refusée parce qu\'elle ne correspondait pas à ce '
+    . 'que GitHub publie. Géré automatiquement.',
+    null,
+    null,
+    null,
+    false,
+    116
+);
+$settingService->register(
     'update_dependencies_changed',
     '0',
     'boolean',

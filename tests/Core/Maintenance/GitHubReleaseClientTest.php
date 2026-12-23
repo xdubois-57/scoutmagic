@@ -85,4 +85,27 @@ class GitHubReleaseClientTest extends TestCase
             GitHubReleaseClient::selectZipAssetUrl($assets)
         );
     }
+
+    /**
+     * Issue #2044: the digest an update compares the archive with is the
+     * one of the asset named exactly, in `sha256:` form — never another
+     * asset's, never a guess.
+     */
+    public function testTheDigestIsTheNamedAssetsAndOnlyASha256One(): void
+    {
+        $release = ['assets' => [
+            ['name' => 'bootstrap.php', 'digest' => 'sha256:' . str_repeat('b', 64)],
+            ['name' => 'release-v1.3.0.zip', 'digest' => 'sha256:' . str_repeat('C', 64)],
+            ['name' => 'old.zip'],
+            ['name' => 'md5.zip', 'digest' => 'md5:' . str_repeat('d', 32)],
+            ['name' => 'short.zip', 'digest' => 'sha256:abc'],
+        ]];
+
+        $this->assertSame(str_repeat('c', 64), GitHubReleaseClient::digestOfAsset($release, 'release-v1.3.0.zip'));
+        $this->assertNull(GitHubReleaseClient::digestOfAsset($release, 'old.zip'));
+        $this->assertNull(GitHubReleaseClient::digestOfAsset($release, 'md5.zip'));
+        $this->assertNull(GitHubReleaseClient::digestOfAsset($release, 'short.zip'));
+        $this->assertNull(GitHubReleaseClient::digestOfAsset($release, 'Release-v1.3.0.zip'));
+        $this->assertNull(GitHubReleaseClient::digestOfAsset([], 'release-v1.3.0.zip'));
+    }
 }

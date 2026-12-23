@@ -173,6 +173,7 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
         $oneShot = $this->row('tache_ponctuelle', null, 'pending', $due);
 
         $failingDownload = new class extends InstallUpdateHandler {
+            use \Tests\Support\PublishesTheDownloadedDigest;
             protected function attemptDownload(string $url, string $destPath): array
             {
                 // Fetched before the safety copy since #1884: the failure that
@@ -220,6 +221,7 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
         $chain = $this->row('tache_recurrente', 'auto', 'pending', $due);
 
         $announcedRelease = new class extends InstallUpdateHandler {
+            use \Tests\Support\PublishesTheDownloadedDigest;
             protected function attemptDownload(string $url, string $destPath): array
             {
                 $zip = new \ZipArchive();
@@ -318,6 +320,7 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
         $this->row('install_update', 'push_install', 'pending', $due, (string) json_encode($payload));
 
         $handler = new class extends InstallUpdateHandler {
+            use \Tests\Support\PublishesTheDownloadedDigest;
             protected function attemptDownload(string $url, string $destPath): array
             {
                 $zip = new \ZipArchive();
@@ -455,6 +458,7 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
         ]));
 
         $handler = new class ($versionTo, $head) extends InstallUpdateHandler {
+            use \Tests\Support\PublishesTheDownloadedDigest;
             public function __construct(private string $versionTo, private ?string $head)
             {
             }
@@ -509,6 +513,7 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
         $this->row('install_update', null, 'pending', $due, $this->installPayload($historyId));
 
         $olderRelease = new class extends InstallUpdateHandler {
+            use \Tests\Support\PublishesTheDownloadedDigest;
             protected function attemptDownload(string $url, string $destPath): array
             {
                 $zip = new \ZipArchive();

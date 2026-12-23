@@ -155,6 +155,7 @@ final class OutboundClientsTransferBudgetTest extends TestCase
         ) {
             $http = $this->slowServer();
             $handler = new class ($http) extends InstallUpdateHandler {
+                use \Tests\Support\PublishesTheDownloadedDigest;
                 public function __construct(private readonly BoundedHttpClient $http)
                 {
                 }

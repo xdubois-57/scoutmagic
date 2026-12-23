@@ -153,6 +153,56 @@ final class GitHubReleaseClient implements GitHubReleaseClientInterface
         return null;
     }
 
+    /**
+     * The SHA-256 GitHub publishes for one asset of one release, as
+     * lowercase hex — the digest an update compares the downloaded archive
+     * with (issue #2044). It comes from the API, not from the archive, so
+     * replacing the file does not replace it. Null when the release or the
+     * asset does not exist or carries no usable digest.
+     *
+     * @throws UpdateException when the API cannot be read
+     */
+    public function publishedAssetDigest(string $tag, string $assetName): ?string
+    {
+        [$status, $body] = $this->httpGet(
+            "https://api.github.com/repos/{$this->owner}/{$this->repo}/releases/tags/" . rawurlencode($tag)
+        );
+        if ($status === 404) {
+            return null;
+        }
+        if ($status < 200 || $status >= 300) {
+            throw new UpdateException("L'API GitHub a répondu avec le statut {$status}.");
+        }
+        $decoded = json_decode($body, true);
+
+        return is_array($decoded) ? self::digestOfAsset($decoded, $assetName) : null;
+    }
+
+    /**
+     * The `sha256:` digest of the asset named exactly $assetName in a
+     * release object, as lowercase hex; null for any other shape, never a
+     * guess.
+     *
+     * @param array<string, mixed> $release
+     */
+    public static function digestOfAsset(array $release, string $assetName): ?string
+    {
+        $assets = is_array($release['assets'] ?? null) ? $release['assets'] : [];
+        foreach ($assets as $asset) {
+            if (!is_array($asset) || ($asset['name'] ?? null) !== $assetName) {
+                continue;
+            }
+            $digest = $asset['digest'] ?? null;
+            if (is_string($digest) && preg_match('/^sha256:([0-9a-fA-F]{64})$/', $digest, $m) === 1) {
+                return strtolower($m[1]);
+            }
+
+            return null;
+        }
+
+        return null;
+    }
+
     public function getLatestCommit(string $branch): ?CommitInfo
     {
         return $this->fetchCommit($branch);

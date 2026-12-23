@@ -1598,6 +1598,18 @@ to the draft, checks that exactly one `.zip` and the evidence pack are on
 it, writes the notes, and publishes with `--latest`. A release is one
 command, and it takes about an hour: the local gates, then the runner's.
 
+**What the deployable archive carries, and what it does not.** Only the
+evidence pack is attested: `release-vX.Y.Z.zip` and `bootstrap.php` are
+built on the maintainer's machine and uploaded as they are, so no build
+identity vouches for them. What a site checks before installing one is
+the SHA-256 GitHub computes when the file is uploaded and publishes as the
+asset's `digest` in its REST API (issue #2044, `SECURITY.md` § 20): the
+updater and `bootstrap.php` read it from the API and refuse an archive
+that does not match, or that has none. The development channel's
+`scoutmagic-dev-{sha}.zip`, uploaded by `dev-build.yml`, is checked the
+same way. That digest proves the file is the one GitHub stores, not who
+put it there: an account able to upload the asset publishes its digest too.
+
 The notes are four parts, and only the first is written by a person: the
 note (or GitHub's generated commit list), the **Vérifications effectuées**
 block (one line per local gate, as it ran or was bypassed), the

@@ -28,6 +28,7 @@ use Core\Storage\Location\StorageLocationType;
  *   page is not a notification, which is why the maintainer asked for this
  *   one to show at once. A destination that is a directory of the site's
  *   own disk is not off-site either (see isOnThisServersDisk());
+ * - **an update archive refused for its integrity** (issue #2044);
  * - **automatic updates switched off**, or **a published version the
  *   configured level will not install on its own** (a major release under
  *   a « minor » level, `GitHubWebhookService::isBumpAllowed()`).
@@ -56,8 +57,39 @@ class MaintenanceAttentionProvider implements AttentionPointProvider
         return array_merge(
             $this->automaticBackupOff(),
             $this->noOffsiteBackup(),
+            $this->integrityRefusal(),
             $this->updates()
         );
+    }
+
+    /**
+     * An update archive refused for its integrity (issue #2044): the one
+     * update failure that is not a passing network problem, and that
+     * nobody may have read the notification of. Shown until an install
+     * succeeds, which clears the fact (Task\InstallUpdateHandler).
+     *
+     * @return AttentionPoint[]
+     */
+    private function integrityRefusal(): array
+    {
+        $raw = (string) ($this->settingService->get(Task\InstallUpdateHandler::INTEGRITY_REFUSAL_SETTING) ?: '');
+        $fact = $raw === '' ? null : json_decode($raw, true);
+        if (!is_array($fact)) {
+            return [];
+        }
+        $version = is_string($fact['version'] ?? null) && $fact['version'] !== '' ? $fact['version'] : null;
+
+        return [new AttentionPoint(
+            title: $version !== null
+                ? 'La mise à jour vers la version ' . $version . ' a été refusée'
+                : 'Une mise à jour a été refusée',
+            why: "L'archive téléchargée ne correspondait pas à ce que GitHub publie pour cette version, ou n'avait "
+                . "pas de liste de fichiers lisible : elle a peut-être été remplacée. Rien n'a été installé. "
+                . 'Le journal des événements en dit plus.',
+            actionLabel: 'Voir les mises à jour',
+            actionUrl: '/config/maintenance/mise-a-jour',
+            severity: AttentionPoint::SEVERITY_URGENT
+        )];
     }
 
     /** @return AttentionPoint[] */
