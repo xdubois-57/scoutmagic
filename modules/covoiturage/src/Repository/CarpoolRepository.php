@@ -59,6 +59,21 @@ class CarpoolRepository
         $stmt->execute([$address, $outboundDate, $returnDate, date('Y-m-d H:i:s'), $id]);
     }
 
+    /**
+     * Holds the carpool's row until the surrounding transaction ends, so two
+     * saves of the organising form are compared one after the other (#1905).
+     * SQLite, used by the unit tests, has no FOR UPDATE.
+     */
+    public function lockCarpool(int $id): void
+    {
+        if ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+            return;
+        }
+        $stmt = $this->pdo->prepare('SELECT id FROM carpools WHERE id = ? FOR UPDATE');
+        $stmt->execute([$id]);
+        $stmt->fetchAll();
+    }
+
     public function delete(int $id): void
     {
         $this->pdo->prepare('DELETE FROM carpools WHERE id = ?')->execute([$id]);
