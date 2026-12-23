@@ -587,6 +587,43 @@ class BackupServiceTest extends TestCase
         $this->assertFileExists($this->basePath . '/storage/keys/master.key');
     }
 
+    /**
+     * Issue #2044: the operator's own backup holds four trees, not
+     * `vendor/`, `schema/` nor `docs/`. Restoring one taken before an
+     * update must leave what the update added there — those trees are not
+     * put back — and every file at the root, while still removing what
+     * the update added under a tree the backup does hold.
+     *
+     * @group database
+     */
+    #[\PHPUnit\Framework\Attributes\Group('database')]
+    public function testRestoringAFourTreeBackupAfterAnUpdateDeletesOnlyInTheTreesItHolds(): void
+    {
+        $this->makeFile('docs/help/guide.md', 'v1');
+        $this->makeFile('composer.lock', '{"v":1}');
+        $this->writeManifestOfTheTree();
+        $result = $this->realDbService()->createFullBackup('full_no_gallery', 'correct-horse-battery-staple');
+
+        // The update to N+1: new files in every tree, the root replaced.
+        $this->makeFile('vendor/newpkg/src/Loaded.php', '<?php');
+        $this->makeFile('schema/added.sql', 'CREATE TABLE added (id INT);');
+        $this->makeFile('docs/help/added.md', 'v2');
+        $this->makeFile('root-added.txt', 'v2');
+        $this->makeFile('public/added-by-update.php', '<?php');
+        $this->writeManifestOfTheTree();
+
+        $this->realDbService()->restoreFiles($result['zipPath'], 'correct-horse-battery-staple');
+
+        $this->assertFileExists($this->basePath . '/vendor/newpkg/src/Loaded.php');
+        $this->assertFileExists($this->basePath . '/schema/added.sql');
+        $this->assertFileExists($this->basePath . '/docs/help/added.md');
+        $this->assertFileExists($this->basePath . '/root-added.txt');
+        $this->assertFileDoesNotExist($this->basePath . '/public/added-by-update.php');
+
+        unlink($result['zipPath']);
+        unlink($result['dbDumpPath']);
+    }
+
     public function testARestoreWhoseArchiveHasNoManifestDeletesNothing(): void
     {
         $zipPath = $this->service->createFileBackup();

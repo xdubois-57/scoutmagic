@@ -183,6 +183,26 @@ final class FileManifest
         return $removed;
     }
 
+    /**
+     * The paths of $paths under one of the top-level directories $trees —
+     * never a file at the root (issue #2044).
+     *
+     * @param string[] $paths
+     * @param string[] $trees
+     * @return string[]
+     */
+    public static function under(array $paths, array $trees): array
+    {
+        return array_values(array_filter(
+            $paths,
+            static function (string $path) use ($trees): bool {
+                $slash = strpos($path, '/');
+
+                return $slash !== false && in_array(substr($path, 0, $slash), $trees, true);
+            }
+        ));
+    }
+
     public static function isSafePath(string $path): bool
     {
         if ($path === '' || $path[0] === '/' || str_contains($path, '\\') || str_contains($path, "\0")) {

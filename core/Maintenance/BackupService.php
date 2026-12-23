@@ -738,6 +738,7 @@ class BackupService implements BackupServiceInterface
         // createFullBackup() contains only the known top-level trees plus
         // database.sql — anything else means "this is not our backup".
         $this->assertArchiveEntriesAreSafe($zip);
+        $restoredTrees = $this->topLevelTreesOf($zip);
 
         // The compiled templates are emptied whatever happens next (issue
         // #1103): extractTo() writes entry by entry and does not undo what
@@ -758,10 +759,18 @@ class BackupService implements BackupServiceInterface
             }
 
             // A restored copy with no manifest (taken before the first
-            // version that ships one) deletes nothing.
+            // version that ships one) deletes nothing. And it deletes only
+            // under the trees the archive holds (issue #2044): the
+            // operator's own backup holds four of them, not `vendor/`,
+            // `schema/` nor `docs/`, which it does not put back — removing
+            // there what the version being left added would leave those
+            // trees half one version, half the other.
             $restored = FileManifest::read($this->basePath);
             if ($leaving !== null && $restored !== null) {
-                FileManifest::prune($this->basePath, FileManifest::removedFiles($leaving, $restored));
+                FileManifest::prune($this->basePath, FileManifest::under(
+                    FileManifest::removedFiles($leaving, $restored),
+                    $restoredTrees
+                ));
             }
         } finally {
             CompiledTemplateCache::clear($this->basePath);
@@ -776,6 +785,26 @@ class BackupService implements BackupServiceInterface
         // goes, which is the honest cost of not having the list.
         clearstatcache(true);
         OpcodeCache::reset();
+    }
+
+    /**
+     * The top-level directories an archive holds an entry under: the
+     * trees a restore from it puts back (issue #2044).
+     *
+     * @return string[]
+     */
+    private function topLevelTreesOf(\ZipArchive $zip): array
+    {
+        $trees = [];
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $name = (string) $zip->getNameIndex($i);
+            $slash = strpos($name, '/');
+            if ($slash !== false && $slash > 0) {
+                $trees[substr($name, 0, $slash)] = true;
+            }
+        }
+
+        return array_keys($trees);
     }
 
     /**
