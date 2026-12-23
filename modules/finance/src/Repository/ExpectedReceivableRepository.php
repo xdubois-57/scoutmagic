@@ -531,7 +531,8 @@ class ExpectedReceivableRepository
         $stmt = $this->pdo->prepare(
             // First: MySQL evaluates SET left to right, and the fallback reads the old totals.
             'UPDATE finance_expected_receivables SET '
-            . 'purged_unvouched_cents = COALESCE(purged_unvouched_cents, purged_allocated_cents + purged_surplus_cents) + ?, '
+            . 'purged_unvouched_cents = '
+            . 'COALESCE(purged_unvouched_cents, purged_allocated_cents + purged_surplus_cents) + ?, '
             . 'purged_allocated_cents = purged_allocated_cents + ?, '
             . 'purged_surplus_cents = purged_surplus_cents + ?, '
             . 'purged_refunded_cents = purged_refunded_cents + ?, '
