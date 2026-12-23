@@ -333,8 +333,8 @@ class RegistrationRequestController extends AbstractController
                     ? FlashMessage::set('success', 'Demande liée au membre Desk et encodée.')
                     : FlashMessage::set(
                         'warning',
-                        'Cette demande était déjà liée à ce membre : votre choix sur les adresses n\'a pas été appliqué. '
-                            . 'Vérifiez les adresses sur la fiche du membre.'
+                        'Cette demande était déjà liée à ce membre : votre choix sur les adresses n\'a pas été '
+                            . 'appliqué. Vérifiez les adresses sur la fiche du membre.'
                     );
 
                 return $this->redirectToFiche($r->id);
