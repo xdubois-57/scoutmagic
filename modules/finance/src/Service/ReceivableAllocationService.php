@@ -943,7 +943,8 @@ class ReceivableAllocationService
                 $existing->id,
                 $amountCents,
                 ReceivableAllocation::SOURCE_MANUAL,
-                $actorUserAccountId
+                $actorUserAccountId,
+                true
             );
         } else {
             $this->allocationRepository->create(
@@ -951,7 +952,8 @@ class ReceivableAllocationService
                 $receivableId,
                 $amountCents,
                 ReceivableAllocation::SOURCE_MANUAL,
-                $actorUserAccountId
+                $actorUserAccountId,
+                true
             );
         }
 
@@ -1088,11 +1090,15 @@ class ReceivableAllocationService
      * stands in front of the list — which is why a candidate carries so
      * little (Api\RefundCandidate).
      *
+     * Without a treasurer's rights ($role), the surplus leaves out what
+     * rests on attachments made by hand without them (refundableCents()).
+     *
      * @return list<Transaction>
      */
-    public function refundCandidatesFor(ExpectedReceivable $receivable, string $sinceDate): array
+    public function refundCandidatesFor(ExpectedReceivable $receivable, string $sinceDate, ?Role $role = null): array
     {
-        $surplus = $this->refreshAndSettle([$receivable])[$receivable->id]->amountOverpaidCents;
+        $settlement = $this->refreshAndSettle([$receivable])[$receivable->id];
+        $surplus = $this->refundableCents($receivable, $settlement, $this->mayExceedWhatIsDue($receivable, $role));
         if ($surplus <= 0) {
             return [];
         }
@@ -1112,6 +1118,48 @@ class ReceivableAllocationService
         }
 
         return $candidates;
+    }
+
+    /**
+     * The part of the surplus that only a treasurer may give back (issue
+     * #2018): zero for a treasurer, and zero when nothing rests on an
+     * attachment made without their rights.
+     */
+    public function treasurerOnlyRefundCents(ExpectedReceivable $receivable, ?Role $role): int
+    {
+        $settlement = $this->refreshAndSettle([$receivable])[$receivable->id];
+
+        return $settlement->amountOverpaidCents
+            - $this->refundableCents($receivable, $settlement, $this->mayExceedWhatIsDue($receivable, $role));
+    }
+
+    /**
+     * What of a receivable's surplus the caller may give back. A treasurer:
+     * all of it. Anybody else: the surplus there would be had nothing been
+     * attached by hand without a treasurer's rights — otherwise attaching
+     * an unrelated transfer and then lowering what is due would turn the
+     * account's expenses into refund candidates (issue #2018). Read at the
+     * refund, whatever made the amount due drop.
+     */
+    private function refundableCents(
+        ExpectedReceivable $receivable,
+        ReceivableSettlement $settlement,
+        bool $treasurer
+    ): int {
+        if ($treasurer) {
+            return $settlement->amountOverpaidCents;
+        }
+
+        // Re-read: refreshAndSettle() may have moved the frozen split.
+        $current = $this->receivableRepository->findById($receivable->id, $this->currentReads());
+        $unvouched = $current !== null ? $current->purgedUnvouchedCents : 0;
+        foreach ($this->allocationRepository->findByReceivableId($receivable->id, $this->currentReads()) as $row) {
+            if ($row->isUnvouched()) {
+                $unvouched += $row->amountCents;
+            }
+        }
+
+        return max(0, $settlement->amountOverpaidCents - $unvouched);
     }
 
     /**
@@ -1135,11 +1183,14 @@ class ReceivableAllocationService
         ExpectedReceivable $receivable,
         int $transactionId,
         string $sinceDate,
-        ?int $actorUserAccountId
+        ?int $actorUserAccountId,
+        ?Role $role = null
     ): int {
+        $treasurer = $this->mayExceedWhatIsDue($receivable, $role);
+
         return $this->receivableRepository->withReceivableLocked(
             $receivable->id,
-            function () use ($receivable, $transactionId, $sinceDate, $actorUserAccountId): int {
+            function () use ($receivable, $transactionId, $sinceDate, $actorUserAccountId, $treasurer): int {
                 if (!$this->transactionRepository->lockForUpdate($transactionId)) {
                     throw new FinanceException(self::MOVEMENT_GONE);
                 }
@@ -1148,7 +1199,8 @@ class ReceivableAllocationService
                 if ($current === null) {
                     throw new FinanceException("Cette créance n'existe pas.");
                 }
-                $surplus = $this->refreshAndSettle([$current])[$current->id]->amountOverpaidCents;
+                $settlement = $this->refreshAndSettle([$current])[$current->id];
+                $surplus = $this->refundableCents($current, $settlement, $treasurer);
 
                 $debit = $this->transactionRepository->findById($transactionId);
                 if ($debit === null || $debit->accountId !== $current->accountId) {
@@ -1167,6 +1219,10 @@ class ReceivableAllocationService
                 }
                 $amountCents = self::toCents(-$debit->amount);
                 if ($amountCents > $surplus) {
+                    if ($amountCents <= $settlement->amountOverpaidCents) {
+                        throw new FinanceException('Ce trop-perçu repose sur un virement rattaché à la main : '
+                            . 'adressez-vous à un trésorier pour enregistrer son remboursement.');
+                    }
                     throw new FinanceException($surplus > 0
                         ? sprintf(
                             'Ce débit (%s €) dépasse le trop-perçu de cette créance (%s €).',
@@ -1181,7 +1237,8 @@ class ReceivableAllocationService
                     $current->id,
                     -$amountCents,
                     ReceivableAllocation::SOURCE_MANUAL,
-                    $actorUserAccountId
+                    $actorUserAccountId,
+                    $treasurer
                 );
                 $this->recategorize([$debit->id]);
 
@@ -1464,7 +1521,8 @@ class ReceivableAllocationService
                     $current->id,
                     $attached,
                     ReceivableAllocation::SOURCE_MANUAL,
-                    $actorUserAccountId
+                    $actorUserAccountId,
+                    $mayExceed
                 );
                 $this->recategorize([$credit->id]);
                 // The automatic shares make room for it now rather than at
@@ -1947,7 +2005,10 @@ class ReceivableAllocationService
      * `held` is the part of `surplus` lying on credits a person attached
      * to the receivable by hand, which the pass never absorbs.
      *
-     * @return array<int, array{allocated: int, surplus: int, refunded: int, held: int}> receivable id => shares
+     * `unvouched` is the part of `allocated` attached by hand without a
+     * treasurer's rights (issue #2018).
+     *
+     * @return array<int, array{allocated: int, surplus: int, refunded: int, held: int, unvouched: int}>
      */
     public function sharesToFreeze(int $accountId, int $fiscalYearId, array $lockedReceivableIds): array
     {
@@ -1960,6 +2021,7 @@ class ReceivableAllocationService
                 'surplus' => 0,
                 'refunded' => $share['refunded'],
                 'held' => 0,
+                'unvouched' => $share['unvouched'],
             ];
         }
 
@@ -2011,7 +2073,9 @@ class ReceivableAllocationService
                     if ($pair !== null && $pair->isManual() && $pair->amountCents <= 0) {
                         continue;
                     }
-                    $shares[$receivableId] ??= ['allocated' => 0, 'surplus' => 0, 'refunded' => 0, 'held' => 0];
+                    $shares[$receivableId] ??= [
+                        'allocated' => 0, 'surplus' => 0, 'refunded' => 0, 'held' => 0, 'unvouched' => 0,
+                    ];
                     $shares[$receivableId]['surplus'] += $left;
                     // A person attached part of this credit by hand: the
                     // live pass never revises their row, so it was never

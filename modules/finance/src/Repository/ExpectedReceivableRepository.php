@@ -525,15 +525,17 @@ class ExpectedReceivableRepository
         int $allocatedCents,
         int $surplusCents,
         int $refundedCents,
-        int $heldSurplusCents = 0
+        int $heldSurplusCents = 0,
+        int $unvouchedCents = 0
     ): void {
         $stmt = $this->pdo->prepare(
             'UPDATE finance_expected_receivables SET purged_allocated_cents = purged_allocated_cents + ?, '
             . 'purged_surplus_cents = purged_surplus_cents + ?, '
             . 'purged_refunded_cents = purged_refunded_cents + ?, '
-            . 'purged_held_surplus_cents = purged_held_surplus_cents + ? WHERE id = ?'
+            . 'purged_held_surplus_cents = purged_held_surplus_cents + ?, '
+            . 'purged_unvouched_cents = purged_unvouched_cents + ? WHERE id = ?'
         );
-        $stmt->execute([$allocatedCents, $surplusCents, $refundedCents, $heldSurplusCents, $id]);
+        $stmt->execute([$allocatedCents, $surplusCents, $refundedCents, $heldSurplusCents, $unvouchedCents, $id]);
     }
 
     /**
@@ -576,7 +578,8 @@ class ExpectedReceivableRepository
             purgedAllocatedCents: (int) ($row['purged_allocated_cents'] ?? 0),
             purgedRefundedCents: (int) ($row['purged_refunded_cents'] ?? 0),
             purgedSurplusCents: (int) ($row['purged_surplus_cents'] ?? 0),
-            purgedHeldSurplusCents: (int) ($row['purged_held_surplus_cents'] ?? 0)
+            purgedHeldSurplusCents: (int) ($row['purged_held_surplus_cents'] ?? 0),
+            purgedUnvouchedCents: (int) ($row['purged_unvouched_cents'] ?? 0)
         );
     }
 }

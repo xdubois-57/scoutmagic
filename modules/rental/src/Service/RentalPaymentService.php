@@ -1030,8 +1030,11 @@ class RentalPaymentService
      *
      * @return list<RefundCandidate>
      */
-    public function refundCandidates(RentalBooking $booking, \DateTimeImmutable $since): array
-    {
+    public function refundCandidates(
+        RentalBooking $booking,
+        \DateTimeImmutable $since,
+        ?Role $actorRole = null
+    ): array {
         $receivableId = $this->receivableIdOf($booking);
         if ($receivableId === null || $this->receivables === null) {
             return [];
@@ -1043,8 +1046,20 @@ class RentalPaymentService
             self::SOURCE_MODULE,
             $receivableId,
             $since,
-            $booking->renterName
+            $booking->renterName,
+            $actorRole
         );
+    }
+
+    /** The part of the surplus this person must leave to a treasurer (issue #2018). */
+    public function treasurerOnlyRefundCents(RentalBooking $booking, ?Role $actorRole = null): int
+    {
+        $receivableId = $this->receivableIdOf($booking);
+        if ($receivableId === null || $this->receivables === null) {
+            return 0;
+        }
+
+        return $this->receivables->treasurerOnlyRefundCents(self::SOURCE_MODULE, $receivableId, $actorRole);
     }
 
     /**
@@ -1064,7 +1079,8 @@ class RentalPaymentService
         int $transactionId,
         \DateTimeImmutable $since,
         ?int $actorUserAccountId,
-        ?int $actorMemberId = null
+        ?int $actorMemberId = null,
+        ?Role $actorRole = null
     ): void {
         $receivableId = $this->receivableIdOf($booking);
         if ($receivableId === null || $this->receivables === null) {
@@ -1077,7 +1093,8 @@ class RentalPaymentService
                 $receivableId,
                 $transactionId,
                 $since,
-                $actorUserAccountId
+                $actorUserAccountId,
+                $actorRole
             );
         } catch (\Throwable $e) {
             throw new RentalException(
@@ -1177,9 +1194,9 @@ class RentalPaymentService
      * booking that expects no more money is refused the search — as is an
      * account that has searched SEARCHES_PER_HOUR times in the last hour.
      *
-     * The journal records that a search happened, with the ids and the
-     * number of credits found — never the name typed, never the amount
-     * (Q9): both say something about somebody's money.
+     * The journal records that a search happened, with the ids, the amount
+     * searched (issue #2018, so a treasurer can see guessing) and the number
+     * of credits found — never the name typed (Q9).
      *
      * @return list<PaymentCandidate>
      * @throws RentalException
@@ -1241,7 +1258,11 @@ class RentalPaymentService
                 self::SEARCH_JOURNAL_TYPE,
                 'info',
                 'Recherche d\'un virement pour ' . $booking->reference,
-                ['booking_id' => $booking->id, 'candidates' => count($candidates)],
+                [
+                    'booking_id' => $booking->id,
+                    'amount_cents' => $amountCents,
+                    'candidates' => count($candidates),
+                ],
                 $actorUserAccountId
             );
 

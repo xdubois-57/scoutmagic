@@ -59,13 +59,13 @@ réservation** : il est rapproché tout seul à l'import de l'extrait, et
 l'étape « Caution restituée » se coche quand plus rien n'est dû au
 locataire.
 
-Tant qu'un dégât est en cours d'évaluation, le « Résumé » dit « Caution
-retenue : dégât en cours d'évaluation » et l'étape « Caution restituée »
-attend : tranchez l'incident, puis validez le décompte.
+Un dégât en cours d'évaluation retient la caution : tranchez l'incident,
+puis validez le décompte.
 
 Parti sans la communication, le virement se retrouve avec « Rapprocher
 le remboursement » : choisissez le débit dans la liste, puis
-« Rapprocher ». Aucun e-mail n'est envoyé.
+« Rapprocher ». Aucun e-mail n'est envoyé. Sur un virement
+rattaché à la main, seul un trésorier l'enregistre.
 
 Sans Finances, la restitution se note à la main sur cette page :
 montant, date et « Motif d'une retenue » s'il y en a une, puis

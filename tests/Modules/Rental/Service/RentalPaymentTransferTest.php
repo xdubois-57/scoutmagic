@@ -244,7 +244,7 @@ final class RentalPaymentTransferTest extends TestCase
         $this->assertSame([], $this->service->paymentCandidates($this->booking, 100000, '   ', $this->since(), 7));
     }
 
-    public function testTheJournalKeepsTheIdsAndTheCountNeverTheNameNorTheAmount(): void
+    public function testTheJournalKeepsTheIdsTheAmountSearchedAndTheCountNeverTheName(): void
     {
         $this->receivables->method('findPaymentCandidates')->willReturn([
             new PaymentCandidate(91, '2027-03-14', 123456, 'ETHIAS SA'),
@@ -257,7 +257,7 @@ final class RentalPaymentTransferTest extends TestCase
         $this->assertCount(1, $entries);
         $this->assertSame('rental_transfer_searched', $entries[0]['event_type']);
         $this->assertSame(
-            ['booking_id' => $this->booking->id, 'candidates' => 2],
+            ['booking_id' => $this->booking->id, 'amount_cents' => 123456, 'candidates' => 2],
             json_decode($entries[0]['context'], true)
         );
         $this->assertSame(7, (int) $this->pdo->query(
@@ -265,8 +265,6 @@ final class RentalPaymentTransferTest extends TestCase
         )->fetchColumn(), 'the search is the account\'s, which is what the limit counts');
         $written = $entries[0]['description'] . $entries[0]['context'];
         $this->assertStringNotContainsStringIgnoringCase('ethias', $written);
-        $this->assertStringNotContainsString('123456', $written);
-        $this->assertStringNotContainsString('1234', $written);
     }
 
     /**

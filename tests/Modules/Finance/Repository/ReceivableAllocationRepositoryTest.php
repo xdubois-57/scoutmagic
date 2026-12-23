@@ -199,7 +199,7 @@ class ReceivableAllocationRepositoryTest extends TestCase
         $this->repository->create($otherTransaction, $second, 4500, ReceivableAllocation::SOURCE_AUTO, null);
 
         $this->assertSame(
-            [$first => ['allocated' => 4500, 'refunded' => 500]],
+            [$first => ['allocated' => 4500, 'refunded' => 500, 'unvouched' => 1500]],
             $this->repository->sharesOnFiscalYear($this->accountId, $this->fiscalYearId)
         );
     }
