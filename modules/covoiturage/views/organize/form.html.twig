@@ -56,6 +56,9 @@
 
     <form method="post" action="{{ carpool is null ? '/covoiturage/organiser/nouveau' : '/covoiturage/organiser/' ~ carpool.id ~ '/modifier' }}">
         {{ csrf_field()|raw }}
+        {% if carpool is not null %}
+            <input type="hidden" name="version" value="{{ values.version|default(carpool.formVersion) }}">
+        {% endif %}
 
         {% if has_calendar %}
             {% include 'partials/search_picker.html.twig' with {

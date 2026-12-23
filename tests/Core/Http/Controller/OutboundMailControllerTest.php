@@ -3641,11 +3641,53 @@ class OutboundMailControllerTest extends TestCase
         $this->assertDoesNotMatchRegularExpression('/name="dkim_delegated"[^>]*checked/', $form());
 
         $fields = ['name' => 'Brevo', 'host' => 'smtp.brevo.test', 'port' => '587'];
-        $this->controller->update($this->formRequest($fields + ['dkim_delegated' => '1']), ['id' => (string) $id]);
+        $this->controller->update($this->formRequest($fields), ['id' => (string) $id]);
+        $shownOff = $fields + ['dkim_delegated_shown' => '0'];
+        $this->controller->update($this->formRequest($shownOff + ['dkim_delegated' => '1']), ['id' => (string) $id]);
         $this->assertTrue($this->providers->findById($id)['dkim_delegated'] ?? null);
         $this->assertMatchesRegularExpression('/name="dkim_delegated"[^>]*checked/', $form());
 
+        // A form that does not say what it showed, or one still showing the
+        // box unticked, is no choice: the delegation stays (#1965).
+        foreach ([$fields, $shownOff] as $stale) {
+            $this->controller->update($this->formRequest($stale), ['id' => (string) $id]);
+            $this->assertTrue($this->providers->findById($id)['dkim_delegated'] ?? null);
+        }
+
+        // A malformed box is no choice either.
+        $shownOn = $fields + ['dkim_delegated_shown' => '1'];
+        $this->controller->update(
+            $this->formRequest($shownOn + ['dkim_delegated' => ['x']]),
+            ['id' => (string) $id]
+        );
+        $this->assertTrue($this->providers->findById($id)['dkim_delegated'] ?? null);
+
+        $this->controller->update($this->formRequest($shownOn), ['id' => (string) $id]);
+        $this->assertFalse($this->providers->findById($id)['dkim_delegated'] ?? null);
+    }
+
+    /**
+     * The box stayed ticked because the page rendered it so: that is not a
+     * grant to the server typed over the old one (#1965).
+     */
+    public function testAnUntouchedBoxDoesNotFollowTheRelayToANewServer(): void
+    {
+        $id = $this->providers->create('Brevo', null, 50, 10);
+        $fields = ['name' => 'Brevo', 'host' => 'smtp.brevo.test', 'port' => '587', 'password' => 'p'];
         $this->controller->update($this->formRequest($fields), ['id' => (string) $id]);
+        $this->controller->update(
+            $this->formRequest($fields + ['dkim_delegated_shown' => '0', 'dkim_delegated' => '1']),
+            ['id' => (string) $id]
+        );
+        $this->assertTrue($this->providers->findById($id)['dkim_delegated'] ?? null);
+
+        $this->controller->update(
+            $this->formRequest(
+                ['host' => 'smtp.autre.test', 'dkim_delegated_shown' => '1', 'dkim_delegated' => '1'] + $fields
+            ),
+            ['id' => (string) $id]
+        );
+
         $this->assertFalse($this->providers->findById($id)['dkim_delegated'] ?? null);
     }
 

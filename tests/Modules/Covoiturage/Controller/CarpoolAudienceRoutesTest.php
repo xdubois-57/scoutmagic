@@ -292,6 +292,59 @@ final class CarpoolAudienceRoutesTest extends TestCase
         $this->assertSame(0, $this->rowsWhere('SELECT COUNT(*) FROM carpool_events WHERE carpool_id = ?', $this->carpoolId));
     }
 
+    /**
+     * #1905: the form carries what it was opened on. Sent after somebody else
+     * saved, nothing is written and the form shows the carpool as it now is.
+     */
+    public function testAnOvertakenFormIsDrawnAgainOnTheCurrentCarpool(): void
+    {
+        $creator = $this->account('createur@test.be');
+        $this->pdo->prepare('UPDATE carpools SET created_by_user_account_id = ?')->execute([$creator]);
+        AuthSession::login($creator, 'createur@test.be', Role::CHIEF->value);
+        $form = $this->handle('GET', '/covoiturage/organiser/{id}/modifier', 'edit')->getBody();
+        $this->assertSame(1, preg_match('/name="version" value="([0-9a-f]{64})"/', $form, $match));
+
+        $this->pdo->exec("UPDATE carpools SET address = 'Gare de Wavre'");
+        $response = $this->handle('POST', '/covoiturage/organiser/{id}/modifier', 'update', 'carpool', [
+            'version' => $match[1],
+            'address' => 'Ailleurs',
+            'event_ids' => [self::EVENT],
+            'outbound_date' => H::day(10),
+        ]);
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringContainsString('a été modifié pendant', $response->getBody());
+        $this->assertStringContainsString('Gare de Wavre', $response->getBody());
+        $this->assertStringNotContainsString('Ailleurs', $response->getBody());
+        $this->assertStringNotContainsString('value="' . $match[1] . '"', $response->getBody());
+        $this->assertSame(1, $this->rowsWhere(
+            "SELECT COUNT(*) FROM carpools WHERE address = 'Gare de Wavre' AND id = ?",
+            $this->carpoolId
+        ));
+    }
+
+    /** #1905: leaving the field out is not a way past the comparison. */
+    public function testASaveWithoutAVersionIsRefused(): void
+    {
+        $creator = $this->account('createur@test.be');
+        $this->pdo->prepare('UPDATE carpools SET created_by_user_account_id = ?')->execute([$creator]);
+        AuthSession::login($creator, 'createur@test.be', Role::CHIEF->value);
+
+        $response = $this->handle('POST', '/covoiturage/organiser/{id}/modifier', 'update', 'carpool', [
+            'version' => null,
+            'address' => 'Ailleurs',
+            'event_ids' => [self::EVENT],
+            'outbound_date' => H::day(10),
+        ]);
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringContainsString('a été modifié pendant', $response->getBody());
+        $this->assertSame(0, $this->rowsWhere(
+            "SELECT COUNT(*) FROM carpools WHERE address = 'Ailleurs' AND id = ?",
+            $this->carpoolId
+        ));
+    }
+
     public function testEventsOfDifferentLevelsAreRefusedWhenSaving(): void
     {
         $creator = $this->account('createur@test.be');
@@ -421,6 +474,13 @@ final class CarpoolAudienceRoutesTest extends TestCase
         file_put_contents($configFile, "<?php\nreturn ['site_name' => 'Test', 'debug' => false];");
         $front = new FrontController($router, $this->twig(), new AppConfig($configFile));
         $front->registerController($class, $isOrganizer ? $this->organizer() : $this->members());
+
+        // A save of the organising form carries what it was opened on: the
+        // carpool as it is, unless the test says otherwise (null: left out).
+        if ($action === 'update') {
+            $body += ['version' => (new CarpoolRepository($this->pdo))->findById($this->carpoolId)?->formVersion()];
+            $body = array_filter($body, static fn(mixed $value): bool => $value !== null);
+        }
 
         if ($method === 'POST') {
             $body['_csrf_token'] = \Core\Security\CsrfGuard::generateToken();

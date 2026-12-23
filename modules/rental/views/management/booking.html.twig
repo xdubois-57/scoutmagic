@@ -64,17 +64,18 @@
                                 <i class="bi bi-stars" aria-hidden="true"></i> Ce qui manque peut-être
                             </div>
                             {% include 'partials/ai_button.html.twig' with {
-                                label: 'Chercher ce qui manque dans la demande',
+                                label: 'Chercher ce qui manque dans le dossier',
                                 size: 'sm',
                                 data: {'ai-run': 'missing'},
                             } only %}
                         </div>
                         <p class="small text-body-secondary mt-2 mb-0" data-ai-wait>
-                            Avant de répondre, vérifiez si la demande dit tout ce qu'il faut pour l'accepter.
+                            Avant de répondre, vérifiez s'il reste une précision à demander au locataire.
                         </p>
                         <ul class="mt-2 mb-2" data-ai-items hidden></ul>
+                        <p class="small mt-2 mb-0" data-ai-none hidden></p>
                         <p class="small text-body-secondary mb-0" data-ai-by hidden>
-                            Écrit automatiquement à partir de la demande — à vérifier.
+                            Écrit automatiquement à partir du dossier — à vérifier.
                         </p>
                     </div>
                 </div>

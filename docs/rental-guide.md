@@ -675,12 +675,25 @@ magique apparaît à trois endroits. Sans le module, elle n'apparaît nulle part
   il y est écrit, en surbrillance jusqu'à ce que vous la modifiiez. Si vous
   aviez déjà saisi une valeur, elle reste : la valeur lue s'affiche dessous,
   avec un lien « Utiliser ». La baguette relit la photo enregistrée.
-- **Repérer ce qui manque dans une demande** (tableau de bord de la
-  réservation et page Messages). La carte « Ce qui manque peut-être »,
-  tant que la demande est reçue, liste les points. La baguette de
-  « Écrire au locataire », sur la page Messages, quel que soit le statut,
-  en écrit le message qui les demande, sous ce que vous avez déjà tapé :
-  à relire avant d'envoyer.
+- **Repérer ce qui manque dans un dossier** (tableau de bord de la
+  réservation et page Messages). L'IA lit le dossier tel qu'il est : ce
+  qui est renseigné (sans en connaître le contenu), les conditions
+  acceptées, les étapes du contrat et des paiements, et la fin de
+  l'échange avec le locataire. Le site écarte ensuite toute proposition
+  que l'IA classe sous un élément déjà connu, sans objet, ou sous une
+  étape qu'il suit lui-même (contrat, acompte, solde, caution,
+  conditions) : ce n'est jamais une question pour le locataire. Le tri
+  se fait sur ce classement, pas sur le sens de la phrase : une question
+  mal classée peut passer, d'où la relecture avant tout envoi. La carte
+  « Ce qui manque peut-être », tant que la demande est reçue, liste les
+  points restants.
+  La baguette de « Écrire au locataire », sur la page Messages, quel que
+  soit le statut, en écrit le message qui les demande, sous ce que vous
+  avez déjà tapé : à relire avant d'envoyer. S'il ne reste rien à
+  demander, la carte affiche « Aucune précision supplémentaire
+  identifiée. » avec la prochaine étape du dossier, et la baguette
+  n'écrit rien. Si l'IA n'a pas pu répondre, le site le dit : cela ne
+  veut pas dire que le dossier est complet.
 - **Résumer un échange** (page Messages, à partir de quatre messages) : la
   carte « Résumé automatique » écrit trois phrases au plus. Le résumé n'est
   pas gardé.

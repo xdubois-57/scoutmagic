@@ -620,7 +620,7 @@ class RentalRequestController extends AbstractController
      */
     public function tracking(Request $request, array $params): Response
     {
-        return $this->trackingPage($params, TrackingPage::DASHBOARD, fn(
+        $context = fn(
             RentalBooking $booking,
             RentalAsset $asset,
             \DateTimeImmutable $now
@@ -645,7 +645,9 @@ class RentalRequestController extends AbstractController
                 $this->paymentService->settingsFor($asset->id)
             ),
             'contract' => $this->contractContext($booking, $asset, $now),
-        ]);
+        ];
+
+        return $this->trackingPage($params, TrackingPage::DASHBOARD, $context);
     }
 
     /**
@@ -661,7 +663,7 @@ class RentalRequestController extends AbstractController
             return new Response('Not Found', 404);
         }
 
-        return $this->trackingPage($params, TrackingPage::MESSAGES, fn(RentalBooking $booking): array => [
+        $context = fn(RentalBooking $booking): array => [
             // The exchange as the renter sees it (#1966, D10): never a
             // message of the unit to somebody else, never an internal note.
             // Who of the unit wrote is named by their display name only
@@ -675,7 +677,9 @@ class RentalRequestController extends AbstractController
             'replies_reach_the_thread' => $this->mailService->repliesReachTheThread($booking),
             'renter_message_max_length' => \Modules\Rental\Service\RentalThreadService::MAX_RENTER_MESSAGE_LENGTH,
             'message_key' => MessageSubmission::newKey(),
-        ]);
+        ];
+
+        return $this->trackingPage($params, TrackingPage::MESSAGES, $context);
     }
 
     /**
@@ -686,7 +690,7 @@ class RentalRequestController extends AbstractController
      */
     public function trackingInformation(Request $request, array $params): Response
     {
-        return $this->trackingPage($params, TrackingPage::INFORMATION, fn(
+        $context = fn(
             RentalBooking $booking,
             RentalAsset $asset
         ): array => [
@@ -713,7 +717,9 @@ class RentalRequestController extends AbstractController
             // Offered only when the calendar module is there to render it
             // (§6.32); its absence simply hides the link.
             'ics_available' => $this->icsBuilder !== null && $this->renterFeedBuilder !== null,
-        ]);
+        ];
+
+        return $this->trackingPage($params, TrackingPage::INFORMATION, $context);
     }
 
     /**
@@ -724,7 +730,7 @@ class RentalRequestController extends AbstractController
      */
     public function trackingCoordinates(Request $request, array $params): Response
     {
-        return $this->trackingPage($params, TrackingPage::COORDINATES, function (
+        $context = function (
             RentalBooking $booking,
             RentalAsset $asset,
             \DateTimeImmutable $now
@@ -755,7 +761,9 @@ class RentalRequestController extends AbstractController
                 'emergency_phone' => $showsContacts ? $asset->emergencyPhone : null,
                 'shows_contacts' => $showsContacts,
             ];
-        });
+        };
+
+        return $this->trackingPage($params, TrackingPage::COORDINATES, $context);
     }
 
     /**

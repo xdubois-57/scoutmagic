@@ -181,7 +181,8 @@ class RentalAiControllerTest extends TestCase
                     $this->authorization,
                     new JournalService(new JournalRepository($this->pdo)),
                     $mail
-                )
+                ),
+                bookings: $this->bookings
             )
         );
     }
@@ -434,7 +435,65 @@ class RentalAiControllerTest extends TestCase
 
     // ── What the request leaves out ─────────────────────────────────────
 
-    public function testWhatARequestLeavesOutComesBackAsPointsAndADraft(): void
+    public function testWhatIsLeftToAskComesBackAsPointsAndADraft(): void
+    {
+        $booking = $this->booking($this->assetId);
+
+        $answer = $this->json($this->post(
+            $this->controller(self::points(['other' => 'Un contact sur place ?', 'billing' => 'Votre adresse ?'])),
+            self::MISSING,
+            'missing',
+            ['slug' => 'local-saint-georges', 'id' => (string) $booking->id]
+        ));
+
+        $this->assertTrue($answer['success']);
+        // A booking without billing details may be asked for them.
+        $this->assertSame(['Un contact sur place ?', 'Votre adresse ?'], $answer['items']);
+        $this->assertFalse($answer['none']);
+        $this->assertStringStartsWith('Bonjour,', (string) $answer['draft']);
+        $this->assertStringContainsString('- Un contact sur place ?', (string) $answer['draft']);
+    }
+
+    /**
+     * #2002: a point on what the booking has is never shown, whatever the
+     * model said — and when none is left, the page says so, with no draft.
+     */
+    public function testWhatTheBookingAlreadyHasIsNeverProposedAndNothingLeftIsSaid(): void
+    {
+        $booking = $this->booking($this->assetId);
+        $this->bookings->saveBillingIdentity(
+            $booking->id,
+            ['address' => 'Rue Haute 1, 1000 Bruxelles', 'country' => 'BE']
+        );
+
+        $answer = $this->json($this->post(
+            $this->controller(self::points([
+                'name' => 'Votre nom ?',
+                'phone' => 'Votre téléphone ?',
+                'billing' => 'Votre adresse de facturation ?',
+                'conditions' => 'Avez-vous accepté le règlement ?',
+                'payment' => "Avez-vous payé l'acompte ?",
+            ])),
+            self::MISSING,
+            'missing',
+            ['slug' => 'local-saint-georges', 'id' => (string) $booking->id]
+        ));
+
+        $this->assertSame([
+            'success' => true,
+            'items' => [],
+            'draft' => '',
+            'none' => true,
+            'message' => 'Aucune précision supplémentaire identifiée.',
+            'next_step' => null,
+        ], $answer);
+        $prompt = $this->requests[0]->prompt;
+        $this->assertStringContainsString('Coordonnées de facturation : renseigné', $prompt);
+        $this->assertStringNotContainsString('Rue Haute', $prompt);
+    }
+
+    /** A model answering in prose has not answered: nothing was checked, and the page says so. */
+    public function testAnAnswerNotInTheShapeAskedForIsNotANothingMissing(): void
     {
         $booking = $this->booking($this->assetId);
 
@@ -445,10 +504,7 @@ class RentalAiControllerTest extends TestCase
             ['slug' => 'local-saint-georges', 'id' => (string) $booking->id]
         ));
 
-        $this->assertTrue($answer['success']);
-        $this->assertSame(['Le nombre de nuits', 'Un contact sur place'], $answer['items']);
-        $this->assertStringStartsWith('Bonjour,', (string) $answer['draft']);
-        $this->assertStringContainsString('- Un contact sur place', (string) $answer['draft']);
+        $this->assertSame(['success' => false], $answer);
     }
 
     public function testTheRenterIsNeverNamedToTheProviderAndTheirMessageIsMasked(): void
@@ -459,7 +515,7 @@ class RentalAiControllerTest extends TestCase
         );
 
         $this->post(
-            $this->controller('- Un point'),
+            $this->controller(self::points(['other' => 'Un point ?'])),
             self::MISSING,
             'missing',
             ['slug' => 'local-saint-georges', 'id' => (string) $booking->id]
@@ -467,7 +523,8 @@ class RentalAiControllerTest extends TestCase
 
         $this->assertCount(1, $this->requests);
         $prompt = $this->requests[0]->prompt;
-        foreach (['Jeanne Martin', 'jeanne@example.be', 'jeanne.martin@example.be', '495', 'Nulle Part'] as $leak) {
+        foreach (['Jeanne Martin', 'jeanne@example.be', 'jeanne.martin@example.be', '495', 'Nulle Part',
+            $booking->reference] as $leak) {
             $this->assertStringNotContainsString($leak, $prompt);
         }
         $this->assertStringContainsString('Week-end de groupe', $prompt);
@@ -484,14 +541,14 @@ class RentalAiControllerTest extends TestCase
         $booking = $this->booking($this->assetId, status: BookingStatus::CONFIRMED);
 
         $answer = $this->json($this->post(
-            $this->controller('- Un point'),
+            $this->controller(self::points(['other' => 'Un point ?'])),
             self::MISSING,
             'missing',
             ['slug' => 'local-saint-georges', 'id' => (string) $booking->id]
         ));
 
         $this->assertTrue($answer['success']);
-        $this->assertSame(['Un point'], $answer['items']);
+        $this->assertSame(['Un point ?'], $answer['items']);
         $this->assertCount(1, $this->requests);
     }
 
@@ -522,6 +579,17 @@ class RentalAiControllerTest extends TestCase
         ));
 
         $this->assertSame(['success' => false], $answer);
+    }
+
+    /** @param array<string, string> $points the model's answer, by topic */
+    private static function points(array $points): string
+    {
+        $list = [];
+        foreach ($points as $topic => $text) {
+            $list[] = ['topic' => $topic, 'text' => $text];
+        }
+
+        return (string) json_encode(['points' => $list], JSON_UNESCAPED_UNICODE);
     }
 
     // ── The exchange ────────────────────────────────────────────────────

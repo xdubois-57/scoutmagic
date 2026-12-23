@@ -19,7 +19,7 @@ une conversation, du plus ancien au plus récent, et s'ouvre en bas : le
 locataire à gauche, l'unité à droite, avec sous chaque message son auteur
 et son canal. Un e-mail montre son sujet, et « Voir » l'ouvre en entier.
 
-Le menu « … » d'un message propose, selon le cas, « Voir l'original »,
+Le menu « … » d'un message propose « Voir l'original »,
 ses pièces jointes, « Marquer comme non lu » et « Détacher ».
 
 ## Ce que voit le locataire
@@ -33,10 +33,10 @@ Avant d'afficher, relisez : il lira tout le texte.
 ## Écrire au locataire
 
 « Écrire au locataire », sous le dernier message ou au tableau de bord,
-part par e-mail et s'affiche sur sa page de suivi. Si l'envoi
-échoue, le texte reste dans la fenêtre : renvoyez-le, il ne partira pas
-deux fois. L'IA, si configurée, rédige un brouillon de ce qui
-manque : relisez-le.
+part par e-mail et s'affiche sur sa page de suivi. Si l'envoi échoue, le
+texte reste là : renvoyez-le sans risque de doublon. L'IA, si configurée,
+rédige un brouillon de ce qui manque encore, ou dit qu'il ne manque
+rien : relisez-le, une question réglée peut passer.
 
 ## Être prévenu
 
@@ -76,4 +76,4 @@ dont le courrier rejoint la conversation.
 « Détacher » répond à « Ce message ne concerne pas cette réservation ? ».
 Le message quitte la page, avec ses pièces jointes encore « Non classé »,
 et ne sera plus jamais rattaché tout seul à cette réservation. Un document
-déjà reclassé, un contrat signé par exemple, reste sur la réservation.
+déjà reclassé, un contrat signé par exemple, y reste.

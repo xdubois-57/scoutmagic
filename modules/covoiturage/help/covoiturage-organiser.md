@@ -11,9 +11,8 @@ paths: /covoiturage/organiser, /covoiturage/organiser/nouveau, /covoiturage/orga
 related: covoiturage, covoiturage-visibilite, covoiturage-lieu
 ---
 
-Un covoiturage se crée **une fois par sortie**, par un animateur. Il fixe le
-lieu et les dates ; ce sont ensuite les familles qui y ajoutent les places
-libres de leur voiture. Cliquez sur « Nouveau covoiturage ».
+Un animateur crée **un covoiturage par sortie** (« Nouveau covoiturage ») : il
+fixe le lieu et les dates, les familles y ajoutent leurs places libres.
 
 ## Les évènements concernés
 
@@ -58,12 +57,14 @@ suit plus l'adresse.
 
 Adresse introuvable ? Préférez une adresse postale, ou touchez la carte.
 
-**« Réinitialiser »** rend le point à l'adresse (ou le vide si elle n'est
-pas reconnue) ; vider les deux champs revient au même.
+**« Réinitialiser »** (ou vider les deux champs) rend le point à l'adresse.
 
 Les dates vides se remplissent depuis les évènements (le retour, si
 plusieurs jours) ; une date tapée n'est jamais remplacée. Laissez le retour vide pour une sortie
 d'un seul trajet.
+
+Modifié entre-temps par un autre ? Votre enregistrement est refusé :
+refaites vos changements sur la version affichée.
 
 ## Suivre et supprimer
 

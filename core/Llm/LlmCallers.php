@@ -148,9 +148,10 @@ final class LlmCallers
                 'class' => 'Modules\Rental\Ai\RentalAiAssistant',
                 'module' => 'rental',
                 'triggers' => [self::STAFF],
-                'sends' => 'the photo of a meter; a request without its renter\'s identity; '
-                    . 'the exchange with the renter, masked (#1836, § 18)',
-                'limit' => 'a click, one booking at a time; 8 MB photo; 8 000 characters of exchange',
+                'sends' => 'the photo of a meter; a booking\'s states without its renter\'s identity; '
+                    . 'the exchange with the renter, masked (#1836, #2002, § 18)',
+                'limit' => 'a click, one booking at a time; 8 MB photo; 8 000 characters of exchange, '
+                    . '3 000 with a booking',
             ],
             [
                 'class' => 'Modules\Camps\Mail\StayFromMailService',

@@ -178,6 +178,31 @@ class CronExecutionFactsTest extends TestCase
         );
     }
 
+    /** Issue #1922: whether the cron's commands run under a time limit, stored and read back. */
+    public function testWhetherCommandsAreUnderATimeLimitIsStoredAndReadBack(): void
+    {
+        CronExecutionFacts::recordIfDue(
+            $this->repository,
+            1_800_000_000,
+            static fn(int $now): CronExecutionFacts => new CronExecutionFacts(
+                $now, 'cli', true, true, 'exec', 'code 0', null, null, true, 'none', null, true, true, false
+            )
+        );
+
+        $this->assertFalse($this->read()?->commandsBounded);
+        $this->assertContains(
+            'Commandes externes limitées dans le temps (PHP du cron) : NON',
+            $this->read()?->report() ?? []
+        );
+        $this->assertNull(self::facts(1_800_000_000)->commandsBounded, 'an older measurement has none');
+        $probed = CronExecutionFacts::probe(1_800_000_000);
+        $this->assertSame(
+            $probed->shellWorks ? \Core\System\ShellExecutor::isBounded() : null,
+            $probed->commandsBounded,
+            'the probe asks the executor itself, and says nothing where no command runs'
+        );
+    }
+
     /** The probe measures this very process: the cron's PHP_VERSION, exactly. */
     public function testTheProbeRecordsThisProcesssExactPhpVersion(): void
     {

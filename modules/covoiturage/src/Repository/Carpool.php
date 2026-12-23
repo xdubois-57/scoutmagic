@@ -46,6 +46,24 @@ final class Carpool
         return $this->returnDate ?? $this->outboundDate;
     }
 
+    /**
+     * The state the organising form was opened on (#1905): what a save
+     * writes over. A point the geocoding task found is left out, so that its
+     * answer arriving while the form is open refuses nothing.
+     */
+    public function formVersion(): string
+    {
+        $events = array_map(static fn(CarpoolEvent $event): int => $event->eventId, $this->events);
+        sort($events);
+        $pin = $this->pointIsManual && $this->point !== null
+            ? [$this->point->latitude, $this->point->longitude]
+            : null;
+
+        return hash('sha256', serialize(
+            [$this->address, $this->outboundDate, $this->returnDate, $events, $this->pointIsManual, $pin]
+        ));
+    }
+
     public function hasReturn(): bool
     {
         return $this->returnDate !== null;

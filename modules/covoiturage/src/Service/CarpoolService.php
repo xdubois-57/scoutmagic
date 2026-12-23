@@ -305,6 +305,12 @@ class CarpoolService
         if (!$viewer->mayOrganize($carpool)) {
             throw new CarpoolException('Ce covoiturage concerne une autre section : vous ne pouvez pas le modifier.');
         }
+        // What the form was opened on (#1905). Asked before the rest, so that
+        // a form overtaken by another save is told that, and nothing else.
+        // Required: an input that says nothing of it is refused, never
+        // compared with the carpool it is about to overwrite.
+        $opened = (string) ($input['version'] ?? '');
+        $this->assertUnchanged($carpool->id, $opened);
         $data = $this->validate($input, $viewer, $carpool);
         if ($data['return'] === null && $carpool->hasReturn() && $this->hasReturnOffers($carpool)) {
             // Without a return date the return tab disappears, and with it
@@ -314,7 +320,10 @@ class CarpoolService
 
         // One transaction (#1893): a save that fails halfway keeps the
         // events it had — and so the audience they give it.
-        $this->carpools->transactionally(function () use ($carpool, $data, $viewer): void {
+        $this->carpools->transactionally(function () use ($carpool, $data, $viewer, $opened): void {
+            // Asked again under the lock: two saves arriving together.
+            $this->carpools->lockCarpool($carpool->id);
+            $this->assertUnchanged($carpool->id, $opened);
             $this->carpools->update(
                 $carpool->id,
                 $data['address'],
@@ -325,6 +334,19 @@ class CarpoolService
             $this->savePointOf($carpool, $data);
             $this->settleEventPlaces($carpool->id, $data, $viewer);
         });
+    }
+
+    /**
+     * @throws CarpoolChangedException
+     */
+    private function assertUnchanged(int $carpoolId, string $opened): void
+    {
+        if ($this->carpools->findById($carpoolId)?->formVersion() !== $opened) {
+            throw new CarpoolChangedException(
+                'Ce covoiturage a été modifié pendant que vous le complétiez. Rien n\'a été enregistré : '
+                . 'voici sa version actuelle, refaites vos changements.'
+            );
+        }
     }
 
     /**

@@ -43,9 +43,9 @@ final class ThreadTranscript
         return self::lastCharacters(implode("\n\n", $lines));
     }
 
-    /** The end of $text, at most {@see MAX_CHARACTERS} long. */
-    public static function lastCharacters(string $text): string
+    /** The end of $text, at most $max characters long ({@see MAX_CHARACTERS} by default). */
+    public static function lastCharacters(string $text, int $max = self::MAX_CHARACTERS): string
     {
-        return mb_strlen($text) > self::MAX_CHARACTERS ? mb_substr($text, -self::MAX_CHARACTERS) : $text;
+        return mb_strlen($text) > $max ? mb_substr($text, -$max) : $text;
     }
 }

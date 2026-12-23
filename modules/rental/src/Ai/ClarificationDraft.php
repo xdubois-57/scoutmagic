@@ -9,34 +9,17 @@ declare(strict_types=1);
 namespace Modules\Rental\Ai;
 
 /**
- * The points a request leaves out, as a list and as the draft of the
- * message that asks for them (#1836).
+ * The draft of the message asking the renter for the points left to ask
+ * (#1836), once they have been held to the booking (`MissingInformation`,
+ * #2002).
  *
  * The draft is composed **here, from the list**, not asked of the model a
- * second time: one call, one list, and the greeting and the closing the
- * manager would have typed anyway. No name — the manager adds it.
+ * second time: one call, one list — the same one the card shows — and the
+ * greeting and the closing the manager would have typed anyway. No name —
+ * the manager adds it.
  */
 final class ClarificationDraft
 {
-    /**
-     * The model's answer, one point per line, however it dressed them
-     * (bullets, numbers, dashes).
-     *
-     * @return list<string>
-     */
-    public static function items(string $answer): array
-    {
-        $items = [];
-        foreach (preg_split('/\R/u', $answer) ?: [] as $line) {
-            $line = trim((string) preg_replace('/^\s*(?:[-*•–]|\d+[.)])\s*/u', '', $line));
-            if ($line !== '') {
-                $items[] = $line;
-            }
-        }
-
-        return $items;
-    }
-
     /** @param list<string> $items */
     public static function message(array $items): string
     {

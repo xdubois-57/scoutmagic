@@ -12,6 +12,7 @@ use Modules\Calendar\Api\EventSummary;
 use Modules\Covoiturage\Repository\CarpoolEvent;
 use Modules\Covoiturage\Repository\CarpoolRepository;
 use Modules\Covoiturage\Repository\OfferRepository;
+use Modules\Covoiturage\Service\CarpoolChangedException;
 use Modules\Covoiturage\Service\CarpoolException;
 use Modules\Covoiturage\Service\CarpoolService;
 use Modules\Covoiturage\Service\DuplicateCarpoolException;
@@ -107,8 +108,76 @@ final class CarpoolServiceTest extends TestCase
         // Editing the existing carpool to add the other event is fine.
         $carpool = $this->carpools->findById($existing);
         $this->assertNotNull($carpool);
-        $this->service->update($carpool, $this->input(['event_ids' => ['501', '502']]), H::viewer(1, Role::CHIEF));
+        $this->service->update(
+            $carpool,
+            $this->input(['event_ids' => ['501', '502']])
+                + ['version' => $carpool->formVersion()],
+            H::viewer(1, Role::CHIEF)
+        );
         $this->assertCount(2, $this->carpools->findById($existing)?->events ?? []);
+    }
+
+    /** #1905: an input that says nothing of what it was opened on is refused. */
+    public function testASaveWithoutAVersionIsRefused(): void
+    {
+        $id = $this->service->create($this->input(['address' => 'Gare de Wavre']), H::viewer(1, Role::CHIEF));
+        $carpool = $this->carpools->findById($id);
+        $this->assertNotNull($carpool);
+
+        $this->expectException(CarpoolChangedException::class);
+        $this->service->update($carpool, $this->input(['address' => 'Ailleurs']), H::viewer(1, Role::CHIEF));
+    }
+
+    /**
+     * #1905: the first organiser's form was opened before the second added
+     * events. Saving it would drop them and open the carpool to the whole
+     * unit, on a confirmation given about the earlier carpool.
+     */
+    public function testAFormOvertakenByAnotherSaveIsRefused(): void
+    {
+        $id = $this->service->create($this->input(['address' => 'Gare de Wavre']), H::viewer(1, Role::CHIEF));
+        $opened = $this->carpools->findById($id);
+        $this->assertNotNull($opened);
+        $version = $opened->formVersion();
+
+        $this->service->update(
+            $opened,
+            $this->input(['event_ids' => ['502']])
+                + ['version' => $opened->formVersion()],
+            H::viewer(1, Role::CHIEF)
+        );
+        $current = $this->carpools->findById($id);
+        $this->assertNotNull($current);
+
+        try {
+            $this->service->update(
+                $current,
+                $this->input(['address' => 'Ailleurs', 'confirm_free_trip' => '1', 'version' => $version]),
+                H::viewer(1, Role::CHIEF)
+            );
+            $this->fail('A save over a newer carpool went through.');
+        } catch (CarpoolChangedException) {
+        }
+
+        $after = $this->carpools->findById($id);
+        $this->assertSame($current->formVersion(), $after?->formVersion());
+        $this->assertSame([502], array_map(static fn(CarpoolEvent $e): int => $e->eventId, $after->events));
+    }
+
+    /** #1905: a form opened on the carpool as it is goes through. */
+    public function testAFormOpenedOnTheCurrentCarpoolIsSaved(): void
+    {
+        $id = $this->service->create($this->input(['address' => 'Gare de Wavre']), H::viewer(1, Role::CHIEF));
+        $carpool = $this->carpools->findById($id);
+        $this->assertNotNull($carpool);
+
+        $this->service->update(
+            $carpool,
+            $this->input(['address' => 'Ailleurs', 'version' => $carpool->formVersion()]),
+            H::viewer(1, Role::CHIEF)
+        );
+
+        $this->assertSame('Ailleurs', $this->carpools->findById($id)?->address);
     }
 
     /**
@@ -144,7 +213,12 @@ final class CarpoolServiceTest extends TestCase
         $this->assertNotNull($carpool);
 
         try {
-            $service->update($carpool, $this->input(['event_ids' => ['502'], 'address' => 'Ailleurs']), H::viewer(1, Role::CHIEF));
+            $service->update(
+                $carpool,
+                $this->input(['event_ids' => ['502'], 'address' => 'Ailleurs'])
+                    + ['version' => $carpool->formVersion()],
+                H::viewer(1, Role::CHIEF)
+            );
             $this->fail('The failing save went through.');
         } catch (\RuntimeException) {
         }
@@ -466,7 +540,7 @@ final class CarpoolServiceTest extends TestCase
         $this->assertNotNull($carpool);
         $this->service->update(
             $carpool,
-            $this->input(['event_ids' => [], 'address' => 'Bastogne 2']),
+            $this->input(['event_ids' => [], 'address' => 'Bastogne 2']) + ['version' => $carpool->formVersion()],
             H::viewer(2, Role::CHIEF, [$this->sectionId])
         );
 
@@ -537,7 +611,8 @@ final class CarpoolServiceTest extends TestCase
         $this->assertNotNull($carpool);
         $this->service->update(
             $carpool,
-            $this->input(['address' => 'Plaine de Basse-Wavre, entrée nord', 'latitude' => '50.700000', 'longitude' => '4.600000']),
+            $this->input(['address' => 'Plaine de Basse-Wavre, entrée nord', 'latitude' => '50.700000', 'longitude' => '4.600000'])
+                + ['version' => $carpool->formVersion()],
             H::viewer(1, Role::CHIEF)
         );
 
@@ -554,7 +629,12 @@ final class CarpoolServiceTest extends TestCase
 
         $carpool = $this->carpools->findById($id);
         $this->assertNotNull($carpool);
-        $this->service->update($carpool, $this->input(['address' => 'Σπάρτη']), H::viewer(1, Role::CHIEF));
+        $this->service->update(
+            $carpool,
+            $this->input(['address' => 'Σπάρτη'])
+                + ['version' => $carpool->formVersion()],
+            H::viewer(1, Role::CHIEF)
+        );
 
         $this->assertSame($id, $this->carpools->findNextToGeocode()?->id);
     }
@@ -593,9 +673,11 @@ final class CarpoolServiceTest extends TestCase
         $read = $this->carpools->findNextToGeocode();
         $this->assertNotNull($read);
 
+        $current = $this->carpools->findById($id);
+        $this->assertNotNull($current);
         $this->service->update(
-            $this->carpools->findById($id) ?? $read,
-            $this->input(['address' => 'Rue des Grottes 12, Han-sur-Lesse']),
+            $current,
+            $this->input(['address' => 'Rue des Grottes 12, Han-sur-Lesse']) + ['version' => $current->formVersion()],
             H::viewer(1, Role::CHIEF)
         );
         // Whatever the clock says, the save left the row at the value the task read.
@@ -626,7 +708,7 @@ final class CarpoolServiceTest extends TestCase
                 'longitude' => '5.187000',
                 'point_automatic' => '1',
                 'point_address' => 'Gîte de Han, rue des Grottes 12',
-            ]),
+            ]) + ['version' => $carpool->formVersion()],
             H::viewer(1, Role::CHIEF)
         );
 
@@ -654,7 +736,7 @@ final class CarpoolServiceTest extends TestCase
                 'longitude' => '4.600000',
                 'point_automatic' => '1',
                 'point_address' => 'Plaine de Basse-Wavre, entrée nord',
-            ]),
+            ]) + ['version' => $carpool->formVersion()],
             H::viewer(1, Role::CHIEF)
         );
 
@@ -681,7 +763,7 @@ final class CarpoolServiceTest extends TestCase
                 'longitude' => '4.600000',
                 'point_automatic' => '1',
                 'point_address' => 'Plaine de Basse-Wavre',
-            ]),
+            ]) + ['version' => $carpool->formVersion()],
             H::viewer(1, Role::CHIEF)
         );
 
@@ -718,7 +800,7 @@ final class CarpoolServiceTest extends TestCase
                 'latitude' => '',
                 'longitude' => '',
                 'point_automatic' => '1',
-            ]),
+            ]) + ['version' => $carpool->formVersion()],
             H::viewer(1, Role::CHIEF)
         );
 
@@ -774,7 +856,7 @@ final class CarpoolServiceTest extends TestCase
             $this->input([
                 'latitude' => '', 'longitude' => '', 'point_automatic' => '1',
                 'point_address' => '', 'point_manual' => '0', 'point_reset' => '1',
-            ]),
+            ]) + ['version' => $carpool->formVersion()],
             H::viewer(1, Role::CHIEF)
         );
         $reset = $this->carpools->findById($id);
@@ -786,7 +868,8 @@ final class CarpoolServiceTest extends TestCase
         // Saved again as it opened — no point, no flag: the lock stays lifted.
         $this->service->update(
             $reset,
-            $this->input(['address' => 'Bastogne', 'latitude' => '', 'longitude' => '', 'point_automatic' => '0']),
+            $this->input(['address' => 'Bastogne', 'latitude' => '', 'longitude' => '', 'point_automatic' => '0'])
+                + ['version' => $reset->formVersion()],
             H::viewer(1, Role::CHIEF)
         );
         $this->assertFalse($this->carpools->findById($id)?->pointIsManual);
@@ -809,7 +892,7 @@ final class CarpoolServiceTest extends TestCase
             $this->input([
                 'latitude' => '50.100000', 'longitude' => '4.100000', 'point_automatic' => '1',
                 'point_address' => $carpool->address, 'point_manual' => '0', 'point_reset' => '1',
-            ]),
+            ]) + ['version' => $carpool->formVersion()],
             H::viewer(1, Role::CHIEF)
         );
 
@@ -845,7 +928,7 @@ final class CarpoolServiceTest extends TestCase
                 'longitude' => '4.100000',
                 'point_automatic' => '1',
                 'point_address' => 'Plaine de Basse-Wavre',
-            ]),
+            ]) + ['version' => $carpool->formVersion()],
             H::viewer(1, Role::CHIEF)
         );
 
@@ -864,7 +947,12 @@ final class CarpoolServiceTest extends TestCase
         $this->assertNotNull($carpool);
 
         try {
-            $this->service->update($carpool, $this->input(['return_date' => '']), H::viewer(1, Role::CHIEF));
+            $this->service->update(
+                $carpool,
+                $this->input(['return_date' => ''])
+                    + ['version' => $carpool->formVersion()],
+                H::viewer(1, Role::CHIEF)
+            );
             $this->fail('The return was removed from under a car proposed for it.');
         } catch (CarpoolException $e) {
             $this->assertSame(CarpoolService::RETURN_REMOVAL_REFUSED, $e->getMessage());
@@ -879,7 +967,12 @@ final class CarpoolServiceTest extends TestCase
         $carpool = $this->carpools->findById($id);
         $this->assertNotNull($carpool);
 
-        $this->service->update($carpool, $this->input(['return_date' => '']), H::viewer(1, Role::CHIEF));
+        $this->service->update(
+            $carpool,
+            $this->input(['return_date' => ''])
+                + ['version' => $carpool->formVersion()],
+            H::viewer(1, Role::CHIEF)
+        );
 
         $this->assertNull($this->carpools->findById($id)?->returnDate);
     }

@@ -42,6 +42,7 @@ use Core\Mail\Transport\RoutingExceptions;
 use Core\Mail\Transport\SendCounterRepository;
 use Core\Mail\Transport\TransportException;
 use Core\Mail\Transport\TransportService;
+use Core\Security\StoredCredentialDestination;
 use Core\Security\AuthSession;
 use Twig\Environment;
 
@@ -1537,9 +1538,7 @@ class OutboundMailController extends AbstractController
                 (int) $request->getBody('batch_size', 50),
                 (int) $request->getBody('batch_interval_minutes', 10),
                 AuthSession::getUserAccountId(),
-                // A checkbox: absent when unticked, so its absence is a « no »
-                // and never « keep » (issue #1962).
-                self::isTicked($request->getBody('dkim_delegated', ''))
+                self::changedDelegation($request)
             );
         } catch (TransportException $e) {
             FlashMessage::set('error', $e->getMessage());
@@ -3188,6 +3187,27 @@ class OutboundMailController extends AbstractController
         }
 
         return $labels;
+    }
+
+    /**
+     * The delegation the operator asked for, or null to leave the stored one.
+     *
+     * An unticked box is absent from the POST, so the form also sends what it
+     * showed (#1965): only a box that no longer matches it is a choice. A form
+     * opened before that field existed says nothing, and a form gone stale
+     * beside a concurrent change does not undo it. That holds for a new
+     * server too: a box left as shown is not a grant to it, and
+     * TransportService then gives the site its signature back.
+     */
+    private static function changedDelegation(Request $request): ?bool
+    {
+        $raw = $request->getBody('dkim_delegated', '');
+        $shown = $request->getBody('dkim_delegated_shown', '');
+        if (($raw !== '' && $raw !== '1') || ($shown !== '0' && $shown !== '1')) {
+            return null;
+        }
+
+        return $raw === ($shown === '1' ? '1' : '') ? null : $raw === '1';
     }
 
     private static function isTicked(mixed $value): bool

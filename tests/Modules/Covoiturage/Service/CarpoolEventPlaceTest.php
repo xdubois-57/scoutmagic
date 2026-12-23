@@ -120,7 +120,12 @@ final class CarpoolEventPlaceTest extends TestCase
         $carpool = $this->carpools->findById($id);
         \assert($carpool !== null && $carpool->pointIsManual);
 
-        $service->update($carpool, self::input(['latitude' => '', 'longitude' => '', 'point_reset' => '1']), H::viewer(1, Role::CHIEF));
+        $service->update(
+            $carpool,
+            self::input(['latitude' => '', 'longitude' => '', 'point_reset' => '1'])
+                + ['version' => $carpool->formVersion()],
+            H::viewer(1, Role::CHIEF)
+        );
 
         $after = $this->carpools->findById($id);
         $this->assertFalse($after?->pointIsManual);
@@ -245,7 +250,8 @@ final class CarpoolEventPlaceTest extends TestCase
         try {
             $this->service([self::event(1, 'Local')], $writer)->update(
                 $carpool,
-                self::input(['address' => 'Gîte de Han', 'sync_event_locations' => '1', 'sync_event_ids' => '1']),
+                self::input(['address' => 'Gîte de Han', 'sync_event_locations' => '1', 'sync_event_ids' => '1'])
+                    + ['version' => $carpool->formVersion()],
                 H::viewer(1, Role::CHIEF)
             );
             $this->fail('The refusal was swallowed.');

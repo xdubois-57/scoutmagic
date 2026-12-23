@@ -144,14 +144,6 @@ class PersonalDataMaskTest extends TestCase
 
     // ── The draft ───────────────────────────────────────────────────────
 
-    public function testTheModelsAnswerIsSplitIntoItsPointsWhateverTheBullets(): void
-    {
-        $this->assertSame(
-            ['Le nombre de nuits', "L'objet du séjour", 'Un contact sur place'],
-            ClarificationDraft::items("- Le nombre de nuits\n2. L'objet du séjour\n• Un contact sur place\n\n")
-        );
-    }
-
     public function testTheDraftListsEveryPointAndNamesNobody(): void
     {
         $message = ClarificationDraft::message(['Le nombre de nuits', "L'objet du séjour"]);
