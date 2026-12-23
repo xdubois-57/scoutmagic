@@ -54,7 +54,8 @@ final class OfficialDocumentsProcessingDeclarations implements ProcessingDeclara
                     'Aucun chef ni administrateur au titre de son rôle : la famille imprime la fiche, la signe '
                         . 'et la remet à l\'animateur de la section ou au Staff d\'unité. Une adresse ajoutée à la '
                         . 'fiche du membre par un chef d\'unité l\'ouvre aussi une fois confirmée (la famille est avertie '
-                        . 'par e-mail, avec un plafond quotidien). Une copie est remise en réponse à une demande d\'accès RGPD, par un superadministrateur',
+                        . 'par e-mail, quatre alertes au plus en 24 heures, sans garantie de livraison). '
+                        . 'Une copie est remise en réponse à une demande d\'accès RGPD, par un superadministrateur',
                 ],
                 [LegalBasis::ExplicitConsent],
                 RetentionRule::fromSetting(

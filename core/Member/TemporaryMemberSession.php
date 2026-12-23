@@ -12,9 +12,8 @@ use Core\Security\SessionStore;
 
 /**
  * Owns the per-session "temporary member" override: one member_years.id an
- * admin has added to their own list of animés for the lifetime of the
- * session, so they can see the site as that member sees it and act on their
- * behalf.
+ * admin has added to their own list of animés, so they can see the site as
+ * that member sees it and act on their behalf.
  *
  * The stored value is a member_years.id and the time the override was set.
  * It is NEVER persisted to the database, holds no personal data, and is
