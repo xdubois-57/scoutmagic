@@ -354,10 +354,8 @@ class RegistrationRequestController extends AbstractController
         if ($registrationRequest === null) {
             return new Response('Not Found', 404);
         }
-        if (($guard = $this->guardCsrf(
-            $request,
-            '/config/inscriptions/demandes/' . $registrationRequest->id
-        )) !== null) {
+        $guard = $this->guardCsrf($request, '/config/inscriptions/demandes/' . $registrationRequest->id);
+        if ($guard !== null) {
             return $guard;
         }
 

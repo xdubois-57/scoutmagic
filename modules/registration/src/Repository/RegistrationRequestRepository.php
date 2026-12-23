@@ -232,8 +232,8 @@ class RegistrationRequestRepository
                 gender_encrypted, birth_date_encrypted, street_encrypted, number_encrypted,
                 postal_code_encrypted, city_encrypted, email_encrypted, email_blind_index,
                 phone1_encrypted, phone2_encrypted, remarks_encrypted, name_dob_blind_index,
-                name_dob_spelling_blind_index, desired_section_id, status, tracking_token_hash, tracking_token_encrypted, received_at,
-                tracking_expires_at, address_normalized_blind_index,
+                name_dob_spelling_blind_index, desired_section_id, status, tracking_token_hash,
+                tracking_token_encrypted, received_at, tracking_expires_at, address_normalized_blind_index,
                 previous_unit_answer, previous_unit_name_encrypted
              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
