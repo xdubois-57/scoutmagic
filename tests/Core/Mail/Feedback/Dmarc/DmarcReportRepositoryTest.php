@@ -480,4 +480,37 @@ class DmarcReportRepositoryTest extends TestCase
 
         $this->assertSame(['none'], $this->reports->policiesSince($now->modify('-30 days')));
     }
+
+    /** Every failing address with its count, mixed results included, and none that only passes. */
+    public function testTheFailingSourcesAreCountedOverEveryReport(): void
+    {
+        $now = new \DateTimeImmutable();
+        $line = static fn(string $ip, int $count, bool $passed): \Core\Mail\Feedback\Dmarc\DmarcRecord =>
+            new \Core\Mail\Feedback\Dmarc\DmarcRecord($ip, $count, 'none', $passed, false, 'unite.be');
+        foreach (['google.com', 'Yahoo'] as $organisation) {
+            $this->reports->record(new \Core\Mail\Feedback\Dmarc\DmarcReport(
+                $organisation,
+                'r-' . $organisation,
+                'unite.be',
+                $now->modify('-2 days'),
+                $now->modify('-1 day'),
+                'none',
+                [
+                    $line('198.51.100.1', 5, true),
+                    $line('198.51.100.2', 3, false),
+                    $line('198.51.100.3', 4, true),
+                    $line('198.51.100.3', 1, false),
+                ]
+            ), $now);
+        }
+
+        $this->assertSame(
+            [
+                ['source_ip' => '198.51.100.2', 'failed' => 6],
+                ['source_ip' => '198.51.100.3', 'failed' => 2],
+            ],
+            iterator_to_array($this->reports->failingSourcesSince($now->modify('-30 days')))
+        );
+        $this->assertSame([], iterator_to_array($this->reports->failingSourcesSince($now)));
+    }
 }

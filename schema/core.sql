@@ -2246,6 +2246,11 @@ CREATE TABLE IF NOT EXISTS mail_return_probes (
     expires_at DATETIME NOT NULL,
     received_at DATETIME NULL,
     mailbox_id INT UNSIGNED NULL,
+    -- The relay that accepted the message, 0 being the local send (issue
+    -- #2016). When the message comes back, it says which of the unit's roads
+    -- the address the receiving server recorded belongs to. **No foreign
+    -- key**, like mail_seed_copies.relay_id.
+    relay_id INT UNSIGNED NULL,
     UNIQUE KEY uq_mail_return_probes_address (address_blind_index),
     INDEX idx_mail_return_probes_key (correlation_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

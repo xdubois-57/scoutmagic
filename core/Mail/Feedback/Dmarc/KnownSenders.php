@@ -136,7 +136,8 @@ class KnownSenders
         foreach ($relays as $relay) {
             $host = trim($relay->host);
             // A relay with no host configured — the local send among them —
-            // vouches for nothing, which is « autres » and correct.
+            // has nothing to resolve. {@see ObservedSenders} is what places
+            // the local send, from its own messages coming back.
             if ($host === '') {
                 continue;
             }

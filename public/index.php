@@ -812,6 +812,37 @@ $settingService->register(
     false,
     58
 );
+// Which addresses the site's own messages were seen leaving from, read off
+// the seed copies and return checks that came back (issue #2016): the only
+// way to place the local PHP send, which has no host to resolve. Written by
+// the consumers that recognise those messages, never by hand.
+$settingService->register(
+    \Core\Mail\Feedback\Dmarc\ObservedSenders::SETTING_KEY,
+    '',
+    'text',
+    'Adresses d\'où partent les messages du site',
+    'Adresses IP relevées sur les messages du site revenus dans ses propres boîtes, avec leur date.',
+    null,
+    null,
+    null,
+    false,
+    58
+);
+// The public DNS names of the servers the DMARC reports list (issue #2016),
+// kept by a daily task and by « Vérifier les enregistrements », so the page
+// never resolves anything itself.
+$settingService->register(
+    \Core\Mail\Feedback\Dmarc\SourceNames::SETTING_KEY,
+    '',
+    'text',
+    'Noms publics des serveurs expéditeurs',
+    'Noms DNS confirmés des serveurs cités par les rapports DMARC, avec la date de chaque recherche.',
+    null,
+    null,
+    null,
+    false,
+    58
+);
 // Whether the mailing lane also writes to the unit's seed mailboxes
 // (roadmap IT-07). Off unless somebody turns it on: a copy of every
 // mailing carries real members' data into however many boxes are
@@ -4609,6 +4640,16 @@ $schedulerService->seed(
     'core',
     \Core\Mail\Feedback\Seed\Task\ResolveMailboxProvidersHandler::TASK_KEY,
     \Core\Mail\Feedback\Seed\Task\ResolveMailboxProvidersHandler::REFERENCE,
+    new DateTimeImmutable()
+);
+
+// Same bootstrap for the public names of the servers the DMARC reports list
+// (Core\Mail\Feedback\Dmarc\Task\ResolveDmarcSourceNamesHandler, issue
+// #2016): the page reads them and never resolves.
+$schedulerService->seed(
+    'core',
+    \Core\Mail\Feedback\Dmarc\Task\ResolveDmarcSourceNamesHandler::TASK_KEY,
+    \Core\Mail\Feedback\Dmarc\Task\ResolveDmarcSourceNamesHandler::REFERENCE,
     new DateTimeImmutable()
 );
 
@@ -9314,7 +9355,8 @@ if ($isEnabled('inbound_mail')) {
                     $mailService,
                     $journalService,
                     $inboundMailForOthers
-                )
+                ),
+                $settingService
             )
     );
 
@@ -9372,7 +9414,8 @@ if ($isEnabled('inbound_mail')) {
         \Core\Mail\Feedback\Seed\SeedConsumer::CONSUMER_ID,
         static fn(): \Modules\InboundMail\Api\MessageConsumerInterface =>
             new \Core\Mail\Feedback\Seed\SeedConsumer(
-                new \Core\Mail\Feedback\Seed\SeedCopyRepository($pdo, $encryptionService)
+                new \Core\Mail\Feedback\Seed\SeedCopyRepository($pdo, $encryptionService),
+                $settingService
             )
     );
 
@@ -9776,7 +9819,10 @@ $frontController->registerController(
             $mailProviderDirectory,
             $journalService,
             $userAccountRepo
-        )
+        ),
+        // The public names of the servers the DMARC reports list (issue
+        // #2016), asked only by « Vérifier les enregistrements ».
+        new \Core\Net\DnsReverseLookup()
     )
 );
 

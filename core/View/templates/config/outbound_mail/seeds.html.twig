@@ -111,7 +111,7 @@
                 <button type="submit" class="btn {{ enabled ? 'btn-outline-danger' : 'btn-primary' }}">
                     {{ enabled ? 'Désactiver les copies' : 'Activer les copies' }}
                 </button>
-                <span class="ms-2 badge {{ enabled ? 'text-bg-success-subtle' : 'text-bg-secondary-subtle' }}">
+                <span class="ms-2 badge {{ enabled ? 'bg-success-subtle text-success-emphasis' : 'bg-secondary-subtle text-secondary-emphasis' }}">
                     {{ enabled ? 'Actives' : 'Inactives' }}
                 </span>
             </form>
@@ -157,9 +157,8 @@
                                         <td>
                                             {% if run.cells[provider] is defined %}
                                                 {% set cell = run.cells[provider] %}
-                                                <span class="badge text-bg-{{ cell.badge == 'neutral'
-                                                    ? 'secondary-subtle'
-                                                    : cell.badge ~ '-subtle' }}">{{ cell.label }}</span>
+                                                {% set tone = cell.badge == 'neutral' ? 'secondary' : cell.badge %}
+                                                <span class="badge bg-{{ tone }}-subtle text-{{ tone }}-emphasis">{{ cell.label }}</span>
                                                 {% if cell.folder %}
                                                     <span class="d-block text-body-secondary small">{{ cell.folder }}</span>
                                                 {% endif %}
@@ -250,7 +249,7 @@
                                     <td class="text-end">{{ reading.elsewhere }}</td>
                                     <td>
                                         {% if reading.troubled %}
-                                            <span class="badge text-bg-warning-subtle">{{ reading.verdict }}</span>
+                                            <span class="badge bg-warning-subtle text-warning-emphasis">{{ reading.verdict }}</span>
                                         {% else %}
                                             <span class="text-body-secondary small">{{ reading.verdict }}</span>
                                         {% endif %}

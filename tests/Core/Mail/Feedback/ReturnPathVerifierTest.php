@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Core\Mail\Feedback;
 
+use Core\Config\SettingRepository;
+use Core\Config\SettingService;
+use Core\Mail\Feedback\Dmarc\ObservedSenders;
+use Core\Mail\SendTracking;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Mail\Feedback\ReturnPathConsumer;
@@ -630,6 +634,39 @@ class ReturnPathVerifierTest extends TestCase
         );
     }
 
+    // ── the address it came from (issue #2016) ────────────────────────
+
+    /** The check knows which relay took it, so its return says where that relay sends from. */
+    public function testAReturnedCheckSaysWhereItsRelaySendsFrom(): void
+    {
+        $settings = new SettingService(new SettingRepository($this->pdo));
+        $settings->register(ObservedSenders::SETTING_KEY, '', 'text', 'Vues', '', null, null, null, false, 58);
+        $settings->register('mail_from_address', 'info@unite.be', 'email', 'Expédition', '');
+        $relayFor = static fn(string $address): ?int => ObservedSenders::remembered($settings)->relayFor($address);
+        $subject = '';
+        $mail = $this->createStub(MailService::class);
+        $mail->method('withoutDeferral')->willReturnSelf();
+        $mail->method('send')->willReturnCallback(static function (mixed ...$arguments) use (&$subject): void {
+            $subject = $arguments[1];
+            foreach ($arguments as $argument) {
+                if ($argument instanceof SendTracking) {
+                    $argument->markAcceptedBy(0);
+                }
+            }
+        });
+        $verifier = $this->verifierWith($this->collectingGateway(), $mail);
+        $consumer = new ReturnPathConsumer($verifier, $settings);
+        $headers = "Return-Path: <info@unite.be>\r\nReceived-SPF: pass client-ip=%s;\r\n";
+
+        $verifier->launch(['info@unite.be']);
+        $consumer->analyze($this->candidate('RET-INCONNUEXX', 7, rawHeaders: sprintf($headers, '198.51.100.6')));
+        $this->assertNull($relayFor('198.51.100.6'), 'A message nobody issued places nobody.');
+
+        $consumer->analyze($this->candidate($subject, 7, rawHeaders: sprintf($headers, '198.51.100.7')));
+        $this->assertSame(0, $relayFor('198.51.100.7'));
+        $this->assertNull($verifier->relayOf('RET-INCONNUEXX'));
+    }
+
     // ── helpers ───────────────────────────────────────────────────────
 
     private function verifierWith(?InboundMailInterface $gateway, ?MailService $mail = null): ReturnPathVerifier
@@ -718,7 +755,8 @@ class ReturnPathVerifierTest extends TestCase
         string $subject,
         int $mailboxId,
         string $fromEmail = 'info@unite.be',
-        array $toEmails = ['info@unite.be']
+        array $toEmails = ['info@unite.be'],
+        ?string $rawHeaders = null
     ): CandidateMessage {
         return new CandidateMessage(
             mailboxId: $mailboxId,
@@ -731,7 +769,8 @@ class ReturnPathVerifierTest extends TestCase
             toEmails: $toEmails,
             sentAt: new \DateTimeImmutable('2026-09-01 08:05:00'),
             bodyText: 'peu importe',
-            bodyHtml: '<p>peu importe</p>'
+            bodyHtml: '<p>peu importe</p>',
+            rawHeaders: $rawHeaders
         );
     }
 }

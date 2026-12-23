@@ -544,7 +544,8 @@ function scoutmagicBootstrapScheduler(
                         $mailService,
                         $journalService,
                         $inboundMail
-                    )
+                    ),
+                    $settingService
                 ));
 
                 // The bounce consumer (roadmap IT-05), and THIS is the
@@ -613,7 +614,8 @@ function scoutmagicBootstrapScheduler(
                 // them. Exactly the shape IT-05 met and the reason
                 // `SchedulerBootstrapTest` counts what is on here.
                 $registry->register(new \Core\Mail\Feedback\Seed\SeedConsumer(
-                    new \Core\Mail\Feedback\Seed\SeedCopyRepository($pdo, $encryptionService)
+                    new \Core\Mail\Feedback\Seed\SeedCopyRepository($pdo, $encryptionService),
+                    $settingService
                 ));
 
                 // Claims only a message whose subject carries a key this

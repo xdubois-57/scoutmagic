@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Core\Mail\Feedback\Seed;
 
+use Core\Config\SettingService;
+use Core\Mail\Feedback\Dmarc\ObservedSenders;
 use Modules\InboundMail\Api\AnalysisResult;
 use Modules\InboundMail\Api\CandidateMessage;
 use Modules\InboundMail\Api\InboundMessage;
@@ -56,8 +58,14 @@ final class SeedConsumer implements MessageConsumerInterface, PruningConsumerInt
      */
     private ?string $recognised = null;
 
-    public function __construct(private SeedCopyRepository $copies)
-    {
+    /**
+     * @param ?SettingService $settings where the address a recognised copy
+     *        came from is written down (issue #2016); null writes nothing
+     */
+    public function __construct(
+        private SeedCopyRepository $copies,
+        private ?SettingService $settings = null
+    ) {
     }
 
     public function consumerId(): string
@@ -117,6 +125,12 @@ final class SeedConsumer implements MessageConsumerInterface, PruningConsumerInt
                 $message->folder,
                 new \DateTimeImmutable()
             );
+
+            // The same bar for the address it came from: a stamped copy, on
+            // its first recorded landing, whose relay is known.
+            if ($recorded && $this->settings !== null) {
+                ObservedSenders::observe($this->settings, $message->rawHeaders, $copy->relayId);
+            }
 
             // An empty `Message-ID` identifies nothing, so it may not
             // stand in for « this exact message »: every message without

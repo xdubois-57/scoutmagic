@@ -153,6 +153,63 @@ final class MailAuthenticationResults
     }
 
     /**
+     * The address the last receiving server saw this message arrive from,
+     * when that server also wrote an SPF `pass` for the given envelope
+     * domain — null otherwise (issue #2016).
+     *
+     * **Only for a message the site already knows to be its own.** Every
+     * line read here could be forged by a sender on a provider that writes
+     * none; the caller's proof of origin is what makes them worth reading.
+     *
+     * Read off the topmost `Received-SPF` (RFC 7208), whose `client-ip` is
+     * the connecting address by definition. The `Received` chain is
+     * deliberately not a fallback: a large provider's own internal hops sit
+     * on top of it with public addresses, so the first one that looks right
+     * is often the receiver's own machine.
+     *
+     * The envelope domain is the topmost `Return-Path`, written by that same
+     * delivery. It has to be ours: a forwarding mailbox gets a `pass` too,
+     * for ITS domain and from ITS address.
+     */
+    public static function spfVouchedAddress(?string $rawHeaders, string $envelopeDomain): ?string
+    {
+        $headers = (string) $rawHeaders;
+        $received = self::unfoldAll($headers, 'Received-SPF')[0] ?? null;
+        $returnPath = self::unfoldAll($headers, 'Return-Path')[0] ?? null;
+        if ($received === null || $returnPath === null) {
+            return null;
+        }
+
+        $expected = self::domainOf($envelopeDomain);
+        if ($expected === '' || self::domainOf($returnPath) !== $expected) {
+            return null;
+        }
+
+        // Through the tokenizer, so the comment — which quotes the envelope
+        // address — contributes neither a verdict nor an address.
+        $segments = self::segments($received);
+        if ($segments === null || preg_match('/^\s*pass\b/i', $segments[0]) !== 1) {
+            return null;
+        }
+
+        foreach ($segments as $segment) {
+            if (preg_match('/(?:^|\s)client-ip=([0-9a-f:.]+)\s*$/i', $segment, $m) !== 1) {
+                continue;
+            }
+
+            $address = filter_var(
+                $m[1],
+                FILTER_VALIDATE_IP,
+                FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE
+            );
+
+            return is_string($address) ? $address : null;
+        }
+
+        return null;
+    }
+
+    /**
      * Why a sender is, or is not, verified (issue #1964): the reading kept
      * beside {@see self::senderVerified()}, for a screen to say.
      *

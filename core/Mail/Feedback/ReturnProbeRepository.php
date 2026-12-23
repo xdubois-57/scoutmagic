@@ -60,7 +60,8 @@ final class ReturnProbeRepository
         string $address,
         string $correlationKey,
         \DateTimeImmutable $sentAt,
-        \DateTimeImmutable $expiresAt
+        \DateTimeImmutable $expiresAt,
+        ?int $relayId = null
     ): int {
         $own = !$this->pdo->inTransaction();
         if ($own) {
@@ -75,8 +76,8 @@ final class ReturnProbeRepository
 
             $insert = $this->pdo->prepare(
                 'INSERT INTO mail_return_probes
-                     (address_blind_index, address_encrypted, correlation_key, sent_at, expires_at)
-                 VALUES (?, ?, ?, ?, ?)'
+                     (address_blind_index, address_encrypted, correlation_key, sent_at, expires_at, relay_id)
+                 VALUES (?, ?, ?, ?, ?, ?)'
             );
             $insert->execute([
                 $index,
@@ -84,6 +85,7 @@ final class ReturnProbeRepository
                 $correlationKey,
                 $sentAt->format('Y-m-d H:i:s'),
                 $expiresAt->format('Y-m-d H:i:s'),
+                $relayId,
             ]);
 
             $id = (int) $this->pdo->lastInsertId();
@@ -133,6 +135,16 @@ final class ReturnProbeRepository
         $row = $statement->fetch(PDO::FETCH_ASSOC);
 
         return $row === false ? null : $this->hydrate($row);
+    }
+
+    /** The relay that accepted a run's message, or null when nobody recorded it. */
+    public function relayOf(string $correlationKey): ?int
+    {
+        $statement = $this->pdo->prepare('SELECT relay_id FROM mail_return_probes WHERE correlation_key = ?');
+        $statement->execute([$correlationKey]);
+        $relayId = $statement->fetchColumn();
+
+        return $relayId === false || $relayId === null ? null : (int) $relayId;
     }
 
     /** Write down that the message came back, and into which box. */

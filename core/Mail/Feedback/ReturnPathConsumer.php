@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Core\Mail\Feedback;
 
+use Core\Config\SettingService;
+use Core\Mail\Feedback\Dmarc\ObservedSenders;
 use Modules\InboundMail\Api\AnalysisResult;
 use Modules\InboundMail\Api\CandidateMessage;
 use Modules\InboundMail\Api\InboundMessage;
@@ -38,8 +40,14 @@ use Modules\InboundMail\Api\MessageLink;
  */
 final class ReturnPathConsumer implements MessageConsumerInterface
 {
-    public function __construct(private ReturnPathVerifier $verifier)
-    {
+    /**
+     * @param ?SettingService $settings where the address a recognised message
+     *        came from is written down (issue #2016); null writes nothing
+     */
+    public function __construct(
+        private ReturnPathVerifier $verifier,
+        private ?SettingService $settings = null
+    ) {
     }
 
     public function consumerId(): string
@@ -57,13 +65,17 @@ final class ReturnPathConsumer implements MessageConsumerInterface
         // The sender and the recipients travel with the subject: the key
         // alone cannot tell the probe coming back from a notification
         // quoting it (see ReturnPathVerifier::claim()).
-        $this->verifier->claim(
+        $key = $this->verifier->claim(
             $message->subject,
             $message->fromEmail,
             $message->toEmails,
             $message->mailboxId,
             $message->sentAt
         );
+
+        if ($key !== null && $this->settings !== null) {
+            ObservedSenders::observe($this->settings, $message->rawHeaders, $this->verifier->relayOf($key));
+        }
 
         return AnalysisResult::nothing();
     }

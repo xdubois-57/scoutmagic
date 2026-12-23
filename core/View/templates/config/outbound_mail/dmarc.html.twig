@@ -12,10 +12,14 @@
     whether it was read. It is the exact sibling of the sentence on the
     Rebonds page, and confusing the two the same way would have somebody
     conclude from a clean page that their mail arrives.
-  - An unknown source that authenticates is almost always a forgotten
-    tool of the unit's own, not an impostor — and it has to be found
-    BEFORE moving to p=reject, or those messages are rejected too. That
-    is the classic trap this screen exists to prevent.
+  - `p=reject` asks recipients to refuse the messages that FAIL DMARC
+    (RFC 9989, formerly RFC 7489), subject to their own policy. It says
+    nothing against the ones that pass, whoever sent them: this page never
+    announces the rejection of an authenticated message (issue #2016).
+
+  And three facts it keeps apart on every row, because none implies
+  another: whether the site is known to USE the server, who RUNS it as the
+  public DNS confirms it, and how its messages FARED.
 #}
 {% extends 'base.html.twig' %}
 {% block title %}Rapports DMARC — {{ site_name }}{% endblock %}
@@ -47,21 +51,35 @@
                 </p>
             {% else %}
                 <p class="text-body-secondary small">
-                    Sur les {{ window_days }} derniers jours. Un serveur « à vous » est un de vos relais
-                    déclarés ; tout le reste est classé ailleurs, y compris ce que nous n'avons pas pu
-                    identifier. Pour un serveur que vos relais ne placent pas, la page regarde aussi ce
-                    que votre propre enregistrement SPF autorise : elle indique alors par quel
-                    <code>include:</code> il est déclaré, ce qui vous dit où chercher — pas que tout va bien.
+                    Sur les {{ window_days }} derniers jours. Un serveur est <strong>reconnu</strong> quand
+                    ce site a la preuve qu'il s'en sert : c'est l'adresse d'un de vos relais, ou celle
+                    d'où sont arrivés des messages du site revenus dans vos propres boîtes (boîtes témoins,
+                    vérification des retours) — seul moyen de reconnaître l'envoi local. Tous les autres sont
+                    des <strong>sources non reconnues</strong> : nous n'en savons pas plus, ce qui n'est pas
+                    un soupçon. Le nom public ou l'<code>include:</code> de votre SPF qui s'affiche alors
+                    dit à qui appartient le serveur, pas que l'envoi vient de vous.
                     {% if total_sources > shown_sources %}
                         <strong>{{ total_sources }} serveurs</strong> ont écrit en votre nom ; le tableau
-                        montre les {{ shown_sources }} plus actifs. L'avertissement ci-dessous, lui, est
-                        calculé sur tous.
+                        montre les {{ shown_sources }} plus actifs. Les encadrés ci-dessous, eux, sont
+                        calculés sur tous.
                     {% endif %}
                 </p>
+                {% if names_unasked > 0 %}
+                    <p class="text-body-secondary small">
+                        Le nom public de {{ names_unasked }} serveur(s) du tableau n'a pas encore été cherché, ou
+                        sa dernière recherche est trop ancienne. Elle se fait chaque jour en arrière-plan.
+                    </p>
+                {% endif %}
+                {% if names_failed > 0 %}
+                    <p class="text-body-secondary small">
+                        Le DNS n'a pas répondu pour {{ names_failed }} serveur(s) du tableau : leur nom public sera
+                        redemandé demain.
+                    </p>
+                {% endif %}
                 {% if not relays_resolved %}
                     <p class="text-body-secondary small">
                         Vos relais n'ont pas encore été résolus, donc aucun serveur ne peut être reconnu
-                        comme étant le vôtre. Lancez « Vérifier les enregistrements » depuis la page
+                        par l'adresse d'un relais. Lancez « Vérifier les enregistrements » depuis la page
                         « Authentification » : cette page lit le résultat, elle n'interroge jamais le DNS
                         elle-même.
                     </p>
@@ -100,20 +118,20 @@
                 {% elseif spf_partial == spf_partial_unreadable %}
                     <p class="text-body-secondary small">
                         Un des domaines de votre chaîne d'<code>include:</code> n'a pas répondu lors de la
-                        dernière lecture : elle est donc incomplète, et un serveur affiché « Autre » peut
+                        dernière lecture : elle est donc incomplète, et une source non reconnue peut
                         malgré tout figurer dans votre SPF. Relancez « Vérifier les enregistrements ».
                     </p>
                 {% elseif spf_partial == spf_partial_lookups %}
                     <p class="text-body-secondary small">
                         La chaîne d'<code>include:</code> de votre enregistrement SPF demande plus que les
                         {{ spf_max_lookups }} résolutions que le protocole accorde : la lecture s'arrête là,
-                        elle est donc incomplète, et un serveur affiché « Autre » peut malgré tout y figurer.
+                        elle est donc incomplète, et une source non reconnue peut malgré tout y figurer.
                         C'est l'enregistrement qu'il faut raccourcir.
                     </p>
                 {% elseif spf_partial %}
                     <p class="text-body-secondary small">
                         Votre enregistrement SPF publie plus de plages que nous n'en conservons : la lecture
-                        est incomplète, donc un serveur affiché « Autre » peut malgré tout y figurer.
+                        est incomplète, donc une source non reconnue peut malgré tout y figurer.
                     </p>
                 {% endif %}
                 <div class="table-responsive">
@@ -132,12 +150,19 @@
                                     <td>
                                         <code>{{ source.source_ip }}</code>
                                         {% if source.is_own %}
-                                            <span class="badge text-bg-success-subtle ms-1">{{ source.provider }}</span>
+                                            <span class="badge bg-success-subtle text-success-emphasis ms-1">{{ source.provider }}</span>
                                         {% else %}
-                                            <span class="badge text-bg-secondary-subtle ms-1">Autre</span>
+                                            <span class="badge bg-secondary-subtle text-secondary-emphasis ms-1">Source non reconnue</span>
                                         {% endif %}
-                                        {% if source.needs_attention %}
-                                            <span class="badge text-bg-warning-subtle ms-1">À identifier</span>
+                                        {% if source.public_name %}
+                                            <span class="d-block text-body-secondary small">
+                                                Nom public : <code class="text-break">{{ source.public_name }}</code>
+                                            </span>
+                                        {% elseif source.name_state == 'unconfirmed' %}
+                                            <span class="d-block text-body-secondary small">
+                                                Ce serveur annonce un nom que le DNS ne confirme pas : nous ne
+                                                l'affichons pas.
+                                            </span>
                                         {% endif %}
                                         {# **The `include:` target is named, and a relay hostname
                                            is not** (SECURITY.md §11, and `KnownSenders` which keeps
@@ -181,24 +206,50 @@
         </div>
     </div>
 
-    {# **The count comes from the controller, never from the table above.**
+    {# **The counts come from the controller, never from the table above.**
        That table is capped so it stays a screen; a warning computed from
-       whatever fitted would miss exactly the quiet forgotten tool it
-       exists to name. #}
+       whatever fitted would miss exactly the quiet sender it exists to
+       name.
+
+       Failures first, because they are what a stricter policy acts on. The
+       unit's own are a warning; a stranger's alone are only information —
+       that is a spoof being stopped, and an alert on every page for it is
+       an alert nobody reads. #}
+    {% if failed_own > 0 or failed_other > 0 %}
+        <div class="alert {{ failed_own > 0 ? 'alert-warning' : 'alert-secondary' }}">
+            <h2 class="h6">Des messages échouent à DMARC</h2>
+            <ul class="mb-2">
+                {% if failed_own > 0 %}
+                    <li>
+                        <strong>{{ failed_own }} message(s) partis de serveurs reconnus</strong> : ce sont
+                        sans doute les vôtres. Corrigez leur SPF ou leur DKIM (page « Authentification »).
+                    </li>
+                {% endif %}
+                {% if failed_other > 0 %}
+                    <li>
+                        {{ failed_other }} message(s) partis de sources non reconnues : une usurpation, un
+                        transfert automatique, ou un outil de l'unité mal configuré.
+                    </li>
+                {% endif %}
+            </ul>
+            <p class="mb-0">
+                Passer votre politique à <code>p=reject</code> demande aux destinataires de rejeter
+                <strong>ces messages-là</strong>, ceux qui échouent ; chacun garde sa propre politique.
+            </p>
+        </div>
+    {% endif %}
     {% if unknown_authenticating > 0 %}
-        <div class="alert alert-warning">
-            <h2 class="h6">Un outil oublié, plus probablement qu'un usurpateur</h2>
+        <div class="alert alert-info">
+            <h2 class="h6">Des sources non reconnues envoient des messages authentifiés</h2>
             <p class="mb-2">
-                {{ unknown_authenticating }} serveur(s) que nous ne reconnaissons pas envoient en votre nom
-                <strong>et y parviennent</strong> : leurs messages sont authentifiés. C'est presque toujours
-                un outil de l'unité que plus personne n'a en tête — une ancienne plateforme d'inscription,
-                un service d'infolettre, la boîte personnelle de quelqu'un configurée avec l'adresse de
-                l'unité. Une usurpation, c'est plus rare.
+                {{ unknown_authenticating }} serveur(s) que nous ne reconnaissons pas envoient en votre nom, et
+                leurs messages réussissent DMARC. C'est le plus souvent un serveur de votre hébergeur ou un
+                outil de l'unité : une plateforme d'inscription, un service d'infolettre. Vérifiez-en l'origine
+                si elle ne vous dit rien.
             </p>
             <p class="mb-0">
-                <strong>Identifiez-les avant de passer votre politique à <code>p=reject</code></strong>, sinon
-                ce sont ces messages-là qui seront rejetés, et vous l'apprendrez par la personne qui ne
-                reçoit plus rien.
+                <code>p=reject</code> ne vise pas ces messages, puisqu'ils réussissent. Mais réussir ne garantit
+                ni qu'un message est arrivé, ni que l'unité l'a voulu.
             </p>
         </div>
     {% endif %}
@@ -229,7 +280,7 @@
                                     <td>
                                         {{ report.organisation }}
                                         {% if report.sender_domain == '' and report.sender_domain is not null %}
-                                            <span class="badge text-bg-warning-subtle ms-1">Expéditeur non vérifié</span>
+                                            <span class="badge bg-warning-subtle text-warning-emphasis ms-1">Expéditeur non vérifié</span>
                                         {% elseif report.sender_domain %}
                                             <span class="d-block text-body-secondary small">
                                                 Envoyé depuis {{ report.sender_domain }}

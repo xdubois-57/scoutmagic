@@ -10,6 +10,7 @@ namespace Core\Mail\Feedback;
 
 use Core\Journal\JournalService;
 use Core\Mail\MailService;
+use Core\Mail\SendTracking;
 use Core\Security\EncryptionService;
 use Modules\InboundMail\Api\InboundMailInterface;
 
@@ -228,11 +229,13 @@ final class ReturnPathVerifier
                 // send the operator looking at the return path when the
                 // problem was the transport all along. Refused now is a
                 // usable answer; queued now is not.
+                $tracking = new SendTracking();
                 $this->mail->withoutDeferral()->send(
                     to: $address,
                     subject: self::subjectFor($key),
                     bodyHtml: self::bodyHtml($key),
-                    bodyText: self::bodyText($key)
+                    bodyText: self::bodyText($key),
+                    tracking: $tracking
                 );
 
                 // Written only once the message has actually left, and
@@ -253,7 +256,7 @@ final class ReturnPathVerifier
                 // this window is the microseconds between `send()`
                 // returning and the next statement. A certain loss traded
                 // for an impossible one.
-                $this->probes->issue($address, $key, $now, $expiresAt);
+                $this->probes->issue($address, $key, $now, $expiresAt, $tracking->acceptedBy());
                 $sent++;
             } catch (\Throwable) {
                 $failed++;
@@ -357,6 +360,15 @@ final class ReturnPathVerifier
         );
 
         return $key;
+    }
+
+    /**
+     * The relay that accepted the message carrying this key, 0 being the
+     * local send; null when it is not known (issue #2016).
+     */
+    public function relayOf(string $key): ?int
+    {
+        return $this->probes->relayOf($key);
     }
 
     /**

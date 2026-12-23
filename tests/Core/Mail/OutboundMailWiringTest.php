@@ -582,4 +582,23 @@ class OutboundMailWiringTest extends TestCase
             'the collector is built without the boxes, so its blind-spot counter is always zero.'
         );
     }
+
+    /**
+     * Both consumers must be handed the settings on the registry the sync
+     * runs against, or no source is ever recognised from the site's own
+     * messages and nothing says so (issue #2016).
+     */
+    public function testTheConsumersThatSeeTheSitesOwnMessagesCanWriteDownTheirAddress(): void
+    {
+        $bootstrap = self::source('public/scheduler-bootstrap.php');
+
+        $this->assertMatchesRegularExpression(
+            '/new \\\\Core\\\\Mail\\\\Feedback\\\\ReturnPathConsumer\(.{0,500}?\),\s*\$settingService\s*\)/s',
+            $bootstrap
+        );
+        $this->assertMatchesRegularExpression(
+            '/new \\\\Core\\\\Mail\\\\Feedback\\\\Seed\\\\SeedConsumer\([^;]{0,200}?,\s*\$settingService\s*\)/s',
+            $bootstrap
+        );
+    }
 }

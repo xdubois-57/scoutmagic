@@ -8,6 +8,9 @@ declare(strict_types=1);
 
 namespace Tests\Core\Mail\Feedback\Seed;
 
+use Core\Config\SettingRepository;
+use Core\Config\SettingService;
+use Core\Mail\Feedback\Dmarc\ObservedSenders;
 use Core\Mail\Feedback\Seed\SeedConsumer;
 use Core\Mail\Feedback\Seed\SeedCopyRepository;
 use Core\Mail\Feedback\Seed\SeedVerdict;
@@ -317,5 +320,38 @@ class SeedConsumerTest extends TestCase
 
         $this->assertSame(SeedVerdict::Pending, $this->verdictOf());
         $this->assertFalse($this->consumer->shouldPruneAfterAnalysis($candidate));
+    }
+
+    // ── the address it came from (issue #2016) ────────────────────────
+
+    /**
+     * A stamped copy, on its first recorded landing, says where its relay
+     * sends from; a second arrival, a forgery or an unknown relay do not.
+     */
+    public function testARecordedCopySaysWhereItsRelaySendsFrom(): void
+    {
+        $settings = new SettingService(new SettingRepository($this->pdo));
+        $settings->register(ObservedSenders::SETTING_KEY, '', 'text', 'Vues', '', null, null, null, false, 58);
+        $settings->register('mail_from_address', 'info@unite.be', 'email', 'Expédition', '');
+        $consumer = new SeedConsumer($this->copies, $settings);
+        $relayFor = static fn(string $address): ?int => ObservedSenders::remembered($settings)->relayFor($address);
+        $arrival = fn(string $stamp, string $address): CandidateMessage => $this->candidate(
+            $stamp . "\r\nReturn-Path: <info@unite.be>\r\nReceived-SPF: pass client-ip=" . $address . ';'
+        );
+
+        $this->claim();
+        $this->copies->recordRelay('mass_mail:42', 'temoin@gmail.com', 0);
+        $consumer->analyze($arrival('mass_mail:42.' . str_repeat('0', 32), '198.51.100.6'));
+        $this->assertNull($relayFor('198.51.100.6'), 'A forged stamp places nobody.');
+
+        $consumer->analyze($arrival($this->copies->stamp('mass_mail:42'), '198.51.100.7'));
+        $this->assertSame(0, $relayFor('198.51.100.7'));
+
+        $consumer->analyze($arrival($this->copies->stamp('mass_mail:42'), '198.51.100.8'));
+        $this->assertNull($relayFor('198.51.100.8'), 'A replay places nobody.');
+
+        $this->claim('mass_mail:43');
+        $consumer->analyze($arrival($this->copies->stamp('mass_mail:43'), '198.51.100.9'));
+        $this->assertNull($relayFor('198.51.100.9'), 'A copy whose relay nobody recorded places nobody.');
     }
 }

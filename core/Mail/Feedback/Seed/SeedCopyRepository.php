@@ -626,7 +626,8 @@ class SeedCopyRepository
                 DateInput::requireFromStorage((string) $row['sent_at'], 'mail_seed_copies.sent_at'),
                 SeedVerdict::from((string) $row['verdict']),
                 $row['landed_folder'] === null ? null : (string) $row['landed_folder'],
-                DateInput::fromStorage($row['recorded_at'] === null ? null : (string) $row['recorded_at'])
+                DateInput::fromStorage($row['recorded_at'] === null ? null : (string) $row['recorded_at']),
+                $row['relay_id'] === null ? null : (int) $row['relay_id']
             );
         }
 

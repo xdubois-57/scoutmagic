@@ -433,6 +433,35 @@ class DmarcReportRepository
     }
 
     /**
+     * Every address with at least one message that failed DMARC, and how
+     * many did (issue #2016). Uncapped and streamed for
+     * {@see authenticatingSourcesSince()}'s reasons: the caller tells the
+     * unit's own failures from everybody else's, and a quiet relay that
+     * fails must not fall off the end of a list.
+     *
+     * @return \Generator<int, array{source_ip: string, failed: int}>
+     */
+    public function failingSourcesSince(\DateTimeImmutable $since): \Generator
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT s.source_ip AS source_ip,
+                    SUM(s.message_count) - SUM(s.authenticated_count) AS failed
+               FROM mail_dmarc_sources s
+               JOIN mail_dmarc_reports r ON r.id = s.dmarc_report_id
+              WHERE r.period_end >= :since
+              GROUP BY s.source_ip
+             HAVING SUM(s.message_count) > SUM(s.authenticated_count)
+              ORDER BY s.source_ip ASC'
+        );
+        $statement->bindValue(':since', $since->format('Y-m-d H:i:s'));
+        $statement->execute();
+
+        while (($row = $statement->fetch(\PDO::FETCH_ASSOC)) !== false) {
+            yield ['source_ip' => (string) $row['source_ip'], 'failed' => (int) $row['failed']];
+        }
+    }
+
+    /**
      * Drops everything whose period ended before the cut.
      *
      * **Operational data, so it purges** — and on the period's end rather

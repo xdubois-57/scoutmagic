@@ -116,6 +116,10 @@ final class CoreTaskHandlers
             // the ones it already has to clear.
             \Core\Mail\Feedback\Dmarc\Task\PurgeDmarcReportsHandler::TASK_KEY =>
                 \Core\Mail\Feedback\Dmarc\Task\PurgeDmarcReportsHandler::class,
+            // The public names of the servers those reports list, read from
+            // the DNS off the page that shows them (issue #2016).
+            \Core\Mail\Feedback\Dmarc\Task\ResolveDmarcSourceNamesHandler::TASK_KEY =>
+                \Core\Mail\Feedback\Dmarc\Task\ResolveDmarcSourceNamesHandler::class,
             // The seed copies (roadmap IT-07). Core like the two above and
             // for the same reason: the tables are core, and a site that
             // turns `inbound_mail` off stops MEASURING while still having

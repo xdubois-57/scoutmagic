@@ -129,6 +129,9 @@ class OutboundMailController extends AbstractController
     private const DMARC_SOURCES_SHOWN = 200;
     private const DMARC_REPORTS_SHOWN = 50;
 
+    /** How long « Vérifier les enregistrements » may spend on the public names of the servers. */
+    private const SOURCE_NAMES_BUDGET_SECONDS = 5.0;
+
     public const PROBE_URL = '/config/courrier-sortant/sonde';
     public const PROBE_SEND_URL = '/config/courrier-sortant/sonde/envoi';
     public const PROBE_VERDICT_URL = '/config/courrier-sortant/sonde/verdict';
@@ -235,7 +238,13 @@ class OutboundMailController extends AbstractController
          * without a table behind it: the page then shows the three chains
          * and says the exceptions cannot be read, rather than erroring.
          */
-        private ?RoutingExceptions $routingExceptions = null
+        private ?RoutingExceptions $routingExceptions = null,
+        /**
+         * Who runs the servers the DMARC reports list (issue #2016), asked
+         * only by « Vérifier les enregistrements ». Null asks nothing: the
+         * daily task still does.
+         */
+        private ?\Core\Net\ReverseLookup $reverseLookup = null
     ) {
     }
 
@@ -268,11 +277,22 @@ class OutboundMailController extends AbstractController
             && !$this->spfCoverage->isEmpty()
             && $this->spfCoverage->isFor($spfDomain);
         $totals = $this->dmarc?->totalsSince($since) ?? [];
+        $observed = \Core\Mail\Feedback\Dmarc\ObservedSenders::remembered($this->settings);
+        $sources = $this->dmarcSources($since, $now, $spfApplies, $observed);
+        $failed = $this->failedMessages($since, $observed, $now);
+        $nameStates = array_count_values(array_map(
+            static fn(array $source): string => $source['name_state'] ?? 'unasked',
+            $sources
+        ));
 
         return $this->render('config/outbound_mail/dmarc.html.twig', [
             'available' => $this->dmarc !== null,
             'unavailable_reason' => self::DMARC_UNAVAILABLE,
-            'sources' => $this->dmarcSources($since, $now, $spfApplies),
+            'sources' => $sources,
+            // Said once for the page rather than on each row: they are about
+            // the reading, not about a server.
+            'names_unasked' => $nameStates['unasked'] ?? 0,
+            'names_failed' => $nameStates[\Core\Mail\Feedback\Dmarc\SourceNames::FAILED] ?? 0,
             'reports' => $this->dmarc?->reportsSince($since, self::DMARC_REPORTS_SHOWN) ?? [],
             // **The counts come from the database, never from the rows
             // above**, which are capped for the table's sake. A page that
@@ -282,9 +302,11 @@ class OutboundMailController extends AbstractController
             'total_reports' => $totals['reports'] ?? 0,
             'shown_sources' => self::DMARC_SOURCES_SHOWN,
             'shown_reports' => self::DMARC_REPORTS_SHOWN,
-            // Likewise: the warning is computed over every authenticating
-            // source, not over the ones that fit.
-            'unknown_authenticating' => $this->unknownAuthenticatingCount($since),
+            // Likewise: both warnings are computed over every source, not
+            // over the ones that fit.
+            'unknown_authenticating' => $this->unknownAuthenticatingCount($since, $observed, $now),
+            'failed_own' => $failed['own'],
+            'failed_other' => $failed['other'],
             'relays_resolved' => $this->knownSenders !== null && !$this->knownSenders->isEmpty(),
             // The SPF reading says three separate things, and the page owes
             // the operator all three (issue #421): never taken, taken but
@@ -325,6 +347,31 @@ class OutboundMailController extends AbstractController
     }
 
     /**
+     * The relay of this site a source belongs to, by name, or null when
+     * nothing shows the site uses it.
+     *
+     * Two kinds of evidence, both about USE: an address one of the declared
+     * relays answers on, and an address the site's own messages were seen
+     * coming from (issue #2016) — the only one that can place the local
+     * send. A public DNS name is neither, and is never consulted here.
+     */
+    private function recognisedAs(
+        string $sourceIp,
+        \Core\Mail\Feedback\Dmarc\ObservedSenders $observed,
+        \DateTimeImmutable $now
+    ): ?string {
+        $name = $this->knownSenders?->nameFor($sourceIp);
+        if ($name !== null) {
+            return $name;
+        }
+
+        $relayId = $observed->relayFor($sourceIp, $now);
+
+        // A relay deleted since is no longer something the site uses.
+        return $relayId === null ? null : $this->directory->find($relayId)?->name;
+    }
+
+    /**
      * How many addresses the site cannot place are getting mail through.
      *
      * **Counted over every authenticating source**, which is the whole
@@ -337,12 +384,15 @@ class OutboundMailController extends AbstractController
      * list — a ceiling here would put the same failure back, one order of
      * magnitude further away.
      */
-    private function unknownAuthenticatingCount(\DateTimeImmutable $since): int
-    {
+    private function unknownAuthenticatingCount(
+        \DateTimeImmutable $since,
+        \Core\Mail\Feedback\Dmarc\ObservedSenders $observed,
+        \DateTimeImmutable $now
+    ): int {
         $unknown = 0;
 
         foreach ($this->dmarc?->authenticatingSourcesSince($since) ?? [] as $sourceIp) {
-            if ($this->knownSenders?->nameFor($sourceIp) === null) {
+            if ($this->recognisedAs($sourceIp, $observed, $now) === null) {
                 $unknown++;
             }
         }
@@ -351,20 +401,51 @@ class OutboundMailController extends AbstractController
     }
 
     /**
-     * One line per sending address, with the two things a volunteer can
-     * act on: is it ours, and did it authenticate.
+     * How many messages failed DMARC, and how many of those came from
+     * servers this site uses — over every source, for the same reason.
+     *
+     * The split is what makes the figure actionable: the unit's own
+     * failures are the messages `p=reject` would ask recipients to refuse,
+     * while a stranger's are what the policy is for.
+     *
+     * @return array{own: int, other: int}
+     */
+    private function failedMessages(
+        \DateTimeImmutable $since,
+        \Core\Mail\Feedback\Dmarc\ObservedSenders $observed,
+        \DateTimeImmutable $now
+    ): array {
+        $failed = ['own' => 0, 'other' => 0];
+
+        foreach ($this->dmarc?->failingSourcesSince($since) ?? [] as $source) {
+            $side = $this->recognisedAs($source['source_ip'], $observed, $now) === null ? 'other' : 'own';
+            $failed[$side] += $source['failed'];
+        }
+
+        return $failed;
+    }
+
+    /**
+     * One line per sending address, with three independent facts: whether
+     * the site is known to use it, what the public DNS says about it, and
+     * how its messages fared.
      *
      * @return list<array<string, mixed>>
      */
-    private function dmarcSources(\DateTimeImmutable $since, \DateTimeImmutable $now, bool $spfApplies): array
-    {
+    private function dmarcSources(
+        \DateTimeImmutable $since,
+        \DateTimeImmutable $now,
+        bool $spfApplies,
+        \Core\Mail\Feedback\Dmarc\ObservedSenders $observed
+    ): array {
         $lines = [];
+        $names = \Core\Mail\Feedback\Dmarc\SourceNames::remembered($this->settings);
 
         foreach ($this->dmarc?->sourcesSince($since, self::DMARC_SOURCES_SHOWN) ?? [] as $source) {
             $messages = $source['messages'];
             $authenticated = $source['authenticated'];
-            $provider = $this->knownSenders?->nameFor($source['source_ip']);
-            // **Only asked when no declared relay placed it**, which is
+            $provider = $this->recognisedAs($source['source_ip'], $observed, $now);
+            // **Only asked when no evidence of use placed it**, which is
             // not a saving: a relay of the unit's own is also in its SPF,
             // so asking both would put « votre relais Brevo » and
             // « déclarée dans votre SPF » on the same row and leave the
@@ -383,31 +464,23 @@ class OutboundMailController extends AbstractController
                 'source_ip' => $source['source_ip'],
                 'provider' => $provider,
                 'is_own' => $provider !== null,
+                // Who runs the machine, as the public DNS confirms it. It
+                // never makes a source « reconnue »: any unit's messages may
+                // leave from the same host's servers, an impostor's too.
+                'public_name' => $names->nameFor($source['source_ip'], $now),
+                'name_state' => $names->stateFor($source['source_ip'], $now),
                 // The token the operator will find in their own zone, and
                 // whether it is their own record stating a range itself
-                // rather than something it delegates (issue #421).
+                // rather than something it delegates (issue #421). A range
+                // somebody authorised once says nothing about whether they
+                // still want to, so it does not make a source « reconnue »
+                // either.
                 'spf_via' => $spfVia,
                 'spf_is_own_record' => $spfIsOwnRecord,
                 'messages' => $messages,
                 'authenticated' => $authenticated,
                 'failed' => $messages - $authenticated,
                 'reporters' => $source['reporters'],
-                // **The warning that avoids the classic trap.** An unknown
-                // source that authenticates is almost always a forgotten
-                // tool of the unit's own — an old registration platform, a
-                // newsletter service, somebody's mailbox configured with
-                // the unit's address — far more often than a spoof. It has
-                // to be identified BEFORE moving to `p=reject`, or those
-                // messages are rejected too.
-                //
-                // **An SPF match does not clear it** (issue #421). A range
-                // in the unit's own record is a range somebody authorised,
-                // which says nothing about whether they still want to —
-                // and « je l'ai mis dans le SPF il y a trois ans » is the
-                // commonest way a forgotten tool got there. Naming it
-                // tells the volunteer where to look, not that the answer
-                // is fine.
-                'needs_attention' => $provider === null && $authenticated > 0,
             ];
         }
 
@@ -2374,7 +2447,7 @@ class OutboundMailController extends AbstractController
         } catch (\Throwable) {
             // Silent, and deliberately not a `forget()`: the reading this
             // would drop still places the relays correctly, and losing it
-            // turns « votre relais » into « autre » on the next page — the
+            // turns « votre relais » into « non reconnue » on the next page — the
             // mislabelling that matters. The SPF/DKIM/DMARC reading above
             // is what the operator pressed the button for; this rides
             // along with it and must not be able to spoil it.
@@ -2407,8 +2480,27 @@ class OutboundMailController extends AbstractController
             );
         } catch (\Throwable) {
             // As above: the previous reading still places what it placed,
-            // and dropping it would turn « déclarée dans votre SPF » into
-            // « Autre » on the next page.
+            // and dropping it would lose « déclarée dans votre SPF » on the
+            // next page.
+        }
+
+        // **And the public names of the servers the reports list** (issue
+        // #2016). A daily task keeps them; this only spares somebody who
+        // just pressed the button a day's wait, on a budget short enough
+        // not to be noticed. What it does not reach, the task does.
+        if ($this->reverseLookup !== null && $this->dmarc !== null) {
+            try {
+                $since = (new \DateTimeImmutable())->sub(new \DateInterval(self::DMARC_WINDOW));
+                \Core\Mail\Feedback\Dmarc\SourceNames::refresh(
+                    $this->settings,
+                    array_column($this->dmarc->sourcesSince($since, self::DMARC_SOURCES_SHOWN), 'source_ip'),
+                    $this->reverseLookup,
+                    self::SOURCE_NAMES_BUDGET_SECONDS
+                );
+            } catch (\Throwable) {
+                // The names are an aid to reading; the check that was asked
+                // for is done.
+            }
         }
 
         return $this->redirect(self::AUTHENTICATION_URL);
