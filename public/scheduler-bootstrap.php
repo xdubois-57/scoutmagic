@@ -703,7 +703,8 @@ function scoutmagicBootstrapScheduler(
                         // Most mail is filed on THIS path: what it files
                         // under a booking counts as unread for the unit
                         // until somebody opens it (#1966, D7).
-                        unreadMessages: new \Modules\Rental\Repository\RentalUnreadMessageRepository($pdo)
+                        unreadMessages: new \Modules\Rental\Repository\RentalUnreadMessageRepository($pdo),
+                        messageVisibility: new \Modules\Rental\Repository\RentalMessageVisibilityRepository($pdo)
                     ));
                 }
 

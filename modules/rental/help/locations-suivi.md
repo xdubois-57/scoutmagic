@@ -27,8 +27,8 @@ numéro d'urgence s'y ajoutent, jusqu'à trente jours après le départ.
 
 ## Vos échanges avec nous
 
-Ce que l'unité vous a écrit et ce que vous lui avez écrit, du plus
-ancien au plus récent. « Envoyer un message » écrit à l'unité
+Vos messages à droite, ceux de l'unité à gauche, du plus ancien au plus
+récent ; « Voir » ouvre un e-mail. « Envoyer un message » écrit à l'unité
 (2 000 caractères), même après une annulation. Nos e-mails disent
 comment répondre : « Répondez à cet e-mail ou depuis votre page de
 suivi », ou seulement « Répondez depuis votre page de suivi » — une

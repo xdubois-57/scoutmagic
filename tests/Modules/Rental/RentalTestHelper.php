@@ -281,6 +281,7 @@ class RentalTestHelper
             review_file_id INTEGER,
             review_flattened INTEGER,
             review_source TEXT,
+            review_gs_timed_out INTEGER NOT NULL DEFAULT 0,
             fingerprint TEXT,
             superseded_at TEXT,
             contract_document_id INTEGER,
@@ -500,6 +501,17 @@ class RentalTestHelper
             source TEXT NOT NULL,
             message_id INTEGER NOT NULL,
             created_at TEXT NOT NULL,
+            PRIMARY KEY (booking_id, source, message_id),
+            FOREIGN KEY (booking_id) REFERENCES rental_bookings(id) ON DELETE CASCADE
+        )');
+
+        $pdo->exec('CREATE TABLE rental_booking_message_visibility (
+            booking_id INTEGER NOT NULL,
+            source TEXT NOT NULL,
+            message_id INTEGER NOT NULL,
+            visible INTEGER NOT NULL,
+            filed_at TEXT NULL,
+            decided_at TEXT NOT NULL,
             PRIMARY KEY (booking_id, source, message_id),
             FOREIGN KEY (booking_id) REFERENCES rental_bookings(id) ON DELETE CASCADE
         )');

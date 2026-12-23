@@ -1394,6 +1394,70 @@ class RentalMessageConsumerTest extends TestCase
         $this->assertSame([], $unread->unreadKeys($booking->id));
     }
 
+    /**
+     * #1998: a manager's decision ends with the association, and only then:
+     * announcing one — again, for a message moved onto a booking that already
+     * holds it — or an attachment's own link leaves it alone.
+     */
+    public function testAVisibilityDecisionEndsWithTheAssociation(): void
+    {
+        $booking = $this->createBooking();
+        $other = $this->createBooking('LOC-W9Y8X7');
+        $visibility = new \Modules\Rental\Repository\RentalMessageVisibilityRepository($this->pdo);
+        $consumer = new RentalMessageConsumer(
+            $this->bookingRepository,
+            $this->inboundMail,
+            $this->documentService,
+            messageVisibility: $visibility
+        );
+        $link = new MessageLink(RentalMessageConsumer::CONSUMER_ID, $booking->reference, LinkOrigin::MANUAL);
+        $source = \Modules\Rental\Mail\MessageSource::INBOUND;
+        $decide = static fn(int $bookingId) => $visibility
+            ->decide($bookingId, $source, 1, true, new \DateTimeImmutable());
+        $decide($booking->id);
+        $decide($other->id);
+
+        $consumer->onLinked($this->storedUnattached(), $link);
+        $this->assertSame(['inbound:1' => true], $visibility->decisionsFor($booking->id));
+
+        $attachment = new MessageLink(RentalMessageConsumer::CONSUMER_ID, $booking->reference, LinkOrigin::MANUAL, 12);
+        $consumer->onUnlinked($this->storedUnattached(), $attachment);
+        $this->assertSame(['inbound:1' => true], $visibility->decisionsFor($booking->id));
+
+        $consumer->onUnlinked($this->storedUnattached(), $link);
+        $this->assertSame([], $visibility->decisionsFor($booking->id));
+        $this->assertSame(['inbound:1' => true], $visibility->decisionsFor($other->id), 'the other booking keeps its own');
+    }
+
+    /** Filed there again before the detachment was announced: what was decided since stays. */
+    public function testALateDetachmentLeavesTheDecisionOfTheNewFiling(): void
+    {
+        $booking = $this->createBooking();
+        $visibility = new \Modules\Rental\Repository\RentalMessageVisibilityRepository($this->pdo);
+        $inboundMail = $this->createStub(\Modules\InboundMail\Api\InboundMailInterface::class);
+        $inboundMail->method('findOneForReference')->willReturn($this->storedUnattached());
+        $consumer = new RentalMessageConsumer(
+            $this->bookingRepository,
+            $inboundMail,
+            $this->documentService,
+            messageVisibility: $visibility
+        );
+        $visibility->decide(
+            $booking->id,
+            \Modules\Rental\Mail\MessageSource::INBOUND,
+            1,
+            false,
+            new \DateTimeImmutable()
+        );
+
+        $consumer->onUnlinked(
+            $this->storedUnattached(),
+            new MessageLink(RentalMessageConsumer::CONSUMER_ID, $booking->reference, LinkOrigin::MANUAL)
+        );
+
+        $this->assertSame(['inbound:1' => false], $visibility->decisionsFor($booking->id));
+    }
+
     public function testNeitherAnAttachmentLinkNorWhatTheUnitSentCountsAsUnread(): void
     {
         $booking = $this->createBooking();

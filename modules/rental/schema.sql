@@ -811,6 +811,29 @@ CREATE TABLE IF NOT EXISTS rental_booking_unread_messages (
         REFERENCES rental_bookings (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- What a manager decided about one message of the thread on the renter's
+-- page (#1998): 1 shown, 0 hidden, whatever the automatic rule says. No row
+-- is « no decision », so every message filed before this table existed keeps
+-- following the rule. For the whole team; ids only.
+--
+-- Keyed like the unread markers above, by booking first: a decision never
+-- follows an e-mail to another booking. `source` is `page`, `inbound`, or
+-- `sent` for rental_booking_sent_emails. An `inbound` row goes when the
+-- message leaves the booking; `filed_at` is when the message had been filed
+-- there, and the decision holds for that filing alone — one the clean-up
+-- missed says nothing of a later filing. NULL for the two other sources.
+CREATE TABLE IF NOT EXISTS rental_booking_message_visibility (
+    booking_id INT UNSIGNED NOT NULL,
+    source VARCHAR(10) NOT NULL,
+    message_id INT UNSIGNED NOT NULL,
+    visible TINYINT(1) NOT NULL,
+    filed_at DATETIME NULL,
+    decided_at DATETIME NOT NULL,
+    PRIMARY KEY (booking_id, source, message_id),
+    CONSTRAINT fk_rental_booking_message_visibility_booking FOREIGN KEY (booking_id)
+        REFERENCES rental_bookings (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- What the site itself sent the renter about a booking (#720, step 2): the
 -- other half of the « Courrier » page, which before this kept only a blind
 -- fingerprint of each Message-ID (inbound_outbound_message_ids) — no
@@ -1074,9 +1097,12 @@ CREATE TABLE IF NOT EXISTS rental_documents (
     -- manager chose to countersign the pages without their annotations
     -- (review_flattened 0, confirmed at the countersignature). NULL for a
     -- review copy made before #1947: unflattened, it is never reused — the
-    -- copy is prepared again and reviewed anew. 'gs_timeout' (no review copy,
-    -- #1913): Ghostscript ran out of time on this file and is not run again.
+    -- copy is prepared again and reviewed anew. 'gs_timeout' is written no
+    -- longer: rows carrying it mean review_gs_timed_out.
     review_source VARCHAR(16) NULL,
+    -- 1 once Ghostscript ran out of time on this file (#1913): it is not run
+    -- on it again, whoever drew the review copy since (#1995).
+    review_gs_timed_out TINYINT(1) NOT NULL DEFAULT 0,
 
     -- A contract stops being valid the moment the booking no longer says
     -- what it says (#708, IT-20). `fingerprint` is the hash of the values a

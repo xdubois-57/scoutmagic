@@ -1,18 +1,17 @@
 {#
-  One entry of a booking's thread on « Messages » (#1966, D9), as the mockup
-  draws it (docs/chantiers/maquettes/locations-parcours-exception.html):
+  One entry of a booking's thread on « Messages » (#1966, D9; #1998): a
+  bubble, whatever it is — the unit's side on the right, whoever of the unit
+  wrote it, what the unit received on the left — with its author and its
+  channel under it, a struck-out eye when the renter's page does not show
+  it, and a « … » menu holding what can be done with it.
 
-  - an e-mail the site wrote by itself is one grey line — its subject, its
-    date, « Voir » — and, when it failed, « Renvoyer » or why it is no
-    longer to resend (`Mail\ResendRelevance`, D12 b);
-  - everything a person wrote is a bubble: the renter's side on the left,
-    the unit's on the right, with its author and its channel under it,
-    « Non visible par le locataire » when the renter's page never shows it,
-    and a « … » menu holding what can be done with it.
+  - An e-mail carries its subject, an envelope and « Voir ».
+  - One the site wrote by itself is that line alone; when it failed, it says
+    so with « Renvoyer », or why it is no longer to resend
+    (`Mail\ResendRelevance`, D12 b).
+  - What a person wrote shows its words (`_thread_text.html.twig`).
 
-  The text is plain and escaped (`Mail\MessageText`): what it quotes of the
-  earlier exchange folded, the rest of a long message behind « Lire la
-  suite ». The original — HTML included — opens in the page's dialog
+  The original — HTML included — opens in the page's dialog
   (mail-message-dialog.js), never through an attribute or innerHTML.
 
   Expects entry, asset, booking and booking_page.
@@ -20,31 +19,138 @@
 {% set sent = entry.sent %}
 {% set message = entry.message %}
 {% set written = entry.renter_message %}
-{% if sent and not sent.isWritten() %}
-    {# ── An automatic e-mail: one grey line ─────────────────────────── #}
-    {% set failed = sent.failed %}
-    <div class="rental-thread-auto{{ failed ? ' is-failed' : '' }}" data-thread-auto data-sent-entry="{{ sent.id }}">
-        {% if failed %}
-            <i class="bi bi-x-circle me-1" aria-hidden="true"></i>« {{ sent.subject }} » — échec d'envoi
-        {% elseif sent.beingResent %}
-            « {{ sent.subject }} » — renvoi en cours
-        {% else %}
-            {{ sent.subject }}
+{% set automatic = entry.automatic %}
+{% set ours = entry.direction == 'sent' %}
+{% if written %}
+    {% set author = booking.renterName %}
+    {% set channel = 'page de suivi' %}
+{% elseif message %}
+    {% set author = ours ? (message.fromName ?: message.fromEmail) : message.displayFrom() %}
+    {% set channel = ours ? "boîte de l'unité, à " ~ message.toEmails|join(', ') : 'e-mail' %}
+{% elseif automatic %}
+    {% set author = 'E-mail automatique' %}
+    {% set channel = 'au locataire' %}
+{% else %}
+    {% set author = entry.author_name ?: 'Un gestionnaire' %}
+    {% set channel = 'e-mail' %}
+{% endif %}
+{% set dialog_id = message ? 'mail-message-body-' ~ message.id : (sent ? 'mail-message-body-sent-' ~ sent.id : null) %}
+{% set subject = message ? (message.subject ?: 'Sans objet') : (sent ? (sent.subject ?: 'Sans objet') : null) %}
+{% set opens = dialog_id and (entry.has_body or entry.attachment_names is not empty) %}
+{% set dialog_meta = (automatic ? 'À ' ~ sent.recipient : author) ~ ' · ' ~ entry.at|datetime_fr
+    ~ (message and message.senderUnverified ? ' · ' ~ message.senderAuthenticationLabel : '') %}
+{% set menu_id = 'thread-menu-' ~ entry.key|replace({':': '-'}) %}
+<div class="rental-thread-msg {{ ours ? 'is-ours' : 'is-theirs' }}"
+     {%- if written %} data-renter-message="{{ written.id }}"
+     {%- elseif message %} data-mail-entry="{{ message.id }}"
+     {%- else %} data-sent-entry="{{ sent.id }}"{{ automatic ? ' data-automatic' : '' }}{% endif %} data-mail-direction="{{ entry.direction }}">
+    <div class="rental-thread-bubble{{ automatic and sent.failed ? ' is-failed' : '' }}">
+        {%- include '@rental/_thread_text.html.twig' with {
+            subject: message or automatic ? subject : null,
+            open: opens ? { id: dialog_id, title: subject, meta: dialog_meta } : null,
+            parts: automatic ? null : entry.parts,
+            no_open: 'contenu indisponible',
+            empty: entry.has_body
+                ? "Message mis en forme : ouvrez l'original pour le lire."
+                : 'Ce message ne contient aucun texte.',
+        } only -%}
+    </div>
+    <div class="rental-thread-meta">
+        <span>{{ author }} · {{ channel }} ·
+            <time datetime="{{ entry.at|iso_date }}" title="{{ entry.at|datetime_fr }}">{{ entry.at|date_fr }}</time></span>
+        {% if not entry.visible_to_renter %}
+            <span data-not-visible-to-renter title="Non visible par le locataire"><i class="bi bi-eye-slash"
+                  aria-hidden="true"></i><span class="visually-hidden">Non visible par le locataire</span></span>
         {% endif %}
-        · <time datetime="{{ sent.sentAt|iso_date }}" title="{{ sent.sentAt|datetime_fr }}">{{ sent.sentAt|date_fr }}</time>
-        {% if entry.has_body or entry.attachment_names is not empty %}
-            · <button type="button" class="rental-thread-link"
-                      data-mail-message-open="mail-message-body-sent-{{ sent.id }}"
-                      data-mail-message-title="{{ sent.subject }}"
-                      data-mail-message-meta="À {{ sent.recipient }} · {{ sent.sentAt|datetime_fr }}"
-                      aria-label="Voir « {{ sent.subject }} »">Voir</button>
+        {% if message %}
+            {% include '@inbound_mail/partials/sender_badge.html.twig' with { message: message } only %}
+            {# A message matched on the sender's address alone may still be
+               somebody else's (§22.9): the guess stays visible. #}
+            {% if not message.linkOrigin.isCertain %}
+                <span class="badge text-bg-warning" title="{{ message.linkOrigin.label }}">Rattachement incertain</span>
+            {% endif %}
         {% endif %}
-        {% if failed %}
-            · {% include '@rental/management/_thread_resend.html.twig' %}
+        {% if sent and sent.beingResent %}
+            <span class="badge text-bg-warning">Renvoi en cours</span>
         {% endif %}
-        <div class="d-none mail-message-body" id="mail-message-body-sent-{{ sent.id }}">
-            {# The site's own text, as sent, with the tracking link masked —
-               never the stored HTML. #}
+        <div class="dropdown">
+            <button type="button" class="rental-thread-menu"
+                    id="{{ menu_id }}" data-bs-toggle="dropdown" aria-expanded="false"
+                    aria-label="Actions du message">
+                <i class="bi bi-three-dots" aria-hidden="true"></i>
+            </button>
+            <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="{{ menu_id }}">
+                {% if opens %}
+                    <li>
+                        <button type="button" class="dropdown-item"
+                                data-mail-message-open="{{ dialog_id }}"
+                                data-mail-message-title="{{ subject }}"
+                                data-mail-message-meta="{{ dialog_meta }}">
+                            <i class="bi bi-envelope-open" aria-hidden="true"></i> Voir l'original
+                        </button>
+                    </li>
+                {% endif %}
+                {% if message and (message.hasAttachments or message.hasOmittedAttachments) %}
+                    <li>
+                        <button type="button" class="dropdown-item" data-bs-toggle="collapse"
+                                data-bs-target="#thread-attachments-{{ message.id }}"
+                                aria-controls="thread-attachments-{{ message.id }}" aria-expanded="false">
+                            <i class="bi bi-paperclip" aria-hidden="true"></i> Pièces jointes
+                            ({{ message.attachments|length + message.omittedAttachments|length }})
+                        </button>
+                    </li>
+                {% endif %}
+                <li>{% include '@rental/management/_message_visibility_toggle.html.twig' %}</li>
+                {% if written or (message and not ours) %}
+                    <li>
+                        {% include '@rental/management/_message_read_toggle.html.twig' with {
+                            asset: asset, booking: booking, booking_page: booking_page,
+                            source: written ? 'page' : 'inbound',
+                            message_id: written ? written.id : message.id,
+                            unread: false, menu_item: true,
+                        } only %}
+                    </li>
+                {% endif %}
+                {% if message %}
+                    <li><hr class="dropdown-divider"></li>
+                    <li>
+                        <form method="post" action="/mes-locations/courrier/detacher"
+                              data-confirm="Ce message ne concerne pas cette réservation ? Il la quitte, avec ses pièces jointes encore « Non classé », et n'y sera plus jamais rattaché automatiquement.">
+                            {{ csrf_field()|raw }}
+                            <input type="hidden" name="asset_id" value="{{ asset.id }}">
+                            <input type="hidden" name="booking_id" value="{{ booking.id }}">
+                            <input type="hidden" name="booking_page" value="{{ booking_page.value }}">
+                            <input type="hidden" name="message_id" value="{{ message.id }}">
+                            <button type="submit" class="dropdown-item"
+                                    aria-label="Détacher « {{ message.subject ?: 'Sans objet' }} »">
+                                <i class="bi bi-x-lg" aria-hidden="true"></i> Détacher
+                            </button>
+                        </form>
+                    </li>
+                {% endif %}
+            </ul>
+        </div>
+    </div>
+    {% if sent and sent.failed %}
+        <div class="rental-thread-failure">
+            <i class="bi bi-x-circle me-1" aria-hidden="true"></i>Échec d'envoi ·
+            {% include '@rental/management/_thread_resend.html.twig' %}
+        </div>
+    {% endif %}
+    {% if message and (message.hasAttachments or message.hasOmittedAttachments) %}
+        <div class="collapse rental-thread-attachments" id="thread-attachments-{{ message.id }}">
+            {% include '@inbound_mail/partials/attachments.html.twig' with { message: message, downloadable: true } only %}
+        </div>
+    {% endif %}
+    {% if message and entry.has_body %}
+        {# Rendered HERE, hidden, and MOVED into the dialog on opening. #}
+        <div class="d-none mail-message-body" id="mail-message-body-{{ message.id }}">
+            {% include '@inbound_mail/partials/message_body.html.twig' with { message: message } only %}
+        </div>
+    {% elseif sent and opens %}
+        {# The site's own text, as sent, with the tracking link masked — never
+           the stored HTML. #}
+        <div class="d-none mail-message-body{{ automatic ? ' shown-without-js' : '' }}" id="mail-message-body-sent-{{ sent.id }}">
             <div class="rental-thread-text">{{ sent.displayText }}</div>
             {% if entry.attachment_names is not empty %}
                 <ul class="list-unstyled small mt-2 mb-0">
@@ -54,144 +160,5 @@
                 </ul>
             {% endif %}
         </div>
-    </div>
-{% else %}
-    {# ── A message somebody wrote: a bubble ─────────────────────────── #}
-    {% set ours = entry.direction == 'sent' %}
-    {% set parts = entry.parts %}
-    {% if written %}
-        {% set author = booking.renterName %}
-        {% set channel = 'page de suivi' %}
-    {% elseif message %}
-        {% set author = ours ? (message.fromName ?: message.fromEmail) : message.displayFrom() %}
-        {% set channel = ours ? "boîte de l'unité, à " ~ message.toEmails|join(', ') : 'e-mail' %}
-    {% else %}
-        {% set author = entry.author_name ?: 'Un gestionnaire' %}
-        {% set channel = 'e-mail' %}
     {% endif %}
-    {% set dialog_id = message ? 'mail-message-body-' ~ message.id : (sent ? 'mail-message-body-sent-' ~ sent.id : null) %}
-    {% set dialog_meta = author ~ ' · ' ~ entry.at|datetime_fr
-        ~ (message and message.senderUnverified ? ' · ' ~ message.senderAuthenticationLabel : '') %}
-    {% set menu_id = 'thread-menu-' ~ entry.key|replace({':': '-'}) %}
-    <div class="rental-thread-msg {{ ours ? 'is-ours' : 'is-theirs' }}"
-         {%- if written %} data-renter-message="{{ written.id }}"
-         {%- elseif message %} data-mail-entry="{{ message.id }}"
-         {%- else %} data-sent-entry="{{ sent.id }}"{% endif %} data-mail-direction="{{ entry.direction }}">
-        <div class="rental-thread-bubble">
-            {%- if parts.shown != '' -%}
-                <div class="rental-thread-text">{{ parts.shown }}</div>
-            {%- elseif message and entry.has_body -%}
-                <div class="text-body-secondary fst-italic">Message mis en forme : ouvrez l'original pour le lire.</div>
-            {%- endif -%}
-            {% if parts.more != '' %}
-                <details class="rental-thread-more">
-                    <summary>Lire la suite</summary>
-                    <div class="rental-thread-text">{{ parts.more }}</div>
-                </details>
-            {% endif %}
-            {% if parts.quoted != '' %}
-                <details class="rental-thread-quote">
-                    <summary>{{ parts.quote_intro }} … <span class="link-primary">afficher</span></summary>
-                    <div class="rental-thread-text">{{ parts.quoted }}</div>
-                </details>
-            {% endif %}
-        </div>
-        <div class="rental-thread-meta">
-            {% if not entry.visible_to_renter %}
-                <span class="badge text-bg-secondary" data-not-visible-to-renter>Non visible par le locataire</span>
-            {% endif %}
-            <span>{{ author }} · {{ channel }} ·
-                <time datetime="{{ entry.at|iso_date }}" title="{{ entry.at|datetime_fr }}">{{ entry.at|date_fr }}</time></span>
-            {% if message %}
-                {% include '@inbound_mail/partials/sender_badge.html.twig' with { message: message } only %}
-                {# A message matched on the sender's address alone may still be
-                   somebody else's (§22.9): the guess stays visible. #}
-                {% if not message.linkOrigin.isCertain %}
-                    <span class="badge text-bg-warning" title="{{ message.linkOrigin.label }}">Rattachement incertain</span>
-                {% endif %}
-            {% endif %}
-            {% if sent and sent.beingResent %}
-                <span class="badge text-bg-warning">Renvoi en cours</span>
-            {% endif %}
-            {% if written or message or (sent and entry.has_body) %}
-                <div class="dropdown">
-                    <button type="button" class="rental-thread-menu"
-                            id="{{ menu_id }}" data-bs-toggle="dropdown" aria-expanded="false"
-                            aria-label="Actions du message">
-                        <i class="bi bi-three-dots" aria-hidden="true"></i>
-                    </button>
-                    <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="{{ menu_id }}">
-                        {% if dialog_id and entry.has_body %}
-                            <li>
-                                <button type="button" class="dropdown-item"
-                                        data-mail-message-open="{{ dialog_id }}"
-                                        data-mail-message-title="{{ message ? (message.subject ?: 'Sans objet') : sent.subject }}"
-                                        data-mail-message-meta="{{ dialog_meta }}">
-                                    <i class="bi bi-envelope-open" aria-hidden="true"></i> Voir l'original
-                                </button>
-                            </li>
-                        {% endif %}
-                        {% if message and (message.hasAttachments or message.hasOmittedAttachments) %}
-                            <li>
-                                <button type="button" class="dropdown-item" data-bs-toggle="collapse"
-                                        data-bs-target="#thread-attachments-{{ message.id }}"
-                                        aria-controls="thread-attachments-{{ message.id }}" aria-expanded="false">
-                                    <i class="bi bi-paperclip" aria-hidden="true"></i> Pièces jointes
-                                    ({{ message.attachments|length + message.omittedAttachments|length }})
-                                </button>
-                            </li>
-                        {% endif %}
-                        {% if written or (message and not ours) %}
-                            <li>
-                                {% include '@rental/management/_message_read_toggle.html.twig' with {
-                                    asset: asset, booking: booking, booking_page: booking_page,
-                                    source: written ? 'page' : 'inbound',
-                                    message_id: written ? written.id : message.id,
-                                    unread: false, menu_item: true,
-                                } only %}
-                            </li>
-                        {% endif %}
-                        {% if message %}
-                            <li><hr class="dropdown-divider"></li>
-                            <li>
-                                <form method="post" action="/mes-locations/courrier/detacher"
-                                      data-confirm="Ce message ne concerne pas cette réservation ? Il la quitte, avec ses pièces jointes encore « Non classé », et n'y sera plus jamais rattaché automatiquement.">
-                                    {{ csrf_field()|raw }}
-                                    <input type="hidden" name="asset_id" value="{{ asset.id }}">
-                                    <input type="hidden" name="booking_id" value="{{ booking.id }}">
-                                    <input type="hidden" name="booking_page" value="{{ booking_page.value }}">
-                                    <input type="hidden" name="message_id" value="{{ message.id }}">
-                                    <button type="submit" class="dropdown-item"
-                                            aria-label="Détacher « {{ message.subject ?: 'Sans objet' }} »">
-                                        <i class="bi bi-x-lg" aria-hidden="true"></i> Détacher
-                                    </button>
-                                </form>
-                            </li>
-                        {% endif %}
-                    </ul>
-                </div>
-            {% endif %}
-        </div>
-        {% if sent and sent.failed %}
-            <div class="rental-thread-failure">
-                <i class="bi bi-x-circle me-1" aria-hidden="true"></i>Échec d'envoi ·
-                {% include '@rental/management/_thread_resend.html.twig' %}
-            </div>
-        {% endif %}
-        {% if message and (message.hasAttachments or message.hasOmittedAttachments) %}
-            <div class="collapse rental-thread-attachments" id="thread-attachments-{{ message.id }}">
-                {% include '@inbound_mail/partials/attachments.html.twig' with { message: message, downloadable: true } only %}
-            </div>
-        {% endif %}
-        {% if message and entry.has_body %}
-            {# Rendered HERE, hidden, and MOVED into the dialog on opening. #}
-            <div class="d-none mail-message-body" id="mail-message-body-{{ message.id }}">
-                {% include '@inbound_mail/partials/message_body.html.twig' with { message: message } only %}
-            </div>
-        {% elseif sent and entry.has_body %}
-            <div class="d-none mail-message-body" id="mail-message-body-sent-{{ sent.id }}">
-                <div class="rental-thread-text">{{ sent.displayText }}</div>
-            </div>
-        {% endif %}
-    </div>
-{% endif %}
+</div>

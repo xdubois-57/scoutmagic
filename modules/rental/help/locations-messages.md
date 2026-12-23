@@ -17,39 +17,41 @@ related: gerer-les-locations, locations-adresses, courrier-entrant, courrier-rep
 « Messages » est l'onglet qui suit le tableau de bord. Il se lit comme
 une conversation, du plus ancien au plus récent, et s'ouvre en bas : le
 locataire à gauche, l'unité à droite, avec sous chaque message son auteur
-et son canal (page de suivi, e-mail, boîte de l'unité). Les e-mails que le
-site envoie tout seul sont des lignes grises ; « Messages seulement » les
-masque. Un long message se déplie avec « Lire la suite », et le texte
-qu'il cite reste replié. « Non visible par le locataire » signale ce que
-sa page de suivi ne montre pas.
+et son canal. Un e-mail montre son sujet, et « Voir » l'ouvre en entier.
 
-Le menu « … » d'un message propose « Voir l'original », ses pièces
-jointes, « Marquer comme non lu » et « Détacher ».
+Le menu « … » d'un message propose, selon le cas, « Voir l'original »,
+ses pièces jointes, « Marquer comme non lu » et « Détacher ».
+
+## Ce que voit le locataire
+
+Un œil barré, près de la date, marque ce que sa page de suivi ne montre
+pas : l'e-mail d'une autre personne, par exemple. Le menu « … » en décide
+autrement : « Afficher au locataire » ou « Masquer au locataire ». Le
+choix vaut pour tous les gestionnaires ; le locataire n'est pas prévenu.
+Avant d'afficher, relisez : il lira tout le texte.
 
 ## Écrire au locataire
 
-Le champ en bas de la page part par e-mail au locataire et s'affiche
-sur sa page de suivi ; « Écrire au locataire », au tableau de bord, y
-mène. L'IA, si configurée, rédige un brouillon des précisions qui
-manquent encore au dossier : relisez-le. Elle ne redemande jamais ce que
-le dossier contient déjà, ni le contrat ou les paiements, que le site
-suit lui-même ; s'il ne reste rien à demander, elle le dit et n'écrit
-rien.
+« Écrire au locataire », sous le dernier message ou au tableau de bord,
+part par e-mail et s'affiche sur sa page de suivi. L'IA, si configurée,
+rédige un brouillon des précisions qui manquent encore au dossier :
+relisez-le. Elle ne redemande jamais ce que le dossier contient déjà, ni
+le contrat ou les paiements, que le site suit lui-même ; s'il ne reste
+rien à demander, elle le dit et n'écrit rien.
 
 ## Être prévenu
 
-Un message du locataire est signalé par la notification « Nouveau message
-du locataire », par un bandeau sur le tableau de bord et par une pastille
-sur l'onglet. Ce compte est celui de l'équipe : il retombe dès qu'un
-gestionnaire ouvre la page, où « Nouveaux messages » marque où commencent
-ceux que personne n'avait encore lus.
+Un message du locataire est signalé par une notification, un bandeau sur
+le tableau de bord et une pastille sur l'onglet, jusqu'à ce qu'un
+gestionnaire ouvre la page. « Nouveaux messages » y marque où commencent
+ceux que personne n'avait lus.
 
 ## Un e-mail qui n'est pas parti
 
 Il est marqué « échec d'envoi » : « Renvoyer » le fait repartir, avec le
-lien de suivi actuel. Un e-mail qui demande ce qui est déjà fait ou n'a
-plus lieu d'être — une copie signée déjà reçue, une réservation annulée
-depuis — ne se renvoie plus : la raison remplace le bouton.
+lien de suivi actuel. Un e-mail devenu sans objet — une copie signée déjà
+reçue, une réservation annulée — ne se renvoie plus : la raison remplace
+le bouton.
 
 ## D'où viennent les e-mails
 

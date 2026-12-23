@@ -1386,7 +1386,7 @@ class RentalRbacTest extends TestCase
     }
 
     /**
-     * The three message writes of lot C (#1966, D3 and D7), dispatched at the
+     * The message writes (#1966, D3 and D7; #1998), dispatched at the
      * role_min their manifest entries declare, with no session at all: the
      * router turns the visitor away before the controller reads the booking.
      *
@@ -1398,6 +1398,7 @@ class RentalRbacTest extends TestCase
             'écrire au locataire' => ['ecrire', 'writeToRenter'],
             'marquer comme lu' => ['marquer-lu', 'markMessageRead'],
             'marquer comme non lu' => ['marquer-non-lu', 'markMessageUnread'],
+            'afficher ou masquer' => ['visibilite', 'decideMessageVisibility'],
         ];
     }
 

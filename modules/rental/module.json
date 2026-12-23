@@ -2,7 +2,7 @@
   "id": "rental",
   "name": "Locations",
   "description": "Location des biens de l'unité : locaux, terrains, tentes, remorques.",
-  "version": "1.62.0",
+  "version": "1.63.0",
   "privacy": {
     "declarations": "Modules\\Rental\\Privacy\\RentalProcessingDeclarations",
     "data_provider": "Modules\\Rental\\Privacy\\RentalPersonalDataProvider"
@@ -290,6 +290,15 @@
       "method": "POST",
       "controller": "Modules\\Rental\\Controller\\RentalManagementController",
       "action": "markMessageUnread",
+      "menu": "espace_animes",
+      "role_min": "identified",
+      "label": ""
+    },
+    {
+      "path": "/mes-locations/messages/visibilite",
+      "method": "POST",
+      "controller": "Modules\\Rental\\Controller\\RentalManagementController",
+      "action": "decideMessageVisibility",
       "menu": "espace_animes",
       "role_min": "identified",
       "label": ""
