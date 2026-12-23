@@ -330,6 +330,8 @@ class BnpParserTest extends TestCase
             'two commas' => ['1,234,56'],
             'leading plus' => ['+12,50'],
             'empty' => [''],
+            'beyond the column' => ['10.000.000.000,00'],
+            'far beyond the column' => [str_repeat('9', 400)],
         ];
     }
 
@@ -369,6 +371,35 @@ class BnpParserTest extends TestCase
             'two-digit year' => ['01/09/26', '01/09/26'],
             'impossible value date' => ['01/09/2026', '31/09/2026'],
         ];
+    }
+
+    /**
+     * A refusal names the line a person finds in the file: blank lines the
+     * reader skips before it still count.
+     */
+    public function testARefusalNamesTheLineOfTheFileEvenAfterABlankLine(): void
+    {
+        $header = "Nº de séquence;Date d'exécution;Date valeur;Montant;Devise du compte;Numéro de compte;"
+            . 'Type de transaction;Contrepartie;Nom de la contrepartie;Communication;Détails;Statut;Motif du refus';
+        $good = '2026-;01/09/2026;01/09/2026;10,00;EUR;BE00000000000001;Virement;;;Bon;REFERENCE BANQUE : 1;Accepté;';
+        $cases = [
+            'Date invalide dans le relevé BNP (ligne 4).'
+                => '2026-;31/02/2026;31/02/2026;10,00;EUR;BE00000000000001;Virement;;;X;REFERENCE BANQUE : 2;Accepté;',
+            'Le relevé BNP porte plusieurs comptes (ligne 4) : importez un fichier par compte.'
+                => '2026-;02/09/2026;02/09/2026;10,00;EUR;BE00000000000009;Virement;;;X;REFERENCE BANQUE : 2;Accepté;',
+        ];
+        foreach ($cases as $expected => $faulty) {
+            $path = tempnam(sys_get_temp_dir(), 'bnp_test_') . '.csv';
+            file_put_contents($path, "\xEF\xBB\xBF" . implode("\n", [$header, $good, '', $faulty]) . "\n");
+            try {
+                (new BnpParser())->parse($path);
+                $this->fail($expected);
+            } catch (FinanceException $e) {
+                $this->assertSame($expected, $e->getMessage());
+            } finally {
+                unlink($path);
+            }
+        }
     }
 
     /** A day written without its leading zero is still that day. */

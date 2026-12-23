@@ -43,6 +43,14 @@ use Modules\Finance\Service\IbanNormalizer;
  */
 final class BnpParser implements BankStatementParserInterface
 {
+    /**
+     * The largest amount `finance_transactions.amount` holds — DECIMAL(12, 2)
+     * in modules/finance/schema.sql. Beyond it the insert failed in the
+     * database, with no line named, or was clamped where the server is not
+     * strict.
+     */
+    private const MAX_AMOUNT = 9999999999.99;
+
     private const COL_EXECUTION_DATE = 1;
     private const COL_VALUE_DATE = 2;
     private const COL_AMOUNT = 3;
@@ -117,15 +125,13 @@ final class BnpParser implements BankStatementParserInterface
 
         $lines = [];
 
-        foreach ($rows as $index => $row) {
+        foreach ($rows as $line => $row) {
             $status = trim($row[self::COL_STATUS] ?? '');
             if ($status !== '' && $status !== 'Accepté') {
                 // Refused/pending lines never happened on the account — skip them.
                 continue;
             }
 
-            // +2: the header is line 1, and $rows counts from 0.
-            $line = $index + 2;
             $date = $this->parseDate(trim($row[self::COL_EXECUTION_DATE] ?? ''), $line);
             $amount = $this->parseAmount((string) ($row[self::COL_AMOUNT] ?? ''), $line);
 
@@ -194,7 +200,8 @@ final class BnpParser implements BankStatementParserInterface
      *    separators ("1.234.567");
      *  - "1.234" is refused: a decimal point with three digits after it is
      *    1,234 € or 1 234 €, and nothing in the file says which. So are
-     *    "1e3", "0x1A", " 12" and the like, which is_numeric() accepted.
+     *    "1e3", "0x1A", " 12" and the like, which is_numeric() accepted;
+     *  - and so is an amount beyond MAX_AMOUNT, which the column cannot hold.
      *
      * The refusal names the line, never the value: no amount leaves the
      * import, not even in an error message (specifications.md §48.3).
@@ -213,7 +220,12 @@ final class BnpParser implements BankStatementParserInterface
             throw new FinanceException("Montant invalide dans le relevé BNP (ligne {$line}).");
         }
 
-        return (float) $normalized;
+        $amount = (float) $normalized;
+        if (abs($amount) > self::MAX_AMOUNT) {
+            throw new FinanceException("Montant invalide dans le relevé BNP (ligne {$line}).");
+        }
+
+        return $amount;
     }
 
     /**
@@ -251,13 +263,12 @@ final class BnpParser implements BankStatementParserInterface
     private function findAccountIban(array $rows): ?string
     {
         $found = null;
-        foreach ($rows as $index => $row) {
+        foreach ($rows as $line => $row) {
             $iban = IbanNormalizer::normalize($row[self::COL_ACCOUNT_NUMBER] ?? '');
             if ($iban === '') {
                 continue;
             }
             if ($found !== null && $iban !== $found) {
-                $line = $index + 2;
                 throw new FinanceException(
                     "Le relevé BNP porte plusieurs comptes (ligne {$line}) : importez un fichier par compte."
                 );
@@ -287,6 +298,11 @@ final class BnpParser implements BankStatementParserInterface
     }
 
     /**
+     * The file's records, each keyed by its line in the file — the header is
+     * line 1 —, so that a refusal names the line a person finds in the file
+     * even when blank lines were skipped before it. A record whose quoted
+     * field spans several lines counts as one.
+     *
      * @return array<int, array<int, string>>
      */
     private function readRows(string $filePath): array
@@ -308,11 +324,13 @@ final class BnpParser implements BankStatementParserInterface
         }
 
         $rows = [];
+        $line = 1;
         while (($row = fgetcsv($handle, 0, ';', '"', '\\')) !== false) {
+            $line++;
             if (count($row) === 1 && trim((string) $row[0]) === '') {
                 continue;
             }
-            $rows[] = $row;
+            $rows[$line] = $row;
         }
         fclose($handle);
 
