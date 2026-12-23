@@ -10,6 +10,7 @@ namespace Core\Privacy\Policy;
 
 use Core\Config\AppClock;
 use Core\Privacy\Notice\PrivacyNotice;
+use Core\Security\HtmlAttributeBrackets;
 
 /**
  * One archived text of the privacy policy (chantier RGPD #1672, IT-06),
@@ -101,10 +102,10 @@ final class PrivacyPolicyVersion
 
     /**
      * The text without the notice's date paragraph. Found in the parsed
-     * document, never by matching the markup: the serialiser leaves `<` and
-     * `>` in attribute values, so a pattern could remove text from inside an
-     * attribute — and turn a link `HtmlSanitizer` had accepted into one it
-     * would have refused. A text holding no such paragraph comes back byte
+     * document, never by matching the markup: a text saved before issue
+     * #2041 holds `<` and `>` in attribute values, so a pattern could remove
+     * text from inside an attribute — and turn a link `HtmlSanitizer` had
+     * accepted into one it would have refused. A text holding no such paragraph comes back byte
      * for byte.
      */
     private function withoutDateParagraph(): string
@@ -131,7 +132,7 @@ final class PrivacyPolicyVersion
             $html .= $document->saveHTML($child);
         }
 
-        return trim(str_replace('&nbsp;', "\u{00A0}", $html));
+        return trim(str_replace('&nbsp;', "\u{00A0}", HtmlAttributeBrackets::escape($html)));
     }
 
     /**

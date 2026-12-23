@@ -77,4 +77,19 @@ final class DocumentPdfServiceTest extends TestCase
             );
         }
     }
+
+    /** Issue #2041: whatever HTML a caller hands over, no script reaches the file. */
+    public function testAScriptInTheHtmlIsNeverWrittenIntoThePdf(): void
+    {
+        $script = '<script type="text/javascript">app.alert("SOS")</script>';
+
+        $framed = (new DocumentPdfService())->generate('Contrat', '<p>Texte</p>' . $script);
+        $bare = (new DocumentPdfService())->generateBare('<p>Texte</p>' . $script, '6mm');
+
+        foreach ([$framed, $bare] as $pdf) {
+            self::assertStringStartsWith('%PDF', $pdf);
+            self::assertStringNotContainsString('/JavaScript', $pdf);
+            self::assertStringNotContainsString('/JS', $pdf);
+        }
+    }
 }

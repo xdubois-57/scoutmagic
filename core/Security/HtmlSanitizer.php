@@ -125,7 +125,9 @@ class HtmlSanitizer
             $output .= $doc->saveHTML($child);
         }
 
-        return trim(str_replace('&nbsp;', "\u{00A0}", $output));
+        // `<` and `>` never stand in a value of the output (issue #2041): a
+        // pattern run on it afterwards cannot take an attribute for a tag.
+        return trim(str_replace('&nbsp;', "\u{00A0}", HtmlAttributeBrackets::escape($output)));
     }
 
     private function walkNode(\Dom\Node $node, \Dom\HTMLDocument $doc): void

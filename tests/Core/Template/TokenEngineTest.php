@@ -392,4 +392,20 @@ class TokenEngineTest extends TestCase
             $this->freeText()->rawTokenNames('{{Prénom}} {{Nom}} {{Prénom}}')
         );
     }
+
+    /**
+     * Issue #2041: half a token inside an attribute, as the sanitizer writes
+     * it, is text — the repair does not weld it to what follows.
+     */
+    public function testHalfATokenInAnAttributeOfSanitizedHtmlIsLeftAlone(): void
+    {
+        $clean = (new \Core\Security\HtmlSanitizer())->sanitize(
+            '<p><a title="{<b" href="{ ><script>alert(1)</script>">x</a> {{ pri<b>x</b>_total }}</p>'
+        );
+
+        $this->assertSame(
+            '<p><a title="{&lt;b" href="{ &gt;&lt;script&gt;alert(1)&lt;/script&gt;">x</a> {{ prix_total }}</p>',
+            $this->identifiers()->repairTokensSplitByMarkup($clean)
+        );
+    }
 }
