@@ -9,7 +9,7 @@ question: Comment réserver le local d'une unité scoute ?
 question: Que se passe-t-il après l'envoi de ma demande de location ?
 question: Où relire les conditions de location que j'ai acceptées ?
 question: Pourquoi le formulaire de location demande-t-il mon adresse ?
-paths: /locations/*/demande, /locations/*/conditions, /locations/*/conditions/*
+paths: /locations/*/demande, /locations/*/demande/envoyee, /locations/*/conditions, /locations/*/conditions/*
 related: locations, locations-suivi
 ---
 
@@ -27,8 +27,7 @@ L'**objet de la location** est obligatoire lui aussi ; une ligne suffit :
 
 L'**organisation** reste facultative. Si vous venez d'une association ou
 d'un mouvement, dites-le — beaucoup d'unités appliquent un tarif
-différent selon qui loue ; si vous louez en famille, laissez le champ
-vide plutôt que d'inventer une réponse.
+différent selon qui loue ; en famille, laissez le champ vide.
 
 Le champ libre est le plus utile de tous : dites avec quel groupe vous
 venez, et ce dont vous auriez besoin sur place.
@@ -71,11 +70,14 @@ renvoyez.
 
 ## Après l'envoi
 
-Vous recevez immédiatement un accusé de réception par email, avec votre
-référence et un lien de suivi personnel. C'est par ce lien que vous
-verrez la réponse de l'unité, le prix et l'état de votre dossier.
-Envoyé sans être connecté, il vous salue par « Madame, Monsieur » :
-il ne reprend rien de ce que vous avez tapé.
+Une page confirme votre demande et donne votre référence. Le lien de
+suivi, lui, part **par e-mail seulement**, à l'adresse que vous avez
+saisie : c'est par lui que vous verrez la réponse de l'unité, le prix et
+l'état de votre dossier. Connecté au site avec cette même adresse, vous
+arrivez directement sur votre page de suivi.
+Sans connexion, l'e-mail vous salue par « Madame, Monsieur », sans rien
+reprendre de ce que vous avez tapé.
 
-Si cet email n'arrive pas, regardez dans les indésirables avant de
+Si cet e-mail n'arrive pas, regardez dans les indésirables. L'adresse
+était fausse ? Contactez l'unité en donnant votre référence plutôt que de
 renvoyer une demande : deux demandes pour les mêmes dates se gênent.

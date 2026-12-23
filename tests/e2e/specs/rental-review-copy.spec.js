@@ -42,7 +42,9 @@ import { loginAsAdmin, loginAsMember } from '../support/admin-login.js';
 import { openModal } from '../support/modal.js';
 import { openSectionEditor } from '../support/section-editor.js';
 import { pngBuffer } from '../support/png.js';
-import { fillRenterAddress, giveAssetAddress, giveOnSiteContact } from '../support/rental-contract.js';
+import {
+    expectRequestSent, fillRenterAddress, giveAssetAddress, giveOnSiteContact, openTrackingFromMail,
+} from '../support/rental-contract.js';
 import { scaled } from '../support/timeouts.js';
 
 /** A date far enough out to clear any notice period the asset declares. */
@@ -328,9 +330,10 @@ async function requestTheFarm(renter) {
     await renter.locator('input[name="accept_privacy"]').check();
     await renter.getByRole('button', { name: 'Envoyer ma demande' }).click();
 
-    const heading = renter.getByRole('heading', { name: /Votre demande LOC-[2-9A-HJKMNP-Z]{6}/ });
-    await expect(heading).toBeVisible();
-    const reference = (await heading.textContent()).match(/LOC-[2-9A-HJKMNP-Z]{6}/)[0];
+    // Signed in, but with another address than the one typed: the link still
+    // goes to the mailbox only (#2024).
+    const reference = await expectRequestSent(renter, 'lucie.renard@example.be');
+    await openTrackingFromMail(renter, 'lucie.renard@example.be', reference);
     await giveOnSiteContact(renter, RENTER_ADDRESS);
 
     return reference;

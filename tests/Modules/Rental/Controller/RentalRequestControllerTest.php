@@ -70,6 +70,9 @@ use Core\Member\Repository\MemberProfileRepository;
 #[\PHPUnit\Framework\Attributes\Group('database')]
 class RentalRequestControllerTest extends TestCase
 {
+    /** Where a request leads whoever has not proven its address (#2024). */
+    private const SENT = '/locations/local-saint-georges/demande/envoyee';
+
     private \PDO $pdo;
     private Environment $twig;
     private RentalRequestController $controller;
@@ -1335,7 +1338,8 @@ class RentalRequestControllerTest extends TestCase
     public function testTheTrackingTokenNeverReachesTheJournal(): void
     {
         $this->createAsset();
-        $token = $this->tokenFromRedirect((string) $this->submit($this->validBody())->getHeaders()['Location']);
+        $this->submit($this->validBody());
+        $token = $this->tokenMailedTo('jeanne.martin@example.be');
 
         $journal = (string) json_encode($this->pdo->query('SELECT * FROM event_log')->fetchAll(\PDO::FETCH_ASSOC));
 
@@ -1637,7 +1641,7 @@ class RentalRequestControllerTest extends TestCase
         $response = $this->submit($this->validBody());
 
         $this->assertSame(302, $response->getStatusCode(), (string) $response->getBody());
-        $this->assertStringStartsWith('/locations/suivi/1/', (string) $response->getHeaders()['Location']);
+        $this->assertSame(self::SENT, $response->getHeaders()['Location']);
         $this->assertSame(1, $this->bookingCount());
         $this->assertNotNull($this->mailTo('jeanne.martin@example.be'), 'the acknowledgement still goes out');
         $this->assertSame([], $this->notifications);
@@ -1688,10 +1692,10 @@ class RentalRequestControllerTest extends TestCase
 
     /**
      * The acknowledgement the transport refuses: the request is kept, the
-     * renter lands on their page — the only way back in — and is told to
-     * keep its link. The managers are told all the same.
+     * page says the unit will send the link again — and still gives no link
+     * (#2024). The managers are told all the same.
      */
-    public function testAnAcknowledgementThatCannotLeaveKeepsTheRequestAndSaysToKeepTheLink(): void
+    public function testAnAcknowledgementThatCannotLeaveKeepsTheRequestAndSaysTheUnitWillSendTheLink(): void
     {
         $assetId = $this->createAsset();
         $manager = $this->addAccount('gestionnaire@test.be');
@@ -1701,27 +1705,130 @@ class RentalRequestControllerTest extends TestCase
         $response = $this->submit($this->validBody());
 
         $this->assertSame(302, $response->getStatusCode(), (string) $response->getBody());
-        $this->assertStringStartsWith('/locations/suivi/1/', (string) $response->getHeaders()['Location']);
+        $this->assertSame(self::SENT, $response->getHeaders()['Location']);
         $this->assertSame(1, $this->bookingCount());
         $this->assertNull($this->mailTo('jeanne.martin@example.be'));
-        $this->assertSame(
-            [
-                'type' => 'warning',
-                'message' => "Votre demande est bien enregistrée, mais l'email de confirmation n'a pas pu partir. "
-                    . 'Conservez le lien de cette page.',
-            ],
-            \Core\Http\FlashMessage::get()
-        );
+        $this->assertNull(\Core\Http\FlashMessage::get());
+        $page = $this->confirmation();
+        $text = (string) preg_replace('/\s+/', ' ', (string) $page->getBody());
+        $this->assertStringContainsString('Votre demande est enregistrée', $text);
+        $this->assertStringContainsString("n'a pas pu partir", $text);
+        $this->assertStringContainsString("L'unité vous le renverra", $text);
+        $this->assertStringNotContainsString("vient d'être envoyé", $text);
+        $this->assertStringNotContainsString('lien de cette page', $text);
+        $this->assertStringNotContainsString('/locations/suivi/', $text);
         $this->assertSame([$manager], array_column($this->notifications[0]['recipients'] ?? [], 'userAccountId'));
+    }
+
+    // ── The link goes to the mailbox, never to the browser (#2024) ──────
+
+    public function testAnAnonymousVisitorGetsAConfirmationAndNeverTheTrackingLink(): void
+    {
+        $this->createAsset();
+
+        $response = $this->submit($this->validBody(['email' => 'victime@example.org']));
+
+        $this->assertSame(302, $response->getStatusCode(), (string) $response->getBody());
+        $this->assertSame(self::SENT, $response->getHeaders()['Location']);
+        $this->assertNull(\Core\Http\FlashMessage::get());
+        $page = $this->confirmation();
+        $this->assertSame(200, $page->getStatusCode());
+        $this->assertStringContainsString('victime@example.org', (string) $page->getBody());
+        $this->assertMatchesRegularExpression('/LOC-[2-9A-HJKMNP-Z]{6}/', (string) $page->getBody());
+        // The holder of the mailbox has the link; the browser has it nowhere.
+        $this->assertTokenIsNowhereInTheBrowser($this->tokenMailedTo('victime@example.org'), $response, $page);
+        // A reload confirms again.
+        $this->assertSame(200, $this->confirmation()->getStatusCode());
+    }
+
+    public function testAVisitorSignedInWithTheTypedAddressGoesStraightToTheTrackingPage(): void
+    {
+        $this->createAsset();
+        AuthSession::login(1, 'jeanne.martin@example.be', 'identified');
+        $this->twig->addGlobal('is_authenticated', true);
+
+        $response = $this->submit($this->validBody(['email' => ' Jeanne.Martin@example.be '], withHumanCheck: false));
+
+        $this->assertSame(302, $response->getStatusCode(), (string) $response->getBody());
+        $this->assertMatchesRegularExpression(
+            '#^/locations/suivi/1/[0-9a-f]{64}$#',
+            (string) $response->getHeaders()['Location']
+        );
+        $this->assertNull(\Core\Http\FlashMessage::get());
+        // The page nobody was sent to confirms nothing.
+        $this->assertSame('/locations/local-saint-georges', $this->confirmation()->getHeaders()['Location']);
+    }
+
+    public function testThatVisitorIsToldWhenTheirLinkCouldNotLeave(): void
+    {
+        $this->createAsset();
+        AuthSession::login(1, 'jeanne.martin@example.be', 'identified');
+        $this->twig->addGlobal('is_authenticated', true);
+        $this->refusedRecipient = 'jeanne.martin@example.be';
+
+        $this->submit($this->validBody(withHumanCheck: false));
+
+        $flash = \Core\Http\FlashMessage::get();
+        $this->assertSame('warning', $flash['type'] ?? null);
+        $this->assertStringContainsString("L'unité vous le renverra", $flash['message'] ?? '');
+        $this->assertStringNotContainsString('lien de cette page', $flash['message'] ?? '');
+    }
+
+    public function testASignedInVisitorWhoTypesAnotherAddressGetsNoLinkEither(): void
+    {
+        $this->createAsset();
+        AuthSession::login(1, 'chief@test.be', 'chief');
+        $this->twig->addGlobal('is_authenticated', true);
+
+        $response = $this->submit($this->validBody(withHumanCheck: false));
+
+        $this->assertSame(self::SENT, $response->getHeaders()['Location'] ?? null);
+        $this->assertTokenIsNowhereInTheBrowser(
+            $this->tokenMailedTo('jeanne.martin@example.be'),
+            $response,
+            $this->confirmation()
+        );
+    }
+
+    public function testTheConfirmationWithoutARequestLeadsBackToTheAsset(): void
+    {
+        $this->createAsset();
+
+        $response = $this->confirmation();
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('/locations/local-saint-georges', $response->getHeaders()['Location']);
+        $this->assertSame(404, $this->confirmation('inconnu')->getStatusCode());
     }
 
     // ── The tracking page ───────────────────────────────────────────────
 
-    private function tokenFromRedirect(string $location): string
+    /** The tracking token as its holder gets it: from the acknowledgement (#2024). */
+    private function tokenMailedTo(string $address): string
     {
-        $parts = explode('/', trim($location, '/'));
+        $text = $this->mailTo($address)['text'] ?? '';
+        $this->assertSame(1, preg_match('#/locations/suivi/\d+/([0-9a-f]{64})#', $text, $match), $text);
 
-        return (string) end($parts);
+        return $match[1];
+    }
+
+    private function confirmation(string $slug = 'local-saint-georges'): \Core\Http\Response
+    {
+        return $this->controller->submitted(
+            new Request('GET', '/locations/' . $slug . '/demande/envoyee', [], [], [], []),
+            ['slug' => $slug]
+        );
+    }
+
+    /** Nothing the browser holds — answer, address, flash, session — carries the token. */
+    private function assertTokenIsNowhereInTheBrowser(string $token, \Core\Http\Response ...$responses): void
+    {
+        foreach ($responses as $response) {
+            $seen = (string) $response->getBody() . serialize($response->getHeaders());
+            $this->assertStringNotContainsString($token, $seen);
+            $this->assertStringNotContainsString('/locations/suivi/', $seen);
+        }
+        $this->assertStringNotContainsString($token, serialize($_SESSION));
     }
 
     /**
@@ -1791,9 +1898,8 @@ class RentalRequestControllerTest extends TestCase
     {
         $response = $this->submit($this->validBody());
         $this->assertSame(302, $response->getStatusCode(), (string) $response->getBody());
-        $location = (string) $response->getHeaders()['Location'];
 
-        return [1, $this->tokenFromRedirect($location)];
+        return [1, $this->tokenMailedTo('jeanne.martin@example.be')];
     }
 
     /** #1944: the tracking page shows what the request gave, in the same fields. */
@@ -2529,7 +2635,7 @@ class RentalRequestControllerTest extends TestCase
         ]));
         $this->assertSame(302, $second->getStatusCode(), (string) $second->getBody());
         $secondId = $firstId + 1;
-        $secondToken = $this->tokenFromRedirect((string) $second->getHeaders()['Location']);
+        $secondToken = $this->tokenMailedTo('autre@example.org');
 
         $this->assertSame(404, $this->feed($secondId, $firstToken)->getStatusCode());
         $this->assertSame(404, $this->feed($firstId, $secondToken)->getStatusCode());

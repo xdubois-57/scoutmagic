@@ -1,0 +1,44 @@
+{% extends 'base.html.twig' %}
+{% block title %}Demande envoyée — {{ asset.name }} — {{ site_name }}{% endblock %}
+{#
+  The confirmation of a request (issue #2024). It gives NO link to the
+  tracking page and says nothing that could rebuild one: the address was
+  typed, not proven, and the e-mail is what proves it. The address is shown
+  as it was typed, so that a mistake in it is seen here.
+
+  Requires `asset` and `receipt` (Booking\RequestReceipt::read()).
+#}
+{% block content %}
+    <div class="page-medium">
+        {% include 'partials/page_header.html.twig' with { title: 'Demande envoyée' } only %}
+
+        <div class="alert alert-success">
+            <p class="mb-0">
+                <strong>Votre demande est enregistrée</strong> sous la référence
+                <strong>{{ receipt.reference }}</strong>. Ce n'est pas encore une réservation : l'unité doit y répondre.
+            </p>
+        </div>
+
+        {% if receipt.acknowledged %}
+            <p>
+                Le lien de suivi vient d'être envoyé à
+                <strong class="text-break">{{ receipt.email }}</strong>.
+                C'est lui qui ouvre votre page de suivi : conservez cet e-mail.
+            </p>
+            <p class="text-body-secondary">
+                Rien reçu ? Regardez dans les courriers indésirables. Si l'adresse est fausse, contactez l'unité
+                en donnant votre référence plutôt que de renvoyer une demande.
+            </p>
+        {% else %}
+            <div class="alert alert-warning">
+                <p class="mb-0">
+                    L'e-mail portant votre lien de suivi n'a pas pu partir vers
+                    <strong class="text-break">{{ receipt.email }}</strong>. L'unité vous le renverra ;
+                    si vous ne recevez rien, contactez-la en donnant votre référence.
+                </p>
+            </div>
+        {% endif %}
+
+        <a href="/locations/{{ asset.slug }}" class="btn btn-outline-secondary">Revenir à {{ asset.name }}</a>
+    </div>
+{% endblock %}

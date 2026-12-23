@@ -9,6 +9,7 @@
 import { expect } from '@playwright/test';
 
 import { openCard } from './collapsible-card.js';
+import { linkFromMail, waitForMail } from './maildrop.js';
 import { openSectionEditor } from './section-editor.js';
 
 /**
@@ -38,6 +39,42 @@ export async function giveAssetAddress(page, slug, address) {
 export async function fillRenterAddress(page, address) {
     await page.locator('input[name="billing_address"]').fill(address);
     await expect(page.locator('input[name="billing_country"]')).toHaveValue('BE');
+}
+
+/**
+ * What the browser shows once a request is sent (#2024): a confirmation
+ * naming the address the link went to, and no link — neither in the
+ * address bar nor in the page.
+ *
+ * @param {import('@playwright/test').Page} page
+ * @param {string} email the address typed in the form
+ * @returns {Promise<string>} the booking's LOC-XXXXXX reference
+ */
+export async function expectRequestSent(page, email) {
+    await expect(page.getByRole('heading', { level: 1, name: 'Demande envoyée' })).toBeVisible();
+    await expect(page).toHaveURL(/\/locations\/[^/]+\/demande\/envoyee$/);
+    const content = page.locator('#main-content');
+    await expect(content).toContainText(email);
+    expect(await page.content()).not.toContain('/locations/suivi/');
+
+    return (await content.textContent()).match(/LOC-[2-9A-HJKMNP-Z]{6}/)[0];
+}
+
+/**
+ * Opens the tracking page the only way its address is given: from the link
+ * in the acknowledgement e-mail (#2024).
+ *
+ * @param {import('@playwright/test').Page} page
+ * @param {string} email
+ * @param {string} reference
+ */
+export async function openTrackingFromMail(page, email, reference) {
+    const mail = await waitForMail(
+        (message) => message.to.includes(email) && message.subject.includes(reference),
+        { description: `the acknowledgement of ${reference}` },
+    );
+    await page.goto(linkFromMail(mail, '/locations/suivi/'), { waitUntil: 'load' });
+    await expect(page.getByRole('heading', { name: new RegExp(`Votre demande ${reference}`) })).toBeVisible();
 }
 
 /**

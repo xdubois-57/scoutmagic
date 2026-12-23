@@ -140,6 +140,13 @@ cessent d'être proposées au public. Il n'existe pas d'interrupteur séparé.
 
 Le visiteur reçoit un accusé de réception avec **un lien personnel**. Ce
 lien est sa seule façon de revenir sur sa demande : il n'a pas de compte.
+Il ne part que par e-mail, à l'adresse saisie : après l'envoi, le site
+affiche une page de confirmation avec la référence, sans le lien, parce que
+la page de suivi montre les e-mails échangés avec cette adresse et que
+n'importe qui peut saisir celle d'un autre. Seul un visiteur connecté avec
+cette même adresse arrive directement sur sa page de suivi. Si l'accusé n'a
+pas pu partir, la page le dit et annonce que vous renverrez le lien : l'envoi
+en échec se relance depuis « Messages », sur la réservation.
 Il est stocké chiffré et n'est affiché nulle part : ni sur la fiche de la
 réservation, ni dans le journal, ni dans une notification. Si le locataire
 le perd — ou l'a transmis à quelqu'un qui ne devait pas le recevoir —

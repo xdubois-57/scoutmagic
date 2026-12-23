@@ -24,6 +24,7 @@ use Modules\Calendar\Api\IcsFeedBuilderInterface;
 use Modules\Rental\Availability\BookingConstraints;
 use Modules\Rental\Booking\BillingIdentity;
 use Modules\Rental\Booking\RentalBooking;
+use Modules\Rental\Booking\RequestReceipt;
 use Modules\Rental\Booking\TrackingPage;
 use Modules\Rental\Calendar\RenterFeedBuilder;
 use Modules\Rental\Document\RentalDocument;
@@ -49,7 +50,10 @@ use Twig\Environment;
  *
  * **The tracking page is protected by a capability token, not by a session.**
  * A renter has no account and never will (§6.26), so possession of the token
- * *is* the authorisation. That makes three rules absolute here: the token is
+ * *is* the authorisation — and the token is given by e-mail only, never to
+ * the browser that sent the request, because the address was typed and not
+ * proven (issue #2024; a visitor signed in with that address excepted). That
+ * makes three rules absolute here: the token is
  * verified before anything is loaded, a wrong token and an unknown booking
  * are answered identically so the page cannot be used to probe which
  * references exist, and the token is never written to a log or a journal
@@ -601,14 +605,58 @@ class RentalRequestController extends AbstractController
             return $this->renderForm($asset, $request, [$e->getMessage()]);
         }
 
-        $this->sendSubmissionEmails($result['booking'], $asset, $result['tracking_token']);
+        $booking = $result['booking'];
+        $acknowledged = $this->sendSubmissionEmails($booking, $asset, $result['tracking_token']);
 
-        // Straight to the tracking page rather than a "thank you" dead end:
-        // the renter lands on the thing the email also links to, so the link
-        // is already familiar when it arrives.
-        return $this->redirect(
-            '/locations/suivi/' . $result['booking']->id . '/' . $result['tracking_token']
-        );
+        // The address was typed, not proven, and the tracking page shows the
+        // e-mails exchanged with it: the link therefore reaches whoever
+        // reads that mailbox, by the acknowledgement and by nothing else
+        // (issue #2024). One exception — a visitor signed in with that very
+        // address has already proven it.
+        if (AuthSession::isOwnAddress($booking->renterEmail)) {
+            if (!$acknowledged) {
+                FlashMessage::set(
+                    'warning',
+                    "Votre demande est bien enregistrée, mais l'e-mail portant votre lien de suivi n'a pas pu "
+                    . "partir. L'unité vous le renverra ; d'ici là, gardez cette page ouverte ou en favori."
+                );
+            }
+
+            return $this->redirect('/locations/suivi/' . $booking->id . '/' . $result['tracking_token']);
+        }
+
+        RequestReceipt::remember($booking, $acknowledged);
+
+        return $this->redirect('/locations/' . $asset->slug . '/demande/envoyee');
+    }
+
+    /**
+     * GET /locations/{slug}/demande/envoyee — the confirmation, after the
+     * redirect (issue #2024). It names the address the link was sent to and
+     * never the link itself. Without a receipt — a bookmark, another
+     * browser — there is nothing to confirm: back to the asset.
+     *
+     * @param array<string, string> $params
+     */
+    public function submitted(Request $request, array $params): Response
+    {
+        $asset = $this->publicAsset((string) ($params['slug'] ?? ''));
+        if ($asset === null) {
+            return new Response('Not Found', 404);
+        }
+
+        $receipt = RequestReceipt::read($asset->id);
+        if ($receipt === null) {
+            return $this->redirect('/locations/' . $asset->slug);
+        }
+
+        return $this->render('@rental/public/request_sent.html.twig', [
+            'asset' => $asset,
+            'receipt' => $receipt,
+            'breadcrumb_trail' => [
+                ['label' => $asset->name, 'url' => '/locations/' . $asset->slug],
+            ],
+        ]);
     }
 
     /**
@@ -1181,9 +1229,12 @@ class RentalRequestController extends AbstractController
      * committed, so each send is guarded independently: the renter's
      * acknowledgement failing is serious (it carries their only way back)
      * but is still not a reason to throw away a stored request.
+     *
+     * @return bool whether the acknowledgement left
      */
-    private function sendSubmissionEmails(RentalBooking $booking, RentalAsset $asset, string $trackingToken): void
+    private function sendSubmissionEmails(RentalBooking $booking, RentalAsset $asset, string $trackingToken): bool
     {
+        $acknowledged = true;
         try {
             $this->mailService->sendAcknowledgement(
                 $booking,
@@ -1192,14 +1243,12 @@ class RentalRequestController extends AbstractController
                 AuthSession::isAuthenticated()
             );
         } catch (\Throwable) {
-            FlashMessage::set(
-                'warning',
-                "Votre demande est bien enregistrée, mais l'email de confirmation n'a pas pu partir. "
-                . 'Conservez le lien de cette page.'
-            );
+            $acknowledged = false;
         }
 
         $this->notifyManagers($booking, $asset);
+
+        return $acknowledged;
     }
 
     /**
