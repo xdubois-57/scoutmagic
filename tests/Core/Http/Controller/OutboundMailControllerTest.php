@@ -1801,44 +1801,6 @@ class OutboundMailControllerTest extends TestCase
         $this->assertStringContainsString("Le nom public de 1 serveur(s) du tableau n'a pas encore", $body);
     }
 
-    /** The page reads; only the « Vérifier les enregistrements » action asks. */
-    public function testOnlyTheDnsCheckAsksForPublicNames(): void
-    {
-        $this->theSiteSendsFromTheFixturesDomain();
-        $this->settings->set('dkim_selector', 's2026');
-        $this->registerReading(\Core\Mail\Feedback\Dmarc\SourceNames::SETTING_KEY);
-        $lookup = new class implements \Core\Net\ReverseLookup {
-            /** @var list<string> */
-            public array $asked = [];
-
-            public function namesFor(string $address): ?array
-            {
-                $this->asked[] = $address;
-
-                return ['mail.hebergeur.example'];
-            }
-
-            public function addressesFor(string $host, bool $ipv6): ?array
-            {
-                return ['203.0.113.42'];
-            }
-        };
-        $arguments = $this->controllerArguments;
-        $arguments[] = $lookup;
-        $controller = new OutboundMailController(...$arguments);
-        $this->recordDmarcReport('google.com', 'r-ptr', [['203.0.113.42', 5, true]]);
-
-        $controller->dmarc($this->getRequest(), []);
-        $this->assertSame([], $lookup->asked, 'A render never resolves.');
-
-        $controller->checkDns($this->formRequest([]), []);
-        $this->assertSame(['203.0.113.42'], $lookup->asked);
-        $this->assertStringContainsString(
-            'mail.hebergeur.example',
-            (string) $controller->dmarc($this->getRequest(), [])->getBody()
-        );
-    }
-
     private const UNRECOGNISED_NOTICE = 'Des sources non reconnues envoient des messages authentifiés';
     private const FAILURE_NOTICE = 'Des messages échouent à DMARC';
 

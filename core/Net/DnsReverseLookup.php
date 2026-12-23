@@ -13,8 +13,8 @@ namespace Core\Net;
  * and nobody else: the addressed server itself is never contacted.
  *
  * **No timeout of its own**, like {@see DnsMxLookup}: only called from a
- * scheduled task or an explicit action, both checking a wall clock between
- * two lookups, never from a page render.
+ * scheduled task checking a wall clock between two lookups, never from a
+ * request — whoever holds the address decides how slowly its zone answers.
  */
 class DnsReverseLookup implements ReverseLookup
 {

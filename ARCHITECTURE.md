@@ -6149,9 +6149,12 @@ says so rather than guess.
 *`SourceNames` identifies and never recognises* (issue #2016). It keeps the
 reverse name of each listed server, only when that name's own zone answers
 with the same address: whoever holds an address writes its reverse zone, so
-an unconfirmed name is not shown. A daily task
-(`Task\ResolveDmarcSourceNamesHandler`, twenty seconds) and « Vérifier les
-enregistrements » (five) ask, never the page. A name stands thirty days, an
+an unconfirmed name is not shown. Only a daily task asks
+(`Task\ResolveDmarcSourceNamesHandler`, twenty seconds), never a request,
+« Vérifier les enregistrements » included: anybody can write a report naming
+an address whose zone they run, and `dns_get_record()` takes no timeout, so
+they would decide how long the request hangs. Addresses that failed last
+time are asked last. A name stands thirty days, an
 absence seven, a failure one.
 
 *`KnownSenders` renders a remembered reading and never a lookup*, which

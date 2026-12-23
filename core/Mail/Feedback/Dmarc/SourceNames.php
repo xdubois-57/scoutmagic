@@ -29,9 +29,11 @@ use Core\Service\DateInput;
  * says the name could not be confirmed.
  *
  * **The page renders a remembered reading and never a lookup of its own**,
- * like {@see KnownSenders} and {@see SpfCoverage}. The reading is taken by
- * a daily task ({@see Task\ResolveDmarcSourceNamesHandler}) and by the
- * « Vérifier les enregistrements » action, both under a time budget.
+ * like {@see KnownSenders} and {@see SpfCoverage}. **Unlike them, no button
+ * takes it either**: anybody can write a report naming an address whose
+ * reverse zone they run, and make its answer as slow as the resolver
+ * allows. Only a daily task asks
+ * ({@see Task\ResolveDmarcSourceNamesHandler}), under a time budget.
  */
 final class SourceNames
 {
@@ -114,8 +116,9 @@ final class SourceNames
      *
      * The clock is read before each question, since a resolver call takes no
      * timeout. An address the budget did not reach keeps the reading it had
-     * and is asked first-come the next time; an address no longer in the
-     * list is dropped.
+     * and is asked the next time; an address no longer in the list is
+     * dropped. The ones that failed last time go last, so a few addresses
+     * whose zone never answers cannot spend every run's budget.
      *
      * @param list<string> $addresses most important first
      * @return array{asked: int, named: int, failed: int, postponed: int}
@@ -133,7 +136,13 @@ final class SourceNames
         $counts = ['asked' => 0, 'named' => 0, 'failed' => 0, 'postponed' => 0];
         $readings = [];
 
-        foreach (array_slice($addresses, 0, self::MAX_ADDRESSES) as $address) {
+        $addresses = array_slice($addresses, 0, self::MAX_ADDRESSES);
+        $failedBefore = static fn(string $address): bool =>
+            ($known->readings[self::key($address) ?? '']['state'] ?? null) === self::FAILED;
+        // `usort()` is stable: within each half the caller's order stands.
+        usort($addresses, static fn(string $a, string $b): int => $failedBefore($a) <=> $failedBefore($b));
+
+        foreach ($addresses as $address) {
             $key = self::key($address);
             if ($key === null || isset($readings[$key])) {
                 continue;
@@ -231,8 +240,10 @@ final class SourceNames
         $key = self::key($address);
         $unanswered = false;
         foreach (array_slice($names, 0, self::MAX_NAMES_TRIED) as $name) {
+            // Out of time after a question was asked: this address is the
+            // slow one, and is filed as such rather than asked first again.
             if (microtime(true) >= $deadline) {
-                return null;
+                return ['state' => self::FAILED, 'name' => ''];
             }
 
             $answers = $lookup->addressesFor($name, str_contains($address, ':'));

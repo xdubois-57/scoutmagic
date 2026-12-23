@@ -829,8 +829,7 @@ $settingService->register(
     58
 );
 // The public DNS names of the servers the DMARC reports list (issue #2016),
-// kept by a daily task and by « Vérifier les enregistrements », so the page
-// never resolves anything itself.
+// kept by a daily task alone, so no request ever resolves them.
 $settingService->register(
     \Core\Mail\Feedback\Dmarc\SourceNames::SETTING_KEY,
     '',
@@ -9819,10 +9818,7 @@ $frontController->registerController(
             $mailProviderDirectory,
             $journalService,
             $userAccountRepo
-        ),
-        // The public names of the servers the DMARC reports list (issue
-        // #2016), asked only by « Vérifier les enregistrements ».
-        new \Core\Net\DnsReverseLookup()
+        )
     )
 );
 

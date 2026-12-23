@@ -155,6 +155,33 @@ final class SourceNamesTest extends TestCase
         $this->assertReading(null, null, '2027-02-01 08:00:00');
     }
 
+    /** Addresses whose zone never answers must not be first in line every day. */
+    public function testTheOnesThatFailedAreAskedLast(): void
+    {
+        $this->refresh(new ScriptedReverseLookup(['203.0.113.1' => null], []), ['203.0.113.1']);
+        $next = new ScriptedReverseLookup([], []);
+
+        $this->refresh($next, ['203.0.113.1', '203.0.113.2', '203.0.113.3'], '2026-12-03 08:00:00');
+
+        $this->assertSame(['203.0.113.2', '203.0.113.3', '203.0.113.1'], $next->asked);
+    }
+
+    /** An answer that ate the whole budget is filed as a failure, not asked first again. */
+    public function testAnAnswerThatOutlastsTheBudgetIsAFailure(): void
+    {
+        $slow = $this->createStub(\Core\Net\ReverseLookup::class);
+        $slow->method('namesFor')->willReturnCallback(static function (): array {
+            usleep(60_000);
+
+            return ['lent.example'];
+        });
+
+        $counts = SourceNames::refresh($this->settings, [self::IP, '203.0.113.43'], $slow, 0.05);
+
+        $this->assertSame(['asked' => 1, 'named' => 0, 'failed' => 1, 'postponed' => 1], $counts);
+        $this->assertSame(SourceNames::FAILED, SourceNames::remembered($this->settings)->stateFor(self::IP));
+    }
+
     public function testAPrivateAddressIsNeverAsked(): void
     {
         $lookup = new ScriptedReverseLookup([], []);

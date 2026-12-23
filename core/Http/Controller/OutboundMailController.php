@@ -129,9 +129,6 @@ class OutboundMailController extends AbstractController
     private const DMARC_SOURCES_SHOWN = 200;
     private const DMARC_REPORTS_SHOWN = 50;
 
-    /** How long « Vérifier les enregistrements » may spend on the public names of the servers. */
-    private const SOURCE_NAMES_BUDGET_SECONDS = 5.0;
-
     public const PROBE_URL = '/config/courrier-sortant/sonde';
     public const PROBE_SEND_URL = '/config/courrier-sortant/sonde/envoi';
     public const PROBE_VERDICT_URL = '/config/courrier-sortant/sonde/verdict';
@@ -238,13 +235,7 @@ class OutboundMailController extends AbstractController
          * without a table behind it: the page then shows the three chains
          * and says the exceptions cannot be read, rather than erroring.
          */
-        private ?RoutingExceptions $routingExceptions = null,
-        /**
-         * Who runs the servers the DMARC reports list (issue #2016), asked
-         * only by « Vérifier les enregistrements ». Null asks nothing: the
-         * daily task still does.
-         */
-        private ?\Core\Net\ReverseLookup $reverseLookup = null
+        private ?RoutingExceptions $routingExceptions = null
     ) {
     }
 
@@ -2482,25 +2473,6 @@ class OutboundMailController extends AbstractController
             // As above: the previous reading still places what it placed,
             // and dropping it would lose « déclarée dans votre SPF » on the
             // next page.
-        }
-
-        // **And the public names of the servers the reports list** (issue
-        // #2016). A daily task keeps them; this only spares somebody who
-        // just pressed the button a day's wait, on a budget short enough
-        // not to be noticed. What it does not reach, the task does.
-        if ($this->reverseLookup !== null && $this->dmarc !== null) {
-            try {
-                $since = (new \DateTimeImmutable())->sub(new \DateInterval(self::DMARC_WINDOW));
-                \Core\Mail\Feedback\Dmarc\SourceNames::refresh(
-                    $this->settings,
-                    array_column($this->dmarc->sourcesSince($since, self::DMARC_SOURCES_SHOWN), 'source_ip'),
-                    $this->reverseLookup,
-                    self::SOURCE_NAMES_BUDGET_SECONDS
-                );
-            } catch (\Throwable) {
-                // The names are an aid to reading; the check that was asked
-                // for is done.
-            }
         }
 
         return $this->redirect(self::AUTHENTICATION_URL);
