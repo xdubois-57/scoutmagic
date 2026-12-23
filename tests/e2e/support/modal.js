@@ -80,8 +80,11 @@ async function arm(page) {
  * A click that lands before bootstrap.bundle.min.js has run does nothing
  * on a `data-bs-toggle` trigger, and a page script that builds its modal
  * does so only once the bundle is there too; either way the gesture waits
- * for the library first. It must therefore start from a page of the site
- * that has loaded, which every caller does.
+ * for the library first. It also waits for the current page to have
+ * loaded: the page's own scripts come after the library, and a dialog
+ * opened in that gap is Bootstrap's alone — its form unwired, so sending it
+ * posted nothing where the script would have refused in place (issue #1941).
+ * It must therefore start from a page of the site.
  *
  * @param {import('@playwright/test').Page} page
  * @param {string} modalId the modal's id, without its `#`
@@ -90,6 +93,7 @@ async function arm(page) {
  * @returns {Promise<import('@playwright/test').Locator>} the modal, open
  */
 export async function openModal(page, modalId, gesture) {
+    await page.waitForLoadState('load');
     await page.waitForFunction(() => typeof (/** @type {any} */ (window)).bootstrap !== 'undefined');
     await arm(page);
 
