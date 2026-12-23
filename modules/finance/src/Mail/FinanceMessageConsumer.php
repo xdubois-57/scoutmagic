@@ -263,11 +263,13 @@ class FinanceMessageConsumer implements
             return;
         }
 
+        // Keyed on the reference: the notifier tells each treasurer only of
+        // the accounts « Courrier à trier » would show them (#2015).
         $labels = [];
         foreach ($candidates as $candidate) {
             $label = $this->describeReference($candidate->businessReference);
-            if ($label !== null && !in_array($label, $labels, true)) {
-                $labels[] = $label;
+            if ($label !== null) {
+                $labels[$candidate->businessReference] = $label;
             }
         }
 

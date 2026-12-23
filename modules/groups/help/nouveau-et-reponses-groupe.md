@@ -35,6 +35,11 @@ qui s'affiche, et « Message sans texte. » pour un message sans texte ni
 sondage (une photo seule, par exemple). Un contenu masqué par des
 signalements n'est jamais cité. Le lien ouvre directement le message.
 
+Elle va à chaque compte des membres du groupe : celui de l'adresse Desk
+et celui de chaque adresse personnelle confirmée, sauf le compte qui a
+écrit. Une mention prévient de même chaque compte de la personne citée.
+Une réaction, elle, ne prévient que le compte qui a écrit le message.
+
 ## Qui est prévenu d'une réponse
 
 Quand quelqu'un répond à un message, sont prévenus l'auteur du message

@@ -15,6 +15,7 @@ use Core\Mail\MailService;
 use Core\Mail\Template\EmailTemplateRenderer;
 use Core\Member\MemberProfile;
 use Core\Member\MemberAccountResolver;
+use Core\Member\SectionAccountRepository;
 use Core\Member\MemberService;
 use Core\Notification\NotificationService;
 use Core\Security\UserAccountRepository;
@@ -70,7 +71,8 @@ class RedirectService
         private JournalService $journalService,
         private EmailTemplateRenderer $emailTemplateRenderer,
         private ?NotificationService $notificationService,
-        private MemberAccountResolver $memberAccounts
+        private MemberAccountResolver $memberAccounts,
+        private SectionAccountRepository $cadreAccounts
     ) {
     }
 
@@ -561,6 +563,14 @@ class RedirectService
      * people who can act on the planning or the operator — by email, and
      * by notification for those who follow the site on their phone.
      *
+     * The two channels do not ask the same question (#2015). The e-mail is a
+     * business message sent to the address of each account the Desk record
+     * names, and keeps that list. The notification is for the chefs as
+     * MEMBERS, so it reaches every account of theirs — the Desk address's
+     * and each confirmed secondary address's
+     * (SectionAccountRepository::cadreAccountIds()). A super-administrator
+     * is told as the one account that holds the status.
+     *
      * Best-effort for the caller, which has already journaled the failure
      * and is about to report it: an alert that cannot be sent must never
      * mask it. But not silent — an alert nobody received is itself worth a
@@ -574,13 +584,34 @@ class RedirectService
         string $notificationBody = "Le numéro SOS n'a pas pu être redirigé vers la personne de garde. "
             . 'Vérifiez la redirection.'
     ): void {
+        // Two lookups, each on its own: the notification audience reads
+        // member_emails, which the e-mail list never needed, so a failure
+        // there must not cost the chefs the e-mail they would have had.
+        $lookupFailed = false;
         try {
             $accountIds = $this->userAccountRepository->findStaffAndSuperAdminIds([$scoutYearId], ['admin']);
         } catch (\Throwable $e) {
             $this->logAlertFailure('recipients', $e);
+            $accountIds = [];
+            $lookupFailed = true;
+        }
+        $notifiedIds = [];
+        if ($this->notificationService !== null) {
+            try {
+                $notifiedIds = $this->cadreAccounts->cadreAccountIds([$scoutYearId], ['admin']);
+            } catch (\Throwable $e) {
+                if (!$lookupFailed) {
+                    // One line per alert: a database that is down fails both.
+                    $this->logAlertFailure('recipients', $e);
+                }
+                $lookupFailed = true;
+            }
+        }
+        if ($accountIds === [] && $notifiedIds === [] && $lookupFailed) {
+            // Already journaled above; « nobody to tell » would be untrue.
             return;
         }
-        if ($accountIds === []) {
+        if ($accountIds === [] && $notifiedIds === []) {
             $this->journalService->log(
                 'sos_staff',
                 'admin_alert_skipped',
@@ -619,7 +650,7 @@ class RedirectService
             $this->logAlertFailure('email', $e);
         }
 
-        if ($this->notificationService === null) {
+        if ($this->notificationService === null || $notifiedIds === []) {
             return;
         }
         try {
@@ -627,7 +658,7 @@ class RedirectService
             // screen, and the provider's text can carry a phone number.
             $this->notificationService->dispatch(
                 self::TYPE_REDIRECT_FAILED,
-                array_map(static fn(int $id): array => ['userAccountId' => $id, 'memberId' => null], $accountIds),
+                array_map(static fn(int $id): array => ['userAccountId' => $id, 'memberId' => null], $notifiedIds),
                 ['title' => $notificationTitle, 'body' => $notificationBody, 'url' => '/admin/sos']
             );
         } catch (\Throwable $e) {

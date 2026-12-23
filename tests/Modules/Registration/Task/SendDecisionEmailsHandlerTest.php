@@ -65,8 +65,8 @@ class SendDecisionEmailsHandlerTest extends TestCase
     private int $temporaryRefusals = 0;
     private int $notificationFailures = 0;
     private int $deferralBypasses = 0;
-    /** @var list<array{years: array, roles: array}> */
-    private array $recipientQueries = [];
+    /** @var list<int> every account of the year's chef d'unité, Desk first */
+    private array $unitLeaderAccountIds = [];
     /** @var list<array{type: string, recipients: array, payload: array}> */
     private array $alerts = [];
 
@@ -119,12 +119,6 @@ class SendDecisionEmailsHandlerTest extends TestCase
             $this->alerts[] = ['type' => $type, 'recipients' => $recipients, 'payload' => $payload];
         });
         $accounts = $this->createStub(UserAccountRepository::class);
-        $accounts->method('findStaffAndSuperAdminIds')->willReturnCallback(
-            function (array $years, array $roles): array {
-                $this->recipientQueries[] = ['years' => $years, 'roles' => $roles];
-                return [9];
-            }
-        );
         $this->context = new TaskContext(
             Connection::withPdo($this->pdo),
             $encryption,
@@ -136,6 +130,7 @@ class SendDecisionEmailsHandlerTest extends TestCase
             $notifications
         );
         $this->yearId = RegistrationTestHelper::insertScoutYear($this->pdo, '2027-2028', '2027-09-01', '2028-08-31');
+        $this->unitLeaderAccountIds = $this->unitLeaderAccounts($encryption);
     }
 
     // ── The due date ────────────────────────────────────────────────────
@@ -577,7 +572,10 @@ class SendDecisionEmailsHandlerTest extends TestCase
         $this->assertSame(['failed', 'failed', 'failed'], $this->states($request->id));
         $this->assertSame([[
             'type' => 'registration.decision_email_failed',
-            'recipients' => [['userAccountId' => 9, 'memberId' => null]],
+            'recipients' => [
+                ['userAccountId' => $this->unitLeaderAccountIds[0], 'memberId' => null],
+                ['userAccountId' => $this->unitLeaderAccountIds[1], 'memberId' => null],
+            ],
             'payload' => [
                 'title' => 'E-mail de décision à vérifier',
                 'body' => 'Un e-mail de décision nécessite une intervention. '
@@ -594,7 +592,6 @@ class SendDecisionEmailsHandlerTest extends TestCase
         $this->runAt('2027-01-12 08:00:00');
         $this->assertCount(1, $this->alerts);
         $this->assertCount(3, $this->emails->findForRequest($request->id));
-        $this->assertSame([['years' => [$this->yearId], 'roles' => ['admin']]], $this->recipientQueries);
     }
 
     public function testAPermanentFailureNotifiesWithoutAutomaticRetry(): void
@@ -967,5 +964,41 @@ class SendDecisionEmailsHandlerTest extends TestCase
         });
 
         return $mail;
+    }
+
+    /**
+     * The year's chef d'unité, who signs in by the Desk address and by a
+     * confirmed secondary address: both accounts are told (#2015). A chef
+     * of an animateur's role, or of another year, is not.
+     *
+     * @return list<int> the Desk account, then the secondary one
+     */
+    private function unitLeaderAccounts(EncryptionService $encryption): array
+    {
+        $this->pdo->prepare('INSERT INTO functions (desk_code, label, role) VALUES (?, ?, ?)')
+            ->execute(['CU', "Chef d'unité", 'admin']);
+        $functionId = (int) $this->pdo->lastInsertId();
+        $this->pdo->prepare('INSERT INTO members (desk_id) VALUES (?)')->execute(['CU-1']);
+        $memberId = (int) $this->pdo->lastInsertId();
+        $this->pdo->prepare(
+            'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted,
+                                       email_blind_index, is_active)
+             VALUES (?, ?, ?, ?, ?, 1)'
+        )->execute([
+            $memberId,
+            $this->yearId,
+            $encryption->encrypt('Akela', 'member_years.first_name'),
+            $encryption->encrypt('Martin', 'member_years.last_name'),
+            $encryption->blindIndex('cu@unite.be', 'email'),
+        ]);
+        $memberYearId = (int) $this->pdo->lastInsertId();
+        $this->pdo->prepare(
+            'INSERT INTO member_functions (member_year_id, function_id, is_main_function) VALUES (?, ?, 1)'
+        )->execute([$memberYearId, $functionId]);
+        (new \Core\Member\MemberEmailRepository($this->pdo, $encryption))
+            ->create($memberId, 'cu.perso@unite.be', 'manual', 'valid', null, null);
+        $accounts = new UserAccountRepository($this->pdo, $encryption);
+
+        return [$accounts->create('cu@unite.be')->id, $accounts->create('cu.perso@unite.be')->id];
     }
 }

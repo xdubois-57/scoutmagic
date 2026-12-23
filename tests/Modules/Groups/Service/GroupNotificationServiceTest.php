@@ -450,7 +450,7 @@ class GroupNotificationServiceTest extends TestCase
             $this->recipientsOf('groups.post_published')
         );
 
-        $this->pdo->exec('DELETE FROM notifications');
+        $this->pdo->prepare('DELETE FROM notifications')->execute();
         $post = $this->postBy(['account' => $f['teen'], 'member' => $f['child']]);
         $this->realService()->postPublished($this->group(), $post, $this->yearId);
         $this->assertSame(
@@ -469,7 +469,7 @@ class GroupNotificationServiceTest extends TestCase
         );
         $this->assertSame($this->sorted([$f['parent'], $f['teen']]), $this->recipientsOf('groups.mentioned'));
 
-        $this->pdo->exec('DELETE FROM notifications');
+        $this->pdo->prepare('DELETE FROM notifications')->execute();
         $this->realService()->mentioned(
             $this->group(), 1, [$f['child']], 'Je me cite @Théo', false, $f['teen'], $this->yearId
         );
@@ -492,8 +492,8 @@ class GroupNotificationServiceTest extends TestCase
         $this->realService()->reactionOnReply($this->group(), $post, $reply, $reactor, $this->yearId);
         $this->assertSame([$f['teen'], $f['teen']], $this->recipientsOf('groups.reaction_received'));
 
-        $this->pdo->exec('DELETE FROM notifications');
-        $this->pdo->exec("UPDATE member_emails SET status = 'inactive'");
+        $this->pdo->prepare('DELETE FROM notifications')->execute();
+        $this->pdo->prepare('UPDATE member_emails SET status = ?')->execute(['inactive']);
         $later = $this->postBy(['account' => $f['teen'], 'member' => $f['child']]);
         $this->realService()->reactionOnPost($this->group(), $later, $reactor, $this->yearId);
         $this->assertSame([], $this->recipientsOf('groups.reaction_received'));

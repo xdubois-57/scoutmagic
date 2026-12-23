@@ -199,7 +199,8 @@ final class SosTaskServices
             // built without the notification stack still applies the
             // redirection and simply tells nobody about it.
             $context->notifications,
-            new MemberAccountResolver($memberYearRepository, $memberEmails, $context->userAccounts)
+            new MemberAccountResolver($memberYearRepository, $memberEmails, $context->userAccounts),
+            new \Core\Member\SectionAccountRepository($pdo)
         );
 
         $onCallService = new OnCallService(

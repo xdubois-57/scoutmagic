@@ -8,8 +8,8 @@ declare(strict_types=1);
 namespace Modules\Registration\Service;
 
 use Core\Journal\JournalService;
+use Core\Member\SectionAccountRepository;
 use Core\Notification\NotificationService;
-use Core\Security\UserAccountRepository;
 use Modules\Registration\Repository\DecisionEmail;
 use Modules\Registration\Repository\DecisionEmailRepository;
 
@@ -21,7 +21,7 @@ final class DecisionEmailRecoveryService
     public function __construct(
         private DecisionEmailRepository $repository,
         private DecisionEmailService $emails,
-        private UserAccountRepository $accounts,
+        private SectionAccountRepository $cadreAccounts,
         private ?NotificationService $notifications,
         private JournalService $journal
     ) {
@@ -95,7 +95,10 @@ final class DecisionEmailRecoveryService
         }
         $recipients = array_map(
             static fn(int $id): array => ['userAccountId' => $id, 'memberId' => null],
-            $this->accounts->findStaffAndSuperAdminIds([$request['scout_year_id']], ['admin'])
+            // Every account of each chef d'unité — Desk and confirmed
+            // secondary addresses — and each super-administrator's own
+            // (#2015): the chefs are told as members, not as one address.
+            $this->cadreAccounts->cadreAccountIds([(int) $request['scout_year_id']], ['admin'])
         );
         if ($recipients === []) {
             return false;

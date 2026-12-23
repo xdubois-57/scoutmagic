@@ -234,7 +234,14 @@ class UserAccountRepository
 
     /**
      * Everyone who sees every section: the cadres of the years concerned,
-     * and the super-administrators.
+     * and the super-administrators — by the Desk address of each cadre's
+     * record ONLY.
+     *
+     * Not who is NOTIFIED (#2015): a cadre who signs in by a confirmed
+     * secondary address is missing here. A notification asks
+     * Core\Member\SectionAccountRepository::cadreAccountIds(). This list is
+     * for a direct business e-mail sent to the Desk record's addresses
+     * (the SOS admin alert), which keeps its recipients.
      *
      * @param int[] $scoutYearIds
      * @param list<string> $roles the confirmed function roles that count as "sees everything"
