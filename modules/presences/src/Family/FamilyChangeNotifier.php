@@ -121,8 +121,11 @@ class FamilyChangeNotifier
      * the address on their record of that year, and each one
      * Core\Member\MemberAccountResolver finds for them (current Desk
      * address, confirmed secondary addresses) — each still asked, by its
-     * own address, whether it staffs the section, so an address that is not
-     * the animateur's own (a parent's on their record) is told nothing. An
+     * own address, whether it staffs the section that year, the check its
+     * own presence screens make. That check accepts any address leading
+     * back to the animateur's record, so the Desk address of a young
+     * animateur, often a parent's, is told: it is one of the member's
+     * accounts, and an account leading to no animateur is told nothing. An
      * animateur with no account, or a deactivated one, is no recipient: there is
      * nobody to deliver to, and NotificationService::dispatch() would drop
      * a deactivated account silently — the page would then tell the family
