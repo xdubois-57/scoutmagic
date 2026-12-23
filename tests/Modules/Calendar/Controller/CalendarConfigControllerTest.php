@@ -453,6 +453,25 @@ class CalendarConfigControllerTest extends TestCase
         $this->assertStringNotContainsString('value="admin"', $this->visibilitySelect($calendar->id));
     }
 
+    /**
+     * Staff d'U is a section, and its staff are the chefs d'unité: reserving
+     * its calendar to them hides nothing from anybody who would still get it.
+     */
+    public function testTheStaffDUniteCalendarCanBeReservedToTheChefsDUnite(): void
+    {
+        $sectionId = $this->createSection('STAFFDU', "Staff d'U");
+        $this->calendarService->ensureSectionCalendars();
+        $calendar = $this->calendarRepository->findBySectionId($sectionId);
+
+        $select = $this->visibilitySelect($calendar->id);
+        $this->assertStringContainsString('value="admin"', $select);
+        $this->assertStringNotContainsString('disabled', $select);
+
+        $this->assertSame(200, $this->postVisibility($calendar->id, 'admin')->getStatusCode());
+        $this->assertSame('admin', $this->calendarRepository->findById($calendar->id)->visibility);
+        $this->assertStringNotContainsString('disabled', $this->visibilitySelect($calendar->id));
+    }
+
     public function testACalendarWithoutASectionStillOffersTheChefsDUnite(): void
     {
         $calendar = $this->calendarService->addCalendar('Staff', 'chief');

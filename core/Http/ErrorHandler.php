@@ -198,14 +198,14 @@ final class ErrorHandler
     public static function handleThrowable(\Throwable $e): void
     {
         // FIRST, and unconditionally: the destination that needs nothing
-        // else to be working. getTraceAsString() is admissible here: this
-        // goes to a file the server operator owns, never to a page or a
-        // database row — and the entry points keep the arguments out of it
-        // (zend.exception_ignore_args, issue #2020).
+        // else to be working. sanitizeTrace() even here: this file is copied
+        // into support bundles, and a host that freezes
+        // zend.exception_ignore_args would make the entry points' ini_set()
+        // fail in silence (issue #2020).
         error_log(
             'Uncaught ' . $e::class . ': ' . $e->getMessage()
             . ' in ' . $e->getFile() . ':' . $e->getLine()
-            . "\n" . $e->getTraceAsString()
+            . "\n" . implode("\n", self::sanitizeTrace($e))
         );
 
         self::writeToJournal($e);

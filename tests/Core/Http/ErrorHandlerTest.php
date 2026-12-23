@@ -53,6 +53,35 @@ class ErrorHandlerTest extends TestCase
         $this->assertStringContainsString('needle-in-the-log', (string) file_get_contents($this->logFile));
     }
 
+    /**
+     * The server log is copied into support bundles. It carries no call
+     * argument even when the host would keep them in the exception.
+     */
+    public function testTheServerLogCarriesNoCallArgument(): void
+    {
+        // Both forced: a host may keep the arguments, and show their strings.
+        ini_set('zend.exception_ignore_args', '0');
+        ini_set('zend.exception_string_param_max_len', '64');
+        ErrorHandler::register(false);
+        $throw = static function (string $secret): never {
+            throw new \RuntimeException('boom');
+        };
+
+        try {
+            $throw('cle-factice');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('cle-factice', var_export($e->getTrace()[0]['args'], true));
+            ob_start();
+            ErrorHandler::handleThrowable($e);
+            ob_end_clean();
+        }
+
+        $log = (string) file_get_contents($this->logFile);
+        $this->assertStringContainsString('boom', $log);
+        $this->assertStringContainsString('{closure', $log);
+        $this->assertStringNotContainsString('cle-factice', $log);
+    }
+
     public function testRegisterForcesDisplayErrorsOffInProduction(): void
     {
         ErrorHandler::register(false);
