@@ -8,6 +8,9 @@ declare(strict_types=1);
 
 namespace Modules\Camps\Service;
 
+use Core\Import\MemberYearRepository;
+use Core\Member\MemberAccountResolver;
+use Core\Member\MemberEmailRepository;
 use Core\Member\MemberProfile;
 use Core\Member\SectionService;
 use Core\Member\UnitStaffSectionService;
@@ -148,15 +151,51 @@ class ReviewNotificationService
     }
 
     /**
-     * Turns member profiles into notification recipients by matching
-     * their e-mail's blind index against user_accounts — an animator with
-     * no account on this site simply is not a recipient, which is the
-     * honest outcome rather than a silent failure.
+     * Turns member profiles into notification recipients: an animator is a
+     * MEMBER, so every account of theirs is told (#2015) — the account of
+     * the address their profile of the stay's year carries, and every
+     * account Core\Member\MemberAccountResolver finds for them (their
+     * current Desk address, each confirmed secondary address). Each account
+     * once, however many animators it is linked to. An animator with no
+     * account on this site simply is not a recipient, which is the honest
+     * outcome rather than a silent failure.
      *
      * @param array<int, MemberProfile> $profiles
      * @return array<int, array{userAccountId: int, memberId: ?int}>
      */
     private function toRecipients(array $profiles): array
+    {
+        $recipients = [];
+        foreach ($this->yearAccounts($profiles) as $recipient) {
+            $recipients[$recipient['userAccountId']] ??= $recipient;
+        }
+        $accountsByMember = $this->memberAccounts()->accountIdsForMembers(array_keys($profiles));
+        foreach ($accountsByMember as $memberId => $accountIds) {
+            foreach ($accountIds as $accountId) {
+                $recipients[$accountId] ??= ['userAccountId' => $accountId, 'memberId' => $memberId];
+            }
+        }
+
+        return array_values($recipients);
+    }
+
+    private function memberAccounts(): MemberAccountResolver
+    {
+        return new MemberAccountResolver(
+            new MemberYearRepository($this->pdo),
+            new MemberEmailRepository($this->pdo, $this->encryption),
+            $this->userAccounts
+        );
+    }
+
+    /**
+     * The account behind the address each profile of the stay's year
+     * carries.
+     *
+     * @param array<int, MemberProfile> $profiles
+     * @return list<array{userAccountId: int, memberId: ?int}>
+     */
+    private function yearAccounts(array $profiles): array
     {
         $byIndex = [];
         foreach ($profiles as $profile) {

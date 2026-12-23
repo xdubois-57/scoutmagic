@@ -848,6 +848,11 @@ function scoutmagicBootstrapScheduler(
                             new \Core\Badge\BadgeRepository($pdo),
                             new \Core\Badge\MemberBadgeRepository($pdo),
                             $userAccountRepo,
+                            new \Core\Member\MemberAccountResolver(
+                                new \Core\Import\MemberYearRepository($pdo),
+                                new \Core\Member\MemberEmailRepository($pdo, $encryptionService),
+                                $userAccountRepo
+                            ),
                             $financeScoutYearId
                         ),
                         // The other silence on this path: the bytes were

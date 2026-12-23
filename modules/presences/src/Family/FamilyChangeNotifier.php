@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Presences\Family;
 
+use Core\Member\MemberAccountResolver;
 use Core\Member\SectionService;
 use Core\Member\SectionStaffAuthorizationService;
 use Core\Notification\NotificationService;
@@ -66,7 +67,8 @@ class FamilyChangeNotifier
         private SectionService $sections,
         private SectionStaffAuthorizationService $staffAuthorization,
         private UserAccountRepository $accounts,
-        private EncryptionService $encryption
+        private EncryptionService $encryption,
+        private MemberAccountResolver $memberAccounts
     ) {
     }
 
@@ -115,7 +117,13 @@ class FamilyChangeNotifier
 
     /**
      * The accounts of the section's animateurs at that year. An animateur
-     * with no account, or a deactivated one, is no recipient: there is
+     * is a MEMBER, so every account of theirs is told (#2015): the one of
+     * the address on their record of that year, and each one
+     * Core\Member\MemberAccountResolver finds for them (current Desk
+     * address, confirmed secondary addresses) — each still asked, by its
+     * own address, whether it staffs the section, so an address that is not
+     * the animateur's own (a parent's on their record) is told nothing. An
+     * animateur with no account, or a deactivated one, is no recipient: there is
      * nobody to deliver to, and NotificationService::dispatch() would drop
      * a deactivated account silently — the page would then tell the family
      * the staff was notified when nobody was.
@@ -125,31 +133,46 @@ class FamilyChangeNotifier
     public function recipients(int $sectionId, int $scoutYearId): array
     {
         $byIndex = [];
+        $memberIds = [];
         foreach ($this->sections->getSectionStaff($sectionId, $scoutYearId) as $profile) {
+            $memberIds[] = $profile->memberId;
             $email = trim((string) $profile->email);
-            if (
-                $email === ''
-                || !in_array($sectionId, $this->staffAuthorization->ownStaffedSectionIds($email, $scoutYearId), true)
-            ) {
-                continue;
+            if ($email !== '') {
+                // Purpose 'email': the one user_accounts.email_blind_index
+                // is stored under (issue #1683).
+                $byIndex[$this->encryption->blindIndex(mb_strtolower($email), 'email')] = $profile->memberId;
             }
-            // Purpose 'email': the one user_accounts.email_blind_index is
-            // stored under (issue #1683).
-            $byIndex[$this->encryption->blindIndex(mb_strtolower($email), 'email')] = $profile->memberId;
         }
-        if ($byIndex === []) {
-            return [];
+
+        /** @var array<int, int> $candidates account id => the animateur it is reached through */
+        $candidates = [];
+        foreach ($byIndex !== [] ? $this->accounts->findIdsByBlindIndexes(array_keys($byIndex)) : [] as $index => $id) {
+            $candidates[$id] ??= $byIndex[$index];
+        }
+        foreach ($this->memberAccounts->accountIdsForMembers($memberIds) as $memberId => $accountIds) {
+            foreach ($accountIds as $accountId) {
+                $candidates[$accountId] ??= $memberId;
+            }
         }
 
         $recipients = [];
-        foreach ($this->accounts->findIdsByBlindIndexes(array_keys($byIndex)) as $index => $accountId) {
-            if (isset($recipients[$accountId]) || $this->accounts->findById($accountId)?->isActive !== true) {
+        foreach ($candidates as $accountId => $memberId) {
+            $account = $this->accounts->findById($accountId);
+            if (
+                $account === null
+                || !$account->isActive
+                || !in_array(
+                    $sectionId,
+                    $this->staffAuthorization->ownStaffedSectionIds($account->email, $scoutYearId),
+                    true
+                )
+            ) {
                 continue;
             }
-            $recipients[$accountId] = ['userAccountId' => $accountId, 'memberId' => $byIndex[$index] ?? null];
+            $recipients[] = ['userAccountId' => $accountId, 'memberId' => $memberId];
         }
 
-        return array_values($recipients);
+        return $recipients;
     }
 
     /**

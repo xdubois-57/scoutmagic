@@ -8794,7 +8794,8 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
         $sectionService,
         $sectionStaffAuthorizationService,
         $userAccountRepo,
-        $encryptionService
+        $encryptionService,
+        $memberAccountResolver
     );
     $presenceFamilyAbsenceService = new \Modules\Presences\Family\FamilyAbsenceService(
         $memberService,
@@ -8997,7 +8998,8 @@ if ($isEnabled('sos_staff')) {
         $journalService,
         $emailTemplateRenderer,
         $notificationService,
-        $memberAccountResolver
+        $memberAccountResolver,
+        new \Core\Member\SectionAccountRepository($pdo)
     );
 
     $frontController->registerController(
@@ -10096,6 +10098,7 @@ if ($isEnabled('finance')) {
                         $badgeRepository,
                         $memberBadgeRepository,
                         $userAccountRepo,
+                        $memberAccountResolver,
                         $authorizationScoutYear->id
                     ),
                     // The other silence on this path, and the one the

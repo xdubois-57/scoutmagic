@@ -18,6 +18,7 @@ use Core\Journal\JournalService;
 use Core\Mail\MailException;
 use Core\Mail\MailService;
 use Core\Member\MemberAccountResolver;
+use Core\Member\SectionAccountRepository;
 use Core\Member\MemberEmailRepository;
 use Core\Member\MemberService;
 use Core\Member\Repository\MemberProfileRepository;
@@ -148,6 +149,7 @@ final class HandoverNotificationFlowTest extends TestCase
             $this->accounts, $mail, $journal,
             EmailTemplateRendererFactory::shippedOnlyForModule(TestTwig::create(['sos_staff']), 'sos_staff'),
             $notifications, new MemberAccountResolver($memberYears, $this->memberEmails, $this->accounts),
+            new SectionAccountRepository($this->pdo),
         );
     }
 

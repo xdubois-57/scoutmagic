@@ -13,6 +13,7 @@ use Core\Mail\Template\EmailTemplateOverrideRepository;
 use Core\Mail\Template\EmailTemplateRegistry;
 use Core\Mail\Template\EmailTemplateRenderer;
 use Core\Member\MemberAccountResolver;
+use Core\Member\SectionAccountRepository;
 use Core\Member\MemberService;
 use Core\Module\ModuleManifest;
 use Core\Notification\NotificationPreferenceRepository;
@@ -172,7 +173,8 @@ final class RedirectServiceAlertFailureTest extends TestCase
             $renderer
                 ?? EmailTemplateRendererFactory::shippedOnlyForModule(TestTwig::create(['sos_staff']), 'sos_staff'),
             $notifications,
-            $this->createStub(MemberAccountResolver::class)
+            $this->createStub(MemberAccountResolver::class),
+            new SectionAccountRepository($this->pdo)
         );
     }
 

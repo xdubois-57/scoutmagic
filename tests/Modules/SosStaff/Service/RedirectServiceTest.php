@@ -10,6 +10,7 @@ use Core\Mail\MailService;
 use Core\Member\MemberFunctionInfo;
 use Core\Member\MemberProfile;
 use Core\Member\MemberAccountResolver;
+use Core\Member\SectionAccountRepository;
 use Core\Member\MemberService;
 use Core\Notification\NotificationService;
 use Core\Security\UserAccount;
@@ -71,9 +72,29 @@ class RedirectServiceTest extends TestCase
             $this->journalService,
             EmailTemplateRendererFactory::shippedOnlyForModule($this->twig, 'sos_staff'),
             $notifications ?? $this->notificationService,
-            $this->memberAccounts
+            $this->memberAccounts,
+            $this->cadres()
         );
     }
+
+    /**
+     * The notification's audience, answered as the e-mail's by default so a
+     * test that sets one list states both; a test about the two lists
+     * differing (#2015) sets $this->cadreIds.
+     */
+    private function cadres(): SectionAccountRepository
+    {
+        $cadres = $this->createStub(SectionAccountRepository::class);
+        $cadres->method('cadreAccountIds')->willReturnCallback(
+            fn(array $years, array $roles): array => $this->cadreIds
+                ?? $this->userAccountRepository->findStaffAndSuperAdminIds($years, $roles)
+        );
+
+        return $cadres;
+    }
+
+    /** @var list<int>|null */
+    private ?array $cadreIds = null;
 
     private function profile(int $memberId, string $displayName, ?string $mobile, ?string $email): MemberProfile
     {
@@ -616,6 +637,39 @@ class RedirectServiceTest extends TestCase
     }
 
     /**
+     * The e-mail is a business message to the address each account the
+     * Desk record names, and keeps that list; the notification is for the
+     * chefs as members, and reaches every account of theirs — a chef who
+     * signs in by a confirmed secondary address included (#2015).
+     */
+    public function testTheNotificationReachesEveryAccountOfTheChefsWhileTheEmailKeepsItsList(): void
+    {
+        $this->providerConfigService->method('getActiveProvider')->willReturn(null);
+        $this->userAccountRepository->method('findStaffAndSuperAdminIds')->willReturn([1]);
+        $this->cadreIds = [1, 7];
+        $this->userAccountRepository->method('findById')
+            ->willReturn(new UserAccount(1, 'chef@test.be', null, null, null, false, null));
+        $sentTo = [];
+        $this->mailService->method('send')->willReturnCallback(
+            static function (string $to) use (&$sentTo): void {
+                $sentTo[] = $to;
+            }
+        );
+        $this->notificationService->expects($this->once())->method('dispatch')->with(
+            'sos_staff.redirect_failed',
+            [['userAccountId' => 1, 'memberId' => null], ['userAccountId' => 7, 'memberId' => null]],
+            $this->anything()
+        );
+
+        try {
+            $this->service()->apply(1, null, 100);
+        } catch (SosException) {
+        }
+
+        self::assertSame(['chef@test.be'], $sentTo);
+    }
+
+    /**
      * An alert that could not be sent used to vanish in an empty catch:
      * « the chefs were warned » was a belief nobody could check.
      */
@@ -867,7 +921,8 @@ class RedirectServiceTest extends TestCase
             $this->journalService,
             EmailTemplateRendererFactory::shippedOnlyForModule($this->twig, 'sos_staff'),
             null,
-            $this->memberAccounts
+            $this->memberAccounts,
+            $this->cadres()
         );
 
         $service->apply(1, null, 100);

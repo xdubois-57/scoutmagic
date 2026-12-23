@@ -21,6 +21,8 @@ L'avis s'ouvre quand le séjour est terminé. Le lendemain de la date de
 fin, les animateurs des sections concernées reçoivent une invitation à
 le remplir — **une seule fois, sans rappel**. Si aucune section n'est
 indiquée sur le séjour, ce sont les chefs d'unité qui sont prévenus.
+Chacun l'est sur chacun de ses comptes : celui de son adresse Desk et
+celui de chaque adresse personnelle confirmée.
 
 Un séjour daté à l'année seule ne déclenche aucune invitation : il n'y a
 pas de lendemain à une année.

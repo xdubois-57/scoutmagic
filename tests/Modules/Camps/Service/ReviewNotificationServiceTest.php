@@ -204,6 +204,33 @@ class ReviewNotificationServiceTest extends TestCase
         $this->assertSame($account->id, $recipients[0]['userAccountId']);
     }
 
+    /**
+     * An animator is a member: the account of a confirmed secondary address
+     * they sign in with is told too, once (#2015). A pending address,
+     * which signs in as nobody, tells nobody.
+     */
+    public function testEveryAccountOfAnAnimatorIsARecipient(): void
+    {
+        $campId = $this->camp('2026-07-19');
+        $this->linkAnimatorAccount();
+        $memberId = (int) $this->pdo->query("SELECT id FROM members WHERE desk_id = 'M-1'")->fetchColumn();
+        $emails = new \Core\Member\MemberEmailRepository($this->pdo, $this->encryption);
+        $emails->create($memberId, 'perso@example.org', 'manual', 'valid', null, null);
+        $emails->create($memberId, 'attente@example.org', 'manual', 'pending', null, null);
+        $accounts = new UserAccountRepository($this->pdo, $this->encryption);
+        $secondary = $accounts->create('perso@example.org')->id;
+        $accounts->create('attente@example.org');
+        $desk = $accounts->findByEmail('anim@example.org');
+        $this->assertNotNull($desk);
+        $camp = $this->camps->findById($campId);
+        $this->assertNotNull($camp);
+
+        $ids = array_column($this->service(null)->recipientsFor($camp), 'userAccountId');
+        sort($ids);
+
+        $this->assertSame([$desk->id, $secondary], $ids);
+    }
+
     /** The two mail notifications use the same lookup: a stay created from a message reaches the animator. */
     public function testACreatedStayFromMailIsAnnouncedToTheAnimatorWithAnAccount(): void
     {

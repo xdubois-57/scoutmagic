@@ -153,7 +153,7 @@ class SendDecisionEmailsHandler implements TaskHandlerInterface
                 $recoveryFull = (new DecisionEmailRecoveryService(
                     $decisionEmailRepository,
                     $decisionEmails,
-                    $context->userAccounts,
+                    new \Core\Member\SectionAccountRepository($pdo),
                     $context->notifications,
                     $context->journal
                 ))->recover($this->now ?? new \DateTimeImmutable(), self::BATCH_SIZE);

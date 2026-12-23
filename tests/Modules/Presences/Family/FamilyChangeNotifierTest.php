@@ -9,6 +9,7 @@ use Core\Database\Connection;
 use Core\Import\MemberYearRepository;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
+use Core\Member\MemberAccountResolver;
 use Core\Member\MemberEmailRepository;
 use Core\Member\MemberService;
 use Core\Member\Repository\MemberProfileRepository;
@@ -206,6 +207,29 @@ final class FamilyChangeNotifierTest extends TestCase
         );
     }
 
+    /**
+     * An animateur is a member: the account of a confirmed secondary
+     * address they sign in with is told too, once (#2015); a pending one,
+     * which signs in as nobody, is not.
+     */
+    public function testEveryAccountOfAnAnimateurIsTold(): void
+    {
+        $emails = new MemberEmailRepository($this->pdo, $this->encryption);
+        $emails->create($this->akelaMember, 'akela.perso@example.org', 'manual', 'valid', null, null);
+        $emails->create($this->akelaMember, 'akela.attente@example.org', 'manual', 'pending', null, null);
+        $personal = $this->account('akela.perso@example.org', 'Akela', 'Martin');
+        $this->account('akela.attente@example.org', 'Akela', 'Martin');
+
+        $this->service(48)->setExcused(
+            self::PARENT, $this->year, $this->parentAccount, $this->meeting, $this->lea, true,
+            $this->at('2026-03-13 10:00')
+        );
+
+        $told = array_column($this->sent[0]['recipients'] ?? [], 'userAccountId');
+        sort($told);
+        self::assertSame([$this->akelaAccount, $personal], $told);
+    }
+
     /** A late change nobody could be told of: the page must not say the staff was. */
     public function testALateChangeWithNobodyToTellIsNotAnnouncedAsNotified(): void
     {
@@ -384,7 +408,12 @@ final class FamilyChangeNotifierTest extends TestCase
                 $sections
             ),
             new UserAccountRepository($this->pdo, $this->encryption),
-            $this->encryption
+            $this->encryption,
+            new MemberAccountResolver(
+                new MemberYearRepository($this->pdo),
+                new MemberEmailRepository($this->pdo, $this->encryption),
+                new UserAccountRepository($this->pdo, $this->encryption)
+            )
         );
     }
 

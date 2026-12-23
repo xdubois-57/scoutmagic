@@ -11,6 +11,7 @@ namespace Modules\Finance\Mail;
 use Core\Badge\BadgeRepository;
 use Core\Badge\BadgeService;
 use Core\Badge\MemberBadgeRepository;
+use Core\Member\MemberAccountResolver;
 use Core\Notification\NotificationService;
 use Core\Security\UserAccountRepository;
 
@@ -21,7 +22,9 @@ use Core\Security\UserAccountRepository;
  *
  * The treasurers are whoever holds the treasurer badge this scout year
  * and has an account here — the same people « Courrier à trier » is
- * shown to. Nothing personal travels: the account's name, never the
+ * shown to. A treasurer is a MEMBER: every account of theirs is told
+ * (#2015) — the one of the address on the badge's year record, and each
+ * one MemberAccountResolver finds for them — each once. Nothing personal travels: the account's name, never the
  * sender, the subject or the amount.
  */
 class FinanceMailNotifier
@@ -38,6 +41,7 @@ class FinanceMailNotifier
         private BadgeRepository $badges,
         private MemberBadgeRepository $memberBadges,
         private UserAccountRepository $userAccounts,
+        private MemberAccountResolver $memberAccounts,
         private int $scoutYearId
     ) {
     }
@@ -93,8 +97,9 @@ class FinanceMailNotifier
         );
         $stmt->execute(array_map('intval', $memberYearIds));
 
+        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
         $recipients = [];
-        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+        foreach ($rows as $row) {
             $index = (string) ($row['email_blind_index'] ?? '');
             if ($index === '') {
                 continue;
@@ -104,6 +109,12 @@ class FinanceMailNotifier
                 continue;
             }
             $recipients[$account->id] ??= ['userAccountId' => $account->id, 'memberId' => (int) $row['member_id']];
+        }
+        $memberIds = array_map(static fn(array $row): int => (int) $row['member_id'], $rows);
+        foreach ($this->memberAccounts->accountIdsForMembers($memberIds) as $memberId => $accountIds) {
+            foreach ($accountIds as $accountId) {
+                $recipients[$accountId] ??= ['userAccountId' => $accountId, 'memberId' => $memberId];
+            }
         }
 
         return array_values($recipients);

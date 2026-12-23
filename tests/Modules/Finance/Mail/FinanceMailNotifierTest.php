@@ -7,6 +7,9 @@ namespace Tests\Modules\Finance\Mail;
 use Core\Badge\BadgeRepository;
 use Core\Badge\BadgeService;
 use Core\Badge\MemberBadgeRepository;
+use Core\Import\MemberYearRepository;
+use Core\Member\MemberAccountResolver;
+use Core\Member\MemberEmailRepository;
 use Core\Notification\NotificationService;
 use Core\Security\EncryptionService;
 use Core\Security\UserAccountRepository;
@@ -68,6 +71,11 @@ class FinanceMailNotifierTest extends TestCase
             new BadgeRepository($this->pdo),
             new MemberBadgeRepository($this->pdo),
             $this->accounts,
+            new MemberAccountResolver(
+                new MemberYearRepository($this->pdo),
+                new MemberEmailRepository($this->pdo, $this->encryption),
+                $this->accounts
+            ),
             1
         );
     }
@@ -84,6 +92,29 @@ class FinanceMailNotifierTest extends TestCase
             $this->callback(static fn(array $recipients): bool => array_column($recipients, 'userAccountId') === [$told]),
             $this->callback(static fn(array $payload): bool
                 => str_contains($payload['body'], 'compte « Compte courant »') && $payload['url'] === '/finance/receipts')
+        );
+
+        $this->notifier($notifications)->proposed(['Compte courant'], true);
+    }
+
+    /**
+     * A treasurer is a member: the account of a confirmed secondary address
+     * they sign in with is told too, once (#2015).
+     */
+    public function testEveryAccountOfATreasurerIsTold(): void
+    {
+        $desk = $this->treasurer('tresorier@unite.be');
+        $memberId = (int) $this->pdo->query('SELECT MAX(member_id) FROM member_years')->fetchColumn();
+        (new MemberEmailRepository($this->pdo, $this->encryption))
+            ->create($memberId, 'perso@unite.be', 'manual', 'valid', null, null);
+        $personal = $this->accounts->create('perso@unite.be')->id;
+
+        $notifications = $this->createMock(NotificationService::class);
+        $notifications->expects($this->once())->method('dispatch')->with(
+            FinanceMailNotifier::TYPE_PROPOSITION,
+            $this->callback(static fn(array $recipients): bool
+                => array_column($recipients, 'userAccountId') === [$desk, $personal]),
+            $this->anything()
         );
 
         $this->notifier($notifications)->proposed(['Compte courant'], true);
