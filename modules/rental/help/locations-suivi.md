@@ -1,7 +1,7 @@
 ---
 id: locations-suivi
 title: Suivre votre demande de location
-summary: La page que votre lien vous ouvre : l'état de votre dossier, votre contrat, votre paiement, et vos échanges avec l'unité.
+summary: Les pages que votre lien vous ouvre : l'état de votre dossier, votre contrat, votre paiement, et vos échanges avec l'unité.
 category: Premiers pas
 role_min: public
 discovery: off
@@ -9,30 +9,32 @@ question: Où voir l'état de ma réservation de local ?
 question: Comment écrire à l'unité ou changer les dates de ma location ?
 question: Comment payer ma location et ma caution ?
 question: J'ai perdu mon lien de suivi de location, que faire ?
-paths: /locations/suivi/*/*
+paths: /locations/suivi/*/*, /locations/suivi/*/*/messages, /locations/suivi/*/*/informations, /locations/suivi/*/*/coordonnees
 related: locations
 ---
 
 Pas besoin de compte : le lien reçu par e-mail est votre accès.
 Conservez-le — c'est le seul.
 
-## Ce que la page montre
+## Les quatre pages
 
-En haut, où en est votre demande et ce qui est attendu de vous. Puis
-votre contrat, votre paiement, vos échanges avec l'unité, vos dates et
-le prix ligne par ligne, ou « Tarif sur demande ».
-
-Une fois la réservation **confirmée**, vos contacts dans l'unité et le
-numéro d'urgence s'y ajoutent, jusqu'à trente jours après le départ.
+- **Tableau de bord** : où en est votre demande, ce qui est attendu de
+  vous, votre contrat et votre paiement ;
+- **Messages** : vos échanges avec l'unité ;
+- **Informations** : vos dates, le prix ligne par ligne ou « Tarif sur
+  demande », les dégâts constatés ;
+- **Coordonnées** : votre facturation, le responsable sur place et, une
+  fois la réservation **confirmée**, vos contacts dans l'unité et le
+  numéro d'urgence, jusqu'à trente jours après le départ.
 
 ## Vos échanges avec nous
 
 Vos messages à droite, ceux de l'unité à gauche, du plus ancien au plus
 récent ; « Voir » ouvre un e-mail. « Envoyer un message » écrit à l'unité
-(2 000 caractères), même après une annulation. Nos e-mails disent
-comment répondre : « Répondez à cet e-mail ou depuis votre page de
-suivi », ou seulement « Répondez depuis votre page de suivi » — une
-réponse par e-mail n'arriverait alors pas ici.
+(2 000 caractères), même après une annulation. Si l'envoi échoue, votre
+texte reste là : renvoyez-le, il ne partira pas deux fois. Nos e-mails disent
+comment répondre : quand ils demandent seulement « Répondez depuis votre
+page de suivi », une réponse par e-mail n'arriverait pas ici.
 
 ## Votre contrat
 
@@ -63,7 +65,7 @@ reste retenue jusqu'à son règlement.
 
 ## Changer vos dates ou annuler
 
-La page ne modifie rien : pour changer vos dates ou vos participants,
+Rien ne se modifie ici : pour changer vos dates ou vos participants,
 ou pour annuler, écrivez à l'unité. Une fois votre contrat envoyé, un
 changement passe par un **nouveau contrat**, à signer et déposer comme
 le premier. L'ancien reste en vigueur tant que l'unité n'a pas
@@ -77,8 +79,8 @@ place », une personne majeure présente pendant tout le séjour.
 
 ## Le lien
 
-Il contient votre code d'accès : qui l'a peut lire votre dossier et
-écrire à l'unité. Ne le partagez qu'avec les personnes concernées.
+Qui l'a peut lire votre dossier et écrire à l'unité. Ne le partagez
+qu'avec les personnes concernées.
 
 > Si vous perdez le lien, demandez-en un nouveau à l'unité : l'ancien
 > cesse alors de fonctionner.

@@ -190,6 +190,58 @@ class RestoreBackupRoundTripTest extends TestCase
         );
     }
 
+    /**
+     * An archive altered since it was written: nothing of it is put in place,
+     * neither its database nor its files, though extractTo() would have
+     * written its compressed AES member without a word.
+     */
+    public function testAnArchiveWithAnAlteredFileIsRefusedBeforeAnythingIsReplaced(): void
+    {
+        $this->setUnitName('Unité du Chêne');
+        $backupId = $this->takeEncryptedServerBackup('full_no_gallery');
+        $this->alterTheArchiveOf($backupId);
+        $this->setUnitName('Unité renommée depuis');
+
+        $this->restore(['source' => 'server', 'backup_id' => $backupId]);
+
+        $this->assertSame('Unité renommée depuis', $this->unitName());
+        $this->assertSame(
+            "<?php // fixture\n",
+            file_get_contents(dirname($this->storagePath) . '/public/index.php')
+        );
+        $this->assertStringContainsString(
+            'ne peut pas être relu en entier',
+            (string) ($this->journalContextOf('backup_restore_refused')['error'] ?? '')
+        );
+        $this->assertNotContains('backup_restore_rolled_back', $this->journalTypes(), 'nothing was replaced');
+        $this->assertSame(
+            1,
+            (int) $this->pdo()->query('SELECT COUNT(*) FROM backups')->fetchColumn(),
+            'no safety copy was even taken'
+        );
+    }
+
+    /**
+     * Replaces the backup's archive with one of the same password whose one
+     * file no longer matches its authentication code.
+     */
+    private function alterTheArchiveOf(int $backupId): void
+    {
+        $backup = (new BackupRepository($this->pdo()))->findById($backupId);
+        $file = (new FileRepository($this->pdo()))->findById((int) $backup?->fileId);
+        $this->assertNotNull($file);
+        $path = $this->storagePath . '/' . $file->relativePath;
+        $password = \Core\Maintenance\BackupPasswords::forStorage($this->storagePath)->passwordFor($backupId);
+
+        unlink($path);
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open($path, \ZipArchive::CREATE) === true);
+        $zip->addFromString('public/index.php', str_repeat("<?php // altered\n", 200));
+        $this->assertTrue($zip->setEncryptionName('public/index.php', \ZipArchive::EM_AES_256, (string) $password));
+        $zip->close();
+        \Tests\Support\ZipTampering::flipLastByteOfFirstMember($path);
+    }
+
     // ── « Configuration seule » (#847, part 2) ────────────────────────
 
     /**

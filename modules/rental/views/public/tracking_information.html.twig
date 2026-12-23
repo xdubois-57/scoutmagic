@@ -1,0 +1,114 @@
+{% extends '@rental/public/_tracking_frame.html.twig' %}
+{% block tracking_content %}
+    <div class="card mb-4">
+        <div class="card-body">
+            <h2 class="h5 mb-3">Votre séjour</h2>
+            <dl class="row mb-0">
+                <dt class="col-sm-4">Du</dt>
+                <dd class="col-sm-8">{{ booking.arrivalDate|date_fr }}</dd>
+                <dt class="col-sm-4">Au</dt>
+                <dd class="col-sm-8">{{ booking.departureDate|date_fr }}</dd>
+                {% if booking.estimatedPersons %}
+                    <dt class="col-sm-4">Participants</dt>
+                    <dd class="col-sm-8">{{ booking.estimatedPersons }}</dd>
+                {% endif %}
+                {% if asset.arrivalTime %}
+                    <dt class="col-sm-4">Heure d'arrivée</dt>
+                    <dd class="col-sm-8">{{ asset.arrivalTime }}</dd>
+                {% endif %}
+                {% if asset.departureTime %}
+                    <dt class="col-sm-4">Heure de départ</dt>
+                    <dd class="col-sm-8">{{ asset.departureTime }}</dd>
+                {% endif %}
+            </dl>
+        </div>
+    </div>
+
+    {% if not quote or not quote.hasPricedLine %}
+        {# An asset with no tariff configured quotes every line at zero.
+           Rendered as a price table that reads "Total 0,00 €", a renter
+           takes it for "free" and the unit spends its first email
+           walking the figure back. Saying there is no price yet is both
+           true and what happens next. #}
+        <div class="card mb-4">
+            <div class="card-body">
+                <h2 class="h5 mb-3">Prix</h2>
+                <p class="mb-0">
+                    <strong>Tarif sur demande</strong> — l'unité vous répondra avec une
+                    proposition de prix.
+                </p>
+            </div>
+        </div>
+    {% else %}
+        <div class="card mb-4">
+            <div class="card-body">
+                <h2 class="h5 mb-3">Détail du prix</h2>
+                <div class="table-responsive">
+                <table class="table table-sm">
+                    <caption class="visually-hidden">Détail du prix de votre location</caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">Détail</th>
+                            <th scope="col" class="text-end">Montant</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for line in quote.lines %}
+                            <tr{{ line.isInformational ? ' class="text-body-secondary fst-italic"' : '' }}>
+                                <td>
+                                    {{ line.label }}
+                                    {# The arithmetic in words, same rules as the public
+                                       estimate: a renter reads "5,50 € par personne et par
+                                       nuit", never a bare machine quantity. #}
+                                    {% if line.isInformational and line.unitPriceCents is not null %}
+                                        <span class="small d-block">
+                                            Facturé après le séjour selon relevé —
+                                            {{ line.unitPriceCents|money_cents }}{{ line.meta.meter_unit is defined and line.meta.meter_unit ? ' / ' ~ line.meta.meter_unit : '' }}
+                                        </span>
+                                    {% elseif line.rule == 'base' and line.unitPriceCents is not null %}
+                                        <span class="small text-body-secondary d-block">
+                                            {{ line.unitPriceCents|money_cents }} {{ quote.billingUnit.pricePhrase }}
+                                        </span>
+                                    {% elseif line.rule == 'fee_per_person' and line.unitPriceCents is not null %}
+                                        <span class="small text-body-secondary d-block">
+                                            {{ line.quantity }} pers. × {{ line.unitPriceCents|money_cents }}
+                                        </span>
+                                    {% endif %}
+                                </td>
+                                <td class="text-end">
+                                    {{ line.isInformational
+                                        ? 'Selon relevé'
+                                        : line.amountCents|money_cents }}
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                    <tfoot>
+                        <tr class="fw-semibold">
+                            <th scope="row" class="text-end">Total</th>
+                            <td class="text-end">{{ quote.totalCents|money_cents }}</td>
+                        </tr>
+                    </tfoot>
+                </table>
+                </div>
+                <p class="small text-body-secondary mb-0">
+                    Ce détail reflète en permanence l'état de votre dossier.
+                </p>
+            </div>
+        </div>
+    {% endif %}
+
+    {% if ics_available %}
+        <p class="mb-4">
+            <a href="/locations/suivi/{{ booking.id }}/{{ tracking_token }}/calendrier.ics"
+               class="btn btn-sm btn-outline-secondary">
+                Ajouter à mon agenda (.ics)
+            </a>
+            <span class="form-text d-block">
+                Ce lien contient votre code d'accès : ne le partagez qu'avec les personnes concernées.
+            </span>
+        </p>
+    {% endif %}
+
+    {% include '@rental/public/_incidents.html.twig' %}
+{% endblock %}

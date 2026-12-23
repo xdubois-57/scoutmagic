@@ -451,8 +451,18 @@ test.describe('Rentals — running an asset', () => {
             writing.getByRole('button', { name: 'Annuler' }).click());
         await openWriting();
         await expect(writing.getByLabel('Votre message')).toHaveValue('Les clés sont au numéro 12.');
-        await writing.getByRole('button', { name: 'Envoyer', exact: true }).click();
+        // Sent without leaving the page (#2003): the dialog closes by itself,
+        // its field empty for the next message.
+        await page.evaluate(() => { document.documentElement.dataset.stayed = '1'; });
+        await closeModal(page, 'write-to-renter-modal', () =>
+            writing.getByRole('button', { name: 'Envoyer', exact: true }).click());
         await expect(page.locator('.rental-thread-msg').last()).toContainText('Les clés sont au numéro 12.');
+        await expect(page.locator('.rental-thread-msg').last()).toBeInViewport();
+        expect(await page.evaluate(() => document.documentElement.dataset.stayed)).toBe('1');
+        await openWriting();
+        await expect(writing.getByLabel('Votre message')).toHaveValue('');
+        await closeModal(page, 'write-to-renter-modal', () =>
+            writing.getByRole('button', { name: 'Annuler' }).click());
         await page.goto(page.url().replace(/\/messages.*$/, ''), { waitUntil: 'load' });
         const fromDashboard = await openModal(page, 'write-to-renter-modal', () =>
             page.locator('a[href$="/messages#ecrire-au-locataire"]').first().click());

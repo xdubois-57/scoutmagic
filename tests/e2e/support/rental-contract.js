@@ -41,8 +41,23 @@ export async function fillRenterAddress(page, address) {
 }
 
 /**
+ * Opens one page of the renter's tracking space (#2003) through its own
+ * navigation, as they do.
+ *
+ * @param {import('@playwright/test').Page} renter
+ * @param {'Tableau de bord'|'Messages'|'Informations'|'Coordonnées'} name
+ */
+export async function openTrackingPage(renter, name) {
+    const suffix = { 'Tableau de bord': '', Messages: '/messages', Informations: '/informations',
+        Coordonnées: '/coordonnees' }[name];
+    await renter.locator('#rental-tracking-picker').getByRole('link', { name }).click();
+    await renter.waitForURL(new RegExp(`/locations/suivi/\\d+/[0-9a-f]{64}${suffix}$`), { waitUntil: 'load' });
+}
+
+/**
  * Names the group's responsible person on site from the renter's own
- * tracking page, in « Vos coordonnées de facturation ». The address came
+ * tracking space, in « Vos coordonnées de facturation » of « Coordonnées »,
+ * and goes back to its dashboard. The address came
  * with the request (`fillRenterAddress()`) and the box shows it back; it
  * arrives open, « À compléter », because the request never asks who is
  * responsible on site, and folds as « Enregistrées » once they are named.
@@ -51,6 +66,7 @@ export async function fillRenterAddress(page, address) {
  * @param {string} address the address the request gave
  */
 export async function giveOnSiteContact(renter, address) {
+    await openTrackingPage(renter, 'Coordonnées');
     await expect(renter.locator('#facturation')).toContainText('À compléter');
     const panel = await openCard(renter, 'facturation');
     await expect(panel.locator('input[name="billing_address"]')).toHaveValue(address);
@@ -58,4 +74,5 @@ export async function giveOnSiteContact(renter, address) {
     await panel.locator('input[name="on_site_contact_phone"]').fill('0470 98 76 54');
     await panel.getByRole('button', { name: 'Enregistrer' }).click();
     await expect(renter.locator('#facturation')).toContainText('Enregistrées');
+    await openTrackingPage(renter, 'Tableau de bord');
 }

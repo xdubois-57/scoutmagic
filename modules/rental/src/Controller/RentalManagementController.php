@@ -37,6 +37,7 @@ use Modules\Rental\Booking\BookingBox;
 use Modules\Rental\Booking\BookingPage;
 use Modules\Rental\Mail\BookingMailTimeline;
 use Modules\Rental\Mail\MessageSource;
+use Modules\Rental\Mail\MessageSubmission;
 use Modules\Rental\Mail\ResendRelevance;
 use Modules\Rental\Mail\SentEmail;
 use Modules\Rental\Mail\WrittenBy;
@@ -1788,6 +1789,7 @@ class RentalManagementController extends AbstractController
             'can_write_to_renter' => $this->canWriteToRenter($booking),
             'written_max_length' => \Modules\Rental\Service\RentalThreadService::MAX_WRITTEN_LENGTH,
             'written_draft' => $this->takeWrittenDraft($booking),
+            'message_key' => MessageSubmission::newKey(),
             'mail_module_active' => $this->communicationService !== null,
             'mail_collected' => $this->communicationService?->collects() ?? false,
             // Listed whether or not a box collects: they are the renter's
@@ -4855,37 +4857,60 @@ class RentalManagementController extends AbstractController
         return $this->bookingAction($request, function (
             RentalBooking $booking,
             RentalAsset $asset
-        ) use ($request): void {
+        ) use ($request): array {
             if ($this->threadService === null) {
                 throw new RentalException('L\'envoi de messages au locataire n\'est pas disponible.');
             }
-            $memberId = $this->actorMemberId();
-            $accountId = $memberId === null ? AuthSession::getUserAccountId() : null;
-            try {
-                $this->threadService->writeToRenter(
-                    $booking,
-                    $asset,
-                    new WrittenBy((string) $request->getBody('body', ''), $memberId, $accountId),
-                    $this->authorNameOf($memberId, $accountId) ?? '',
-                    new \DateTimeImmutable()
-                );
-            } catch (RentalException $e) {
-                // Refused before anything left (an empty message, the hourly
-                // ceiling): the words come back in the composer.
-                SessionStore::set(self::WRITTEN_DRAFT_KEY, [
-                    'booking_id' => $booking->id,
-                    'body' => (string) $request->getBody('body', ''),
-                ]);
-                throw $e;
-            } catch (\Throwable) {
-                // Recorded as « Non envoyé », with « Renvoyer », on Messages.
-                FlashMessage::set('error', 'Le message n\'a pas pu partir : il est gardé dans les messages, '
-                    . 'vous pouvez le renvoyer.');
-
-                return;
+            $body = (string) $request->getBody('body', '');
+            $submission = MessageSubmission::of($booking->id, $request->getBody(MessageSubmission::FIELD), $body);
+            $answer = $submission->alreadyAnswered();
+            if ($answer === null) {
+                $answer = $this->sendWritten($booking, $asset, $body, self::wantsJson($request));
+                $submission->answered($answer['type'], $answer['message']);
             }
-            FlashMessage::set('success', 'Message envoyé au locataire.');
+            FlashMessage::set($answer['type'], $answer['message']);
+
+            // Kept, sent or not: the page empties its field and shows the
+            // message — a failed one is sent again with « Renvoyer », never
+            // by writing it twice.
+            return ['message_kept' => true];
         });
+    }
+
+    /**
+     * @return array{type: string, message: string} what to say of a message now in the thread
+     * @throws RentalException refused, and kept nowhere
+     */
+    private function sendWritten(RentalBooking $booking, RentalAsset $asset, string $body, bool $staysOnPage): array
+    {
+        $memberId = $this->actorMemberId();
+        $accountId = $memberId === null ? AuthSession::getUserAccountId() : null;
+        $authorName = $this->authorNameOf($memberId, $accountId) ?? '';
+        try {
+            $this->threadService?->writeToRenter(
+                $booking,
+                $asset,
+                new WrittenBy($body, $memberId, $accountId),
+                $authorName,
+                new \DateTimeImmutable()
+            );
+        } catch (RentalException $e) {
+            // Refused before anything left (an empty message, the hourly
+            // ceiling): the words come back in the composer, unless the page
+            // that sent them still shows them.
+            if (!$staysOnPage) {
+                SessionStore::set(self::WRITTEN_DRAFT_KEY, ['booking_id' => $booking->id, 'body' => $body]);
+            }
+            throw $e;
+        } catch (\Throwable) {
+            // Recorded as « Non envoyé », with « Renvoyer », on Messages.
+            return [
+                'type' => 'error',
+                'message' => 'Le message n\'a pas pu partir : il est gardé dans les messages, vous pouvez le renvoyer.',
+            ];
+        }
+
+        return ['type' => 'success', 'message' => 'Message envoyé au locataire.'];
     }
 
     /**

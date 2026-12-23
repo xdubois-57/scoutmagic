@@ -1,0 +1,171 @@
+{% extends '@rental/public/_tracking_frame.html.twig' %}
+{#
+  « Tableau de bord » of the renter's tracking space: where the booking
+  stands, its contract, its payment — what they come back for.
+#}
+{% block tracking_content %}
+    <div class="card mb-4">
+        <div class="card-body">
+            <h2 class="h5 mb-3">Où en est votre demande</h2>
+            <p class="mb-2">
+                {% include '@rental/_status_badge.html.twig' with { status: booking.status } only %}
+            </p>
+            {#
+              The sentence their e-mails end with (#708, IT-15), from
+              the same source, so this page and the e-mails cannot
+              contradict each other. It says the dates held, when they
+              are, so the hold line stands alone only without it.
+            #}
+            {% if next_step %}
+                <p class="mb-0" data-renter-next-step>
+                    {{ next_step.sentence }}
+                    {% if next_step.onTrackingPage and contract and contract.accepts_copy %}
+                        <a href="#contrat">Déposer ma copie signée</a>
+                    {% endif %}
+                </p>
+            {% elseif held_until %}
+                <p class="mb-0">
+                    {{ booking.holdLabel }} jusqu'au
+                    <strong>{{ held_until|date_fr }}</strong>.
+                </p>
+            {% endif %}
+        </div>
+    </div>
+
+    {# What waits on another page is said here (#2003): this is the page
+       every link opens. #}
+    {% if billing_to_complete %}
+        <p class="mb-3" data-renter-billing-to-complete>
+            Il manque des renseignements dans vos coordonnées de facturation ou de responsable sur place :
+            <a href="{{ tracking_url }}/coordonnees">les compléter</a>.
+        </p>
+    {% endif %}
+    {% if has_incidents %}
+        <p class="mb-3" data-renter-has-incidents>
+            Un dégât a été constaté pendant votre séjour :
+            <a href="{{ tracking_url }}/informations#incidents">voir « Incidents et dégâts »</a>.
+        </p>
+    {% endif %}
+
+    {#
+      The contract (#708, IT-16): to sign and send back once it has gone,
+      and — once the unit countersigned it — to download. The only file
+      this page ever offers, served by a route that checks the same
+      token and reaches this booking's countersigned contract and
+      nothing else.
+
+      A photo of the printed, signed pages is enough: signing a PDF on a
+      phone is the hardest part of this whole journey. The accepted
+      types leave HEIC out on purpose — an iPhone then converts its
+      photo to JPEG as it sends it.
+    #}
+    {#
+      While a modification runs and its replacement contract has gone
+      out (#927, chantier §2.4), the copy to send is of THAT contract:
+      it replaces the one before once both parties have signed it. A
+      refused copy says why, and another copy of the same contract is
+      sent from the same form.
+    #}
+    {% set replacement = contract ? contract.replacement|default(null) : null %}
+    {# An abandoned booking promises no check and no countersignature
+       (#1966, C7): only its contract signed by both parties, if any,
+       stays to download. #}
+    {% set abandoned = booking.status.isAbandoned %}
+    {% if contract and (contract.sent or contract.final or replacement) %}
+        {# While a replacement is on its way, the contract in force stays
+           the renter's to download until the replacement is
+           countersigned (#927). #}
+        {% set final_in_force %}
+            {% if contract.final %}
+                <p class="mt-3 mb-2" data-final-contract-in-force>
+                    Votre contrat actuel, signé par les deux parties, reste valable jusqu'à la signature du
+                    nouveau par les deux parties.
+                </p>
+                <a class="btn btn-outline-secondary" href="/locations/suivi/{{ booking.id }}/{{ tracking_token }}/contrat-signe.pdf">
+                    <i class="bi bi-download me-1" aria-hidden="true"></i>Télécharger le contrat signé
+                </a>
+            {% endif %}
+        {% endset %}
+        <div class="card mb-4" id="contrat">
+            <div class="card-body">
+                <h2 class="h5 mb-3">Votre contrat</h2>
+                {% if abandoned %}
+                    {% include '@rental/public/_contract_abandoned.html.twig' %}
+                {% elseif replacement %}
+                    {% if replacement.stage.value == 'copy_received' %}
+                        <p class="mb-3" data-replacement-copy-received>
+                            Copie signée du nouveau contrat reçue le {{ replacement.pendingCopy.createdAt|date_fr }}.
+                            Nous la vérifions.
+                        </p>
+                        {% include '@rental/public/_sent_contract_download.html.twig' with {label: 'Télécharger le nouveau contrat (PDF)'} %}
+                    {% else %}
+                        {% if replacement.stage.value == 'copy_refused' %}
+                            <output class="alert alert-warning d-block small">
+                                Votre copie du {{ replacement.refusedCopy.createdAt|date_fr }} n'a pas pu être
+                                acceptée : « {{ replacement.refusedCopy.refusalReason }} ». Déposez une nouvelle
+                                copie du même contrat.
+                            </output>
+                        {% else %}
+                            <p data-replacement-sent>
+                                Un nouveau contrat vous a été envoyé le {{ replacement.contract.sentAt|date_fr }}
+                                (il remplace le précédent une fois signé par les deux parties). Déposez-en la copie
+                                signée ci-dessous.
+                            </p>
+                        {% endif %}
+                        {% include '@rental/public/_sent_contract_download.html.twig' with {label: 'Télécharger le nouveau contrat (PDF)'} %}
+                        {% include '@rental/public/_signed_copy_form.html.twig' %}
+                    {% endif %}
+                    {{ final_in_force }}
+                {% elseif contract.replacement_not_received|default(false) %}
+                    <p class="mb-0" data-replacement-not-received>{{ contract.replacement_not_received }}</p>
+                    {{ final_in_force }}
+                {% elseif contract.final %}
+                    {# Said only once its e-mail left (#1966, C6). #}
+                    <p class="mb-2" data-final-contract>
+                        {% if contract.final.sentAt %}
+                            Votre contrat est signé par les deux parties. Vous l'avez reçu par e-mail ; vous pouvez
+                            aussi le télécharger ici.
+                        {% else %}
+                            Votre contrat est signé par les deux parties. Téléchargez-le ici : nous n'avons pas pu
+                            vous l'envoyer par e-mail.
+                        {% endif %}
+                    </p>
+                    <a class="btn btn-primary" href="/locations/suivi/{{ booking.id }}/{{ tracking_token }}/contrat-signe.pdf">
+                        <i class="bi bi-download me-1" aria-hidden="true"></i>Télécharger le contrat signé
+                    </a>
+                {% elseif contract.pending %}
+                    <p class="mb-3">
+                        Votre copie signée est bien reçue, le {{ contract.pending.createdAt|date_fr }}. Nous la
+                        vérifions, puis vous renvoyons le contrat signé par les deux parties.
+                    </p>
+                    {% include '@rental/public/_sent_contract_download.html.twig' with {label: 'Télécharger le contrat (PDF)'} %}
+                {% elseif contract.accepts_copy %}
+                    {% if contract.refused %}
+                        <output class="alert alert-warning d-block small">
+                            Votre copie du {{ contract.refused.createdAt|date_fr }} n'a pas pu être acceptée :
+                            « {{ contract.refused.refusalReason }} ». Déposez-en une autre ci-dessous.
+                        </output>
+                    {% endif %}
+                    <p>
+                        Nous vous avons envoyé le contrat par e-mail le {{ contract.sent.sentAt|date_fr }}.
+                    </p>
+                    {% include '@rental/public/_sent_contract_download.html.twig' with {label: 'Télécharger le contrat (PDF)'} %}
+                    <p>
+                        Imprimez-le, signez-le, puis déposez ici votre copie signée : un PDF, un scan ou une photo
+                        lisible de chaque page.
+                        {# Not for dates held firmly: those no longer lapse (#927, chantier §2.1). #}
+                        {% if held_until %}
+                            Vos dates restent bloquées jusqu'au <strong>{{ held_until|date_fr }}</strong>.
+                        {% endif %}
+                    </p>
+                    {% include '@rental/public/_signed_copy_form.html.twig' %}
+                {% elseif contract.why_no_copy|default(null) %}
+                    {# Never an empty box: why no copy is taken now. #}
+                    <p class="mb-0" data-no-copy>{{ contract.why_no_copy }}</p>
+                {% endif %}
+            </div>
+        </div>
+    {% endif %}
+
+    {% include '@rental/public/_payment.html.twig' %}
+{% endblock %}
