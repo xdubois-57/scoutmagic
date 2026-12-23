@@ -77,6 +77,43 @@ class SessionManager
         ini_set('session.gc_maxlifetime', (string) self::COOKIE_LIFETIME_SECONDS);
 
         session_start();
+        self::reopenIfPurged();
+    }
+
+    /**
+     * Move off a session file that was deleted while this request waited for
+     * its lock (issue #2000).
+     *
+     * Task\PurgeSessionFilesHandler deletes a file under the lock PHP
+     * takes: a request that had already opened it is then given the lock on
+     * a file with no name, and all it writes is lost. The file is gone from
+     * the directory, and this request still holds what it read: reopening
+     * gives it a new id (strict mode refuses the one with no file) and a new
+     * cookie, and the data is carried over. Once the lock is ours the purge
+     * cannot take the file, so one look is enough.
+     *
+     * Only PHP's `files` handler has a file to look for.
+     */
+    public static function reopenIfPurged(): void
+    {
+        $id = session_id();
+        if (!self::isActive() || $id === false || $id === '' || ini_get('session.save_handler') !== 'files') {
+            return;
+        }
+
+        $path = ini_get('session.save_path') . '/sess_' . $id;
+        clearstatcache(true, $path);
+        if (file_exists($path)) {
+            return;
+        }
+
+        // Encoded and decoded whole: `$_SESSION` is SessionStore's to touch.
+        $data = session_encode();
+        session_abort();
+        session_start();
+        if (is_string($data) && $data !== '') {
+            session_decode($data);
+        }
     }
 
     /**
