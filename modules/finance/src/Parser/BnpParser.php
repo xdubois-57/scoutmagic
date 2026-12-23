@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Finance\Parser;
 
+use Core\Service\DateInput;
 use Modules\Finance\Api\FinanceException;
 use Modules\Finance\Service\IbanNormalizer;
 
@@ -240,7 +241,12 @@ final class BnpParser implements BankStatementParserInterface
         if (preg_match('#^(\d{1,2})/(\d{1,2})/(\d{4})$#', $raw, $parts) === 1
             && checkdate((int) $parts[2], (int) $parts[1], (int) $parts[3])
         ) {
-            return new \DateTimeImmutable(sprintf('%04d-%02d-%02d', $parts[3], $parts[2], $parts[1]));
+            // Zero-padded once checkdate() vouched for it, so the strict,
+            // round-tripping reading accepts exactly this day.
+            $date = DateInput::parse('!Y-m-d', sprintf('%04d-%02d-%02d', $parts[3], $parts[2], $parts[1]));
+            if ($date !== null) {
+                return $date;
+            }
         }
 
         throw new FinanceException("Date invalide dans le relevé BNP (ligne {$line}).");
