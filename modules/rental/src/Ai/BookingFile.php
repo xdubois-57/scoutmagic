@@ -67,9 +67,14 @@ final class BookingFile
             ? FactState::PRESENT
             : FactState::ABSENT;
         $hours = self::hours($arrivalTime, $departureTime);
-        $category = $categoryLabel !== null && trim($categoryLabel) !== ''
-            ? FactState::PRESENT
-            : ($assetHasCategories ? FactState::ABSENT : FactState::NOT_APPLICABLE);
+        // A category the booking names but the asset no longer has (deleted
+        // since) was chosen: unknown, never « not filled in ».
+        $category = match (true) {
+            $categoryLabel !== null && trim($categoryLabel) !== '' => FactState::PRESENT,
+            $booking->renterCategoryId !== null => FactState::UNKNOWN,
+            $assetHasCategories => FactState::ABSENT,
+            default => FactState::NOT_APPLICABLE,
+        };
 
         $fields = [
             MissingTopic::NAME->value => $filled($booking->renterName),
@@ -80,7 +85,10 @@ final class BookingFile
             MissingTopic::DATES->value => $booking->arrivalDate !== '' && $booking->departureDate !== ''
                 ? FactState::PRESENT
                 : FactState::ABSENT,
-            MissingTopic::HOURS->value => $hours !== null ? FactState::PRESENT : FactState::ABSENT,
+            // Both hours, or the one the asset leaves open may still be asked.
+            MissingTopic::HOURS->value => trim((string) $arrivalTime) !== '' && trim((string) $departureTime) !== ''
+                ? FactState::PRESENT
+                : FactState::ABSENT,
             MissingTopic::PERSONS->value => $booking->estimatedPersons !== null
                 ? FactState::PRESENT
                 : FactState::ABSENT,

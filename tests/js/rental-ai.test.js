@@ -245,6 +245,22 @@ describe('the cards', () => {
         expect(toast).not.toHaveBeenCalled();
     });
 
+    it('forgets the last conclusion when a retry fails', async () => {
+        page();
+        const card = document.querySelector('[data-ai-card="missing"]');
+        window.ScoutMagicApi.postJson.mockResolvedValueOnce({
+            ok: true, status: 200, data: { success: true, items: [], draft: '', none: true, message: NONE },
+        });
+        await runMissing(card, card.querySelector('[data-ai-run]'));
+        expect(card.querySelector('[data-ai-none]').hidden).toBe(false);
+
+        window.ScoutMagicApi.postJson.mockResolvedValueOnce({ ok: true, status: 200, data: { success: false } });
+        await runMissing(card, card.querySelector('[data-ai-run]'));
+        expect(card.querySelector('[data-ai-none]').hidden).toBe(true);
+        expect(card.querySelector('[data-ai-none]').textContent).toBe('');
+        expect(toast).toHaveBeenCalledWith(NOT_CHECKED, { variant: 'error' });
+    });
+
     it('writes the next step with textContent, never as markup', async () => {
         page();
         window.ScoutMagicApi.postJson.mockResolvedValue({

@@ -278,9 +278,19 @@ async function ask(url) {
 export async function runMissing(card, wand) {
     busy(wand, true);
     try {
-        const data = await ask(urlOf(document, 'aiMissingUrl'));
         const list = card.querySelector('[data-ai-items]');
         const none = card.querySelector('[data-ai-none]');
+        // A new check forgets the last one's conclusion: a failed retry
+        // must not leave « nothing is missing » on screen.
+        none?.setAttribute('hidden', '');
+        if (none) {
+            none.textContent = '';
+        }
+        if (list instanceof HTMLElement) {
+            list.hidden = true;
+        }
+        card.querySelector('[data-ai-by]')?.setAttribute('hidden', '');
+        const data = await ask(urlOf(document, 'aiMissingUrl'));
         if (data === null || !Array.isArray(data.items) || !(list instanceof HTMLElement)) {
             toast(NOT_CHECKED);
 

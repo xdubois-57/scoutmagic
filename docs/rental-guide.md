@@ -669,10 +669,13 @@ magique apparaît à trois endroits. Sans le module, elle n'apparaît nulle part
   qui est renseigné (sans en connaître le contenu), les conditions
   acceptées, les étapes du contrat et des paiements, et la fin de
   l'échange avec le locataire. Le site écarte ensuite toute proposition
-  portant sur un élément déjà connu, sans objet, ou sur une étape qu'il
-  suit lui-même (contrat, acompte, solde, caution, conditions) : ce n'est
-  jamais une question pour le locataire. La carte « Ce qui manque
-  peut-être », tant que la demande est reçue, liste les points restants.
+  que l'IA classe sous un élément déjà connu, sans objet, ou sous une
+  étape qu'il suit lui-même (contrat, acompte, solde, caution,
+  conditions) : ce n'est jamais une question pour le locataire. Le tri
+  se fait sur ce classement, pas sur le sens de la phrase : une question
+  mal classée peut passer, d'où la relecture avant tout envoi. La carte
+  « Ce qui manque peut-être », tant que la demande est reçue, liste les
+  points restants.
   La baguette de « Écrire au locataire », sur la page Messages, quel que
   soit le statut, en écrit le message qui les demande, sous ce que vous
   avez déjà tapé : à relire avant d'envoyer. S'il ne reste rien à

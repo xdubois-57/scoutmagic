@@ -87,6 +87,45 @@ class MissingInformationTest extends TestCase
         }
     }
 
+    /**
+     * Points none of which has the shape asked for are an answer nobody can
+     * read — a failure; points the booking rules out are an answer — none.
+     */
+    public function testOnlyMalformedPointsAreAFailureAndRuledOutOnesAreNone(): void
+    {
+        foreach (['{"points": [null]}', '{"points": [{"topic": "other"}]}',
+            '{"points": [{"topic": "iban", "text": "Votre IBAN ?"}, {"topic": "other", "text": " "}]}'] as $answer) {
+            $this->assertTrue(MissingInformation::fromAnswer($answer, BookingFiles::reportedCase())->failed, $answer);
+        }
+
+        $ruledOut = MissingInformation::fromAnswer(
+            self::answer([['topic' => 'name', 'text' => 'Votre nom ?']]),
+            BookingFiles::reportedCase()
+        );
+        $this->assertTrue($ruledOut->isNone());
+    }
+
+    public function testTwoQuestionsInOnePointAreTwoPoints(): void
+    {
+        $found = MissingInformation::fromAnswer(
+            self::answer([['topic' => 'other', 'text' => 'Faut-il des draps ? Faut-il des essuies ?']]),
+            BookingFiles::reportedCase()
+        );
+
+        $this->assertSame(['Faut-il des draps ?', 'Faut-il des essuies ?'], $found->items);
+    }
+
+    public function testTwoPointsCutToTheSameTextAreOne(): void
+    {
+        $prefix = 'Q' . str_repeat('x', MissingInformation::MAX_POINT_LENGTH);
+        $found = MissingInformation::fromAnswer(self::answer([
+            ['topic' => 'other', 'text' => $prefix . 'A'],
+            ['topic' => 'other', 'text' => $prefix . 'B'],
+        ]), BookingFiles::reportedCase());
+
+        $this->assertCount(1, $found->items);
+    }
+
     public function testAnAnswerInACodeFenceIsStillRead(): void
     {
         $found = MissingInformation::fromAnswer(

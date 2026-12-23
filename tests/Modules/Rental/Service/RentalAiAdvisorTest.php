@@ -66,19 +66,22 @@ class RentalAiAdvisorTest extends TestCase
     }
 
     /**
-     * The tracking page's messages are part of the thread since #1966, and
-     * an answer given there settles a question (#2002); what never left,
-     * the site's automatic e-mails and somebody else's mail do not go.
+     * The exchange is the one the renter's own page shows (#1998, #2002):
+     * the tracking page's messages, and a written message whose e-mail
+     * failed, which the page still shows — but not the site's automatic
+     * e-mails, mail of the unit's box sent to somebody else, or mail from
+     * an address the page does not take for the renter's.
      */
-    public function testTheModelReadsTheConversationAsTheManagersReadIt(): void
+    public function testTheModelReadsTheExchangeAsTheRentersPageShowsIt(): void
     {
         $booking = BookingFiles::booking();
         $advisor = $this->advisor('{"points": []}', $booking, [
             $this->entry('received', 'Nous serons 24 finalement, pas 20.', fromRenter: true, channel: 'page'),
             $this->entry('sent', 'Avez-vous besoin de draps ?'),
-            $this->entry('sent', 'Message jamais parti', sent: $this->sentEmail(SentEmail::STATUS_FAILED)),
+            $this->entry('sent', 'Faut-il un traiteur ?', sent: $this->sentEmail(SentEmail::STATUS_FAILED)),
             $this->entry('sent', 'Votre contrat est prêt, IBAN BE00 0000', automatic: true),
-            $this->entry('received', 'Bonjour, je suis le voisin.', fromRenter: false),
+            $this->entry('received', 'Bonjour, je suis le voisin.', visible: false),
+            $this->entry('sent', 'Note au trésorier sur ce dossier', channel: 'box', visible: false),
         ]);
 
         $advisor->missingInformation($this->asset(), $booking);
@@ -88,7 +91,8 @@ class RentalAiAdvisorTest extends TestCase
         $this->assertStringContainsString('Nous serons 24 finalement', $prompt);
         $this->assertStringContainsString('Gestionnaire (', $prompt);
         $this->assertStringContainsString('Avez-vous besoin de draps ?', $prompt);
-        foreach (['jamais parti', 'IBAN', 'voisin'] as $absent) {
+        $this->assertStringContainsString('Faut-il un traiteur ?', $prompt);
+        foreach (['IBAN', 'voisin', 'trésorier'] as $absent) {
             $this->assertStringNotContainsString($absent, $prompt);
         }
     }
@@ -230,7 +234,8 @@ class RentalAiAdvisorTest extends TestCase
         bool $fromRenter = false,
         string $channel = 'email',
         bool $automatic = false,
-        ?SentEmail $sent = null
+        ?SentEmail $sent = null,
+        bool $visible = true
     ): array {
         return [
             'direction' => $direction,
@@ -239,6 +244,7 @@ class RentalAiAdvisorTest extends TestCase
             'text' => $text,
             'automatic' => $automatic,
             'from_renter' => $fromRenter,
+            'visible_to_renter' => $visible,
             'sent' => $sent,
         ];
     }

@@ -3160,7 +3160,8 @@ too, where the dashboard's button leads; a refused text comes back in it),
 with the wand of #1836 (`RentalAiAdvisor::missingInformation()`,
 at any status since #1966 — the clarification hooked on « Demander des
 précisions » is gone; since #2002 it reads the booking's states,
-`Ai\BookingFile`, and its answer is held to them, `Ai\MissingInformation`).
+`Ai\BookingFile`, and each point of its answer is held to them by the
+code the model gives it, not by its wording, `Ai\MissingInformation`).
 It is
 offered on every booking, whatever the mailboxes: dedicated or shared makes
 no difference to the rentals any more, while the configuration keeps the

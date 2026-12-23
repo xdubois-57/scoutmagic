@@ -114,10 +114,13 @@ final class RentalAiAdvisor
      * what never left taken out: a message whose e-mail failed says
      * nothing about what the renter was told (« Non envoyé » in Courrier).
      *
-     * $onlyTheConversation keeps what the renter and the unit wrote: the
-     * site's automatic e-mails (their facts are the booking's, which the
-     * model reads as states) and mail from an address that is not the
-     * renter's — somebody else's words — stay out.
+     * $onlyTheConversation keeps the exchange with the renter, as their own
+     * page shows it (`visible_to_renter`, #1998): a message they wrote, or
+     * one the unit wrote to them — a written one whose e-mail failed
+     * included, since the page still shows it. The site's automatic
+     * e-mails (their facts are the booking's, which the model reads as
+     * states), mail of the unit's box sent to somebody else and mail from
+     * an address the page does not take for the renter's stay out.
      *
      * @return list<array{direction: string, at: \DateTimeImmutable, text: string}>
      */
@@ -132,15 +135,15 @@ final class RentalAiAdvisor
 
         $messages = [];
         foreach ($entries as $entry) {
-            $sent = $entry['sent'] ?? null;
-            if ($sent instanceof SentEmail && $sent->failed()) {
-                continue;
-            }
-            if ($onlyTheConversation && (
-                ($entry['automatic'] ?? false) === true
-                || ($entry['direction'] === 'received' && ($entry['from_renter'] ?? false) !== true)
-            )) {
-                continue;
+            if ($onlyTheConversation) {
+                if (($entry['automatic'] ?? false) === true || ($entry['visible_to_renter'] ?? false) !== true) {
+                    continue;
+                }
+            } else {
+                $sent = $entry['sent'] ?? null;
+                if ($sent instanceof SentEmail && $sent->failed()) {
+                    continue;
+                }
             }
             $messages[] = [
                 'direction' => (string) $entry['direction'],

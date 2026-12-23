@@ -134,6 +134,30 @@ class BookingFileTest extends TestCase
         $this->assertTrue($with->lets(MissingTopic::CATEGORY));
     }
 
+    /** A category deleted since the booking named it was chosen: unknown, never asked. */
+    public function testACategoryTheAssetNoLongerHasIsUnknownNotMissing(): void
+    {
+        $file = BookingFile::of(BookingFiles::booking(), 'Local', null, null, null, true, FactState::PRESENT, null);
+
+        $this->assertSame(FactState::UNKNOWN, $file->state(MissingTopic::CATEGORY));
+        $this->assertFalse($file->lets(MissingTopic::CATEGORY));
+        $this->assertStringContainsString('Type d\'organisation : inconnu', $file->text());
+    }
+
+    /** An asset that fixes one hour leaves the other to ask. */
+    public function testHoursAreKnownOnlyWhenTheAssetFixesBoth(): void
+    {
+        $booking = BookingFiles::booking();
+        $both = BookingFile::of($booking, 'Local', '16:00', '11:00', null, false, FactState::PRESENT, null);
+        $arrival = BookingFile::of($booking, 'Local', '16:00', null, null, false, FactState::PRESENT, null);
+        $departure = BookingFile::of($booking, 'Local', null, '11:00', null, false, FactState::PRESENT, null);
+
+        $this->assertFalse($both->lets(MissingTopic::HOURS));
+        $this->assertTrue($arrival->lets(MissingTopic::HOURS));
+        $this->assertTrue($departure->lets(MissingTopic::HOURS));
+        $this->assertStringContainsString('fixées par le bien : arrivée à 16:00', $arrival->text());
+    }
+
     public function testHoursTheAssetDoesNotFixMayBeAsked(): void
     {
         $file = BookingFile::of(BookingFiles::booking(), 'Local', null, ' ', null, false, FactState::PRESENT, null);

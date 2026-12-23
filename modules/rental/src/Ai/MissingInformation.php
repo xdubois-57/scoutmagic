@@ -70,8 +70,10 @@ final class MissingInformation
     }
 
     /**
-     * The model's answer, held to $file. Null, or anything but an object
-     * with a list of points, is a failure.
+     * The model's answer, held to $file. Null, anything but an object with
+     * a list of points, or a list none of whose points has the shape asked
+     * for (a known code and a text), is a failure: only an empty list, or
+     * points the booking rules out, mean that nothing is left to ask.
      */
     public static function fromAnswer(?string $answer, BookingFile $file): self
     {
@@ -82,21 +84,32 @@ final class MissingInformation
         }
 
         $items = [];
+        $wellFormed = 0;
         foreach ($decoded['points'] as $point) {
             if (!is_array($point) || !is_string($point['topic'] ?? null) || !is_string($point['text'] ?? null)) {
                 continue;
             }
             $topic = MissingTopic::tryFrom(trim($point['topic']));
-            if ($topic === null || !$file->lets($topic)) {
-                continue;
-            }
             $text = trim((string) preg_replace('/\s+/u', ' ', $point['text']));
             $text = trim((string) preg_replace('/^(?:[-*•–]|\d+[.)])\s*/u', '', $text));
-            if ($text === '') {
+            if ($topic === null || $text === '') {
                 continue;
             }
-            // The same question twice is asked once, in its first wording.
-            $items[mb_strtolower($text)] ??= mb_substr($text, 0, self::MAX_POINT_LENGTH);
+            $wellFormed++;
+            if (!$file->lets($topic)) {
+                continue;
+            }
+            // One sentence a point: two questions in one text are two points.
+            foreach (preg_split('/(?<=[.?!…])\s+(?=\S)/u', $text) ?: [] as $sentence) {
+                $sentence = mb_substr(trim($sentence), 0, self::MAX_POINT_LENGTH);
+                if ($sentence !== '') {
+                    // The same question twice is asked once, in its first wording.
+                    $items[mb_strtolower($sentence)] ??= $sentence;
+                }
+            }
+        }
+        if ($decoded['points'] !== [] && $wellFormed === 0) {
+            return self::failed();
         }
 
         return new self(false, array_slice(array_values($items), 0, self::MAX_POINTS));
