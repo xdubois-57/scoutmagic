@@ -85,9 +85,11 @@ final class ThreadSources
      */
     private static function normalized(array $addresses): array
     {
-        return array_values(array_filter(array_map(
+        $normalized = array_map(
             static fn(string $address): string => \Core\Security\EncryptionService::normalizeEmailForIndex($address),
             $addresses
-        ), static fn(string $address): bool => $address !== ''));
+        );
+
+        return array_values(array_filter($normalized, static fn(string $address): bool => $address !== ''));
     }
 }

@@ -39,7 +39,7 @@ class RentalMessageVisibilityRepository
     ): void {
         $this->forget($bookingId, $source, $messageId);
         $stmt = $this->pdo->prepare(
-            'INSERT INTO rental_booking_message_visibility 
+            'INSERT INTO rental_booking_message_visibility
                 (booking_id, source, message_id, visible, filed_at, decided_at)
              VALUES (?, ?, ?, ?, ?, ?)'
         );

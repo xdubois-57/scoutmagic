@@ -4939,9 +4939,10 @@ class RentalManagementController extends AbstractController
                 new \DateTimeImmutable(),
                 $this->actorMemberId()
             );
-            FlashMessage::set('success', $visible
+            $outcome = $visible
                 ? 'Le locataire voit maintenant ce message sur sa page de suivi.'
-                : 'Le locataire ne voit plus ce message sur sa page de suivi.');
+                : 'Le locataire ne voit plus ce message sur sa page de suivi.';
+            FlashMessage::set('success', $outcome);
         });
     }
 

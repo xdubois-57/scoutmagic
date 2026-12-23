@@ -59,8 +59,8 @@
         <span>{{ author }} · {{ channel }} ·
             <time datetime="{{ entry.at|iso_date }}" title="{{ entry.at|datetime_fr }}">{{ entry.at|date_fr }}</time></span>
         {% if not entry.visible_to_renter %}
-            <span role="img" data-not-visible-to-renter aria-label="Non visible par le locataire"
-                  title="Non visible par le locataire"><i class="bi bi-eye-slash" aria-hidden="true"></i></span>
+            <span data-not-visible-to-renter title="Non visible par le locataire"><i class="bi bi-eye-slash"
+                  aria-hidden="true"></i><span class="visually-hidden">Non visible par le locataire</span></span>
         {% endif %}
         {% if message %}
             {% include '@inbound_mail/partials/sender_badge.html.twig' with { message: message } only %}
