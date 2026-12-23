@@ -57,22 +57,35 @@ class SessionManagerTest extends TestCase
      * its lock. What it writes must land in a file that still has a name.
      */
     #[RunInSeparateProcess]
-    public function testASessionWhoseFileWasPurgedMovesToANewOneWithItsData(): void
+    public function testAPurgedPassingSessionIsPutBackUnderTheSameId(): void
     {
         @SessionManager::start();
         $_SESSION['_csrf_token'] = 'kept';
-        $purged = session_id();
-        $path = ini_get('session.save_path') . '/sess_';
-        unlink($path . $purged);
+        $id = session_id();
+        $path = ini_get('session.save_path') . '/sess_' . $id;
+        unlink($path);
 
         @SessionManager::reopenIfPurged();
 
-        $this->assertNotSame($purged, session_id());
+        $this->assertSame($id, session_id());
         $this->assertSame('kept', $_SESSION['_csrf_token']);
-        $renewed = session_id();
         session_write_close();
-        $this->assertStringContainsString('kept', (string) file_get_contents($path . $renewed));
-        unlink($path . $renewed);
+        $this->assertStringContainsString('kept', (string) file_get_contents($path));
+        unlink($path);
+    }
+
+    /** A sign-out removes the file too: the account it held stays signed out. */
+    #[RunInSeparateProcess]
+    public function testAnAccountSessionWhoseFileIsGoneIsNotBroughtBack(): void
+    {
+        @SessionManager::start();
+        $_SESSION['_auth'] = ['user_account_id' => 1];
+        $path = ini_get('session.save_path') . '/sess_' . session_id();
+        unlink($path);
+
+        @SessionManager::reopenIfPurged();
+
+        $this->assertFileDoesNotExist($path);
     }
 
     public function testASessionWhoseFileIsThereKeepsItsId(): void

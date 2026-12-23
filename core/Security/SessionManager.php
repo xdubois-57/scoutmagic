@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Core\Security;
 
 use Core\Http\RequestScheme;
+use Core\Security\Task\PurgeSessionFilesHandler;
 
 class SessionManager
 {
@@ -81,16 +82,19 @@ class SessionManager
     }
 
     /**
-     * Move off a session file that was deleted while this request waited for
+     * Put back a session file that was deleted while this request waited for
      * its lock (issue #2000).
      *
      * Task\PurgeSessionFilesHandler deletes a file under the lock PHP
      * takes: a request that had already opened it is then given the lock on
-     * a file with no name, and all it writes is lost. The file is gone from
-     * the directory, and this request still holds what it read: reopening
-     * gives it a new id (strict mode refuses the one with no file) and a new
-     * cookie, and the data is carried over. Once the lock is ours the purge
-     * cannot take the file, so one look is enough.
+     * a file with no name, and all it writes is lost. The file is recreated
+     * under the same id and reopened with the data this request read.
+     *
+     * Only for a session holding nothing but the passing keys, the one kind
+     * the purge deletes while it is still valid. A file also goes when a
+     * sign-in or a sign-out retires its id: what a waiting request read
+     * then may carry the account, and is never brought back. No cookie is
+     * sent either, so this request cannot replace the one those just set.
      *
      * Only PHP's `files` handler has a file to look for.
      */
@@ -106,12 +110,30 @@ class SessionManager
         if (file_exists($path)) {
             return;
         }
-
         // Encoded and decoded whole: `$_SESSION` is SessionStore's to touch.
-        $data = session_encode();
+        $data = (string) session_encode();
+        if (!PurgeSessionFilesHandler::isPassing($data)) {
+            return;
+        }
+
         session_abort();
-        session_start();
-        if (is_string($data) && $data !== '') {
+        if (!@touch($path) || !@chmod($path, 0600)) {
+            // Nothing to put back: carry on with a session as PHP opens it.
+            session_start();
+
+            return;
+        }
+
+        $cookies = static fn(): array => array_values(preg_grep('/^Set-Cookie:/i', headers_list()) ?: []);
+        $kept = $cookies();
+        $started = session_start();
+        if (!headers_sent()) {
+            header_remove('Set-Cookie');
+            foreach ($kept as $header) {
+                header($header, false);
+            }
+        }
+        if ($started && $data !== '') {
             session_decode($data);
         }
     }
