@@ -44,9 +44,8 @@ prix. L'estimation est indicative et sans engagement.
 ## Envoyer la demande
 
 Le formulaire demande vos coordonnées, l'objet de la location et
-votre accord sur les conditions. Après l'envoi, vous arrivez sur
-**votre page de suivi**, dont le lien vous est aussi envoyé par
-e-mail.
+votre accord sur les conditions. Après l'envoi, le lien de **votre page
+de suivi** vous est envoyé par e-mail, à l'adresse que vous avez saisie.
 
 > Ce lien de suivi est votre clé d'accès : il n'y a ni compte ni mot
 > de passe. Conservez l'e-mail ; si vous le perdez, contactez l'unité

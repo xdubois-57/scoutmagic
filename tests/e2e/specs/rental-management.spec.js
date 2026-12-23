@@ -49,7 +49,7 @@ import { openSectionEditor } from '../support/section-editor.js';
 import { waitOutHumanCheckDelay } from '../support/human-check.js';
 import { closeModal, openModal } from '../support/modal.js';
 import { signAsManager } from '../support/inventory-signing.js';
-import { fillRenterAddress } from '../support/rental-contract.js';
+import { expectRequestSent, fillRenterAddress } from '../support/rental-contract.js';
 import { scaled } from '../support/timeouts.js';
 
 /** A date far enough out to clear any notice period the asset declares. */
@@ -338,9 +338,7 @@ test.describe('Rentals — running an asset', () => {
         await waitOutHumanCheckDelay(page);
         await page.getByRole('button', { name: 'Envoyer ma demande' }).click();
 
-        const heading = page.getByRole('heading', { name: /Votre demande LOC-[2-9A-HJKMNP-Z]{6}/ });
-        await expect(heading).toBeVisible();
-        const reference = (await heading.textContent()).match(/LOC-[2-9A-HJKMNP-Z]{6}/)[0];
+        const reference = await expectRequestSent(page, 'pierre.lambert@example.be');
 
         // ── And the unit answers it ─────────────────────────────────────
         await loginAsAdmin(page);
