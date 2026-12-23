@@ -34,7 +34,8 @@ Avant d'afficher, relisez : il lira tout le texte.
 
 « Écrire au locataire », sous le dernier message ou au tableau de bord,
 part par e-mail et s'affiche sur sa page de suivi. L'IA, si configurée,
-rédige un brouillon de ce qui manque : relisez-le.
+rédige un brouillon de ce qui manque encore au dossier : relisez-le,
+une question déjà réglée peut passer. S'il ne reste rien, elle le dit.
 
 ## Être prévenu
 

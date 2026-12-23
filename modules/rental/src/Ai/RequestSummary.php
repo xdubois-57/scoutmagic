@@ -11,34 +11,15 @@ namespace Modules\Rental\Ai;
 use Modules\Rental\Booking\RentalBooking;
 
 /**
- * What is said about a request when the model is asked what it leaves out
- * (#1836): the asset, the dates, the announced number of people, the purpose,
- * the type of organisation and the renter's own message — the addresses and
- * phone numbers in the free text masked. **Never** the renter's name, e-mail
- * address or phone number: those are fields of the booking, and none of them
- * is read here.
+ * How the renter's own words and identity are handled before anything of a
+ * booking goes to a model (#1836, #2002): the purpose and the message of
+ * the request with their addresses, phone numbers and known names masked.
+ * **Never** the renter's name, e-mail address or phone number themselves:
+ * those are fields of the booking, and `BookingFile` says only whether
+ * they are filled in.
  */
 final class RequestSummary
 {
-    public static function of(RentalBooking $booking, string $assetName, ?string $categoryLabel): string
-    {
-        $lines = [
-            'Bien : ' . $assetName,
-            'Arrivée : ' . $booking->arrivalDate,
-            'Départ : ' . $booking->departureDate,
-            'Personnes annoncées : ' . (
-                $booking->estimatedPersons !== null ? (string) $booking->estimatedPersons : 'non précisé'
-            ),
-            'Objet : ' . self::free($booking->purpose, $booking),
-            'Type d\'organisation : ' . (
-                $categoryLabel !== null && $categoryLabel !== '' ? $categoryLabel : 'non précisé'
-            ),
-            'Message du locataire : ' . self::free($booking->renterComment, $booking),
-        ];
-
-        return implode("\n", $lines);
-    }
-
     /**
      * What the site knows of who the renter is, and so never sends.
      *
@@ -52,7 +33,8 @@ final class RequestSummary
         ));
     }
 
-    private static function free(?string $text, RentalBooking $booking): string
+    /** $text masked, on one line, or « non précisé ». */
+    public static function free(?string $text, RentalBooking $booking): string
     {
         $masked = PersonalDataMask::names(
             PersonalDataMask::mask((string) $text),

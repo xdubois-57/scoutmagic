@@ -13,6 +13,7 @@ use Core\Http\Request;
 use Core\Http\Response;
 use Core\ScoutYear\ScoutYearResolver;
 use Core\Security\AuthSession;
+use Modules\Rental\Ai\MissingInformation;
 use Modules\Rental\Ai\RentalAiAssistant;
 use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Repository\RentalAsset;
@@ -81,10 +82,16 @@ final class RentalAiController extends AbstractController
     }
 
     /**
-     * POST /mes-locations/{slug}/reservations/{id}/ia/manquant — what the
-     * request does not say, as points and as the draft of the message that
-     * asks for them — the wand of « Écrire au locataire », at any step of
-     * the booking (#1966, lot E).
+     * POST /mes-locations/{slug}/reservations/{id}/ia/manquant — what is
+     * left to ask the renter, from the booking as it stands (#2002), as
+     * points and as the draft of the message that asks them — the card
+     * « Ce qui manque peut-être » and the wand of « Écrire au locataire »,
+     * at any step of the booking (#1966, lot E).
+     *
+     * Three answers the page tells apart: points to ask; `none`, the model
+     * answered and nothing is left to ask — no draft then, and the next
+     * step as the booking's rules state it; and `{success: false}`, which
+     * says nothing was checked, never that nothing is missing.
      *
      * @param array<string, string> $params
      */
@@ -92,11 +99,18 @@ final class RentalAiController extends AbstractController
     {
         return $this->guarded($request, $params, function (RentalAsset $asset, RentalBooking $booking): Response {
             $found = $this->advisor->missingInformation($asset, $booking);
-            if ($found === null) {
+            if ($found->failed) {
                 return $this->nothing();
             }
 
-            return $this->json(['success' => true] + $found);
+            return $this->json([
+                'success' => true,
+                'items' => $found->items,
+                'draft' => $found->draft(),
+                'none' => $found->isNone(),
+                'message' => $found->isNone() ? MissingInformation::NONE_FOUND : null,
+                'next_step' => $found->nextStep,
+            ]);
         }, true);
     }
 
