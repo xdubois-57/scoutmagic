@@ -212,6 +212,32 @@ class HealthSheetService
     }
 
     /**
+     * Who opened a sheet, and who produced its document (issue #2021): the
+     * member and the account, never anything the sheet says.
+     */
+    public function recordOpened(int $memberId, ?int $userAccountId): void
+    {
+        $this->recordAccess('health_sheet_opened', 'Fiche santé ouverte', $memberId, $userAccountId);
+    }
+
+    public function recordPrinted(int $memberId, ?int $userAccountId): void
+    {
+        $this->recordAccess('health_sheet_printed', 'PDF de la fiche santé produit', $memberId, $userAccountId);
+    }
+
+    private function recordAccess(string $event, string $description, int $memberId, ?int $userAccountId): void
+    {
+        $this->journal?->log(
+            self::JOURNAL_CATEGORY,
+            $event,
+            'security',
+            $description,
+            ['member_id' => $memberId],
+            $userAccountId
+        );
+    }
+
+    /**
      * Say that this sheet is still in use — called when a document is
      * generated from it (IT-04), which postpones the retention purge
      * exactly as retyping it would.

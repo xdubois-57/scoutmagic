@@ -51,9 +51,10 @@ final class OfficialDocumentsProcessingDeclarations implements ProcessingDeclara
                 ],
                 'Vous-même, depuis la page du membre',
                 [
-                    'Personne depuis le site : la famille imprime la fiche, la signe et la remet à l\'animateur '
-                        . 'de la section ou au Staff d\'unité. Une copie n\'est remise qu\'en réponse à une demande '
-                        . 'd\'accès RGPD, par un superadministrateur',
+                    'Aucun chef ni administrateur au titre de son rôle : la famille imprime la fiche, la signe '
+                        . 'et la remet à l\'animateur de la section ou au Staff d\'unité. Une adresse ajoutée à la '
+                        . 'fiche du membre par un chef d\'unité (la famille en est avertie) l\'ouvre aussi. Une '
+                        . 'copie est remise en réponse à une demande d\'accès RGPD, par un superadministrateur',
                 ],
                 [LegalBasis::ExplicitConsent],
                 RetentionRule::fromSetting(

@@ -270,9 +270,10 @@
                 </div>
                 <div class="card-body">
                     <p class="text-body-secondary small mb-2">
-                        Ajoute ce membre à votre liste d'animés pour la durée de votre session,
+                        Ajoute ce membre à votre liste d'animés pour une heure au plus,
                         afin de voir le site comme il le voit et d'agir en son nom.
-                        Aucune modification n'est enregistrée : le retrait ou la déconnexion annule tout.
+                        L'ajout lui-même n'enregistre rien : le retrait, la déconnexion ou la fin
+                        de l'heure l'annulent. Ce que vous faites en son nom, lui, reste.
                     </p>
                     {% if is_temporary_member|default(false) %}
                         <form method="post" action="/admin/members/temporary-access/remove">

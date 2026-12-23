@@ -494,7 +494,7 @@ class MemberSearchControllerTest extends TestCase
 
         $this->assertStringContainsString('Votre session', $body);
         $this->assertStringContainsString(
-            'Aucune modification n\'est enregistrée : le retrait ou la déconnexion annule tout.',
+            "L'ajout lui-même n'enregistre rien",
             $body
         );
     }

@@ -3536,6 +3536,15 @@ $sessionRevalidator->revalidate(
     static fn(): \Core\ScoutYear\AuthorizationYears => $authorizationYearService->resolve()
 );
 
+// A temporary member lasts one hour (ARCHITECTURE.md §8.42, issue #2021):
+// ended here, before anything reads the session's linked members.
+if ((new \Core\Member\TemporaryMemberExitJournal($journalService))->endIfExpired(AuthSession::getUserAccountId())) {
+    \Core\Http\FlashMessage::set(
+        'warning',
+        'Le mode « membre temporaire » a pris fin après une heure. Vous n\'agissez plus au nom de ce membre.'
+    );
+}
+
 // Who may be SERVED the staff year: whoever reaches `intendant` resolved in
 // that year itself, rather than by their role in general. Wired here because
 // this is the only layer that knows which account is signed in —
@@ -3586,6 +3595,7 @@ $displayName = NavigationIdentity::displayName($currentAccountForAvatar, AuthSes
 $memberCount = 0;
 $linkedMembers = [];
 $temporaryMemberName = null;
+$temporaryMemberUntil = null;
 if (AuthSession::isAuthenticated()) {
     $linkedMembers = $memberService->getLinkedMembers(
         AuthSession::getEmail(),
@@ -3601,6 +3611,8 @@ if (AuthSession::isAuthenticated()) {
     foreach ($linkedMembers as $member) {
         if ($member->memberYearId === $temporaryMemberYearId) {
             $temporaryMemberName = $member->getDisplayName();
+            $expiresAt = \Core\Member\TemporaryMemberSession::expiresAt();
+            $temporaryMemberUntil = $expiresAt === null ? null : date('H:i', $expiresAt);
             break;
         }
     }
@@ -3797,6 +3809,7 @@ $twig->addGlobal('first_steps', $firstStepsService->shouldShowTo($currentRole));
 // whenever no temporary member is active, or when one is set but does not
 // resolve against the year currently in effect (ARCHITECTURE.md §8.42).
 $twig->addGlobal('temporary_member_name', $temporaryMemberName);
+$twig->addGlobal('temporary_member_until', $temporaryMemberUntil);
 $twig->addGlobal('effective_scout_year', $effectiveScoutYear->label);
 $twig->addGlobal('effective_scout_year_id', $effectiveScoutYear->id);
 $twig->addGlobal('is_year_overridden', $effectiveScoutYear->isOverridden());
