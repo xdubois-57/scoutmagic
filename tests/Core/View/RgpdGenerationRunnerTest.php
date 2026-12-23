@@ -132,6 +132,50 @@ class RgpdGenerationRunnerTest extends TestCase
     }
 
     /**
+     * The first frames of a provider failure are the HTTP transport's, whose
+     * arguments are the key and the prompt (issue #2020). The line must stay
+     * clean even on a host that keeps arguments in its traces.
+     */
+    public function testAFailedRunJournalsNoCallArgument(): void
+    {
+        $content = $this->createStub(RgpdContentService::class);
+        $content->method('generateWithAi')->willReturnCallback(
+            static fn (): string => self::unreachableProvider(['Authorization: Bearer clef-factice-2020'], 'Prompt 2020')
+        );
+        $previous = (string) ini_get('zend.exception_ignore_args');
+        ini_set('zend.exception_ignore_args', '0');
+
+        try {
+            $this->runner($content)->runInBackground('Prompt 2020', 7);
+        } finally {
+            ini_set('zend.exception_ignore_args', $previous);
+        }
+
+        $context = (string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'rgpd_generation_failed'"
+        )->fetchColumn();
+        $this->assertStringNotContainsString('clef-factice-2020', $context);
+        $this->assertStringNotContainsString('Prompt 2020', $context);
+        $this->assertStringNotContainsString('"args"', $context);
+        // Still enough to diagnose: the error, where it was thrown, the calls.
+        $decoded = json_decode($context, true);
+        $this->assertSame('Fournisseur injoignable', $decoded['error']);
+        $this->assertSame(\RuntimeException::class, $decoded['error_class']);
+        $this->assertSame(__FILE__, $decoded['file']);
+        $this->assertIsInt($decoded['line']);
+        $this->assertStringContainsString(self::class . '::unreachableProvider() ', $decoded['trace_preview'][0]);
+        $this->assertLessThanOrEqual(5, count($decoded['trace_preview']));
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    private static function unreachableProvider(array $headers, string $body): never
+    {
+        throw new \RuntimeException('Fournisseur injoignable');
+    }
+
+    /**
      * The pass that held the marker died — the host recycled the process,
      * a fatal hit a time limit — so nothing ever wrote an outcome. Saying
      * « interrompue » beats « en cours » for ever, and beats « terminé »

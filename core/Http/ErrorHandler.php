@@ -198,9 +198,10 @@ final class ErrorHandler
     public static function handleThrowable(\Throwable $e): void
     {
         // FIRST, and unconditionally: the destination that needs nothing
-        // else to be working. getTraceAsString() with its arguments is
-        // admissible here and only here — this goes to a file the server
-        // operator owns, never to a page or a database row.
+        // else to be working. getTraceAsString() is admissible here: this
+        // goes to a file the server operator owns, never to a page or a
+        // database row — and the entry points keep the arguments out of it
+        // (zend.exception_ignore_args, issue #2020).
         error_log(
             'Uncaught ' . $e::class . ': ' . $e->getMessage()
             . ' in ' . $e->getFile() . ':' . $e->getLine()

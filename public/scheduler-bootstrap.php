@@ -41,6 +41,10 @@
 
 declare(strict_types=1);
 
+// No stack trace of this process carries call arguments, whatever the host's
+// php.ini says (issue #2020). Before anything that can throw.
+ini_set('zend.exception_ignore_args', '1');
+
 // Never reachable over HTTP on its own: public/.htaccess only rewrites
 // paths that do NOT exist on disk, so GET /scheduler-bootstrap.php would
 // otherwise execute this file directly. Both entry points define the
