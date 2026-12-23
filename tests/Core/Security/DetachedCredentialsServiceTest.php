@@ -237,4 +237,15 @@ final class DetachedCredentialsServiceTest extends TestCase
 
         return is_string($value) ? $value : null;
     }
+
+    /** The pages a member or the unit reads in Markdown cannot take the constant: they must not drift from it. */
+    #[\PHPUnit\Framework\Attributes\TestWith(['docs/privacy/core.md', 'Après %d jours, ces accès sont supprimés'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['docs/privacy/inventory.md', 'retirés après %d jours sans membre'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['docs/help/se-connecter.md', 'aucun membre pendant %d jours'])]
+    public function testTheWrittenDelayIsTheOneApplied(string $page, string $sentence): void
+    {
+        $text = preg_replace('/\s+/', ' ', (string) file_get_contents(dirname(__DIR__, 3) . '/' . $page));
+
+        $this->assertStringContainsString(sprintf($sentence, DetachedCredentialsService::GRACE_DAYS), (string) $text);
+    }
 }

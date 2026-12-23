@@ -18,6 +18,7 @@ use Core\Privacy\Request\Copy\PrivacyExport;
 use Core\Privacy\Request\PrivacyRequest;
 use Core\Privacy\RetentionRule;
 use Core\Privacy\RetentionUnit;
+use Core\Security\DetachedCredentialsService;
 
 /**
  * What the core itself processes (docs/privacy/inventory.md, section 2),
@@ -100,8 +101,6 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                 [DataSubjectCategory::AccountHolder],
                 [
                     'Adresse e-mail, nom et prénom',
-                    'Mot de passe (sous forme protégée) ou clé d\'accès, retirés quand l\'adresse n\'est plus celle '
-                        . 'd\'aucun membre depuis 30 jours, et la date qui fait courir ce délai',
                     'Photo et signature, si vous en enregistrez',
                     'Préférences de notification',
                     'Choix d\'affichage : propositions de clé et de notifications refusées, carte « Bien démarrer » '
@@ -117,6 +116,26 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                     'Tant qu\'une fiche de membre conservée porte son adresse ; sinon {duration} après la dernière '
                         . 'connexion ; supprimé sur demande. Le compte d\'un administrateur du site est gardé tant '
                         . 'qu\'il a ce rôle.'
+                )
+            ),
+            new ProcessingDeclaration(
+                'account_credentials',
+                'Moyens de connexion d\'un compte',
+                'Vous permettre de vous connecter sans attendre un e-mail, et retirer ces accès quand votre adresse '
+                    . 'n\'est plus celle d\'un membre.',
+                [DataSubjectCategory::AccountHolder],
+                [
+                    'Mot de passe (sous forme protégée), clés d\'accès et mots de passe d\'appareil',
+                    'Date depuis laquelle l\'adresse n\'est plus celle d\'un membre',
+                ],
+                'Vous-même ; le site pour la date',
+                ['Personne d\'autre'],
+                [LegalBasis::LegitimateInterest],
+                RetentionRule::fixed(
+                    DetachedCredentialsService::GRACE_DAYS,
+                    RetentionUnit::Days,
+                    'Tant que le compte existe et que son adresse est celle d\'un membre ; supprimés {duration} au '
+                        . 'plus tôt après qu\'elle a cessé de l\'être, sauf pour un administrateur du site.'
                 )
             ),
             new ProcessingDeclaration(

@@ -163,6 +163,7 @@ final class PrivacyNoticeTest extends TestCase
         'core/member_photos_documents' => self::MANAGE,
         'core/desk_imports' => self::MANAGE,
         'core/user_accounts' => self::ACCESS,
+        'core/account_credentials' => self::ACCESS,
         'core/sign_in' => self::ACCESS,
         'core/privacy_policy' => self::ACCESS,
         'core/notifications' => self::COMMUNICATE,
