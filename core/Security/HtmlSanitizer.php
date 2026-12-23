@@ -131,14 +131,17 @@ class HtmlSanitizer
     }
 
     /**
-     * The same HTML, minus the address of every link whose scheme sanitize()
-     * would refuse; the link's text stays. For a document already sanitized
-     * in which values were substituted since, possibly inside an `href`.
-     * Returned byte for byte when no link is at fault.
+     * The same HTML with absolute addresses only — `http://`, `https://`,
+     * `mailto:`, `tel:`. Any other link loses its address and keeps its
+     * text; any other image goes. For a document already sanitized, on its
+     * way to a PDF, in which values were substituted since, possibly inside
+     * an `href` or a `src`. A relative address means nothing in a PDF, and
+     * dompdf writes it as `file://` with the server's own path.
+     * Returned byte for byte when no address is at fault.
      */
-    public function withoutUnsafeLinks(string $html): string
+    public function withAbsoluteAddressesOnly(string $html): string
     {
-        if (stripos($html, 'href') === false) {
+        if (preg_match('/href|src/i', $html) !== 1) {
             return $html;
         }
 
@@ -147,14 +150,20 @@ class HtmlSanitizer
             LIBXML_NOERROR,
             'UTF-8'
         );
-        $removed = false;
-        foreach ($doc->querySelectorAll('[href]') as $element) {
-            if (!$this->isSafeUrlValue((string) $element->getAttribute('href'))) {
-                $element->removeAttribute('href');
-                $removed = true;
+        $changed = false;
+        foreach ($doc->querySelectorAll('[href]') as $link) {
+            if (!$this->isAbsoluteAddress((string) $link->getAttribute('href'))) {
+                $link->removeAttribute('href');
+                $changed = true;
             }
         }
-        if (!$removed || $doc->body === null) {
+        foreach ($doc->querySelectorAll('[src]') as $image) {
+            if (!$this->isAbsoluteAddress((string) $image->getAttribute('src'))) {
+                $image->parentNode?->removeChild($image);
+                $changed = true;
+            }
+        }
+        if (!$changed || $doc->body === null) {
             return $html;
         }
 
@@ -164,6 +173,12 @@ class HtmlSanitizer
         }
 
         return HtmlAttributeBrackets::escape($output);
+    }
+
+    private function isAbsoluteAddress(string $value): bool
+    {
+        return $this->isSafeUrlValue($value)
+            && preg_match('~^(?:https?://|mailto:|tel:)~i', $value) === 1;
     }
 
     private function walkNode(\Dom\Node $node, \Dom\HTMLDocument $doc): void

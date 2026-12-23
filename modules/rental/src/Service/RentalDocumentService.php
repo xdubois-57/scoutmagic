@@ -434,17 +434,17 @@ class RentalDocumentService
 
     /**
      * The template with this booking's values in it. A keyword can stand in
-     * a link's address, and the sanitizer judged that address before the
-     * value was there: a renter named `javascript:…` would be the link. The
-     * links are therefore judged again, alone — the document itself is never
-     * sanitized once it carries renter values.
+     * the address of a link or of an image, and the sanitizer judged that
+     * address before the value was there: a renter named `javascript:…` would
+     * be the link. The addresses are therefore judged again, alone — the
+     * document itself is never sanitized once it carries renter values.
      *
      * @param array<string, string|null> $values
      * @param array<string, string> $links
      */
     private function fillTemplate(string $body, array $values, array $links = []): string
     {
-        return $this->sanitizer->withoutUnsafeLinks(
+        return $this->sanitizer->withAbsoluteAddressesOnly(
             DocumentKeywords::substitute($this->cleanTemplate($body), $values, $links)
         );
     }

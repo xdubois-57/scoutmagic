@@ -2648,22 +2648,26 @@ class RentalDocumentServiceTest extends TestCase
         );
     }
 
-    /** Issue #2041: the address of a link is judged once the renter's value is in it. */
+    /** Issue #2041: the address of a link or an image is judged once the renter's value is in it. */
     #[\PHPUnit\Framework\Attributes\TestWith(['javascript:app.alert(1)', false])]
     #[\PHPUnit\Framework\Attributes\TestWith(['JavaScript:app.alert(1)', false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['.', false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['data:image/svg+xml;base64,PHN2Zz4=', false])]
     #[\PHPUnit\Framework\Attributes\TestWith(['https://exemple.org', true])]
-    public function testARentersValueCannotBecomeAScriptLink(string $name, bool $kept): void
+    public function testARentersValueIsOnlyEverAnAbsoluteAddress(string $name, bool $kept): void
     {
         $booking = $this->createBooking($name);
         $this->documentRepository->saveText(
             $booking->id,
             DocumentType::CONTRACT,
-            '<p>Contrat <a href="{{ locataire_nom }}">cliquez ici</a> de {{ locataire_nom }}</p>'
+            '<p>Contrat <a href="{{ locataire_nom }}">cliquez ici</a> de {{ locataire_nom }}'
+                . '<img src="{{ locataire_nom }}"></p>'
         );
 
         $body = $this->bodyHandedToThePdf($booking);
 
         $this->assertSame($kept, str_contains($body, 'href="' . $name . '"'));
+        $this->assertSame($kept, str_contains($body, '<img src="' . $name . '"'));
         $this->assertStringContainsString('cliquez ici</a> de ' . $name, $body, 'the text is untouched');
     }
 
