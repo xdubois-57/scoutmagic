@@ -412,6 +412,94 @@ class GroupNotificationServiceTest extends TestCase
     }
 
     /**
+     * A parent's Desk account and a teenager's own secondary address, both
+     * reaching one member of the group (#2015).
+     *
+     * @return array{people: array<string, array{account: int, member: int}>, parent: int, teen: int, child: int}
+     */
+    private function familyWithTwoAccounts(): array
+    {
+        $people = $this->participants(['a', 'c']);
+        $parent = GroupsTestHelper::seedAccountWithMembers(
+            $this->pdo, 'parent@test.be', 'Paul', 'Parent', [['first_name' => 'Théo']], $this->yearId
+        );
+        $child = $parent['member_ids'][0];
+        (new GroupMemberRepository($this->pdo))->add($this->groupId, $child);
+
+        return [
+            'people' => $people,
+            'parent' => $parent['account_id'],
+            'teen' => $this->accountWithSecondaryAddress('theo@test.be', $child),
+            'child' => $child,
+        ];
+    }
+
+    /**
+     * « Nouveau message » is addressed to the group's MEMBERS: every account
+     * of each member is told (#2015), not the first alone. Only the exact
+     * account that wrote is left out — the other account of the same member
+     * is in the audience and is told.
+     */
+    public function testANewPostReachesEveryAccountOfAMemberButTheOneThatWrote(): void
+    {
+        $f = $this->familyWithTwoAccounts();
+
+        $this->realService()->postPublished($this->group(), $this->postBy($f['people']['a']), $this->yearId);
+        $this->assertSame(
+            $this->sorted([$f['people']['c']['account'], $f['parent'], $f['teen']]),
+            $this->recipientsOf('groups.post_published')
+        );
+
+        $this->pdo->exec('DELETE FROM notifications');
+        $post = $this->postBy(['account' => $f['teen'], 'member' => $f['child']]);
+        $this->realService()->postPublished($this->group(), $post, $this->yearId);
+        $this->assertSame(
+            $this->sorted([$f['people']['a']['account'], $f['people']['c']['account'], $f['parent']]),
+            $this->recipientsOf('groups.post_published')
+        );
+    }
+
+    /** A mention names a member: each of their accounts is told, never the one that mentioned. */
+    public function testAMentionReachesEveryAccountOfTheMentionedMember(): void
+    {
+        $f = $this->familyWithTwoAccounts();
+
+        $this->realService()->mentioned(
+            $this->group(), 1, [$f['child']], 'Merci @Théo', false, $f['people']['a']['account'], $this->yearId
+        );
+        $this->assertSame($this->sorted([$f['parent'], $f['teen']]), $this->recipientsOf('groups.mentioned'));
+
+        $this->pdo->exec('DELETE FROM notifications');
+        $this->realService()->mentioned(
+            $this->group(), 1, [$f['child']], 'Je me cite @Théo', false, $f['teen'], $this->yearId
+        );
+        $this->assertSame([$f['parent']], $this->recipientsOf('groups.mentioned'));
+    }
+
+    /**
+     * A reaction answers what an ACCOUNT wrote: that account alone is told,
+     * not the Desk account of the membership it signed with — and when it
+     * can no longer open the group, nobody is told in its place.
+     */
+    public function testAReactionReachesOnlyTheAccountThatWroteAndIsNeverRerouted(): void
+    {
+        $f = $this->familyWithTwoAccounts();
+        $post = $this->postBy(['account' => $f['teen'], 'member' => $f['child']]);
+        $reply = $this->replyBy($post, ['account' => $f['teen'], 'member' => $f['child']]);
+        $reactor = $f['people']['a']['account'];
+
+        $this->realService()->reactionOnPost($this->group(), $post, $reactor, $this->yearId);
+        $this->realService()->reactionOnReply($this->group(), $post, $reply, $reactor, $this->yearId);
+        $this->assertSame([$f['teen'], $f['teen']], $this->recipientsOf('groups.reaction_received'));
+
+        $this->pdo->exec('DELETE FROM notifications');
+        $this->pdo->exec("UPDATE member_emails SET status = 'inactive'");
+        $later = $this->postBy(['account' => $f['teen'], 'member' => $f['child']]);
+        $this->realService()->reactionOnPost($this->group(), $later, $reactor, $this->yearId);
+        $this->assertSame([], $this->recipientsOf('groups.reaction_received'));
+    }
+
+    /**
      * Issue #158 carried over: a site admin writes in a group none of
      * their members belongs to, signing with a borrowed member. They can
      * still open the group, so they still hear the answers — by account,
@@ -589,10 +677,10 @@ class GroupNotificationServiceTest extends TestCase
     {
         $post = $this->post('Merci @Akéla');
         // A stub of its own rather than resolverReturning(): that helper
-        // already answers readerAccountForMember() with an account, and a
+        // already answers readerAccountsForMember() with accounts, and a
         // second willReturn() on the same method does not replace the first.
         $resolver = $this->createStub(GroupRecipientResolver::class);
-        $resolver->method('readerAccountForMember')->willReturn(null);
+        $resolver->method('readerAccountsForMember')->willReturn([]);
 
         $this->serviceWith($resolver)
             ->mentioned($this->group(), $post->id, [9], $post->body, false, self::ACTOR_ACCOUNT, 1);
@@ -1287,13 +1375,19 @@ class GroupNotificationServiceTest extends TestCase
      * A resolver for the one case the group's own membership cannot
      * describe: the item's author is not in the group at all. What decides
      * whether they still hear about their own message is then the account
-     * — a site admin can open every group, anybody else cannot.
+     * — a site admin can open every group, anybody else cannot — which is
+     * what the real accountsThatCanRead() answers.
      */
     private function resolverForAuthorOutsideTheGroup(bool $authorIsSiteAdmin): GroupRecipientResolver
     {
         $resolver = $this->createStub(GroupRecipientResolver::class);
-        $resolver->method('readerAccountForMember')->willReturn(null);
+        $resolver->method('readerAccountsForMember')->willReturn([]);
         $resolver->method('isSiteAdminAccount')->willReturn($authorIsSiteAdmin);
+        $resolver->method('accountsThatCanRead')->willReturnCallback(
+            static fn(DiscussionGroup $group, int $yearId, array $accountIds): array => $authorIsSiteAdmin
+                ? array_map(static fn(int $id): array => ['userAccountId' => $id, 'memberId' => null], $accountIds)
+                : []
+        );
 
         return $resolver;
     }
@@ -1353,8 +1447,11 @@ class GroupNotificationServiceTest extends TestCase
                 ));
             }
         );
-        $resolver->method('readerAccountForMember')->willReturnCallback(
-            static fn(DiscussionGroup $group, int $memberId, int $scoutYearId): ?int => $recipients[0]['userAccountId'] ?? null
+        $resolver->method('readerAccountsForMember')->willReturnCallback(
+            static fn(DiscussionGroup $group, int $memberId, int $scoutYearId): array => array_values(array_map(
+                static fn(array $r): int => $r['userAccountId'],
+                array_filter($recipients, static fn(array $r): bool => $r['memberId'] === $memberId)
+            ))
         );
         $resolver->method('excluding')->willReturnCallback(
             static function (array $list, array $excluded): array {
