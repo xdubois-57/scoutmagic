@@ -293,6 +293,29 @@ class ManagerRecipientResolverTest extends TestCase
         $this->assertSame($accounts, (int) $this->pdo->query('SELECT COUNT(*) FROM user_accounts')->fetchColumn());
     }
 
+    /**
+     * A manager whose only account — a confirmed secondary address's — was
+     * deactivated has nobody to tell: dispatch() would drop that account, so
+     * counting the manager reachable kept the Staff d'U away and told
+     * nobody. The fallback runs, and the manager is listed as unreachable.
+     */
+    public function testAManagerWhoseOnlyAccountIsDeactivatedLetsTheStaffBeTold(): void
+    {
+        $manager = $this->member('desk.sans.compte@unite.be', false);
+        $this->secondary($manager, 'perso@exemple.be');
+        $deactivated = $this->account('perso@exemple.be');
+        $this->pdo->prepare('UPDATE user_accounts SET is_active = 0 WHERE id = ?')->execute([$deactivated]);
+        $this->managerRepository->grant($this->assetId, $manager, false);
+        $staff = $this->member('staffdu@unite.be', true);
+        $this->staff = [$staff];
+
+        $this->assertSame([$staff], $this->memberIdsOf($this->resolver()->recipientsFor($this->assetId, 'x')));
+        $this->assertSame(
+            [$manager => ManagerRecipientResolver::REASON_NO_ACCOUNT],
+            $this->resolver()->unreachableManagers($this->assetId)
+        );
+    }
+
     /** Two managers sharing an address — two children of one parent — make one recipient. */
     public function testAnAccountLinkedToTwoManagersIsToldOnce(): void
     {

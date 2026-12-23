@@ -128,6 +128,34 @@ class MemberAccountResolver
     }
 
     /**
+     * accountIdsForMembers() less the deactivated accounts: who can still
+     * be TOLD. A caller that falls back to somebody else when a member has
+     * nobody to tell asks this one, or a member whose only account was
+     * deactivated keeps the fallback away and nobody is told.
+     *
+     * @param int[] $memberIds
+     * @return array<int, list<int>> member id => active account ids, Desk first
+     */
+    public function activeAccountIdsForMembers(array $memberIds): array
+    {
+        $accountsByMember = $this->accountIdsForMembers($memberIds);
+        if ($accountsByMember === []) {
+            return [];
+        }
+        $active = $this->userAccountRepository->findActiveIds(array_merge(...array_values($accountsByMember)));
+
+        $result = [];
+        foreach ($accountsByMember as $memberId => $accountIds) {
+            $kept = array_values(array_filter($accountIds, static fn(int $id): bool => in_array($id, $active, true)));
+            if ($kept !== []) {
+                $result[$memberId] = $kept;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
      * The one account their mail goes to, or null when they have none.
      * Not « who is told about this member »: that is every account
      * accountIdsForMember() returns.
