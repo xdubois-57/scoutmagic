@@ -28,10 +28,12 @@ require_once dirname(__DIR__, 2) . '/bootstrap/bootstrap.php';
  * one runs here against a throwaway document root, with the state array a
  * previous step would have handed it.
  *
- * bootstrapStepResolve() and bootstrapStepDownload() are the two absent
- * from this file, and deliberately: both name their HTTP callable inline
- * ('bootstrapDefaultHttpGet', 'bootstrapDefaultDownloader') rather than
- * taking it as an argument, so reaching them means reaching GitHub. The
+ * bootstrapStepResolve() is absent from this file, and deliberately: it
+ * names its HTTP callable inline ('bootstrapDefaultHttpGet') rather than
+ * taking it as an argument, so reaching it means reaching GitHub.
+ * bootstrapStepDownload() names 'bootstrapDefaultDownloader' the same way,
+ * but that one is PHP's copy(), which reads a `file://` address too: it
+ * runs here against a local archive (issue #2044). The
  * functions they wrap — bootstrapFetchLatestRelease(),
  * bootstrapDownloadWithRetry(), bootstrapCheckDiskSpace() — all take their
  * callable as a parameter and are tested with a stub in BootstrapTest.
@@ -125,6 +127,50 @@ class BootstrapStepsTest extends TestCase
     // -------------------------------------------------------------------
     // Extraction and verification
     // -------------------------------------------------------------------
+
+    /**
+     * The download step compares the archive with the digest the resolve
+     * step kept, after that state has made the round trip between two
+     * requests (issue #2044): a match goes on, a different or missing
+     * digest refuses and leaves nothing of the archive on the server.
+     *
+     * @return array<string, array{?string, bool}>
+     */
+    public static function savedDigests(): array
+    {
+        return [
+            'the digest of the archive' => ['match', true],
+            'another digest' => [str_repeat('0', 64), false],
+            'no digest saved' => [null, false],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('savedDigests')]
+    public function testStepDownloadChecksTheArchiveAgainstTheSavedDigest(?string $digest, bool $accepted): void
+    {
+        $archive = $this->tempDir . '/release.zip';
+        $zip = new ZipArchive();
+        $zip->open($archive, ZipArchive::CREATE);
+        $zip->addFromString('VERSION', "1.0.0\n");
+        $zip->close();
+        $docRoot = $this->tempDir . '/site';
+        mkdir($docRoot, 0755, true);
+        $state = ['archive_url' => 'file://' . $archive, 'source_type' => 'release'];
+        if ($digest !== null) {
+            $state['archive_digest'] = $digest === 'match' ? hash_file('sha256', $archive) : $digest;
+        }
+        $state = json_decode((string) json_encode($state), true);
+
+        try {
+            $next = \bootstrapStepDownload($docRoot, $state);
+            $this->assertTrue($accepted, 'an archive with another or no digest was accepted');
+            $this->assertFileEquals($archive, $next['artifact_path']);
+        } catch (RuntimeException $refused) {
+            $this->assertFalse($accepted, 'the archive of its own digest was refused: ' . $refused->getMessage());
+            $this->assertStringContainsString('empreinte', $refused->getMessage());
+            $this->assertSame([], glob($docRoot . '/' . BOOTSTRAP_TEMP_DIR_PREFIX . '*') ?: []);
+        }
+    }
 
     public function testStepExtractUnpacksTheArchiveAndFindsItsRoot(): void
     {

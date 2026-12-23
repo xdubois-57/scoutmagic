@@ -91,6 +91,29 @@ class InstallUpdateHandler implements TaskHandlerInterface
     /** The stored fact of an archive refused for its integrity (issue #2044). */
     public const INTEGRITY_REFUSAL_SETTING = 'update_integrity_refusal';
 
+    /**
+     * Declared by both entry points: the web one, for the dashboard that
+     * reads it, and public/cron.php, where the install that writes it
+     * runs. A refusal on a site whose cron ran before any web request
+     * would otherwise find no row to write, and leave no attention point.
+     */
+    public static function registerIntegrityRefusalSetting(\Core\Config\SettingService $settings): void
+    {
+        $settings->register(
+            self::INTEGRITY_REFUSAL_SETTING,
+            '',
+            'text',
+            'Mise à jour refusée pour son intégrité',
+            'Version et date de la dernière archive de mise à jour refusée parce qu\'elle ne correspondait pas à '
+            . 'ce que GitHub publie. Géré automatiquement.',
+            null,
+            null,
+            null,
+            false,
+            116
+        );
+    }
+
     /** Seconds a HEAD probe of a release artifact may take, whole. */
     public const HEAD_TIMEOUT_SECONDS = 30;
 
@@ -950,6 +973,11 @@ class InstallUpdateHandler implements TaskHandlerInterface
 
             return true;
         } catch (\Core\Maintenance\UpdateRefusedException $refused) {
+            // A newer push can have superseded this install while it was
+            // downloading: its « Ignorée » stays, and nobody is told.
+            if ($this->standsDownBecauseSuperseded($historyId, $history, null, $context, $updateHistoryRepository)) {
+                return false;
+            }
             $this->refuseBeforeTheBackup($refused, $historyId, $history, $context, $updateHistoryRepository);
 
             return false;
@@ -1004,7 +1032,12 @@ class InstallUpdateHandler implements TaskHandlerInterface
      * archive with no published digest (GitHub's zipball, an asset GitHub
      * never hashed) is refused rather than installed unchecked.
      *
+     * A release or asset GitHub no longer lists is not a refusal: it is
+     * the 404 the download itself can meet, and goes the same way (a
+     * development install waits for its archive, then gives up).
+     *
      * @throws \Core\Maintenance\UpdateRefusedException on no digest or a different one
+     * @throws \Core\Maintenance\ArtifactNotAvailableException when the release or asset is no longer listed
      * @throws UpdateException when the API cannot be read (nothing is refused for that)
      */
     private function assertMatchesItsPublishedDigest(

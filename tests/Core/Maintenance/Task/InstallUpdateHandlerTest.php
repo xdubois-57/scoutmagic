@@ -848,12 +848,138 @@ class InstallUpdateHandlerTest extends TestCase
         $this->assertStringContainsString('empreinte', (string) $history->errorMessage);
         $this->assertNull($history->backupId);
         $this->assertFalse($handler->backedUp, 'no safety copy for an archive that is refused');
-        $logged = (int) $this->pdo->query(
-            "SELECT COUNT(*) FROM event_log WHERE event_type = 'update_failed' AND level = 'security'"
-        )->fetchColumn();
-        $this->assertSame(1, $logged);
+        $this->assertSame(1, $this->securityRefusalLines());
         $fact = json_decode((string) $this->context->settings->get('update_integrity_refusal'), true);
         $this->assertSame($versionTo, $fact['version'] ?? null);
+    }
+
+    /**
+     * A newer push can supersede the install while its archive downloads:
+     * a refusal that follows leaves the « Ignorée » marker, records no
+     * attention point and tells nobody (issue #2044, review of #2058).
+     */
+    public function testARefusalWhileTheInstallIsSupersededStandsDown(): void
+    {
+        $this->context->settings->register('update_integrity_refusal', '', 'text', 'R', 'R', null, null, null, false);
+        $id = $this->updateHistoryRepository->create('dev-0000000', 'dev-a1b2c3d', false, $this->userId);
+        $handler = new class (new UpdateHistoryRepository($this->pdo), $id) extends InstallUpdateHandler {
+            public function __construct(private UpdateHistoryRepository $history, private int $historyId)
+            {
+            }
+
+            protected function probeArtifactStatus(string $url): ?int
+            {
+                return 200;
+            }
+
+            protected function attemptDownload(string $url, string $destPath): array
+            {
+                $this->history->markSkipped($this->historyId, 'Installation remplacée : un push plus récent.');
+                file_put_contents($destPath, 'an archive');
+
+                return [true, 200, ''];
+            }
+
+            protected function publishedDigest(string $downloadUrl, string $artifactPath, TaskContext $context): ?string
+            {
+                return str_repeat('0', 64);
+            }
+        };
+
+        $handler->handle([
+            'history_id' => $id,
+            'download_url' => self::DEV_ARTIFACT_URL,
+            'source_type' => 'release',
+            'wait_for_artifact_until' => time() + 600,
+            'reference' => 'push_install',
+        ], $this->context);
+
+        $this->assertSame('skipped', $this->updateHistoryRepository->findById($id)->status);
+        $this->assertSame('', (string) $this->context->settings->get('update_integrity_refusal'));
+        $this->assertSame(
+            [],
+            (new NotificationRepository($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))))
+                ->findByUserAccountId($this->userId)
+        );
+    }
+
+    /**
+     * `dev-latest` is deleted and recreated by every development build, so
+     * the asset just downloaded can be gone when its digest is read. That
+     * is a missing artifact, never a refusal: the install waits as for a
+     * 404 of the download, with no `security` line and no attention point.
+     */
+    public function testAnAssetGoneFromTheReleaseWaitsInsteadOfBeingRefused(): void
+    {
+        $this->context->settings->register('update_integrity_refusal', '', 'text', 'R', 'R', null, null, null, false);
+        $id = $this->updateHistoryRepository->create('dev-0000000', 'dev-a1b2c3d', false, null);
+        $handler = new class extends InstallUpdateHandler {
+            protected function probeArtifactStatus(string $url): ?int
+            {
+                return 200;
+            }
+
+            protected function attemptDownload(string $url, string $destPath): array
+            {
+                file_put_contents($destPath, 'an archive');
+
+                return [true, 200, ''];
+            }
+
+            protected function publishedDigest(string $downloadUrl, string $artifactPath, TaskContext $context): ?string
+            {
+                throw new \Core\Maintenance\ArtifactNotAvailableException('La version ne contient plus l\'archive.');
+            }
+        };
+
+        $handler->handle([
+            'history_id' => $id,
+            'download_url' => self::DEV_ARTIFACT_URL,
+            'source_type' => 'release',
+            'wait_for_artifact_until' => time() + 600,
+            'reference' => 'push_install',
+        ], $this->context);
+
+        $this->assertNotSame('failed', $this->updateHistoryRepository->findById($id)->status);
+        $this->assertCount(
+            1,
+            (new SchedulerRepository($this->pdo))->findByModuleAndTaskKey('core', 'install_update', 10),
+            'the install waits for its archive, as for a 404'
+        );
+        $this->assertSame(0, $this->securityRefusalLines());
+        $this->assertSame('', (string) $this->context->settings->get('update_integrity_refusal'));
+    }
+
+    /**
+     * The row the refusal writes is declared by public/cron.php too, where
+     * the install runs: a site whose cron ran before any web request would
+     * otherwise have no row to write, and no attention point.
+     */
+    public function testTheRefusalSettingIsDeclaredReadOnlyByBothEntryPoints(): void
+    {
+        $repository = new \Core\Config\SettingRepository(\Tests\DatabaseTestHelper::createTestDatabase());
+        InstallUpdateHandler::registerIntegrityRefusalSetting(new \Core\Config\SettingService($repository));
+
+        $row = $repository->findByModuleAndKey(null, InstallUpdateHandler::INTEGRITY_REFUSAL_SETTING);
+        $this->assertIsArray($row);
+        $this->assertSame('', (string) $row['setting_value']);
+        $this->assertFalse((bool) $row['editable']);
+        foreach (['public/cron.php', 'public/index.php'] as $entryPoint) {
+            $this->assertStringContainsString(
+                'InstallUpdateHandler::registerIntegrityRefusalSetting($settingService);',
+                (string) file_get_contents(dirname(__DIR__, 4) . '/' . $entryPoint),
+                $entryPoint . ' does not declare the refusal setting'
+            );
+        }
+    }
+
+    /** The `security` lines a refused archive wrote, read through a prepared statement. */
+    private function securityRefusalLines(): int
+    {
+        $statement = $this->pdo->prepare('SELECT COUNT(*) FROM event_log WHERE event_type = ? AND level = ?');
+        $statement->execute(['update_failed', 'security']);
+
+        return (int) $statement->fetchColumn();
     }
 
     /** The digest GitHub publishes is read for the release and asset the address names. */
@@ -1626,10 +1752,7 @@ class InstallUpdateHandlerTest extends TestCase
         }
 
         $this->assertSame('old', file_get_contents($base . '/live/core/App.php'));
-        $logged = (int) $this->pdo->query(
-            "SELECT COUNT(*) FROM event_log WHERE event_type = 'update_failed' AND level = 'security'"
-        )->fetchColumn();
-        $this->assertSame(1, $logged);
+        $this->assertSame(1, $this->securityRefusalLines());
     }
 
     /** @return array<string, array{?string}> */
