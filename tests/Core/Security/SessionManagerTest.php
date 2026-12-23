@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Core\Security;
 
 use Core\Security\SessionManager;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 
 class SessionManagerTest extends TestCase
@@ -49,6 +50,52 @@ class SessionManagerTest extends TestCase
         @SessionManager::start();
 
         $this->assertSame($sessionId, session_id());
+    }
+
+    /**
+     * Issue #2000: the purge deleted the file while this request waited for
+     * its lock. What it writes must land in a file that still has a name.
+     */
+    #[RunInSeparateProcess]
+    public function testAPurgedPassingSessionIsPutBackUnderTheSameId(): void
+    {
+        @SessionManager::start();
+        $_SESSION['_csrf_token'] = 'kept';
+        $id = session_id();
+        $path = ini_get('session.save_path') . '/sess_' . $id;
+        unlink($path);
+
+        @SessionManager::reopenIfPurged();
+
+        $this->assertSame($id, session_id());
+        $this->assertSame('kept', $_SESSION['_csrf_token']);
+        session_write_close();
+        $this->assertStringContainsString('kept', (string) file_get_contents($path));
+        unlink($path);
+    }
+
+    /** A sign-out removes the file too: the account it held stays signed out. */
+    #[RunInSeparateProcess]
+    public function testAnAccountSessionWhoseFileIsGoneIsNotBroughtBack(): void
+    {
+        @SessionManager::start();
+        $_SESSION['_auth'] = ['user_account_id' => 1];
+        $path = ini_get('session.save_path') . '/sess_' . session_id();
+        unlink($path);
+
+        @SessionManager::reopenIfPurged();
+
+        $this->assertFileDoesNotExist($path);
+    }
+
+    public function testASessionWhoseFileIsThereKeepsItsId(): void
+    {
+        @SessionManager::start();
+        $id = session_id();
+
+        SessionManager::reopenIfPurged();
+
+        $this->assertSame($id, session_id());
     }
 
     public function testStartConfiguresALongLivedCookieForInstalledPwaSessions(): void
