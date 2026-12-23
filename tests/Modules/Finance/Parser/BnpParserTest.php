@@ -264,6 +264,40 @@ class BnpParserTest extends TestCase
     }
 
     /**
+     * A payer who writes the bare label « REFERENCE BANQUE : » in their
+     * communication must not turn the next word into a key shared by every
+     * such payer: the bank's own number is still the key.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('payerWrittenLabels')]
+    public function testABareLabelWrittenByThePayerDoesNotHideTheBanksReference(string $communication): void
+    {
+        $path = $this->writeCsv([
+            ['2026-', '02/12/2026', '02/12/2026', '150,00', 'EUR', 'BE00000000000001', 'Virement', '', 'Payeur',
+             $communication,
+             'VIREMENT COMMUNICATION : ' . $communication
+                 . ' REFERENCE BANQUE : 2612020000002 DATE VALEUR : 02/12/2026',
+             'Accepté', ''],
+        ]);
+
+        $this->assertSame('2612020000002', (new BnpParser())->parse($path)[0]->bankReference);
+
+        unlink($path);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function payerWrittenLabels(): array
+    {
+        return [
+            'bare label' => ['REFERENCE BANQUE :'],
+            'label and a word' => ['REFERENCE BANQUE : CAMP'],
+            'label twice' => ['REFERENCE BANQUE : REFERENCE BANQUE :'],
+            'label and digits' => ['REFERENCE BANQUE : 2612010000001'],
+        ];
+    }
+
+    /**
      * A file whose rows name two accounts is refused: taking the first
      * filed the second account's movements under it, with the importer's
      * right checked on the first only (#2038).

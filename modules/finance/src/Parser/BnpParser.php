@@ -285,10 +285,15 @@ final class BnpParser implements BankStatementParserInterface
      * payer who writes "REFERENCE BANQUE : <a reference already on the
      * account>" made the first occurrence theirs — and insertOrSkip() then
      * set their payment aside as a duplicate, without a trace.
+     *
+     * Digits only, as the bank writes it. With `\S+`, a payer who wrote the
+     * bare label « REFERENCE BANQUE : » made the scan capture the next
+     * word — « REFERENCE », the start of the bank's own marker — and step
+     * over that marker, so every such payer got the same constant key.
      */
     private function extractBankReference(string $details): string
     {
-        if (preg_match_all('/REFERENCE BANQUE\s*:\s*(\S+)/u', $details, $matches) > 0) {
+        if (preg_match_all('/REFERENCE BANQUE\s*:\s*(\d+)/u', $details, $matches) > 0) {
             return $matches[1][array_key_last($matches[1])];
         }
 
