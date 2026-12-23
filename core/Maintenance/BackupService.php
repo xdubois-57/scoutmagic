@@ -477,7 +477,7 @@ class BackupService implements BackupServiceInterface
                 }
             }
 
-            if ($manifest !== null && $hints !== null && $keys !== null && $archivePassword !== null) {
+            if ($manifest !== null && $hints !== null && $keys !== null) {
                 $this->addSealedSecrets($zip, $manifest, $keys->envelopeKey(), $archivePassword);
                 // Sealed, then encrypted like every member (issue #1521):
                 // the envelope is what authenticates it.
