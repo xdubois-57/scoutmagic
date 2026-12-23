@@ -188,7 +188,7 @@ final class MailAuthenticationResults
         // RFC 7208 lets these two values be quoted, and an IPv6 address has
         // to be; the tokenizer empties quoted strings, so their quotes go
         // first. Neither pattern can hold a quote, a space or a separator.
-        $received = (string) preg_replace('/\b(client-ip|identity)="([0-9a-z:.]+)"/i', '$1=$2', $received);
+        $received = (string) preg_replace('/\b(client-ip|identity)(\s*=\s*)"([0-9a-z:.]+)"/i', '$1$2$3', $received);
 
         // Through the tokenizer, so the comment — which quotes the envelope
         // address — contributes neither a verdict nor an address.
@@ -199,17 +199,18 @@ final class MailAuthenticationResults
 
         // A receiver may report the check of the connecting machine's own
         // HELO name instead: a forwarder passes that one for itself, with
-        // our envelope left untouched.
+        // our envelope left untouched. Any mention of an identity that is
+        // not plainly the envelope's refuses, however it is spelled.
         foreach ($segments as $segment) {
-            if (preg_match('/(?:^|\s)identity=(\S*)\s*$/i', $segment, $m) === 1
-                && strtolower($m[1]) !== 'mailfrom'
+            if (preg_match('/\bidentity\b/i', $segment) === 1
+                && preg_match('/(?:^|\s)identity\s*=\s*mailfrom\s*$/i', $segment) !== 1
             ) {
                 return null;
             }
         }
 
         foreach ($segments as $segment) {
-            if (preg_match('/(?:^|\s)client-ip=([0-9a-f:.]+)\s*$/i', $segment, $m) !== 1) {
+            if (preg_match('/(?:^|\s)client-ip\s*=\s*([0-9a-f:.]+)\s*$/i', $segment, $m) !== 1) {
                 continue;
             }
 

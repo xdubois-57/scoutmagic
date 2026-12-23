@@ -529,6 +529,9 @@ class MailAuthenticationResultsTest extends TestCase
         yield 'quoted' => ['identity="mailfrom"; client-ip="2a01:111:f40::7"', '2a01:111:f40::7'];
         yield 'a forwarder passing for its own name' => ['identity=helo; client-ip=198.51.100.7', null];
         yield 'said after the address' => ['client-ip=198.51.100.7; helo=x.example; identity="helo"', null];
+        yield 'spaces around the equals sign' => ['identity = mailfrom; client-ip ="198.51.100.7"', '198.51.100.7'];
+        yield 'another identity behind a space' => ['identity =helo; client-ip=198.51.100.7', null];
+        yield 'or behind a comment' => ['identity (rfc 7208) = "helo"; client-ip=198.51.100.7', null];
         yield 'an identity nobody can read' => ['identity="a b"; client-ip=198.51.100.7', null];
         yield 'an address inside another value' => ['helo="client-ip=198.51.100.7"', null];
     }
