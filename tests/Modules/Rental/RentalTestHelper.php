@@ -281,6 +281,7 @@ class RentalTestHelper
             review_file_id INTEGER,
             review_flattened INTEGER,
             review_source TEXT,
+            review_gs_timed_out INTEGER NOT NULL DEFAULT 0,
             fingerprint TEXT,
             superseded_at TEXT,
             contract_document_id INTEGER,
