@@ -345,7 +345,7 @@ class RentalDocumentService
         // what a rich-text surface left INSIDE a keyword —
         // `{{ pri<b>x</b>_total }}` is still readable to a human and no
         // longer a keyword to anything that substitutes.
-        $clean = DocumentKeywords::repairSplitKeywords($this->sanitizer->sanitize($bodyHtml));
+        $clean = $this->cleanTemplate($bodyHtml);
 
         // The check above is for the reader; THIS is the lock. Between
         // `textIsLocked()` and here, a second manager pressing « Envoyer »
@@ -420,6 +420,19 @@ class RentalDocumentService
     // ── Level 3: the PDF (§6.25) ────────────────────────────────────────
 
     /**
+     * A template or a booking's text, ready for substitution: sanitized,
+     * its split keywords repaired, then sanitized again (issue #2041). The
+     * repair is a pattern run on the string, so what reaches dompdf is what
+     * the sanitizer said last — before any renter value, never after.
+     */
+    private function cleanTemplate(string $html): string
+    {
+        return $this->sanitizer->sanitize(
+            DocumentKeywords::repairSplitKeywords($this->sanitizer->sanitize($html))
+        );
+    }
+
+    /**
      * Renders a new version of a generated document.
      *
      * **Never overwrites.** The version comes from `MAX(version) + 1`, so a
@@ -478,7 +491,7 @@ class RentalDocumentService
 
         $values = $this->valuesFor($booking, $asset, $paymentSettings, $communication);
 
-        // Sanitize, repair, substitute — in that order and no other
+        // Sanitize, repair, sanitize, substitute — in that order and no other
         // (§6.25, §22.6). Sanitizing last would run the sanitizer over a
         // document that already carries renter-supplied values; repairing
         // after substitution would have no keyword left to rescue.
@@ -487,7 +500,7 @@ class RentalDocumentService
         // before the repair pass existed is still out there.
         $conditionsUrl = $this->acceptedConditionsUrl($booking, $asset);
         $rendered = DocumentKeywords::substitute(
-            DocumentKeywords::repairSplitKeywords($this->sanitizer->sanitize($body)),
+            $this->cleanTemplate($body),
             $values,
             // A real link, not an address printed as text (issue #977).
             $conditionsUrl !== null ? ['conditions_acceptees' => $conditionsUrl] : []
@@ -751,7 +764,7 @@ class RentalDocumentService
                     $this->supplementValues($booking, $offer, $version, $instructions)
                 );
                 $rendered = DocumentKeywords::substitute(
-                    DocumentKeywords::repairSplitKeywords($this->sanitizer->sanitize($body)),
+                    $this->cleanTemplate($body),
                     $values
                 );
 

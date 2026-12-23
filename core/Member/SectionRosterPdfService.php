@@ -11,9 +11,9 @@ namespace Core\Member;
 use Core\Member\Pdf\RosterMemberView;
 use Core\Member\Pdf\RosterSectionView;
 use Core\Member\Pdf\SectionRosterHtmlBuilder;
+use Core\Pdf\DompdfOptions;
 use Core\Service\TextNormalizerService;
 use Dompdf\Dompdf;
-use Dompdf\Options;
 
 /**
  * The roll-call sheet: one page per section, animateurs then animés, as a
@@ -141,11 +141,7 @@ class SectionRosterPdfService
 
         $html = $this->htmlBuilder->build($views, $unitName, $yearLabel, $siteUrl);
 
-        $options = new Options();
-        $options->set('isRemoteEnabled', false);
-        $options->set('defaultFont', 'DejaVu Sans');
-
-        $dompdf = new Dompdf($options);
+        $dompdf = new Dompdf(DompdfOptions::restricted());
         $dompdf->loadHtml($html);
         $dompdf->setPaper('A4', 'portrait');
         $dompdf->render();

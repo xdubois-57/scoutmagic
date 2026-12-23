@@ -155,4 +155,66 @@ final class InlineImageGuardTest extends TestCase
             InlineImageGuard::strip('<p>Bonjour</p>')
         );
     }
+
+    /**
+     * Issue #2041: the guard reads the string after every sanitizing pass.
+     * A « <img » inside a value was taken for a tag, its removal cut the
+     * quote, and the next value left as a live form in a family's mailbox.
+     * The body is as a site stored it before the sanitizer escaped values,
+     * with a real embedded image next to it.
+     */
+    public function testAnImageWrittenInAnAttributeIsNotATag(): void
+    {
+        $stored = '<p><a title="<img src=data:a y=\'">x\'<b>k</b></a>'
+            . '<a title="><form action=https://evil.example/><input name=a style=color:red>">z</a></p>';
+
+        $this->assertSame(['html' => $stored, 'removed' => 0], InlineImageGuard::strip($stored));
+
+        $withImage = InlineImageGuard::strip($stored . '<img src="data:image/png;base64,AAAA">');
+        $this->assertSame(1, $withImage['removed']);
+        $this->assertStringNotContainsString('<form', $withImage['html']);
+        $this->assertStringNotContainsString('<input', $withImage['html']);
+        $this->assertStringContainsString('title="&gt;&lt;form action', $withImage['html']);
+    }
+
+    /** What leaves is what the sanitizer said, for a body that came from it. */
+    public function testASanitizedBodyReachesTheTransportUnchanged(): void
+    {
+        $sanitizer = new \Core\Security\HtmlSanitizer();
+        $body = $sanitizer->sanitize(
+            '<p><a title="<img src=data:a y=\'">x\'<b>k</b></a>'
+            . '<a title="><form action=https://evil.example/><input name=a style=color:red>">z</a></p>'
+        );
+        $dir = sys_get_temp_dir() . '/inlineimage_' . uniqid();
+        mkdir($dir, 0700, true);
+        $transport = new class () implements MailTransportInterface {
+            public ?string $body = null;
+
+            public function deliver(PHPMailer $mail, \Core\Mail\MailPurpose $purpose): void
+            {
+                $this->body = $mail->Body;
+            }
+        };
+
+        try {
+            (new MailService(
+                mode: 'local',
+                fromAddress: 'noreply@example.be',
+                fromName: 'Unité Exemple',
+                shortName: '25SV',
+                dkimManager: new DkimManager($dir),
+                dkimSelector: 'mail',
+                transport: $transport
+            ))->send('famille@example.be', 'Camp', $body, 'Bonjour');
+        } finally {
+            @rmdir($dir);
+        }
+
+        $sent = (string) $transport->body;
+        $this->assertSame($body, $sent);
+        $this->assertSame($sent, $sanitizer->sanitize($sent));
+        foreach (['<form', '<input', ' style="'] as $active) {
+            $this->assertStringNotContainsString($active, $sent);
+        }
+    }
 }

@@ -2607,4 +2607,43 @@ class RentalDocumentServiceTest extends TestCase
         $this->expectException(RentalException::class);
         $this->service->saveBookingText($booking, DocumentType::SUPPLEMENTARY_INVOICE, '<p>x</p>', 1);
     }
+
+    /**
+     * Issue #2041: a template equal to its own sanitizing carried a script
+     * into the contract — the keyword repair cut a quote, and dompdf writes
+     * a `<script>` into the PDF as an action Acrobat runs. Stored straight,
+     * as a site saved it before the sanitizer escaped attribute values.
+     */
+    public function testATemplateCannotPutAScriptInTheContract(): void
+    {
+        $stored = '<p>Le present contrat est conclu entre l unite et le locataire.'
+            . '<a title="{<b">{ w</a><a title="><script type=text/javascript>app.alert(1)</script>">z</a></p>';
+        $booking = $this->createBooking();
+        $this->documentRepository->saveText($booking->id, DocumentType::CONTRACT, $stored);
+
+        $captured = new class () extends DocumentPdfService {
+            public string $body = '';
+
+            public function generate(
+                string $title,
+                string $bodyHtml,
+                string $unitName = '',
+                array $metaLines = [],
+                ?string $footerNote = null,
+                ?string $paymentQrDataUri = null
+            ): string {
+                $this->body = $bodyHtml;
+
+                return parent::generate($title, $bodyHtml, $unitName, $metaLines, $footerNote, $paymentQrDataUri);
+            }
+        };
+        (new \ReflectionProperty(RentalDocumentService::class, 'pdfService'))->setValue($this->service, $captured);
+
+        $this->service->generate($booking, $this->asset(), DocumentType::CONTRACT, $this->settings());
+
+        $this->assertStringNotContainsString('<script', $captured->body);
+        $this->assertStringContainsString('&lt;script', $captured->body, 'the value is still there, as text');
+        // No keyword in it, so what dompdf received is the cleaned template.
+        $this->assertSame((new HtmlSanitizer())->sanitize($captured->body), $captured->body);
+    }
 }

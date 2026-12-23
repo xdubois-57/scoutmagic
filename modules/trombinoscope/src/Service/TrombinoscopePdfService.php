@@ -10,8 +10,8 @@ namespace Modules\Trombinoscope\Service;
 
 use Core\Member\MemberProfile;
 use Core\Member\SectionService;
+use Core\Pdf\DompdfOptions;
 use Dompdf\Dompdf;
-use Dompdf\Options;
 use Modules\Trombinoscope\Pdf\SectionView;
 use Modules\Trombinoscope\Pdf\StaffPhotoEmbedder;
 use Modules\Trombinoscope\Pdf\StaffView;
@@ -139,11 +139,7 @@ class TrombinoscopePdfService
         $views = $this->buildSectionViews($scoutYearId, $showContacts, $sections, $staffBySection);
         $html = $this->htmlBuilder->build($views, $unitName, $yearLabel, $siteUrl, $showContacts);
 
-        $options = new Options();
-        $options->set('isRemoteEnabled', false);
-        $options->set('defaultFont', 'DejaVu Sans');
-
-        $dompdf = new Dompdf($options);
+        $dompdf = new Dompdf(DompdfOptions::restricted());
         $dompdf->loadHtml($html);
         $dompdf->setPaper('A4', 'portrait');
         $dompdf->render();

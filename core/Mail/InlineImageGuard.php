@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Core\Mail;
 
+use Core\Security\HtmlAttributeBrackets;
+
 /**
  * Removes the images an outgoing message would carry inside itself.
  *
@@ -24,6 +26,12 @@ namespace Core\Mail;
  * Only `<img>` tags are touched, and only those whose `src` starts with
  * `data:` or `cid:`. A link, a stylesheet or a hosted image is left as
  * it was.
+ *
+ * The guard is the last thing that reads a body before it leaves, after
+ * every sanitizing pass, so it must not be able to make markup: a « <img »
+ * written inside an attribute's value is escaped before the pattern runs
+ * (issue #2041), or removing it would take the value's closing quote away
+ * and turn the text that follows into a live form.
  */
 final class InlineImageGuard
 {
@@ -51,6 +59,8 @@ final class InlineImageGuard
         // a second embed together out of the bytes around the first. Each
         // pass that removes something shortens the body, so this ends.
         $removed = 0;
+        $original = $html;
+        $html = HtmlAttributeBrackets::escape($html);
         do {
             $pass = 0;
             $result = preg_replace_callback(
@@ -78,7 +88,7 @@ final class InlineImageGuard
             $removed += $pass;
         } while ($pass > 0);
 
-        return ['html' => $html, 'removed' => $removed];
+        return ['html' => $removed > 0 ? $html : $original, 'removed' => $removed];
     }
 
     /**

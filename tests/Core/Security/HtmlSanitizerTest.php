@@ -360,4 +360,149 @@ class HtmlSanitizerTest extends TestCase
         $this->assertStringNotContainsString('<table><td>', $result);
         $this->assertSame($result, $this->sanitizer->sanitize($result));
     }
+
+    /**
+     * Issue #2041: `<` and `>` left inside a value let any later pattern
+     * take the attribute for a tag, cut its quote, and make markup.
+     */
+    public function testAnAttributeValueHoldsNoRawBracket(): void
+    {
+        $html = '<p>a &lt; b<a title="{<b" href="/x?a=1&amp;b=&quot;><script>">c</a><img src="/a.png" alt="1 > 0"></p>';
+
+        $result = $this->sanitizer->sanitize($html);
+
+        $this->assertSame(
+            '<p>a &lt; b<a title="{&lt;b" href="/x?a=1&amp;b=&quot;&gt;&lt;script&gt;">c</a>'
+                . '<img src="/a.png" alt="1 &gt; 0"></p>',
+            $result
+        );
+        $this->assertSame($result, $this->sanitizer->sanitize($result), 'a second pass changes nothing');
+    }
+
+    /**
+     * What a browser reads does not change: the same elements with the same
+     * decoded values as the serialiser alone would give.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('existingContents')]
+    public function testEscapingAValueChangesNothingABrowserReads(string $html): void
+    {
+        $result = $this->sanitizer->sanitize($html);
+
+        $this->assertSame($result, $this->sanitizer->sanitize($result));
+        $this->assertSame(self::tree($html), self::tree($result));
+    }
+
+    /** @return array<string, array{string}> */
+    public static function existingContents(): array
+    {
+        return [
+            'text with quotes and brackets' => ['<p>« L\'année » : 3 &lt; 4 &amp; "5" &gt; 2</p>'],
+            'a link with a query' => ['<p><a href="https://example.be/?a=1&amp;b=2" title="l\'aide">x</a></p>'],
+            'a value holding a tag' => ['<p><a href="/x" title="<strong>gras</strong>">x</a></p>'],
+            'an image' => ['<p><img src="/files/abc/md" alt="Camp 2026 -> photo" width="10" height="20"></p>'],
+            'a table' => ['<table><tbody><tr><th scope="col">A</th><td colspan="2">B</td></tr></tbody></table>'],
+            'a keyword in a link' => ['<p><a href="{{ lien_suivi }}">Suivre</a> {{ prix_total }}</p>'],
+        ];
+    }
+
+    /** @return list<string> every element with its decoded attributes, and the whole text last */
+    private static function tree(string $html): array
+    {
+        $body = \Dom\HTMLDocument::createFromString(
+            '<!doctype html><html><head></head><body>' . $html . '</body></html>',
+            LIBXML_NOERROR,
+            'UTF-8'
+        )->body;
+        self::assertNotNull($body);
+        $tree = [];
+        foreach ($body->querySelectorAll('*') as $element) {
+            $line = $element->localName;
+            foreach ($element->attributes as $attribute) {
+                $line .= ' ' . $attribute->name . '=' . $attribute->value;
+            }
+            $tree[] = $line;
+        }
+        $tree[] = (string) $body->textContent;
+
+        return $tree;
+    }
+
+    /**
+     * Issue #2041: the steps that edit the HTML string after the sanitizer
+     * may remove elements; none may bring one, or an attribute, that the
+     * sanitizer had not left there.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('laterStringSteps')]
+    public function testNoLaterStringStepMakesMarkup(\Closure $step): void
+    {
+        foreach (self::hostileBodies() as $name => $body) {
+            $clean = $this->sanitizer->sanitize($body);
+            $after = $step($clean);
+
+            $this->assertSame([], array_values(array_diff(self::markup($after), self::markup($clean))), $name);
+        }
+    }
+
+    /** @return array<string, array{\Closure(string): string}> */
+    public static function laterStringSteps(): array
+    {
+        $identifiers = new \Core\Template\TokenEngine(\Core\Template\TokenSyntax::identifiers());
+        $freeText = new \Core\Template\TokenEngine(\Core\Template\TokenSyntax::freeText());
+
+        return [
+            'embedded images removed from a mail' => [
+                static fn(string $html): string => \Core\Mail\InlineImageGuard::strip($html)['html'],
+            ],
+            'split keywords repaired' => [$identifiers->repairTokensSplitByMarkup(...)],
+            'split column names repaired' => [$freeText->repairTokensSplitByMarkup(...)],
+            'page whitespace compacted' => [\Core\View\CompactHtmlExtension::compact(...)],
+        ];
+    }
+
+    /** @return array<string, string> */
+    private static function hostileBodies(): array
+    {
+        // Each body makes a step remove an odd number of quotes, so the value
+        // left open closes at the next link's own title — and what that
+        // title holds is then read as markup.
+        $next = '<a title="><form action=https://evil.example/><input style=color:red><script>alert(1)</script>">z</a>';
+
+        return [
+            'an image tag in a title' => '<p><a title="<img src=data:a y=\'">x\'<b>k</b></a>' . $next . '</p>',
+            'half an opening brace pair' => '<p><a title="{<b">{ k</a>' . $next . '</p>',
+            'half a closing brace pair' => '<p><a title="}<i">} k</a>' . $next . '</p>',
+            'a keyword cut by an attribute' => '<p>{{ pri<a title="<b">x_total }}</a>' . $next . '</p>',
+        ];
+    }
+
+    /** @return list<string> element names, and element@attribute */
+    private static function markup(string $html): array
+    {
+        $markup = [];
+        foreach (array_slice(self::tree($html), 0, -1) as $line) {
+            $parts = explode(' ', $line, 2);
+            $markup[] = $parts[0];
+        }
+        $body = \Dom\HTMLDocument::createFromString(
+            '<!doctype html><html><head></head><body>' . $html . '</body></html>',
+            LIBXML_NOERROR,
+            'UTF-8'
+        )->body;
+        self::assertNotNull($body);
+        foreach ($body->querySelectorAll('*') as $element) {
+            foreach ($element->attributes as $attribute) {
+                $markup[] = $element->localName . '@' . $attribute->name;
+            }
+        }
+
+        return array_values(array_unique($markup));
+    }
+
+    public function testAVeryLongValueIsEscapedWhole(): void
+    {
+        $result = $this->sanitizer->sanitize('<p><a href="/x" title="' . str_repeat('<b>', 700_000) . '">x</a></p>');
+
+        $this->assertStringNotContainsString('<b>', $result);
+        $this->assertSame(700_000, substr_count($result, '&lt;b&gt;'));
+    }
 }

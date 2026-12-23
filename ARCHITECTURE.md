@@ -808,6 +808,9 @@ under that rule, at the one point every sender goes through: the top of
 customised template after rendering. `ShippedEmailTemplateTest` renders every
 declared e-mail with its examples and fails if the guard would strip
 anything, and reads every e-mail template's source for an embedded image.
+The guard runs after every sanitizing pass, on the string, so it first escapes
+`<` and `>` inside attribute values (`Core\Security\HtmlAttributeBrackets`,
+#2041): it can remove an image and never make markup.
 
 **The writing rule every shipped e-mail follows** (issue #1765). With a weak
 sending reputation, the *shape* of a message is enough to file it as
