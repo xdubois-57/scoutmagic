@@ -102,6 +102,9 @@ EOF
     echo '# aide' > "${root}/docs/help/mise-a-jour.md"
     echo 'CREATE TABLE members (id INT);' > "${root}/schema/core.sql"
     echo '<?php' > "${root}/vendor/autoload.php"
+    # A nested PHP file with a space in its name: not at the root, so the
+    # root-PHP refusal must let it through (review of #2058).
+    echo '<?php' > "${root}/vendor/twig/My Class.php"
     echo '<?php' > "${root}/vendor/twig/Environment.php"
     echo '<?php' > "${root}/tests/Core/AppTest.php"
     echo '<?php' > "${root}/bootstrap/bootstrap.php"
@@ -188,7 +191,7 @@ fi
 assert_contains "${COMPOSER_CALL_LOG}" '^install --no-interaction' "dev dependencies are restored even when the build aborts"
 
 echo "── A tree that would ship a PHP file at its root ───────────────────"
-for name in setup.php LEGACY.PHP shell.phtml; do
+for name in setup.php LEGACY.PHP shell.phtml 'two words.php'; do
     ROOT="$(make_fixture rootphp)"
     echo '<?php' > "${ROOT}/${name}"
     export COMPOSER_CALL_LOG="${WORK_DIR}/composer-rootphp.log"

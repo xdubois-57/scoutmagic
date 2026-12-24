@@ -192,9 +192,11 @@ fi
 # stub, robots.txt, a .user.ini), so nothing there is ever replaced or
 # deleted. A script a failed version left at the root would therefore
 # outlive the rollback — and in layout B it is executed. Today's root
-# holds no code; this keeps it so. Same tail match as above; case-blind,
-# because some servers hand `.PHP` to PHP too.
-if grep -qiE '[[:space:]][^/[:space:]]+\.(php[0-9]?|phtml|phar)$' "${LISTING_FILE}"; then
+# holds no code; this keeps it so. Anchored on the HH:MM column of the
+# `unzip -l` row, so the whole name must be slash-free: a nested file with
+# a space in its name (`vendor/x/My Class.php`) is not mistaken for a root
+# one. Case-blind, because some servers hand `.PHP` to PHP too.
+if grep -qiE '[0-9]{2}:[0-9]{2}[[:space:]]+[^/]+\.(php[0-9]?|phtml|phar)$' "${LISTING_FILE}"; then
     echo "ERROR: artifact ships a PHP file at its root — aborting." >&2
     rm -f "${ARTIFACT}"
     exit 1
