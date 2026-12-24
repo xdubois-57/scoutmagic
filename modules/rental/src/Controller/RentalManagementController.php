@@ -1486,6 +1486,9 @@ class RentalManagementController extends AbstractController
             // A receivable Finance has not confirmed (#1966, D12 a), on
             // every page of the file.
             'pending_receivable' => $this->paymentService?->pendingReceivable($booking),
+            // The tracking link never reached the renter (issue #2076): said
+            // on every page of the file until one does.
+            'acknowledgement_undelivered' => $this->sentEmails?->acknowledgementUndelivered($booking->id) ?? false,
             // « Modifications (1) » in the rail, on every page of the file,
             // while a modification is in progress (#927, chantier §2.4).
             'booking_page_counts' => [

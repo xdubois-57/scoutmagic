@@ -1928,6 +1928,59 @@ class RentalManagementControllerTest extends TestCase
         $this->assertStringContainsString('id="mail-message-modal"', $body);
     }
 
+    /**
+     * Issue #2076: an acknowledgement that did not leave is said on every
+     * page of the file — the renter holds no link — until one leaves: the
+     * acknowledgement resent, or a new link.
+     */
+    public function testAnUndeliveredAcknowledgementIsSaidOnEveryPageUntilALinkLeaves(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $log = $this->withSentLog();
+        $id = $this->logEmail($log, $booking, \Modules\Rental\Mail\SentEmail::STATUS_FAILED);
+
+        foreach ([BookingPage::DASHBOARD, BookingPage::MESSAGES] as $page) {
+            $body = (string) $this->filePage($page, 'local-saint-georges', $booking->id)->getBody();
+            $this->assertStringContainsString('data-acknowledgement-undelivered', $body, $page->value);
+            $this->assertStringContainsString("L'accusé de réception n'a pas pu partir", $body);
+        }
+
+        $sent = \Modules\Rental\Mail\SentEmail::STATUS_SENT;
+        $log->recordAttempt($id, 'jeanne@example.be', '<m2@unite.test>', $sent, new \DateTimeImmutable());
+        $body = (string) $this->filePage(BookingPage::DASHBOARD, 'local-saint-georges', $booking->id)->getBody();
+        $this->assertStringNotContainsString('data-acknowledgement-undelivered', $body, 'resent: the link left');
+    }
+
+    public function testANewTrackingLinkEndsTheUndeliveredAcknowledgementMention(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $log = $this->withSentLog();
+        $this->logEmail($log, $booking, \Modules\Rental\Mail\SentEmail::STATUS_FAILED);
+        $sent = \Modules\Rental\Mail\SentEmail::STATUS_SENT;
+        $this->logEmail($log, $booking, $sent, 'Votre lien', \Modules\Rental\Mail\SentEmail::KIND_TRACKING_LINK);
+
+        $body = (string) $this->filePage(BookingPage::DASHBOARD, 'local-saint-georges', $booking->id)->getBody();
+
+        $this->assertStringNotContainsString('data-acknowledgement-undelivered', $body);
+    }
+
+    /** Any other e-mail that failed is not this mention: the renter still holds their link. */
+    public function testAnotherFailedEmailIsNotAnUndeliveredAcknowledgement(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $log = $this->withSentLog();
+        $this->logEmail($log, $booking, \Modules\Rental\Mail\SentEmail::STATUS_SENT);
+        $failed = \Modules\Rental\Mail\SentEmail::STATUS_FAILED;
+        $this->logEmail($log, $booking, $failed, 'Rappel', \Modules\Rental\Mail\SentEmail::KIND_PRACTICAL_INFO);
+
+        $body = (string) $this->filePage(BookingPage::DASHBOARD, 'local-saint-georges', $booking->id)->getBody();
+
+        $this->assertStringNotContainsString('data-acknowledgement-undelivered', $body);
+    }
+
     public function testAnEmailThatFailedIsMarkedAndOffersRenvoyer(): void
     {
         $this->loginAsManager();

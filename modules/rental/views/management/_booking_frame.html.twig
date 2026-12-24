@@ -40,6 +40,7 @@
         {% include '@rental/management/_booking_nav.html.twig' %}
 
         {% include '@rental/management/_receivable_pending.html.twig' %}
+        {% include '@rental/management/_acknowledgement_undelivered.html.twig' %}
         {% block booking_content %}{% endblock %}
 
         {% if rental_ai|default(false) %}

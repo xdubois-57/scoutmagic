@@ -1,0 +1,21 @@
+{#
+  « L'accusé de réception n'est pas parti » (issue #2076): the e-mail that
+  carries the renter's tracking link failed when the request was sent, and
+  no link has reached them since. The visitor was told « L'unité vous le
+  renverra »; this is how the unit learns it has to. Said on every page of
+  the file until an acknowledgement or a new link leaves
+  (RentalSentEmailRepository::acknowledgementUndelivered()).
+
+  Requires `acknowledgement_undelivered` (bool) and `booking_url`.
+#}
+{% if acknowledgement_undelivered|default(false) %}
+    <div class="alert alert-warning d-flex flex-wrap gap-2 align-items-center" role="alert"
+         data-acknowledgement-undelivered>
+        <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+        <span class="small">
+            L'accusé de réception n'a pas pu partir : le locataire n'a pas reçu son lien de suivi.
+            Renvoyez-le avec « Renvoyer » sur cet e-mail, dans l'onglet « Messages ».
+        </span>
+        <a href="{{ booking_url }}/messages" class="btn btn-sm btn-outline-secondary ms-auto">Ouvrir les messages</a>
+    </div>
+{% endif %}

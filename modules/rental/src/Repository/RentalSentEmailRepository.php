@@ -106,6 +106,33 @@ class RentalSentEmailRepository
     }
 
     /**
+     * Whether the acknowledgement of the request failed and no e-mail
+     * carrying a tracking link has left since (issue #2076): neither the
+     * acknowledgement resent with « Renvoyer », nor a new link. The renter
+     * then holds no way back to their file, and the unit must send one.
+     */
+    public function acknowledgementUndelivered(int $bookingId): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT
+                SUM(CASE WHEN kind = ? AND status <> ? THEN 1 ELSE 0 END),
+                SUM(CASE WHEN kind IN (?, ?) AND status = ? THEN 1 ELSE 0 END)
+             FROM rental_booking_sent_emails WHERE booking_id = ?'
+        );
+        $stmt->execute([
+            SentEmail::KIND_ACKNOWLEDGEMENT,
+            SentEmail::STATUS_SENT,
+            SentEmail::KIND_ACKNOWLEDGEMENT,
+            SentEmail::KIND_TRACKING_LINK,
+            SentEmail::STATUS_SENT,
+            $bookingId,
+        ]);
+        $row = $stmt->fetch(\PDO::FETCH_NUM);
+
+        return $row !== false && (int) $row[0] > 0 && (int) $row[1] === 0;
+    }
+
+    /**
      * How many e-mails of this kind were logged for the booking since
      * `$since`, sent or not — the ceiling of « Écrire au locataire ».
      */
