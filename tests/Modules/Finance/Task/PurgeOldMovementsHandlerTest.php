@@ -704,10 +704,14 @@ class PurgeOldMovementsHandlerTest extends TestCase
         $old = $this->closedYearEndingThreeYearsAgo();
         $this->createTransaction($old, date('Y-m-d', strtotime('-3 years -2 months')), -10.0);
 
+        // One fiscal year per run: the first takes the older one (so « 1 » is
+        // not read as the default), and the second would take the other if
+        // « 1 » were applied as written.
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
         (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
 
         $remaining = $this->transactionRepository->findByAccountId($this->accountId);
-        $this->assertCount(1, $remaining, 'the older year is purged, so « 1 » is not read as the default');
+        $this->assertCount(1, $remaining);
         $this->assertSame($year, $remaining[0]->fiscalYearId);
     }
 
