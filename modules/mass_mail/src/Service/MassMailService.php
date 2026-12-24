@@ -57,6 +57,12 @@ class MassMailService
     private const RESEND_REFUSED_DEFERRED
         = 'Ce message est en attente chez le fournisseur : il partira dès que l\'envoi reprendra.';
 
+    /** Their recipients do not depend on the years stored on the email. */
+    private const LIST_TYPES_IGNORING_YEARS = [
+        Email::LIST_TYPE_EXTERNAL,
+        Email::LIST_TYPE_DEFAULT_FORMER_MEMBERS,
+    ];
+
     public function __construct(
         private EmailRepository $emailRepository,
         /** The messages, one address each (issue #999). */
@@ -650,7 +656,7 @@ class MassMailService
             $scoutYearIds = [];
         } else {
             $audienceId = null;
-            $this->assertScoutYearsSelectable($scoutYearIds);
+            $this->assertScoutYearsSelectable($scoutYearIds, $listType);
         }
 
         $id = $this->emailRepository->create(
@@ -744,7 +750,7 @@ class MassMailService
             $audienceId = null;
             // Changed or not: a draft carrying a year no longer offered
             // has to be corrected (issue #2035).
-            $this->assertScoutYearsSelectable($scoutYearIds);
+            $this->assertScoutYearsSelectable($scoutYearIds, $listType);
         }
 
         $this->emailRepository->update(
@@ -1331,7 +1337,7 @@ class MassMailService
             throw new MassMailException('Seul un email en mode test peut être envoyé.');
         }
         if ($email->listType !== Email::LIST_TYPE_MAIL_MERGE) {
-            $this->assertScoutYearsSelectable($email->scoutYearIds);
+            $this->assertScoutYearsSelectable($email->scoutYearIds, $email->listType);
         }
 
         // One transaction (issue #755): the claim — a compare-and-set, so an
@@ -2300,21 +2306,24 @@ class MassMailService
      * and the next one once there is somebody to send to. Any other year
      * would write to families of a past year (issue #2035).
      *
+     * Not asked of the lists that ignore the years: their page hides the
+     * choice, and nothing resolves their recipients from it.
+     *
      * @param int[] $scoutYearIds
      * @throws MassMailException
      */
-    private function assertScoutYearsSelectable(array $scoutYearIds): void
+    private function assertScoutYearsSelectable(array $scoutYearIds, string $listType): void
     {
         if ($scoutYearIds === []) {
             throw new MassMailException('Au moins une année scoute doit être sélectionnée.');
         }
 
-        $offered = array_column((new SendableScoutYears(
+        $sendable = new SendableScoutYears(
             $this->scoutYearService,
             $this->importJournalRepository,
             $this->mailingListService
-        ))->available(), 'id');
-        if (array_diff($scoutYearIds, $offered) !== []) {
+        );
+        if (!in_array($listType, self::LIST_TYPES_IGNORING_YEARS, true) && !$sendable->offers($scoutYearIds)) {
             throw new MassMailException("Un email ne peut être envoyé que pour les années scoutes proposées sur "
                 . "sa page : choisissez-en une dans « Année(s) scoute(s) ».");
         }

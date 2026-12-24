@@ -1301,10 +1301,24 @@ class MassMailServiceTest extends TestCase
         ));
 
         // A draft written before the rule, or left over from a past year.
-        $this->pdo->exec("UPDATE mass_mail_email_scout_years SET scout_year_id = {$oldYearId} WHERE email_id = {$email->id}");
+        $this->pdo->prepare('UPDATE mass_mail_email_scout_years SET scout_year_id = ? WHERE email_id = ?')
+            ->execute([$oldYearId, $email->id]);
         $this->service->moveToTest($email->id, null);
         $assertRefused(fn() => $this->service->startSending($email->id, null));
         $this->assertSame(Email::STATUS_TEST, $this->service->findById($email->id)?->status);
+    }
+
+    /** Issue #2035: « Anciens » hides the choice of years, so a stored one never blocks the email. */
+    public function testAListThatIgnoresTheYearsIsNotRefusedForAStoredOne(): void
+    {
+        $oldYearId = $this->createPastScoutYear(-3);
+
+        $email = $this->service->createDraft(
+            'Sujet', '<p>Corps</p>', $this->sectionId, Email::LIST_TYPE_DEFAULT_FORMER_MEMBERS, null, null,
+            [$oldYearId], null, $this->unrestricted
+        );
+
+        $this->assertSame([$oldYearId], $email->scoutYearIds);
     }
 
     /** Issue #2035: the rows of somebody else's file are not read through the preview or a test send. */

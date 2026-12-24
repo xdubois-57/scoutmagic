@@ -1301,7 +1301,8 @@ class MassMailPageTest extends TestCase
             $this->pdo,
             new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
         ))->create('autre@test.com')->id;
-        $this->pdo->exec("UPDATE mass_mail_audiences SET created_by = {$otherId} WHERE id = {$audienceId}");
+        $this->pdo->prepare('UPDATE mass_mail_audiences SET created_by = ? WHERE id = ?')
+            ->execute([$otherId, $audienceId]);
         $this->makeCurrentAccountAChiefOfItsSection();
         AuthSession::login($this->accountId, 'chief@test.com', 'chief');
         $params = ['id' => (string) $email->id];
@@ -1324,8 +1325,8 @@ class MassMailPageTest extends TestCase
     public function testAYearNotOfferedIsRefusedOverHttp(): void
     {
         $email = $this->createDraft('Année');
-        $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current)
-            VALUES ('2001-2002', '2001-09-01', '2002-08-31', 0)");
+        $this->pdo->prepare('INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES (?, ?, ?, 0)')
+            ->execute(['2001-2002', '2001-09-01', '2002-08-31']);
         $oldYearId = (int) $this->pdo->lastInsertId();
         $this->makeCurrentAccountAChiefOfItsSection();
         AuthSession::login($this->accountId, 'chief@test.com', 'chief');

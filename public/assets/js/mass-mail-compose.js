@@ -371,8 +371,10 @@
             // preview box is visibly empty, so nobody is being told the
             // test carries a row they can see — and refusing the test
             // send for good over one failed fetch would be a worse
-            // answer than the one that stood here before.
+            // answer than the one that stood here before. The reason is
+            // said: an empty preview alone does not explain a refusal.
             setPreviewControlsDisabled(false);
+            showPreviewMessages([data?.error || "L'aperçu n'a pas pu être chargé."]);
             return;
         }
 
@@ -417,11 +419,15 @@
         if (preview.missing_values.length) {
             warnings.push("Cette ligne n'a pas de valeur pour : " + preview.missing_values.join(', ') + ' (remplacée par du vide).');
         }
+        showPreviewMessages(warnings);
+    }
+
+    /** @param {string[]} messages */
+    function showPreviewMessages(messages) {
         const box = el('mm-merge-preview-warnings');
-        if (box) {
-            box.innerHTML = warnings.map((w) => '<div>' + escapeHtml(w) + '</div>').join('');
-            box.classList.toggle('d-none', warnings.length === 0);
-        }
+        if (!box) return;
+        box.innerHTML = messages.map((m) => '<div>' + escapeHtml(m) + '</div>').join('');
+        box.classList.toggle('d-none', messages.length === 0);
     }
 
     const prevBtn = el('mm-merge-prev-btn');
