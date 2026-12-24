@@ -889,6 +889,25 @@ rm -f "${pile_file}" "${out_file}"
 # text is no link, and shows.
 deep_open="$(repeat '(' 31)"; deep_close="$(repeat ')' 31)"
 quick "a ${M} b" "a [](x${deep_open}y${deep_close}) b"
+deeper_open="$(repeat '(' 33)"; deeper_close="$(repeat ')' 33)"
+quick "a [](x${deeper_open}y${deeper_close}) b" "a [](x${deeper_open}y${deeper_close}) b"
+# In angle brackets or in a title a parenthesis is a character like any other:
+# still a link at any depth, and nobody sees what it carries.
+quick "a ${M} b" "a [](<x${deeper_open} secret ${deeper_close}>) b"
+quick "a ${M} b" "a [](<x${deeper_open} secret> 'title') b"
+quick "a ${M} b" "a [<wbr>](<x${deeper_open} secret ${deeper_close}>) b"
+quick "a ${M} b" "a [<wbr>](x \"${deeper_open} secret\") b"
+# A blank line ends the paragraph, so this is no link, and it shows.
+quick $'a [](b(c)\n\n) d' $'a [](b(c)\n\n) d'
+# What cost the cube of its size in <rp> (six thousand bytes held the filter
+# for thirty seconds), the square in a repeated video, and a pile of spaces.
+quick "<rp>${M}" "$(repeat "<rp><x a='" 2000)>$(repeat '<x ' 13000)"
+quick "$(repeat "<video>${M}</video>" 4096)" "$(repeat '<video>x</video>' 4096)"
+quick "[]($(repeat ' ' 65000)x" "[]($(repeat ' ' 65000)x"
+# The text is read on an ASCII copy and cut in the original: accents and
+# Unicode spaces before, in and after an element change nothing.
+quick "é🙂 <video>${M}</video> é <rp>（</rp> ü <audio>${M}</audio> ñ" \
+  "é🙂 <video>é</video> é <rp>（</rp> ü <audio>ü é</audio> ñ"
 
 # Legitimate text is left exactly as it is.
 expect 'Le bouton <b>Envoyer</b> ne répond pas' 'Le bouton <b>Envoyer</b> ne répond pas'

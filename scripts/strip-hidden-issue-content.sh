@@ -246,7 +246,9 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         s{(?<!\\)((?:\\\\)*)(?:\\!)+}{$1$m}g;
         # CommonMark lets a line ending stand wherever a link allows a space,
         # before the closing parenthesis too.
-        s{(?<!!)\[(?:$blank)*\]\((?:$blank)*(?:$ldest)?[ \t\r\n]+(?:$ltitle)[ \t\r\n]*\)}{$m}g;
+        # The blanks before the destination are read one way only: given back
+        # one by one, sixty thousand spaces cost the square of their number.
+        s{(?<!!)\[(?:$blank)*\]\((?>(?:$blank)*)(?:(?:$ldest)[ \t\r\n]++|(?<=[ \t\r\n;]|\p{Zs}))(?:$ltitle)[ \t\r\n]*+\)}{$m}g;
         # Issue #1583: whatever it carries. Its destination shows nothing
         # either, and a destination can hold a whole sentence — in angle
         # brackets, in a code span, or just hyphenated — across lines (never
@@ -255,7 +257,13 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         my $nb = qr/(?!\r?\n[ \t]*\r?\n)/;
         my $anychar = qr/[^()\\\r\n]++|$nb[\r\n]|\\[^\r\n]?/;
         my $anygroup = $nested->($anychar);
-        my $anydest = qr/(?>(?:$anychar|$anygroup)*)/;
+        # The limit on parentheses is one of a bare destination: in angle
+        # brackets, or in a title, they are characters like any other, at any
+        # depth. So a destination is also read piece by piece, as a link.
+        my $angled = qr/<(?:[^<>\\\r\n]++|\\[^\r\n])*+>/;
+        my $gap    = qr/(?:[ \t]++|$nb[\r\n])/;
+        my $pieces = qr/(?>(?:$nb(?:$blank))*)(?:$angled|$ldest)?+(?:$gap++(?:$ltitle))?+$gap*+/;
+        my $anydest = qr/(?:(?>(?:$anychar|$anygroup)*)(?=\))|$pieces)/;
         s{(?<!!)\[(?:$blank)*\]\($anydest\)}{$m}g;
         # The attributes of a tag, read as the HTML tokenizer reads them:
         # a name runs to a space, `/`, `>` or `=` and needs no space before
@@ -532,6 +540,8 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             my $media = qr/<(?:source|track)(?=[\s\/>])$attrs>/i;
             my $hidden = sub {
                 my ($open, $inner, $close) = @_;
+                return $open . $inner . $close
+                    if $open =~ /\A<rp/i && $inner =~ /\A\s*[()\[\]\x{FF08}\x{FF09}]\s*\z/;
                 (my $text = $inner) =~ s/$media//g;
                 $text =~ s/\Q$m\E//g;
                 return $open . $inner . $close unless $text =~ /\S/;
@@ -645,7 +655,6 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # it, across blank lines and to the end of the text (an ancestor
             # closing it first is not looked for: the end is the safe reading).
             # So a `<rp>` or a `<video>` left open is hidden to there.
-            my $block_end = qr/\z/;
             my $stop = qr/<rt[\s\/>]|<rp[\s\/>]|<\/ruby[\s\/]*>/i;
             # One step of the text of an element, read one way only (issue #2075):
             # a run without a `<`, a whole tag, or one character. Atomic, because
@@ -657,36 +666,70 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # Two passes, so that an element closed further on is hidden to its
             # real end and no further: the closing tag or the stop first, then
             # the end of the text for what is still open.
-            for my $end (qr/<\/rp[\s\/]*>|(?=$stop)/i, qr/<\/rp[\s\/]*>|(?=$stop)|$block_end/i) {
-                s{(<rp(?=[\s\/>])$attrs>)((?:(?!$end)$step)*+)($end)}{
-                    my ($all, $open, $inner, $close) = ($&, $1, $2, $3);
-                    $inner =~ /\A\s*[()\[\]\x{FF08}\x{FF09}]\s*\z/ ? $all : $hidden->($open, $inner, $close)
-                }gie;
-            }
+            #
             # The closing tag has the name of the opening tag: another end tag is
-            # ignored by the parser, and the text goes on to the real one. As for
-            # `<rp>`, a nested tag is read whole, so a quoted `</video>` is no boundary.
-            # An element with no closing tag after it leaves none for the next
-            # one of its name either: that is remembered, so a pile of them is
-            # read once and not once each.
-            for my $to_text_end (0, 1) {
-                my ($out, $copied, %unclosed) = ("", 0);
-                pos($_) = 0;
-                while (/(<(video|audio)(?=[\s\/>])$attrs>)/gi) {
-                    my ($open, $name, $start, $after) = ($1, lc $2, $-[0], $+[0]);
-                    next if !$to_text_end && $unclosed{$name};
-                    my $end = $name eq "video" ? qr/<\/video[\s\/]*>/i : qr/<\/audio[\s\/]*>/i;
-                    $end = qr/$end|$block_end/ if $to_text_end;
-                    if (/\G((?:(?!$end)$step)*+)($end)/gc) {
-                        my ($inner, $close, $next) = ($1, $2, $+[0]);
-                        $out .= substr($_, $copied, $start - $copied) . $hidden->($open, $inner, $close);
+            # ignored by the parser, and the text goes on to the real one. A
+            # nested tag is read whole, so a quoted `</video>` is no boundary.
+            #
+            # A walk that found no end passed only by places no end can be
+            # reached from: they are remembered, and a later walk that comes to
+            # one stops there. So each place is read once, not once for every
+            # element left open before it.
+            my $hide = sub {
+                my ($opening, $end_of, $to_text_end) = @_;
+                my (@lengths, %no_end);
+                my $copied = 0;
+                # Read on a copy of the same length in ASCII: Perl counts the
+                # characters of any other text from its start at every place,
+                # the square again. A space stays a space, and nothing else
+                # outside ASCII means anything to these expressions.
+                my $flat = $_;
+                $flat =~ s/(?![\x00-\x7F])\s/\x0B/g;
+                $flat =~ s/[^\x00-\x7F]/\x7F/g;
+                utf8::downgrade($flat);
+                # Past the last `>` no tag can be whole: not looked for there.
+                my $last = rindex($flat, ">");
+                while ($flat =~ /$opening/g) {
+                    my ($name, $start, $after) = (lc $1, $-[0], $+[0]);
+                    my $end = $end_of->{$name};
+                    my ($at, $next, @walked) = ($after);
+                    while (!$no_end{$name}{$at}) {
+                        pos($flat) = $at;
+                        if ($flat =~ /\G$end/gc) { $next = $+[0]; last; }
+                        push @walked, $at;
+                        if ($at > $last ? $flat =~ /\G(?>[^<]++|<)/gc : $flat =~ /\G$step/gc) { $at = $+[0]; next; }
+                        # The end of the text.
+                        $next = $at if $to_text_end;
+                        last;
+                    }
+                    if (defined $next) {
+                        # Before the element, its opening tag, its text, its end.
+                        push @lengths, $start - $copied, $after - $start, $at - $after, $next - $at;
                         $copied = $next;
                     } else {
-                        $unclosed{$name} = 1;
+                        @{$no_end{$name}}{@walked} = (1) x @walked;
                     }
-                    pos($_) = $copied > $after ? $copied : $after;
+                    pos($flat) = defined $next ? $next : $after;
                 }
-                $_ = $out . substr($_, $copied);
+                return unless @lengths;
+                # Cut in one go, for the same reason.
+                my @parts = unpack join("", map { "a$_" } @lengths, "*"), $_;
+                my $out = "";
+                while (@parts > 1) {
+                    my ($before, @element) = splice @parts, 0, 4;
+                    $out .= $before . $hidden->(@element);
+                }
+                $_ = $out . $parts[0];
+            };
+            my %ends = (
+                rp    => qr/<\/rp[\s\/]*>|(?=$stop)/i,
+                video => qr/<\/video[\s\/]*>/i,
+                audio => qr/<\/audio[\s\/]*>/i,
+            );
+            for my $names (qr/rp/i, qr/video|audio/i) {
+                for my $to_text_end (0, 1) {
+                    $hide->(qr/<($names)(?=[\s\/>])$attrs>/, \%ends, $to_text_end);
+                }
             }
             # The code set aside above goes back; what an open element hid
             # went with it, behind the marker.
