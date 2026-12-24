@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Tests\Modules\DataMigration\Importer;
 
+use Core\Database\AdvisoryLock;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Security\EncryptionService;
@@ -83,6 +84,37 @@ final class FinanceMovementNotesImportOnMysqlTest extends TestCase
             unlink($file);
         }
         rmdir($this->workspace);
+    }
+
+    /**
+     * Two imports bringing the same new category: the check by name and the
+     * insert are one step, so a creation that cannot take it in time is
+     * refused — a technical error, retried — rather than run unserialised.
+     */
+    public function testACategoryCreationWaitsForAnotherAndNeverRunsUnserialised(): void
+    {
+        $database = (string) $this->pdo->query('SELECT DATABASE()')->fetchColumn();
+        $other = self::productionEngineConnection($database)->getPdo();
+        $this->assertTrue(AdvisoryLock::acquire($other, CategoryRepository::CREATION_LOCK));
+        $service = new MovementNoteImportService(
+            new AccountRepository($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))),
+            $this->transactions,
+            new CategoryRepository($this->pdo),
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        );
+
+        try {
+            $service->createCategory('Dons', 9);
+            $this->fail('A creation must stand down while another one holds the step.');
+        } catch (\RuntimeException) {
+        } finally {
+            AdvisoryLock::release($other, CategoryRepository::CREATION_LOCK);
+        }
+        $count = $this->pdo->prepare('SELECT COUNT(*) FROM finance_categories WHERE name = ?');
+        $count->execute(['Dons']);
+        $this->assertSame(0, (int) $count->fetchColumn());
+
+        $this->assertNotNull($service->createCategory('Dons', 9), 'once released, the creation goes through');
     }
 
     public function testTheExportPutsItsNotesBackOnTheMovementsItNames(): void

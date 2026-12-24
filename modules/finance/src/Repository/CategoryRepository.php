@@ -8,10 +8,45 @@ declare(strict_types=1);
 
 namespace Modules\Finance\Repository;
 
+use Core\Database\AdvisoryLock;
+
 class CategoryRepository
 {
+    /** Held across « is this name free? » and the insert that takes it. */
+    public const CREATION_LOCK = 'finance_category_creation';
+
+    /**
+     * How long a creation waits for another one to finish: two imports
+     * bringing the same new category is the case the lock exists for, and
+     * its critical section is two queries (AdvisoryLock's bounded exception).
+     */
+    private const CREATION_LOCK_WAIT_SECONDS = 5;
+
     public function __construct(private \PDO $pdo)
     {
+    }
+
+    /**
+     * Runs $work while no other caller of this method runs it, so that a
+     * check by name and the insert it allows are one step (issue #2074:
+     * two imports bringing « Dons » at once would otherwise both find it
+     * free and create it twice).
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     * @throws \RuntimeException when the lock cannot be taken in time
+     */
+    public function whileCreatingAlone(callable $work): mixed
+    {
+        if (!AdvisoryLock::acquire($this->pdo, self::CREATION_LOCK, self::CREATION_LOCK_WAIT_SECONDS)) {
+            throw new \RuntimeException('Another category is being created; try again.');
+        }
+        try {
+            return $work();
+        } finally {
+            AdvisoryLock::release($this->pdo, self::CREATION_LOCK);
+        }
     }
 
     /**

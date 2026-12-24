@@ -105,7 +105,7 @@ final class MovementNoteImportServiceTest extends TestCase
         $this->assertSame('Souper', $this->column('SELECT name FROM finance_categories WHERE id = ?', $id));
         $this->assertNotSame('', $this->column('SELECT description FROM finance_categories WHERE id = ?', $id));
         $this->assertFalse($this->service->canCreateCategory('SOUPER'), 'never twice');
-        $this->assertNull($this->service->createCategory('SOUPER', 9));
+        $this->assertSame($id, $this->service->createCategory('SOUPER', 9), 'the one that exists comes back');
 
         $stmt = $this->pdo->prepare('SELECT context, user_account_id FROM event_log WHERE event_type = ?');
         $stmt->execute(['category_created']);
@@ -113,6 +113,15 @@ final class MovementNoteImportServiceTest extends TestCase
         $this->assertCount(1, $journal);
         $this->assertSame(9, (int) $journal[0]['user_account_id']);
         $this->assertStringContainsString('data_migration', (string) $journal[0]['context']);
+    }
+
+    public function testACategoryCreatedMeanwhileIsReturnedRatherThanCreatedTwice(): void
+    {
+        $this->assertTrue($this->service->canCreateCategory('Dons'), 'checked before another import creates it');
+        $other = FinanceTestHelper::createCategory($this->pdo, 'dons');
+
+        $this->assertSame($other, $this->service->createCategory('Dons', 9));
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM finance_categories')->fetchColumn());
     }
 
     public function testACategoryIsNotCreatedOverADisabledOneOrWithABadName(): void

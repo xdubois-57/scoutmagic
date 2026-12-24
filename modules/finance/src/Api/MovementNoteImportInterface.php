@@ -61,8 +61,13 @@ interface MovementNoteImportInterface
 
     /**
      * Creates an active category of this name, journaled as the
-     * configuration page journals one, and returns its id — or null when
-     * canCreateCategory() is false, or the name is empty or too long.
+     * configuration page journals one, and returns its id. The check and the
+     * insert are one step: when an active category of this name exists —
+     * another caller created it meanwhile — its id is returned and nothing
+     * is created twice. Null when another category bears the name (a
+     * disabled one, or several), or the name is empty or too long.
+     *
+     * @throws \RuntimeException when another creation holds the step too long
      */
     public function createCategory(string $name, ?int $actorUserAccountId): ?int;
 

@@ -115,6 +115,10 @@ final class FakeMovementNoteImport implements MovementNoteImportInterface
 
     public function createCategory(string $name, ?int $actorUserAccountId): ?int
     {
+        $existing = $this->categoryIdByName($name);
+        if ($existing !== null) {
+            return $existing;
+        }
         if (!$this->canCreateCategory($name)) {
             return null;
         }

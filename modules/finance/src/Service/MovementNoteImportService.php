@@ -113,9 +113,27 @@ final class MovementNoteImportService implements MovementNoteImportInterface
     public function createCategory(string $name, ?int $actorUserAccountId): ?int
     {
         $name = trim($name);
-        if ($name === '' || mb_strlen($name) > self::MAX_CATEGORY_NAME || !$this->canCreateCategory($name)) {
+        if ($name === '' || mb_strlen($name) > self::MAX_CATEGORY_NAME) {
             return null;
         }
+
+        return $this->categories->whileCreatingAlone(function () use ($name, $actorUserAccountId): ?int {
+            // Another import may have created it while this one waited: the
+            // line then takes that category rather than none.
+            $existing = $this->categoryIdByName($name);
+            if ($existing !== null) {
+                return $existing;
+            }
+            if (!$this->canCreateCategory($name)) {
+                return null;
+            }
+
+            return $this->insertCategory($name, $actorUserAccountId);
+        });
+    }
+
+    private function insertCategory(string $name, ?int $actorUserAccountId): int
+    {
         // The description is what the AI categorisation reads to tell
         // categories apart (FinanceService::createCategory()): the name says
         // the most a migration knows.
