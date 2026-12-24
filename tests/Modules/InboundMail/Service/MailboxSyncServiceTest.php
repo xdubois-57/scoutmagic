@@ -221,6 +221,12 @@ class MailboxSyncServiceTest extends TestCase
 
         $this->assertSame(3, $this->countMessages());
         $this->assertSame([10, 11, 12], $this->client->fetchedUids['INBOX'], 'each read once');
+        $stored = $this->messageRepository->findAnyForAnalysis((int) $this->pdo->query(
+            'SELECT id FROM inbound_messages WHERE imap_uid = 11'
+        )->fetchColumn());
+        $this->assertNotNull($stored);
+        $this->assertStringStartsWith(MessageContentSanitizer::SIMPLIFIED_MARK, $stored->bodyHtml);
+        $this->assertStringContainsString('fond', $stored->bodyHtml);
         $rows = $this->pdo->query(
             "SELECT description, context FROM event_log WHERE event_type = 'inbound_message_html_simplified'"
         )->fetchAll(\PDO::FETCH_ASSOC);

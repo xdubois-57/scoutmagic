@@ -69,12 +69,6 @@ class MessageContentSanitizer
     {
     }
 
-    /** Whether this body comes out as its text only, see the class docblock. */
-    public function exceedsParsingBounds(string $html): bool
-    {
-        return $this->htmlSanitizer->exceedsParsingBounds($html);
-    }
-
     public function sanitizeHtml(string $html): string
     {
         if (trim($html) === '') {
@@ -98,7 +92,7 @@ class MessageContentSanitizer
         if (self::rendersNothing($sanitized)) {
             return '';
         }
-        if ($this->exceedsParsingBounds($html)) {
+        if ($this->htmlSanitizer->exceedsParsingBounds($html)) {
             $sanitized = self::SIMPLIFIED_MARK . $sanitized;
         }
 

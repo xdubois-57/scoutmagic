@@ -104,7 +104,11 @@ class HtmlSanitizer
     private const MAX_REOPENED_ELEMENTS = 100_000;
     private const MAX_REOPENED_BYTES = 200_000_000;
 
-    /** The name a formatting tag wears through the parser when renamed. */
+    /**
+     * Starts the name a formatting tag wears through the parser. A random
+     * part follows, drawn for each call: the author of the input cannot
+     * write a tag or a text the sanitizer would take for its own.
+     */
     private const RENAMED_PREFIX = 'sm-fmt-';
 
     /** Set only for the duration of sanitizeWithoutImages(). */
@@ -153,7 +157,8 @@ class HtmlSanitizer
         if ($this->exceedsParsingBounds($html)) {
             return self::asEscapedText($html);
         }
-        $html = self::withoutReopening($html);
+        $prefix = self::RENAMED_PREFIX . bin2hex(random_bytes(8)) . '-';
+        $html = self::withoutReopening($html, $prefix);
 
         // PHP's bundled HTML5 parser keeps recovery independent of system libxml.
         $doc = \Dom\HTMLDocument::createFromString(
@@ -166,7 +171,7 @@ class HtmlSanitizer
             return '';
         }
 
-        $this->walkNode($body, $doc);
+        $this->walkNode($body, $doc, $prefix);
 
         // Serialize children of the wrapper
         $output = '';
@@ -179,7 +184,7 @@ class HtmlSanitizer
         // A tag renamed for the parser and quoted in a value or a text gets
         // its name back too.
         $output = str_replace(
-            ['&lt;' . self::RENAMED_PREFIX, '&lt;/' . self::RENAMED_PREFIX],
+            ['&lt;' . $prefix, '&lt;/' . $prefix],
             ['&lt;', '&lt;/'],
             HtmlAttributeBrackets::escape($output)
         );
@@ -239,9 +244,11 @@ class HtmlSanitizer
     }
 
     /** The formatting tags renamed, when there are enough to matter. */
-    private static function withoutReopening(string $html): string
+    private static function withoutReopening(string $html, string $prefix): string
     {
-        $pattern = '~<(/?)(' . self::REOPENED_TAGS . ')(?=[\\s/>])~i';
+        // What ends a tag name for the parser, and nothing else: `\s` would
+        // also take a vertical tab, which stays part of the name.
+        $pattern = '~<(/?)(' . self::REOPENED_TAGS . ')(?=[\\t\\n\\f\\r />])~i';
         $formatting = (int) preg_match_all($pattern, $html);
         $tags = substr_count($html, '<');
         if (
@@ -251,7 +258,7 @@ class HtmlSanitizer
             return $html;
         }
 
-        return (string) preg_replace($pattern, '<$1' . self::RENAMED_PREFIX . '$2', $html);
+        return (string) preg_replace($pattern, '<$1' . $prefix . '$2', $html);
     }
 
     /**
@@ -260,8 +267,17 @@ class HtmlSanitizer
      */
     private static function asEscapedText(string $html): string
     {
-        // Possessive throughout: no backtracking, whatever the size.
-        $html = preg_replace('~<(script|style)\b(?:[^<]++|<(?!/\1))*+~i', ' ', $html) ?? $html;
+        // Comments, and scripts and styles with their content, in one pass
+        // that reads whichever comes first: a `<script>` written in a comment
+        // or in an attribute's value opens nothing. Other tags are stepped
+        // over, quoted values included. Possessive: no backtracking.
+        $html = preg_replace(
+            '~<!---?>|<!--(?:[^-]++|-(?!->))*+(?:-->)?'
+                . '|<(script|style)\b(?:[^<]++|<(?!/\1))*+'
+                . '|</?[a-z](?:[^>"\'=]++|=\s*+(?:"[^"]*+"|\'[^\']*+\')?+|["\'])*+>?(*SKIP)(*FAIL)~i',
+            ' ',
+            $html
+        ) ?? $html;
         $text = html_entity_decode(strip_tags(str_replace('<', ' <', $html)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $text = trim((string) preg_replace('/\s++/', ' ', $text));
 
@@ -275,7 +291,7 @@ class HtmlSanitizer
      * recursion: nesting written by a stranger overflows the call stack,
      * which kills the process without an exception (issue #2065).
      */
-    private function walkNode(\Dom\Node $root, \Dom\HTMLDocument $doc): void
+    private function walkNode(\Dom\Node $root, \Dom\HTMLDocument $doc, string $prefix): void
     {
         /** @var list<array{\Dom\Node, int}> $pending */
         $pending = [];
@@ -300,8 +316,8 @@ class HtmlSanitizer
             }
 
             $tagName = strtolower($node->tagName);
-            if (str_starts_with($tagName, self::RENAMED_PREFIX)) {
-                $tagName = substr($tagName, strlen(self::RENAMED_PREFIX));
+            if (str_starts_with($tagName, $prefix)) {
+                $tagName = substr($tagName, strlen($prefix));
                 $node = $this->renamed($node, $tagName, $doc);
             }
 

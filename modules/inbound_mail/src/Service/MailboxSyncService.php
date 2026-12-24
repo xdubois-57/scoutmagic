@@ -1141,7 +1141,7 @@ class MailboxSyncService
             contentIdentity: $contentIdentity
         );
 
-        if ($this->sanitizer->exceedsParsingBounds($message->bodyHtml)) {
+        if ($keepBody && str_starts_with($candidate->bodyHtml, MessageContentSanitizer::SIMPLIFIED_MARK)) {
             $this->journalMessageWarning(
                 'inbound_message_html_simplified',
                 'Un message de la boîte n° ' . $mailbox->id

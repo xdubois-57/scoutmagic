@@ -645,6 +645,36 @@ class HtmlSanitizerTest extends TestCase
         );
     }
 
+    /** A sender's own `sm-fmt-…` tags and texts are not the sanitizer's. */
+    #[\PHPUnit\Framework\Attributes\TestWith(['<sm-fmt->Bonjour</sm-fmt->'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['<sm-fmt-1>Bonjour</sm-fmt-1>'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(["<b\x0B>Bonjour</b\x0B>"])]
+    public function testATagThatOnlyLooksRenamedIsUnwrappedLikeAnyOther(string $written): void
+    {
+        foreach (['', str_repeat('<p><b>y</b></p>', 200)] as $after) {
+            $this->assertStringStartsWith('Bonjour', $this->sanitizer->sanitize($written . $after));
+        }
+    }
+
+    public function testAPrefixedNameWrittenAsTextKeepsItsSpelling(): void
+    {
+        $html = '<p>&lt;sm-fmt-b&gt;exemple&lt;/sm-fmt-b&gt;</p>' . str_repeat('<p><b>y</b></p>', 200);
+
+        $this->assertSame($html, $this->sanitizer->sanitize($html));
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['<!-- <script> -->'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['<!-- <style> -->'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['<a title="<script>">lien</a>'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['<!--><!---><style>p { content: "<!--" }</style>'])]
+    public function testAnOversizedInputKeepsTheTextAfterWhatOnlyLooksLikeAScript(string $before): void
+    {
+        $result = $this->sanitizer->sanitize($before . str_repeat('<p>mot</p>', 30_001));
+
+        $this->assertSame(30_001, substr_count($result, 'mot'));
+        $this->assertStringNotContainsString('content', $result);
+    }
+
     public function testAnOversizedInputDropsTheContentOfScriptAndStyle(): void
     {
         $html = '<style>p { color: red }</style><script>alert("</p>")</script>'
