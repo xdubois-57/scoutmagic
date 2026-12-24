@@ -182,6 +182,20 @@ final class OfferServiceTest extends TestCase
         $this->assertCount(1, $this->service->propose($carpool, $this->offerInput(), H::viewer(1)));
     }
 
+    /** The maximum is per carpool: full in one says nothing about another. */
+    public function testCarsOfAnotherCarpoolDoNotCount(): void
+    {
+        $first = $this->carpools->findById(H::carpool($this->pdo, 10, 11));
+        $other = $this->carpools->findById(H::carpool($this->pdo, 12, 13));
+        $this->assertNotNull($first);
+        $this->assertNotNull($other);
+        for ($i = 0; $i < OfferService::MAX_CARS_PER_DIRECTION; $i++) {
+            $this->service->propose($first, $this->offerInput(), H::viewer(1));
+        }
+
+        $this->assertCount(1, $this->service->propose($other, $this->offerInput(), H::viewer(1)));
+    }
+
     public function testAFullReturnRefusesTheOutboundCarToo(): void
     {
         $carpool = $this->carpools->findById(H::carpool($this->pdo, 10, 11));

@@ -999,7 +999,10 @@ class SendBatchHandler implements TaskHandlerInterface
             // shape of hole this iteration kept finding.
             new \Core\Mail\Feedback\Bounce\BounceService(
                 new \Core\Mail\Feedback\Bounce\BounceStateRepository($pdo, $context->encryption)
-            )
+            ),
+            // The ceiling on confirmation e-mails (issue #2042): null would
+            // mean none, the day this path adds or resends an address.
+            actions: new \Core\Security\AccountActionLog($pdo)
         );
 
         return new MassMailService(

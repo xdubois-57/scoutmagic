@@ -44,8 +44,8 @@ use Modules\Presences\Repository\FamilyNoteRepository;
  *
  * **Journal (D16)**: one `info` line per excuse, withdrawal, word saved or
  * deleted, and per refusal for a deadline — the first
- * REFUSALS_JOURNALED_PER_HOUR of them an hour for one child and meeting,
- * issue #2042 — with ids, action and reason, never a name nor the text, so
+ * REFUSALS_JOURNALED_PER_HOUR of them an hour for one account, issue
+ * #2042 — with ids, action and reason, never a name nor the text, so
  * « j'avais pourtant excusé ma fille » has an answer.
  *
  * **Late changes (D14)**: a change saved less than
@@ -85,7 +85,7 @@ class FamilyAbsenceService
      * refused because a deadline passed (issue #2042). The refusal itself is
      * always given; the first ones are what answers « I did try ».
      */
-    public const REFUSALS_JOURNALED_PER_HOUR = 5;
+    public const REFUSALS_JOURNALED_PER_HOUR = 20;
 
     public function __construct(
         private MemberService $memberService,
@@ -411,14 +411,16 @@ class FamilyAbsenceService
      * Whether this deadline refusal still gets a journal line, counted apart
      * from the changes: trying late never spends the change budget.
      */
-    private function mayJournalRefusal(FamilyMeeting $meeting, ?int $accountId): bool
+    private function mayJournalRefusal(?int $accountId): bool
     {
         if ($this->actions === null || $accountId === null) {
             return true;
         }
-        $scope = 'presences.refused:' . $meeting->event->id . ':' . $meeting->child->memberId;
 
-        return $this->actions->claim($scope, $accountId, self::REFUSALS_JOURNALED_PER_HOUR, 60);
+        // One counter per account, the meeting and the child left out of
+        // the key: every past meeting still resolves, so a counter each
+        // would multiply the bound by the meetings of the year.
+        return $this->actions->claim('presences.refused', $accountId, self::REFUSALS_JOURNALED_PER_HOUR, 60);
     }
 
     /**
@@ -535,7 +537,7 @@ class FamilyAbsenceService
 
     private function journalRefusal(FamilyMeeting $meeting, ?int $accountId, string $action, string $reason): void
     {
-        if (!$this->mayJournalRefusal($meeting, $accountId)) {
+        if (!$this->mayJournalRefusal($accountId)) {
             return;
         }
         $this->journal->log(

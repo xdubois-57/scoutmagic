@@ -464,6 +464,47 @@ final class FamilyAbsenceServiceTest extends TestCase
         );
     }
 
+    /** The bound is the account's: another child and meeting add no lines. */
+    public function testRefusalsShareOneBoundAcrossChildrenAndMeetings(): void
+    {
+        for ($i = 0; $i < FamilyAbsenceService::REFUSALS_JOURNALED_PER_HOUR; $i++) {
+            $this->excuse($this->basile, true, '2026-03-13 15:00');
+        }
+
+        $other = $this->service->setExcused(
+            self::PARENT, $this->year, 42, $this->inesMeeting, $this->ines, true, $this->at('2026-03-20 15:00')
+        );
+
+        self::assertSame(FamilyChangeResult::TOO_LATE_TO_EXCUSE, $other->outcome);
+        self::assertSame(FamilyAbsenceService::REFUSALS_JOURNALED_PER_HOUR, $this->journalLines());
+    }
+
+    /** The window is an hour: lines written 59 minutes ago still count. */
+    public function testRefusalsOfTheSameHourStillCount(): void
+    {
+        for ($i = 0; $i < FamilyAbsenceService::REFUSALS_JOURNALED_PER_HOUR; $i++) {
+            $this->excuse($this->basile, true, '2026-03-13 15:00');
+        }
+        $this->pdo->prepare('UPDATE account_action_log SET created_at = ?')
+            ->execute([AppClock::now()->modify('-59 minutes')->format('Y-m-d H:i:s')]);
+
+        $this->excuse($this->basile, true, '2026-03-13 15:00');
+
+        self::assertSame(FamilyAbsenceService::REFUSALS_JOURNALED_PER_HOUR, $this->journalLines());
+    }
+
+    /** Refusals have their own counter: every change of the hour stays open. */
+    public function testLateAttemptsSpendNoneOfTheExcuseChanges(): void
+    {
+        for ($i = 0; $i < 30; $i++) {
+            $this->excuse($this->basile, true, '2026-03-13 15:00');
+        }
+
+        for ($i = 0; $i < FamilyAbsenceService::EXCUSE_CHANGES_PER_HOUR; $i++) {
+            self::assertTrue($this->excuse($this->basile, $i % 2 === 0, '2026-03-12 10:00')->changed);
+        }
+    }
+
     private function excuse(int $memberId, bool $excused, string $moment): FamilyChangeResult
     {
         return $this->service->setExcused(

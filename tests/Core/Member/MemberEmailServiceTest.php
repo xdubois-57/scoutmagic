@@ -287,6 +287,22 @@ class MemberEmailServiceTest extends TestCase
         }
     }
 
+    /** The window is a day: sends made 23 hours ago still count. */
+    public function testSendsMadeEarlierTheSameDayStillSpendTheBudget(): void
+    {
+        $actions = new \Core\Security\AccountActionLog($this->pdo);
+        for ($i = 0; $i < MemberEmailService::CONFIRMATIONS_PER_WINDOW; $i++) {
+            $actions->record('member_email.confirmation:' . $this->memberId, 7);
+        }
+        $this->pdo->prepare('UPDATE account_action_log SET created_at = ?')
+            ->execute([\Core\Config\AppClock::now()->modify('-23 hours')->format('Y-m-d H:i:s')]);
+        $this->mailService->expects($this->never())->method('send');
+
+        $this->expectException(MemberEmailException::class);
+
+        $this->service->addEmail($this->memberId, 'late@example.com', 7);
+    }
+
     public function testTheConfirmationBudgetIsPerAccountAndPerMember(): void
     {
         $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('DESK2')");

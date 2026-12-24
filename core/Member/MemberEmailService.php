@@ -861,7 +861,8 @@ class MemberEmailService
         );
         if (!$claimed) {
             throw new MemberEmailException(
-                'Trop d\'emails de confirmation ont été envoyés pour ce membre : réessayez dans 24 heures.'
+                'Trop d\'emails de confirmation ont été envoyés pour ce membre : réessayez dans '
+                . self::CONFIRMATION_WINDOW_HOURS . ' heures.'
             );
         }
     }
