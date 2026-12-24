@@ -286,13 +286,18 @@ class AutomaticAcceptancePolicy
      * judged on: successive passes take exactly these.
      *
      * @param array<int, Recommendation> $recommendations
+     * @param list<int> $leftToAPerson requests the pass would leave to a
+     *        person, their child resembling a member (issue #2076)
      * @return array<int, int> request ids
      */
-    public static function acceptableRequestIds(array $recommendations, \DateTimeImmutable $effectiveFrom): array
-    {
+    public static function acceptableRequestIds(
+        array $recommendations,
+        \DateTimeImmutable $effectiveFrom,
+        array $leftToAPerson = []
+    ): array {
         $ids = [];
         foreach (self::queuesBySlot($recommendations) as $queue) {
-            while (($next = self::nextAcceptable($queue, $effectiveFrom)) !== null) {
+            while (($next = self::nextAcceptable($queue, $effectiveFrom, $leftToAPerson)) !== null) {
                 $ids[] = $next->requestId;
                 $taken = $next->requestId;
                 $isNotTaken = static fn(Recommendation $entry): bool => $entry->requestId !== $taken;

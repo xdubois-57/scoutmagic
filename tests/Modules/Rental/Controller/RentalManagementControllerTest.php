@@ -10309,6 +10309,26 @@ class RentalManagementControllerTest extends TestCase
         $this->assertSame($expected, $recipients);
     }
 
+    /**
+     * Two replacements from pages opened on the same address: the second
+     * retires the address the first wrote, not the one its page showed
+     * (audit review of #2083).
+     */
+    public function testASecondReplacementRetiresTheAddressTheFirstWrote(): void
+    {
+        $booking = $this->createBooking();
+        $service = new RentalBookingService($this->bookingRepository, new JournalService(new JournalRepository($this->pdo)));
+
+        $service->replaceRenterEmail($booking, 'deuxieme@example.be', null);
+        $service->replaceRenterEmail($booking, 'troisieme@example.be', null);
+
+        $current = $this->bookingRepository->findById($booking->id);
+        $this->assertNotNull($current);
+        $this->assertSame('troisieme@example.be', $current->renterEmail);
+        $this->assertTrue($this->bookingRepository->isRetiredAddressOf($current, $booking->renterEmail));
+        $this->assertTrue($this->bookingRepository->isRetiredAddressOf($current, 'deuxieme@example.be'));
+    }
+
     public function testTheBookingPageOffersToReplaceTheAddress(): void
     {
         $this->loginAsManager();

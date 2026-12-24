@@ -558,6 +558,8 @@ class RentalMessageConsumer implements
             $standing,
             fn(RentalBooking $booking): bool =>
                 !$this->inboundMail->isExcluded(self::CONSUMER_ID, $message->id, $booking->reference)
+                // Never a booking that replaced this sender's address (#2076).
+                && !$this->bookingRepository->isRetiredAddressOf($booking, $message->fromEmail)
         ));
         // A choice needs two options. The one exception is a random
         // reference the message quoted (`standingBookings()`); on the
@@ -625,6 +627,13 @@ class RentalMessageConsumer implements
             // correspondence, exactly as `analyzeSent()` rules: nothing for
             // the model to confirm, and no address for it to teach.
             if ($message->isSent()) {
+                return [[], false];
+            }
+
+            // An address a manager replaced on that booking received its
+            // reference in the acknowledgement (issue #2076): nothing for
+            // the model to weigh, the replacement already decided.
+            if ($this->bookingRepository->isRetiredAddressOf($referenced, $message->fromEmail)) {
                 return [[], false];
             }
 
@@ -764,7 +773,7 @@ class RentalMessageConsumer implements
         // address the rules matched on their own is already known, and
         // the thread rule's may be anybody in the conversation.
         if ($link->attachmentId === 0 && in_array($link->origin, [LinkOrigin::MANUAL, LinkOrigin::AI], true)) {
-            $this->learnFrom($message, $booking);
+            $this->learnFrom($message, $booking, $link->origin === LinkOrigin::MANUAL);
         }
 
         // What the unit sent is no news to its managers.
@@ -976,7 +985,7 @@ class RentalMessageConsumer implements
      * rules, never the AI — the deferred pass keeps its marker and its
      * attempts — so a decision cannot set off another.
      */
-    private function learnFrom(InboundMessage $message, RentalBooking $booking): void
+    private function learnFrom(InboundMessage $message, RentalBooking $booking, bool $byAPerson): void
     {
         // Never from a sender nobody vouched for (issue #1121): `From:` is
         // declarative, and an address learned here files every later
@@ -985,7 +994,11 @@ class RentalMessageConsumer implements
         $address = $message->senderUnverified() ? '' : self::taughtAddress($message);
         if ($address !== '') {
             try {
-                if (!$this->bookingRepository->isAddressOfBooking($booking, $address)) {
+                // Nor, on the model's choice, an address a manager replaced
+                // on the booking (issue #2076): only a person makes it the
+                // booking's again.
+                $retired = !$byAPerson && $this->bookingRepository->isRetiredAddressOf($booking, $address);
+                if (!$retired && !$this->bookingRepository->isAddressOfBooking($booking, $address)) {
                     $this->bookingRepository->addRenterEmail($booking->id, $address, $message->id);
                 }
             } catch (\Throwable $e) {

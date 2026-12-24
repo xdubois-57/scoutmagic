@@ -58,8 +58,7 @@ Ne sont jamais acceptées automatiquement :
 - une demande hors des tranches d'âge, ou d'une année passée.
 
 Quand l'acceptation automatique prendra une demande, son dialogue de
-décision le dit, ressemblance à un membre non comprise. Vous pouvez
-toujours décider avant.
+décision le dit. Vous pouvez toujours décider avant.
 
 ## Et ensuite ?
 

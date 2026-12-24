@@ -80,6 +80,11 @@ class NameDobKeyTest extends TestCase
             'đ' => ['Đorđević', 'Dordevic'],
             'þ' => ['Þór', 'Thor'],
             'ð' => ['Guðrún', 'Gudrun'],
+            // Each letter of the map has its pair, so none can leave it
+            // unnoticed (audit review of #2083).
+            'ħ' => ['Ħamrun', 'Hamrun'],
+            'ŧ' => ['Ŧomas', 'Tomas'],
+            'ŀ' => ['Paŀlarès', 'Pallarès'],
         ];
     }
 

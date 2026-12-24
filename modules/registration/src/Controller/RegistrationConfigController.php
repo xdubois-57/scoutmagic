@@ -826,7 +826,16 @@ class RegistrationConfigController extends AbstractController
 
             // The « Action rapide » column and its decision dialogs (issue
             // #843, IT-04): views/config/_decide_dialogs.html.twig.
-            'decision' => $this->decisionService->dialogContext($selectedYearId, $anyPendingShown),
+            // The dialog announces no acceptance of a request the pass would
+            // leave to a person (issue #2076).
+            'decision' => $this->decisionService->dialogContext(
+                $selectedYearId,
+                $anyPendingShown,
+                array_values(array_map(
+                    static fn(array $row): int => $row['request']->id,
+                    array_filter($requestRows, static fn(array $row): bool => $row['resembles_member'] ?? false)
+                ))
+            ),
         ];
     }
 

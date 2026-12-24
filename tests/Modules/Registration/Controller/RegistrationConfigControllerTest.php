@@ -2652,6 +2652,27 @@ class RegistrationConfigControllerTest extends TestCase
     }
 
     /**
+     * Issue #2076, audit review of #2083: the dialog announces no automatic
+     * acceptance of a request whose child resembles a member — the pass
+     * leaves it to a person — and the request behind it, in the same slot,
+     * is still announced.
+     */
+    public function testTheDialogAnnouncesNoAutomaticAcceptanceOfAResemblingRequest(): void
+    {
+        $this->activeMember('Dupont', 'Léa', '2020-06-01');
+        $resembling = $this->createRequest($this->targetYearId);
+        $behind = $this->createRequest($this->targetYearId, 'Noa');
+        RegistrationTestHelper::enableAutomaticDecisionEmails($this->settingService, 24);
+        RegistrationTestHelper::enableAutomaticAcceptance($this->settingService, '2026-01-01');
+
+        $body = $this->renderPage('requests');
+
+        $this->assertStringNotContainsString('sera acceptée automatiquement', $this->dialogOf($body, $resembling));
+        $this->assertStringContainsString('laisse cette demande à votre décision', $this->dialogOf($body, $resembling));
+        $this->assertStringContainsString('sera acceptée automatiquement', $this->dialogOf($body, $behind));
+    }
+
+    /**
      * The keys of the automatic acceptance's help texts shown (not hidden)
      * in the sub-box $box.
      *

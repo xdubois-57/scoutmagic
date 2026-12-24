@@ -597,7 +597,10 @@ class RentalBookingService implements OccupancyProvider
      */
     public function replaceRenterEmail(RentalBooking $booking, string $email, ?int $actorUserAccountId): string
     {
-        $this->bookingRepository->replaceRenterEmail($booking, $email);
+        // The address read again under the lock: another manager's
+        // replacement in between is the one to retire, not the address
+        // this page was opened with.
+        $this->bookingRepository->replaceRenterEmail($this->bookingRepository->findById($booking->id) ?? $booking, $email);
         $this->journal->log(
             'rental',
             'rental_renter_email_replaced',

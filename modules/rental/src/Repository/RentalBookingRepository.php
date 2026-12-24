@@ -490,14 +490,29 @@ class RentalBookingRepository
         ]);
         $this->pdo->prepare('DELETE FROM rental_booking_emails WHERE booking_id = ? AND email_blind_index IN (?, ?)')
             ->execute([$booking->id, $oldIndex, $newIndex]);
-        $this->pdo->prepare(
-            'DELETE FROM rental_booking_retired_emails WHERE booking_id = ? AND email_blind_index IN (?, ?)'
-        )->execute([$booking->id, $oldIndex, $newIndex]);
-        if ($oldIndex !== $newIndex) {
-            $this->pdo->prepare(
-                'INSERT INTO rental_booking_retired_emails (booking_id, email_blind_index, retired_at) VALUES (?, ?, ?)'
-            )->execute([$booking->id, $oldIndex, $now]);
+        // The old address and its form without a « +tag »: `a+x@` is the
+        // same mailbox as `a@`, and anyone holding one can write from the
+        // other. The new address, in either form, is the renter's.
+        $newIndexes = array_unique([$newIndex, $this->untaggedIndex($newEmail)]);
+        $retired = array_diff(array_unique([$oldIndex, $this->untaggedIndex($booking->renterEmail)]), $newIndexes);
+        $forget = $this->pdo->prepare(
+            'DELETE FROM rental_booking_retired_emails WHERE booking_id = ? AND email_blind_index = ?'
+        );
+        foreach (array_unique([...$newIndexes, ...$retired]) as $index) {
+            $forget->execute([$booking->id, $index]);
         }
+        $retire = $this->pdo->prepare(
+            'INSERT INTO rental_booking_retired_emails (booking_id, email_blind_index, retired_at) VALUES (?, ?, ?)'
+        );
+        foreach ($retired as $index) {
+            $retire->execute([$booking->id, $index, $now]);
+        }
+    }
+
+    /** The blind index of an address without the « +tag » of its local part (issue #2076). */
+    private function untaggedIndex(string $email): string
+    {
+        return $this->encryption->blindIndex(self::normalizeEmailForHoldCap($email), self::BLIND_INDEX_PURPOSE);
     }
 
     /**
@@ -511,10 +526,16 @@ class RentalBookingRepository
         if ($normalized === '' || $this->isAddressOfBooking($booking, $normalized)) {
             return false;
         }
+        // The address as written, or without its « +tag »: a variant of a
+        // replaced address is still that mailbox.
         $stmt = $this->pdo->prepare(
-            'SELECT 1 FROM rental_booking_retired_emails WHERE booking_id = ? AND email_blind_index = ? LIMIT 1'
+            'SELECT 1 FROM rental_booking_retired_emails WHERE booking_id = ? AND email_blind_index IN (?, ?) LIMIT 1'
         );
-        $stmt->execute([$booking->id, $this->encryption->blindIndex($normalized, self::BLIND_INDEX_PURPOSE)]);
+        $stmt->execute([
+            $booking->id,
+            $this->encryption->blindIndex($normalized, self::BLIND_INDEX_PURPOSE),
+            $this->untaggedIndex($normalized),
+        ]);
 
         return $stmt->fetchColumn() !== false;
     }
