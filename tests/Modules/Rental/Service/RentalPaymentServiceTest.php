@@ -981,6 +981,7 @@ class RentalPaymentServiceTest extends TestCase
             'import',
             null
         );
+        RentalTestHelper::sendToTheRenter($this->pdo, $booking->id, 46750);
         $this->service->reconcilePayment($booking, $credit, 15000, new \DateTimeImmutable('2027-01-01'), 7);
         $this->pay((string) $this->service->statusFor($booking, $settings)['communication'], 100.00);
         $this->pdo->exec(

@@ -2729,4 +2729,43 @@ class RentalDocumentServiceTest extends TestCase
 
         return $captured->body;
     }
+
+    /**
+     * Issue #2037: the amount that bounds a manager's search of the account is
+     * printed in the frame, whatever the text a manager wrote says instead.
+     */
+    public function testTheFrameStatesTheAmountEvenWhenTheTextStatesAnother(): void
+    {
+        $booking = $this->createBooking();
+        foreach ([DocumentType::CONTRACT, DocumentType::INVOICE, DocumentType::SUPPLEMENTARY_INVOICE] as $type) {
+            $this->setTemplate('<p>Total : 100,00 €</p>', $type);
+        }
+        $read = fn(int $id): string => (string) preg_replace(
+            '/\s+/u',
+            ' ',
+            str_replace("\u{a0}", ' ', $this->renderedTextOf($id))
+        );
+        $settings = new PaymentSettings(
+            enabled: true,
+            securityDepositEnabled: true,
+            securityDepositAmountCents: 15000
+        );
+
+        foreach ([DocumentType::CONTRACT, DocumentType::INVOICE] as $type) {
+            $document = $this->service->generate($booking, $this->asset(), $type, $settings);
+            $this->assertStringContainsString('Prix total : 360,00 € — Caution : 150,00 €', $read($document->id));
+        }
+
+        // An invoice sent before the stay, then the damage billed on top of it.
+        $this->sentInvoice($booking);
+        $validated = $this->settlement(7, 1, self::stayWithBrokenWindow(), true, 3000, $booking->id);
+        $supplement = $this->service->generateSupplementaryInvoice(
+            $booking,
+            $this->asset(),
+            $this->settings(),
+            [$validated],
+            1
+        );
+        $this->assertStringContainsString('Décompte final validé : 390,00 €', $read($supplement->id));
+    }
 }

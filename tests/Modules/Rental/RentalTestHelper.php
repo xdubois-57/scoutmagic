@@ -11,6 +11,7 @@ use Core\Config\UnitAddresses;
 use Core\Module\ModuleManifest;
 use Core\Security\EncryptionService;
 use Modules\Rental\Audit\BookingAudit;
+use Modules\Rental\Support;
 
 /**
  * SQLite mirrors of modules/rental/schema.sql, for the in-memory test
@@ -494,6 +495,7 @@ class RentalTestHelper
             message_id TEXT NOT NULL,
             status TEXT NOT NULL,
             sent_at TEXT NOT NULL,
+            recorded_at TEXT NULL,
             author_member_id INTEGER NULL,
             author_account_id INTEGER NULL,
             written_text_encrypted BLOB NULL,
@@ -711,5 +713,34 @@ class RentalTestHelper
             ->page(BookingAudit::ENTITY_TYPE, $bookingId, 1, 200);
 
         return array_reverse($page->entries);
+    }
+
+    /**
+     * A contract, or an invoice, of $priceCents and its security deposit that
+     * the renter was sent: what bounds a manager's « Rapprocher un virement »
+     * (issue #2037). Returns the document's id.
+     */
+    public static function sendToTheRenter(
+        \PDO $pdo,
+        int $bookingId,
+        int $priceCents,
+        ?int $securityDepositCents = null,
+        string $sentAt = '2027-01-10 12:00:00',
+        string $type = 'contract'
+    ): int {
+        $pdo->prepare(
+            'INSERT INTO rental_documents (booking_id, file_id, document_type, generated_snapshot, sent_at)
+             VALUES (?, 1, ?, ?, ?)'
+        )->execute([
+            $bookingId,
+            $type,
+            json_encode([
+                'prix_total' => Support::euros($priceCents),
+                'caution' => $securityDepositCents !== null ? Support::euros($securityDepositCents) : null,
+            ], JSON_UNESCAPED_UNICODE),
+            $sentAt,
+        ]);
+
+        return (int) $pdo->lastInsertId();
     }
 }

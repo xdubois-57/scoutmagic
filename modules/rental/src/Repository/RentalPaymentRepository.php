@@ -453,4 +453,40 @@ class RentalPaymentRepository
 
         return is_string($sentAt) && $sentAt !== '' ? $sentAt : null;
     }
+
+    /**
+     * The last document that told the renter what they owe — a contract, an
+     * invoice or a supplementary invoice, the most recently sent, whenever it
+     * was generated — with what it printed; null while none was sent (issue
+     * #2037). One replaced since still counts: it is what the renter holds
+     * until another is sent. A replacement contract counts once its
+     * modification is applied, never while it waits or once it is cancelled:
+     * the contract in force is then still the one before.
+     *
+     * @return array{settlement_id: ?int, billed_kept_cents: ?int, snapshot: array<mixed>}|null
+     */
+    public function lastSentBillingDocument(int $bookingId): ?array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT d.settlement_id, d.billed_kept_cents, d.generated_snapshot
+               FROM rental_documents d
+               LEFT JOIN rental_booking_modifications m ON m.id = d.modification_id
+              WHERE d.booking_id = ? AND d.sent_at IS NOT NULL
+                AND d.document_type IN ('contract', 'invoice', 'supplementary_invoice')
+                AND (d.modification_id IS NULL OR m.status = 'applied')
+              ORDER BY d.sent_at DESC, d.id DESC LIMIT 1"
+        );
+        $stmt->execute([$bookingId]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if ($row === false) {
+            return null;
+        }
+        $snapshot = json_decode((string) ($row['generated_snapshot'] ?? ''), true);
+
+        return [
+            'settlement_id' => $row['settlement_id'] !== null ? (int) $row['settlement_id'] : null,
+            'billed_kept_cents' => $row['billed_kept_cents'] !== null ? (int) $row['billed_kept_cents'] : null,
+            'snapshot' => is_array($snapshot) ? $snapshot : [],
+        ];
+    }
 }

@@ -22,6 +22,9 @@ final class SentEmail
     /** The kind of an e-mail a person wrote from « Écrire au locataire » (#1966, D3). */
     public const KIND_WRITTEN = 'rental.message';
 
+    /** « Régénérer le lien de suivi »: the e-mail that carries the new link. */
+    public const KIND_TRACKING_LINK = 'rental.tracking_link';
+
     /** The reminder before arrival: the one e-mail that carries the unit's contacts. */
     public const KIND_PRACTICAL_INFO = 'rental.practical_info';
 

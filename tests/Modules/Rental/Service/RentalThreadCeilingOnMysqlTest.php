@@ -167,6 +167,65 @@ final class RentalThreadCeilingOnMysqlTest extends TestCase
         );
     }
 
+    /** Issue #2037: the last place of the hour is one manager's, and the other mints no link. */
+    public function testTwoManagersCannotPassTheCeilingOfTheTrackingLinkAtOnce(): void
+    {
+        $limit = RentalBookingMailService::MAX_TRACKING_LINKS_PER_HOUR;
+        $log = new RentalSentEmailRepository($this->pdo, $this->encryption);
+        for ($i = 1; $i < $limit; $i++) {
+            $log->record($this->booking->id, SentEmail::KIND_TRACKING_LINK, 'jeanne@example.be', 'S', 'T', 'H', [],
+                '<t' . $i . '@test>', SentEmail::STATUS_SENT, new \DateTimeImmutable());
+        }
+        $other = $this->secondConnection();
+        $otherMinted = false;
+
+        $sent = $this->mail($this->pdo)->replaceTrackingLink(
+            $this->booking,
+            $this->asset($this->pdo),
+            function () use ($other, &$otherMinted): string {
+                // Under the first manager's lock.
+                $this->otherRequest = $this->outcomeOf(function () use ($other, &$otherMinted): void {
+                    $this->mail($other)->replaceTrackingLink(
+                        $this->booking,
+                        $this->asset($other),
+                        static function () use (&$otherMinted): string {
+                            $otherMinted = true;
+
+                            return str_repeat('b', 64);
+                        }
+                    );
+                });
+
+                return str_repeat('a', 64);
+            }
+        );
+
+        $this->assertTrue($sent);
+        $this->assertLockWaitTimeout($this->otherRequest);
+        $this->assertFalse($otherMinted);
+        $this->assertSame($limit, $log->countRecordedSince(
+            $this->booking->id,
+            SentEmail::KIND_TRACKING_LINK,
+            new \DateTimeImmutable('-1 hour')
+        ));
+    }
+
+    private function mail(\PDO $pdo): RentalBookingMailService
+    {
+        $settings = $this->createStub(\Core\Config\SettingService::class);
+        $settings->method('get')->willReturnCallback(
+            static fn(string $key): ?string => $key === 'base_url' ? 'https://unite.test' : null
+        );
+
+        return new RentalBookingMailService(
+            $this->createStub(MailService::class),
+            EmailTemplateRendererFactory::shippedOnlyForModule(TestTwig::create(['rental']), 'rental'),
+            $settings,
+            new JournalService(new JournalRepository($pdo)),
+            sentEmails: new RentalSentEmailRepository($pdo, $this->encryption)
+        );
+    }
+
     private function assertLockWaitTimeout(?\Throwable $thrown): void
     {
         $this->assertInstanceOf(\PDOException::class, $thrown, 'the other request must wait on the lock');

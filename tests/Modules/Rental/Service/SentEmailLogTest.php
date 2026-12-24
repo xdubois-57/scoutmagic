@@ -551,4 +551,55 @@ final class SentEmailLogTest extends TestCase
             isPublic: true
         );
     }
+
+    // ── « Régénérer le lien de suivi » (issue #2037) ────────────────────
+
+    public function testAReplacedLinkIsOneEntryOfTheLogSentWithItsLinkMasked(): void
+    {
+        $this->assertTrue(
+            $this->service->replaceTrackingLink($this->booking(), $this->asset(), static fn(): string => self::TOKEN)
+        );
+
+        $logged = $this->log->findForBooking($this->booking()->id);
+        $this->assertCount(1, $logged);
+        $this->assertSame(SentEmail::STATUS_SENT, $logged[0]->status);
+        $this->assertNotSame('', $logged[0]->messageId);
+        $this->assertStringContainsString(SentEmail::MASKED_LINK, $logged[0]->bodyText);
+        $this->assertStringNotContainsString(self::TOKEN, $logged[0]->bodyText . $logged[0]->bodyHtml);
+        $this->assertStringContainsString(self::TOKEN, $this->outbox[0]['text']);
+    }
+
+    /** An e-mail that failed counts too, and past the ceiling no link is minted. */
+    public function testPastTheCeilingNoLinkIsMintedAndNothingIsSent(): void
+    {
+        $minted = 0;
+        $mint = static function () use (&$minted): string {
+            $minted++;
+
+            return self::TOKEN;
+        };
+        $this->smtpUp = false;
+        $this->assertFalse($this->service->replaceTrackingLink($this->booking(), $this->asset(), $mint));
+        $this->smtpUp = true;
+        for ($i = 1; $i < RentalBookingMailService::MAX_TRACKING_LINKS_PER_HOUR; $i++) {
+            $this->assertTrue($this->service->replaceTrackingLink($this->booking(), $this->asset(), $mint));
+        }
+
+        try {
+            $this->service->replaceTrackingLink($this->booking(), $this->asset(), $mint);
+            $this->fail('the ceiling was passed');
+        } catch (\Modules\Rental\Service\RentalException $e) {
+            $this->assertStringContainsString('réessayez plus tard', $e->getMessage());
+        }
+        $this->assertSame(RentalBookingMailService::MAX_TRACKING_LINKS_PER_HOUR, $minted);
+        $this->assertCount(RentalBookingMailService::MAX_TRACKING_LINKS_PER_HOUR - 1, $this->outbox);
+
+        // An hour later, there is room again — even when « Renvoyer » has just
+        // tried them all once more, which regenerates nothing.
+        $this->pdo->exec("UPDATE rental_booking_sent_emails SET recorded_at = '2020-01-01 00:00:00', status = 'failed'");
+        foreach ($this->log->findForBooking($this->booking()->id) as $failed) {
+            $this->assertTrue($this->log->claimForRetry($failed->id, new \DateTimeImmutable()));
+        }
+        $this->assertTrue($this->service->replaceTrackingLink($this->booking(), $this->asset(), $mint));
+    }
 }

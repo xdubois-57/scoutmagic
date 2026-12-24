@@ -348,4 +348,24 @@ class RentalComplianceServiceTest extends TestCase
         $this->assertStringNotContainsString('Dupont', (string) $rows[0]['description']);
         $this->assertStringNotContainsString('Dupont', (string) $rows[0]['context']);
     }
+
+    /** Issue #2037: each entry of the journal carries the account it was given. */
+    public function testEveryJournalEntryNamesTheAccountThatActs(): void
+    {
+        $this->pdo->exec("INSERT INTO user_accounts (id, email_encrypted, email_blind_index) VALUES (41, 'x', 'x')");
+        $id = $this->service->add($this->assetId, 'Attestation incendie', null, null, null, 41);
+        $this->service->update($this->assetId, $id, 'Attestation incendie', '2028-03-01', null, 41);
+        $this->service->attachFile($this->assetId, $id, 5, 41);
+        $this->service->delete($this->assetId, $id, 41);
+
+        $rows = $this->pdo->query(
+            "SELECT event_type, user_account_id FROM event_log WHERE event_type LIKE 'rental_compliance_%' ORDER BY id"
+        )->fetchAll(\PDO::FETCH_KEY_PAIR);
+        $this->assertSame([
+            'rental_compliance_added' => 41,
+            'rental_compliance_updated' => 41,
+            'rental_compliance_file_attached' => 41,
+            'rental_compliance_deleted' => 41,
+        ], array_map('intval', $rows));
+    }
 }

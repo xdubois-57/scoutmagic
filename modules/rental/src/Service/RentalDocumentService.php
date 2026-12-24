@@ -465,7 +465,8 @@ class RentalDocumentService
      * booking's latest validated settlement, `$validatedSettlement`, and its
      * kept amount — or, before any, the agreed total it prints. A
      * supplementary invoice later bills the difference from that figure.
-     * The invoice itself prints what it always printed.
+     * The invoice's text is untouched by it; its frame states the figure
+     * (amountLines()).
      *
      * @throws RentalException
      */
@@ -551,6 +552,8 @@ class RentalDocumentService
             );
         }
 
+        $header = [...$header, ...self::amountLines($type, $values, $validatedSettlement)];
+
         $pdf = $this->pdfService->generate(
             $type->label() . ' — ' . $booking->reference,
             $rendered,
@@ -626,6 +629,34 @@ class RentalDocumentService
         }
 
         return $document;
+    }
+
+    /**
+     * What a contract or an invoice says the renter owes, for its frame and
+     * so **outside the text a manager edits**: that amount bounds what a
+     * manager may search in the unit's account
+     * (`RentalPaymentService::announcedCents()`, issue #2037), and a text
+     * from which the price was removed, or replaced by another, would
+     * otherwise let the site count on an amount the renter never saw.
+     *
+     * @param array<string, string|null> $values the snapshot the PDF is rendered from
+     * @return list<string>
+     */
+    private static function amountLines(DocumentType $type, array $values, ?Settlement $billed): array
+    {
+        $billing = [DocumentType::CONTRACT, DocumentType::INVOICE, DocumentType::SUPPLEMENTARY_INVOICE];
+        if (!in_array($type, $billing, true)) {
+            return [];
+        }
+        if ($billed !== null && $type !== DocumentType::CONTRACT) {
+            return ['Décompte final validé : ' . Support::euros($billed->keptCents())];
+        }
+        if (($values['prix_total'] ?? null) === null) {
+            return [];
+        }
+
+        return ['Prix total : ' . $values['prix_total']
+            . (($values['caution'] ?? null) !== null ? ' — Caution : ' . $values['caution'] : '')];
     }
 
     // ── The supplementary invoice (#980, chantier decision 2.8) ─────────────────
@@ -795,6 +826,7 @@ class RentalDocumentService
                         // body says, the reader sees which invoice this completes.
                         'Complète la facture ' . self::invoiceNumber($booking, $original)
                             . ' du ' . $original->createdAt->format('d/m/Y'),
+                        ...self::amountLines($type, $values, $offer->settlement),
                     ],
                     $this->vatNote($asset),
                     // Only what the renter still owes is scanned: a

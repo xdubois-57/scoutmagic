@@ -279,6 +279,13 @@ interface ExpectedReceivableInterface
      * sentence): a search on a booking already paid is only a way to read
      * the account.
      *
+     * **$announcedCents is what the payer was last told they owe** (issue
+     * #2037), everything included, in a document that reached them — null
+     * when none did. The amount of the receivable is set by the module, so
+     * by the very person who searches: somebody without a treasurer's rights
+     * is refused beyond what is left of the announced amount, and refused
+     * outright while it is null. A treasurer is not bound by it.
+     *
      * An id that is unknown or another module's is answered with an empty
      * list, as for the refund side.
      *
@@ -292,7 +299,8 @@ interface ExpectedReceivableInterface
         int $amountCents,
         ?string $payerName,
         \DateTimeImmutable $since,
-        ?\Core\Security\Role $treasurerRole = null
+        ?\Core\Security\Role $treasurerRole = null,
+        ?int $announcedCents = null
     ): array;
 
     /**
@@ -316,7 +324,8 @@ interface ExpectedReceivableInterface
      * must still be on the receivable's account, of exactly $amountCents,
      * booked on or after $since, carry no receivable's communication and
      * be reconciled with nothing. Two people pointing at the same credit
-     * for two receivables at once cannot both have it.
+     * for two receivables at once cannot both have it. $announcedCents
+     * bounds the attachment as it bounds the search.
      *
      * $actorUserAccountId is who decided (`user_accounts.id`), handed back
      * as ReceivableMovement::$reconciledBy.
@@ -332,7 +341,8 @@ interface ExpectedReceivableInterface
         int $amountCents,
         \DateTimeImmutable $since,
         ?int $actorUserAccountId,
-        ?\Core\Security\Role $treasurerRole = null
+        ?\Core\Security\Role $treasurerRole = null,
+        ?int $announcedCents = null
     ): void;
 
     /**

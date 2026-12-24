@@ -874,7 +874,12 @@ CREATE TABLE IF NOT EXISTS rental_booking_sent_emails (
     message_id VARCHAR(255) NOT NULL,
     -- 'sent', 'failed', or 'sending' while one « Renvoyer » retries it.
     status VARCHAR(10) NOT NULL,
+    -- The last attempt: « Renvoyer » writes it again.
     sent_at DATETIME NOT NULL,
+    -- When the e-mail entered this log, never written again: what the hourly
+    -- ceiling of « Régénérer le lien de suivi » counts (#2037). NULL for a row
+    -- older than the column.
+    recorded_at DATETIME NULL,
     -- « Écrire au locataire » only (#1966): who wrote it, and what.
     author_member_id INT UNSIGNED NULL,
     author_account_id INT UNSIGNED NULL,
@@ -1061,8 +1066,10 @@ CREATE TABLE IF NOT EXISTS rental_documents (
     -- The values the document was rendered from, frozen (§6.25). Without
     -- it, "why does v1 say 467,50 € when the booking says 400,00 €?" has no
     -- answer six months later. Never personal data beyond what the document
-    -- itself already contains, and never read back into the application —
-    -- it is evidence, not state.
+    -- itself already contains. Evidence, not state: the booking is never
+    -- rebuilt from it, and the application reads back only the amounts the
+    -- renter was told (what an old invoice billed, #980; what bounds a
+    -- manager's search of a transfer, #2037).
     generated_snapshot MEDIUMTEXT NULL,
 
     -- When it was last emailed to the renter, so a manager can see whether

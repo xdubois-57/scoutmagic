@@ -306,7 +306,8 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
         int $amountCents,
         ?string $payerName,
         \DateTimeImmutable $since,
-        ?Role $treasurerRole = null
+        ?Role $treasurerRole = null,
+        ?int $announcedCents = null
     ): array {
         $receivable = $this->ownedBy($sourceModule, $receivableId);
         if ($receivable === null) {
@@ -318,7 +319,8 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
             $receivable,
             $amountCents,
             $since->format('Y-m-d'),
-            $treasurerRole
+            $treasurerRole,
+            $announcedCents
         );
         foreach ($credits as $credit) {
             $candidates[] = new PaymentCandidate(
@@ -342,7 +344,8 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
         int $amountCents,
         \DateTimeImmutable $since,
         ?int $actorUserAccountId,
-        ?Role $treasurerRole = null
+        ?Role $treasurerRole = null,
+        ?int $announcedCents = null
     ): void {
         $receivable = $this->ownedBy($sourceModule, $receivableId);
         if ($receivable === null) {
@@ -355,7 +358,8 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
             $amountCents,
             $since->format('Y-m-d'),
             $actorUserAccountId,
-            $treasurerRole
+            $treasurerRole,
+            $announcedCents
         );
         // A person attaching a credit by hand, from another module (rental's
         // « Rapprocher ») — the gesture detachPayment() undoes (issue #1455).

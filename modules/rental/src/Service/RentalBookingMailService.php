@@ -51,6 +51,9 @@ class RentalBookingMailService
     public const WRITTEN_NOT_KEPT = 'Le message n\'a pas pu être enregistré : il n\'a pas été envoyé. '
         . 'Réessayez dans un instant.';
 
+    /** « Régénérer le lien de suivi »: how many a booking may go through in an hour (issue #2037). */
+    public const MAX_TRACKING_LINKS_PER_HOUR = 5;
+
     public function __construct(
         private MailService $mailService,
         private EmailTemplateRenderer $emailTemplateRenderer,
@@ -1075,18 +1078,33 @@ class RentalBookingMailService
         RentalAsset $asset,
         string $trackingToken
     ): bool {
-        $email = $this->renderFor($booking, $asset, 'rental.tracking_link', [
-            'tracking_url' => $this->trackingUrl($booking, $trackingToken),
-        ]);
+        return $this->deliverTrackingLink(
+            $booking,
+            $this->trackingLinkEmail($booking, $asset, $trackingToken),
+            $trackingToken,
+            null
+        );
+    }
 
+    /**
+     * @param int|null $reserved the row `replaceTrackingLink()` kept for this
+     *         very rendering in the booking's log, updated instead of a new one
+     */
+    private function deliverTrackingLink(
+        RentalBooking $booking,
+        RenderedEmail $email,
+        string $trackingToken,
+        ?int $reserved
+    ): bool {
         try {
             $this->deliver(
                 $booking,
-                'rental.tracking_link',
+                SentEmail::KIND_TRACKING_LINK,
                 $email,
                 [],
                 $this->messageIdFor($booking),
-                $trackingToken
+                $trackingToken,
+                $reserved
             );
         } catch (\Throwable) {
             $this->journal->log(
@@ -1112,6 +1130,72 @@ class RentalBookingMailService
         );
 
         return true;
+    }
+
+    /**
+     * « Régénérer le lien de suivi »: mints the new link and mails it, at
+     * most MAX_TRACKING_LINKS_PER_HOUR times an hour for one booking (issue
+     * #2037) — each click kills the link the renter holds and writes to them.
+     *
+     * Counted, minted and logged as one step under the booking's lock, so two
+     * managers at once cannot both take the last place; the e-mail then leaves
+     * outside it. **A refusal changes nothing**: the current link still works
+     * and nothing is sent. One that failed to leave counts too.
+     *
+     * @param \Closure(): string $mintToken replaces the booking's token and
+     *     returns the new one (`RentalBookingService::regenerateTrackingToken()`)
+     * @return bool whether the e-mail went out
+     * @throws RentalException in French: the hour's ceiling is reached
+     */
+    public function replaceTrackingLink(RentalBooking $booking, RentalAsset $asset, \Closure $mintToken): bool
+    {
+        $sentEmails = $this->sentEmails
+            // Nothing to count with: refused rather than unbounded.
+            ?? throw new RentalException('Le lien de suivi ne peut pas être régénéré ici.');
+
+        [$token, $email, $reserved] = $sentEmails->withBookingLocked(
+            $booking->id,
+            function () use ($sentEmails, $booking, $asset, $mintToken): array {
+                $now = new \DateTimeImmutable();
+                $lastHour = $sentEmails->countRecordedSince(
+                    $booking->id,
+                    SentEmail::KIND_TRACKING_LINK,
+                    $now->modify('-1 hour')
+                );
+                if ($lastHour >= self::MAX_TRACKING_LINKS_PER_HOUR) {
+                    throw new RentalException(
+                        'Le lien de suivi a déjà été régénéré ' . self::MAX_TRACKING_LINKS_PER_HOUR
+                        . ' fois en une heure : réessayez plus tard. Le lien actuel fonctionne toujours.'
+                    );
+                }
+
+                $token = $mintToken();
+                $email = $this->trackingLinkEmail($booking, $asset, $token);
+
+                return [$token, $email, $sentEmails->record(
+                    $booking->id,
+                    SentEmail::KIND_TRACKING_LINK,
+                    $booking->renterEmail,
+                    $email->subject,
+                    $this->masked($booking, $email->bodyText, $token, false),
+                    $this->masked($booking, $email->bodyHtml, $token, true),
+                    [],
+                    // The attempt writes its own Message-ID over it.
+                    '',
+                    SentEmail::STATUS_SENDING,
+                    $now
+                )];
+            }
+        );
+
+        return $this->deliverTrackingLink($booking, $email, $token, $reserved);
+    }
+
+    private function trackingLinkEmail(RentalBooking $booking, RentalAsset $asset, string $token): RenderedEmail
+    {
+        return $this->renderFor($booking, $asset, SentEmail::KIND_TRACKING_LINK, [
+            'tracking_url' => $this->trackingUrl($booking, $token),
+        ]);
     }
 
     /**

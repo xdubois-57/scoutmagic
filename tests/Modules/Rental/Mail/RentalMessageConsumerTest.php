@@ -3097,7 +3097,8 @@ class RentalMessageConsumerTest extends TestCase
         $this->documentRepository->updateType($document->id, DocumentType::SIGNED_CONTRACT);
 
         $message = $this->communicationService->timeline($from)[0];
-        $this->communicationService->move($from, $message->id, $to->id, 'chef@unite.be', $this->scoutYearId, null, 7);
+        $this->communicationService->move($from, $message->id, $to->id, 'chef@unite.be', $this->scoutYearId, 7);
+        $this->assertSame(7, $this->accountInTheJournal('rental_message_moved'));
 
         $this->assertSame([], $this->documentRepository->findForBooking($from->id));
         $moved = $this->documentRepository->findForBooking($to->id);
@@ -3120,7 +3121,8 @@ class RentalMessageConsumerTest extends TestCase
         $this->sync();
         $messageId = $this->communicationService->timeline($booking)[0]->id;
 
-        $this->assertTrue($this->communicationService->detach($booking, $messageId, null, 7));
+        $this->assertTrue($this->communicationService->detach($booking, $messageId, 7));
+        $this->assertSame(7, $this->accountInTheJournal('rental_message_detached'));
         $this->inboundMail->reanalyzeUnlinked(RentalMessageConsumer::CONSUMER_ID);
 
         $this->assertSame([], $this->communicationService->timeline($booking));
@@ -3278,5 +3280,14 @@ class RentalMessageConsumerTest extends TestCase
         return (int) $this->pdo
             ->query("SELECT COUNT(*) FROM inbound_message_links WHERE consumer_id = 'rental'")
             ->fetchColumn();
+    }
+
+    /** The account the journal gives for the last entry of this type (issue #2037). */
+    private function accountInTheJournal(string $type): int
+    {
+        $stmt = $this->pdo->prepare('SELECT user_account_id FROM event_log WHERE event_type = ? ORDER BY id DESC');
+        $stmt->execute([$type]);
+
+        return (int) $stmt->fetchColumn();
     }
 }

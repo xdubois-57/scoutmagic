@@ -18,7 +18,8 @@
   « nothing arrived ».
 
   Requires `asset`, `booking`, `booking_page`, `transfer_available`,
-  `transfer_since` and `transfer_statement_at`
+  `transfer_since`, `transfer_announced_cents` (what the renter was last
+  told, null before any document went out, #2037) and `transfer_statement_at`
   (RentalManagementController::transferContext()).
 #}
 <div data-booking-panel="payment-transfer">
@@ -29,12 +30,23 @@
             size: 'lg',
             asset: asset, booking: booking, booking_page: booking_page,
             transfer_since: transfer_since, transfer_statement_at: transfer_statement_at,
+            transfer_announced_cents: transfer_announced_cents,
         } only %}
             {% block body %}
                 <p class="small">
                     Le site cherche parmi les virements entrants du compte de ce bien qui ne sont rapprochés de
                     rien, reçus depuis le {{ transfer_since|date_fr }}, ceux du montant exact que vous indiquez.
                     Celui que vous choisissez compte comme un paiement de {{ booking.reference }}, dans la limite de ce qu'elle attend encore ; un trésorier ou un administrateur le rattache en entier.
+                </p>
+                <p class="small" data-transfer-limit>
+                    {% if transfer_announced_cents is null %}
+                        Aucun contrat ni facture n'a encore été envoyé au locataire : d'ici là, seul un trésorier ou
+                        un administrateur peut chercher et rapprocher un virement.
+                    {% else %}
+                        Un gestionnaire peut chercher jusqu'à ce qui reste à recevoir des
+                        {{ transfer_announced_cents|money_cents }} annoncés au locataire dans le dernier contrat ou
+                        la dernière facture envoyés.
+                    {% endif %}
                 </p>
                 {% include '@rental/management/_finance_transfer_statement.html.twig' %}
                 <form method="post" action="/mes-locations/virement-chercher" id="transfer-search-form"

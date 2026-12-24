@@ -55,7 +55,8 @@ jamais, pas même en confirmant : ni option, ni contrat, ni confirmation.
 
 ### 2. Les détails de la réservation
 
-Qui loue, pour quoi, quand, combien. C'est aussi d'ici que se régénère le **lien de suivi** du locataire.
+Qui loue, pour quoi, quand, combien. Le **lien de suivi** du locataire s'y
+régénère, cinq fois par heure maximum.
 Affiché nulle part, car le posséder suffit pour ouvrir le dossier, il ne
 se retrouve pas : il se remplace, et l'ancien cesse aussitôt de
 fonctionner.

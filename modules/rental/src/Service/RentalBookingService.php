@@ -546,8 +546,10 @@ class RentalBookingService implements OccupancyProvider
     /**
      * Mints a new tracking token, invalidating the old one. The previous
      * link stops working immediately.
+     *
+     * @param int|null $actorUserAccountId the account that asked, for the journal
      */
-    public function regenerateTrackingToken(int $bookingId): string
+    public function regenerateTrackingToken(int $bookingId, ?int $actorUserAccountId = null): string
     {
         $token = $this->bookingRepository->regenerateTrackingToken($bookingId);
 
@@ -556,7 +558,8 @@ class RentalBookingService implements OccupancyProvider
             'rental_tracking_token_regenerated',
             'security',
             'Lien de suivi régénéré pour une réservation',
-            ['booking_id' => $bookingId]
+            ['booking_id' => $bookingId],
+            $actorUserAccountId
         );
 
         return $token;

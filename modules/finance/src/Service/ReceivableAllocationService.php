@@ -1330,6 +1330,18 @@ class ReceivableAllocationService
     }
 
     /**
+     * What somebody who is no treasurer may still attach by hand: never more
+     * than the receivable expects, nor than what the payer was last told
+     * they owe, less what they already paid (issue #2037).
+     */
+    private static function attachableCents(ReceivableSettlement $settlement, int $announcedCents): int
+    {
+        $netReceived = $settlement->amountDesignatedCents - $settlement->amountRefundedCents;
+
+        return min(self::expectedCents($settlement), max(0, $announcedCents - $netReceived));
+    }
+
+    /**
      * Why a transfer of $amountCents may not be attached to this receivable
      * by the module that raised it, as the French sentence the person
      * reads — or null when it may (issue #1930): the receivable must still
@@ -1338,15 +1350,42 @@ class ReceivableAllocationService
      * treasurer: a booking already paid in full is nobody's reason to read
      * the account's incoming transfers, and a transfer larger than what is
      * due is a decision for the Finances.
+     *
+     * **The receivable's amount alone bounds nothing** (issue #2037): the
+     * manager who searches is also the one who sets it. $announcedCents is
+     * what the payer was last told they owe; without it, nothing may be
+     * searched or attached.
      */
-    private static function owedRefusal(ReceivableSettlement $settlement, int $amountCents): ?string
-    {
-        $remaining = self::expectedCents($settlement);
-        if ($remaining <= 0) {
+    private static function owedRefusal(
+        ReceivableSettlement $settlement,
+        int $amountCents,
+        ?int $announcedCents
+    ): ?string {
+        $expected = self::expectedCents($settlement);
+        if ($expected <= 0) {
             return "Cette réservation n'attend plus d'argent : un virement ne peut plus lui être rapproché d'ici. "
                 . 'Pour un virement qui doit tout de même lui être attribué, adressez-vous à un trésorier.';
         }
+        if ($announcedCents === null) {
+            return "Aucun contrat ni facture n'a encore été envoyé au locataire : un virement ne peut pas être "
+                . "rapproché d'ici avant cet envoi. Pour le faire dès maintenant, adressez-vous à un trésorier.";
+        }
+
+        $remaining = self::attachableCents($settlement, $announcedCents);
+        if ($remaining <= 0) {
+            return 'Le montant du dernier document envoyé au locataire est déjà reçu : un virement ne peut plus '
+                . "être rapproché d'ici. Envoyez d'abord le document qui réclame le reste, ou adressez-vous à un "
+                . 'trésorier.';
+        }
         if ($amountCents > $remaining + self::MANUAL_PAYMENT_TOLERANCE_CENTS) {
+            if ($remaining < $expected) {
+                return sprintf(
+                    'Ce montant dépasse ce qui reste à recevoir selon le dernier document envoyé au locataire '
+                    . '(%s €). Pour un virement plus élevé, adressez-vous à un trésorier.',
+                    self::euros($remaining)
+                );
+            }
+
             return sprintf(
                 'Ce montant dépasse ce que cette réservation attend encore (%s €). Pour un virement plus élevé, '
                 . 'adressez-vous à un trésorier.',
@@ -1415,7 +1454,9 @@ class ReceivableAllocationService
      * nothing more, or less than the amount by more than
      * MANUAL_PAYMENT_TOLERANCE_CENTS** (issue #1930, owedRefusal()): the
      * amount a person types is what makes this a search, and a search on a
-     * booking already paid is only a way to read the account.
+     * booking already paid is only a way to read the account. The same goes
+     * for more than what is left of $announcedCents, the amount the payer was
+     * last told, and for everything while it is null (issue #2037).
      *
      * The payer's name is not a filter any more: a credit whose
      * counterparty does not concord with the name typed stays in the list,
@@ -1445,7 +1486,8 @@ class ReceivableAllocationService
         ExpectedReceivable $receivable,
         int $amountCents,
         string $sinceDate,
-        ?Role $treasurerRole = null
+        ?Role $treasurerRole = null,
+        ?int $announcedCents = null
     ): array {
         if ($amountCents <= 0) {
             throw new FinanceException('Indiquez le montant reçu : il doit être positif.');
@@ -1455,7 +1497,11 @@ class ReceivableAllocationService
         // already matched counts, so what is still expected is the current one.
         $owedRefusal = $this->mayExceedWhatIsDue($receivable, $treasurerRole)
             ? null
-            : self::owedRefusal($this->refreshAndSettle([$receivable])[$receivable->id], $amountCents);
+            : self::owedRefusal(
+                $this->refreshAndSettle([$receivable])[$receivable->id],
+                $amountCents,
+                $announcedCents
+            );
         if ($owedRefusal !== null) {
             throw new FinanceException($owedRefusal);
         }
@@ -1490,7 +1536,8 @@ class ReceivableAllocationService
      * one exception to rule 1 of this class: the renter's insurer paying a
      * damage the final settlement has not charged yet). Anyone else (a
      * property manager, issue #1930) attaches **what the receivable still
-     * expects and no more**: a credit a few cents above it
+     * expects and no more**, within what is left of $announcedCents (issue
+     * #2037, attachableCents()): a credit a few cents above it
      * (MANUAL_PAYMENT_TOLERANCE_CENTS) is accepted but only the expected
      * part is written, the cents stay on the movement — so a manager never
      * records a surplus, and no later refund search is opened by it. The
@@ -1512,7 +1559,8 @@ class ReceivableAllocationService
         int $amountCents,
         string $sinceDate,
         ?int $actorUserAccountId,
-        ?Role $treasurerRole = null
+        ?Role $treasurerRole = null,
+        ?int $announcedCents = null
     ): int {
         $mayExceed = $this->mayExceedWhatIsDue($receivable, $treasurerRole);
 
@@ -1524,7 +1572,8 @@ class ReceivableAllocationService
                 $amountCents,
                 $sinceDate,
                 $actorUserAccountId,
-                $mayExceed
+                $mayExceed,
+                $announcedCents
             ): int {
                 if (!$this->transactionRepository->lockForUpdate($transactionId)) {
                     throw new FinanceException(self::MOVEMENT_GONE);
@@ -1547,11 +1596,11 @@ class ReceivableAllocationService
                 $attached = $amountCents;
                 if (!$mayExceed) {
                     $settlement = $this->refreshAndSettle([$current])[$current->id];
-                    $owedRefusal = self::owedRefusal($settlement, $amountCents);
+                    $owedRefusal = self::owedRefusal($settlement, $amountCents, $announcedCents);
                     if ($owedRefusal !== null) {
                         throw new FinanceException($owedRefusal);
                     }
-                    $attached = min($amountCents, self::expectedCents($settlement));
+                    $attached = min($amountCents, self::attachableCents($settlement, (int) $announcedCents));
                 }
                 $refusal = $this->paymentRefusal(
                     $credit,
