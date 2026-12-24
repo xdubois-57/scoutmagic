@@ -23,8 +23,9 @@ site : la catégorie et le commentaire. Ce fichier les apporte.
 
 - Pour chaque ligne, ScoutMagic cherche **le mouvement déjà importé** auquel
   elle correspond (§ 4) et en remplace la **catégorie** et le **commentaire**.
-- Il ne crée **rien** : ni mouvement, ni catégorie, ni compte. Une ligne
-  sans mouvement correspondant est ignorée.
+- Il ne crée **ni mouvement ni compte** — seulement les catégories que
+  ScoutMagic ne connaît pas encore (§ 3). Une ligne sans mouvement
+  correspondant est ignorée.
 - Il ne touche à rien d'autre du mouvement : montant, date, libellé,
   contrepartie, exercice, reçus et imputations restent ceux de ScoutMagic.
 - Il n'envoie aucun courriel ni aucune notification, et ne relance pas la
