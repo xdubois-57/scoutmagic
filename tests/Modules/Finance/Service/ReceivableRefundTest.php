@@ -734,7 +734,7 @@ final class ReceivableRefundTest extends TestCase
         $credit = $this->movement('2027-03-08', 500.00, 'Camp');
         $debit = $this->movement('2027-03-20', -500.00, 'Loyer');
         $since = new \DateTimeImmutable('2027-03-01');
-        $this->api->reconcilePayment('rental', $id, $credit, 50000, $since, 7);
+        $this->api->reconcilePayment('rental', $id, $credit, 50000, $since, 7, announcedCents: 100000);
 
         $this->api->updateReceivableAmount($id, 0, true);
 
@@ -755,7 +755,7 @@ final class ReceivableRefundTest extends TestCase
         $credit = $this->movement('2027-03-08', 500.00, 'Camp');
         $debit = $this->movement('2027-03-20', -500.00, 'Loyer');
         $since = new \DateTimeImmutable('2027-03-01');
-        $this->api->reconcilePayment('rental', $id, $credit, 50000, $since, 7);
+        $this->api->reconcilePayment('rental', $id, $credit, 50000, $since, 7, announcedCents: 100000);
         $this->api->updateReceivableAmount($id, 0, true);
 
         $this->assertCount(1, $this->api->findRefundCandidates('rental', $id, $since, null, Role::ADMIN));
@@ -787,7 +787,7 @@ final class ReceivableRefundTest extends TestCase
         $fits = $this->movement('2027-03-20', -200.00, 'Remboursement');
         $this->movement('2027-03-21', -201.00, 'Loyer');
         $since = new \DateTimeImmutable('2027-03-01');
-        $this->api->reconcilePayment('rental', $id, $credit, 20000, $since, 7);
+        $this->api->reconcilePayment('rental', $id, $credit, 20000, $since, 7, announcedCents: 100000);
 
         $this->api->updateReceivableAmount($id, 10000, true);
 
@@ -803,7 +803,7 @@ final class ReceivableRefundTest extends TestCase
         $credit = $this->movement('2027-03-08', 500.00, 'Camp');
         $debit = $this->movement('2027-03-20', -900.00, 'Loyer');
         $since = new \DateTimeImmutable('2027-03-01');
-        $this->api->reconcilePayment('rental', $id, $credit, 50000, $since, 7);
+        $this->api->reconcilePayment('rental', $id, $credit, 50000, $since, 7, announcedCents: 100000);
         $this->api->updateReceivableAmount($id, 0, true);
 
         $this->expectException(FinanceException::class);
@@ -832,7 +832,7 @@ final class ReceivableRefundTest extends TestCase
         $credit = $this->movement('2027-03-08', 500.00, 'Camp');
         $this->movement('2027-03-20', -500.00, 'Loyer');
         $since = new \DateTimeImmutable('2027-03-01');
-        $this->api->reconcilePayment('rental', $id, $credit, 50000, $since, 7);
+        $this->api->reconcilePayment('rental', $id, $credit, 50000, $since, 7, announcedCents: 100000);
         $this->api->updateReceivableAmount($id, 0, true);
         $stale = $this->receivables->findById($id);
         $this->assertNotNull($stale);

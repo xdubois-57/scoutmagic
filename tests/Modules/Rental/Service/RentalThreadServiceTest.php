@@ -249,6 +249,8 @@ final class RentalThreadServiceTest extends TestCase
         $stmt->execute(['rental_message_visibility_decided']);
         $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
         $this->assertCount(3, $rows);
+        // The account that decided (issue #2037).
+        $this->assertSame([42, 42, 42], array_map('intval', array_column($rows, 'user_account_id')));
         $this->assertStringNotContainsString('Réponse', (string) json_encode($rows, JSON_UNESCAPED_UNICODE));
     }
 

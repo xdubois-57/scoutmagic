@@ -87,7 +87,7 @@ final class ReceivablePaymentOnMysqlTest extends TestCase
         $second = $this->movement('2027-03-16', 300.10, 'Plus tard', 'Ethias');
 
         $since = new \DateTimeImmutable('2027-03-14');
-        $candidates = $this->api->findPaymentCandidates('rental', $id, 30010, 'éthias', $since);
+        $candidates = $this->api->findPaymentCandidates('rental', $id, 30010, 'éthias', $since, announcedCents: 100000);
 
         $this->assertSame(
             [$first, $second],
@@ -117,10 +117,10 @@ final class ReceivablePaymentOnMysqlTest extends TestCase
         // The first person's attachment, still uncommitted: the lock joins
         // the transaction already open on the connection.
         $this->pdo->beginTransaction();
-        $this->api->reconcilePayment('rental', $mine, $credit, 30000, $since, 7);
+        $this->api->reconcilePayment('rental', $mine, $credit, 30000, $since, 7, announcedCents: 100000);
 
         try {
-            $otherApi->reconcilePayment('rental', $theirs, $credit, 30000, $since, 8);
+            $otherApi->reconcilePayment('rental', $theirs, $credit, 30000, $since, 8, announcedCents: 100000);
             $this->fail('the second connection attached a credit the first one holds');
         } catch (\PDOException $e) {
             $this->assertStringContainsString('lock', strtolower($e->getMessage()));
@@ -130,7 +130,7 @@ final class ReceivablePaymentOnMysqlTest extends TestCase
         $this->pdo->commit();
 
         try {
-            $otherApi->reconcilePayment('rental', $theirs, $credit, 30000, $since, 8);
+            $otherApi->reconcilePayment('rental', $theirs, $credit, 30000, $since, 8, announcedCents: 100000);
             $this->fail('the credit was attached to a second receivable once the first committed');
         } catch (FinanceException $e) {
             $this->assertStringContainsString('déjà rapproché', $e->getMessage());
@@ -160,7 +160,7 @@ final class ReceivablePaymentOnMysqlTest extends TestCase
         $credit = $this->movement('2027-03-14', 300.00, 'Sinistre', 'ETHIAS SA');
         $since = new \DateTimeImmutable('2027-03-01');
 
-        $this->api->reconcilePayment('rental', $id, $credit, 30000, $since, 7);
+        $this->api->reconcilePayment('rental', $id, $credit, 30000, $since, 7, announcedCents: 100000);
         $this->assertFalse($this->pdo->inTransaction());
         $this->assertSame(30000, $this->api->getReceivableStanding('rental', $id)?->amountReceivedCents);
 

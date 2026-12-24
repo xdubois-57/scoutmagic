@@ -538,13 +538,13 @@ class RentalManagementControllerTest extends TestCase
                 $this->resends[] = ['sent_id' => $sent->id, 'booking_id' => $booking->id, 'token' => $trackingToken];
             }
         );
-        $mock->method('sendTrackingLink')->willReturnCallback(
+        $mock->method('replaceTrackingLink')->willReturnCallback(
             function (
                 \Modules\Rental\Booking\RentalBooking $booking,
                 \Modules\Rental\Repository\RentalAsset $asset,
-                string $trackingToken
+                \Closure $mintToken
             ): bool {
-                $this->trackingLinkEmails[] = ['booking_id' => $booking->id, 'token' => $trackingToken];
+                $this->trackingLinkEmails[] = ['booking_id' => $booking->id, 'token' => $mintToken()];
 
                 return true;
             }
@@ -8865,6 +8865,7 @@ class RentalManagementControllerTest extends TestCase
     {
         $this->loginAsManager();
         $booking = $this->bookingOwedFor(46750, 15000);
+        RentalTestHelper::sendToTheRenter($this->pdo, $booking->id, 46750, 15000);
         $this->payOnReceivable($booking, 100.00);
         $credit = (new TransactionRepository($this->pdo, $this->encryption))->create(
             $this->financeAccountId,
@@ -8906,6 +8907,7 @@ class RentalManagementControllerTest extends TestCase
     {
         $this->loginAsManager();
         $booking = $this->bookingOwedFor(46750, 15000);
+        RentalTestHelper::sendToTheRenter($this->pdo, $booking->id, 46750, 15000);
         $credit = (new TransactionRepository($this->pdo, $this->encryption))->create(
             $this->financeAccountId,
             FinanceTestHelper::createScoutYear($this->pdo, 'Exercice du camp', '2030-09-01', '2031-08-31'),
@@ -9100,6 +9102,7 @@ class RentalManagementControllerTest extends TestCase
     {
         $this->loginAsManager();
         $booking = $this->bookingOwedFor(46750, 15000);
+        RentalTestHelper::sendToTheRenter($this->pdo, $booking->id, 46750, 15000);
         $insurer = $this->creditWithoutCommunication(617.50);
         $this->creditWithoutCommunication(617.51);
         $this->creditWithoutCommunication(617.50, 'J. LAMBERT');
@@ -9143,6 +9146,7 @@ class RentalManagementControllerTest extends TestCase
     {
         $this->loginAsManager();
         $booking = $this->bookingOwedFor(46750, 15000);
+        RentalTestHelper::sendToTheRenter($this->pdo, $booking->id, 46750, 15000);
 
         $empty = $this->searchTransfer($booking, '617,50');
         $this->assertTrue($empty['success']);
@@ -9153,6 +9157,24 @@ class RentalManagementControllerTest extends TestCase
         $this->assertFalse($refused['success']);
         $this->assertStringContainsString('Indiquez le montant reçu', (string) $refused['message']);
         $this->assertArrayNotHasKey('html', $refused);
+    }
+
+    /** Issue #2037: the dialog says what bounds a manager's search before they type anything. */
+    public function testTheTransferDialogSaysWhatTheRenterWasTold(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->bookingOwedFor(46750, 15000);
+        $this->assertStringContainsString(
+            "Aucun contrat ni facture n'a encore été envoyé au locataire",
+            $this->financesPage($booking)
+        );
+
+        RentalTestHelper::sendToTheRenter($this->pdo, $booking->id, 46750, 15000);
+
+        $this->assertMatchesRegularExpression(
+            '/reste à recevoir des\s+617,50 € annoncés au locataire/u',
+            $this->financesPage($booking)
+        );
     }
 
     public function testTheSearchIsNeverAnsweredToAPlainFormPost(): void
@@ -9178,6 +9200,7 @@ class RentalManagementControllerTest extends TestCase
     {
         $this->loginAsNamedManager();
         $booking = $this->bookingOwedFor(46750, 15000);
+        RentalTestHelper::sendToTheRenter($this->pdo, $booking->id, 46750, 15000);
         $this->payOnReceivable($booking, 250.00);
         $insurer = $this->creditWithoutCommunication(367.50);
 
@@ -9246,6 +9269,7 @@ class RentalManagementControllerTest extends TestCase
     {
         $this->loginAsManager();
         $booking = $this->bookingOwedFor(46750, 15000);
+        RentalTestHelper::sendToTheRenter($this->pdo, $booking->id, 46750, 15000);
         $this->payOnReceivable($booking, 250.00);
         $tooMuch = $this->creditWithoutCommunication(368.51);
 
@@ -9271,6 +9295,7 @@ class RentalManagementControllerTest extends TestCase
     {
         $this->loginAsManager();
         $booking = $this->bookingOwedFor(46750, 15000);
+        RentalTestHelper::sendToTheRenter($this->pdo, $booking->id, 46750, 15000);
         $insurer = $this->creditWithoutCommunication(367.50);
 
         $this->transferPost('/mes-locations/virement-rapprocher', 'reconcileTransfer', $booking, [
@@ -9286,6 +9311,7 @@ class RentalManagementControllerTest extends TestCase
     {
         $this->loginAsManager();
         $booking = $this->bookingOwedFor(46750, 15000);
+        RentalTestHelper::sendToTheRenter($this->pdo, $booking->id, 46750, 15000);
         $insurer = $this->creditWithoutCommunication(617.50);
         $this->transferPost('/mes-locations/virement-rapprocher', 'reconcileTransfer', $booking, [
             'transaction_id' => (string) $insurer,
@@ -9320,6 +9346,7 @@ class RentalManagementControllerTest extends TestCase
     {
         $this->loginAsManager();
         $booking = $this->bookingOwedFor(46750, 15000);
+        RentalTestHelper::sendToTheRenter($this->pdo, $booking->id, 46750, 15000);
         $insurer = $this->creditWithoutCommunication(617.50);
         $reconcile = fn(): Response => $this->transferPost(
             '/mes-locations/virement-rapprocher',
@@ -10016,6 +10043,46 @@ class RentalManagementControllerTest extends TestCase
         $this->assertCount(1, $this->trackingLinkEmails);
         $this->assertSame($after, $this->trackingLinkEmails[0]['token']);
         $this->assertSame($booking->id, $this->trackingLinkEmails[0]['booking_id']);
+    }
+
+    /** Issue #2037: past the hour's ceiling, the renter's link still works and nothing is sent. */
+    public function testTheTrackingLinkIsReplacedOnlySoManyTimesAnHour(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $sent = 0;
+        $transport = $this->createStub(\Core\Mail\MailService::class);
+        $transport->method('send')->willReturnCallback(static function () use (&$sent): void {
+            $sent++;
+        });
+        (new \ReflectionProperty(RentalManagementController::class, 'mailService'))->setValue(
+            $this->controller,
+            new \Modules\Rental\Service\RentalBookingMailService(
+                $transport,
+                \Tests\Core\Mail\Template\EmailTemplateRendererFactory::shippedOnlyForModule($this->twig, 'rental'),
+                new SettingService(new SettingRepository($this->pdo)),
+                new JournalService(new JournalRepository($this->pdo)),
+                sentEmails: new \Modules\Rental\Repository\RentalSentEmailRepository($this->pdo, $this->encryption)
+            )
+        );
+        $click = fn(): Response => $this->post('/mes-locations/lien-suivi', 'regenerateTrackingLink', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+        ]);
+        $limit = \Modules\Rental\Service\RentalBookingMailService::MAX_TRACKING_LINKS_PER_HOUR;
+        for ($i = 0; $i < $limit; $i++) {
+            $click();
+            $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
+        }
+        $current = $this->bookingRepository->trackingTokenOf($booking->id);
+
+        $click();
+
+        $flash = \Core\Http\FlashMessage::get();
+        $this->assertSame('error', $flash['type'] ?? null);
+        $this->assertStringContainsString('Le lien actuel fonctionne toujours', (string) ($flash['message'] ?? ''));
+        $this->assertSame($current, $this->bookingRepository->trackingTokenOf($booking->id));
+        $this->assertSame($limit, $sent);
     }
 
     public function testTheNewTokenIsNeverRenderedOnTheBookingPage(): void
@@ -11764,5 +11831,28 @@ class RentalManagementControllerTest extends TestCase
         AuthSession::login(1, 'manager@test.be', 'identified');
         $this->assertSame(302, $this->closeUnrecoveredPost($booking)->getStatusCode());
         $this->assertSame(BookingStatus::CLOSED, $this->bookingRepository->findById($booking->id)?->status);
+    }
+
+    /** Issue #2037: the register's journal names the account, never the member's id in its place. */
+    public function testTheComplianceJournalNamesTheAccountThatActs(): void
+    {
+        // An account of somebody else first, so that the manager's account and
+        // member do not happen to carry the same id.
+        (new \Core\Security\UserAccountRepository($this->pdo, $this->encryption))->create('other@test.be');
+        $this->loginAsNamedManager();
+        $account = (int) \Core\Security\AuthSession::getUserAccountId();
+        $member = (int) $this->fetchScalar('SELECT MAX(id) FROM members', []);
+        $this->assertNotSame($member, $account, 'the two ids must differ for this test to say anything');
+
+        $this->post('/mes-locations/{slug}/conformite/nouvelle', 'complianceSave', [
+            'label' => 'Attestation incendie',
+            'expires_on' => '',
+            'remark' => '',
+        ], ['slug' => 'local-saint-georges']);
+
+        $this->assertSame($account, (int) $this->fetchScalar(
+            'SELECT user_account_id FROM event_log WHERE event_type = ?',
+            ['rental_compliance_added']
+        ));
     }
 }

@@ -124,7 +124,6 @@ class RentalCommunicationService
     public function detach(
         RentalBooking $booking,
         int $messageId,
-        ?int $actorMemberId = null,
         ?int $actorUserAccountId = null
     ): bool
     {
@@ -189,7 +188,7 @@ class RentalCommunicationService
                 'info',
                 'Message détaché de la réservation ' . $booking->reference,
                 ['booking_id' => $booking->id, 'message_id' => $messageId],
-                $actorMemberId
+                $actorUserAccountId
             );
         }
 
@@ -208,7 +207,6 @@ class RentalCommunicationService
         int $targetBookingId,
         ?string $actorEmail,
         int $scoutYearId,
-        ?int $actorMemberId = null,
         ?int $actorUserAccountId = null
     ): bool {
         if ($this->inboundMail === null) {
@@ -265,7 +263,7 @@ class RentalCommunicationService
             'info',
             'Message déplacé de ' . $booking->reference . ' vers ' . $target->reference,
             ['booking_id' => $booking->id, 'target_booking_id' => $target->id, 'message_id' => $messageId],
-            $actorMemberId
+            $actorUserAccountId
         );
 
         return true;

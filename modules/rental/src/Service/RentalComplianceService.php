@@ -103,7 +103,7 @@ class RentalComplianceService
         ?string $expiresOn,
         ?string $remark,
         ?int $fileId = null,
-        ?int $actorMemberId = null
+        ?int $actorUserAccountId = null
     ): int {
         $label = trim($label);
         if ($label === '') {
@@ -123,7 +123,7 @@ class RentalComplianceService
             'info',
             'Entrée de conformité ajoutée : ' . $label,
             ['asset_id' => $assetId, 'item_id' => $id],
-            $actorMemberId
+            $actorUserAccountId
         );
 
         return $id;
@@ -138,7 +138,7 @@ class RentalComplianceService
         string $label,
         ?string $expiresOn,
         ?string $remark,
-        ?int $actorMemberId = null
+        ?int $actorUserAccountId = null
     ): void {
         $item = $this->requireItemOfAsset($assetId, $itemId);
 
@@ -155,14 +155,14 @@ class RentalComplianceService
             'info',
             'Entrée de conformité modifiée : ' . $item->label,
             ['asset_id' => $assetId, 'item_id' => $itemId],
-            $actorMemberId
+            $actorUserAccountId
         );
     }
 
     /**
      * @throws RentalException
      */
-    public function attachFile(int $assetId, int $itemId, int $fileId, ?int $actorMemberId = null): void
+    public function attachFile(int $assetId, int $itemId, int $fileId, ?int $actorUserAccountId = null): void
     {
         $item = $this->requireItemOfAsset($assetId, $itemId);
 
@@ -182,14 +182,14 @@ class RentalComplianceService
             'info',
             'Document de conformité mis à jour : ' . $item->label,
             ['asset_id' => $assetId, 'item_id' => $itemId],
-            $actorMemberId
+            $actorUserAccountId
         );
     }
 
     /**
      * @throws RentalException
      */
-    public function delete(int $assetId, int $itemId, ?int $actorMemberId = null): void
+    public function delete(int $assetId, int $itemId, ?int $actorUserAccountId = null): void
     {
         $item = $this->requireItemOfAsset($assetId, $itemId);
 
@@ -205,7 +205,7 @@ class RentalComplianceService
             'warning',
             'Entrée de conformité supprimée : ' . $item->label,
             ['asset_id' => $assetId, 'item_id' => $itemId],
-            $actorMemberId
+            $actorUserAccountId
         );
     }
 

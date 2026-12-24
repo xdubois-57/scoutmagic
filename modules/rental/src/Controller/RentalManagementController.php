@@ -545,7 +545,7 @@ class RentalManagementController extends AbstractController
                     Support::optionalString($values['expires_on']),
                     Support::optionalString($values['remark']),
                     $fileId,
-                    $this->actorMemberId()
+                    AuthSession::getUserAccountId()
                 );
                 FlashMessage::set('success', 'Entrée ajoutée au registre.');
             } else {
@@ -555,10 +555,15 @@ class RentalManagementController extends AbstractController
                     $values['label'],
                     Support::optionalString($values['expires_on']),
                     Support::optionalString($values['remark']),
-                    $this->actorMemberId()
+                    AuthSession::getUserAccountId()
                 );
                 if ($fileId !== null) {
-                    $this->complianceService->attachFile($asset->id, $entry->id, $fileId, $this->actorMemberId());
+                    $this->complianceService->attachFile(
+                        $asset->id,
+                        $entry->id,
+                        $fileId,
+                        AuthSession::getUserAccountId()
+                    );
                 }
                 FlashMessage::set('success', 'Entrée mise à jour.');
             }
@@ -592,7 +597,11 @@ class RentalManagementController extends AbstractController
         }
 
         try {
-            $this->complianceService->delete($asset->id, (int) ($data['id'] ?? 0), $this->actorMemberId());
+            $this->complianceService->delete(
+                $asset->id,
+                (int) ($data['id'] ?? 0),
+                AuthSession::getUserAccountId()
+            );
         } catch (RentalException $e) {
             return $this->json(['success' => false, 'error' => $e->getMessage()], 422);
         }
@@ -1549,7 +1558,6 @@ class RentalManagementController extends AbstractController
             if ($this->communicationService === null || !$this->communicationService->detach(
                 $booking,
                 (int) $request->getBody('message_id', 0),
-                $this->actorMemberId(),
                 AuthSession::getUserAccountId()
             )) {
                 throw new RentalException("Ce message n'appartient pas à cette réservation.");
@@ -2314,7 +2322,8 @@ class RentalManagementController extends AbstractController
      * until now nothing on any screen could exercise it: a renter who
      * forwarded their link to the wrong person had no way back. The token
      * itself never reaches the manager — regenerating it and sending it are
-     * one action for that reason, not two.
+     * one action for that reason, not two — a few times an hour at most,
+     * and a refusal leaves the current link working (issue #2037).
      *
      * @param array<string, string> $params
      */
@@ -2325,8 +2334,12 @@ class RentalManagementController extends AbstractController
                 throw new RentalException("Le lien de suivi ne peut pas être régénéré ici.");
             }
 
-            $token = $this->bookingService->regenerateTrackingToken($booking->id);
-            $sent = $this->mailService->sendTrackingLink($booking, $asset, $token);
+            $bookingService = $this->bookingService;
+            $sent = $this->mailService->replaceTrackingLink(
+                $booking,
+                $asset,
+                static fn(): string => $bookingService->regenerateTrackingToken($booking->id)
+            );
 
             // The old link is dead either way — a failed email must not be
             // reported as though nothing had happened.
@@ -2909,7 +2922,7 @@ class RentalManagementController extends AbstractController
      * @param array<string, mixed> $payment
      * @param list<\Modules\Finance\Api\ReceivableMovement> $movements
      * @return array{
-     *   transfer_available: bool, transfer_since: ?\DateTimeImmutable,
+     *   transfer_available: bool, transfer_since: ?\DateTimeImmutable, transfer_announced_cents: ?int,
      *   transfer_statement_at: ?\DateTimeImmutable, movement_authors: array<int, string>,
      *   detachable_transactions: list<int>
      * }
@@ -2943,6 +2956,7 @@ class RentalManagementController extends AbstractController
         return [
             'transfer_available' => $available,
             'transfer_since' => $payments?->transferSince($booking),
+            'transfer_announced_cents' => $payments?->announcedCents($booking),
             'transfer_statement_at' => $settings !== null ? $payments?->lastStatementImportedAt($settings) : null,
             'movement_authors' => $authors,
             'detachable_transactions' => $detachable,
@@ -5000,7 +5014,7 @@ class RentalManagementController extends AbstractController
                 $messageId,
                 $visible,
                 new \DateTimeImmutable(),
-                $this->actorMemberId()
+                AuthSession::getUserAccountId()
             );
             $outcome = $visible
                 ? 'Le locataire voit maintenant ce message sur sa page de suivi.'

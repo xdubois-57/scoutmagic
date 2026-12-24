@@ -1179,6 +1179,48 @@ class RentalPaymentService
     }
 
     /**
+     * What the renter was last told they owe, in the last contract, invoice
+     * or supplementary invoice sent to them, the security deposit and the
+     * damage charged included — null while none was sent (issue #2037). It is
+     * what bounds a manager's « Rapprocher un virement »: the booking's own
+     * price is theirs to change, a document that reached the renter is not.
+     *
+     * Read from what the document printed when it was generated: the amount
+     * its settlement keeps when it bills one, else its price and its security
+     * deposit. A document whose price cannot be read announces nothing.
+     */
+    public function announcedCents(RentalBooking $booking): ?int
+    {
+        $document = $this->paymentRepository->lastSentBillingDocument($booking->id);
+        if ($document === null) {
+            return null;
+        }
+        if ($document['settlement_id'] !== null && $document['billed_kept_cents'] !== null) {
+            return max(0, $document['billed_kept_cents']);
+        }
+
+        $price = self::printedCents($document['snapshot']['prix_total'] ?? null);
+
+        return $price === null
+            ? null
+            : $price + (self::printedCents($document['snapshot']['caution'] ?? null) ?? 0);
+    }
+
+    /** An amount as `Support::euros()` printed it, back in cents; null when it is none. */
+    private static function printedCents(mixed $printed): ?int
+    {
+        if (!is_string($printed)) {
+            return null;
+        }
+
+        try {
+            return RentalPricingService::parseAmountToCents(str_replace('€', '', $printed));
+        } catch (RentalException) {
+            return null;
+        }
+    }
+
+    /**
      * When the asset's account last had a statement imported, or null —
      * none ever, Finance off, no account pinned, or nothing wired to say.
      * The account is the asset's, which is the one its receivables are
@@ -1202,7 +1244,8 @@ class RentalPaymentService
      * without case or accents, whole words of three letters or more); the
      * bank's free text is never given (Finance\Api\PaymentCandidate, issue
      * #1930). Never the account's list: the amount is mandatory, and a
-     * booking that expects no more money is refused the search — as is an
+     * booking that expects no more money is refused the search, as is, but for
+     * a treasurer, an amount beyond announcedCents() — and an
      * account that has searched SEARCHES_PER_HOUR times in the last hour.
      *
      * The journal records that a search happened, with the ids, the amount
@@ -1254,7 +1297,8 @@ class RentalPaymentService
                     $amountCents,
                     $payerName,
                     $since,
-                    $actorRole
+                    $actorRole,
+                    $this->announcedCents($booking)
                 );
             } catch (\Throwable $e) {
                 throw new RentalException(
@@ -1421,7 +1465,8 @@ class RentalPaymentService
                     $amountCents,
                     $since,
                     $actorUserAccountId,
-                    $actorRole
+                    $actorRole,
+                    $this->announcedCents($booking)
                 );
             } catch (\Throwable $e) {
                 // A refused attempt counts against an hourly budget of its own:

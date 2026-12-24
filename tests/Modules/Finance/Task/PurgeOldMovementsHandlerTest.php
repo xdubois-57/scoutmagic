@@ -579,7 +579,7 @@ class PurgeOldMovementsHandlerTest extends TestCase
         $credit = $this->createTransaction($fiscalYearId, '2015-01-01', 45.0);
         $api = FinanceTestHelper::receivableService($this->pdo, $this->encryption, $receivables);
         // No role: the consuming module's manager, not a treasurer.
-        $api->reconcilePayment('finance', $receivableId, $credit, 4500, new \DateTimeImmutable('2014-09-01'), 7);
+        $api->reconcilePayment('finance', $receivableId, $credit, 4500, new \DateTimeImmutable('2014-09-01'), 7, announcedCents: 100000);
 
         (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
 

@@ -138,7 +138,7 @@ final class RentalTransferReconcileTest extends TestCase
     // ── Fixtures ────────────────────────────────────────────────────────
 
     /** 668 € of rental and a 150 € deposit on one receivable, its communication returned. */
-    private function bookingWithReceivable(): array
+    private function bookingWithReceivable(bool $contractSent = true): array
     {
         $created = $this->bookingRepository->create(
             $this->assetId,
@@ -175,6 +175,9 @@ final class RentalTransferReconcileTest extends TestCase
         $booking = $this->reload($created['id']);
         $communication = $this->payments->communicationForContract($booking, $this->settings());
         $this->assertNotNull($communication);
+        if ($contractSent) {
+            RentalTestHelper::sendToTheRenter($this->pdo, $booking->id, 66800, 15000);
+        }
         $this->since = $this->payments->transferSince($booking);
 
         return [$booking, $communication];
@@ -456,5 +459,154 @@ final class RentalTransferReconcileTest extends TestCase
             '2027-03-21 18:30:00',
             $this->payments->lastStatementImportedAt($this->settings())?->format('Y-m-d H:i:s')
         );
+    }
+
+    // ── What the renter was told (issue #2037) ──────────────────────────
+
+    /** @return list<string> why the search, then the attachment, of $amount were refused */
+    private function refusals(RentalBooking $booking, int $credit, int $amountCents): array
+    {
+        $said = [];
+        foreach ([
+            fn () => $this->payments->paymentCandidates($this->reload($booking->id), $amountCents, null, $this->since, 7),
+            fn () => $this->payments->reconcilePayment($this->reload($booking->id), $credit, $amountCents, $this->since, 7),
+        ] as $call) {
+            try {
+                $call();
+                $this->fail('a transfer the renter was never told about was searched or attached');
+            } catch (RentalException $e) {
+                $said[] = $e->getMessage();
+            }
+        }
+
+        return $said;
+    }
+
+    public function testBeforeAnyDocumentIsSentOnlyATreasurerSearchesOrAttaches(): void
+    {
+        [$booking] = $this->bookingWithReceivable(false);
+        $credit = $this->credit('2027-02-01', 250.00, 'Camp', 'Jeanne Martin');
+        // Generated, never sent: the renter was told nothing.
+        $this->pdo->prepare(
+            "INSERT INTO rental_documents (booking_id, file_id, document_type, generated_snapshot)
+             VALUES (?, 1, 'contract', ?)"
+        )->execute([$booking->id, '{"prix_total":"668,00 €"}']);
+
+        foreach ($this->refusals($booking, $credit, 25000) as $message) {
+            $this->assertStringContainsString("Aucun contrat ni facture n'a encore été envoyé", $message);
+            $this->assertStringContainsString('trésorier', $message);
+        }
+
+        $this->assertCount(1, $this->payments->paymentCandidates(
+            $this->reload($booking->id),
+            25000,
+            null,
+            $this->since,
+            7,
+            \Core\Security\Role::ADMIN
+        ));
+        $this->payments->reconcilePayment(
+            $this->reload($booking->id),
+            $credit,
+            25000,
+            $this->since,
+            7,
+            null,
+            \Core\Security\Role::ADMIN
+        );
+        $this->assertSame(25000, $this->moneyOf($booking)['received_cents']);
+    }
+
+    /** The audit's own replay: raising the price opened the account's large transfers. */
+    public function testRaisingThePriceWithoutSendingADocumentOpensNothing(): void
+    {
+        [$booking] = $this->bookingWithReceivable();
+        $subsidy = $this->credit('2027-02-03', 2500.00, 'Subside', 'COMMUNE DE NAMUR');
+        $this->assertStringContainsString('dépasse', $this->refusals($booking, $subsidy, 250000)[0]);
+
+        $this->payments->updateRentalAmount($this->reload($booking->id), $this->settings(), 1000000);
+        $this->assertSame(1015000, $this->moneyOf($booking)['remaining_cents']);
+
+        foreach ($this->refusals($booking, $subsidy, 250000) as $message) {
+            $this->assertStringContainsString('selon le dernier document envoyé au locataire (818,00 €)', $message);
+        }
+
+        // Sent, the new price counts.
+        RentalTestHelper::sendToTheRenter($this->pdo, $booking->id, 1000000, 15000, '2027-01-12 09:00:00');
+        $this->assertCount(1, $this->payments->paymentCandidates(
+            $this->reload($booking->id),
+            250000,
+            null,
+            $this->since,
+            7
+        ));
+    }
+
+    public function testWhatWasReceivedIsTakenOffWhatTheRenterWasTold(): void
+    {
+        [$booking, $communication] = $this->bookingWithReceivable();
+        $this->payments->updateRentalAmount($this->reload($booking->id), $this->settings(), 1000000);
+        $this->credit('2027-02-01', 250.00, 'Acompte ' . $communication, 'Jeanne Martin');
+        $more = $this->credit('2027-02-02', 600.00, 'Autre', 'MARTIN PAUL');
+        $this->assertStringContainsString('(568,00 €)', $this->refusals($booking, $more, 60000)[0]);
+
+        // Within a euro of what is left: only what is left is attached.
+        $rest = $this->credit('2027-02-04', 568.50, 'Solde', 'Jeanne Martin');
+        $this->payments->reconcilePayment($this->reload($booking->id), $rest, 56850, $this->since, 7);
+        $this->assertSame(81800, $this->moneyOf($booking)['received_cents']);
+
+        $this->assertStringContainsString('est déjà reçu', $this->refusals($booking, $more, 60000)[1]);
+    }
+
+    /** The damage a settlement charges counts once the renter was billed it. */
+    public function testAnIncidentCountsOnceItWasBilledToTheRenter(): void
+    {
+        [$booking, $communication] = $this->bookingWithReceivable();
+        $this->credit('2027-02-01', 818.00, 'Tout ' . $communication, 'Jeanne Martin');
+        $this->assertSame(0, $this->moneyOf($booking)['remaining_cents']);
+        $this->payments->settleAmount($this->reload($booking->id), 166800);
+        $insurer = $this->credit('2027-03-20', 850.00, 'Sinistre', 'ETHIAS SA');
+        $this->assertStringContainsString('est déjà reçu', $this->refusals($booking, $insurer, 85000)[0]);
+
+        $this->pdo->prepare(
+            "INSERT INTO rental_documents
+                (booking_id, file_id, document_type, generated_snapshot, sent_at, settlement_id, billed_kept_cents)
+             VALUES (?, 1, 'supplementary_invoice', '{\"prix_total\":\"668,00 €\"}', '2027-03-19 10:00:00', 1, 166800)"
+        )->execute([$booking->id]);
+
+        $this->assertSame(166800, $this->payments->announcedCents($this->reload($booking->id)));
+        $this->payments->reconcilePayment($this->reload($booking->id), $insurer, 85000, $this->since, 7);
+        $this->assertSame(0, $this->moneyOf($booking)['remaining_cents']);
+    }
+
+    /** A replacement contract says what the booking costs once it is applied, not before nor once cancelled. */
+    public function testAReplacementContractCountsOnceItsModificationIsApplied(): void
+    {
+        [$booking] = $this->bookingWithReceivable();
+        $contract = RentalTestHelper::sendToTheRenter($this->pdo, $booking->id, 1000000, 15000);
+        $this->pdo->prepare('UPDATE rental_documents SET modification_id = 77 WHERE id = ?')->execute([$contract]);
+        $announced = fn (): ?int => $this->payments->announcedCents($this->reload($booking->id));
+        $this->pdo->prepare(
+            "INSERT INTO rental_booking_modifications
+                (id, booking_id, status, arrival_date, departure_date, previous_arrival_date, previous_departure_date)
+             VALUES (77, ?, 'sent', '2027-03-12', '2027-03-15', '2027-03-12', '2027-03-15')"
+        )->execute([$booking->id]);
+
+        $this->assertSame(81800, $announced());
+        $this->pdo->exec("UPDATE rental_booking_modifications SET status = 'cancelled'");
+        $this->assertSame(81800, $announced());
+        $this->pdo->exec("UPDATE rental_booking_modifications SET status = 'applied'");
+        $this->assertSame(1015000, $announced());
+    }
+
+    public function testADocumentWhosePriceCannotBeReadAnnouncesNothing(): void
+    {
+        [$booking] = $this->bookingWithReceivable(false);
+        $this->pdo->prepare(
+            "INSERT INTO rental_documents (booking_id, file_id, document_type, generated_snapshot, sent_at)
+             VALUES (?, 1, 'contract', '{\"prix_total\":\"à convenir\"}', '2027-01-10 12:00:00')"
+        )->execute([$booking->id]);
+
+        $this->assertNull($this->payments->announcedCents($this->reload($booking->id)));
     }
 }

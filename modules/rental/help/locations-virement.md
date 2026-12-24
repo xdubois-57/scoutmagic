@@ -39,9 +39,11 @@ affichée. Un virement n'apparaît qu'après l'import, dans les Finances, de
 l'extrait qui le contient ; sans extrait récent, la fenêtre dit « Aucun
 extrait importé depuis le … ».
 
-La recherche n'est possible que **tant que la réservation attend encore
-de l'argent**, et pour un montant qui ne dépasse pas le restant dû de plus
-d'un euro. Sinon elle est refusée : un virement qui doit tout de même être
+La recherche n'est possible qu'**après l'envoi au locataire d'un contrat ou
+d'une facture**, tant que la réservation attend encore de l'argent. Le montant
+ne peut dépasser de plus d'un euro ce qui reste à recevoir du dernier de ces
+documents, caution et dégâts facturés compris : changer le prix sans rien
+envoyer n'y change rien. Sinon elle est refusée : un virement qui doit tout de même être
 attribué — l'assurance du locataire qui paie un dégât — se rapproche, depuis
 cette fenêtre par un trésorier ou un administrateur qui gère aussi ce bien
 (le Staff d'U le peut toujours). Les recherches sont limitées à cinquante par

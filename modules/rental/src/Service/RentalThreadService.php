@@ -325,7 +325,7 @@ class RentalThreadService
         int $messageId,
         bool $visible,
         \DateTimeImmutable $now,
-        ?int $actorMemberId = null
+        ?int $actorUserAccountId = null
     ): void {
         $this->bookingRepository->withBookingLocked(
             $booking->id,
@@ -355,7 +355,7 @@ class RentalThreadService
                 'message_id' => $messageId,
                 'visible' => $visible,
             ],
-            $actorMemberId
+            $actorUserAccountId
         );
     }
 
