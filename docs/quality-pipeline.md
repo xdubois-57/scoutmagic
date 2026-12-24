@@ -892,7 +892,8 @@ never loaded, and what ran was an agent improvising a review from the diff
 with whatever tools it happened to hold. It also settles the question
 `issue-triage.yml` left open: built-in tools **are** gated by
 `--allowedTools`. The other three denials were one `git fetch` of the pull
-request head, refused and retried twice; both are granted now.
+request head, refused and retried twice; `Skill` is granted, and the fetch
+was granted then and taken back since (below).
 
 **And that same run found a third way to review nothing.** It ended with
 `result` reading *"Waiting for the background diff-summary agent to
@@ -950,6 +951,31 @@ does not control, and `pull-requests: read` bounds neither. That is the
 next to "grant it", and it is why the verdict counts refusals outside
 `Bash` rather than all of them: a check that cries wolf over its first real
 review is a check people learn to skip.
+
+**What bounds the two reviewers is their tool lists, not the job's
+`permissions:`** (issue #2045, finding L29 of the audit of 23 December
+2026). The action trades `id-token: write` for the Claude GitHub App's own
+token and gives that to the agent, so `pull-requests: read` bounds nothing
+the agent does: on run 51238377996 (#2012) a granted `gh pr comment`
+posted as `claude[bot]`, where this file had said it would get a 403. Both
+jobs now pass a `--disallowedTools` list modelled on the triage's — every
+GitHub write but the action's inline-comment tool (`gh pr comment`,
+`gh pr review`, `gh api`), `gh auth`, `git fetch` and `git push` (the
+checkout is a full clone), `git diff --no-index`, Write, Edit, WebFetch,
+WebSearch, and reading /proc, Claude's settings and the runner's temporary
+directory. The shell utilities that print a file or a variable (`cat`,
+`jq`, `grep`, `head`, `tail`, `sort`, `uniq`, `find`, `echo`, `printf`) are
+no longer granted, since `Read`, `Grep` and `Glob` do that reading where the
+permission engine checks the path; `ls` and `wc` stay. A pipe or a `;`
+between granted commands does run: the engine checks each part, which the
+prompt now says. `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` strips the Anthropic
+credentials from every command the agents run, in a bubblewrap sandbox
+installed before each of them; it does not remove the GitHub token `gh`
+reads, which is why nothing granted prints the environment. The summary
+the code-review skill posts when it finds nothing is refused with the rest;
+the status job writes that verdict. A pull request that edits
+`claude-review.yml` is not reviewed (the action skips it), so the first run
+that shows these limits at work is the one on the next pull request.
 
 **"A refusal is red unless it was decided" needed somewhere to write
 "decided".** The rule above shipped as a single literal — the count
