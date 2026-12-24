@@ -50,6 +50,8 @@ final class BacklogProjectScriptsTest extends TestCase
             'sanitize-issue-thread',
             // Issue #1254: the guard where « fixe le backlog » reads an issue.
             'read-issue-thread',
+            // Issue #2045: no re-triage once the maintainer accepted a ticket.
+            'triage-project-gate',
         ] as $name) {
             yield $name => [$name];
         }

@@ -610,6 +610,67 @@ jobs:
         --max-turns 100
 
     steps:
+      # THE TWO SCRIPTS THIS JOB RUNS, read from `main` through the API —
+      # the same way the prompt reads the skill file, and for the same
+      # reason: there is no checkout, and the copy on `main` is the
+      # reviewed one. Both are tested by their `.test.sh` neighbours,
+      # which inline shell in this file could not be. A script that
+      # cannot be fetched fails the step, and the job with it: a gate
+      # that is not there is not a gate.
+      - name: Fetch the triage scripts
+        id: scripts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p "${RUNNER_TEMP}/triage-scripts"
+          for script in support-triage-extract.sh triage-comment-gate.sh project-effort.sh triage-title.sh \
+            triage-dependencies.sh strip-hidden-issue-content.sh sanitize-issue-thread.sh triage-project-gate.sh; do
+            gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/${GITHUB_REPOSITORY}/contents/scripts/${script}?ref=main" \
+              > "${RUNNER_TEMP}/triage-scripts/${script}"
+            [ -s "${RUNNER_TEMP}/triage-scripts/${script}" ] || {
+              echo "::error title=Triage script missing::scripts/${script} could not be read from main."
+              exit 1
+            }
+          done
+
+      # ONCE THE MAINTAINER HAS MOVED A TICKET, NOTHING RE-TRIAGES IT (issue
+      # #2045, finding L30 of the audit of 23 December 2026). The maintainer
+      # reads an issue, verdict included, in GitHub's rendered view and moves
+      # it on Project #1; « fixe le backlog » then prints in full what
+      # github-actions[bot] wrote (scripts/read-issue-thread.sh). A reporter
+      # who commented, closed and reopened afterwards would get a new verdict
+      # in the bot's words, rephrasing a comment the maintainer never
+      # accepted, read as trusted by the agent that writes the code. So a
+      # reopening, or an answer, on a ticket the maintainer has moved stops
+      # here, before any label changes, and every step below checks this
+      # one. A new issue is not asked about. Read with the repository token
+      # from the issue's timeline: see the script for why that suffices, and
+      # why the Projects token stays in the Effort step alone.
+      - name: Check the ticket was not already moved by the maintainer
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" != issue_comment ] && [ "${EVENT_ACTION}" = opened ]; then
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          verdict="$(bash "${RUNNER_TEMP}/triage-scripts/triage-project-gate.sh" "${ISSUE_NUMBER}")"
+          if [ "${verdict}" = run ]; then
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "run=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice title=Not re-triaged::Issue #${ISSUE_NUMBER} was already moved on the Project by \
+          the maintainer: what was added since is theirs to read, and no new verdict is posted."
+          fi
+
       # SEND THE ISSUE BACK TO TRIAGE BEFORE TRIAGING IT, and the order
       # is the point. Two things depend on the labels being `pending`
       # again when the agent starts:
@@ -640,7 +701,7 @@ jobs:
       # comment landing and this run. Relabelling a closed issue would
       # leave the agent triaging something nobody can see in the list.
       - name: Send the issue back to triage
-        if: github.event_name == 'issue_comment'
+        if: steps.gate.outputs.run == 'true' && (github.event_name == 'issue_comment')
         env:
           GH_TOKEN: ${{ github.token }}
           # An integer from the event payload — nothing a commenter wrote
@@ -718,31 +779,6 @@ jobs:
 
           echo "Issue #${ISSUE_NUMBER} is back in triage: the reporter answered."
 
-      # THE TWO SCRIPTS THIS JOB RUNS, read from `main` through the API —
-      # the same way the prompt reads the skill file, and for the same
-      # reason: there is no checkout, and the copy on `main` is the
-      # reviewed one. Both are tested by their `.test.sh` neighbours,
-      # which inline shell in this file could not be. A script that
-      # cannot be fetched fails the step, and the job with it: a gate
-      # that is not there is not a gate.
-      - name: Fetch the triage scripts
-        id: scripts
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-
-          mkdir -p "${RUNNER_TEMP}/triage-scripts"
-          for script in support-triage-extract.sh triage-comment-gate.sh project-effort.sh triage-title.sh triage-dependencies.sh strip-hidden-issue-content.sh sanitize-issue-thread.sh; do
-            gh api -H 'Accept: application/vnd.github.raw+json' \
-              "repos/${GITHUB_REPOSITORY}/contents/scripts/${script}?ref=main" \
-              > "${RUNNER_TEMP}/triage-scripts/${script}"
-            [ -s "${RUNNER_TEMP}/triage-scripts/${script}" ] || {
-              echo "::error title=Triage script missing::scripts/${script} could not be read from main."
-              exit 1
-            }
-          done
-
       # HIDDEN CONTENT REMOVED BEFORE THE AGENT READS ANYTHING (issue
       # #1117). issue-sanitize.yml does the same on every new or edited
       # text, but it starts on the same event as this job and nothing makes
@@ -751,6 +787,7 @@ jobs:
       # script, same rules: bot texts untouched, a visible marker in place
       # of what was removed, nothing written when nothing was hidden.
       - name: Remove hidden content from the thread
+        if: steps.gate.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBERS: ${{ github.event.issue.number }}
@@ -774,6 +811,7 @@ jobs:
       # written to do. `present` decides whether the retry may print its
       # transcript.
       - name: Fetch the support ticket extract
+        if: steps.gate.outputs.run == 'true'
         id: extract
         env:
           GH_TOKEN: ${{ github.token }}
@@ -802,6 +840,7 @@ jobs:
       # No actions/checkout step precedes this one, and that is not an
       # omission — see the header.
       - name: Triage the issue
+        if: steps.gate.outputs.run == 'true'
         uses: anthropics/claude-code-action@d75b94d5ad426cb8546e6628b6f5f19b84e5cce1 # v1
         id: first_attempt
         # The action exits 0 on an agent that wrote nothing, so this flag
@@ -855,6 +894,7 @@ jobs:
       # this job has written them — that check is the one that answers
       # "did the reporter get an answer", and it stayed where it was.
       - name: Check whether the first attempt returned a verdict
+        if: steps.gate.outputs.run == 'true'
         id: first_check
         env:
           # Set as an environment variable rather than interpolated into
@@ -888,13 +928,13 @@ jobs:
       # on a job that only reaches this step when something already went
       # wrong.
       - name: Wait before the second attempt
-        if: steps.first_check.outputs.have_verdict != 'true'
+        if: steps.first_check.outputs.have_verdict != 'true' && steps.gate.outputs.run == 'true'
         run: sleep 60
 
       - name: Triage the issue (second attempt)
         uses: anthropics/claude-code-action@d75b94d5ad426cb8546e6628b6f5f19b84e5cce1 # v1
         id: second_attempt
-        if: steps.first_check.outputs.have_verdict != 'true'
+        if: steps.first_check.outputs.have_verdict != 'true' && steps.gate.outputs.run == 'true'
         # Same reasoning as the first attempt: the verification step below
         # decides the job's outcome, and it must be reached.
         continue-on-error: true
@@ -945,6 +985,7 @@ jobs:
       # JSON contributes a verdict from a fixed enum and one body of text,
       # and neither can name an issue.
       - name: Apply the verdict
+        if: steps.gate.outputs.run == 'true'
         id: apply
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1091,6 +1132,7 @@ jobs:
       # success while the issue ends up in the wrong state, so the labels
       # are read back and they decide.
       - name: Fail if the issue is still untriaged
+        if: steps.gate.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}

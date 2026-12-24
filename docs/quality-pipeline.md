@@ -472,6 +472,17 @@ write. Its judgement lives in `.claude/skills/triage/SKILL.md`, reviewed
 like code, and the workflow fetches that file from `main` rather than from
 a working copy it does not have.
 
+**No re-triage once the maintainer has moved the ticket** (issue #2045).
+A reopening or a reporter's answer on an issue already moved on Project #1
+(to Ready or further) posts no new verdict: `scripts/triage-project-gate.sh`
+reads the issue's timeline with the repository token, and a Status change
+by anyone but the Project's own automation stops the job before any label
+changes. Otherwise a reporter could comment, close and reopen, and the
+verdict that rephrased their comment, posted as `github-actions[bot]`, would
+reach the backlog agent as trusted text. The skill also takes only the
+reporter's and the maintainer's words as evidence; any other comment is
+named, never rephrased.
+
 **The model decides; the workflow writes.** `issues: write` is
 repository-wide — GitHub has no issue-scoped token — so while the agent
 held the GitHub write tools, nothing but the prompt stopped a hostile
