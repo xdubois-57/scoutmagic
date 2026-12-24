@@ -195,6 +195,7 @@ class RegistrationRequestRepository
                     : null,
                 $nameDobBlind,
                 $spellingBlind,
+                NameDobKey::SPELLING_VERSION,
                 $desiredSectionId,
                 RegistrationRequest::STATUS_PENDING,
                 $trackingTokenHash,
@@ -232,10 +233,10 @@ class RegistrationRequestRepository
                 gender_encrypted, birth_date_encrypted, street_encrypted, number_encrypted,
                 postal_code_encrypted, city_encrypted, email_encrypted, email_blind_index,
                 phone1_encrypted, phone2_encrypted, remarks_encrypted, name_dob_blind_index,
-                name_dob_spelling_blind_index, desired_section_id, status, tracking_token_hash,
-                tracking_token_encrypted, received_at, tracking_expires_at, address_normalized_blind_index,
-                previous_unit_answer, previous_unit_name_encrypted
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                name_dob_spelling_blind_index, name_dob_spelling_version, desired_section_id, status,
+                tracking_token_hash, tracking_token_encrypted, received_at, tracking_expires_at,
+                address_normalized_blind_index, previous_unit_answer, previous_unit_name_encrypted
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute($requestParams);
 
@@ -1085,7 +1086,10 @@ class RegistrationRequestRepository
     /**
      * Computes `name_dob_spelling_blind_index` on every request written
      * before the column existed (issue #2029) — by an update of the site,
-     * or by the restore of an older backup. The value needs the encryption
+     * or by the restore of an older backup — and again on every request
+     * whose index an older {@see NameDobKey::SPELLING_VERSION} computed
+     * (issue #2076: « Michał » used to have its own index), so that the
+     * stored requests compare under the rules the new ones are written with. The value needs the encryption
      * key, so no SQL migration can write it; the two reads that compare on
      * it call this first, and once every row has one it is a single query
      * that finds nothing.
@@ -1098,7 +1102,9 @@ class RegistrationRequestRepository
     {
         $rows = $this->pdo->query(
             'SELECT id, child_last_name_encrypted, child_first_name_encrypted, birth_date_encrypted
-             FROM registration_requests WHERE name_dob_spelling_blind_index IS NULL'
+             FROM registration_requests
+             WHERE name_dob_spelling_blind_index IS NULL
+                OR name_dob_spelling_version IS NULL OR name_dob_spelling_version < ' . NameDobKey::SPELLING_VERSION
         );
         $update = null;
         foreach ($rows !== false ? $rows->fetchAll(\PDO::FETCH_ASSOC) : [] as $row) {
@@ -1118,9 +1124,10 @@ class RegistrationRequestRepository
                 continue;
             }
             $update ??= $this->pdo->prepare(
-                'UPDATE registration_requests SET name_dob_spelling_blind_index = ? WHERE id = ?'
+                'UPDATE registration_requests SET name_dob_spelling_blind_index = ?, name_dob_spelling_version = ?'
+                    . ' WHERE id = ?'
             );
-            $update->execute([$index, (int) $row['id']]);
+            $update->execute([$index, NameDobKey::SPELLING_VERSION, (int) $row['id']]);
         }
     }
 

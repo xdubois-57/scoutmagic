@@ -51,6 +51,15 @@ final class NameDobKey
     public const SPELLING_BLIND_INDEX_CONTEXT = 'registration_name_dob_spelling';
 
     /**
+     * Which rules {@see spelling()} follows, stored beside every index of it:
+     * an index of an older version is computed again before it is compared
+     * (`RegistrationRequestRepository::fillMissingSpellingIndexes()`). Raise
+     * it with any change that makes two names meet, or part, differently.
+     * 2: the Latin letters without a decomposition (issue #2076).
+     */
+    public const SPELLING_VERSION = 2;
+
+    /**
      * The exact key. `TextNormalizerService::normalizeName()` collapses
      * the spacing and the final lowercase pass drops the case — **and
      * nothing else**: an accent, a hyphen or an apostrophe still makes two
@@ -82,6 +91,19 @@ final class NameDobKey
     ];
 
     /**
+     * Latin letters that have no decomposition, so that neither the maps
+     * above nor `Normalizer` reach them (issue #2076): « Michał » and
+     * « Michal » were two people. Folded the way a keyboard without them
+     * types the name, the same with or without ext-intl. Lower case only:
+     * words() lowers the name first, and `I` lowers to `i`, never to `ı`.
+     *
+     * @var array<string, string>
+     */
+    private const NO_DECOMPOSITION = [
+        'ł' => 'l', 'ŀ' => 'l', 'ı' => 'i', 'đ' => 'd', 'ð' => 'd', 'þ' => 'th', 'ħ' => 'h', 'ŧ' => 't',
+    ];
+
+    /**
      * The same three values whatever the spelling (issue #2029): accents
      * (composed or decomposed), hyphens, apostrophes and spaces do not
      * count, so « Lea Du-pont » and « Léa Dupont » share a key. For a
@@ -103,7 +125,9 @@ final class NameDobKey
      */
     public static function words(string $name): string
     {
-        return TextNormalizerService::placeKey(strtr(mb_strtolower($name, 'UTF-8'), self::MORE_ACCENTS));
+        return TextNormalizerService::placeKey(
+            strtr(mb_strtolower($name, 'UTF-8'), self::MORE_ACCENTS + self::NO_DECOMPOSITION)
+        );
     }
 
     private static function spellingOf(string $name): string

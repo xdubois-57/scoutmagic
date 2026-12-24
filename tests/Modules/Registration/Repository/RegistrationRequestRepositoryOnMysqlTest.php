@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Tests\Modules\Registration\Repository;
 
+use Core\Member\NameDobKey;
 use Core\Security\EncryptionService;
 use Modules\Registration\Repository\RegistrationRequest;
 use Modules\Registration\Repository\RegistrationRequestRepository;
@@ -296,6 +297,32 @@ class RegistrationRequestRepositoryOnMysqlTest extends TestCase
         $this->assertCount(2, $indexes);
         $this->assertNotNull($indexes[0]);
         $this->assertSame($indexes[0], $indexes[1]);
+    }
+
+    /**
+     * Issue #2076, on the production engine: an index an older
+     * NameDobKey::SPELLING_VERSION computed is computed again before the
+     * comparison, so « Michał » refused before the change holds « Michal ».
+     */
+    public function testIndexesOfAnOlderSpellingVersionAreComputedAgain(): void
+    {
+        $refused = $this->create($this->yearId, 'Michał');
+        $this->repository->updateStatus($refused, 'refused', new \DateTimeImmutable());
+        $again = $this->create($this->yearId, 'Michal');
+        $this->pdo->exec(
+            "UPDATE registration_requests SET name_dob_spelling_version = 1,
+                    name_dob_spelling_blind_index = CONCAT('older-', id)"
+        );
+
+        $candidates = $this->repository->findQueueCandidatesForYear($this->yearId);
+        $this->assertSame([$again], array_map(static fn($c) => $c->id, $candidates));
+        $this->assertNotNull($candidates[0]->earlierRefusalAt);
+        $this->assertSame(
+            [(string) NameDobKey::SPELLING_VERSION],
+            array_map('strval', array_unique($this->pdo->query(
+                'SELECT name_dob_spelling_version FROM registration_requests'
+            )->fetchAll(\PDO::FETCH_COLUMN)))
+        );
     }
 
     /**

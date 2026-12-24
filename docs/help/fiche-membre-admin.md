@@ -65,9 +65,10 @@ animateur de section n'y a pas accès.
 - **Départ** : la même case que sur la page Départs, avec un
   commentaire facultatif. Disponible pour tout membre trouvé.
 - **Voir le site à sa place** : vous agissez réellement au nom du
-  membre, jusqu'à ses adresses e-mail, le temps de votre session. Un
-  bandeau le rappelle, « Retirer » ou la déconnexion annule tout, et
-  chaque activation est consignée au journal.
+  membre, jusqu'à ses adresses e-mail, pendant une heure au plus : passé
+  ce délai, le mode s'arrête seul. Un bandeau le rappelle, « Retirer »
+  ou la déconnexion annule tout, et chaque activation est consignée au
+  journal.
 
 ## Les notes internes
 
