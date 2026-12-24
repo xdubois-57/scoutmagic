@@ -829,10 +829,10 @@ expect '$\mathbb{R}$ et $\hbar$' '$\mathbb{R}$ et $\hbar$'
 # 2^n ways. Each case below runs under a limit an exponential one cannot meet.
 repeat() { python3 -c 'import sys; sys.stdout.write(sys.argv[1] * int(sys.argv[2]))' "$@"; }
 quick() { # quick <wanted> <input>
-  local got
-  got="$(timeout 10 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"$2")" \
-    || fail "took too long (or failed): $(printf '%.60s' "$2")…"
-  [[ "${got}" == "$1" ]] || fail "wanted [$1], got [$(printf '%.200s' "${got}")]"
+  local wanted="$1" input="$2" got
+  got="$(timeout 10 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"${input}")" \
+    || fail "took too long (or failed): $(printf '%.60s' "${input}")…"
+  [[ "${got}" == "${wanted}" ]] || fail "wanted [${wanted}], got [$(printf '%.200s' "${got}")]"
 }
 for count in 28 2000; do
   for name in video audio; do
@@ -868,8 +868,8 @@ done
 # Ten times the tags, ten times the time at most (the start of the program is
 # taken off neither, which only makes the test more lenient on the first).
 millis() { # millis <number of tags>
-  local from
-  repeat '</b>' "$1" >"${pile_file}"
+  local tags="$1" from
+  repeat '</b>' "${tags}" >"${pile_file}"
   from="$(date +%s%N)"
   { printf '<video>'; cat "${pile_file}"; } | timeout 30 bash "${root}/scripts/strip-hidden-issue-content.sh" >"${out_file}" || return 1
   # Fast because a rule was given up is no success: the text must be hidden.
