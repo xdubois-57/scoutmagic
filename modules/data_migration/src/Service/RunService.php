@@ -308,29 +308,45 @@ class RunService
      * « Relancer le même fichier »: a new run on the file the finished one
      * still holds. The correspondence table makes everything already
      * imported « déjà présent ».
+     *
+     * The finished run gives its file up and the new one takes it in one
+     * transaction: a failure in between leaves the finished run as it was,
+     * still able to be re-run, and the file never belongs to no run. Null
+     * when that run cannot be re-run any more, a run that is no longer its
+     * import's latest included.
      */
     public function restart(Importer $importer, Run $run, ?int $userAccountId): ?Run
     {
-        if ($run->state !== Run::DONE || ($run->filePath === null && $run->sourceParameters === [])) {
+        $new = $this->runs->locked($run->id, function (?Run $finished) use ($importer, $userAccountId): ?Run {
+            if (
+                $finished === null
+                || $finished->state !== Run::DONE
+                || ($finished->filePath === null && $finished->sourceParameters === [])
+                || $this->runs->latestFor($importer->key())?->id !== $finished->id
+            ) {
+                return null;
+            }
+
+            $this->runs->update($finished, ['file_path' => null], $this->now());
+
+            return $this->insertRun($importer, [
+                'state' => Run::UPLOADED,
+                'file_path' => $finished->filePath,
+                'file_name' => $finished->fileName,
+                'file_size' => $finished->fileSize,
+                'source_parameters' => $finished->sourceParameters,
+                'format' => $finished->format,
+                'installation_id' => $importer->archiveFormat() === null ? $finished->installationId : null,
+                'progress' => $importer->archiveFormat() === null
+                    ? ['phase' => ImportEngine::PHASE_ANALYSE, 'position' => 0]
+                    : ['phase' => ImportEngine::PHASE_VERIFY, 'position' => 0, 'measured' => 0],
+                'analysis' => $importer->archiveFormat() === null ? ImportEngine::emptyAnalysis() : [],
+            ], $userAccountId);
+        });
+        if ($new === null) {
             return null;
         }
-
-        $file = $run->filePath;
-        $this->runs->update($run, ['file_path' => null], $this->now());
-
-        $new = $this->createRun($importer, [
-            'state' => Run::UPLOADED,
-            'file_path' => $file,
-            'file_name' => $run->fileName,
-            'file_size' => $run->fileSize,
-            'source_parameters' => $run->sourceParameters,
-            'format' => $run->format,
-            'installation_id' => $importer->archiveFormat() === null ? $run->installationId : null,
-            'progress' => $importer->archiveFormat() === null
-                ? ['phase' => ImportEngine::PHASE_ANALYSE, 'position' => 0]
-                : ['phase' => ImportEngine::PHASE_VERIFY, 'position' => 0, 'measured' => 0],
-            'analysis' => $importer->archiveFormat() === null ? ImportEngine::emptyAnalysis() : [],
-        ], $userAccountId);
+        $this->journalCreated($new, $userAccountId);
         // The file is the finished run's, as old as its last slice: the new
         // run moved it just now.
         $this->moved($new);
@@ -388,16 +404,29 @@ class RunService
      */
     private function createRun(Importer $importer, array $fields, ?int $userAccountId): Run
     {
-        $id = $this->runs->create($importer->key(), $fields, $userAccountId, $this->now());
-        $run = $this->runs->find($id) ?? throw new \LogicException('A run vanished as it was created.');
+        $run = $this->insertRun($importer, $fields, $userAccountId);
+        $this->journalCreated($run, $userAccountId);
 
+        return $run;
+    }
+
+    /**
+     * @param array<string, mixed> $fields
+     */
+    private function insertRun(Importer $importer, array $fields, ?int $userAccountId): Run
+    {
+        $id = $this->runs->create($importer->key(), $fields, $userAccountId, $this->now());
+
+        return $this->runs->find($id) ?? throw new \LogicException('A run vanished as it was created.');
+    }
+
+    private function journalCreated(Run $run, ?int $userAccountId): void
+    {
         $this->journal->log('data_migration', 'run_created', 'info', 'Source de migration de données déposée', [
             'run_id' => $run->id,
             'importer' => $run->importerKey,
             'file_size' => $run->fileSize,
         ], $userAccountId);
-
-        return $run;
     }
 
     /**

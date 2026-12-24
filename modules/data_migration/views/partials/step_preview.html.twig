@@ -37,6 +37,7 @@
 
 <form method="post" action="{{ urls.confirm }}" id="data-migration-confirm-form">
     {{ csrf_field()|raw }}
+    <input type="hidden" name="run_id" value="{{ run.id }}">
 
     {% if preview.missing_years is not empty %}
         <div class="card mb-3">

@@ -42,6 +42,10 @@ class DataMigrationController extends AbstractController
 {
     public const PATH = '/config/migration-donnees';
 
+    /** An action sent from the page of a run that is no longer the current one. */
+    private const OTHER_RUN = 'Rien n\'a été fait : entre-temps, un autre fichier a été déposé ou l\'import a été '
+        . 'relancé. Vérifiez ce qui est affiché ci-dessous avant de continuer.';
+
     /**
      * @param array<string, string> $moduleNames enabled module id => its name
      */
@@ -296,8 +300,13 @@ class DataMigrationController extends AbstractController
     }
 
     /**
-     * The four form actions share their guards: the import exists, the
-     * token is valid, there is a run to act on; then back to the page.
+     * The five form actions share their guards: the import exists, the
+     * token is valid, there is a run to act on, and it is the run whose page
+     * sent the form; then back to the page.
+     *
+     * The form names that run (`run_id`). Without it, another tab or another
+     * superadmin depositing a file would let « Importer » confirm a preview
+     * nobody had read (issue #2078).
      *
      * @param array<string, string> $params
      * @param \Closure(Importer, Run, Request): void $action
@@ -315,7 +324,11 @@ class DataMigrationController extends AbstractController
 
         $run = $this->runs->current($importer);
         if ($run !== null) {
-            $action($importer, $run, $request);
+            if ((string) $request->getBody('run_id', '') === (string) $run->id) {
+                $action($importer, $run, $request);
+            } else {
+                FlashMessage::set('warning', self::OTHER_RUN);
+            }
         }
 
         return $this->redirect($page);
@@ -357,6 +370,7 @@ class DataMigrationController extends AbstractController
             ],
             'step' => $step,
             'run' => $run === null ? null : [
+                'id' => $run->id,
                 'state' => $run->state,
                 'file_name' => $run->fileName,
                 'file_size' => $run->fileSize,

@@ -18,10 +18,12 @@
     <div class="d-flex flex-wrap gap-2 mb-2">
         <form method="post" action="{{ urls.resume }}">
             {{ csrf_field()|raw }}
+            <input type="hidden" name="run_id" value="{{ run.id }}">
             <button type="submit" class="btn btn-primary w-100-below-sm">Reprendre l'import</button>
         </form>
         <form method="post" action="{{ urls.abandon }}" data-confirm="Abandonner cet import ? Ce qui est déjà importé est conservé, le fichier déposé est effacé du serveur.">
             {{ csrf_field()|raw }}
+            <input type="hidden" name="run_id" value="{{ run.id }}">
             <button type="submit" class="btn btn-outline-danger w-100-below-sm">Abandonner et effacer le fichier</button>
         </form>
     </div>
@@ -54,6 +56,7 @@
     <p class="small text-danger" id="data-migration-run-error" role="alert" hidden></p>
     <form method="post" action="{{ urls.pause }}" id="data-migration-pause">
         {{ csrf_field()|raw }}
+        <input type="hidden" name="run_id" value="{{ run.id }}">
         <button type="submit" class="btn btn-outline-secondary w-100-below-sm">Mettre en pause</button>
     </form>
 {% endif %}
