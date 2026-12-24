@@ -658,6 +658,40 @@ class BackupServiceTest extends TestCase
         unlink($result['dbDumpPath']);
     }
 
+    /**
+     * Review of #2058: an empty directory entry restores nothing, so it
+     * does not open its tree to the prune. An archive with real files under
+     * core/ and only a bare `vendor/` marker leaves the live vendor/ alone,
+     * even where the two manifests disagree about it.
+     */
+    public function testABareDirectoryEntryDoesNotOpenItsTreeToThePrune(): void
+    {
+        $this->makeFile('vendor/pkg/Loaded.php', '<?php');
+        $this->writeManifestOfTheTree();
+
+        // The restored version: core/ only, its manifest without vendor/.
+        $other = sys_get_temp_dir() . '/bare-dir-' . bin2hex(random_bytes(4));
+        mkdir($other . '/core', 0755, true);
+        file_put_contents($other . '/core/App.php', '<?php');
+        \Core\Maintenance\FileManifest::write(
+            $other,
+            \Core\Maintenance\FileManifest::serialize(\Core\Maintenance\FileManifest::build($other))
+        );
+        $zipPath = $other . '.zip';
+        $zip = new \ZipArchive();
+        $zip->open($zipPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE);
+        $zip->addFile($other . '/core/App.php', 'core/App.php');
+        $zip->addFile($other . '/core/files.manifest', 'core/files.manifest');
+        $zip->addEmptyDir('vendor');
+        $zip->close();
+
+        $this->service->restoreFiles($zipPath);
+
+        $this->assertFileExists($this->basePath . '/vendor/pkg/Loaded.php');
+        unlink($zipPath);
+        $this->removeDirectory($other);
+    }
+
     public function testARestoreWhoseArchiveHasNoManifestDeletesNothing(): void
     {
         $zipPath = $this->service->createFileBackup();

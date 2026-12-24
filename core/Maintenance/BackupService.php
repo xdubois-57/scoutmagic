@@ -795,8 +795,11 @@ class BackupService implements BackupServiceInterface
     }
 
     /**
-     * The top-level directories an archive holds an entry under: the
-     * trees a restore from it puts back (issue #2044).
+     * The top-level directories an archive holds a FILE under: the trees
+     * a restore from it puts back (issue #2044). A bare directory entry
+     * (`vendor/`) puts nothing back, so it does not count: otherwise an
+     * archive carrying only that marker would open the whole live tree to
+     * the prune (review of #2058).
      *
      * @return string[]
      */
@@ -805,6 +808,9 @@ class BackupService implements BackupServiceInterface
         $trees = [];
         for ($i = 0; $i < $zip->numFiles; $i++) {
             $name = (string) $zip->getNameIndex($i);
+            if (str_ends_with($name, '/')) {
+                continue;
+            }
             $slash = strpos($name, '/');
             if ($slash !== false && $slash > 0) {
                 $trees[substr($name, 0, $slash)] = true;
