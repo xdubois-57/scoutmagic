@@ -902,7 +902,7 @@ class MassMailServiceTest extends TestCase
             Email::LIST_TYPE_MAIL_MERGE, null, null, [], null, $this->unrestricted, $audienceId
         );
 
-        $first = $this->service->getMergePreview($email->id, 0);
+        $first = $this->service->getMergePreview($email->id, 0, 1, $this->unrestricted);
         $this->assertSame(0, $first['offset']);
         $this->assertSame(2, $first['total']);
         $this->assertSame('Infos Louis', $first['subject']);
@@ -911,11 +911,11 @@ class MassMailServiceTest extends TestCase
         $this->assertSame(['Typo'], $first['unknown_tokens']);
         $this->assertSame([], $first['missing_values']);
 
-        $second = $this->service->getMergePreview($email->id, 1);
+        $second = $this->service->getMergePreview($email->id, 1, 1, $this->unrestricted);
         $this->assertSame(['Montant'], $second['missing_values']);
 
         // Out-of-range offsets clamp instead of erroring.
-        $this->assertSame(1, $this->service->getMergePreview($email->id, 99)['offset']);
+        $this->assertSame(1, $this->service->getMergePreview($email->id, 99, 1, $this->unrestricted)['offset']);
     }
 
     public function testSendTestEmailRendersThePreviewedMergeRow(): void
@@ -944,7 +944,7 @@ class MassMailServiceTest extends TestCase
             ->willReturn(['address' => 'unite@test.be', 'name' => 'Test Unité']);
         $service = $this->buildServiceWithMailService($mailServiceMock);
 
-        $service->sendTestEmail($email->id, 'chief@test.be', 1, 'chief@test.be', 1);
+        $service->sendTestEmail($email->id, 'chief@test.be', 1, 'chief@test.be', $this->unrestricted, 1);
 
         // **The address is the whole point of a test send, and it is not
         // the row's.** This renders Emma's row — `b@test.be` — and posts it
@@ -1254,7 +1254,8 @@ class MassMailServiceTest extends TestCase
         $this->assertSame([$futureYearId], $email->scoutYearIds);
     }
 
-    public function testUpdateDraftDoesNotReCheckAnUnchangedUnimportedScoutYear(): void
+    /** Issue #2035: a draft carrying a year no longer offered is corrected before it is saved again. */
+    public function testUpdateDraftRefusesAnUnchangedYearNoLongerOffered(): void
     {
         $futureYearId = $this->createFutureScoutYear();
         $this->pdo->exec("INSERT INTO import_journal (scout_year_id, line_count, member_count) VALUES ({$futureYearId}, 10, 5)");
@@ -1262,16 +1263,111 @@ class MassMailServiceTest extends TestCase
             'Sujet', '<p>Corps</p>', $this->sectionId, Email::LIST_TYPE_DEFAULT_ACTIVE_MEMBERS, null, null,
             [$futureYearId], null, $this->unrestricted
         );
-
-        // The import_journal row is later purged/never existed at edit time —
-        // editing unrelated fields without touching the year must still work.
         $this->pdo->exec("DELETE FROM import_journal WHERE scout_year_id = {$futureYearId}");
 
-        $updated = $this->service->updateDraft(
-            $email->id, 'Nouveau sujet', '<p>Corps</p>', $this->sectionId, Email::LIST_TYPE_DEFAULT_ACTIVE_MEMBERS, null, null,
-            [$futureYearId], $this->unrestricted
+        $this->expectException(MassMailException::class);
+        $this->expectExceptionMessage('années scoutes proposées');
+        $this->service->updateDraft(
+            $email->id, 'Nouveau sujet', '<p>Corps</p>', $this->sectionId, Email::LIST_TYPE_DEFAULT_ACTIVE_MEMBERS,
+            null, null, [$futureYearId], $this->unrestricted
         );
-        $this->assertSame('Nouveau sujet', $updated->subject);
+    }
+
+    /** Issue #2035: a year older than the previous one, posted by a section's animateur. */
+    public function testAYearOlderThanThePreviousOneIsRefusedAtEveryStep(): void
+    {
+        $oldYearId = $this->createPastScoutYear(-3);
+        $animateur = new SenderAuthorization(false, [$this->sectionId], $this->sectionId);
+        $create = fn(array $years) => $this->service->createDraft(
+            'Sujet', '<p>Corps</p>', $this->sectionId, Email::LIST_TYPE_DEFAULT_SECTION, null, $this->sectionId,
+            $years, null, $animateur
+        );
+        $assertRefused = function (callable $attempt): void {
+            try {
+                $attempt();
+                $this->fail('The year should have been refused.');
+            } catch (MassMailException $e) {
+                $this->assertStringContainsString('années scoutes proposées', $e->getMessage());
+            }
+        };
+
+        $assertRefused(fn() => $create([$oldYearId]));
+        $assertRefused(fn() => $create([$this->scoutYearId, $oldYearId]));
+
+        $email = $create([$this->scoutYearId]);
+        $assertRefused(fn() => $this->service->updateDraft(
+            $email->id, 'Sujet', '<p>Corps</p>', $this->sectionId, Email::LIST_TYPE_DEFAULT_SECTION, null,
+            $this->sectionId, [$oldYearId], $animateur
+        ));
+
+        // A draft written before the rule, or left over from a past year.
+        $this->pdo->prepare('UPDATE mass_mail_email_scout_years SET scout_year_id = ? WHERE email_id = ?')
+            ->execute([$oldYearId, $email->id]);
+        $this->service->moveToTest($email->id, null);
+        $assertRefused(fn() => $this->service->startSending($email->id, null));
+        $this->assertSame(Email::STATUS_TEST, $this->service->findById($email->id)?->status);
+    }
+
+    /** Issue #2035: « Anciens » hides the choice of years, so a stored one never blocks the email. */
+    public function testAListThatIgnoresTheYearsIsNotRefusedForAStoredOne(): void
+    {
+        $oldYearId = $this->createPastScoutYear(-3);
+
+        $email = $this->service->createDraft(
+            'Sujet', '<p>Corps</p>', $this->sectionId, Email::LIST_TYPE_DEFAULT_FORMER_MEMBERS, null, null,
+            [$oldYearId], null, $this->unrestricted
+        );
+
+        $this->assertSame([$oldYearId], $email->scoutYearIds);
+
+        // Saved again from the page: the hidden choice submits nothing for a
+        // year it does not render.
+        $saved = $this->service->updateDraft(
+            $email->id, 'Sujet corrigé', '<p>Corps</p>', $this->sectionId,
+            Email::LIST_TYPE_DEFAULT_FORMER_MEMBERS, null, null, [], $this->unrestricted
+        );
+        $this->assertSame('Sujet corrigé', $saved->subject);
+    }
+
+    /** Issue #2035: ignoring the years is not accepting an id that names none. */
+    public function testAListThatIgnoresTheYearsStillRefusesAYearThatDoesNotExist(): void
+    {
+        $this->expectException(MassMailException::class);
+        $this->expectExceptionMessage('Année scoute inconnue.');
+
+        $this->service->createDraft(
+            'Sujet', '<p>Corps</p>', $this->sectionId, Email::LIST_TYPE_DEFAULT_FORMER_MEMBERS, null, null,
+            [99999], null, $this->unrestricted
+        );
+    }
+
+    /** Issue #2035: the rows of somebody else's file are not read through the preview or a test send. */
+    public function testMergePreviewAndTestSendAreRefusedToAnotherAccount(): void
+    {
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $accounts = new \Core\Security\UserAccountRepository($this->pdo, $encryption);
+        $ownerId = $accounts->create('owner@test.be')->id;
+        $otherId = $accounts->create('other@test.be')->id;
+        $audienceId = $this->createAudience(
+            [['member_id' => null, 'email' => 'a@test.be', 'data' => ['Email' => 'a@test.be', 'Prenom' => 'A', 'Montant' => '10']]],
+            $ownerId
+        );
+        $animateur = new SenderAuthorization(false, [$this->sectionId], $this->sectionId);
+        $email = $this->createMergeDraft($audienceId, $animateur, $ownerId);
+        $this->service->moveToTest($email->id, null);
+
+        $this->assertSame(0, $this->service->getMergePreview($email->id, 0, $ownerId, $animateur)['offset']);
+        foreach ([
+            fn() => $this->service->getMergePreview($email->id, 0, $otherId, $animateur),
+            fn() => $this->service->sendTestEmail($email->id, 'other@test.be', $otherId, 'other@test.be', $animateur),
+        ] as $attempt) {
+            try {
+                $attempt();
+                $this->fail('Another account should not read the file.');
+            } catch (MassMailException $e) {
+                $this->assertStringContainsString("importée par quelqu'un d'autre", $e->getMessage());
+            }
+        }
     }
 
     private function createFutureScoutYear(): int
@@ -1442,7 +1538,7 @@ class MassMailServiceTest extends TestCase
 
         $seen = [];
         for ($i = 0; $i < 20; $i++) {
-            $preview = $this->service->getMergePreview($email->id, null);
+            $preview = $this->service->getMergePreview($email->id, null, 1, $this->unrestricted);
             $this->assertGreaterThanOrEqual(0, $preview['offset']);
             $this->assertLessThan(10, $preview['offset']);
             $seen[$preview['offset']] = true;
@@ -1462,10 +1558,10 @@ class MassMailServiceTest extends TestCase
             ['member_id' => null, 'email' => 'b@test.be', 'data' => ['Email' => 'b@test.be', 'Prenom' => 'Bruno']],
         ]));
 
-        $this->assertSame(1, $this->service->getMergePreview($email->id, 1)['offset']);
-        $this->assertSame(0, $this->service->getMergePreview($email->id, 0)['offset']);
+        $this->assertSame(1, $this->service->getMergePreview($email->id, 1, 1, $this->unrestricted)['offset']);
+        $this->assertSame(0, $this->service->getMergePreview($email->id, 0, 1, $this->unrestricted)['offset']);
         // Out of range is clamped, as it always was.
-        $this->assertSame(1, $this->service->getMergePreview($email->id, 99)['offset']);
+        $this->assertSame(1, $this->service->getMergePreview($email->id, 99, 1, $this->unrestricted)['offset']);
     }
 
     public function testSendTestEmailUsesTheSenderSectionsAddressNotTheSiteDefault(): void
@@ -1509,7 +1605,7 @@ class MassMailServiceTest extends TestCase
         );
         $service->moveToTest($email->id, null);
 
-        $service->sendTestEmail($email->id, 'to@test.be', 1, 'to@test.be');
+        $service->sendTestEmail($email->id, 'to@test.be', 1, 'to@test.be', $this->unrestricted);
     }
 
     /**
@@ -1553,7 +1649,7 @@ class MassMailServiceTest extends TestCase
         );
         $service->moveToTest($email->id, null);
 
-        $service->sendTestEmail($email->id, 'to@test.be', 1, 'to@test.be');
+        $service->sendTestEmail($email->id, 'to@test.be', 1, 'to@test.be', $this->unrestricted);
     }
 
     // ── Deleting an email before its sending starts (issue #755) ────────
@@ -1733,7 +1829,7 @@ class MassMailServiceTest extends TestCase
         $memberId = $this->createMemberWithEmail('parent@test.be');
         [$service, $sentTo, $email] = $this->testSendSetup();
 
-        $service->sendTestEmail($email->id, 'Parent@test.be', 7, 'chief@test.be');
+        $service->sendTestEmail($email->id, 'Parent@test.be', 7, 'chief@test.be', $this->unrestricted);
 
         $this->assertSame(['Parent@test.be'], $sentTo->getArrayCopy());
         $row = $this->pdo->query(
@@ -1760,7 +1856,7 @@ class MassMailServiceTest extends TestCase
         $messages = [];
         foreach (['victime@exemple.org', 'desinscrit@test.be', 'ancienne@test.be'] as $address) {
             try {
-                $service->sendTestEmail($email->id, $address, 7, 'chief@test.be');
+                $service->sendTestEmail($email->id, $address, 7, 'chief@test.be', $this->unrestricted);
                 $this->fail($address . ' must be refused');
             } catch (MassMailException $e) {
                 $messages[] = $e->getMessage();
@@ -1777,20 +1873,20 @@ class MassMailServiceTest extends TestCase
         [$service, $sentTo, $email] = $this->testSendSetup();
         for ($i = 1; $i < MassMailService::TEST_SENDS_PER_HOUR; $i++) {
             try {
-                $service->sendTestEmail($email->id, "inconnu{$i}@exemple.org", 7, 'chief@test.be');
+                $service->sendTestEmail($email->id, "inconnu{$i}@exemple.org", 7, 'chief@test.be', $this->unrestricted);
             } catch (MassMailException) {
                 // Refused, and counted.
             }
         }
-        $service->sendTestEmail($email->id, 'chief@test.be', 7, 'chief@test.be');
+        $service->sendTestEmail($email->id, 'chief@test.be', 7, 'chief@test.be', $this->unrestricted);
 
         try {
-            $service->sendTestEmail($email->id, 'chief@test.be', 7, 'chief@test.be');
+            $service->sendTestEmail($email->id, 'chief@test.be', 7, 'chief@test.be', $this->unrestricted);
             $this->fail('one more than the hourly limit');
         } catch (MassMailException $e) {
             $this->assertStringContainsString('20 envois de test par heure', $e->getMessage());
         }
-        $service->sendTestEmail($email->id, 'autre@test.be', 8, 'autre@test.be');
+        $service->sendTestEmail($email->id, 'autre@test.be', 8, 'autre@test.be', $this->unrestricted);
 
         $this->assertSame(['chief@test.be', 'autre@test.be'], $sentTo->getArrayCopy());
     }

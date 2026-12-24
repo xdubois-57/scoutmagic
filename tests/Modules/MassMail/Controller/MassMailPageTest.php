@@ -1291,6 +1291,59 @@ class MassMailPageTest extends TestCase
         );
     }
 
+    /** Issue #2035: the two refusals over HTTP — another account's file, and a year not offered. */
+    public function testAnotherAccountsFileAndAnUnofferedYearAreRefusedOverHttp(): void
+    {
+        $audienceId = $this->audienceRepository->createAudience('camp.xlsx', 'Feuille1', ['Email'], 1, $this->accountId);
+        $this->audienceRepository->createRow($audienceId, 2, null, 'kaa@example.test', ['Email' => 'kaa@example.test']);
+        $email = $this->createMergeDraft('Publipostage', $audienceId);
+        $otherId = (new \Core\Security\UserAccountRepository(
+            $this->pdo,
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        ))->create('autre@test.com')->id;
+        $this->pdo->prepare('UPDATE mass_mail_audiences SET created_by = ? WHERE id = ?')
+            ->execute([$otherId, $audienceId]);
+        $this->makeCurrentAccountAChiefOfItsSection();
+        AuthSession::login($this->accountId, 'chief@test.com', 'chief');
+        $params = ['id' => (string) $email->id];
+
+        $preview = $this->controller->mergePreview($this->get('/x'), $params);
+        $this->assertSame(422, $preview->getStatusCode());
+        $this->assertStringNotContainsString('kaa@example.test', (string) $preview->getBody());
+
+        $this->massMailService->moveToTest($email->id, null);
+        $this->controller->testSend(
+            $this->post(['_csrf_token' => CsrfGuard::generateToken(), 'to' => 'chief@test.com']),
+            $params
+        );
+        $this->assertStringContainsString("importée par quelqu'un d'autre", (string) json_encode(
+            $_SESSION,
+            JSON_UNESCAPED_UNICODE
+        ));
+    }
+
+    public function testAYearNotOfferedIsRefusedOverHttp(): void
+    {
+        $email = $this->createDraft('Année');
+        $this->pdo->prepare('INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES (?, ?, ?, 0)')
+            ->execute(['2001-2002', '2001-09-01', '2002-08-31']);
+        $oldYearId = (int) $this->pdo->lastInsertId();
+        $this->makeCurrentAccountAChiefOfItsSection();
+        AuthSession::login($this->accountId, 'chief@test.com', 'chief');
+
+        $response = $this->controller->save($this->post([
+            '_csrf_token' => CsrfGuard::generateToken(),
+            'subject' => 'Année',
+            'body_html' => '<p>Corps</p>',
+            'section_id' => (string) $email->sectionId,
+            'list' => 'default_section:' . $email->sectionId,
+            'scout_year_ids' => [(string) $oldYearId],
+        ]), ['id' => (string) $email->id]);
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertStringContainsString('années scoutes proposées', (string) $response->getBody());
+    }
+
     private function get(string $path): Request
     {
         return new Request('GET', $path, [], [], [], []);

@@ -61,12 +61,24 @@ final class SendableScoutYearsTest extends TestCase
         $this->assertSame($nextId, $available[2]['id']);
     }
 
-    private function years(): SendableScoutYears
+    /** The registration projection offers the next year before any Desk import. */
+    public function testAProjectedNextYearIsOffered(): void
+    {
+        $lists = $this->createStub(MailingListService::class);
+        $lists->method('futureAudienceWarning')->willReturn('Projection.');
+        $lists->method('resolveMembers')->willReturn([['member_id' => 1]]);
+        $years = $this->years($lists);
+        $nextId = $years->options()['next']['id'];
+
+        $this->assertTrue($years->offers([$nextId]));
+    }
+
+    private function years(?MailingListService $lists = null): SendableScoutYears
     {
         return new SendableScoutYears(
             new ScoutYearService($this->pdo),
             new ImportJournalRepository($this->pdo),
-            $this->createStub(MailingListService::class)
+            $lists ?? $this->createStub(MailingListService::class)
         );
     }
 }

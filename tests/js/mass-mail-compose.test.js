@@ -520,6 +520,19 @@ describe('mass-mail-compose.js: the per-recipient preview', () => {
             .toContain('baloo@example.test');
     });
 
+    it('says why the preview was refused instead of showing an empty one', async () => {
+        await boot({
+            status: 'test',
+            listType: 'mail_merge',
+            merge: true,
+            fetch: () => jsonResponse({ success: false, error: "Importée par quelqu'un d'autre." }),
+        });
+
+        const box = document.getElementById('mm-merge-preview-warnings');
+        expect(box.classList.contains('d-none')).toBe(false);
+        expect(box.textContent).toBe("Importée par quelqu'un d'autre.");
+    });
+
     it('names an unknown variable rather than letting the braces reach a mailbox', async () => {
         await boot({
             status: 'test',

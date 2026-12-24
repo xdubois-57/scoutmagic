@@ -485,7 +485,9 @@ class MassMailController extends AbstractController
         try {
             $preview = $this->massMailService->getMergePreview(
                 (int) $params['id'],
-                ($requestedOffset === null || $requestedOffset === '') ? null : (int) $requestedOffset
+                ($requestedOffset === null || $requestedOffset === '') ? null : (int) $requestedOffset,
+                AuthSession::getUserAccountId(),
+                $this->buildAuthorization()
             );
         } catch (MassMailException $e) {
             return $this->json(['success' => false, 'error' => $e->getMessage()], 422);
@@ -599,6 +601,7 @@ class MassMailController extends AbstractController
                 (string) $request->getBody('to', ''),
                 (int) AuthSession::getUserAccountId(),
                 AuthSession::getEmail(),
+                $this->buildAuthorization(),
                 max(0, (int) $request->getBody('merge_offset', 0))
             );
         } catch (MassMailException $e) {

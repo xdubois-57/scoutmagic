@@ -80,6 +80,24 @@ final class SendableScoutYears
     }
 
     /**
+     * Whether every one of these years can be chosen right now. The next
+     * year's availability is worked out only when one of them is neither
+     * the previous nor the current one.
+     *
+     * @param int[] $scoutYearIds
+     */
+    public function offers(array $scoutYearIds): bool
+    {
+        $current = $this->scoutYearService->getCurrentYear();
+        $previousId = $this->scoutYearService->ensureYear(ScoutYearService::previousLabel($current['label']));
+        if (array_diff($scoutYearIds, [$previousId, $current['id']]) === []) {
+            return true;
+        }
+
+        return array_diff($scoutYearIds, array_column($this->available(), 'id')) === [];
+    }
+
+    /**
      * The years that can be chosen right now, oldest first.
      *
      * @return list<array{id: int, label: string}>

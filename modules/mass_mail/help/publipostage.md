@@ -73,7 +73,8 @@ destinataire, sujet, message, pièces jointes — tel qu'il partira.
 L'aperçu s'ouvre sur **une ligne prise au hasard**, pas sur celle que
 vous aviez sous les yeux en écrivant, et les flèches font défiler le
 fichier. L'e-mail de test part avec la ligne affichée : repérez-y une
-colonne mal nommée ou une cellule vide.
+colonne mal nommée ou une cellule vide. Seuls l'importateur du fichier
+et le Staff d'Unité y ont accès.
 
 Pour modifier le texte, utilisez « Repasser en brouillon ». L'onglet
 « Destinataires » montre le fichier importé, avec toutes ses colonnes.

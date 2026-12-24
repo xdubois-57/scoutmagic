@@ -27,6 +27,8 @@ si le module Inscriptions est actif, la liste des inscriptions
 encodées de l'année. Un animateur envoie depuis sa propre section, à
 sa section ou aux animateurs ; le Staff d'Unité n'a pas cette limite.
 
+Seules les années précédente, en cours et suivante sont proposées.
+
 Un message part à une seule adresse, une seule fois : deux animés
 qui partagent l'adresse familiale n'y reçoivent qu'un exemplaire, un
 animé qui a trois adresses en reçoit un à chacune.
@@ -39,8 +41,7 @@ de membres : ses groupes de contacts reçoivent l'e-mail quelle que soit
 l'année cochée. Une phrase sous les années le rappelle dès que la liste
 choisie contient des contacts.
 
-Chaque envoi a sa propre page : son lien se met en favori ou
-s'envoie à un collègue pour relecture.
+Chaque envoi a sa page, dont le lien se partage pour relecture.
 
 ## Tester avant d'envoyer
 
