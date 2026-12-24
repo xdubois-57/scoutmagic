@@ -84,6 +84,27 @@ class OfferRepository
         ]);
     }
 
+    /**
+     * How many cars this account offers one way, with the carpool's row held:
+     * inside a transaction, two submissions sent together queue here rather
+     * than both reading the same count (issue #2042).
+     */
+    public function countForDriverLocking(int $carpoolId, string $direction, int $accountId): int
+    {
+        if ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) !== 'sqlite') {
+            $lock = $this->pdo->prepare('SELECT id FROM carpools WHERE id = ? FOR UPDATE');
+            $lock->execute([$carpoolId]);
+            $lock->fetchAll();
+        }
+        $stmt = $this->pdo->prepare(
+            'SELECT COUNT(*) FROM carpool_offers
+              WHERE carpool_id = ? AND direction = ? AND driver_user_account_id = ?'
+        );
+        $stmt->execute([$carpoolId, $direction, $accountId]);
+
+        return (int) $stmt->fetchColumn();
+    }
+
     public function delete(int $id): void
     {
         $this->pdo->prepare('DELETE FROM carpool_offers WHERE id = ?')->execute([$id]);

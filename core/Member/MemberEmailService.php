@@ -17,6 +17,7 @@ use Core\Mail\MailService;
 use Core\Mail\MailPurpose;
 use Core\Mail\Template\EmailTemplateRenderer;
 use Core\ScoutYear\ScoutYearResolver;
+use Core\Security\AccountActionLog;
 use Core\Security\AccountSecurityAlertService;
 use Core\Security\AccountSecurityChange;
 use Core\Service\TextNormalizerService;
@@ -38,6 +39,16 @@ class MemberEmailService
     // and fires one confirmation email, so a loop over unique addresses is a
     // mail-bomb primitive (audit M15).
     public const MAX_MANUAL_EMAILS = 5;
+
+    /**
+     * Confirmation e-mails one account may cause for one member in any
+     * CONFIRMATION_WINDOW_HOURS, resends included (issue #2042). The cap
+     * above counts the addresses present, so removing one and adding it
+     * again met neither it nor the resend cooldown, both gone with the row.
+     * Counted in account_action_log, which a removal does not touch.
+     */
+    public const CONFIRMATIONS_PER_WINDOW = 10;
+    public const CONFIRMATION_WINDOW_HOURS = 24;
 
     /**
      * Who hears about a secondary address added or confirmed (issue
@@ -102,7 +113,9 @@ class MemberEmailService
          */
         private ?BounceService $bounces = null,
         private ?EmailAddressReactivationService $reactivation = null,
-        private ?ScoutYearResolver $scoutYearResolver = null
+        private ?ScoutYearResolver $scoutYearResolver = null,
+        /** Counts the confirmation e-mails; null leaves them unbounded. */
+        private ?AccountActionLog $actions = null
     ) {
     }
 
@@ -257,6 +270,7 @@ class MemberEmailService
                 throw new MemberEmailException("C'est déjà votre adresse importée depuis Desk.");
             }
             if ($existing->isPending() && $this->isCooldownElapsed($existing)) {
+                $this->claimConfirmation($memberId, $actorId);
                 $this->regenerateAndSendConfirmation($existing, $actorId);
             }
             return $existing;
@@ -281,6 +295,10 @@ class MemberEmailService
             throw new MemberEmailException("Le domaine de cette adresse email n'a pas pu être vérifié — vérifiez "
                 . "qu'il n'y a pas de faute de frappe.");
         }
+
+        // Last, so that a refused or mistyped address spends nothing; before
+        // the row, so that a spent budget writes and sends nothing.
+        $this->claimConfirmation($memberId, $actorId);
 
         $rawToken = bin2hex(random_bytes(32));
         $tokenHash = password_hash($rawToken, PASSWORD_DEFAULT);
@@ -346,6 +364,7 @@ class MemberEmailService
             throw new MemberEmailException('Veuillez patienter avant de renvoyer un nouvel email de confirmation.');
         }
 
+        $this->claimConfirmation($memberId, $actorId);
         $this->regenerateAndSendConfirmation($row, $actorId);
 
         $this->journalService->log(
@@ -822,6 +841,30 @@ class MemberEmailService
 
         $cooldownEnd = $row->lastConfirmationSentAt->modify('+' . self::RESEND_COOLDOWN_MINUTES . ' minutes');
         return new \DateTimeImmutable() >= $cooldownEnd;
+    }
+
+    /**
+     * Counts one confirmation e-mail about to leave, or refuses it.
+     *
+     * @throws MemberEmailException once the account has spent its budget for this member
+     */
+    private function claimConfirmation(int $memberId, ?int $actorId): void
+    {
+        if ($this->actions === null || $actorId === null) {
+            return;
+        }
+        $claimed = $this->actions->claim(
+            'member_email.confirmation:' . $memberId,
+            $actorId,
+            self::CONFIRMATIONS_PER_WINDOW,
+            self::CONFIRMATION_WINDOW_HOURS * 60
+        );
+        if (!$claimed) {
+            throw new MemberEmailException(
+                'Trop d\'emails de confirmation ont été envoyés pour ce membre : réessayez dans '
+                . self::CONFIRMATION_WINDOW_HOURS . ' heures.'
+            );
+        }
     }
 
     private function regenerateAndSendConfirmation(MemberEmail $row, ?int $actorId): void

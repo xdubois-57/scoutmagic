@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\Covoiturage\Service;
 
 use Core\Config\AppClock;
+use Core\Database\TransactionScope;
 use Core\Journal\JournalService;
 use Core\Security\AccountActionLog;
 use Core\Member\MemberProfile;
@@ -37,6 +38,13 @@ class OfferService
 {
     /** A car, not a coach. */
     public const MAX_SEATS = 8;
+
+    /**
+     * Cars one account may offer one way in one carpool (issue #2042): a
+     * family's few, not a list that buries everyone else's. Whoever
+     * organizes the carpool is not bounded — they type cars for families.
+     */
+    public const MAX_CARS_PER_DIRECTION = 3;
 
     /**
      * A word of explanation on a refusal or a withdrawal, not a message:
@@ -95,33 +103,63 @@ class OfferService
             );
         }
 
-        $ids = [$this->offers->create(
-            $carpool->id,
+        return TransactionScope::run($this->pdo, function () use (
+            $carpool,
             $direction,
             $time,
-            $common['endpoint'],
-            $common['seats'],
-            $viewer->accountId,
-            $common['driver_name'],
-            $common['phone'],
-            $common['note']
-        )];
+            $returnTime,
+            $common,
+            $viewer
+        ): array {
+            // Both ways are checked before either car is written.
+            $this->assertCarLeft($carpool, $direction, $viewer);
+            if ($returnTime !== null) {
+                $this->assertCarLeft($carpool, Offer::RETURN, $viewer);
+            }
 
-        if ($returnTime !== null) {
-            $ids[] = $this->offers->create(
+            $ids = [$this->offers->create(
                 $carpool->id,
-                Offer::RETURN,
-                $returnTime,
+                $direction,
+                $time,
                 $common['endpoint'],
                 $common['seats'],
                 $viewer->accountId,
                 $common['driver_name'],
                 $common['phone'],
                 $common['note']
+            )];
+            if ($returnTime !== null) {
+                $ids[] = $this->offers->create(
+                    $carpool->id,
+                    Offer::RETURN,
+                    $returnTime,
+                    $common['endpoint'],
+                    $common['seats'],
+                    $viewer->accountId,
+                    $common['driver_name'],
+                    $common['phone'],
+                    $common['note']
+                );
+            }
+
+            return $ids;
+        });
+    }
+
+    /** @throws CarpoolException */
+    private function assertCarLeft(Carpool $carpool, string $direction, CarpoolViewer $viewer): void
+    {
+        if ($viewer->mayOrganize($carpool)) {
+            return;
+        }
+        $offered = $this->offers->countForDriverLocking($carpool->id, $direction, $viewer->accountId);
+        if ($offered >= self::MAX_CARS_PER_DIRECTION) {
+            throw new CarpoolException(
+                'Vous proposez déjà ' . self::MAX_CARS_PER_DIRECTION . ' voitures '
+                    . ($direction === Offer::RETURN ? 'au retour' : 'à l\'aller')
+                    . ' dans ce covoiturage : modifiez ou retirez l\'une d\'elles.'
             );
         }
-
-        return $ids;
     }
 
     /**

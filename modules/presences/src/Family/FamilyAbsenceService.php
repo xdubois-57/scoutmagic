@@ -43,9 +43,10 @@ use Modules\Presences\Repository\FamilyNoteRepository;
  * cause, so a caller cannot map out which ids exist.
  *
  * **Journal (D16)**: one `info` line per excuse, withdrawal, word saved or
- * deleted, and per refusal for a deadline — ids, action and reason, never
- * a name nor the text — so « j'avais pourtant excusé ma fille » has an
- * answer.
+ * deleted, and per refusal for a deadline — the first
+ * REFUSALS_JOURNALED_PER_HOUR of them an hour for one account, issue
+ * #2042 — with ids, action and reason, never a name nor the text, so
+ * « j'avais pourtant excusé ma fille » has an answer.
  *
  * **Late changes (D14)**: a change saved less than
  * `family_late_change_notify_hours` before the start is told to the
@@ -78,6 +79,13 @@ class FamilyAbsenceService
      */
     public const EXCUSE_CHANGES_PER_HOUR = 10;
     public const WORD_CHANGES_PER_HOUR = 30;
+
+    /**
+     * Lines written per hour and per account, all children and meetings together, for a change
+     * refused because a deadline passed (issue #2042). The refusal itself is
+     * always given; the first ones are what answers « I did try ».
+     */
+    public const REFUSALS_JOURNALED_PER_HOUR = 20;
 
     public function __construct(
         private MemberService $memberService,
@@ -400,6 +408,22 @@ class FamilyAbsenceService
     }
 
     /**
+     * Whether this deadline refusal still gets a journal line, counted apart
+     * from the changes: trying late never spends the change budget.
+     */
+    private function mayJournalRefusal(?int $accountId): bool
+    {
+        if ($this->actions === null || $accountId === null) {
+            return true;
+        }
+
+        // One counter per account, the meeting and the child left out of
+        // the key: every past meeting still resolves, so a counter each
+        // would multiply the bound by the meetings of the year.
+        return $this->actions->claim('presences.refused', $accountId, self::REFUSALS_JOURNALED_PER_HOUR, 60);
+    }
+
+    /**
      * Whether the account is within its hourly bound for this child and
      * meeting, counting this change when it is. A refusal is neither
      * counted nor journaled: the line per attempt is part of the flood.
@@ -513,6 +537,9 @@ class FamilyAbsenceService
 
     private function journalRefusal(FamilyMeeting $meeting, ?int $accountId, string $action, string $reason): void
     {
+        if (!$this->mayJournalRefusal($accountId)) {
+            return;
+        }
         $this->journal->log(
             self::MODULE,
             'presences_family_change_refused',

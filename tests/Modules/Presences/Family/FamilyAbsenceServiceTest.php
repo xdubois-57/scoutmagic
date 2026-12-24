@@ -209,6 +209,29 @@ final class FamilyAbsenceServiceTest extends TestCase
         self::assertSame('too_late_to_excuse', $this->journal('presences_family_change_refused')['reason'] ?? null);
     }
 
+    /**
+     * Issue #2042: a late excuse tried over and over wrote a line each time.
+     * The first ones are kept, the refusal is always given.
+     */
+    public function testLateRefusalsStopBeingJournaledPastTheirBound(): void
+    {
+        for ($i = 0; $i < 60; $i++) {
+            self::assertSame(
+                FamilyChangeResult::TOO_LATE_TO_EXCUSE,
+                $this->excuse($this->basile, true, '2026-03-13 15:00')->outcome
+            );
+        }
+
+        self::assertSame(FamilyAbsenceService::REFUSALS_JOURNALED_PER_HOUR, $this->journalLines());
+        self::assertTrue(
+            $this->service->saveComment(
+                self::PARENT, $this->year, 42, $this->meeting, $this->basile, 'Il sera absent',
+                $this->at('2026-03-13 15:00')
+            )->accepted(),
+            'late attempts spend nothing of the changes still allowed'
+        );
+    }
+
     public function testAnExcuseIsWithdrawnPastTheDeadlineButNotOnceStarted(): void
     {
         $this->excuse($this->basile, true, '2026-03-12 10:00');
@@ -439,6 +462,47 @@ final class FamilyAbsenceServiceTest extends TestCase
                 "SELECT COUNT(*) FROM event_log WHERE event_type = 'presences_family_save_comment'"
             )->fetchColumn()
         );
+    }
+
+    /** The bound is the account's: another child and meeting add no lines. */
+    public function testRefusalsShareOneBoundAcrossChildrenAndMeetings(): void
+    {
+        for ($i = 0; $i < FamilyAbsenceService::REFUSALS_JOURNALED_PER_HOUR; $i++) {
+            $this->excuse($this->basile, true, '2026-03-13 15:00');
+        }
+
+        $other = $this->service->setExcused(
+            self::PARENT, $this->year, 42, $this->inesMeeting, $this->ines, true, $this->at('2026-03-20 15:00')
+        );
+
+        self::assertSame(FamilyChangeResult::TOO_LATE_TO_EXCUSE, $other->outcome);
+        self::assertSame(FamilyAbsenceService::REFUSALS_JOURNALED_PER_HOUR, $this->journalLines());
+    }
+
+    /** The window is an hour: lines written 59 minutes ago still count. */
+    public function testRefusalsOfTheSameHourStillCount(): void
+    {
+        for ($i = 0; $i < FamilyAbsenceService::REFUSALS_JOURNALED_PER_HOUR; $i++) {
+            $this->excuse($this->basile, true, '2026-03-13 15:00');
+        }
+        $this->pdo->prepare('UPDATE account_action_log SET created_at = ?')
+            ->execute([AppClock::now()->modify('-59 minutes')->format('Y-m-d H:i:s')]);
+
+        $this->excuse($this->basile, true, '2026-03-13 15:00');
+
+        self::assertSame(FamilyAbsenceService::REFUSALS_JOURNALED_PER_HOUR, $this->journalLines());
+    }
+
+    /** Refusals have their own counter: every change of the hour stays open. */
+    public function testLateAttemptsSpendNoneOfTheExcuseChanges(): void
+    {
+        for ($i = 0; $i < 30; $i++) {
+            $this->excuse($this->basile, true, '2026-03-13 15:00');
+        }
+
+        for ($i = 0; $i < FamilyAbsenceService::EXCUSE_CHANGES_PER_HOUR; $i++) {
+            self::assertTrue($this->excuse($this->basile, $i % 2 === 0, '2026-03-12 10:00')->changed);
+        }
     }
 
     private function excuse(int $memberId, bool $excused, string $moment): FamilyChangeResult
