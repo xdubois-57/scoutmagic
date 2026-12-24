@@ -1012,6 +1012,27 @@ final class ReleasePipelineIsWiredTest extends TestCase
         $this->assertStringContainsString('build-artifact.sh', self::read(self::RELEASE_SCRIPT));
     }
 
+    /**
+     * scripts/build-artifact.test.sh builds real archives from a fixture
+     * tree and checks each refusal of the build. Nothing ran it, and it
+     * had quietly stopped passing when the build began writing the file
+     * manifest (issue #1938); this runs it, which is also what proves the
+     * refusal of a PHP file at the archive's root (issue #2044).
+     */
+    public function testTheArtifactBuildsOwnOfflineTestPasses(): void
+    {
+        foreach (['zip', 'unzip'] as $tool) {
+            exec('command -v ' . $tool, $unused, $found);
+            $this->assertSame(0, $found, $tool . ' is required by the artifact build and its test; install it.');
+        }
+
+        $output = [];
+        $code = -1;
+        $test = dirname(__DIR__, 2) . '/scripts/build-artifact.test.sh';
+        exec('bash ' . escapeshellarg($test) . ' 2>&1', $output, $code);
+        $this->assertSame(0, $code, "build-artifact.test.sh failed:\n" . implode("\n", $output));
+    }
+
     public function testTheManifestScriptDescribesExactlyTheTreeItIsGiven(): void
     {
         $dir = sys_get_temp_dir() . '/manifest_script_' . uniqid();
