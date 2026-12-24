@@ -2314,6 +2314,10 @@ class MassMailService
      */
     private function assertScoutYearsSelectable(array $scoutYearIds, string $listType): void
     {
+        if (in_array($listType, self::LIST_TYPES_IGNORING_YEARS, true)) {
+            return;
+        }
+
         if ($scoutYearIds === []) {
             throw new MassMailException('Au moins une année scoute doit être sélectionnée.');
         }
@@ -2323,7 +2327,7 @@ class MassMailService
             $this->importJournalRepository,
             $this->mailingListService
         );
-        if (!in_array($listType, self::LIST_TYPES_IGNORING_YEARS, true) && !$sendable->offers($scoutYearIds)) {
+        if (!$sendable->offers($scoutYearIds)) {
             throw new MassMailException("Un email ne peut être envoyé que pour les années scoutes proposées sur "
                 . "sa page : choisissez-en une dans « Année(s) scoute(s) ».");
         }

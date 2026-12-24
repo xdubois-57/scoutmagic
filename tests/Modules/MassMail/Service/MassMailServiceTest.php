@@ -1319,6 +1319,14 @@ class MassMailServiceTest extends TestCase
         );
 
         $this->assertSame([$oldYearId], $email->scoutYearIds);
+
+        // Saved again from the page: the hidden choice submits nothing for a
+        // year it does not render.
+        $saved = $this->service->updateDraft(
+            $email->id, 'Sujet corrigé', '<p>Corps</p>', $this->sectionId,
+            Email::LIST_TYPE_DEFAULT_FORMER_MEMBERS, null, null, [], $this->unrestricted
+        );
+        $this->assertSame('Sujet corrigé', $saved->subject);
     }
 
     /** Issue #2035: the rows of somebody else's file are not read through the preview or a test send. */
