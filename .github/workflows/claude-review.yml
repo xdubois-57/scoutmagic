@@ -443,7 +443,17 @@ jobs:
         run: |
           set -euo pipefail
           out=.pr-review
-          mkdir -p "${out}"
+          # The workspace is the pull request's checkout: a `.pr-review`
+          # committed on the branch — a link to a file outside, or to
+          # /dev/null — would turn these writes into its own (the second
+          # review of #2070). So the directory must not exist, and is made
+          # here.
+          if [ -e "${out}" ] || [ -L "${out}" ] || [ -n "$(git ls-files -- "${out}")" ]; then
+            echo "::error title=.pr-review is in the branch::This pull request ships its own ${out}; \
+            the review will not read it."
+            exit 1
+          fi
+          mkdir "${out}"
           git diff "origin/${BASE_REF}...HEAD" > "${out}/diff.patch"
           git diff --name-status "origin/${BASE_REF}...HEAD" > "${out}/files.txt"
           git log --format='%H %s' "origin/${BASE_REF}..${HEAD_SHA}" > "${out}/commits.txt"
@@ -850,8 +860,11 @@ jobs:
           #               covers the subagents' calls as well as the
           #               orchestrator's, since both are assistant messages
           #               in the transcript. Eligibility checks need none of
-          #               them — `gh pr view` answers every one — so zero
-          #               means the diff was never opened.
+          #               them, so zero means the diff was never opened. Since
+          #               issue #2045 they read .pr-review/pull-request.json
+          #               and review-comments.json instead of `gh pr view`, so
+          #               a read under .pr-review/ counts only when it is the
+          #               diff itself, diff.patch.
           #   declined    the final message SAYING it stopped. A wording,
           #               and therefore a second line of evidence rather than
           #               the only one: the procedure is not pinned (see
@@ -883,7 +896,9 @@ jobs:
                 | .message.content[]?
                 | select(.type == "tool_use")
                 | select(
-                    .name == "Read" or .name == "Grep" or .name == "Glob"
+                    ((.name == "Read" or .name == "Grep" or .name == "Glob")
+                      and ((((.input.file_path // .input.path // "") | tostring)) as $p
+                        | (($p | test("(^|/)\\.pr-review/")) | not) or ($p | test("(^|/)\\.pr-review/diff\\.patch$"))))
                     or (.name == "Bash" and (((.input.command // "") | tostring) | test("^ *(gh pr diff|git diff|git show)( |$)")))
                   )
               ] as $reads
@@ -1524,7 +1539,17 @@ jobs:
         run: |
           set -euo pipefail
           out=.pr-review
-          mkdir -p "${out}"
+          # The workspace is the pull request's checkout: a `.pr-review`
+          # committed on the branch — a link to a file outside, or to
+          # /dev/null — would turn these writes into its own (the second
+          # review of #2070). So the directory must not exist, and is made
+          # here.
+          if [ -e "${out}" ] || [ -L "${out}" ] || [ -n "$(git ls-files -- "${out}")" ]; then
+            echo "::error title=.pr-review is in the branch::This pull request ships its own ${out}; \
+            the review will not read it."
+            exit 1
+          fi
+          mkdir "${out}"
           git diff "origin/${BASE_REF}...HEAD" > "${out}/diff.patch"
           git diff --name-status "origin/${BASE_REF}...HEAD" > "${out}/files.txt"
           git log --format='%H %s' "origin/${BASE_REF}..${HEAD_SHA}" > "${out}/commits.txt"
@@ -1625,7 +1650,10 @@ jobs:
             code_reads="$(jq '[.[]? | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")
                 | select(
                     ((.name == "Read" or .name == "Grep" or .name == "Glob")
-                      and ((((.input.file_path // .input.path // "") | tostring) | test("\\.claude/skills/")) | not))
+                      and ((((.input.file_path // .input.path // "") | tostring)) as $p
+                        | (($p | test("\\.claude/skills/")) | not)
+                          and ((($p | test("(^|/)\\.pr-review/")) | not)
+                            or ($p | test("(^|/)\\.pr-review/diff\\.patch$")))))
                     or (.name == "Bash" and (((.input.command // "") | tostring) | test("^ *(gh pr diff|git diff|git show)( |$)")))
                   )] | length' "${EXECUTION_FILE}" 2>/dev/null || echo -1)"
             # The inline comments that were actually posted: a call whose
