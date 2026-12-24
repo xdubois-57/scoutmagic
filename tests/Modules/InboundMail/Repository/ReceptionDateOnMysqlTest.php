@@ -103,7 +103,7 @@ final class ReceptionDateOnMysqlTest extends TestCase
 
     /**
      * Recent mail last; then the heaviest; never what frees nothing; never
-     * what something points at.
+     * what is filed somewhere — a proposition files nothing (#2040).
      */
     public function testTheEmergencyPurgeOrderOnTheRealEngine(): void
     {
@@ -126,6 +126,7 @@ final class ReceptionDateOnMysqlTest extends TestCase
 
         $this->assertSame(
             [
+                ['id' => $proposed, 'freed_bytes' => 6 * 1024 * 1024],
                 ['id' => $oldHeavy, 'freed_bytes' => 4 * 1024 * 1024],
                 ['id' => $oldLight, 'freed_bytes' => 1024 * 1024],
                 ['id' => $recentHeavy, 'freed_bytes' => 8 * 1024 * 1024],
@@ -147,9 +148,12 @@ final class ReceptionDateOnMysqlTest extends TestCase
         $this->messages->addCandidate($unverified, 'camps', new MessageCandidate('camp-3', 'S', 'period', 'x'));
         $byHand = $this->store('-98 days', 1);
         $this->messages->addLink($byHand, 'rental', 'LOC-1', LinkOrigin::MANUAL);
+        // Proposed only, by a verified sender: no more protected (#2040).
         $plain = $this->store('-97 days', 1);
-        $this->pdo->prepare("UPDATE inbound_messages SET sender_auth = 'verified', sender_verified = 1 WHERE id = ?")
-            ->execute([$verified]);
+        $this->messages->addCandidate($plain, 'finance', new MessageCandidate('account-1', 'C', 'iban', 'x'));
+        $this->pdo->prepare(
+            "UPDATE inbound_messages SET sender_auth = 'verified', sender_verified = 1 WHERE id IN (?, ?)"
+        )->execute([$verified, $plain]);
         $this->pdo->prepare("UPDATE inbound_messages SET sender_auth = 'unreported' WHERE id IN (?, ?)")
             ->execute([$unverified, $byHand]);
 
@@ -159,6 +163,12 @@ final class ReceptionDateOnMysqlTest extends TestCase
             [$unverified, $plain],
             array_column($this->messages->findEmergencyPurgeCandidates($this->now->modify('-3 days'), 10), 'id')
         );
+
+        // Checked again, under a lock, when the message is deleted.
+        $this->assertFalse($this->messages->deleteMessageIfUnprotected($verified));
+        $this->assertFalse($this->messages->deleteMessageIfUnprotected($byHand));
+        $this->assertTrue($this->messages->deleteMessageIfUnprotected($unverified));
+        $this->assertTrue($this->messages->deleteMessageIfUnprotected($plain));
     }
 
     public function testTheIntakeBudgetCountsOneBoxOneSenderAndOneDay(): void

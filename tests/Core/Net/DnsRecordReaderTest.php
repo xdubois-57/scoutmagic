@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Core\Net;
 
+use Core\Net\BoundedDnsClient;
 use Core\Net\DnsRecordReader;
 use PHPUnit\Framework\TestCase;
 
@@ -53,13 +54,12 @@ final class DnsRecordReaderTest extends TestCase
     }
 
     /**
-     * `dns_get_record()` takes no timeout: it obeys the system resolver,
-     * which on an unreachable network sits for ten seconds per type. Seven
-     * types would outlive the request a sender allows twenty seconds for.
+     * The host is the sender's to choose, and so is whether its servers
+     * answer: seven silent types must not add up.
      */
     public function testASlowResolverCostsTheLastTypesRatherThanTheRequest(): void
     {
-        // A budget of a few milliseconds rather than the real eight
+        // A budget of a few milliseconds rather than the real five
         // seconds: what is under test is that the walk stops, not how long
         // it is willing to wait.
         $reader = new SlowDnsReader(0.02);
@@ -75,6 +75,53 @@ final class DnsRecordReaderTest extends TestCase
         // Named rather than omitted, or the reader of the archive cannot
         // tell a skipped type from a type with nothing in it.
         $this->assertArrayHasKey('SOA', $snapshot['records']);
+    }
+
+    /** Issue #2040: the deadline is given to every question, not only checked between two. */
+    public function testEachQuestionCarriesADeadlineNoLaterThanTheBudget(): void
+    {
+        $reader = new class (30.0) extends DnsRecordReader {
+            /** @var list<float> */
+            public array $allowed = [];
+
+            protected function query(string $host, int $type, float $deadline): array|false
+            {
+                $this->allowed[] = $deadline - microtime(true);
+
+                return [];
+            }
+        };
+        $reader->read('unite.example.be', new \DateTimeImmutable(self::NOW));
+
+        $this->assertCount(count(DnsRecordReader::TYPES), $reader->allowed);
+        $this->assertLessThanOrEqual(DnsRecordReader::TYPE_SECONDS, max($reader->allowed));
+    }
+
+    /** A real socket that nobody answers: the snapshot ends all the same. */
+    public function testAServerThatNeverAnswersEndsAtTheBudget(): void
+    {
+        $silent = stream_socket_server('udp://127.0.0.1:0', $code, $message, STREAM_SERVER_BIND);
+        $this->assertNotFalse($silent);
+        $address = (string) stream_socket_get_name($silent, false);
+        $started = microtime(true);
+
+        $snapshot = (new DnsRecordReader(0.3, new BoundedDnsClient([$address])))
+            ->read('unite.example.be', new \DateTimeImmutable(self::NOW));
+
+        $this->assertLessThan(1.5, microtime(true) - $started);
+        $this->assertSame(DnsRecordReader::STATUS_FAILED, $snapshot['records']['A']['status']);
+        $this->assertSame(DnsRecordReader::STATUS_SKIPPED, $snapshot['records']['SOA']['status']);
+        $this->assertStringContainsString('DNS non lu', DnsRecordReader::asText($snapshot));
+        fclose($silent);
+    }
+
+    public function testAZoneThatAnsweredIsNotSaidUnread(): void
+    {
+        $text = DnsRecordReader::asText(
+            (new ScriptedDnsReader([DNS_A => false]))->read('unite.example.be', new \DateTimeImmutable(self::NOW))
+        );
+
+        $this->assertStringNotContainsString('DNS non lu', $text);
     }
 
     public function testOneTypeCannotContributeAWholeZone(): void
@@ -104,7 +151,7 @@ final class DnsRecordReaderTest extends TestCase
         $this->assertStringContainsString('aucun enregistrement de ce type', $text);
         $this->assertStringContainsString('la résolution a échoué', $text);
         // The whole reason the snapshot exists, said in the file itself.
-        $this->assertStringContainsString('moment où le ticket est arrivé', $text);
+        $this->assertStringContainsString('peu après l\'arrivée du', $text);
     }
 
     /**
@@ -131,7 +178,7 @@ final class SlowDnsReader extends DnsRecordReader
         parent::__construct($budget);
     }
 
-    protected function query(string $host, int $type): array|false
+    protected function query(string $host, int $type, float $deadline): array|false
     {
         // The first type answers at once; the second spends the budget, so
         // everything after it must be reported as skipped rather than

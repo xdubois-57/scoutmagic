@@ -10,6 +10,8 @@ namespace Modules\SupportDashboard\Task;
 
 use Core\Net\DnsRecordReader;
 use Core\Net\DomainName;
+use Core\Scheduler\SchedulerRepository;
+use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
 use Modules\SupportDashboard\Repository\SupportInstallationRepository;
@@ -19,17 +21,19 @@ use Modules\SupportDashboard\Repository\SupportTicketRepository;
  * Reads one ticket's installation zone, out of the request that filed it
  * (`support_dashboard`/`snapshot_ticket_dns`, one-shot, issue #198).
  *
- * **Why it is not done inline any more.** `dns_get_record()` takes no
- * timeout: it obeys the system resolver, which on a name whose
- * authoritative servers drop packets sits for seconds per type and cannot
- * be interrupted from PHP. `DnsRecordReader`'s budget bounds the walk
- * between types and nothing at all once a query is in flight, so an
- * installation whose `instance_url` points at such a name held the intake
- * worker on every ticket it sent. Making the resolver cancellable means an
- * async DNS library — a production dependency this project has for nothing
- * else on the network. Moving the read out of the request removes the
- * class of problem instead of shrinking it, and costs a dependency of
- * zero.
+ * **Why it is not done inline.** The zone is served by whoever the
+ * installation's `instance_url` names, and one whose servers drop packets
+ * takes the reader's whole budget. A sender must not wait for that, nor
+ * hold the intake worker with it.
+ *
+ * **And why it is bounded here too** (issue #2040). A ticket needs no
+ * account and names the zone to read, so a pass that read them all would
+ * be held for as long as the senders like. One reading ends at the
+ * reader's deadline ({@see DnsRecordReader::BUDGET_SECONDS}), a pass makes
+ * {@see self::MAX_READS_PER_MINUTE} of them, an hour
+ * {@see self::MAX_READS_PER_HOUR}, every sender together. The others wait
+ * for a later pass, and one that waited too long is given up and says so
+ * on the ticket.
  *
  * **What it costs is the word « immediately », and that word was never
  * load-bearing.** The point of reading at intake rather than at reading
@@ -56,6 +60,24 @@ class SnapshotTicketDnsHandler implements TaskHandlerInterface
      * snapshot less contemporary for no gain.
      */
     public const DELAY_SECONDS = 0;
+
+    /**
+     * Readings in one minute, every sender together: what one pass of the
+     * scheduler makes, about fifteen seconds of it at worst.
+     */
+    public const MAX_READS_PER_MINUTE = 3;
+
+    /** Readings in one hour, every sender together. */
+    public const MAX_READS_PER_HOUR = 30;
+
+    /** How long a reading over either limit waits before it asks again. */
+    public const DEFER_SECONDS = 300;
+
+    /**
+     * How old a ticket may be when its zone is read. Past it the reading
+     * no longer says how the zone stood when the ticket arrived.
+     */
+    public const MAX_WAIT_SECONDS = 3 * 3600;
 
     public function __construct(
         /**
@@ -85,7 +107,8 @@ class SnapshotTicketDnsHandler implements TaskHandlerInterface
      * @param array<string, mixed> $payload {reference: the ticket's own
      *   `SUP-` reference — the ticket is looked up again rather than
      *   carried, because between the queueing and the pass it may have
-     *   been purged}
+     *   been purged; host: on a reading that was put off, the zone it was
+     *   to read, so that a later report cannot change it}
      */
     public function handle(array $payload, TaskContext $context): void
     {
@@ -100,15 +123,15 @@ class SnapshotTicketDnsHandler implements TaskHandlerInterface
 
         try {
             $target = $tickets->findDnsTarget($reference);
-            if ($target === null || $target['dns_read_at'] !== null) {
-                // Purged, or already read: both are ordinary, and neither
+            if ($target === null || $target['has_snapshot']) {
+                // Purged, already read or given up: all are ordinary, and neither
                 // is worth a journal entry on a receiver whose journal is
                 // read to find out what went wrong.
                 return;
             }
 
             $installation = $installations->findById($target['installation_id']);
-            $host = DomainName::hostOf((string) ($installation['instance_url'] ?? ''));
+            $host = DomainName::hostOf((string) ($payload['host'] ?? $installation['instance_url'] ?? ''));
 
             if ($host === null) {
                 $context->journal->log(
@@ -122,6 +145,20 @@ class SnapshotTicketDnsHandler implements TaskHandlerInterface
                 return;
             }
 
+            $now = new \DateTimeImmutable();
+            $oldest = $now->modify('-' . self::MAX_WAIT_SECONDS . ' seconds')->format('Y-m-d H:i:s');
+            if ($target['created_at'] < $oldest) {
+                self::giveUp($reference, $host, $tickets, $context);
+
+                return;
+            }
+            if (!self::mayRead($tickets, $now)) {
+                self::defer($reference, $host, $context);
+
+                return;
+            }
+
+            $tickets->markDnsReadStarted($reference, $now);
             $tickets->recordDnsSnapshot(
                 $reference,
                 ($this->dns ?? new DnsRecordReader())->read($host, new \DateTimeImmutable()),
@@ -139,5 +176,40 @@ class SnapshotTicketDnsHandler implements TaskHandlerInterface
                 ['ticket_reference' => $reference, 'exception' => $e::class]
             );
         }
+    }
+
+    /** Whether one more zone may be read now, under both limits. */
+    private static function mayRead(SupportTicketRepository $tickets, \DateTimeImmutable $now): bool
+    {
+        return $tickets->countDnsReadsSince($now->modify('-1 minute')) < self::MAX_READS_PER_MINUTE
+            && $tickets->countDnsReadsSince($now->modify('-1 hour')) < self::MAX_READS_PER_HOUR;
+    }
+
+    private static function defer(string $reference, string $host, TaskContext $context): void
+    {
+        (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))->scheduleAfter(
+            'support_dashboard',
+            self::TASK_KEY,
+            self::DEFER_SECONDS,
+            ['reference' => $reference, 'host' => $host],
+            $reference
+        );
+    }
+
+    /** The ticket keeps a snapshot that says it was not read, and stays usable. */
+    private static function giveUp(
+        string $reference,
+        string $host,
+        SupportTicketRepository $tickets,
+        TaskContext $context
+    ): void {
+        $tickets->recordDnsSnapshot($reference, DnsRecordReader::notRead($host, new \DateTimeImmutable()), null);
+        $context->journal->log(
+            'support_dashboard',
+            'support_ticket_dns_skipped',
+            'info',
+            'DNS non lu : le relevé de ce ticket a attendu trop longtemps',
+            ['ticket_reference' => $reference]
+        );
     }
 }

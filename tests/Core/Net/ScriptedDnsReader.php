@@ -33,7 +33,7 @@ class ScriptedDnsReader extends DnsRecordReader
         parent::__construct();
     }
 
-    protected function query(string $host, int $type): array|false
+    protected function query(string $host, int $type, float $deadline): array|false
     {
         $this->asked[] = [$host, $type];
 

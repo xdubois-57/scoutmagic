@@ -6,6 +6,7 @@ namespace Tests\Modules\InboundMail\Service;
 
 use Core\Config\SettingRepository;
 use Core\Config\SettingService;
+use Core\File\EncryptedFileStorageService;
 use Core\File\FileRepository;
 use Core\Security\EncryptionService;
 use Modules\InboundMail\Api\HoldsAttachmentFiles;
@@ -15,6 +16,7 @@ use Modules\InboundMail\Api\MessageConsumerInterface;
 use Modules\InboundMail\Repository\InboundMessageRepository;
 use Modules\InboundMail\Service\MessageConsumerRegistry;
 use Modules\InboundMail\Service\StorageQuotaService;
+use Modules\InboundMail\Service\StoredMessageRemover;
 use Modules\InboundMail\Task\PurgeUnlinkedMessagesHandler;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
@@ -36,6 +38,7 @@ class RetentionAndQuotaTest extends TestCase
     private InboundMessageRepository $messages;
     private PurgeUnlinkedMessagesHandler $purge;
     private \DateTimeImmutable $now;
+    private ?string $storagePath = null;
 
     protected function setUp(): void
     {
@@ -48,6 +51,15 @@ class RetentionAndQuotaTest extends TestCase
         );
         $this->purge = new PurgeUnlinkedMessagesHandler();
         $this->now = new \DateTimeImmutable('2027-07-12 10:00:00');
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->storagePath !== null) {
+            array_map('unlink', glob($this->storagePath . '/inbound_mail/*') ?: []);
+            @rmdir($this->storagePath . '/inbound_mail');
+            @rmdir($this->storagePath);
+        }
     }
 
     // ── The retention (D1) ──────────────────────────────────────────────
@@ -67,20 +79,6 @@ class RetentionAndQuotaTest extends TestCase
     {
         $id = $this->storeMessage('old@example.be', '-5 years');
         $this->messages->addLink($id, 'rental', 'LOC-1', LinkOrigin::REFERENCE);
-
-        $this->assertSame(0, $this->runPurge());
-        $this->assertNotNull($this->messages->findAnyForAnalysis($id));
-    }
-
-    public function testAPropositionStillStandingProtectsTheMessage(): void
-    {
-        $id = $this->storeMessage('old@example.be', '-5 years');
-        $this->messages->addCandidate($id, 'camps', new MessageCandidate(
-            'camp-3',
-            'Un séjour',
-            'sender_window',
-            'Parce que.'
-        ));
 
         $this->assertSame(0, $this->runPurge());
         $this->assertNotNull($this->messages->findAnyForAnalysis($id));
@@ -131,11 +129,57 @@ class RetentionAndQuotaTest extends TestCase
     {
         $id = $this->storeMessage('old@example.be', '-100 days');
         $files = new FileRepository($this->pdo);
-        $fileId = $files->create('inbound_mail/a.pdf', 'a.pdf', 'application/pdf', 10, 'intendant', 'inbound_mail', null);
-        $this->messages->addAttachment($id, $fileId, 'a.pdf', 'application/pdf', 10, 'hash');
+        $storage = $this->fileStorage();
+        $alone = $storage->store('seul', 'application/pdf', 'a.pdf', 'inbound_mail', 'intendant', 'inbound_mail');
+        $shared = $storage->store('deux', 'application/pdf', 'b.pdf', 'inbound_mail', 'intendant', 'inbound_mail');
+        $path = fn(int $fileId): string => $this->storagePath . '/' . $files->findById($fileId)?->relativePath;
+        $alonePath = $path($alone);
+        $sharedPath = $path($shared);
+        // A standing proposition changes nothing to it (#2040).
+        $this->messages->addCandidate($id, 'finance', new MessageCandidate('account-1', 'C', 'iban', 'x'));
+        $this->messages->addAttachment($id, $alone, 'a.pdf', 'application/pdf', 10, 'hash');
+        $this->messages->addAttachment($id, $shared, 'b.pdf', 'application/pdf', 10, 'hash2');
+        $recent = $this->storeMessage('recent@example.be', '-1 day');
+        $this->messages->addAttachment($recent, $shared, 'b.pdf', 'application/pdf', 10, 'hash2');
+        $this->assertFileExists($alonePath);
 
         $this->assertSame(1, $this->runPurge());
-        $this->assertNull($files->findById($fileId));
+        $this->assertNull($files->findById($alone));
+        // The bytes too, not only the row that named them.
+        $this->assertFileDoesNotExist($alonePath);
+        $this->assertNotNull($files->findById($shared));
+        $this->assertFileExists($sharedPath);
+    }
+
+    /**
+     * The purges list their messages, then delete them one by one: one that
+     * somebody files in between is kept.
+     */
+    public function testAMessageFiledAfterThePurgeListedItIsKept(): void
+    {
+        $confirmed = $this->storeMessage('confirmed@example.be', '-100 days');
+        $automatic = $this->storeMessage('automatic@example.be', '-100 days');
+        $proposed = $this->storeMessage('proposed@example.be', '-100 days');
+        $this->messages->addCandidate($proposed, 'finance', new MessageCandidate('account-1', 'C', 'iban', 'x'));
+        $this->judge($confirmed, verified: false);
+        $this->judge($automatic, verified: false);
+        $this->judge($proposed, verified: true);
+        $listed = $this->messages->findPurgeableMessageIds($this->now, 90, 10);
+        $this->assertCount(3, $listed);
+        $this->messages->addLink($confirmed, 'finance', 'account-1', LinkOrigin::MANUAL, 0, 7);
+        $this->messages->addLink($automatic, 'finance', 'account-1', LinkOrigin::SENDER);
+        $remover = new StoredMessageRemover($this->messages, $this->fileStorage());
+
+        $this->assertFalse($remover->removeUnprotected($confirmed));
+        $this->assertNotNull($this->messages->findAnyForAnalysis($confirmed));
+        $this->assertTrue($remover->removeUnprotected($automatic), 'an unverified sender files nothing');
+        $this->assertTrue($remover->removeUnprotected($proposed));
+        $this->assertFalse($remover->removeUnprotected($proposed), 'already gone');
+
+        $verified = $this->storeMessage('verified@example.be', '-100 days');
+        $this->judge($verified, verified: true);
+        $this->messages->addLink($verified, 'finance', 'account-1', LinkOrigin::SENDER);
+        $this->assertFalse($remover->removeUnprotected($verified));
     }
 
     public function testAReclassifiedFileOutlivesTheMessageItArrivedIn(): void
@@ -192,16 +236,36 @@ class RetentionAndQuotaTest extends TestCase
         $this->assertSame(2, $this->runPurge());
     }
 
-    public function testAVerifiedSendersFilingAndPropositionStillProtect(): void
+    public function testAVerifiedSendersFilingStillProtects(): void
     {
         $linked = $this->storeMessage('linked@example.be', '-100 days');
         $this->messages->addLink($linked, 'finance', 'account-1', LinkOrigin::SENDER);
-        $proposed = $this->storeMessage('proposed@example.be', '-100 days');
-        $this->messages->addCandidate($proposed, 'finance', new MessageCandidate('account-1', 'C', 'iban', 'x'));
         $this->judge($linked, verified: true);
-        $this->judge($proposed, verified: true);
 
         $this->assertSame(0, $this->runPurge());
+    }
+
+    /**
+     * Issue #2040: « verified » is what any free mailbox gets, and a module
+     * proposes on what the sender wrote. Only its confirmation protects.
+     */
+    public function testAPropositionNobodyConfirmedProtectsNothingWhoeverSentIt(): void
+    {
+        $waiting = $this->storeMessage('waiting@example.be', '-100 days');
+        $confirmed = $this->storeMessage('confirmed@example.be', '-100 days');
+        $legacy = $this->storeMessage('legacy@example.be', '-100 days');
+        foreach ([$waiting, $confirmed, $legacy] as $id) {
+            $this->messages->addCandidate($id, 'finance', new MessageCandidate('account-1', 'C', 'iban', 'x'));
+        }
+        $this->judge($waiting, verified: true);
+        $this->judge($confirmed, verified: true);
+        // What confirming a proposition writes: a link, made by a person.
+        $this->messages->addLink($confirmed, 'finance', 'account-1', LinkOrigin::MANUAL, 0, 7);
+
+        $this->assertSame(2, $this->runPurge());
+        $this->assertNull($this->messages->findAnyForAnalysis($waiting));
+        $this->assertNull($this->messages->findAnyForAnalysis($legacy));
+        $this->assertNotNull($this->messages->findAnyForAnalysis($confirmed));
     }
 
     /** A person's decision, and the site's own signed reply address, hold. */
@@ -267,6 +331,25 @@ class RetentionAndQuotaTest extends TestCase
             $id = $this->storeHeavy('flood' . $fileId . '@example.be', '-10 days', 0.6, $fileId);
             $this->messages->addLink($id, 'finance', 'account-1', LinkOrigin::SENDER);
             $this->judge($id, verified: false);
+            $flood[] = $id;
+        }
+
+        $deleted = $this->emergencyPurge($this->quotaWith('1'));
+
+        $this->assertNotContains($legitimate, $deleted);
+        $this->assertNotSame([], $deleted);
+        $this->assertSame([], array_diff($deleted, $flood));
+    }
+
+    /** Issue #2040: the same flood from a verified sender, proposed by Finance. */
+    public function testTheEmergencyPurgeTakesAVerifiedProposedFloodBeforeTheUnitsOwnMail(): void
+    {
+        $legitimate = $this->storeHeavy('unit@example.be', '-20 days', 0.3, 1);
+        $flood = [];
+        foreach ([2, 3, 4] as $fileId) {
+            $id = $this->storeHeavy('flood' . $fileId . '@example.be', '-10 days', 0.6, $fileId);
+            $this->messages->addCandidate($id, 'finance', new MessageCandidate('account-1', 'C', 'iban', 'x'));
+            $this->judge($id, verified: true);
             $flood[] = $id;
         }
 
@@ -738,9 +821,23 @@ class RetentionAndQuotaTest extends TestCase
         return $registry;
     }
 
+    private function fileStorage(): EncryptedFileStorageService
+    {
+        $this->storagePath ??= sys_get_temp_dir() . '/inbound-retention-' . bin2hex(random_bytes(6));
+        if (!is_dir($this->storagePath)) {
+            mkdir($this->storagePath, 0777, true);
+        }
+
+        return new EncryptedFileStorageService(
+            new FileRepository($this->pdo),
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32)),
+            $this->storagePath
+        );
+    }
+
     private function runPurge(?\DateTimeImmutable $at = null): int
     {
-        return $this->purge->purge($this->messages, new FileRepository($this->pdo), 90, $at ?? $this->now);
+        return $this->purge->purge($this->messages, $this->fileStorage(), 90, $at ?? $this->now);
     }
 
     // ── The task as the scheduler actually runs it ──────────────────────

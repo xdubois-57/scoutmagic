@@ -12177,9 +12177,8 @@ if ($isEnabled('support_dashboard')) {
                 $notificationService,
                 // The zone of the reporting installation, read on the next
                 // scheduler pass rather than in this request (issue #198):
-                // `dns_get_record()` cannot be interrupted, so one
-                // unreachable authoritative server used to hold the intake
-                // worker. A minute later is still « as the ticket
+                // an unreachable authoritative server must not hold the
+                // intake worker. A minute later is still « as the ticket
                 // arrived » against the days a ticket waits to be read.
                 $schedulerService
             ),

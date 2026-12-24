@@ -2194,24 +2194,28 @@ class InboundMessageRepository
     /**
      * What still protects the `m` row from both purges (issue #1912): an
      * association a person made, or one the site's own signed reply address
-     * made; for a verified sender, any association or standing proposition.
+     * made; for a verified sender, any association.
      *
      * For an unverified sender nothing automatic protects. Anybody can make
-     * a module file or propose their mail, and a flood so « filed » was
-     * never purged: each full quota then took the unit's own unfiled mail
-     * instead.
+     * a module file their mail, and a flood so « filed » was never purged:
+     * each full quota then took the unit's own unfiled mail instead.
+     *
+     * **A proposition is not an association, and protects nothing** (issue
+     * #2040), whoever sent the message. « Verified » only says that the
+     * receiving server vouches for the domain, which a free mailbox gets
+     * too: a receipt quoting the unit's IBAN was enough to be proposed, and
+     * so kept for ever. Confirming a proposition makes an association, in
+     * the name of whoever confirmed it, and that one protects.
      */
     private const UNPROTECTED_SQL = "NOT EXISTS (
                     SELECT 1 FROM inbound_message_links l
                      WHERE l.message_id = m.id
-                       AND (l.created_by_user_account_id IS NOT NULL
-                            OR l.link_origin IN ('manual', 'reply_address')
-                            OR NOT " . self::UNVERIFIED_SQL . ")
-                )
-                AND (" . self::UNVERIFIED_SQL . " OR NOT EXISTS (
-                        SELECT 1 FROM inbound_message_candidates c
-                         WHERE c.message_id = m.id AND c.dismissed_at IS NULL
-                    ))";
+                       AND (" . self::DECIDED_LINK_SQL . ' OR NOT ' . self::UNVERIFIED_SQL . ')
+                )';
+
+    /** True, on the `l` row, for an association a person or a signed reply address made. */
+    private const DECIDED_LINK_SQL = "(l.created_by_user_account_id IS NOT NULL
+                            OR l.link_origin IN ('manual', 'reply_address'))";
 
     /**
      * The messages nothing protects (`UNPROTECTED_SQL`), old enough to go.
@@ -2234,10 +2238,8 @@ class InboundMessageRepository
      * nothing here: it waits for its date rather than being judged without
      * one.
      *
-     * A proposition somebody set aside protects nothing (A3): `dismissed_at`
-     * is a decision that this message is not that module's business, and
-     * treating it as a reason to keep the message would make "écarter" mean
-     * the opposite of what it says. `inbound_message_dismissals` — a chief
+     * No proposition protects anything, standing or set aside (A3, issue
+     * #2040): only an association does. `inbound_message_dismissals` — a chief
      * setting the whole MESSAGE aside (#174) — is absent from this query
      * for exactly the same reason, and its absence is deliberate rather
      * than an omission: a chief tidying their list must not be silently
@@ -2422,6 +2424,41 @@ class InboundMessageRepository
             }
 
             return $this->deleteMessage($messageId);
+        });
+    }
+
+    /**
+     * Delete a message only if nothing protects it (`UNPROTECTED_SQL`)
+     * when the delete runs — what both purges use.
+     *
+     * They pick their messages first and delete them one by one after, and
+     * a proposition confirmed in between has already been answered « message
+     * rattaché ». The lock and the locking read are those of
+     * `deleteMessageIfUnclaimed()`, for the same reasons; the rule differs,
+     * because a standing proposition does not stop a purge (issue #2040).
+     */
+    public function deleteMessageIfUnprotected(int $messageId): bool
+    {
+        $forUpdate = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+
+        return TransactionScope::run($this->pdo, function () use ($messageId, $forUpdate): bool {
+            $lock = $this->pdo->prepare(
+                'SELECT CASE WHEN ' . self::UNVERIFIED_SQL . ' THEN 1 ELSE 0 END
+                   FROM inbound_messages m WHERE m.id = ?' . $forUpdate
+            );
+            $lock->execute([$messageId]);
+            $unverified = $lock->fetchColumn();
+            if ($unverified === false) {
+                return false;
+            }
+
+            $links = $this->pdo->prepare(
+                'SELECT COUNT(*) FROM inbound_message_links l WHERE l.message_id = ?'
+                . ((int) $unverified === 1 ? ' AND ' . self::DECIDED_LINK_SQL : '') . $forUpdate
+            );
+            $links->execute([$messageId]);
+
+            return (int) $links->fetchColumn() === 0 && $this->deleteMessage($messageId);
         });
     }
 

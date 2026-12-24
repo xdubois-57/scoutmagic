@@ -129,9 +129,9 @@ final class TicketDossierBuilder
             // corrected it by the time anybody opens this file.
             $dns = is_array($ticket['dns_snapshot'] ?? null) ? $ticket['dns_snapshot'] : [];
             if ($dns === []) {
-                $missing[] = 'Le relevé DNS au moment du ticket : ce ticket est antérieur à ce '
-                    . 'relevé, l\'installation n\'avait pas d\'URL exploitable, ou le résolveur '
-                    . 'n\'a pas répondu.';
+                $missing[] = 'Le relevé DNS au moment du ticket (DNS non lu) : ce ticket est '
+                    . 'antérieur à ce relevé, l\'installation n\'avait pas d\'URL exploitable, ou '
+                    . 'le relevé attend encore son tour.';
             } else {
                 $zip->addFromString(self::DNS_ENTRY, DnsRecordReader::asText($dns));
             }
@@ -199,13 +199,14 @@ final class TicketDossierBuilder
             '        les deux côte à côte, et ce qui a bougé entre les deux',
             '  ' . self::PROBES_ENTRY . '    les sondes e-mail et leurs en-têtes',
             '  ' . self::DNS_ENTRY,
-            '        les enregistrements DNS relevés À L\'ARRIVÉE du ticket',
+            '        les enregistrements DNS relevés PEU APRÈS l\'arrivée du ticket',
             '  ' . self::WHOIS_ENTRY,
             '        la réponse du registre sur le domaine, telle quelle',
             '  ' . self::ARCHIVE_ENTRY,
             '        l\'archive que l\'installation a transmise, telle quelle',
             '',
-            'Le relevé DNS date du moment où le ticket est arrivé, et c\'est tout son intérêt :',
+            'Le relevé DNS est fait peu après l\'arrivée du ticket (dans la minute, et trois',
+            'heures au plus si beaucoup de tickets arrivent), et c\'est tout son intérêt :',
             'la moitié des « le site ne répond plus » et des « les e-mails n\'arrivent pas » est',
             'un enregistrement que la personne a corrigé avant qu\'on lise son ticket.',
             '',

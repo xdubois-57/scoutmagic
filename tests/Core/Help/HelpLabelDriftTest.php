@@ -98,7 +98,6 @@ final class HelpLabelDriftTest extends TestCase
         // Reported speech: what a banner, a reminder or a person says.
         'bannieres' => ['pensez à vos fiches médicales'],
         'config-calendrier' => ['votre activité a lieu demain'],
-        'courrier-orienter' => ['ce message ne concerne pas ce module'],
         'departs' => ['ne se réinscrit pas', 'décocher'],
         'publier-une-actualite' => ['membres liés au compte'],
         'reponses-au-formulaire' => ['qui peut consulter les réponses'],

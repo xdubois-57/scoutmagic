@@ -43,6 +43,7 @@ class SendPathResolvesNothingTest extends TestCase
         // concrete resolver has to be named on its own.
         'DnsMxLookup',
         'DnsRecordReader',
+        'BoundedDnsClient',
         'DnsVerifier',
         'ResolveMailboxProvidersHandler',
     ];

@@ -54,12 +54,12 @@ sans attendre le prochain passage. Un seul relevé à la fois.
 Deux réglages, dans *Configuration > Réglages* :
 
 - **Conservation du courrier sans association** (90 jours par défaut) —
-  un message qu'aucun module ne rattache et sur lequel aucune
-  proposition ne subsiste est ensuite supprimé, pièces jointes
-  comprises. Le délai se compte depuis la réception du message par le
+  un message que rien ne rattache est ensuite supprimé, pièces jointes
+  comprises. Une proposition qui attend **ne le retient pas** :
+  confirmez-la. Le délai se compte depuis la réception du message par le
   site, pas depuis la date écrite par l'expéditeur. Quand l'expéditeur
-  **n'est pas vérifié**, un classement ou une proposition faits tout
-  seuls ne retiennent pas le message : seul un rattachement fait par une
+  **n'est pas vérifié**, un classement fait tout seul ne retient pas
+  non plus le message : seul un rattachement fait par une
   personne (ou une réponse à l'adresse signée d'un e-mail du site) le
   garde. Un message dont une pièce jointe sert encore à un camp ou à une
   réservation est toujours conservé.

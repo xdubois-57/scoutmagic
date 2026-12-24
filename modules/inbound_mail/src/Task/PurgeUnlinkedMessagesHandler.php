@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\InboundMail\Task;
 
 use Core\Config\SettingService;
+use Core\File\EncryptedFileStorageService;
 use Core\File\FileRepository;
 use Core\Journal\JournalService;
 use Core\Scheduler\SchedulerRepository;
@@ -18,6 +19,7 @@ use Core\Scheduler\TaskHandlerInterface;
 use Modules\InboundMail\Repository\InboundMessageRepository;
 use Modules\InboundMail\Service\MessageConsumerRegistry;
 use Modules\InboundMail\Service\PurgeGuard;
+use Modules\InboundMail\Service\StoredMessageRemover;
 
 /**
  * The retention that makes storing everything defensible.
@@ -29,13 +31,13 @@ use Modules\InboundMail\Service\PurgeGuard;
  *
  * **What protects a message, exactly**
  * (`InboundMessageRepository::UNPROTECTED_SQL`, issue #1912): an
- * association, or a proposition still standing — except that for a received
- * message whose sender nobody vouched for, only an association a person or a
- * signed reply address made counts, and a message one of whose files a
- * module still uses is kept (`Service\PurgeGuard`). A proposition somebody set aside protects
- * nothing (A3) — `dismissed_at` records a decision that this message is not
- * that module's business, and treating it as a reason to keep the message
- * would make « écarter » mean the opposite of what it says.
+ * association — except that for a received message whose sender nobody
+ * vouched for, only an association a person or a signed reply address made
+ * counts, and a message one of whose files a module still uses is kept
+ * (`Service\PurgeGuard`). A proposition protects nothing, whoever sent the
+ * message and whether it still waits or was set aside (issue #2040): a
+ * module makes one on its own, from what the sender wrote. Confirming it
+ * makes an association, and that is what keeps the message.
  *
  * **The clock runs from the message's own date, not from when it was
  * detached.** A message from 2024 that somebody detaches today does not
@@ -97,7 +99,14 @@ class PurgeUnlinkedMessagesHandler implements TaskHandlerInterface
         $pdo = $context->connection->getPdo();
         $settings = new SettingService(new \Core\Config\SettingRepository($pdo));
         $messages = new InboundMessageRepository($pdo, $context->encryption);
-        $files = new FileRepository($pdo);
+        // The storage service and not the file repository: the latter only
+        // removes the `files` row, and the bytes of every purged message
+        // stayed on the disk with nothing left to name them.
+        $files = new EncryptedFileStorageService(
+            new FileRepository($pdo),
+            $context->encryption,
+            $context->storagePath
+        );
 
         $purged = $this->purge($messages, $files, $this->retentionDays($settings), new \DateTimeImmutable());
 
@@ -128,7 +137,7 @@ class PurgeUnlinkedMessagesHandler implements TaskHandlerInterface
      */
     public function purge(
         InboundMessageRepository $messages,
-        ?FileRepository $files,
+        EncryptedFileStorageService $files,
         int $retentionDays,
         \DateTimeImmutable $now
     ): int {
@@ -137,6 +146,7 @@ class PurgeUnlinkedMessagesHandler implements TaskHandlerInterface
         // of the query, so the next page starts after them.
         $kept = 0;
         $guard = $this->consumers === null ? null : new PurgeGuard($messages, $this->consumers);
+        $remover = new StoredMessageRemover($messages, $files);
 
         // Every row dated before it is judged (issue #1534): retention goes
         // by `received_at`, and a row stored before that column existed
@@ -146,24 +156,12 @@ class PurgeUnlinkedMessagesHandler implements TaskHandlerInterface
         do {
             $page = $messages->findPurgeableMessageIds($now, $retentionDays, self::BATCH_SIZE, $kept);
             foreach ($page as $messageId) {
-                // Read the files BEFORE the delete: the attachment rows are
-                // what names them, and they go with the message.
-                $fileIds = $messages->findFileIdsForMessage($messageId);
-
-                if (($guard !== null && !$guard->mayPurge($messageId, $fileIds))
-                    || !$messages->deleteMessage($messageId)
+                if (($guard !== null
+                        && !$guard->mayPurge($messageId, $messages->findFileIdsForMessage($messageId)))
+                    || !$remover->removeUnprotected($messageId)
                 ) {
                     $kept++;
                     continue;
-                }
-
-                foreach (array_unique($fileIds) as $fileId) {
-                    // Another message may have deduplicated onto the same
-                    // bytes; the count is live, so it is asked after the
-                    // rows are gone.
-                    if ($messages->countAttachmentsForFile($fileId) === 0) {
-                        $files?->delete($fileId);
-                    }
                 }
 
                 if (++$purged >= self::BATCH_SIZE) {

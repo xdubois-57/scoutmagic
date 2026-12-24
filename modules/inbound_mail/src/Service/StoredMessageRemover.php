@@ -13,8 +13,8 @@ use Modules\InboundMail\Repository\InboundMessageRepository;
 
 /**
  * Removes one stored message, and every file of it no other message still
- * holds — the quota's emergency purge and a chef d'unité's « Supprimer ce
- * message » (issue #1534) go through this one place.
+ * holds — both purges and a chef d'unité's « Supprimer ce message » (issue
+ * #1534) go through this one place.
  *
  * **The storage service removes the files, not the repository.** The file
  * repository's delete() removes the `files` row and nothing else, so a
@@ -31,13 +31,17 @@ final class StoredMessageRemover
     ) {
     }
 
-    /** Whether the message existed and is now gone. */
-    public function remove(int $messageId): bool
+    /**
+     * What both purges remove a message with: only if nothing protects it
+     * when the delete runs, whatever the list they are working through said
+     * (`InboundMessageRepository::deleteMessageIfUnprotected()`).
+     */
+    public function removeUnprotected(int $messageId): bool
     {
         // Read BEFORE the delete: the attachment rows are what names the
         // files, and they go with the message.
         $fileIds = $this->messages->findFileIdsForMessage($messageId);
-        if (!$this->messages->deleteMessage($messageId)) {
+        if (!$this->messages->deleteMessageIfUnprotected($messageId)) {
             return false;
         }
         $this->releaseFiles($fileIds, $messageId);
