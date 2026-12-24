@@ -609,4 +609,14 @@ final class RentalTransferReconcileTest extends TestCase
 
         $this->assertNull($this->payments->announcedCents($this->reload($booking->id)));
     }
+
+    /** The last SENT, not the last generated: a document sent later says what the renter owes now. */
+    public function testTheLastDocumentSentCountsWhateverTheOrderTheyWereGeneratedIn(): void
+    {
+        [$booking] = $this->bookingWithReceivable(false);
+        RentalTestHelper::sendToTheRenter($this->pdo, $booking->id, 10000, null, '2027-01-12 09:00:00', 'invoice');
+        RentalTestHelper::sendToTheRenter($this->pdo, $booking->id, 1000000, null, '2027-01-11 09:00:00');
+
+        $this->assertSame(10000, $this->payments->announcedCents($this->reload($booking->id)));
+    }
 }

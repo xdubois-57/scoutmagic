@@ -456,8 +456,8 @@ class RentalPaymentRepository
 
     /**
      * The last document that told the renter what they owe — a contract, an
-     * invoice or a supplementary invoice, the most recently generated of
-     * those sent — with what it printed; null while none was sent (issue
+     * invoice or a supplementary invoice, the most recently sent, whenever it
+     * was generated — with what it printed; null while none was sent (issue
      * #2037). One replaced since still counts: it is what the renter holds
      * until another is sent. A replacement contract counts once its
      * modification is applied, never while it waits or once it is cancelled:
@@ -474,7 +474,7 @@ class RentalPaymentRepository
               WHERE d.booking_id = ? AND d.sent_at IS NOT NULL
                 AND d.document_type IN ('contract', 'invoice', 'supplementary_invoice')
                 AND (d.modification_id IS NULL OR m.status = 'applied')
-              ORDER BY d.id DESC LIMIT 1"
+              ORDER BY d.sent_at DESC, d.id DESC LIMIT 1"
         );
         $stmt->execute([$bookingId]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);

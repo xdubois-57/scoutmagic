@@ -10052,7 +10052,11 @@ class RentalManagementControllerTest extends TestCase
         $booking = $this->createBooking();
         $sent = 0;
         $transport = $this->createStub(\Core\Mail\MailService::class);
-        $transport->method('send')->willReturnCallback(static function () use (&$sent): void {
+        $transportFails = true;
+        $transport->method('send')->willReturnCallback(static function () use (&$sent, &$transportFails): void {
+            if ($transportFails) {
+                throw new \Core\Mail\MailException('SMTP 421');
+            }
             $sent++;
         });
         (new \ReflectionProperty(RentalManagementController::class, 'mailService'))->setValue(
@@ -10070,7 +10074,14 @@ class RentalManagementControllerTest extends TestCase
             'booking_id' => (string) $booking->id,
         ]);
         $limit = \Modules\Rental\Service\RentalBookingMailService::MAX_TRACKING_LINKS_PER_HOUR;
-        for ($i = 0; $i < $limit; $i++) {
+        // The e-mail failed: the manager is sent to « Renvoyer », which does not
+        // kill the link again, never to another regeneration.
+        $click();
+        $failed = (string) (\Core\Http\FlashMessage::get()['message'] ?? '');
+        $this->assertStringContainsString('« Renvoyer »', $failed);
+        $this->assertStringContainsString('sans régénérer le lien', $failed);
+        $transportFails = false;
+        for ($i = 1; $i < $limit; $i++) {
             $click();
             $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
         }
@@ -10082,7 +10093,12 @@ class RentalManagementControllerTest extends TestCase
         $this->assertSame('error', $flash['type'] ?? null);
         $this->assertStringContainsString('Le lien actuel fonctionne toujours', (string) ($flash['message'] ?? ''));
         $this->assertSame($current, $this->bookingRepository->trackingTokenOf($booking->id));
-        $this->assertSame($limit, $sent);
+        $this->assertSame($limit - 1, $sent);
+        // The places are shared by the asset's managers: the journal says who used them.
+        $this->assertSame($limit, (int) $this->fetchScalar(
+            'SELECT COUNT(*) FROM event_log WHERE event_type = ? AND user_account_id = ?',
+            ['rental_tracking_token_regenerated', (int) \Core\Security\AuthSession::getUserAccountId()]
+        ));
     }
 
     public function testTheNewTokenIsNeverRenderedOnTheBookingPage(): void

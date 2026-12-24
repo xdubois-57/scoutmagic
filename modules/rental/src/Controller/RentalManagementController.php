@@ -2338,17 +2338,23 @@ class RentalManagementController extends AbstractController
             $sent = $this->mailService->replaceTrackingLink(
                 $booking,
                 $asset,
-                static fn(): string => $bookingService->regenerateTrackingToken($booking->id)
+                static fn(): string => $bookingService->regenerateTrackingToken(
+                    $booking->id,
+                    AuthSession::getUserAccountId()
+                )
             );
 
             // The old link is dead either way — a failed email must not be
-            // reported as though nothing had happened.
+            // reported as though nothing had happened. « Renvoyer » sends the
+            // new link again without replacing it, and so without using up
+            // another of the hour's few replacements (issue #2037).
             FlashMessage::set(
                 $sent ? 'success' : 'warning',
                 $sent
                     ? 'Nouveau lien de suivi envoyé au locataire. L\'ancien ne fonctionne plus.'
                     : "L'ancien lien ne fonctionne plus, mais l'email portant le nouveau n'a pas pu partir : "
-                        . 'régénérez-le à nouveau pour le renvoyer.'
+                        . 'utilisez « Renvoyer » sur cet email, dans l\'onglet « Messages », '
+                        . 'sans régénérer le lien.'
             );
         });
     }
