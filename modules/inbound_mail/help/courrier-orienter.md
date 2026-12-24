@@ -66,7 +66,7 @@ boîte d'origine. Les logos de signature sont écartés sans être signalés.
 ## Ce qui disparaît, et quand
 
 Un message rattaché suit la durée de vie de son dossier. Un message que
-**rien** ne rattache — ni association, ni proposition en attente — est
+**rien** ne rattache, même s'il porte une proposition en attente, est
 supprimé au terme du délai réglé dans *Configuration > Réglages* (90
 jours par défaut), compté depuis sa réception, pas depuis la date écrite
 par l'expéditeur. Détacher un vieux message ne lui rend pas ce

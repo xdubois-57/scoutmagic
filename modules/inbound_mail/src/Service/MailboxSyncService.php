@@ -1868,7 +1868,8 @@ class MailboxSyncService
             $this->quotaService?->handleOverQuota(
                 function (int $messageId) use ($guard): bool {
                     return $guard->mayPurge($messageId, $this->messageRepository->findFileIdsForMessage($messageId))
-                        && (new StoredMessageRemover($this->messageRepository, $this->fileStorage))->remove($messageId);
+                        && (new StoredMessageRemover($this->messageRepository, $this->fileStorage))
+                            ->removeUnprotected($messageId);
                 },
                 $now
             );

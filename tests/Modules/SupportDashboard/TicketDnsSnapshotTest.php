@@ -287,7 +287,7 @@ final class TicketDnsSnapshotTest extends TestCase
         $this->runQueuedSnapshot($dns);
         $this->assertNotSame([], $dns->asked(), 'the last reading of the hour is still made');
 
-        $this->ticketsReadAt('-30 minutes', 1);
+        // Thirty readings exactly: 29 of others, and the one just made.
         $late = new ScriptedDnsReader([]);
         $this->file(withScheduler: true);
         $this->runQueuedSnapshot($late);
@@ -297,9 +297,9 @@ final class TicketDnsSnapshotTest extends TestCase
     /** Given up after three hours, and the ticket says so and stays usable. */
     public function testAReadingThatWaitedTooLongIsGivenUpAndSaidSo(): void
     {
+        // Even with room for it: three hours on, the zone may have changed.
         $this->registerInstallation('https://unite.example.be');
         $this->file(withScheduler: true);
-        $this->ticketsReadAt('-10 seconds', SnapshotTicketDnsHandler::MAX_READS_PER_MINUTE);
         $this->pdo->prepare('UPDATE support_tickets SET created_at = ? WHERE dns_read_at IS NULL')
             ->execute([(new \DateTimeImmutable('-4 hours'))->format('Y-m-d H:i:s')]);
         $dns = new ScriptedDnsReader([]);
@@ -313,6 +313,13 @@ final class TicketDnsSnapshotTest extends TestCase
         $this->assertSame('unite.example.be', $snapshot['host']);
         $this->assertStringContainsString('DNS non lu', DnsRecordReader::asText($snapshot));
         $this->assertContains('support_ticket_dns_skipped', $this->journalTypes());
+
+        // The same task reclaimed by a later pass leaves that answer alone.
+        $this->pdo->prepare('UPDATE support_tickets SET created_at = ?')
+            ->execute([(new \DateTimeImmutable())->format('Y-m-d H:i:s')]);
+        $this->runQueuedSnapshot($dns);
+        $this->assertSame([], $dns->asked());
+        $this->assertSame($snapshot, $this->storedSnapshot());
     }
 
     /**

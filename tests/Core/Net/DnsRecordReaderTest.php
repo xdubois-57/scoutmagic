@@ -151,7 +151,7 @@ final class DnsRecordReaderTest extends TestCase
         $this->assertStringContainsString('aucun enregistrement de ce type', $text);
         $this->assertStringContainsString('la résolution a échoué', $text);
         // The whole reason the snapshot exists, said in the file itself.
-        $this->assertStringContainsString('moment où le ticket est arrivé', $text);
+        $this->assertStringContainsString('peu après l\'arrivée du', $text);
     }
 
     /**

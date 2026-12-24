@@ -264,8 +264,9 @@ class DnsRecordReader
             'Hôte  : ' . (string) ($snapshot['host'] ?? 'inconnu'),
             'Lu le : ' . (string) ($snapshot['read_at'] ?? 'inconnu'),
             '',
-            'Cette lecture date du moment où le ticket est arrivé, pas du moment',
-            'où vous lisez ce fichier : c\'est tout l\'intérêt de la conserver.',
+            'Cette lecture a été faite à la date ci-dessus, peu après l\'arrivée du',
+            'ticket, et non au moment où vous lisez ce fichier : c\'est tout l\'intérêt',
+            'de la conserver.',
             '',
         ];
 

@@ -163,6 +163,12 @@ final class ReceptionDateOnMysqlTest extends TestCase
             [$unverified, $plain],
             array_column($this->messages->findEmergencyPurgeCandidates($this->now->modify('-3 days'), 10), 'id')
         );
+
+        // Checked again, under a lock, when the message is deleted.
+        $this->assertFalse($this->messages->deleteMessageIfUnprotected($verified));
+        $this->assertFalse($this->messages->deleteMessageIfUnprotected($byHand));
+        $this->assertTrue($this->messages->deleteMessageIfUnprotected($unverified));
+        $this->assertTrue($this->messages->deleteMessageIfUnprotected($plain));
     }
 
     public function testTheIntakeBudgetCountsOneBoxOneSenderAndOneDay(): void

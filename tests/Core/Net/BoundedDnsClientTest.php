@@ -98,6 +98,8 @@ final class BoundedDnsClientTest extends TestCase
         yield 'an answer to another question' => ['other.example.be', DNS_A, false];
         yield 'a name pointing at itself' => ['pointer.example.be', DNS_CNAME, false];
         yield 'a record cut short' => ['short.example.be', DNS_A, false];
+        yield 'an authority without its timers' => ['halfauthority.example.be', DNS_SOA, false];
+        yield 'an answer still cut short over TCP' => ['cut.example.be', DNS_TXT, false];
         yield 'a text longer than its record' => ['overrun.example.be', DNS_TXT, false];
     }
 

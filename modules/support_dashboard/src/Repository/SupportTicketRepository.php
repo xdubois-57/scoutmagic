@@ -432,12 +432,14 @@ class SupportTicketRepository
      * problem (SECURITY.md §5 keeps decryption in the repository; the way
      * not to decrypt at all is not to ask).
      *
-     * @return array{installation_id: int, dns_read_at: ?string, created_at: string}|null
+     * @return array{installation_id: int, has_snapshot: bool, created_at: string}|null
      */
     public function findDnsTarget(string $reference): ?array
     {
         $stmt = $this->pdo->prepare(
-            'SELECT installation_id, dns_read_at, created_at FROM support_tickets WHERE reference = ?'
+            'SELECT installation_id, created_at,
+                    CASE WHEN dns_snapshot_encrypted IS NULL THEN 0 ELSE 1 END AS has_snapshot
+               FROM support_tickets WHERE reference = ?'
         );
         $stmt->execute([$reference]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
@@ -448,7 +450,8 @@ class SupportTicketRepository
 
         return [
             'installation_id' => (int) $row['installation_id'],
-            'dns_read_at' => ($row['dns_read_at'] ?? null) !== null ? (string) $row['dns_read_at'] : null,
+            // Read or given up: either way it is settled.
+            'has_snapshot' => (int) $row['has_snapshot'] === 1,
             'created_at' => (string) $row['created_at'],
         ];
     }

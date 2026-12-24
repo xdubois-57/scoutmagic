@@ -320,7 +320,7 @@ class TicketDossierBuilderTest extends TestCase
 
         $this->assertStringContainsString(TicketDossierBuilder::DNS_ENTRY, $readme);
         $this->assertStringContainsString(TicketDossierBuilder::WHOIS_ENTRY, $readme);
-        $this->assertStringContainsString('À L\'ARRIVÉE du ticket', $readme);
+        $this->assertStringContainsString('PEU APRÈS l\'arrivée du ticket', $readme);
         // The privacy warning belongs where the file is, not in a docblock.
         $this->assertStringContainsString('peut nommer une personne physique', $readme);
     }

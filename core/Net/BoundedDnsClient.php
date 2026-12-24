@@ -155,7 +155,9 @@ class BoundedDnsClient
             $answer = $this->overTcp($server, $packet, $deadline);
         }
 
-        if ($answer === null || !self::answers($answer, $id, $question)) {
+        // Still cut short over TCP: what is missing is unknown, and an empty
+        // answer would read as a domain that has nothing.
+        if ($answer === null || !self::answers($answer, $id, $question) || self::isTruncated($answer)) {
             return null;
         }
 
@@ -352,7 +354,8 @@ class BoundedDnsClient
                 $primary = self::readName($message, $offset);
                 $contact = $primary === null ? null : self::readName($message, $offset);
 
-                return $contact === null || $offset + 4 > $end
+                // The serial and the four timers that follow it.
+                return $contact === null || $offset + 20 > $end
                     ? null
                     : [
                         'type' => 'SOA',

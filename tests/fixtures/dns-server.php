@@ -39,6 +39,8 @@ $reply = static function (string $query, bool $overTcp) use ($record, $text): ?s
         'mail' => [$record(15, "\x00\x0A\x02mx\xC0\x11"), $record(15, "\x00\x00\x00")],
         'servers' => [$record(2, "\x03ns1\xC0\x14")],
         'authority' => [$record(6, "\x02ns\xC0\x16\x05admin\xC0\x16" . pack('N5', 4000000000, 1, 2, 3, 4))],
+        // Two root names and a serial, without the four timers.
+        'halfauthority' => [$record(6, "\0\0" . pack('N', 1))],
         'forged' => [$record(16, $text("ok\n--- MX ---\n\xFF"))],
         'big', 'stalled' => $overTcp ? [$record(16, $text(str_repeat('k', 3000)))] : [],
         'pointer' => [$record(5, "\xC0" . chr($end + 12))],
@@ -62,7 +64,7 @@ $reply = static function (string $query, bool $overTcp) use ($record, $text): ?s
             $question = "\x05wrong" . substr($question, 6);
             break;
     }
-    if (!$overTcp && in_array($label, ['big', 'stalled'], true)) {
+    if ($label === 'cut' || (!$overTcp && in_array($label, ['big', 'stalled'], true))) {
         $flags |= 0x0200;
     }
 

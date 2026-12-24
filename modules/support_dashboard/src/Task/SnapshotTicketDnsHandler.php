@@ -122,8 +122,8 @@ class SnapshotTicketDnsHandler implements TaskHandlerInterface
 
         try {
             $target = $tickets->findDnsTarget($reference);
-            if ($target === null || $target['dns_read_at'] !== null) {
-                // Purged, or already read: both are ordinary, and neither
+            if ($target === null || $target['has_snapshot']) {
+                // Purged, already read or given up: all are ordinary, and neither
                 // is worth a journal entry on a receiver whose journal is
                 // read to find out what went wrong.
                 return;
@@ -144,8 +144,15 @@ class SnapshotTicketDnsHandler implements TaskHandlerInterface
                 return;
             }
 
-            if (!self::mayRead($tickets, new \DateTimeImmutable())) {
-                $this->defer($reference, $host, $target['created_at'], $tickets, $context);
+            $now = new \DateTimeImmutable();
+            $oldest = $now->modify('-' . self::MAX_WAIT_SECONDS . ' seconds')->format('Y-m-d H:i:s');
+            if ($target['created_at'] < $oldest) {
+                self::giveUp($reference, $host, $tickets, $context);
+
+                return;
+            }
+            if (!self::mayRead($tickets, $now)) {
+                self::defer($reference, $context);
 
                 return;
             }
@@ -176,35 +183,30 @@ class SnapshotTicketDnsHandler implements TaskHandlerInterface
             && $tickets->countDnsReadsSince($now->modify('-1 hour')) < self::MAX_READS_PER_HOUR;
     }
 
-    /** Leave the reading to a later pass, or give it up on a ticket that waited too long. */
-    private function defer(
+    private static function defer(string $reference, TaskContext $context): void
+    {
+        (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))->scheduleAfter(
+            'support_dashboard',
+            self::TASK_KEY,
+            self::DEFER_SECONDS,
+            ['reference' => $reference],
+            $reference
+        );
+    }
+
+    /** The ticket keeps a snapshot that says it was not read, and stays usable. */
+    private static function giveUp(
         string $reference,
         string $host,
-        string $createdAt,
         SupportTicketRepository $tickets,
         TaskContext $context
     ): void {
-        $now = new \DateTimeImmutable();
-        $oldest = $now->modify('-' . self::MAX_WAIT_SECONDS . ' seconds')->format('Y-m-d H:i:s');
-
-        if ($createdAt >= $oldest) {
-            (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))->scheduleAfter(
-                'support_dashboard',
-                self::TASK_KEY,
-                self::DEFER_SECONDS,
-                ['reference' => $reference],
-                $reference
-            );
-
-            return;
-        }
-
-        $tickets->recordDnsSnapshot($reference, DnsRecordReader::notRead($host, $now), null);
+        $tickets->recordDnsSnapshot($reference, DnsRecordReader::notRead($host, new \DateTimeImmutable()), null);
         $context->journal->log(
             'support_dashboard',
             'support_ticket_dns_skipped',
             'info',
-            'DNS non lu : trop de relevés étaient demandés en même temps',
+            'DNS non lu : le relevé de ce ticket a attendu trop longtemps',
             ['ticket_reference' => $reference]
         );
     }

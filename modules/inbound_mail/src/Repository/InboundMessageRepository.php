@@ -2210,10 +2210,12 @@ class InboundMessageRepository
     private const UNPROTECTED_SQL = "NOT EXISTS (
                     SELECT 1 FROM inbound_message_links l
                      WHERE l.message_id = m.id
-                       AND (l.created_by_user_account_id IS NOT NULL
-                            OR l.link_origin IN ('manual', 'reply_address')
-                            OR NOT " . self::UNVERIFIED_SQL . ")
-                )";
+                       AND (" . self::DECIDED_LINK_SQL . ' OR NOT ' . self::UNVERIFIED_SQL . ')
+                )';
+
+    /** True, on the `l` row, for an association a person or a signed reply address made. */
+    private const DECIDED_LINK_SQL = "(l.created_by_user_account_id IS NOT NULL
+                            OR l.link_origin IN ('manual', 'reply_address'))";
 
     /**
      * The messages nothing protects (`UNPROTECTED_SQL`), old enough to go.
@@ -2422,6 +2424,41 @@ class InboundMessageRepository
             }
 
             return $this->deleteMessage($messageId);
+        });
+    }
+
+    /**
+     * Delete a message only if nothing protects it (`UNPROTECTED_SQL`)
+     * when the delete runs — what both purges use.
+     *
+     * They pick their messages first and delete them one by one after, and
+     * a proposition confirmed in between has already been answered « message
+     * rattaché ». The lock and the locking read are those of
+     * `deleteMessageIfUnclaimed()`, for the same reasons; the rule differs,
+     * because a standing proposition does not stop a purge (issue #2040).
+     */
+    public function deleteMessageIfUnprotected(int $messageId): bool
+    {
+        $forUpdate = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+
+        return TransactionScope::run($this->pdo, function () use ($messageId, $forUpdate): bool {
+            $lock = $this->pdo->prepare(
+                'SELECT CASE WHEN ' . self::UNVERIFIED_SQL . ' THEN 1 ELSE 0 END
+                   FROM inbound_messages m WHERE m.id = ?' . $forUpdate
+            );
+            $lock->execute([$messageId]);
+            $unverified = $lock->fetchColumn();
+            if ($unverified === false) {
+                return false;
+            }
+
+            $links = $this->pdo->prepare(
+                'SELECT COUNT(*) FROM inbound_message_links l WHERE l.message_id = ?'
+                . ((int) $unverified === 1 ? ' AND ' . self::DECIDED_LINK_SQL : '') . $forUpdate
+            );
+            $links->execute([$messageId]);
+
+            return (int) $links->fetchColumn() === 0 && $this->deleteMessage($messageId);
         });
     }
 
