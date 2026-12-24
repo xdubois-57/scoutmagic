@@ -61,8 +61,8 @@ mouvements, y compris ceux de « Compte inconnu », rangés sur le compte
 du mouvement trouvé. Les virements qui portent la communication structurée d'une
 créance lui sont rattachés : un crédit comme paiement, un débit comme
 remboursement de son trop-perçu, jamais au-delà. Seul un mouvement daté de
-bien avant la créance n'est pas rattaché tout seul : il attend dans
-« Paiements à traiter ». Il ne reste qu'à traiter ce que le tableau de bord signale
+bien avant la créance n'est pas rattaché tout seul : un paiement attend alors
+dans « Paiements à traiter », un débit reste un mouvement ordinaire. Il ne reste qu'à traiter ce que le tableau de bord signale
 encore « À catégoriser ».
 
 Si l'une de ces étapes échoue, la page de résultat le signale : les

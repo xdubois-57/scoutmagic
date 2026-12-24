@@ -14,7 +14,7 @@ related: campagnes, finances, importer-extraits, controle-des-creances
 ---
 
 Le site rattache tout seul un virement dont la communication structurée
-désigne une créance qu'il connaît — sauf un virement daté de bien avant
+désigne une créance qu'il connaît — sauf un paiement reçu bien avant
 elle (avant l'année scoute qui précède celle où elle a été créée), qui
 attend votre décision. « Paiements à traiter » réunit
 **uniquement** ce qui attend ensuite une décision de votre part. Une
