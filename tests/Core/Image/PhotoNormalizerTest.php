@@ -11,6 +11,7 @@ namespace Tests\Core\Image;
 use Core\File\UploadException;
 use Core\Image\PhotoNormalizationException;
 use Core\Image\PhotoNormalizer;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -463,7 +464,11 @@ PHP;
      * #2017: these bytes are HEIC to `finfo` and PostScript to ImageMagick,
      * which would run them in Ghostscript with no time limit. The harmless
      * page comes first: a regression fails there, before the endless one.
+     *
+     * In a process of its own: after one HEIC read, ImageMagick tries that
+     * signature first and no longer reads these bytes as PostScript.
      */
+    #[RunInSeparateProcess]
     public function testAPostScriptFileThatPassesForHeicIsRefusedUnread(): void
     {
         if (!PhotoNormalizer::serverReadsHeic()) {
