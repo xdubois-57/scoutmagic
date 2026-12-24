@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# WHOEVER CALLS THIS BOUNDS IT WITH `timeout`, and shows none of the text
+# when it does not finish (issue #2075): the text is anybody's, and one rule
+# once took minutes on a hundred bytes. Its expressions are read one way
+# only since then, but a crafted text at GitHub's size limit can still cost
+# the square of its length (thousands of tags whose only `>` is quoted).
+#
 # Removes what GitHub's rendered view hides but an agent reading the raw
 # text sees (issue #1117, audit SEC-020): HTML comments and invisible
 # Unicode. Reads the text on stdin, writes the cleaned text on stdout,
@@ -167,7 +173,9 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
     my $html = $ENV{TITLE}
         ? qr/<!--.*?(?:-->|\z)|<!\[CDATA\[.*?(?:\]\]>|\z)|<![A-Za-z][^>]*(?:>|\z)|<\?.*?(?:\?>|\z)/s
         : qr/<!--.*?(?:-->|\z)|<!\[CDATA\[.*?(?:\]\]>|\z)|<![A-Za-z][^>]*(?:>|\z)|<\?.*?(?:\?>|\z)|$removed/s;
-    s{($html)}{ my $c = $1; $ENV{BOT} && $c =~ m{\A$own\z} ? $c : $m }gse;
+    # Only from a character one of them can start with: `<` alone, sixty
+    # thousand times, was searched to the end of the text each time.
+    s{(?=<[!?SsIiNn])($html)}{ my $c = $1; $ENV{BOT} && $c =~ m{\A$own\z} ? $c : $m }gse;
     # Invisible on their own. U+FE0E/U+FE0F choose text or emoji style, and
     # one alone after a character is ordinary (the ⚠️ of the marker ends in
     # one): only a run of them, or one touching another hidden character,
@@ -212,7 +220,17 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # parenthesis group is its own alternative), so an unbalanced
         # destination fails in linear time: the earlier form let a run be
         # matched by the character class or by the group, 2^n ways.
-        my $ldest = qr/<[^<>\r\n]*>|(?>(?:[^\s()\\<]++|\\.|(?<par>\((?>(?:[^\s()\\]++|\\.|(?&par))*)\)))+)/;
+        # Parentheses nest 32 deep at most, the limit of the parser GitHub
+        # uses: past it the text is no link and shows. Without a limit, each
+        # `[](` of a pile read the whole pile again (issue #2075).
+        my $nested = sub {
+            my ($inside) = @_;
+            my $group = qr/(?!)/;
+            $group = qr/\((?>(?:$inside|$group)*)\)/ for 1 .. 32;
+            return $group;
+        };
+        my $lgroup = $nested->(qr/[^\s()\\]++|\\./);
+        my $ldest = qr/<[^<>\r\n]*>|(?>(?:[^\s()\\<]++|\\.|$lgroup)+)/;
         # What shows as nothing: spaces and line endings, every Unicode space
         # character written as itself (a no-break space, the typographic
         # spaces), and the entities that render as one (`&nbsp;`, `&#32;`).
@@ -232,7 +250,9 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # a blank one) and with nested parentheses, `a(b(c))`. Linear time
         # on an unbalanced one, like $ldest.
         my $nb = qr/(?!\r?\n[ \t]*\r?\n)/;
-        my $anydest = qr/(?>(?:$nb[^()\\]|\\[^\r\n]?|(?<adest>\((?>(?:$nb[^()\\]|\\[^\r\n]?|(?&adest))*)\)))*)/;
+        my $anychar = qr/[^()\\\r\n]++|$nb[\r\n]|\\[^\r\n]?/;
+        my $anygroup = $nested->($anychar);
+        my $anydest = qr/(?>(?:$anychar|$anygroup)*)/;
         s{(?<!!)\[(?:$blank)*\]\($anydest\)}{$m}g;
         # The attributes of a tag, read as the HTML tokenizer reads them:
         # a name runs to a space, `/`, `>` or `=` and needs no space before
@@ -528,20 +548,47 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # `<rp>` or a `<video>` left open is hidden to there, not kept whole.
             my $block_end = qr/(?=\r?\n[ \t]*\r?\n|\z)/;
             my $stop = qr/<rt[\s\/>]|<rp[\s\/>]|<\/ruby[\s\/]*>/i;
+            # One step of the text of an element, read one way only (issue #2075):
+            # a run holding neither a tag nor a line ending, a whole tag, or
+            # one character. Atomic, because a tag that could also be read
+            # character by character gave 2^n readings of n tags to a text
+            # with no end to find: a hundred bytes held the filter for minutes.
+            my $tag  = qr/<\/?[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>/;
+            my $step = qr/(?>[^<\r\n]++|$tag|.)/s;
             # Two passes, so that an element closed further on is hidden to its
             # real end, a blank line inside it included: the closing tag or
             # the stop first, then the end of the block for what is still open.
             for my $end (qr/<\/rp[\s\/]*>|(?=$stop)/i, qr/<\/rp[\s\/]*>|(?=$stop)|$block_end/i) {
-                s{(<rp(?=[\s\/>])$attrs>)((?:(?!$stop)(?:<\/?[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>|.))*?)($end)}{
+                s{(<rp(?=[\s\/>])$attrs>)((?:(?!$end)$step)*+)($end)}{
                     my ($all, $open, $inner, $close) = ($&, $1, $2, $3);
                     $inner =~ /\A\s*[()\[\]\x{FF08}\x{FF09}]\s*\z/ ? $all : $hidden->($open, $inner, $close)
-                }gise;
+                }gie;
             }
             # The closing tag has the name of the opening tag: another end tag is
             # ignored by the parser, and the text goes on to the real one. As for
             # `<rp>`, a nested tag is read whole, so a quoted `</video>` is no boundary.
-            s{(<(video|audio)(?=[\s\/>])$attrs>)((?:<\/?[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>|.)*?)(<\/\2[\s\/]*>)}{$hidden->($1, $3, $4)}gise;
-            s{(<(video|audio)(?=[\s\/>])$attrs>)((?:<\/?[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>|.)*?)(<\/\2[\s\/]*>|$block_end)}{$hidden->($1, $3, $4)}gise;
+            # An element with no closing tag after it leaves none for the next
+            # one of its name either: that is remembered, so a pile of them is
+            # read once and not once each.
+            for my $to_block_end (0, 1) {
+                my ($out, $copied, %unclosed) = ("", 0);
+                pos($_) = 0;
+                while (/(<(video|audio)(?=[\s\/>])$attrs>)/gi) {
+                    my ($open, $name, $start, $after) = ($1, lc $2, $-[0], $+[0]);
+                    next if !$to_block_end && $unclosed{$name};
+                    my $end = $name eq "video" ? qr/<\/video[\s\/]*>/i : qr/<\/audio[\s\/]*>/i;
+                    $end = qr/$end|$block_end/ if $to_block_end;
+                    if (/\G((?:(?!$end)$step)*+)($end)/gc) {
+                        my ($inner, $close, $next) = ($1, $2, $+[0]);
+                        $out .= substr($_, $copied, $start - $copied) . $hidden->($open, $inner, $close);
+                        $copied = $next;
+                    } else {
+                        $unclosed{$name} = 1;
+                    }
+                    pos($_) = $copied > $after ? $copied : $after;
+                }
+                $_ = $out . substr($_, $copied);
+            }
         }
         # Text nested in <sub>, <sup> or <small> shrinks at every level until
         # nobody can read it: only the outermost level is kept.
@@ -572,8 +619,11 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         my $fold = $ENV{FOLD};
         utf8::decode($fold) unless utf8::is_utf8($fold);
         s{<details\b($attrs)>}{
-            my ($all, $text) = ($&, $1);
-            my $before = $`;
+            my ($all, $text, $at) = ($&, $1, $-[0]);
+            # What comes just before, not the whole text: read again for each
+            # block, it made a pile of them cost the square of its size. The
+            # character put in front of a cut stands for the text cut off.
+            my $before = $at > 256 ? "x" . substr($_, $at - 256, 256) : substr($_, 0, $at);
             # An attribute named open, never the word inside a value.
             my $seen = $has->($text, "open")
                 || $before =~ /\Q$fold\E[ \t]*(?:\r?\n(?:[ \t]|>)*)?\z/;

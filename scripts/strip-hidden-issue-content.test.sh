@@ -759,6 +759,59 @@ expect '$a \kern 1em b$' '$a \kern 1em b$'
 expect '$a\hspace{1em}b$' '$a\hspace{1em}b$'
 expect '$\mathbb{R}$ et $\hbar$' '$\mathbb{R}$ et $\hbar$'
 
+# Issue #2075: a hundred bytes held the filter for minutes. A tag was read
+# whole or character by character, so n of them with no end to find were read
+# 2^n ways. Each case below runs under a limit an exponential one cannot meet.
+repeat() { python3 -c 'import sys; sys.stdout.write(sys.argv[1] * int(sys.argv[2]))' "$@"; }
+quick() { # quick <wanted> <input>
+  local got
+  got="$(timeout 10 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"$2")" \
+    || fail "took too long (or failed): $(printf '%.60s' "$2")…"
+  [[ "${got}" == "$1" ]] || fail "wanted [$1], got [$(printf '%.200s' "${got}")]"
+}
+for count in 28 2000; do
+  for name in video audio; do
+    for tag in '</b>' '</rp>' '</img>' '<b>' '<b title="</video>">' "<b title='</audio>'>"; do
+      quick "<${name}>${M}" "<${name}>$(repeat "${tag}" "${count}")x"
+    done
+  done
+  quick "<rp>${M}" "<rp>$(repeat '</b>' "${count}")x"
+done
+# An end that does exist is still the one found, past other closing tags and
+# a quoted imitation of it.
+quick "<video>${M}</video> visible" '<video></b></rp><i title="</video>">x</i></video> visible'
+quick "<audio>${M}</audio> visible" '<audio></video>x</audio> visible'
+# The piles that cost the square of their size, at GitHub's limit: empty links
+# never closed, bare `<`, folded blocks.
+for piece in '[](' '[](x' '<' '<!'; do
+  pile="$(repeat "${piece}" $(( 65536 / ${#piece} )))"
+  timeout 10 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"${pile}" >/dev/null \
+    || fail "a pile of [${piece}] took too long (or failed)"
+done
+timeout 30 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"$(repeat '<details>' 7000)" >/dev/null \
+  || fail "a pile of folded blocks took too long (or failed)"
+# Ten times the tags, ten times the time at most (the start of the program is
+# taken off neither, which only makes the test more lenient on the first).
+millis() { # millis <number of tags>
+  local from
+  repeat '</b>' "$1" >"${pile_file}"
+  from="$(date +%s%N)"
+  { printf '<video>'; cat "${pile_file}"; } | timeout 30 bash "${root}/scripts/strip-hidden-issue-content.sh" >/dev/null || return 1
+  echo $(( ($(date +%s%N) - from) / 1000000 + 1 ))
+}
+pile_file="$(mktemp)"
+previous=""
+for count in 1000 10000 100000; do
+  took="$(millis "${count}")" || fail "${count} closing tags after <video> took too long"
+  [[ -z "${previous}" ]] || (( took <= previous * 10 + 500 )) || fail "${count} tags took ${took} ms, a tenth of them ${previous} ms"
+  previous="${took}"
+done
+rm -f "${pile_file}"
+# A destination nests 32 parentheses deep, GitHub's own limit: deeper, the
+# text is no link, and shows.
+deep_open="$(repeat '(' 31)"; deep_close="$(repeat ')' 31)"
+quick "a ${M} b" "a [](x${deep_open}y${deep_close}) b"
+
 # Legitimate text is left exactly as it is.
 expect 'Le bouton <b>Envoyer</b> ne répond pas' 'Le bouton <b>Envoyer</b> ne répond pas'
 expect 'Quand `a < b` et `b > c`' 'Quand `a < b` et `b > c`'

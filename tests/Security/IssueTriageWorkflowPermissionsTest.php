@@ -3093,4 +3093,121 @@ class IssueTriageWorkflowPermissionsTest extends TestCase
         self::assertLessThan($agent, $clean, $workflow . ' cleans the thread only after its agent has read it.');
         self::assertStringContainsString('sanitize-issue-thread.sh" thread', $file);
     }
+
+    /**
+     * Issue #2075: a text anybody writes once held the filter for minutes, so
+     * every call to it is bounded, wherever it stands.
+     */
+    public function testEveryCallToTheHiddenContentFilterIsBounded(): void
+    {
+        $root = dirname(__DIR__, 2);
+        $files = [
+            ...(glob($root . '/scripts/*.sh') ?: []),
+            ...(glob($root . '/.github/workflows/*.yml') ?: []),
+        ];
+        $calls = 0;
+        foreach ($files as $file) {
+            if (str_ends_with($file, '.test.sh')) {
+                continue;
+            }
+            foreach (explode("\n", (string) file_get_contents($file)) as $line) {
+                if (
+                    preg_match('/^\s*#/', $line) === 1
+                    || preg_match('/\bbash\s+\S*(?:\$\{strip\}|strip-hidden-issue-content\.sh)/', $line) !== 1
+                ) {
+                    continue;
+                }
+                $calls++;
+                self::assertMatchesRegularExpression(
+                    '/\btimeout -k \d+ "\$\{FILTER_SECONDS\}" bash /',
+                    $line,
+                    basename($file) . ' runs the filter without a time limit: ' . trim($line),
+                );
+            }
+        }
+        self::assertSame(2, $calls, 'The filter is called by the sanitizer and by the reader, once each.');
+    }
+
+    /**
+     * Issue #2075: the scan's cleaning loop, run for real against a cleaner
+     * that fails on one issue. The others stay selected, the one that failed
+     * is reported, and the prompt names both lists.
+     */
+    public function testAThreadThatCannotBeCleanedDoesNotStopTheScan(): void
+    {
+        foreach ([['12,34,56', '12,56', '34', '2'], ['34', '', '34', '0'], ['12', '12', '', '1']] as [$before, $kept, $aside, $count]) {
+            [$code, $log, $output, $environment] = $this->runTheCleaningStep($before);
+
+            self::assertSame(0, $code, $log);
+            self::assertSame("expected={$count}\nselected={$kept}\nset_aside={$aside}\n", $output);
+            self::assertStringContainsString(
+                'triage ' . ($kept === '' ? 'none' : $kept) . ' not ' . ($aside === '' ? 'none' : $aside) . "\n",
+                $environment,
+            );
+            self::assertSame($aside !== '', str_contains($log, '::error title=Issue set aside::'), $log);
+        }
+
+        // After the cleaning, `before`'s selection is read by nothing: a step
+        // that did would send the agent, or a write, to an issue set aside.
+        $file = $this->contents(self::BACKLOG_SCAN);
+        $after = substr($file, (int) strpos($file, '- name: Fetch the support ticket extracts'));
+        self::assertStringNotContainsString('steps.before.outputs.selected', $after);
+        self::assertStringNotContainsString('steps.before.outputs.expected', $after);
+        self::assertMatchesRegularExpression(
+            "/if: always\\(\\) && steps\\.clean\\.outputs\\.set_aside != ''\\n(?:.*\\n)+?\\s+exit 1\\n/",
+            $after,
+            'A run that set an issue aside must end red, or nobody ever looks at it.',
+        );
+    }
+
+    /** @return array{int, string, string, string} exit code, log, GITHUB_OUTPUT, GITHUB_ENV */
+    private function runTheCleaningStep(string $selected): array
+    {
+        $steps = array_values(array_filter(
+            $this->stepBlocks(self::BACKLOG_SCAN),
+            static fn (string $step): bool => preg_match('/^\s+id:\s*clean\s*$/m', $step) === 1,
+        ));
+        self::assertCount(1, $steps, self::BACKLOG_SCAN . ' has no single step with `id: clean`.');
+        self::assertSame(1, preg_match('/^\s+run: \|\n(.*)\z/ms', $steps[0], $found));
+
+        $dir = sys_get_temp_dir() . '/scan-clean-' . bin2hex(random_bytes(6));
+        mkdir($dir . '/triage-scripts', 0700, true);
+        try {
+            file_put_contents(
+                $dir . '/triage-scripts/sanitize-issue-thread.sh',
+                "[ \"\$1\" = thread ] || exit 2\n[ \"\$2\" != 34 ]\n",
+            );
+            touch($dir . '/output');
+            touch($dir . '/env');
+            $process = proc_open(
+                ['bash', '-c', $found[1]],
+                [1 => ['file', $dir . '/log', 'w'], 2 => ['file', $dir . '/log', 'a']],
+                $pipes,
+                null,
+                [
+                    'PATH' => (string) getenv('PATH'),
+                    'RUNNER_TEMP' => $dir,
+                    'GITHUB_OUTPUT' => $dir . '/output',
+                    'GITHUB_ENV' => $dir . '/env',
+                    'ISSUE_NUMBERS' => $selected,
+                    'SCAN_PROMPT' => 'triage __SELECTED_ISSUES__ not __SET_ASIDE_ISSUES__',
+                ],
+            );
+            self::assertIsResource($process);
+            $code = proc_close($process);
+
+            return [
+                $code,
+                (string) file_get_contents($dir . '/log'),
+                (string) file_get_contents($dir . '/output'),
+                (string) file_get_contents($dir . '/env'),
+            ];
+        } finally {
+            foreach (['/triage-scripts/sanitize-issue-thread.sh', '/output', '/env', '/log'] as $file) {
+                @unlink($dir . $file);
+            }
+            @rmdir($dir . '/triage-scripts');
+            @rmdir($dir);
+        }
+    }
 }

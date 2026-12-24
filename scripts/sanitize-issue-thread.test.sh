@@ -162,6 +162,44 @@ run open 0 >/dev/null
 [[ "$(patched "${repo}/issues/11")" = "vieux ${M} texte" ]] || fail "an old open issue was not cleaned"
 [[ "$(patched "${repo}/issues/12")" = NONE ]] || fail "a pull request was touched by the open pass"
 
+# Issue #2075: a filter that never returns, then one that crashes: an error
+# naming the text, nothing written, none of the text in the log. The fake one
+# does so on a text holding PIEGE only, and copies the others less « caché ».
+stuck="${tmp}/stuck"
+mkdir -p "${stuck}"
+cp "${root}/scripts/sanitize-issue-thread.sh" "${stuck}/"
+run_stuck() { # run_stuck <hang|crash> <arguments…>
+  local how="$1"
+  shift
+  if [[ "${how}" == hang ]]; then how='sleep 60'; else how='exit 7'; fi
+  printf 'text="$(cat)"\nif [[ "${text}" == *PIEGE* ]]; then printf "%%s" "${text}"; %s; fi\nprintf "%%s" "${text//caché/}"\n' "${how}" \
+    >"${stuck}/strip-hidden-issue-content.sh"
+  PATH="${tmp}:${PATH}" GH_TOKEN=x GITHUB_REPOSITORY=xdubois-57/scoutmagic GH_FIXTURES="${tmp}/fixtures" FILTER_SECONDS=1 \
+    timeout 30 bash "${stuck}/sanitize-issue-thread.sh" "$@"
+}
+for how in hang crash; do
+  reset
+  fixture "${repo}/issues/20" '{"user":{"type":"User"},"title":"t","body":"PIEGE secret"}'
+  fixture "${repo}/issues/21" '{"user":{"type":"User"},"title":"PIEGE secret","body":"caché"}'
+  fixture "${repo}/issues/22" '{"user":{"type":"User"},"title":"t","body":"propre"}'
+  fixture "${repo}/issues/23" '{"user":{"type":"User"},"title":"t","body":"un caché"}'
+  for n in 20 21 23; do fixture "${repo}/issues/${n}/comments" '[]'; done
+  fixture "${repo}/issues/22/comments" '[{"id":220}]'
+  fixture "${repo}/issues/comments/220" '{"user":{"type":"User"},"body":"PIEGE secret"}'
+  for pair in '20:issue #20' '21:title of issue #21' '22:comment 220'; do
+    code=0
+    out="$(run_stuck "${how}" thread "${pair%%:*}" 2>&1)" || code=$?
+    [[ "${code}" == 1 ]] || fail "a filter that does not finish (${how}) must fail the call with 1, got ${code}: ${out}"
+    [[ "${out}" == *"::error"*"${pair#*:}: the filter failed"* ]] || fail "the error must name ${pair#*:}: ${out}"
+    [[ "${out}" != *secret* ]] || fail "the text reached the log: ${out}"
+  done
+  [[ ! -e "${tmp}/fixtures/patched" ]] || fail "something was written although the filter did not finish"
+  # The pass over every open issue goes on past them, and still ends red.
+  fixture "${repo}/issues?state=open&per_page=100" '[{"number":20},{"number":23}]'
+  if run_stuck "${how}" open 0 >/dev/null 2>&1; then fail "a pass that left an issue as it was must be red"; fi
+  [[ "$(patched "${repo}/issues/23")" == "un " ]] || fail "one stuck issue stopped the pass over the others"
+done
+
 # Arguments are checked before anything is read.
 reset
 if run issue 'x; rm -rf /' >/dev/null 2>&1; then fail "a non-numeric id was accepted"; fi

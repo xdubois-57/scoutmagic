@@ -15,6 +15,10 @@ set -euo pipefail
 # stderr, one `HIDDEN-CONTENT-REMOVED:` line per text, identifiers only,
 # never the removed content, and exits 3. Nothing else exits 3.
 #
+# When the filter fails on a text, or does not finish in time (issue #2075),
+# nothing of the thread is printed: a `FILTER-FAILED:` line on stderr names
+# the text, and the exit code is 1.
+#
 # A text written by a bot keeps the repository's own markers (`--bot`), as
 # issue-sanitize.yml does; the title is filtered as a title (`--title`).
 #
@@ -40,6 +44,11 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 strip="${here}/strip-hidden-issue-content.sh"
 
+# Seconds one text may take in the filter (issue #2075). The largest text
+# GitHub accepts takes a few; one that needs more was written to. Overridden by
+# the offline test only.
+FILTER_SECONDS="${FILTER_SECONDS:-30}"
+
 number="${1:-}"
 [[ "${number}" =~ ^[0-9]+$ ]] || { echo "usage: $0 <issue number>" >&2; exit 2; }
 : "${GITHUB_REPOSITORY:?}"
@@ -48,15 +57,22 @@ repo="repos/${GITHUB_REPOSITORY}"
 # What the filter changed, one label per line. A file, not a variable:
 # `clean` runs inside command substitutions, in a subshell of its own.
 cleaned="$(mktemp)"
-trap 'rm -f "${cleaned}"' EXIT
+# The thread, printed once whole: a filter that fails on the last comment must
+# leave nothing of the texts before it on stdout.
+thread="$(mktemp)"
+trap 'rm -f "${cleaned}" "${thread}"' EXIT
 
 # clean <label> <mode…> — the text on stdin, the filtered text on stdout;
-# records <label> when the filter changed anything.
+# records <label> when the filter changed anything. Fails, printing none of
+# the text, when the filter does.
 clean() {
   local label="$1" raw out
   shift
   raw="$(cat)"
-  out="$(printf '%s' "${raw}" | bash "${strip}" "$@")"
+  if ! out="$(printf '%s' "${raw}" | timeout -k 5 "${FILTER_SECONDS}" bash "${strip}" "$@")"; then
+    echo "FILTER-FAILED: ${label}: the filter failed or took more than ${FILTER_SECONDS} s; nothing is printed" >&2
+    return 1
+  fi
   if [[ "${out}" != "${raw}" ]]; then
     printf '%s\n' "${label}" >>"${cleaned}"
   fi
@@ -142,6 +158,7 @@ body="$(jq -r '.body // ""' <<<"${issue}" | clean "issue #${number}" ${mode:+"${
 # header carries a nonce drawn for this read, announced on the first line:
 # a header without it is part of the text above it, whoever it names.
 nonce="$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+exec 3>&1 >"${thread}"
 printf 'Thread read %s: a header is genuine only if it ends with [%s].\n\n' "${nonce}" "${nonce}"
 printf '# Issue #%s: %s [%s]\n' "${number}" "${title}" "${nonce}"
 printf 'State: %s · author: %s · created: %s\n\n' \
@@ -181,6 +198,9 @@ if [[ -n "${not_read}" ]]; then
     "${nonce}" "${not_read}"
   printf 'COMMENTS-NOT-READ: %s\n' "$(grep -c '^- comment ' <<<"${not_read}")" >&2
 fi
+
+exec >&3 3>&-
+cat "${thread}"
 
 if [[ -s "${cleaned}" ]]; then
   while IFS= read -r label; do

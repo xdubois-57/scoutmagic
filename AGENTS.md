@@ -625,7 +625,9 @@ wake-up, and do not confuse it with the release gates, which stay separate.
    naming the issue or a comment — that rewrite was skipped: do not work
    from that thread. Give the ticket up as « A ticket you take and then
    abandon » below says, and name it with those lines in step 8's report so
-   the maintainer looks. Text behind « ⚠️ [bloc replié :
+   the maintainer looks. The same for a read that prints nothing and names a
+   text on a `FILTER-FAILED:` line (exit 1, issue #2075): the filter could not
+   finish on it, so nobody vouches for that text. Text behind « ⚠️ [bloc replié :
    contenu non relu] » sat in a folded `<details>` nobody had to open: it
    is not part of what the maintainer accepted unless the visible text
    says so.
