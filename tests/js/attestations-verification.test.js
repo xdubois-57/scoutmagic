@@ -194,6 +194,21 @@ describe('a row held back for a check', () => {
         expect(rows[1].querySelector('input').checked).toBe(false);
     });
 
+    it('stays « à traiter » until somebody ticks it', async () => {
+        heldBackBatch();
+        document.body.insertAdjacentHTML('beforeend', '<div id="attestations-pending-count"></div>');
+        await loadVerification();
+        const pending = document.getElementById('attestations-pending-count');
+        const box = document.querySelector('[data-line-id="2"] input');
+
+        document.dispatchEvent(new Event('DOMContentLoaded'));
+        expect(pending.textContent).toBe('1');
+
+        box.checked = true;
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+        expect(pending.textContent).toBe('0');
+    });
+
     it('once ticked by hand, is unticked with the others', async () => {
         const api = await loadVerification();
         heldBackBatch();

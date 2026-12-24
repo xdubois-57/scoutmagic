@@ -446,10 +446,18 @@ class BatchController extends AbstractController
         return count(array_filter($lines, static fn($line): bool => $line->isSelected));
     }
 
-    /** @param list<\Modules\Attestations\Repository\BatchLine> $lines */
+    /**
+     * The lines still waiting on a person: no member yet, or held back for a
+     * check and not ticked — publishing would delete either.
+     *
+     * @param list<\Modules\Attestations\Repository\BatchLine> $lines
+     */
     private function countPending(array $lines): int
     {
-        return count(array_filter($lines, static fn($line): bool => $line->needsAttention()));
+        return count(array_filter(
+            $lines,
+            static fn($line): bool => $line->needsAttention() || ($line->check !== null && !$line->isSelected)
+        ));
     }
 
     /**

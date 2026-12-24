@@ -141,6 +141,7 @@
                         <div class="list-group-item attestations-line{{ highlighted ? ' border-warning' : '' }}"
                              data-line-id="{{ line.id }}"
                              data-needs-check="{{ check ? '1' : '0' }}"
+                             data-needs-member="{{ line.needsAttention() ? '1' : '0' }}"
                              {# A row with no member has no function, so it is
                                 never hidden by the filter: masking it at the
                                 first sort would make it vanish without ever

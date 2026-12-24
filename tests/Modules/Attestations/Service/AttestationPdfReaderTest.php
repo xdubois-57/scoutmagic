@@ -174,7 +174,8 @@ class AttestationPdfReaderTest extends TestCase
                 [1, 2, 3],
                 array_map(static fn($a): ?int => $a->matchedMemberId(), $analysis->attestations)
             );
-            $this->assertSame(0, $analysis->pendingCount());
+            // The annex names nobody: that line waits on a person (issue #2036).
+            $this->assertSame(1, $analysis->pendingCount());
             // The size the screen shows is the most frequent one.
             $this->assertSame(1, $analysis->pagesPerDocument);
         } finally {

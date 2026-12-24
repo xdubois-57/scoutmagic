@@ -34,7 +34,7 @@ final class PdfAnalysis
     {
         $pending = 0;
         foreach ($this->attestations as $attestation) {
-            if ($attestation->state() !== MatchState::Matched) {
+            if ($attestation->state() !== MatchState::Matched || $attestation->check !== null) {
                 $pending++;
             }
         }

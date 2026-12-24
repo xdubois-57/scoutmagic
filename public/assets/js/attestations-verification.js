@@ -32,6 +32,7 @@
     var LIST_ID = 'attestations-lines';
     var VISIBLE_COUNT_ID = 'attestations-visible-count';
     var SELECTED_COUNT_ID = 'attestations-selected-count';
+    var PENDING_COUNT_ID = 'attestations-pending-count';
     var TOGGLE_ID = 'attestations-toggle-visible';
     var HIDDEN_CLASS = 'd-none';
 
@@ -126,6 +127,24 @@
     }
 
     /**
+     * The rows still waiting on a person, counted as the server does: no
+     * member yet, or held back for a check and not ticked.
+     *
+     * @param {HTMLElement[]} rows
+     * @param {HTMLElement|null} pendingEl
+     * @returns {void}
+     */
+    function refreshPending(rows, pendingEl) {
+        if (!pendingEl) {
+            return;
+        }
+        pendingEl.textContent = String(rows.filter(function (row) {
+            return row.dataset.needsMember === '1'
+                || (row.dataset.needsCheck === '1' && checkboxOf(row)?.checked !== true);
+        }).length);
+    }
+
+    /**
      * The rows the bulk command acts on: shown, tickable, and — unless
      * already ticked by hand — not held back for a check. Ticking such a row
      * is a decision about that row, after opening its PDF (issue #2036).
@@ -200,11 +219,13 @@
         var rows = rowsOf(/** @type {HTMLElement} */ (list));
         var visibleEl = document.getElementById(VISIBLE_COUNT_ID);
         var selectedEl = document.getElementById(SELECTED_COUNT_ID);
+        var pendingEl = document.getElementById(PENDING_COUNT_ID);
         var toggle = document.getElementById(TOGGLE_ID);
         var filter = document.getElementById(FILTER_ID);
 
         function refresh() {
             refreshCounters(rows, visibleEl, selectedEl);
+            refreshPending(rows, pendingEl);
             if (toggle) {
                 refreshToggleLabel(/** @type {HTMLElement} */ (toggle), rows);
             }

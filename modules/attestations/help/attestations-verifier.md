@@ -26,7 +26,8 @@ Le bouton **PDF** d'une ligne télécharge l'attestation telle qu'elle a été
 découpée pour elle. Le nom lu peut être juste et les pages appartenir au
 voisin : c'est ainsi qu'on le voit.
 
-Chaque ouverture d'une attestation rattachée à un membre est journalisée.
+Chaque ouverture d'une attestation rattachée à un membre est journalisée,
+sauf celle d'une ligne « à vérifier » avant sa publication.
 
 Quand les attestations n'ont pas toutes le même nombre de pages, un
 avertissement nomme celles qui diffèrent de la longueur la plus fréquente
@@ -36,7 +37,8 @@ avertissement nomme celles qui diffèrent de la longueur la plus fréquente
 
 **Homonymie** : plusieurs membres portent ce nom. Le site ne choisit
 jamais à votre place — choisissez le bon membre dans la liste, puis
-« Rattacher ». Le compteur « à traiter » retombe à zéro quand tout est décidé.
+« Rattacher ». « À traiter » compte les lignes sans membre et celles « à
+vérifier » non cochées.
 
 **Plusieurs noms** : les pages citent plusieurs membres, le découpage est
 peut-être décalé. Jamais cochée d'avance : ouvrez le PDF. Si toutes ses pages
