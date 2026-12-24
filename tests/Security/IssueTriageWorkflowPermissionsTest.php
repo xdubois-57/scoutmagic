@@ -2776,6 +2776,89 @@ class IssueTriageWorkflowPermissionsTest extends TestCase
      * it belongs to exactly one step per workflow, never the agent's and
      * never the title-and-links step's.
      */
+    /**
+     * Issue #2045 (finding L30): once the maintainer has moved a ticket on
+     * the Project, a reopening or a reporter's answer must not bring a new
+     * verdict, which « fixe le backlog » would read in full as the bot's.
+     * The gate runs before anything changes a label, and every step that
+     * resets, reads, triages or applies is conditioned on it; the follow-up
+     * writes depend on `apply`, so they fall with it.
+     */
+    public function testNoReTriageRunsOnATicketTheMaintainerHasMoved(): void
+    {
+        $names = [];
+        $gated = [];
+        foreach ($this->stepBlocks(self::TRIAGE) as $step) {
+            $name = preg_match('/- name: (.+)/', $step, $m) === 1 ? trim($m[1]) : '';
+            $names[] = $name;
+            $gated[$name] = preg_match('/^\s+if:.*steps\.gate\.outputs\.run == \'true\'/m', $step) === 1;
+            if (preg_match('/^\s+id:\s*gate\s*$/m', $step) === 1) {
+                self::assertStringContainsString('triage-scripts/triage-project-gate.sh', $step);
+                self::assertStringContainsString('github.token', $step);
+                self::assertStringNotContainsString('secrets.PROJECTS_TOKEN', $step);
+            }
+        }
+
+        $gate = array_search('Check the ticket was not already moved by the maintainer', $names, true);
+        self::assertIsInt($gate, 'The triage lost the step that stops a re-triage of an accepted ticket.');
+        self::assertLessThan(
+            array_search('Send the issue back to triage', $names, true),
+            $gate,
+            'The gate must run before the labels are reset, or a skipped re-triage leaves the issue pending.',
+        );
+        foreach ([
+            'Send the issue back to triage',
+            'Remove hidden content from the thread',
+            'Fetch the support ticket extract',
+            'Triage the issue',
+            'Check whether the first attempt returned a verdict',
+            'Wait before the second attempt',
+            'Triage the issue (second attempt)',
+            'Apply the verdict',
+            'Fail if the issue is still untriaged',
+        ] as $step) {
+            self::assertTrue($gated[$step] ?? false, '"' . $step . '" runs whatever the gate said.');
+        }
+    }
+
+    /**
+     * Issue #2045, CodeRabbit on #2070: the check at the start admits the
+     * run, and a move on the Project while the agent works must stop the
+     * verdict too. So both workflows ask the gate again, per issue, before
+     * the comment is posted — the nightly scan included, which retries
+     * what the per-issue triage left pending — and what follows the
+     * publication waits for it.
+     */
+    public function testTheGateIsAskedAgainBeforeAVerdictIsPosted(): void
+    {
+        $applies = [self::TRIAGE => 'Apply the verdict', self::BACKLOG_SCAN => 'Apply the verdicts'];
+        foreach ($applies as $workflow => $name) {
+            $apply = '';
+            foreach ($this->stepBlocks($workflow) as $step) {
+                if (str_contains($step, '- name: ' . $name . "\n")) {
+                    $apply = $step;
+                }
+            }
+            self::assertNotSame('', $apply, $workflow . ' lost its "' . $name . '" step.');
+            $gate = strpos($apply, 'triage-scripts/triage-project-gate.sh');
+            self::assertIsInt($gate, $workflow . ' posts a verdict without asking whether the ticket was moved.');
+            self::assertLessThan(
+                (int) strpos($apply, '/comments'),
+                $gate,
+                $workflow . ' asks the gate after the comment is posted.',
+            );
+        }
+
+        foreach ($this->stepBlocks(self::TRIAGE) as $step) {
+            if (
+                str_contains($step, 'triage-scripts/triage-title.sh')
+                || str_contains($step, 'triage-scripts/project-effort.sh')
+            ) {
+                self::assertStringContainsString("steps.apply.outputs.published == 'true'", $step);
+            }
+        }
+    }
+
     #[DataProvider('issueWorkflows')]
     public function testTheProjectsTokenIsInExactlyOneStepAndNeverTheAgents(string $workflow): void
     {

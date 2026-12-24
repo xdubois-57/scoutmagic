@@ -495,7 +495,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # Behind the marker, not silently: without its keyword what is left
             # does not parse, so the argument stays unread and the removal must show.
             s{\\(?:[gex]?def|let|futurelet|newcommand|renewcommand|providecommand|DeclareMathOperator|newenvironment|renewenvironment)\*?(?![A-Za-z])}{$m}g;
-            s{\\(?:(?:hspace\*?|kern|mkern|hskip|mskip|mspace)\s*\{\s*-[^{}]*\}|(?:kern|mkern|hskip|mskip)\s*-\s*[0-9.]+(?:\s*(?:true\s*)?(?:em|ex|pt|mu|cm|mm|in|pc|bp|dd|cc|sp)(?![A-Za-z]))?|(?:negthinspace|negmedspace|negthickspace)(?![A-Za-z]))}{}g;
+            s{\\(?:(?:hspace\*?|kern|mkern|hskip|mskip|mspace)\s*\{\s*-[^{}]*\}|(?:kern|mkern|hskip|mskip)\s*-\s*[0-9.,]+(?:\s*(?:true\s*)?(?:em|ex|pt|mu|cm|mm|in|pc|bp|dd|cc|sp)(?![A-Za-z]))?|(?:negthinspace|negmedspace|negthickspace)(?![A-Za-z]))}{}g;
         } while ($_ ne $was);
         # Issue #1916: what a browser never shows of an element it renders. The
         # text between `<rp>` and `</rp>` (the parentheses a browser that
@@ -522,15 +522,26 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # tag may carry a trailing solidus (`</video/>`), which browsers accept.
             # The text is read tag by tag: a nested tag is taken whole, quoted
             # values included, so a `<rt ` inside a title is not a boundary.
+            # Issue #2045: an element nobody closes ends with its block, as the
+            # paragraph or the HTML block around it closes it — at the next
+            # blank line, or at the end of the text. Until then it hides, so a
+            # `<rp>` or a `<video>` left open is hidden to there, not kept whole.
+            my $block_end = qr/(?=\r?\n[ \t]*\r?\n|\z)/;
             my $stop = qr/<rt[\s\/>]|<rp[\s\/>]|<\/ruby[\s\/]*>/i;
-            s{(<rp(?=[\s\/>])$attrs>)((?:(?!$stop)(?:<\/?[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>|.))*?)(<\/rp[\s\/]*>|(?=$stop))}{
-                my ($all, $open, $inner, $close) = ($&, $1, $2, $3);
-                $inner =~ /\A\s*[()\[\]\x{FF08}\x{FF09}]\s*\z/ ? $all : $hidden->($open, $inner, $close)
-            }gise;
+            # Two passes, so that an element closed further on is hidden to its
+            # real end, a blank line inside it included: the closing tag or
+            # the stop first, then the end of the block for what is still open.
+            for my $end (qr/<\/rp[\s\/]*>|(?=$stop)/i, qr/<\/rp[\s\/]*>|(?=$stop)|$block_end/i) {
+                s{(<rp(?=[\s\/>])$attrs>)((?:(?!$stop)(?:<\/?[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>|.))*?)($end)}{
+                    my ($all, $open, $inner, $close) = ($&, $1, $2, $3);
+                    $inner =~ /\A\s*[()\[\]\x{FF08}\x{FF09}]\s*\z/ ? $all : $hidden->($open, $inner, $close)
+                }gise;
+            }
             # The closing tag has the name of the opening tag: another end tag is
             # ignored by the parser, and the text goes on to the real one. As for
             # `<rp>`, a nested tag is read whole, so a quoted `</video>` is no boundary.
             s{(<(video|audio)(?=[\s\/>])$attrs>)((?:<\/?[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>|.)*?)(<\/\2[\s\/]*>)}{$hidden->($1, $3, $4)}gise;
+            s{(<(video|audio)(?=[\s\/>])$attrs>)((?:<\/?[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>|.)*?)(<\/\2[\s\/]*>|$block_end)}{$hidden->($1, $3, $4)}gise;
         }
         # Text nested in <sub>, <sup> or <small> shrinks at every level until
         # nobody can read it: only the outermost level is kept.

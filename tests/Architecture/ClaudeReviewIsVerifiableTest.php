@@ -286,18 +286,54 @@ final class ClaudeReviewIsVerifiableTest extends TestCase
     }
 
     /**
-     * The other three refusals on that run were one `git fetch` of the
-     * pull request head, retried after each one. It reads and writes
-     * nothing; a reviewer that cannot reach the commit it was asked to
-     * read spends its turns working around that.
+     * The other three refusals on #208 were one `git fetch` of the pull
+     * request head, and it was granted for them. Issue #2045 took it back:
+     * the checkout is a full clone (`fetch-depth: 0`), so the commit is
+     * already there, and a fetch is a request to an address the agent
+     * chooses. The agent's one way to post is the inline-comment tool:
+     * `gh pr comment` was granted on the belief that it returned 403, and
+     * it posted (run 51238377996), because the agent holds the App token.
      */
-    public function testTheReviewerCanFetchTheCommitItReviews(): void
+    public function testTheReviewersFetchNothingAndPostOnlyInline(): void
     {
-        $this->assertStringContainsString(
-            'Bash(git fetch:*)',
-            self::claudeArgs(),
-            'The reviewer was refused `git fetch` of the pull request ref three times in a row on #208 '
-            . 'before giving up on reading the commit locally.',
+        $workflow = (string) file_get_contents(dirname(__DIR__, 2) . '/.github/workflows/claude-review.yml');
+        preg_match_all('/--allowedTools "([^"]*)"/', $workflow, $allowed);
+        preg_match_all('/--disallowedTools "([^"]*)"/', $workflow, $denied);
+        $this->assertCount(2, $allowed[1], 'The review and the security pass each name their tools.');
+        $this->assertCount(2, $denied[1], 'The review and the security pass each deny what they must not do.');
+
+        foreach ($allowed[1] as $list) {
+            $tools = explode(',', $list);
+            $this->assertContains('mcp__github_inline_comment__create_inline_comment', $tools);
+            $commands = [
+                'gh pr comment', 'git fetch', 'cat', 'jq', 'grep', 'head',
+                'tail', 'sort', 'uniq', 'find', 'echo', 'printf',
+            ];
+            foreach ($commands as $command) {
+                $this->assertNotContains(
+                    'Bash(' . $command . ':*)',
+                    $tools,
+                    "`{$command}` is granted to a reviewer again.",
+                );
+            }
+        }
+        foreach ($denied[1] as $list) {
+            $tools = explode(',', $list);
+            foreach ([
+                'Write', 'Edit', 'NotebookEdit', 'WebFetch', 'WebSearch',
+                'Bash(gh pr comment:*)', 'Bash(gh api:*)', 'Bash(gh auth:*)', 'Bash(git fetch:*)',
+                'Bash(git diff --no-index:*)', 'Read(//proc/**)', 'Read(~/.claude/**)',
+                'Read(//home/runner/work/_temp/**)',
+            ] as $tool) {
+                $this->assertContains($tool, $tools, "A reviewer is no longer denied {$tool}.");
+            }
+        }
+        $this->assertMatchesRegularExpression('/^  CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"$/m', $workflow);
+        $this->assertSame(2, substr_count($workflow, 'name: Install bubblewrap for the subprocess scrub'));
+        $this->assertStringNotContainsString(
+            'returns 403',
+            $workflow,
+            'The comment that the write is refused is back; it is false.',
         );
     }
 
@@ -982,20 +1018,21 @@ final class ClaudeReviewIsVerifiableTest extends TestCase
      * that ever got past its opening call (#217) was refused nineteen
      * shell commands, and not one of them was a `gh` call or a diff: they
      * were `grep`, `ls`, `find`, `wc`, `jq` — checking a document's claims
-     * against the code, which is the work. `Grep` and `Read` cover reading;
-     * these cover counting, and refusing them only bought turns spent
-     * rediscovering the gap.
+     * against the code, which is the work. Issue #2045 moved that reading
+     * back to the tools the permission engine checks by path — `Grep`,
+     * `Glob`, `Read` — because `cat`, `grep`, `head` and the others print
+     * /proc/self/environ as readily as a source file. What stays in the
+     * shell is what only counts or lists.
      */
     public function testTheReviewerCanCountWhatItReads(): void
     {
         $args = self::claudeArgs();
 
-        foreach (['grep', 'ls', 'find', 'wc', 'sort', 'head', 'cat', 'jq'] as $tool) {
-            $this->assertStringContainsString(
-                'Bash(' . $tool . ':*)',
+        foreach (['Read', 'Glob', 'Grep', 'Bash(ls:*)', 'Bash(wc:*)'] as $tool) {
+            $this->assertMatchesRegularExpression(
+                '/--allowedTools "(?:[^"]*,)?' . preg_quote($tool, '/') . '(?:,[^"]*)?"/',
                 $args,
-                'The reviewer was refused `' . $tool . '` on #217 while checking a document against the '
-                . 'repository. It reads and writes nothing.',
+                'The reviewer lost `' . $tool . '`, with which it checks a document against the repository.',
             );
         }
     }
