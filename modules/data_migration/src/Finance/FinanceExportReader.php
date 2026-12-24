@@ -10,7 +10,9 @@ namespace Modules\DataMigration\Finance;
 
 use Core\Service\TextNormalizerService;
 use Modules\DataMigration\Importer\SourceRejectedException;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Reader\Xlsx as XlsxReader;
+use PhpOffice\PhpSpreadsheet\RichText\RichText;
 use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
 
 /**
@@ -208,7 +210,8 @@ final class FinanceExportReader
     }
 
     /**
-     * @return array<int, list<mixed>> by row number in the file (the header is 1)
+     * @return array<int, array<int, mixed>> by row number in the file, then by column index
+     *         (0 for A); a cell the file does not hold is absent
      *
      * @throws SourceRejectedException
      */
@@ -241,17 +244,34 @@ final class FinanceExportReader
             ));
         }
 
+        // Cell by cell, never by range: a range builds an entry for every
+        // coordinate up to the farthest cell, filled or not (`BH40001` alone
+        // would make 2.4 million of them). Only the cells the file holds are
+        // visited, each at its column's index.
         $rows = [];
-        $range = 'A1:' . $sheet->getHighestDataColumn() . $sheet->getHighestDataRow();
-        foreach ($sheet->rangeToArray($range, null, false, false, true) as $number => $cells) {
-            $rows[(int) $number] = array_values($cells);
+        $cells = $sheet->getCellCollection();
+        foreach ($cells->getCoordinates() as $coordinate) {
+            $cell = $cells->get($coordinate);
+            if ($cell === null) {
+                continue;
+            }
+            $value = $cell->getValue();
+            if ($value instanceof RichText) {
+                $value = $value->getPlainText();
+            }
+            $rows[$cell->getRow()][Coordinate::columnIndexFromString($cell->getColumn()) - 1] = $value;
         }
+        ksort($rows);
+        foreach ($rows as &$row) {
+            ksort($row);
+        }
+        unset($row);
 
         return $rows;
     }
 
     /**
-     * @param list<mixed> $header
+     * @param array<int, mixed> $header
      * @return array<string, int> column => index
      *
      * @throws SourceRejectedException
@@ -298,7 +318,7 @@ final class FinanceExportReader
     }
 
     /**
-     * @param list<mixed> $cells
+     * @param array<int, mixed> $cells
      * @param array<string, int> $columns
      * @return array<string, mixed>
      */
@@ -342,7 +362,7 @@ final class FinanceExportReader
         return $line;
     }
 
-    /** @param list<mixed> $cells */
+    /** @param array<int, mixed> $cells */
     private static function isBlank(array $cells): bool
     {
         foreach ($cells as $value) {

@@ -158,6 +158,29 @@ final class FinanceExportReaderTest extends TestCase
     }
 
     /**
+     * One cell at the very edge of what is read, far down and far right,
+     * must not make the reader build every coordinate up to it: only the
+     * cells the file holds are visited.
+     */
+    public function testACellAtTheEdgeOfTheBoundsCostsOnlyItself(): void
+    {
+        $rows = [['Numéro de compte', 'Date', 'Montant', 'Commentaires'], ['BE10000000000101', '2026-11-30', 5, 'x']];
+        $path = FinanceExportWorkbook::write($rows, $this->directory . '/bord.xlsx');
+        $spreadsheet = (new \PhpOffice\PhpSpreadsheet\Reader\Xlsx())->load($path);
+        $edge = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(FinanceExportReader::MAX_COLUMNS);
+        $spreadsheet->getActiveSheet()->setCellValue($edge . FinanceExportReader::MAX_SHEET_ROWS, 'au bord');
+        (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet))->save($path);
+
+        memory_reset_peak_usage();
+        $before = memory_get_usage();
+        $count = (new FinanceExportReader())->convert($path, $this->directory . '/bord.jsonl');
+
+        $this->assertSame(2, $count, 'the far cell makes a line of its own, which the import will find unreadable');
+        $peak = memory_get_peak_usage() - $before;
+        $this->assertLessThan(16 * 1024 * 1024, $peak, 'no rectangle was built (it took 54 MB)');
+    }
+
+    /**
      * The movement limit counts movements, not the row a cell sits on:
      * blank separator rows past row 20 000 refuse nothing, and a far cell
      * on another tab is not read at all.
