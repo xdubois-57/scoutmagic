@@ -86,6 +86,63 @@ final class LoginAttemptBurstOnMysqlTest extends TestCase
         ]);
     }
 
+    /** The forms a signed-in account sends are counted the same way. */
+    public function testABurstOfOneAccountsFormsStopsAtTheCeiling(): void
+    {
+        $code = <<<'PHP'
+            require 'vendor/autoload.php';
+            [, $host, $port, $database, $user, $password] = $argv;
+            $pdo = (new Core\Database\Connection($host, (int) $port, $database, $user, $password))->getPdo();
+            $check = new Core\Security\HumanCheck\HumanCheckService(
+                new Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)),
+                new Core\Security\HumanCheck\HumanCheckRateLimitRepository($pdo),
+                new Core\Config\SettingService(new Core\Config\SettingRepository($pdo)),
+                new Core\Journal\JournalService(new Core\Journal\JournalRepository($pdo))
+            );
+            fwrite(STDOUT, "READY\n");
+            fgets(STDIN);
+            $result = $check->verify('form', true, [], null, sessionAccountId: 7, accountMaxPerHour: 3);
+            fwrite(STDOUT, $result->accepted ? "ADMITTED\n" : "REFUSED\n");
+            PHP;
+
+        $counts = array_count_values($this->sentTogether($this->productionEngine(), $code));
+
+        $this->assertSame(['ADMITTED' => 3, 'REFUSED' => self::PROCESSES - 3], [
+            'ADMITTED' => $counts['ADMITTED'] ?? 0,
+            'REFUSED' => $counts['REFUSED'] ?? 0,
+        ]);
+    }
+
+    /** And those of an anonymous visitor, per source. */
+    public function testABurstOfAVisitorsFormsStopsAtTheCeiling(): void
+    {
+        $code = <<<'PHP'
+            require 'vendor/autoload.php';
+            [, $host, $port, $database, $user, $password] = $argv;
+            $pdo = (new Core\Database\Connection($host, (int) $port, $database, $user, $password))->getPdo();
+            $check = new Core\Security\HumanCheck\HumanCheckService(
+                new Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)),
+                new Core\Security\HumanCheck\HumanCheckRateLimitRepository($pdo),
+                new Core\Config\SettingService(new Core\Config\SettingRepository($pdo)),
+                new Core\Journal\JournalService(new Core\Journal\JournalRepository($pdo))
+            );
+            $challenge = $check->generateChallenge('form');
+            sleep(4);
+            fwrite(STDOUT, "READY\n");
+            fgets(STDIN);
+            $data = ['human_check_token' => $challenge->tokenValue];
+            $result = $check->verify('form', false, $data, '203.0.113.7', rateLimitMaxAttempts: 3);
+            fwrite(STDOUT, $result->accepted ? "ADMITTED\n" : "REFUSED\n");
+            PHP;
+
+        $counts = array_count_values($this->sentTogether($this->productionEngine(), $code));
+
+        $this->assertSame(['ADMITTED' => 3, 'REFUSED' => self::PROCESSES - 3], [
+            'ADMITTED' => $counts['ADMITTED'] ?? 0,
+            'REFUSED' => $counts['REFUSED'] ?? 0,
+        ]);
+    }
+
     /** @return list<string> what each process answered, all released at once */
     private function sentTogether(\PDO $pdo, string $code): array
     {

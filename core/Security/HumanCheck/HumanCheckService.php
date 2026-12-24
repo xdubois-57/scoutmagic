@@ -168,11 +168,9 @@ class HumanCheckService
                 ?? (int) $this->settings->get('human_check_rate_limit_max_attempts', null, 5);
             $since = (new \DateTimeImmutable('-' . $windowMinutes . ' minutes'))->format('Y-m-d H:i:s');
 
-            if ($this->rateLimitRepository->countSince($ipHash, $formKey, $since) >= $maxAttempts) {
+            if (!$this->rateLimitRepository->admit($ipHash, $formKey, $since, $maxAttempts)) {
                 return $this->reject($formKey, 'rate_limited');
             }
-
-            $this->rateLimitRepository->record($ipHash, $formKey);
         }
 
         return HumanCheckResult::accepted();
@@ -189,10 +187,9 @@ class HumanCheckService
     {
         $accountHash = $this->encryption->blindIndex((string) $accountId, 'human_check_account');
         $since = (new \DateTimeImmutable('-' . self::LONGEST_WINDOW_MINUTES . ' minutes'))->format('Y-m-d H:i:s');
-        if ($this->rateLimitRepository->countSince($accountHash, $formKey, $since) >= $maxPerHour) {
+        if (!$this->rateLimitRepository->admit($accountHash, $formKey, $since, $maxPerHour)) {
             return $this->reject($formKey, self::ACCOUNT_RATE_LIMITED);
         }
-        $this->rateLimitRepository->record($accountHash, $formKey);
 
         return HumanCheckResult::accepted();
     }
