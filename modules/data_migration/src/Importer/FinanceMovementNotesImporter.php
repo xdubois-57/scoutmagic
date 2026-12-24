@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\DataMigration\Importer;
 
 use Core\Archive\ArchiveRejectedException;
+use Core\Service\DateInput;
 use Core\Service\TextNormalizerService;
 use Modules\DataMigration\Finance\FinanceExportReader;
 use Modules\Finance\Api\MovementNoteImportInterface;
@@ -384,8 +385,8 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
         $cents = (int) ($line['cents'] ?? 0);
         $shifted = false;
         $candidates = $this->finance()->movementsOf($accounts, $cents, $date, $date);
-        if ($candidates === []) {
-            $day = new \DateTimeImmutable($date);
+        $day = DateInput::iso($date);
+        if ($candidates === [] && $day !== null) {
             $tolerance = 'P' . self::DATE_TOLERANCE_DAYS . 'D';
             $candidates = $this->finance()->movementsOf(
                 $accounts,
@@ -478,18 +479,20 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
         if (!is_array($line) || !self::wouldWrite($line)) {
             return [];
         }
-        // Calendar days, in UTC: across a clock change two dates six days
-        // apart are six days and an hour apart in seconds.
-        $utc = new \DateTimeZone('UTC');
-        $day = new \DateTimeImmutable((string) $line['date'], $utc);
+        // Calendar days, not seconds: across a clock change two dates six
+        // days apart are six days and an hour apart in seconds.
+        $day = DateInput::iso((string) $line['date']);
+        if ($day === null) {
+            return [];
+        }
         $siblings = [];
         foreach ($byAmount[$line['account'] . '|' . $line['cents']] ?? [] as $other) {
             $candidate = $lines[$other];
             if ($other === $position || !is_array($candidate)) {
                 continue;
             }
-            $apart = (int) $day->diff(new \DateTimeImmutable((string) $candidate['date'], $utc))->days;
-            if ($apart <= 2 * self::DATE_TOLERANCE_DAYS) {
+            $otherDay = DateInput::iso((string) $candidate['date']);
+            if ($otherDay !== null && (int) $day->diff($otherDay)->days <= 2 * self::DATE_TOLERANCE_DAYS) {
                 $siblings[] = array_intersect_key(
                     $candidate,
                     array_flip(['account', 'date', 'cents', 'counterparty', 'communication'])
@@ -550,10 +553,8 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
     private static function reference(array $line): string
     {
         $parts = ['ligne ' . (int) ($line['row'] ?? 0)];
-        $date = is_string($line['date'] ?? null)
-            ? \DateTimeImmutable::createFromFormat('!Y-m-d', $line['date'])
-            : false;
-        if ($date !== false) {
+        $date = is_string($line['date'] ?? null) ? DateInput::iso($line['date']) : null;
+        if ($date !== null) {
             $parts[] = $date->format('d/m/Y');
         }
         if (is_int($line['cents'] ?? null)) {
