@@ -117,6 +117,38 @@ final class FinanceMovementNotesImportOnMysqlTest extends TestCase
         $this->assertNotNull($service->createCategory('Dons', 9), 'once released, the creation goes through');
     }
 
+    /**
+     * The import writes each line inside a transaction: the category it
+     * creates there is invisible to another connection until the commit, so
+     * the creation step stays held past the call, never released before.
+     */
+    public function testACategoryCreatedInsideATransactionKeepsTheStepUntilTheConnectionLetsGo(): void
+    {
+        $database = (string) $this->pdo->query('SELECT DATABASE()')->fetchColumn();
+        $other = self::productionEngineConnection($database)->getPdo();
+        $writer = self::productionEngineConnection($database)->getPdo();
+        $service = new MovementNoteImportService(
+            new AccountRepository($writer, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))),
+            new TransactionRepository($writer, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))),
+            new CategoryRepository($writer),
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        );
+
+        $writer->beginTransaction();
+        $this->assertNotNull($service->createCategory('Dons', 9));
+        $this->assertFalse(
+            AdvisoryLock::acquire($other, CategoryRepository::CREATION_LOCK),
+            'released before the commit, another import would not see « Dons » and create it again'
+        );
+        $this->assertNotNull($service->createCategory('Souper', 9), 'the same connection goes on creating');
+        $writer->commit();
+
+        AdvisoryLock::release($writer, CategoryRepository::CREATION_LOCK);
+        AdvisoryLock::release($writer, CategoryRepository::CREATION_LOCK);
+        $this->assertTrue(AdvisoryLock::acquire($other, CategoryRepository::CREATION_LOCK));
+        AdvisoryLock::release($other, CategoryRepository::CREATION_LOCK);
+    }
+
     public function testTheExportPutsItsNotesBackOnTheMovementsItNames(): void
     {
         $pending = $this->movement('2026-12-08', -4.31, 'PAIEMENT CARTE');

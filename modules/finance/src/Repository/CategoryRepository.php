@@ -32,6 +32,14 @@ class CategoryRepository
      * two imports bringing « Dons » at once would otherwise both find it
      * free and create it twice).
      *
+     * Inside a transaction, the lock is NOT released when $work returns:
+     * the insert is not yet committed, and a second import taking the lock
+     * then would not see it and create the category again. It is held
+     * until this connection closes — the end of the request or of the
+     * scheduled pass, the next import waiting at most
+     * CREATION_LOCK_WAIT_SECONDS before its line fails and is retried.
+     * `GET_LOCK()` taken again by the same connection does not block it.
+     *
      * @template T
      * @param callable(): T $work
      * @return T
@@ -42,10 +50,13 @@ class CategoryRepository
         if (!AdvisoryLock::acquire($this->pdo, self::CREATION_LOCK, self::CREATION_LOCK_WAIT_SECONDS)) {
             throw new \RuntimeException('Another category is being created; try again.');
         }
+        $committedHere = !$this->pdo->inTransaction();
         try {
             return $work();
         } finally {
-            AdvisoryLock::release($this->pdo, self::CREATION_LOCK);
+            if ($committedHere) {
+                AdvisoryLock::release($this->pdo, self::CREATION_LOCK);
+            }
         }
     }
 
