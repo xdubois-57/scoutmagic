@@ -287,43 +287,37 @@ final class ClaudeReviewIsVerifiableTest extends TestCase
 
     /**
      * The other three refusals on #208 were one `git fetch` of the pull
-     * request head, and it was granted for them. Issue #2045 took it back:
-     * the checkout is a full clone (`fetch-depth: 0`), so the commit is
-     * already there, and a fetch is a request to an address the agent
-     * chooses. The agent's one way to post is the inline-comment tool:
-     * `gh pr comment` was granted on the belief that it returned 403, and
-     * it posted (run 51238377996), because the agent holds the App token.
+     * request head, and it was granted for them. Issue #2045 took the whole
+     * shell back: every command granted to a reviewer was found to reach
+     * further than its name (`wc --files0-from`, `gh … --jq`, `git diff
+     * /dev/null`, `git log --output`), and a permission rule matches only a
+     * prefix. The agent's one way to post is the inline-comment tool:
+     * `gh pr comment` was granted on the belief that it returned 403, and it
+     * posted (run 51238377996), because the agent holds the App token.
+     *
+     * The allowlists are compared whole, so a grant added later — `Bash(env:*)`,
+     * `Bash(curl:*)` — fails here rather than passing unnoticed.
      */
-    public function testTheReviewersFetchNothingAndPostOnlyInline(): void
+    public function testTheReviewersHaveNoShellAndPostOnlyInline(): void
     {
         $workflow = (string) file_get_contents(dirname(__DIR__, 2) . '/.github/workflows/claude-review.yml');
         preg_match_all('/--allowedTools "([^"]*)"/', $workflow, $allowed);
         preg_match_all('/--disallowedTools "([^"]*)"/', $workflow, $denied);
-        $this->assertCount(2, $allowed[1], 'The review and the security pass each name their tools.');
+        $this->assertSame(
+            [
+                'Skill,Task,Agent,Read,Glob,Grep,TodoWrite,mcp__github_inline_comment__create_inline_comment',
+                'Read,Glob,Grep,TodoWrite,mcp__github_inline_comment__create_inline_comment',
+            ],
+            $allowed[1],
+            'A reviewer was granted something new. Each grant here reads an untrusted diff with the App token in '
+            . 'its environment: say in the workflow why it cannot leak or write, then change this list.',
+        );
         $this->assertCount(2, $denied[1], 'The review and the security pass each deny what they must not do.');
-
-        foreach ($allowed[1] as $list) {
-            $tools = explode(',', $list);
-            $this->assertContains('mcp__github_inline_comment__create_inline_comment', $tools);
-            $commands = [
-                'gh pr comment', 'git fetch', 'cat', 'jq', 'grep', 'head',
-                'tail', 'sort', 'uniq', 'find', 'echo', 'printf',
-            ];
-            foreach ($commands as $command) {
-                $this->assertNotContains(
-                    'Bash(' . $command . ':*)',
-                    $tools,
-                    "`{$command}` is granted to a reviewer again.",
-                );
-            }
-        }
         foreach ($denied[1] as $list) {
             $tools = explode(',', $list);
             foreach ([
-                'Write', 'Edit', 'NotebookEdit', 'WebFetch', 'WebSearch',
-                'Bash(gh pr comment:*)', 'Bash(gh api:*)', 'Bash(gh auth:*)', 'Bash(git fetch:*)',
-                'Bash(git diff --no-index:*)', 'Read(//proc/**)', 'Read(~/.claude/**)',
-                'Read(//home/runner/work/_temp/**)',
+                'Bash', 'Write', 'Edit', 'NotebookEdit', 'WebFetch', 'WebSearch',
+                'Read(//proc/**)', 'Read(~/.claude/**)', 'Read(//home/runner/work/_temp/**)',
             ] as $tool) {
                 $this->assertContains($tool, $tools, "A reviewer is no longer denied {$tool}.");
             }
@@ -356,19 +350,28 @@ final class ClaudeReviewIsVerifiableTest extends TestCase
 
     /**
      * The command reads the pull request through `gh`, and its linking
-     * rule needs a full commit sha, which is a `git rev-parse`.
+     * rule needs a full commit sha. With no shell (issue #2045), both come
+     * from files a step writes before each agent starts, and both prompts
+     * name them: without them the review guesses at the diff it was asked
+     * to read.
      */
     public function testTheReviewerCanReadThePullRequest(): void
     {
-        $args = self::claudeArgs();
-
-        foreach (['Bash(gh pr view:*)', 'Bash(gh pr diff:*)', 'Bash(git rev-parse:*)'] as $tool) {
-            $this->assertStringContainsString(
-                $tool,
-                $args,
-                $tool . ' is declared by the code-review command itself; not granting it leaves the review '
-                . 'guessing at the diff it was asked to read.',
+        $workflow = (string) file_get_contents(dirname(__DIR__, 2) . '/.github/workflows/claude-review.yml');
+        $this->assertSame(2, substr_count($workflow, '- name: Write the pull request out for the agent to read'));
+        foreach (['diff.patch', 'files.txt', 'commits.txt', 'head.txt', 'pull-request.json'] as $file) {
+            $this->assertSame(
+                2,
+                substr_count($workflow, '"${out}/' . $file . '"'),
+                "Both jobs must write .pr-review/{$file} before their agent starts.",
             );
+        }
+        preg_match_all('/--append-system-prompt "([^"]*)"/', $workflow, $prompts);
+        $this->assertCount(2, $prompts[1]);
+        foreach ($prompts[1] as $prompt) {
+            $this->assertStringContainsString('.pr-review/', $prompt);
+            $this->assertStringContainsString('head.txt', $prompt);
+            $this->assertStringContainsString('Bash is refused whole', $prompt);
         }
     }
 
@@ -1021,14 +1024,14 @@ final class ClaudeReviewIsVerifiableTest extends TestCase
      * against the code, which is the work. Issue #2045 moved that reading
      * back to the tools the permission engine checks by path — `Grep`,
      * `Glob`, `Read` — because `cat`, `grep`, `head` and the others print
-     * /proc/self/environ as readily as a source file. What stays in the
-     * shell is what only counts or lists.
+     * /proc/self/environ as readily as a source file — and later the whole
+     * shell, `ls` and `wc` included (`wc --files0-from`).
      */
     public function testTheReviewerCanCountWhatItReads(): void
     {
         $args = self::claudeArgs();
 
-        foreach (['Read', 'Glob', 'Grep', 'Bash(ls:*)', 'Bash(wc:*)'] as $tool) {
+        foreach (['Read', 'Glob', 'Grep'] as $tool) {
             $this->assertMatchesRegularExpression(
                 '/--allowedTools "(?:[^"]*,)?' . preg_quote($tool, '/') . '(?:,[^"]*)?"/',
                 $args,

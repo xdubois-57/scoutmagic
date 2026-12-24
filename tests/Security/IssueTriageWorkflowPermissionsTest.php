@@ -2831,8 +2831,11 @@ class IssueTriageWorkflowPermissionsTest extends TestCase
      */
     public function testTheGateIsAskedAgainBeforeAVerdictIsPosted(): void
     {
-        $applies = [self::TRIAGE => 'Apply the verdict', self::BACKLOG_SCAN => 'Apply the verdicts'];
-        foreach ($applies as $workflow => $name) {
+        $applies = [
+            self::TRIAGE => ['Apply the verdict', 'late'],
+            self::BACKLOG_SCAN => ['Apply the verdicts', 'moved'],
+        ];
+        foreach ($applies as $workflow => [$name, $answer]) {
             $apply = '';
             foreach ($this->stepBlocks($workflow) as $step) {
                 if (str_contains($step, '- name: ' . $name . "\n")) {
@@ -2847,6 +2850,11 @@ class IssueTriageWorkflowPermissionsTest extends TestCase
                 $gate,
                 $workflow . ' asks the gate after the comment is posted.',
             );
+            // The answer is acted on, not only asked for (the reviewer of #2070
+            // found the tests green with it ignored).
+            $acted = strpos($apply, '[ "${' . $answer . '}" != run ]');
+            self::assertIsInt($acted, $workflow . ' asks the gate and ignores its answer.');
+            self::assertLessThan((int) strpos($apply, '/comments'), $acted);
         }
 
         foreach ($this->stepBlocks(self::TRIAGE) as $step) {

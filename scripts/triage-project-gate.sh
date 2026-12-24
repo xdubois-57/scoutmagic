@@ -31,8 +31,22 @@ set -euo pipefail
 # moved past the triage, whichever column it went to: the safe reading of a
 # column this gate does not name is the one that triages nothing.
 #
-# Only for a re-triage: the reopening of an issue and the reporter's answer.
-# A new issue is triaged as always.
+# ONLY A SECOND VERDICT IS HELD BACK. The first verdict of a ticket reads
+# the text the maintainer is about to accept, and the maintainer often moves
+# a ticket minutes after opening it, while that verdict is still being
+# written (#2063, #2065 and #2045 itself — 24 of the 60 latest tickets).
+# So `skip` needs a move AND a verdict already applied (`triage:done`
+# added by github-actions[bot], kept in the timeline after the label is
+# reset). That also lets the nightly scan finish a first triage that failed.
+#
+# AND IT SAYS WHEN IT IS BLIND. Every issue is added to Project #1 by its
+# automation when it is opened, so a timeline with no Project event at all
+# means this token may not see the Project's events. Then a ticket that
+# already has a verdict is not triaged again (`skip`, with a warning on the
+# run): a reporter's answer waits for the maintainer rather than reaching
+# the backlog agent unchecked. A ticket with no verdict yet still runs.
+# Any Status change counts, whichever project made it: the events name no
+# project, and this repository has one.
 # Tested by scripts/triage-project-gate.test.sh.
 
 number="${1:-}"
@@ -41,6 +55,7 @@ number="${1:-}"
 
 moved=0
 seen=0
+judged=0
 page=1
 while :; do
   events="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${number}/timeline?per_page=100&page=${page}")" \
@@ -48,10 +63,11 @@ while :; do
   jq -e 'type == "array"' >/dev/null 2>&1 <<<"${events}" \
     || { echo "ERROR: the timeline of issue #${number} is not a list." >&2; exit 1; }
   jq -e 'any(.[]; (.event // "") | startswith("added_to_project"))' >/dev/null <<<"${events}" && seen=1
+  jq -e 'any(.[]; .event == "labeled" and (.label.name // "") == "triage:done"
+      and (.actor.login // "") == "github-actions[bot]")' >/dev/null <<<"${events}" && judged=1
   if jq -e 'any(.[]; .event == "project_v2_item_status_changed"
       and ((.actor.login // "") != "github-project-automation[bot]"))' >/dev/null <<<"${events}"; then
     moved=1
-    break
   fi
   [[ "$(jq 'length' <<<"${events}")" -lt 100 ]] && break
   page=$((page + 1))
@@ -60,16 +76,14 @@ while :; do
   [[ "${page}" -le 30 ]] || { echo "ERROR: the timeline of issue #${number} is longer than this gate reads." >&2; exit 1; }
 done
 
-if [[ "${moved}" -eq 1 ]]; then
+if [[ "${judged}" -eq 0 ]]; then
+  echo run
+elif [[ "${moved}" -eq 1 ]]; then
+  echo skip
+elif [[ "${seen}" -eq 0 ]]; then
+  echo "::warning title=Project not visible::The timeline of issue #${number} shows no Project #1 event;" \
+    "this gate cannot tell whether the maintainer moved it, so it is not triaged again." >&2
   echo skip
 else
-  # Every issue is added to Project #1 by its automation when it is opened,
-  # so a timeline with no trace of the Project means this token may not
-  # see the Project's events at all (CodeRabbit on #2070): the gate then
-  # proves nothing. Said on the run, not guessed at — the triage still runs,
-  # as it did before the gate existed.
-  [[ "${seen}" -eq 1 ]] \
-    || echo "::warning title=Project not visible::The timeline of issue #${number} shows no Project #1 event;" \
-      "this gate cannot tell whether the maintainer moved it." >&2
   echo run
 fi
