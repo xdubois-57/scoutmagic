@@ -32,7 +32,7 @@ enum LineCheck: string
     /** What the verification screen says on the line. */
     public function message(?int $page): string
     {
-        $subject = $page === null ? 'Une page' : 'La page ' . $page;
+        $subject = $page === null ? 'Une page' : 'La page ' . $page . ' du PDF découpé';
 
         return match ($this) {
             self::SingleDocument => 'Tout le fichier forme une seule attestation : la première page ne ressemble '

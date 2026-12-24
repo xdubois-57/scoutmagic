@@ -25,7 +25,7 @@ namespace Modules\Attestations\Value;
  * named, `$readName` every name read, and the state is MatchState::Conflict.
  *
  * `$check` is why a line whose member is known is still not ticked in advance
- * (issue #2036), with the page of the deposited file it points at.
+ * (issue #2036), with the page of its own cut PDF it points at.
  */
 final class ReadAttestation
 {

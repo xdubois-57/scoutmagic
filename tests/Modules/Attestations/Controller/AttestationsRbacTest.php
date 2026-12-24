@@ -310,7 +310,7 @@ class AttestationsRbacTest extends TestCase
         $body = (string) preg_replace('/\s+/', ' ', (string) $screen->getBody());
 
         $this->assertStringContainsString(
-            'À vérifier — La page 2 ne nomme aucun membre : elle appartient peut-être à quelqu&#039;un d&#039;autre.',
+            'À vérifier — La page 2 du PDF découpé ne nomme aucun membre : elle appartient peut-être à quelqu&#039;un d&#039;autre.',
             $body
         );
         $this->assertSame(1, substr_count($body, 'data-line-check'));

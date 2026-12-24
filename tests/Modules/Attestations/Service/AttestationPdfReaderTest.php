@@ -481,7 +481,8 @@ class AttestationPdfReaderTest extends TestCase
         $this->assertNull($analysis->attestations[1]->matchedMemberId());
         $this->assertSame(1, $analysis->pendingCount());
         $this->assertSame(LineCheck::UnreadablePage, $analysis->attestations[1]->check);
-        $this->assertSame(4, $analysis->attestations[1]->checkPage);
+        // Page 4 of the deposited file, page 2 of the PDF cut for this line.
+        $this->assertSame(2, $analysis->attestations[1]->checkPage);
     }
 
     /**

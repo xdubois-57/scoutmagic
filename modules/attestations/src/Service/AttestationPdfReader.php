@@ -168,6 +168,8 @@ class AttestationPdfReader
      * The first page of a certificate that a person has to look at, and why.
      * A following page never opens on the marker — that would have started
      * another certificate — so it must show by itself that it belongs here.
+     * The page is numbered inside the certificate: the cut PDF is the only
+     * one a person can open, the deposited file being gone.
      *
      * @param list<list<string>>  $pages
      * @param array<string, true> $boilerplate fields printed on several certificates
@@ -181,12 +183,12 @@ class AttestationPdfReader
         MemberNameDirectory $directory,
         array $boilerplate
     ): array {
-        for ($page = $firstPage; $page <= $lastPage; $page++) {
-            $fields = $pages[$page - 1];
+        foreach (array_slice($pages, $firstPage - 1, $lastPage - $firstPage + 1) as $index => $fields) {
+            $page = $index + 1;
             if ($fields === []) {
                 return [LineCheck::UnreadablePage, $page];
             }
-            if ($page === $firstPage) {
+            if ($index === 0) {
                 continue;
             }
             if (!self::namesAMember($fields, $directory)) {
