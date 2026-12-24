@@ -171,6 +171,9 @@ class FinanceTestHelper
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )');
 
+        // Raised on 1 September 2025 unless a test says otherwise: the tests'
+        // movements carry fixed dates, and a receivable born « today » is not
+        // settled by a movement much older than itself (issue #2019).
         $pdo->exec('CREATE TABLE finance_expected_receivables (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             source_module TEXT NOT NULL,
@@ -190,7 +193,7 @@ class FinanceTestHelper
             purged_held_surplus_cents INTEGER NOT NULL DEFAULT 0,
             purged_refunded_cents INTEGER NOT NULL DEFAULT 0,
             purged_unvouched_cents INTEGER NULL DEFAULT NULL,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            created_at TEXT NOT NULL DEFAULT \'2025-09-01 12:00:00\',
             FOREIGN KEY (account_id) REFERENCES finance_accounts(id)
         )');
 
@@ -333,6 +336,16 @@ class FinanceTestHelper
         $pdo->prepare('INSERT INTO finance_categories (name) VALUES (?)')->execute([$name]);
 
         return (int) $pdo->lastInsertId();
+    }
+
+    /**
+     * The same on a MariaDB connection, whose column default is the server's
+     * clock: every receivable this session raises from here on is born on
+     * 1 September 2025 (issue #2019).
+     */
+    public static function raiseReceivablesInAFixedYear(\PDO $pdo): void
+    {
+        $pdo->exec("SET @@timestamp = UNIX_TIMESTAMP('2025-09-01 12:00:00')");
     }
 
     /**

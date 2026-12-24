@@ -40,6 +40,11 @@ use Modules\Finance\Service\ImportService;
 use Modules\Finance\Service\SkippedAccount;
 use Modules\Finance\Service\StatementFormatNotRecognized;
 use Modules\Finance\Service\ReceiptMatchingService;
+use Modules\Finance\Repository\ExpectedReceivableRepository;
+use Modules\Finance\Repository\ReceivableAllocationRepository;
+use Tests\Fixtures\ReferenceDataset\CodaRecords;
+use Core\Config\ScoutYearService;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 use Tests\Modules\Finance\FinanceTestHelper;
@@ -62,6 +67,7 @@ class ImportServiceTest extends TestCase
     private TransactionAttachmentRepository $transactionAttachmentRepository;
     private FakeBankStatementParserFactory $parserFactory;
     private BulkCategorizationService $bulkCategorizationService;
+    private SettingService $settingService;
     private Account $account;
     /** @var \Closure(ReceivableAllocationService, ?ReceiptMatchingService=): ImportService */
     private \Closure $makeService;
@@ -91,6 +97,9 @@ class ImportServiceTest extends TestCase
         );
 
         $settingService = new SettingService(new SettingRepository($this->pdo));
+        // Far beyond the fixtures' fixed dates, whenever the suite runs (issue #2019).
+        $settingService->register('finance_retention_years', '100', 'number', 'Durée de conservation', 'Test', 'finance');
+        $this->settingService = $settingService;
         $aiService = new AiCategorizationService(
             null, $this->categoryRepository, new AiCategorySuggestionRepository($this->pdo), new JournalService(new JournalRepository($this->pdo))
         );
@@ -103,6 +112,7 @@ class ImportServiceTest extends TestCase
                 $this->pdo, $encryption, $this->parserFactory, $this->accountRepository, $this->transactionRepository,
                 $this->checkpointRepository, $statementImportRepository, $this->fiscalYearRepository, $ruleEngine,
                 $balanceService, $matching ?? $receiptMatchingService, $this->bulkCategorizationService, $allocations,
+                $settingService,
                 new FinanceJournal(new JournalService(new JournalRepository($this->pdo)))
             );
         $this->service = ($this->makeService)(FinanceTestHelper::allocationService($this->pdo, $encryption));
@@ -589,6 +599,7 @@ class ImportServiceTest extends TestCase
                 new JournalService(new JournalRepository($this->pdo))
             ),
             $this->bulkCategorizationService, FinanceTestHelper::allocationService($this->pdo, $encryption),
+            new SettingService(new SettingRepository($this->pdo)),
             new FinanceJournal(new JournalService(new JournalRepository($this->pdo)))
         );
 
@@ -611,6 +622,157 @@ class ImportServiceTest extends TestCase
         $this->assertSame(0, (int) $count->fetchColumn());
         $this->assertSame(0, $this->countStatementImports());
         $this->assertFileDoesNotExist($path);
+    }
+
+    /**
+     * The statement the report of issue #2019 fabricated: one line dated
+     * years back, which the next monthly purge would delete after it had
+     * settled whatever it names. The whole file is refused, in both formats
+     * the site reads, before anything is written.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function retentionFormats(): array
+    {
+        return ['BNP' => ['bnp'], 'CODA' => ['coda']];
+    }
+
+    #[DataProvider('retentionFormats')]
+    public function testALineOutOfRetentionRefusesTheWholeFileInEveryFormat(string $format): void
+    {
+        $this->settingService->set('finance_retention_years', '5', 'finance');
+        FinanceTestHelper::createScoutYear($this->pdo, '2014-2015', '2014-09-01', '2015-08-31');
+        $this->checkpointRepository->create($this->account->id, '2014-09-01', 1000.0, 'manual');
+        $path = $format === 'bnp' ? $this->bnpStatement() : $this->codaStatement();
+
+        try {
+            $this->serviceWithRealParsers()->import(
+                $format,
+                $path,
+                'releve.' . ($format === 'bnp' ? 'csv' : 'cod'),
+                null,
+                1,
+                fn (Account $account): bool => true
+            );
+            $this->fail('A file holding a line out of retention must be refused.');
+        } catch (StatementImportRefused $e) {
+            $this->assertSame(StatementImportRefused::REASON_DATE_BEYOND_RETENTION, $e->reason);
+            $this->assertStringContainsString('15/03/2015', $e->getMessage());
+            $floor = substr(ScoutYearService::labelForDate(new \DateTimeImmutable('-5 years')), 0, 4);
+            $this->assertStringContainsString('à partir du 01/09/' . $floor, $e->getMessage());
+        }
+
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM finance_transactions')->fetchColumn());
+        $this->assertSame(0, $this->countStatementImports());
+        $lines = $this->journalLines(FinanceJournal::STATEMENT_IMPORT_REFUSED);
+        $this->assertCount(1, $lines);
+        $this->assertSame(StatementImportRefused::REASON_DATE_BEYOND_RETENTION, $lines[0]['context']['reason']);
+    }
+
+    /**
+     * The purge deletes whole scout years, so the line's year counts and not
+     * its date: the first day of the oldest year still kept is imported.
+     */
+    public function testALineOlderThanTheRetentionInAYearStillKeptIsImported(): void
+    {
+        $this->settingService->set('finance_retention_years', '5', 'finance');
+        $label = ScoutYearService::labelForDate(new \DateTimeImmutable('-5 years'));
+        $start = substr($label, 0, 4) . '-09-01';
+        FinanceTestHelper::createScoutYear($this->pdo, $label, $start, substr($label, -4) . '-08-31');
+        $this->checkpointRepository->create($this->account->id, $start, 1000.0, 'manual');
+        $this->parserFactory->ibans = ['BE00000000000001'];
+        $this->parserFactory->lines = [$this->line('K1', $start, 12.0, 'Cotisation')];
+
+        $this->assertSame(1, $this->import(null)->linesNew());
+    }
+
+    /**
+     * History still within the retention imports as before, but a line
+     * dated more than one scout year before a receivable does not settle it:
+     * a treasurer may, by hand. A payment made the year before still does.
+     */
+    public function testAKeptOldLineDoesNotSettleAReceivableRaisedLongAfterIt(): void
+    {
+        FinanceTestHelper::createScoutYear($this->pdo, '2014-2015', '2014-09-01', '2015-08-31');
+        FinanceTestHelper::createScoutYear($this->pdo, '2024-2025', '2024-09-01', '2025-08-31');
+        $this->checkpointRepository->create($this->account->id, '2014-09-01', 1000.0, 'manual');
+        $receivables = new ExpectedReceivableRepository(
+            $this->pdo,
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        );
+        $old = $receivables->create('finance', 1, $this->account->id, 25000, '+++100/0000/00197+++', null);
+        $recent = $receivables->create('finance', 2, $this->account->id, 4500, '+++100/0000/00298+++', null);
+        $this->parserFactory->ibans = ['BE00000000000001'];
+        $this->parserFactory->lines = [
+            $this->line('R1', '2015-03-15', 250.0, 'Virement +++100/0000/00197+++'),
+            $this->line('R2', '2024-09-15', 45.0, 'Virement +++100/0000/00298+++'),
+        ];
+
+        $result = $this->import(null);
+
+        $this->assertSame(2, $result->linesNew());
+        $allocations = new ReceivableAllocationRepository($this->pdo);
+        $this->assertSame([], $allocations->findByReceivableId($old));
+        $this->assertCount(1, $allocations->findByReceivableId($recent));
+    }
+
+    private function serviceWithRealParsers(): ImportService
+    {
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $ruleEngine = new CategoryRuleEngine($this->transactionRepository, $this->categoryRuleRepository);
+
+        return new ImportService(
+            $this->pdo, $encryption, new BankStatementParserFactory(), $this->accountRepository,
+            $this->transactionRepository, $this->checkpointRepository, new StatementImportRepository($this->pdo),
+            $this->fiscalYearRepository, $ruleEngine,
+            new BalanceService($this->checkpointRepository, $this->transactionRepository),
+            new ReceiptMatchingService(
+                $this->attachmentRepository, $this->transactionRepository, $this->transactionAttachmentRepository,
+                new JournalService(new JournalRepository($this->pdo))
+            ),
+            $this->bulkCategorizationService, FinanceTestHelper::allocationService($this->pdo, $encryption),
+            $this->settingService,
+            new FinanceJournal(new JournalService(new JournalRepository($this->pdo)))
+        );
+    }
+
+    private function bnpStatement(): string
+    {
+        $path = tempnam(sys_get_temp_dir(), 'finance_bnp_') . '.csv';
+        $rows = [
+            ['Nº de séquence', "Date d'exécution", 'Date valeur', 'Montant', 'Devise du compte', 'Numéro de compte',
+             'Type de transaction', 'Contrepartie', 'Nom de la contrepartie', 'Communication', 'Détails', 'Statut',
+             'Motif du refus'],
+            ['2015-', '15/03/2015', '15/03/2015', '250,00', 'EUR', 'BE00000000000001', 'Virement', '', '', 'A',
+             'REFERENCE BANQUE : 1', 'Accepté', ''],
+            ['2026-', '02/10/2026', '02/10/2026', '-10,00', 'EUR', 'BE00000000000001', 'Virement', '', '', 'B',
+             'REFERENCE BANQUE : 2', 'Accepté', ''],
+        ];
+        $handle = fopen($path, 'w');
+        fwrite($handle, "\xEF\xBB\xBF");
+        foreach ($rows as $row) {
+            fputcsv($handle, $row, ';', '"', '\\');
+        }
+        fclose($handle);
+
+        return $path;
+    }
+
+    private function codaStatement(): string
+    {
+        $account = $this->activeAccount('CODA', 'BE71096123456769');
+        $this->checkpointRepository->create($account->id, '2014-09-01', 1000.0, 'manual');
+        $records = [
+            CodaRecords::header(),
+            CodaRecords::oldBalance('BE71096123456769', '012', 1_000_000, '140315'),
+            CodaRecords::movement('0001', '0000', 'REF-OLD', 250_000, '150315', '150315', 'Virement'),
+            CodaRecords::newBalance('BE71096123456769', '012', 1_250_000, '150315'),
+            CodaRecords::trailer(),
+        ];
+        $path = tempnam(sys_get_temp_dir(), 'finance_coda_') . '.cod';
+        file_put_contents($path, mb_convert_encoding(implode("\r\n", $records) . "\r\n", 'ISO-8859-1', 'UTF-8'));
+
+        return $path;
     }
 
     public function testAnUnknownIbanIsSkippedAndReportedWithoutCreatingAnything(): void

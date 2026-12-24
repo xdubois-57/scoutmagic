@@ -29,6 +29,7 @@ use Modules\Finance\Repository\TransactionAttachmentRepository;
 use Modules\Finance\Repository\TransactionRepository;
 use Modules\Finance\Service\AccountVisibility;
 use Modules\Finance\Service\BalanceService;
+use Modules\Finance\Service\MovementRetention;
 use Modules\Finance\Service\ReceivableAllocationService;
 use Modules\Finance\Service\TreasurerScope;
 
@@ -67,9 +68,9 @@ use Modules\Finance\Service\TreasurerScope;
  */
 class PurgeOldMovementsHandler implements TaskHandlerInterface
 {
-    public const SETTING_KEY = 'finance_retention_years';
+    public const SETTING_KEY = MovementRetention::SETTING_KEY;
     private const REFERENCE = 'monthly';
-    public const DEFAULT_RETENTION_YEARS = 5;
+    public const DEFAULT_RETENTION_YEARS = MovementRetention::DEFAULT_YEARS;
 
     /**
      * @param array<string, mixed> $payload
@@ -115,7 +116,7 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
         );
 
         $retentionYears = $this->retentionYears($context);
-        $cutoffDate = (new \DateTimeImmutable())->modify("-{$retentionYears} years")->format('Y-m-d');
+        $cutoffDate = MovementRetention::cutoffDate($retentionYears, new \DateTimeImmutable());
 
         // Before this month's purge, so a receipt that fails now waits for
         // the next run instead of failing twice in this one.
@@ -165,14 +166,9 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
      */
     private function retentionYears(TaskContext $context): int
     {
-        $configured = $context->settings->get(self::SETTING_KEY, 'finance');
-        if ($configured === null) {
-            return self::DEFAULT_RETENTION_YEARS;
-        }
-
-        $value = trim((string) $configured);
-        if (preg_match('/^\d+$/', $value) === 1 && (int) $value >= 1) {
-            return (int) $value;
+        $years = MovementRetention::configuredYears($context->settings->get(self::SETTING_KEY, 'finance'));
+        if ($years !== null) {
+            return $years;
         }
 
         $context->journal->log(

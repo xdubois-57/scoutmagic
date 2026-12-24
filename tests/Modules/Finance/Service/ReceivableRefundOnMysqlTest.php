@@ -49,6 +49,7 @@ final class ReceivableRefundOnMysqlTest extends TestCase
     protected function setUp(): void
     {
         $this->pdo = $this->productionEngine();
+        FinanceTestHelper::raiseReceivablesInAFixedYear($this->pdo);
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
         $this->receivables = new ExpectedReceivableRepository($this->pdo, $encryption);
         $this->transactions = new TransactionRepository($this->pdo, $encryption);

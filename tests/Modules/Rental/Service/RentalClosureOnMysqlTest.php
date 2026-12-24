@@ -67,6 +67,7 @@ final class RentalClosureOnMysqlTest extends TestCase
     protected function setUp(): void
     {
         $this->pdo = $this->productionEngine();
+        FinanceTestHelper::raiseReceivablesInAFixedYear($this->pdo);
         $this->assetId = (new RentalAssetRepository($this->pdo, self::encryption()))
             ->create('Local', 'Local Saint-Georges', 'local', 60, 1, null, null, null, true);
 

@@ -24,6 +24,10 @@ format **CODA** : toutes les banques belges le proposent, et un seul fichier
 peut couvrir plusieurs comptes. Le CSV de BNP Paribas Fortis est lu aussi, à
 raison d'un fichier par compte.
 
+N'exportez que la période encore couverte par la durée de conservation des
+mouvements (cinq ans par défaut) : un fichier contenant une ligne plus
+ancienne est refusé en entier.
+
 ## Importer
 
 1. Déposez le fichier. Il n'y a **ni compte ni format à choisir** : le format
@@ -56,7 +60,9 @@ lignes, et les justificatifs en attente sont confrontés aux nouveaux
 mouvements, y compris ceux de « Compte inconnu », rangés sur le compte
 du mouvement trouvé. Les virements qui portent la communication structurée d'une
 créance lui sont rattachés : un crédit comme paiement, un débit comme
-remboursement de son trop-perçu, jamais au-delà. Il ne reste qu'à traiter ce que le tableau de bord signale
+remboursement de son trop-perçu, jamais au-delà. Seul un mouvement daté de
+bien avant la créance n'est pas rattaché tout seul : un paiement attend alors
+dans « Paiements à traiter », un débit reste un mouvement ordinaire. Il ne reste qu'à traiter ce que le tableau de bord signale
 encore « À catégoriser ».
 
 Si l'une de ces étapes échoue, la page de résultat le signale : les

@@ -132,6 +132,8 @@ class FinanceRbacTest extends TestCase
 
         $this->balanceService = new BalanceService($this->checkpointRepository, $this->transactionRepository);
         $settingService = new \Core\Config\SettingService(new \Core\Config\SettingRepository($this->pdo));
+        // Far beyond the fixtures' fixed dates, whenever the suite runs (issue #2019).
+        $settingService->register('finance_retention_years', '100', 'number', 'Durée de conservation', 'Test', 'finance');
         $accountTransferCategoryService = new \Modules\Finance\Service\AccountTransferCategoryService(
             $this->categoryRepository, $this->categoryRuleRepository, $this->transactionRepository
         );
@@ -171,7 +173,7 @@ class FinanceRbacTest extends TestCase
             $this->pdo, $encryption, $parserFactory, $accountRepository, $this->transactionRepository, $this->checkpointRepository,
             $statementImportRepository, $this->fiscalYearRepository, $this->categoryRuleEngine, $this->balanceService,
             $receiptMatchingService, $this->bulkCategorizationService,
-            FinanceTestHelper::allocationService($this->pdo, $encryption)
+            FinanceTestHelper::allocationService($this->pdo, $encryption), $settingService
         );
         $fileStorage = new EncryptedFileStorageService(new FileRepository($this->pdo), $encryption, sys_get_temp_dir() . '/finance_rbac_test_' . uniqid());
         $this->receiptService = new ReceiptService($this->attachmentRepository, $accountRepository, $this->transactionAttachmentRepository, $fileStorage, $this->transactionRepository);

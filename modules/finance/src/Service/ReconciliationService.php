@@ -16,6 +16,7 @@ use Modules\Finance\Repository\Account;
 use Modules\Finance\Repository\AccountRepository;
 use Modules\Finance\Repository\ExpectedReceivable;
 use Modules\Finance\Repository\ExpectedReceivableRepository;
+use Modules\Finance\Repository\ReceivableAllocation;
 use Modules\Finance\Repository\ReceivableAllocationRepository;
 use Modules\Finance\Repository\Transaction;
 use Modules\Finance\Repository\TransactionRepository;
@@ -213,8 +214,12 @@ class ReconciliationService
             $elsewhere = null;
             $namesOneHere = false;
             $carriesAValidOne = false;
+            $namedHere = [];
             foreach ($this->communicationsOf($credit) as $communication) {
                 $namesOneHere = $namesOneHere || isset($byCommunication[$communication]);
+                if (isset($byCommunication[$communication])) {
+                    $namedHere[] = $byCommunication[$communication];
+                }
                 $elsewhere ??= isset($elsewhereByCommunication[$communication]) ? $communication : null;
                 $carriesAValidOne = $carriesAValidOne || StructuredCommunicationService::isValid($communication);
             }
@@ -230,11 +235,16 @@ class ReconciliationService
                 continue;
             }
 
-            if (!$carriesAValidOne || $namesOneHere || $credit->notAReceivableAt !== null) {
+            // Dated too long before every receivable it names to settle any
+            // of them on its own (issue #2019): a treasurer's decision, so
+            // it waits here rather than nowhere.
+            $tooOld = self::waitsOnAHand($credit, $namedHere, $allocationsByTransaction[$credit->id] ?? []);
+
+            if ($credit->notAReceivableAt !== null || (!$tooOld && (!$carriesAValidOne || $namesOneHere))) {
                 continue;
             }
 
-            $orphans[] = $this->orphanRow($credit, $remainder);
+            $orphans[] = $this->orphanRow($credit, $remainder, $tooOld);
         }
 
         $overpaid = [];
@@ -461,7 +471,7 @@ class ReconciliationService
      *
      * @return array<string, mixed>
      */
-    private function orphanRow(Transaction $credit, int $remainder): array
+    private function orphanRow(Transaction $credit, int $remainder, bool $tooOld): array
     {
         return [
             'transaction_id' => $credit->id,
@@ -469,8 +479,39 @@ class ReconciliationService
             'amount_cents' => $remainder,
             'counterparty' => $credit->counterpartyName,
             'label' => $credit->label,
-            'reason' => 'La communication structurée de ce virement ne correspond à aucune créance.',
+            'reason' => $tooOld
+                ? 'Ce virement est daté de plus d\'un an scout avant la créance que sa communication désigne : '
+                    . 'il n\'est pas rapproché tout seul. Rattachez-le si c\'est bien son paiement.'
+                : 'La communication structurée de ce virement ne correspond à aucune créance.',
         ];
+    }
+
+    /**
+     * Whether a credit names receivables of this account but is too old for
+     * every one of them, and nobody has said anything about any yet.
+     *
+     * @param list<ExpectedReceivable> $namedHere
+     * @param ReceivableAllocation[] $allocations
+     */
+    private static function waitsOnAHand(Transaction $credit, array $namedHere, array $allocations): bool
+    {
+        if ($namedHere === []) {
+            return false;
+        }
+
+        $spokenAbout = array_map(
+            static fn(ReceivableAllocation $allocation): int => $allocation->receivableId,
+            $allocations
+        );
+        foreach ($namedHere as $receivable) {
+            if (in_array($receivable->id, $spokenAbout, true)
+                || !$receivable->findsTooOld($credit->transactionDate)
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // ── trop-perçus ─────────────────────────────────────────────────────
