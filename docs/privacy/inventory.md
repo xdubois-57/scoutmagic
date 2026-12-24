@@ -445,7 +445,7 @@ s'il est configuré.
 
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
-| `finance_transactions` | T, C · libellé, contrepartie (nom, IBAN), communication, commentaire, chiffrés | **5 ans** après la fin de l'exercice (année scoute), `finance_retention_years`, un exercice par mois (`modules/finance/src/Task/PurgeOldMovementsHandler.php:65-67`, `:110-114`, `:139-172`) | **conservée** (comptabilité) jusqu'à la purge de son exercice ; non recherchable par personne (compte `null` dans l'aperçu) |
+| `finance_transactions` | T, C · libellé, contrepartie (nom, IBAN), communication, commentaire, chiffrés | **5 ans** après la fin de l'exercice (année scoute), `finance_retention_years` (2 au minimum), un exercice par mois (`modules/finance/src/Task/PurgeOldMovementsHandler.php:65-67`, `:110-114`, `:139-172`) | **conservée** (comptabilité) jusqu'à la purge de son exercice ; non recherchable par personne (compte `null` dans l'aperçu) |
 | `finance_attachments` + fichiers | justificatifs chiffrés, montants et libellés suggérés | supprimés quand plus aucun mouvement ne s'y rattache après la purge (même handler) ; un échec de suppression marque le reçu (`purge_failed_at`) et la suppression est retentée à chaque purge mensuelle (#1875) | conservée, même échéance |
 | `finance_receipt_mail_sources`, `finance_receipt_match_proposals`, `finance_transaction_attachments` | liens | avec leurs mouvements | conservés |
 | `finance_accounts` | titulaire et IBAN d'un compte de l'unité, chiffrés | non appliquée | hors périmètre (compte de l'unité) |

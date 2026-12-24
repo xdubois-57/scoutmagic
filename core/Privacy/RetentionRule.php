@@ -35,7 +35,8 @@ final class RetentionRule
         public readonly bool $enforced,
         public readonly ?int $defaultAmount,
         public readonly ?RetentionUnit $unit,
-        public readonly ?string $settingKey
+        public readonly ?string $settingKey,
+        public readonly int $minimumAmount = 1
     ) {
     }
 
@@ -46,6 +47,9 @@ final class RetentionRule
      * everything on the next pass (the defect #1442 fixed in Finances).
      *
      * @param string $description French, containing {@see DURATION_PLACEHOLDER}
+     * @param int $minimumAmount the lowest duration the task applies: a
+     *        smaller setting reads as this one, so what is announced is what
+     *        is done
      * @param bool $enforced false while the task that applies the duration
      *        does not exist yet — the former members' duration until IT-04
      *        ships its purge — so the setting is declared once, where it
@@ -56,14 +60,15 @@ final class RetentionRule
         int $defaultAmount,
         RetentionUnit $unit,
         string $description,
-        bool $enforced = true
+        bool $enforced = true,
+        int $minimumAmount = 1
     ): self {
         if (preg_match('/^[a-z][a-z0-9_]*$/', $settingKey) !== 1) {
             throw new \InvalidArgumentException('A retention setting key is a setting key: ' . $settingKey);
         }
         self::assertDuration($defaultAmount, $description);
 
-        return new self(trim($description), $enforced, $defaultAmount, $unit, $settingKey);
+        return new self(trim($description), $enforced, $defaultAmount, $unit, $settingKey, $minimumAmount);
     }
 
     /**
@@ -135,7 +140,7 @@ final class RetentionRule
         ) {
             $amount = filter_var($digits[1], FILTER_VALIDATE_INT);
             if (is_int($amount)) {
-                return $amount;
+                return max($this->minimumAmount, $amount);
             }
         }
 

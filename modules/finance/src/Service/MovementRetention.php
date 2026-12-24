@@ -19,10 +19,18 @@ final class MovementRetention
     public const DEFAULT_YEARS = 5;
 
     /**
+     * With one year, the oldest year still kept is the one the age rule of a
+     * receivable tolerates: a line of the previous scout year could settle a
+     * new receivable and be purged right after (issue #2019).
+     */
+    public const MIN_YEARS = 2;
+
+    /**
      * The configured retention in whole years, or null when the setting is
      * not a whole number of at least one year: `(int)` would read an empty
      * field, « 0 » or a word as 0 years, a cutoff of today. An absent
-     * setting is the default.
+     * setting is the default, and a value below the minimum — saved before
+     * there was one — reads as the minimum.
      */
     public static function configuredYears(mixed $configured): ?int
     {
@@ -32,7 +40,9 @@ final class MovementRetention
 
         $value = trim((string) $configured);
 
-        return preg_match('/^\d+$/', $value) === 1 && (int) $value >= 1 ? (int) $value : null;
+        return preg_match('/^\d+$/', $value) === 1 && (int) $value >= 1
+            ? max(self::MIN_YEARS, (int) $value)
+            : null;
     }
 
     /**
