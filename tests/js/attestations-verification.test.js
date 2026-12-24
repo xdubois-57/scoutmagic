@@ -169,6 +169,44 @@ describe('the bulk command', () => {
     });
 });
 
+describe('a row held back for a check', () => {
+    function heldBackBatch() {
+        renderRows([
+            [1, 'Scout', 0, true, false],
+            [2, 'Scout', 1, false, false],
+        ]);
+        document.querySelector('[data-line-id="2"]').dataset.needsCheck = '1';
+    }
+
+    it('is never ticked by the bulk command', async () => {
+        const api = await loadVerification();
+        heldBackBatch();
+        const rows = api.rowsOf(document.getElementById('attestations-lines'));
+        const button = document.getElementById('attestations-toggle-visible');
+
+        api.refreshToggleLabel(button, rows);
+        expect(button.textContent).toBe('Désélectionner les 1 lignes affichées');
+
+        api.toggleVisible(rows);
+        api.toggleVisible(rows);
+
+        expect(rows[0].querySelector('input').checked).toBe(true);
+        expect(rows[1].querySelector('input').checked).toBe(false);
+    });
+
+    it('once ticked by hand, is unticked with the others', async () => {
+        const api = await loadVerification();
+        heldBackBatch();
+        const rows = api.rowsOf(document.getElementById('attestations-lines'));
+        rows[1].querySelector('input').checked = true;
+
+        api.toggleVisible(rows);
+
+        expect(rows[0].querySelector('input').checked).toBe(false);
+        expect(rows[1].querySelector('input').checked).toBe(false);
+    });
+});
+
 describe('the two counters', () => {
     it('answers two different questions, and only one of them decides', async () => {
         const api = await loadVerification();

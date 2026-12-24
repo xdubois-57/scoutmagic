@@ -32,7 +32,9 @@ use Modules\Attestations\Value\AttestationCategory;
  * holds. `owner_member_id` is set at the same moment for a line that has a
  * member, so the file is owner-scoped from the instant it exists rather
  * than from the instant somebody publishes it. A line resolved later by
- * hand gets its owner then (see BatchVerificationService).
+ * hand gets its owner then (see BatchVerificationService). A line held back
+ * for a check (Value\LineCheck) is the exception: it has no owner until a
+ * person has kept it and published.
  */
 class BatchDepositService
 {
@@ -62,7 +64,7 @@ class BatchDepositService
      * a human decision would be readable by any identified account that
      * guessed its id, which is the one thing the unresolved state exists to
      * prevent. It drops to `FILE_ROLE_MIN_OWNED` the moment somebody
-     * resolves the line (`BatchVerificationService::assignMember()`).
+     * releases the line (`BatchVerificationService::releaseToOwner()`).
      */
     public const FILE_ROLE_MIN_UNOWNED = 'admin';
 
@@ -109,17 +111,20 @@ class BatchDepositService
             // nothing points at. It also keeps a three-hundred-page cut
             // from holding a write transaction open for its duration.
             foreach ($analysis->attestations as $index => $attestation) {
+                // A certificate held back for a check may carry somebody
+                // else's page (issue #2036): it belongs to nobody until a
+                // person has kept it and published.
+                $ownerId = $attestation->check === null ? $attestation->matchedMemberId() : null;
+
                 $storedFileIds[] = $this->fileStorage->store(
                     $this->splitter->extract($pdfPath, $attestation->firstPage, $attestation->lastPage),
                     'application/pdf',
                     $this->fileNameFor($label, $index + 1),
                     self::STORAGE_SUBDIRECTORY,
-                    $attestation->matchedMemberId() === null
-                        ? self::FILE_ROLE_MIN_UNOWNED
-                        : self::FILE_ROLE_MIN_OWNED,
+                    $ownerId === null ? self::FILE_ROLE_MIN_UNOWNED : self::FILE_ROLE_MIN_OWNED,
                     'attestations',
                     $createdBy,
-                    $attestation->matchedMemberId()
+                    $ownerId
                 );
             }
 
@@ -147,7 +152,9 @@ class BatchDepositService
                     $memberId,
                     $attestation->state(),
                     $storedFileIds[$index],
-                    $memberId === null ? $attestation->memberIds : []
+                    $memberId === null ? $attestation->memberIds : [],
+                    $attestation->check,
+                    $attestation->checkPage
                 );
             }
 

@@ -92,6 +92,12 @@ class BatchPublicationService
                     continue;
                 }
 
+                // A line held back for a check was stored with no owner; a
+                // person has now kept it (issue #2036).
+                if ($line->check !== null) {
+                    $this->verification->releaseToOwner($line->fileId, $line->memberId);
+                }
+
                 $documentId = $this->documents->create(
                     $line->memberId,
                     $batch->scoutYearId,

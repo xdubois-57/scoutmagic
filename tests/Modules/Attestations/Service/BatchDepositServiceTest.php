@@ -17,8 +17,10 @@ use Modules\Attestations\Service\AttestationPdfSplitter;
 use Modules\Attestations\Service\BatchDepositService;
 use Modules\Attestations\Service\AttestationsException;
 use Modules\Attestations\Value\AttestationCategory;
+use Modules\Attestations\Value\LineCheck;
 use Modules\Attestations\Value\MatchState;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Smalot\PdfParser\Parser;
 use Tests\DatabaseTestHelper;
@@ -190,7 +192,8 @@ class BatchDepositServiceTest extends TestCase
      * Issue #1931 from the outside: certificates of unequal length are stored
      * each with its own pages, the one whose pages name two members is a
      * conflict that keeps both candidates and is not ticked, and the batch
-     * records the usual length.
+     * records the usual length. The first one's annex names nobody, so it is
+     * not ticked either (issue #2036).
      */
     public function testCertificatesOfUnequalLengthAreStoredWholeAndAConflictIsNotTicked(): void
     {
@@ -216,8 +219,12 @@ class BatchDepositServiceTest extends TestCase
             ));
 
             $this->assertSame(MatchState::Matched, $lines[0]->state);
-            $this->assertTrue($lines[0]->isSelected);
+            $this->assertFalse($lines[0]->isSelected);
+            $this->assertSame(LineCheck::UnnamedPage, $lines[0]->check);
+            $this->assertSame(2, $lines[0]->checkPage);
             $this->assertSame(MatchState::Matched, $lines[1]->state);
+            $this->assertTrue($lines[1]->isSelected);
+            $this->assertNull($lines[1]->check);
 
             $this->assertSame(MatchState::Conflict, $lines[2]->state);
             $this->assertNull($lines[2]->memberId);
@@ -230,6 +237,92 @@ class BatchDepositServiceTest extends TestCase
         } finally {
             @unlink($path);
         }
+    }
+
+    /**
+     * The shapes of issue #2036: a page that opens no certificate and names
+     * nobody the site knows is swallowed by the one before it. The line keeps
+     * its member, says which page to look at, and is not ticked.
+     *
+     * @param list<list<string>|null> $pages
+     */
+    #[DataProvider('swallowedPages')]
+    public function testALineThatSwallowedAPageIsNotTicked(array $pages, LineCheck $check, ?int $checkPage): void
+    {
+        $path = AttestationsTestHelper::writeTemporaryPdf($pages);
+
+        try {
+            $line = $this->lines->findByBatch($this->deposit($path))[0];
+        } finally {
+            @unlink($path);
+        }
+
+        $this->assertNotNull($line->memberId);
+        $this->assertFalse($line->isSelected);
+        $this->assertSame($check, $line->check);
+        $this->assertSame($checkPage, $line->checkPage);
+        // Nobody's until a person has kept it: the pages may be another
+        // family's, and the member's own must not be able to open them.
+        $this->assertSame([null, 'admin'], $this->ownerAndFloor($line->fileId));
+
+        // Ticked by hand after looking at it: the screen allows it.
+        $this->lines->applySelection($line->batchId, [$line->id]);
+        $this->assertTrue($this->lines->findByBatch($line->batchId)[0]->isSelected);
+    }
+
+    /** @return array<string, array{0: list<list<string>|null>, 1: LineCheck, 2: int|null}> */
+    public static function swallowedPages(): array
+    {
+        $first = ['ATTESTATION FISCALE', 'VANDENBRANDE Margaux'];
+        $last = ['ATTESTATION FISCALE', 'Timéo ROSKAM'];
+
+        return [
+            'an unknown person, no marker' => [
+                [$first, ['Attestation', 'MARTIN Alice'], $last],
+                LineCheck::UnnamedPage,
+                2,
+            ],
+            'a page without text' => [[$first, null, $last], LineCheck::UnreadablePage, 2],
+            'a name inside a sentence' => [
+                [$first, ['Nous certifions que Sacha Meunier a participé au camp.'], $last],
+                LineCheck::UnnamedPage,
+                2,
+            ],
+            'a second name the site does not know' => [
+                [$first, ['VANDENBRANDE Margaux', 'MARTIN Alice'], $last],
+                LineCheck::SeveralNames,
+                2,
+            ],
+            'a cover letter before the first certificate' => [
+                [['Chers parents,', 'Les Scouts'], $first, ['ATTESTATION FISCALE', 'MARTIN Alice']],
+                LineCheck::SingleDocument,
+                null,
+            ],
+        ];
+    }
+
+    /** A member assigned by hand to a held-back line does not tick it. */
+    public function testAssigningAMemberDoesNotTickAHeldBackLine(): void
+    {
+        $path = AttestationsTestHelper::writeTemporaryPdf([
+            ['ATTESTATION FISCALE', 'MARTIN Alice'],
+            null,
+            ['ATTESTATION FISCALE', 'Timéo ROSKAM'],
+        ]);
+
+        try {
+            $batchId = $this->deposit($path);
+        } finally {
+            @unlink($path);
+        }
+
+        $line = $this->lines->findByBatch($batchId)[0];
+        $this->assertNull($line->memberId);
+        $this->lines->assignMember($line->id, $this->memberIds['meunier'], MatchState::Matched);
+
+        $assigned = $this->lines->findByBatch($batchId)[0];
+        $this->assertSame($this->memberIds['meunier'], $assigned->memberId);
+        $this->assertFalse($assigned->isSelected);
     }
 
     /** A line with no destination is never offered as one that will be distributed. */
@@ -434,4 +527,15 @@ class BatchDepositServiceTest extends TestCase
         $this->assertStringNotContainsString('Vandenbrande', (string) $row['context']);
         $this->assertStringNotContainsString('Margaux', (string) $row['context']);
     }
+
+    /** @return array{0: int|null, 1: string} */
+    private function ownerAndFloor(int $fileId): array
+    {
+        $stmt = $this->pdo->prepare('SELECT owner_member_id, role_min FROM files WHERE id = ?');
+        $stmt->execute([$fileId]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        return [$row['owner_member_id'] === null ? null : (int) $row['owner_member_id'], (string) $row['role_min']];
+    }
+
 }

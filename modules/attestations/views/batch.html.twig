@@ -10,23 +10,35 @@
         {% include 'partials/page_header.html.twig' with {
             title: batch.label,
             subtitle: batch.category.label() ~ ' — ' ~ batch.pageCount ~ ' pages, '
-                ~ (size_deviations > 0 ? 'le plus souvent ' : '') ~ batch.pagesPerDocument ~ ' page(s) par attestation.',
+                ~ (size_deviations is not empty ? 'le plus souvent ' : '')
+                ~ batch.pagesPerDocument ~ ' page(s) par attestation.',
             badge: scout_year_label,
         } only %}
 
-        {% if size_deviations > 0 %}
+        {% if size_deviations is not empty %}
             {#
               Certificates of one file do not all have the same length (an
               annex for some members only). They are cut where each one
               really begins, and the ones that differ from the usual length
-              are flagged on their own row — that is where a cut that went
-              wrong would show (issue #1931).
+              are named here and flagged on their own row — that is where a
+              cut that went wrong would show (issues #1931 and #2036).
             #}
-            <output class="alert alert-info d-block" id="attestations-size-deviations">
-                {{ size_deviations }} attestation{{ size_deviations > 1 ? 's ont' : ' a' }} une longueur différente des autres
-                ({{ batch.pagesPerDocument }} page{{ batch.pagesPerDocument > 1 ? 's' : '' }} le plus souvent) :
-                ouvrez leur PDF découpé pour vérifier que chacune ne contient que son propre nom.
-            </output>
+            {% set deviating = size_deviations|length %}
+            <div class="alert alert-warning" role="alert" id="attestations-size-deviations">
+                <p class="mb-1">
+                    {{ deviating }} attestation{{ deviating > 1 ? 's ont' : ' a' }} une longueur différente des autres
+                    ({{ batch.pagesPerDocument }} page{{ batch.pagesPerDocument > 1 ? 's' : '' }} le plus souvent).
+                    Ouvrez chaque PDF découpé ci-dessous pour vérifier qu'il ne contient que son propre nom :
+                </p>
+                <ul class="mb-0">
+                    {% for line in size_deviations %}
+                        <li>
+                            p. {{ line.pageRangeLabel() }} — {{ line.readName|default('sans nom lisible') }}
+                            ({{ line.pageCount() }} page{{ line.pageCount() > 1 ? 's' : '' }})
+                        </li>
+                    {% endfor %}
+                </ul>
+            </div>
         {% endif %}
 
         {% if is_editable %}
@@ -124,14 +136,17 @@
                     {% for line in lines %}
                         {% set summary = line.memberId ? summaries[line.memberId]|default(null) : null %}
                         {% set warning = warnings[line.id]|default(null) %}
-                        <div class="list-group-item attestations-line{{ line.needsAttention() ? ' border-warning' : '' }}"
+                        {% set check = is_editable ? line.checkMessage() : null %}
+                        {% set highlighted = line.needsAttention() or check %}
+                        <div class="list-group-item attestations-line{{ highlighted ? ' border-warning' : '' }}"
                              data-line-id="{{ line.id }}"
+                             data-needs-check="{{ check ? '1' : '0' }}"
                              {# A row with no member has no function, so it is
                                 never hidden by the filter: masking it at the
                                 first sort would make it vanish without ever
                                 being dealt with. #}
                              data-function="{{ summary and summary.functionLabel ? summary.functionLabel : '' }}"
-                             data-always-visible="{{ line.needsAttention() ? '1' : '0' }}">
+                             data-always-visible="{{ highlighted ? '1' : '0' }}">
                             <div class="d-flex flex-column flex-md-row gap-2 align-items-md-center">
                                 <div class="d-flex align-items-center gap-3 flex-grow-1 min-w-0">
                                     <div class="form-check mb-0">
@@ -232,6 +247,14 @@
                                         Non apparié — aucun membre de ce nom.
                                     {% endif %}
                                     Sans membre, cette ligne ne peut pas être distribuée.
+                                </p>
+                            {% endif %}
+
+                            {% if check %}
+                                <p class="small text-warning-emphasis mb-0 mt-2" data-line-check>
+                                    <i class="bi bi-eye" aria-hidden="true"></i>
+                                    À vérifier — {{ check }}
+                                    Non cochée d'avance : ouvrez le PDF découpé avant de la cocher.
                                 </p>
                             {% endif %}
 

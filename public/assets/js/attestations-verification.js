@@ -126,17 +126,30 @@
     }
 
     /**
-     * Whether every visible, tickable row is already ticked — which decides
-     * whether the command offers to select or to deselect.
+     * The rows the bulk command acts on: shown, tickable, and — unless
+     * already ticked by hand — not held back for a check. Ticking such a row
+     * is a decision about that row, after opening its PDF (issue #2036).
+     *
+     * @param {HTMLElement[]} rows
+     * @returns {HTMLElement[]}
+     */
+    function bulkRows(rows) {
+        return rows.filter(function (row) {
+            var box = checkboxOf(row);
+            return isVisible(row) && box !== null && !box.disabled
+                && (row.dataset.needsCheck !== '1' || box.checked);
+        });
+    }
+
+    /**
+     * Whether every row the command acts on is already ticked — which decides
+     * whether it offers to select or to deselect.
      *
      * @param {HTMLElement[]} rows
      * @returns {boolean}
      */
     function allVisibleChecked(rows) {
-        var tickable = rows.filter(function (row) {
-            var box = checkboxOf(row);
-            return isVisible(row) && box !== null && !box.disabled;
-        });
+        var tickable = bulkRows(rows);
 
         return tickable.length > 0 && tickable.every(function (row) {
             var box = checkboxOf(row);
@@ -154,10 +167,7 @@
      * @returns {void}
      */
     function refreshToggleLabel(button, rows) {
-        var count = rows.filter(function (row) {
-            var box = checkboxOf(row);
-            return isVisible(row) && box !== null && !box.disabled;
-        }).length;
+        var count = bulkRows(rows).length;
 
         var template = allVisibleChecked(rows)
             ? (button.dataset.deselectLabel || '')
@@ -173,9 +183,9 @@
      */
     function toggleVisible(rows) {
         var check = !allVisibleChecked(rows);
-        rows.forEach(function (row) {
+        bulkRows(rows).forEach(function (row) {
             var box = checkboxOf(row);
-            if (isVisible(row) && box !== null && !box.disabled) {
+            if (box !== null) {
                 box.checked = check;
             }
         });

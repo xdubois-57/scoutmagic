@@ -48,6 +48,8 @@ final class AttestationsTestHelper
             state TEXT NOT NULL,
             file_id INTEGER NOT NULL,
             is_selected INTEGER NOT NULL DEFAULT 1,
+            check_reason TEXT NULL,
+            check_page INTEGER NULL,
             member_document_id INTEGER NULL,
             delivery_state TEXT NOT NULL DEFAULT \'pending\',
             sent_at TEXT NULL,

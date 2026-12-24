@@ -17,23 +17,20 @@ vérifier. Ensuite, plus rien ne rapproche les deux : le document s'appelle
 « Attestation fiscale 2025 » sur la page de son membre, et rien n'y indique
 quel nom est imprimé à l'intérieur.
 
-L'appariement se fait sur le nom, la seule information que le document
-porte, et couvre toutes les années scoutes : une attestation fiscale
-concerne souvent quelqu'un qui a quitté l'unité entre-temps.
+L'appariement se fait sur le nom seul et couvre toutes les années scoutes :
+une attestation concerne souvent quelqu'un qui a quitté l'unité.
 
 ## Contrôler le découpage
 
-Chaque ligne porte un bouton **PDF** : il télécharge l'attestation telle
-qu'elle a été découpée pour cette ligne, avec ses pages à elle — ni le
-fichier déposé, ni celle d'une autre ligne. C'est la façon de vérifier un
-découpage décalé : le nom lu peut être juste et les pages appartenir au
-voisin.
+Le bouton **PDF** d'une ligne télécharge l'attestation telle qu'elle a été
+découpée pour elle. Le nom lu peut être juste et les pages appartenir au
+voisin : c'est ainsi qu'on le voit.
 
-Ce bouton ne change rien au lot. Chaque ouverture d'une attestation
-rattachée à un membre est consignée au journal.
+Chaque ouverture d'une attestation rattachée à un membre est journalisée.
 
-Une attestation dont la longueur diffère de la plus fréquente (la plus
-courte en cas d'égalité) est signalée : ouvrez son PDF.
+Quand les attestations n'ont pas toutes le même nombre de pages, un
+avertissement nomme celles qui diffèrent de la longueur la plus fréquente
+(la plus courte en cas d'égalité) : ouvrez leur PDF.
 
 ## Les lignes à traiter
 
@@ -49,30 +46,31 @@ ne la rattachez pas (elle ne sera pas distribuée) et redéposez un fichier aux 
 **Non apparié** : aucun membre de ce nom. Sans membre, il n'y a ni page où
 déposer le document, ni destinataire.
 
+**À vérifier** : le membre est reconnu, mais une page a peut-être été avalée
+(illisible, sans nom de membre, avec plusieurs noms) ou tout le fichier forme
+une seule attestation. Jamais cochée d'avance, ni par la commande
+d'ensemble : ouvrez le PDF, puis cochez la ligne si tout concerne ce membre.
+
 Ces lignes restent affichées quel que soit le filtre.
 
 ## Choisir ce qui part
 
-Chaque ligne est cochée d'avance : tout est distribué sauf décision
-contraire. Le filtre par fonction sert à traiter un groupe d'un geste —
+Les lignes reconnues sont cochées d'avance, sauf celles « à vérifier ». Le filtre par fonction sert à traiter un groupe d'un geste —
 afficher les animateurs, tout décocher — et la commande d'ensemble
 n'agit que sur les lignes affichées, ce que son libellé rappelle en
 donnant leur nombre.
 
-Deux compteurs, deux questions différentes. Celui qui compte les lignes
-« affichées » parle du filtre. **Celui qui les compte « à distribuer »
+Le compteur « affichées » parle du filtre ; **celui « à distribuer »
 décide** de ce que le lot contiendra.
 
-Un membre qui a déjà reçu une attestation de la même catégorie pour la
-même année est signalé sous sa ligne, avec la date. C'est un
-avertissement, pas un blocage : le second document peut être une correction
-légitime.
+Un membre qui a déjà reçu une attestation de même catégorie pour la même
+année est signalé sous sa ligne. Ce n'est pas un blocage : ce peut être une
+correction.
 
 > Les lignes non cochées sont supprimées à la publication, y compris celles
 > qui n'ont pas de membre. Le lot conserve leur nombre, pas leur contenu,
 > et le fichier d'origine n'existe plus : pour les récupérer, il faut
 > redéposer un fichier.
 
-Une fois tout tranché, « Publier » dépose les attestations sur les pages des
-membres. La suite — prévenir les familles, suivre les envois — est décrite
-dans **Distribuer un lot d'attestations**.
+« Publier » dépose ensuite les attestations sur les pages des membres ; voir
+**Distribuer un lot d'attestations**.
