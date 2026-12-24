@@ -622,8 +622,27 @@ class HtmlSanitizerTest extends TestCase
         $this->assertStringContainsString($address, $result);
     }
 
-    /** Above the threshold the names are changed for the parser only. */
-    public function testALargeWellFormedTextKeepsItsFormatting(): void
+    /**
+     * Two small bodies that still exhausted the 128 MiB a shared host gives
+     * a pass: one open link with many attributes, copied into each block,
+     * and comments, which no bound on tags counted.
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    public function testASmallBodyCannotExhaustTheMemory(): void
+    {
+        ini_set('memory_limit', '128M');
+        $attributes = implode(' ', array_map(static fn(int $i): string => "a{$i}", range(1, 500)));
+
+        $result = $this->sanitizer->sanitize('<p><a ' . $attributes . '></p>' . str_repeat('<p>x</p>', 2_000));
+        $this->assertSame('<p><a></a></p>' . str_repeat('<p>x</p>', 2_000), $result);
+
+        foreach (['a<!>', 'a</ >', 'a<?>'] as $comment) {
+            $this->assertStringStartsWith('<p>a a a', $this->sanitizer->sanitize(str_repeat($comment, 100_000)));
+        }
+    }
+
+    /** The names are changed for the parser only. */
+    public function testWellFormedFormattingComesOutUnchanged(): void
     {
         $html = str_repeat(
             '<p><b>gras</b> <em>penché</em> <u>souligné</u> '

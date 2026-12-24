@@ -81,28 +81,21 @@ class HtmlSanitizer
     private const MAX_DEPTH = 100;
 
     /**
-     * The most tags, opening and closing, handed to the parser (issue
-     * #2065). Its cost grows with the square of the nesting: above this,
-     * the input is not parsed at all and comes out as escaped text.
+     * The most tags, comments included, handed to the parser (issue #2065).
+     * Its cost grows with the square of the nesting, and each tag or comment
+     * is a node in memory: above this, the input is not parsed at all and
+     * comes out as escaped text.
      */
     private const MAX_PARSED_TAGS = 30_000;
 
     /**
-     * The formatting elements the HTML5 parser opens again in every block
-     * they were left open across. A few kilobytes of them become hundreds
-     * of thousands of elements and exhaust the memory (issue #2065).
+     * The formatting elements the HTML5 parser opens again, attributes
+     * included, in every block they were left open across. A few kilobytes
+     * of them exhaust the memory (issue #2065), so none reaches the parser
+     * under its own name: the walk gives it back. Well-formed input comes
+     * out the same; misnested formatting is no longer repaired.
      */
     private const REOPENED_TAGS = 'a|b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u';
-
-    /**
-     * Above either of these, the formatting tags are renamed before parsing,
-     * so the parser reopens none; the walk gives them their names back, and
-     * well-formed input comes out the same. The first bounds the elements
-     * reopened (formatting tags × tags), the second their attributes (bytes
-     * × tags): one link with a long address is copied into every block.
-     */
-    private const MAX_REOPENED_ELEMENTS = 100_000;
-    private const MAX_REOPENED_BYTES = 200_000_000;
 
     /**
      * Starts the name a formatting tag wears through the parser. A random
@@ -142,7 +135,8 @@ class HtmlSanitizer
      */
     public function exceedsParsingBounds(string $html): bool
     {
-        return (int) preg_match_all('~</?[a-z]~i', $html) > self::MAX_PARSED_TAGS;
+        // `<!` and `<?` open comments, and so does `</` before anything else.
+        return (int) preg_match_all('~<[a-z/!?]~i', $html) > self::MAX_PARSED_TAGS;
     }
 
     /**
@@ -243,20 +237,12 @@ class HtmlSanitizer
             && preg_match('~^(?:https?://|mailto:|tel:)~i', $value) === 1;
     }
 
-    /** The formatting tags renamed, when there are enough to matter. */
+    /** The formatting tags under the names the parser reopens nothing for. */
     private static function withoutReopening(string $html, string $prefix): string
     {
         // What ends a tag name for the parser, and nothing else: `\s` would
         // also take a vertical tab, which stays part of the name.
         $pattern = '~<(/?)(' . self::REOPENED_TAGS . ')(?=[\\t\\n\\f\\r />])~i';
-        $formatting = (int) preg_match_all($pattern, $html);
-        $tags = substr_count($html, '<');
-        if (
-            $formatting * $tags <= self::MAX_REOPENED_ELEMENTS
-            && strlen($html) * $tags <= self::MAX_REOPENED_BYTES
-        ) {
-            return $html;
-        }
 
         return (string) preg_replace($pattern, '<$1' . $prefix . '$2', $html);
     }
@@ -350,11 +336,12 @@ class HtmlSanitizer
     private function renamed(\Dom\Element $element, string $tagName, \Dom\HTMLDocument $doc): \Dom\Element
     {
         $named = $doc->createElement($tagName);
-        // Only those: the parser accepts attribute names setAttribute refuses.
-        foreach (self::ALLOWED[$tagName] ?? [] as $name) {
-            $value = $element->getAttribute($name);
-            if ($value !== null) {
-                $named->setAttribute($name, $value);
+        // In the order written, and only those: the parser accepts attribute
+        // names setAttribute refuses.
+        foreach ($element->attributes as $attribute) {
+            /** @var \Dom\Attr $attribute */
+            if (in_array($attribute->name, self::ALLOWED[$tagName] ?? [], true)) {
+                $named->setAttribute($attribute->name, $attribute->value);
             }
         }
         foreach (self::childrenOf($element) as $child) {

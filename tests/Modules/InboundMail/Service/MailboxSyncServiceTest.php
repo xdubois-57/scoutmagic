@@ -201,6 +201,7 @@ class MailboxSyncServiceTest extends TestCase
      * Issue #2065: a body nested past what the parser is given must not stop
      * the pass — it is stored once, as text, and the journal says so.
      */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
     public function testADeeplyNestedMessageIsStoredAsTextAndTheOthersFollow(): void
     {
         $this->registry->register($this->claimEverything());

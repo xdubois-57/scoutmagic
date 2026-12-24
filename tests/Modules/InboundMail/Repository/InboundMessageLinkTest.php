@@ -541,6 +541,27 @@ class InboundMessageLinkTest extends TestCase
         $this->assertSame('<p>Bonjour</p>', $this->storedHtml($clean));
     }
 
+    /** Issue #2065: a body the reprise can only keep as text says so, in itself and in the journal. */
+    public function testTheHtmlRepriseSaysSoWhenItKeepsOnlyTheText(): void
+    {
+        $id = $this->storeMessageWithHtml(str_repeat('<p>mot</p>', 30_001));
+        $sanitizer = new \Modules\InboundMail\Service\MessageContentSanitizer(new \Core\Security\HtmlSanitizer());
+        $service = new InboundMailService(
+            $this->messages,
+            new InboundMailboxRepository($this->pdo, $this->encryption),
+            journal: new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo))
+        );
+
+        $this->assertSame(1, $service->resanitizeStoredHtmlBodies($sanitizer, 0, 50)['rewritten']);
+        $this->assertSame(0, $service->resanitizeStoredHtmlBodies($sanitizer, 0, 50)['rewritten']);
+
+        $this->assertStringStartsWith($sanitizer::SIMPLIFIED_MARK, (string) $this->storedHtml($id));
+        $rows = $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'inbound_message_html_simplified'"
+        )->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertSame([['message_id' => $id]], array_map(static fn($c) => json_decode((string) $c, true), $rows));
+    }
+
     public function testTheHtmlRepriseResumesWhereItStopped(): void
     {
         $first = $this->storeMessageWithHtml('<p>Un</p><img src="https://traceur.exemple/1.gif">');

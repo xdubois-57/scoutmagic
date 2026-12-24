@@ -838,6 +838,14 @@ class InboundMailService implements InboundMailInterface
                 if ($cleaned !== $row['body_html']) {
                     $this->messageRepository->updateBodyHtml($row['id'], $cleaned);
                     $rewritten++;
+                    // Newly reduced to its text (issue #2065), not one
+                    // that already said so.
+                    if (
+                        str_starts_with($cleaned, MessageContentSanitizer::SIMPLIFIED_MARK)
+                        && !str_starts_with($row['body_html'], MessageContentSanitizer::SIMPLIFIED_MARK)
+                    ) {
+                        $this->journalSimplifiedBody($row['id']);
+                    }
                 }
             } catch (\Throwable $e) {
                 error_log('Inbound mail HTML reprise skipped message ' . $row['id'] . ': ' . $e->getMessage());
@@ -851,6 +859,22 @@ class InboundMailService implements InboundMailInterface
             'rewritten' => $rewritten,
             'failed' => $failed,
         ];
+    }
+
+    /** A stored body the reprise could only keep as text: the message's id, nothing else. */
+    private function journalSimplifiedBody(int $messageId): void
+    {
+        try {
+            $this->journal?->log(
+                'inbound_mail',
+                'inbound_message_html_simplified',
+                'warning',
+                'Un message déjà relevé était trop complexe pour être mis en forme ; seul son texte a été conservé.',
+                ['message_id' => $messageId]
+            );
+        } catch (\Throwable $e) {
+            error_log('inbound_mail: inbound_message_html_simplified not journalled (' . $e::class . ')');
+        }
     }
 
     /**

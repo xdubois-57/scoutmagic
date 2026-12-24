@@ -113,7 +113,11 @@ class MessageContentSanitizer
 
         $sanitized = $this->htmlSanitizer->sanitizeWithoutImages($html);
 
-        return self::rendersNothing($sanitized) ? '' : $sanitized;
+        if (self::rendersNothing($sanitized)) {
+            return '';
+        }
+
+        return $this->htmlSanitizer->exceedsParsingBounds($html) ? self::SIMPLIFIED_MARK . $sanitized : $sanitized;
     }
 
     /**

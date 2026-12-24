@@ -227,7 +227,10 @@ class MessageContentSanitizerTest extends TestCase
             MessageContentSanitizer::SIMPLIFIED_MARK . '<p>Bonjour</p>',
             $this->sanitizer->sanitizeHtml($html)
         );
-        $this->assertSame('<p>Bonjour</p>', $this->sanitizer->resanitizeStoredHtml($html));
+        // A body stored by an earlier version says so too, and only once.
+        $again = $this->sanitizer->resanitizeStoredHtml($html);
+        $this->assertSame(MessageContentSanitizer::SIMPLIFIED_MARK . '<p>Bonjour</p>', $again);
+        $this->assertSame($again, $this->sanitizer->resanitizeStoredHtml($again));
         $this->assertSame('', $this->sanitizer->sanitizeHtml(str_repeat('<b>', 100_000)));
     }
 }
