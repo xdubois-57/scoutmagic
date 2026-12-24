@@ -72,6 +72,51 @@ class HtmlSanitizer
      */
     private const URL_SCHEME_ALLOWLIST = ['http', 'https', 'mailto', 'tel'];
 
+    /**
+     * The deepest nesting kept (issue #2065). An element below it is
+     * unwrapped into its parent: its text stays, its tag goes. Far above
+     * anything a list in a table in a quoted reply reaches, and what every
+     * later reader of the result may safely recurse over.
+     */
+    private const MAX_DEPTH = 100;
+
+    /**
+     * The most tags, comments included, handed to the parser (issue #2065).
+     * Its cost grows with the square of the nesting, and each tag or comment
+     * is a node in memory: above this, the input is not parsed at all and
+     * comes out as escaped text.
+     */
+    private const MAX_PARSED_TAGS = 30_000;
+
+    /**
+     * The most attributes one tag, then the whole input, may carry (issue
+     * #2065). The parser compares each attribute of a tag with the ones
+     * before it, and keeps every one in memory, about 300 bytes each.
+     */
+    private const MAX_TAG_ATTRIBUTES = 1_000;
+    private const MAX_PARSED_ATTRIBUTES = 100_000;
+
+    /** A tag's name, then one attribute, as the HTML5 tokenizer reads them. */
+    private const TAG_NAME = '</?[a-z][^\t\n\f\r />]*+';
+    private const ATTRIBUTE = '[\t\n\f\r /]*+[^\t\n\f\r />][^\t\n\f\r />=]*+'
+        . '(?:[\t\n\f\r ]*+=[\t\n\f\r ]*+(?:"[^"]*+"?|\'[^\']*+\'?|[^\t\n\f\r >"\'][^\t\n\f\r >]*+)?+)?+';
+
+    /**
+     * The formatting elements the HTML5 parser opens again, attributes
+     * included, in every block they were left open across. A few kilobytes
+     * of them exhaust the memory (issue #2065), so none reaches the parser
+     * under its own name: the walk gives it back. Well-formed input comes
+     * out the same; misnested formatting is no longer repaired.
+     */
+    private const REOPENED_TAGS = 'a|b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u';
+
+    /**
+     * Starts the name a formatting tag wears through the parser. A random
+     * part follows, drawn for each call: the author of the input cannot
+     * write a tag or a text the sanitizer would take for its own.
+     */
+    private const RENAMED_PREFIX = 'sm-fmt-';
+
     /** Set only for the duration of sanitizeWithoutImages(). */
     private bool $dropImages = false;
 
@@ -97,6 +142,51 @@ class HtmlSanitizer
     }
 
     /**
+     * Whether this input holds too many tags or attributes to be parsed, and
+     * so comes out of sanitize() as plain escaped text. A caller that owes
+     * its reader an explanation asks here.
+     */
+    public function exceedsParsingBounds(string $html): bool
+    {
+        // `<!` and `<?` open comments, and so does `</` before anything else.
+        return (int) preg_match_all('~<[a-z/!?]~i', $html) > self::MAX_PARSED_TAGS
+            || self::exceedsAttributeBounds($html);
+    }
+
+    /**
+     * Read from every `<` that could open a tag: from there on, what a tag
+     * holds depends on nothing before it, so no tag the parser reads is
+     * missed. A `<` standing in a value or a comment is read too, and an
+     * input that makes the same bytes be read over and over is refused.
+     */
+    private static function exceedsAttributeBounds(string $html): bool
+    {
+        preg_match_all('~</?[a-z]~i', $html, $starts, PREG_OFFSET_CAPTURE);
+        $pattern = '~\G' . self::TAG_NAME . '((?:' . self::ATTRIBUTE . ')*+)~i';
+        $allowedReading = 4 * strlen($html) + 100_000;
+        $read = 0;
+        $total = 0;
+        foreach ($starts[0] as [, $at]) {
+            // A pattern that gives up refuses the input rather than pass it.
+            if (preg_match($pattern, $html, $tag, 0, $at) !== 1) {
+                return true;
+            }
+            $read += strlen($tag[0]);
+            $count = (int) preg_match_all('~' . self::ATTRIBUTE . '~', $tag[1]);
+            $total += $count;
+            if (
+                $count > self::MAX_TAG_ATTRIBUTES
+                || $total > self::MAX_PARSED_ATTRIBUTES
+                || $read > $allowedReading
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Sanitize HTML string. Removes all tags and attributes not in ALLOWED.
      */
     public function sanitize(string $html): string
@@ -105,6 +195,11 @@ class HtmlSanitizer
         if ($html === '') {
             return '';
         }
+        if ($this->exceedsParsingBounds($html)) {
+            return self::asEscapedText($html);
+        }
+        $prefix = self::RENAMED_PREFIX . bin2hex(random_bytes(8)) . '-';
+        $html = self::withoutReopening($html, $prefix);
 
         // PHP's bundled HTML5 parser keeps recovery independent of system libxml.
         $doc = \Dom\HTMLDocument::createFromString(
@@ -117,7 +212,7 @@ class HtmlSanitizer
             return '';
         }
 
-        $this->walkNode($body, $doc);
+        $this->walkNode($body, $doc, $prefix);
 
         // Serialize children of the wrapper
         $output = '';
@@ -127,7 +222,15 @@ class HtmlSanitizer
 
         // `<` and `>` never stand in a value of the output (issue #2041): a
         // pattern run on it afterwards cannot take an attribute for a tag.
-        return trim(str_replace('&nbsp;', "\u{00A0}", HtmlAttributeBrackets::escape($output)));
+        // A tag renamed for the parser and quoted in a value or a text gets
+        // its name back too.
+        $output = str_replace(
+            ['&lt;' . $prefix, '&lt;/' . $prefix],
+            ['&lt;', '&lt;/'],
+            HtmlAttributeBrackets::escape($output)
+        );
+
+        return trim(str_replace('&nbsp;', "\u{00A0}", $output));
     }
 
     /**
@@ -181,88 +284,132 @@ class HtmlSanitizer
             && preg_match('~^(?:https?://|mailto:|tel:)~i', $value) === 1;
     }
 
-    private function walkNode(\Dom\Node $node, \Dom\HTMLDocument $doc): void
+    /** The formatting tags under the names the parser reopens nothing for. */
+    private static function withoutReopening(string $html, string $prefix): string
     {
-        // Process children in reverse (removal-safe)
+        // What ends a tag name for the parser, and nothing else: `\s` would
+        // also take a vertical tab, which stays part of the name.
+        $pattern = '~<(/?)(' . self::REOPENED_TAGS . ')(?=[\\t\\n\\f\\r />])~i';
+
+        return (string) preg_replace($pattern, '<$1' . $prefix . '$2', $html);
+    }
+
+    /**
+     * What is left of an input too large to parse: its text, escaped, on one
+     * run. Nothing in it can become markup again.
+     */
+    private static function asEscapedText(string $html): string
+    {
+        // One pass, reading whichever comes first: comments, scripts and
+        // styles with their content, tags with their quoted values, and what
+        // the parser reads as a comment (`<!`, `<?`, `</5`). A `<` before
+        // anything else is text and stays: strip_tags() would drop all that
+        // follows it. Possessive: no backtracking.
+        $html = preg_replace(
+            '~<!---?>|<!--(?:[^-]++|-(?!->))*+(?:-->)?'
+                . '|<(script|style)\b(?:[^<]++|<(?!/\1))*+'
+                . '|</?[a-z](?:[^>"\'=]++|=\s*+(?:"[^"]*+"|\'[^\']*+\')?+|["\'])*+>?'
+                . '|<[!?/][^>]*+>?~i',
+            ' ',
+            $html
+        ) ?? $html;
+        $text = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = trim((string) preg_replace('/\s++/', ' ', $text));
+
+        return $text === ''
+            ? ''
+            : '<p>' . htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8') . '</p>';
+    }
+
+    /**
+     * Judge every node below $root, over an explicit stack and never by
+     * recursion: nesting written by a stranger overflows the call stack,
+     * which kills the process without an exception (issue #2065).
+     */
+    private function walkNode(\Dom\Node $root, \Dom\HTMLDocument $doc, string $prefix): void
+    {
+        /** @var list<array{\Dom\Node, int}> $pending */
+        $pending = [];
+        foreach ($root->childNodes as $child) {
+            $pending[] = [$child, 1];
+        }
+
+        while ($pending !== []) {
+            [$node, $depth] = array_pop($pending);
+            $parent = $node->parentNode;
+            if ($parent === null) {
+                continue;
+            }
+            if (!($node instanceof \Dom\Element)) {
+                // Keep only text nodes. Everything else here — comments,
+                // processing instructions (otherwise re-serialized
+                // verbatim) — has no place in sanitized rich text.
+                if (!($node instanceof \Dom\Text)) {
+                    $parent->removeChild($node);
+                }
+                continue;
+            }
+
+            $tagName = strtolower($node->tagName);
+            if (str_starts_with($tagName, $prefix)) {
+                $tagName = substr($tagName, strlen($prefix));
+                $node = $this->renamed($node, $tagName, $doc);
+            }
+
+            // Strip with content entirely
+            if (in_array($tagName, self::STRIP_WITH_CONTENT, true)) {
+                $parent->removeChild($node);
+                continue;
+            }
+
+            if (!array_key_exists($tagName, self::ALLOWED) || $depth > self::MAX_DEPTH) {
+                // Replace the tag with its children (keep text content).
+                // Moved, never cloned: a copy of each subtree at each level
+                // costs the square of the nesting.
+                foreach (self::childrenOf($node) as $child) {
+                    $parent->insertBefore($child, $node);
+                    $pending[] = [$child, $depth];
+                }
+                $parent->removeChild($node);
+                continue;
+            }
+
+            $this->sanitizeAttributes($node, $tagName);
+            foreach ($node->childNodes as $child) {
+                $pending[] = [$child, $depth + 1];
+            }
+        }
+    }
+
+    /** The element under its own name again, with its content and the attributes kept for it. */
+    private function renamed(\Dom\Element $element, string $tagName, \Dom\HTMLDocument $doc): \Dom\Element
+    {
+        $named = $doc->createElement($tagName);
+        // In the order written, and only those: the parser accepts attribute
+        // names setAttribute refuses.
+        foreach ($element->attributes as $attribute) {
+            /** @var \Dom\Attr $attribute */
+            if (in_array($attribute->name, self::ALLOWED[$tagName] ?? [], true)) {
+                $named->setAttribute($attribute->name, $attribute->value);
+            }
+        }
+        foreach (self::childrenOf($element) as $child) {
+            $named->appendChild($child);
+        }
+        $element->parentNode?->replaceChild($named, $element);
+
+        return $named;
+    }
+
+    /** @return list<\Dom\Node> */
+    private static function childrenOf(\Dom\Node $node): array
+    {
         $children = [];
         foreach ($node->childNodes as $child) {
             $children[] = $child;
         }
 
-        foreach ($children as $child) {
-            if ($child instanceof \Dom\Element) {
-                $tagName = strtolower($child->tagName);
-
-                // Strip with content entirely
-                if (in_array($tagName, self::STRIP_WITH_CONTENT, true)) {
-                    $node->removeChild($child);
-                    continue;
-                }
-
-                if (!array_key_exists($tagName, self::ALLOWED)) {
-                    // Replace the tag with its children (keep text content)
-                    $this->replaceWithChildren($child, $node, $doc);
-                    continue;
-                }
-
-                // Sanitize attributes
-                $this->sanitizeAttributes($child, $tagName);
-
-                // Recurse into allowed tags
-                $this->walkNode($child, $doc);
-            } elseif (!($child instanceof \Dom\Text)) {
-                // Keep only text nodes. Everything else here — comments,
-                // processing instructions (otherwise re-serialized verbatim),
-                // CDATA sections — has no place in sanitized rich text and is
-                // removed.
-                $node->removeChild($child);
-            }
-        }
-    }
-
-    private function replaceWithChildren(\Dom\Element $element, \Dom\Node $parent, \Dom\HTMLDocument $doc): void
-    {
-        $insertedNodes = [];
-        // Clone children first to avoid iterator invalidation
-        $children = [];
-        foreach ($element->childNodes as $child) {
-            $children[] = $child;
-        }
-        foreach ($children as $child) {
-            // Keep only elements (sanitized below) and text nodes, the
-            // same rule walkNode() applies: a comment or processing
-            // instruction directly inside an unwrapped
-            // element is dropped here, or it would be hoisted into the
-            // parent without ever being looked at (issue #1540, point 5).
-            if (!($child instanceof \Dom\Element) && !($child instanceof \Dom\Text)) {
-                continue;
-            }
-            $cloned = $child->cloneNode(true);
-            $parent->insertBefore($cloned, $element);
-            $insertedNodes[] = $cloned;
-        }
-
-        $parent->removeChild($element);
-
-        // Walk newly inserted nodes to sanitize them
-        foreach ($insertedNodes as $inserted) {
-            if ($inserted instanceof \Dom\Element) {
-                $tagName = strtolower($inserted->tagName);
-
-                if (in_array($tagName, self::STRIP_WITH_CONTENT, true)) {
-                    $parent->removeChild($inserted);
-                    continue;
-                }
-
-                if (!array_key_exists($tagName, self::ALLOWED)) {
-                    $this->replaceWithChildren($inserted, $parent, $doc);
-                    continue;
-                }
-
-                $this->sanitizeAttributes($inserted, $tagName);
-                $this->walkNode($inserted, $doc);
-            }
-        }
+        return $children;
     }
 
     private function sanitizeAttributes(\Dom\Element $element, string $tagName): void
