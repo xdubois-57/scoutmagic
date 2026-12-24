@@ -74,8 +74,9 @@ the answer going wrong.
    whole transfer? *(#1524, #1529, #1900.)*
 7. **Is an external program — or a library that starts one: Imagick,
    Ghostscript, ffmpeg — bounded in time and memory, and really killed at
-   the deadline?** Can a file from outside stop the scheduler's pass?
-   *(#1528, #1584, #1901, #1913.)*
+   the deadline?** Can a file from outside stop the scheduler's pass? And is
+   Imagick's decoder forced? What `finfo` calls a file says nothing of what
+   ImageMagick will read it as. *(#1528, #1584, #1901, #1913, #2017.)*
 8. **Can a stored secret leave towards a changed destination?** A password
    or key field left blank while the host changed: is
    `StoredCredentialDestination` applied? *(#1542; the AI provider's key.)*

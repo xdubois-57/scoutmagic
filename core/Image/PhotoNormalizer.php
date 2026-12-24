@@ -241,10 +241,16 @@ final class PhotoNormalizer
     }
 
     /**
-     * HEIC (or anything else ImageMagick reads) to an upright JPEG with no
-     * metadata, under the resource ceilings `Core\File\PdfRasterizer`
+     * HEIC to an upright JPEG with no metadata, under the resource ceilings `Core\File\PdfRasterizer`
      * uses, after a header-only read refused anything over the pixel
      * ceiling (SECURITY.md §25).
+     *
+     * **The decoder is forced** (#2017). Left to itself, ImageMagick picks
+     * one from the content, and `finfo` having said HEIC decides nothing
+     * about that: bytes opening with `%!` and carrying `ftypheic` at offset
+     * 4 are HEIC to the first and PostScript to the second, which hands them
+     * to Ghostscript inside this process, with no time limit. Under
+     * `setFormat('heic')` only libheif reads them, and it refuses.
      *
      * @throws PhotoNormalizationException
      */
@@ -255,6 +261,8 @@ final class PhotoNormalizer
         $imagick->setResourceLimit(\Imagick::RESOURCETYPE_MAP, 512 * 1024 * 1024);
         $imagick->setResourceLimit(\Imagick::RESOURCETYPE_DISK, 1024 * 1024 * 1024);
 
+        // Before the first read, the header-only one included.
+        $imagick->setFormat('heic');
         $imagick->pingImageBlob($bytes);
         $pixels = $imagick->getImageWidth() * $imagick->getImageHeight();
         if ($pixels > ImageDimensionGuard::MAX_PIXELS) {

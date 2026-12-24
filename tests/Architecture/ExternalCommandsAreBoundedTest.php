@@ -82,7 +82,7 @@ final class ExternalCommandsAreBoundedTest extends TestCase
     private const IMAGICK_READERS = [
         // Reads back the PNG Ghostscript just wrote, under an explicit `png:` prefix.
         'core/File/PdfRasterizer.php',
-        // Reads only bytes `finfo` identified as HEIC, which ImageMagick also sniffs by signature.
+        // Forces the HEIC decoder before every read, so that no delegate is consulted.
         'core/Image/PhotoNormalizer.php',
     ];
 
@@ -119,16 +119,16 @@ final class ExternalCommandsAreBoundedTest extends TestCase
         $this->assertStringNotContainsString('setResolution', $source, 'ImageMagick does not draw the PDF');
     }
 
-    public function testThePhotoNormalizerReadsOnlyWhatFileinfoCalledHeic(): void
+    public function testThePhotoNormalizerForcesTheHeicDecoderBeforeItReads(): void
     {
         $source = (string) file_get_contents(dirname(__DIR__, 2) . '/core/Image/PhotoNormalizer.php');
 
-        $this->assertLessThan(
-            strpos($source, '($this->heicToJpeg)($bytes)'),
-            strpos($source, 'in_array($mimeType, self::HEIC_MIMES, true)'),
-            'the type is established from the bytes before ImageMagick is handed them'
-        );
-        $this->assertStringContainsString('FILEINFO_MIME_TYPE', $source);
+        // `finfo` saying HEIC says nothing of what ImageMagick will read (#2017).
+        $this->assertCount(2, $this->imagickReads($source), 'two reads, both after the format is forced');
+        $forced = strpos($source, "->setFormat('heic')");
+        $this->assertNotFalse($forced, 'the format is forced, no delegate');
+        $this->assertLessThan(strpos($source, '->pingImageBlob('), $forced);
+        $this->assertLessThan(strpos($source, '->readImageBlob('), $forced);
     }
 
     public function testTheImagickScanSeesAReadAndIgnoresAnEmptyConstructor(): void
