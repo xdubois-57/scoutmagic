@@ -1089,8 +1089,11 @@ class InstallUpdateHandler implements TaskHandlerInterface
      */
     protected function publishedDigest(string $downloadUrl, string $artifactPath, TaskContext $context): ?string
     {
-        $owner = (string) ($context->settings->get('update_github_owner') ?: '');
-        $repo = (string) ($context->settings->get('update_github_repo') ?: '');
+        // Trimmed as every other reader of these two settings trims them
+        // (GitHubUrlValidator, GitHubWebhookService): a pasted trailing
+        // space must not turn every install into a refused one.
+        $owner = trim((string) ($context->settings->get('update_github_owner') ?: ''));
+        $repo = trim((string) ($context->settings->get('update_github_repo') ?: ''));
         $pattern = '#^https://github\.com/' . preg_quote($owner, '#') . '/' . preg_quote($repo, '#')
             . '/releases/download/([^/?\#]+)/([^/?\#]+)$#i';
         if ($owner === '' || $repo === '' || preg_match($pattern, $downloadUrl, $m) !== 1) {

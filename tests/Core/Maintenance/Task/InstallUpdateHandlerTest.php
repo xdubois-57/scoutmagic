@@ -1026,6 +1026,12 @@ class InstallUpdateHandlerTest extends TestCase
 
         $this->assertSame(str_repeat('a', 64), $read->invoke($handler, self::ARTIFACT_URL, '/nowhere', $this->context));
         $this->assertSame(['https://api.github.com/repos/owner/repo/releases/tags/v1.1.0'], $handler->asked);
+        // The settings read as every other reader reads them: trimmed.
+        $this->context->settings->set('update_github_owner', ' owner ');
+        $this->context->settings->set('update_github_repo', "repo\t");
+        $this->assertSame(str_repeat('a', 64), $read->invoke($handler, self::ARTIFACT_URL, '/nowhere', $this->context));
+        $this->context->settings->set('update_github_owner', 'owner');
+        $this->context->settings->set('update_github_repo', 'repo');
         $this->assertNull(
             $read->invoke($handler, 'https://api.github.com/repos/owner/repo/zipball/v1.1.0', '/x', $this->context),
             'a zipball has no published digest'
@@ -1039,7 +1045,7 @@ class InstallUpdateHandlerTest extends TestCase
             ),
             'another repository is never asked'
         );
-        $this->assertCount(1, $handler->asked);
+        $this->assertCount(2, $handler->asked, 'only the two addresses of the configured repository were read');
     }
 
     /**
