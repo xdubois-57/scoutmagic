@@ -478,14 +478,17 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
         if (!is_array($line) || !self::wouldWrite($line)) {
             return [];
         }
-        $day = strtotime((string) $line['date']);
+        // Calendar days, in UTC: across a clock change two dates six days
+        // apart are six days and an hour apart in seconds.
+        $utc = new \DateTimeZone('UTC');
+        $day = new \DateTimeImmutable((string) $line['date'], $utc);
         $siblings = [];
         foreach ($byAmount[$line['account'] . '|' . $line['cents']] ?? [] as $other) {
             $candidate = $lines[$other];
             if ($other === $position || !is_array($candidate)) {
                 continue;
             }
-            $apart = abs((int) (strtotime((string) $candidate['date']) - $day)) / 86400;
+            $apart = (int) $day->diff(new \DateTimeImmutable((string) $candidate['date'], $utc))->days;
             if ($apart <= 2 * self::DATE_TOLERANCE_DAYS) {
                 $siblings[] = array_intersect_key(
                     $candidate,

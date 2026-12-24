@@ -310,6 +310,31 @@ final class FinanceMovementNotesImporterTest extends TestCase
     }
 
     /**
+     * Across the autumn clock change, 22 and 28 October 2026 are six
+     * calendar days apart but six days and an hour in seconds: both lines
+     * still reach the movement of the 25th, and are both ambiguous.
+     */
+    public function testLinesSixCalendarDaysApartAcrossAClockChangeAreStillCompared(): void
+    {
+        $previous = date_default_timezone_get();
+        date_default_timezone_set('Europe/Brussels');
+        try {
+            $this->finance->add(78, '2026-10-25', 3500, null, 'VIREMENT');
+            $items = $this->items([
+                ['Numéro de compte', 'Date', 'Montant', 'Commentaires'],
+                [self::ACCOUNT, '2026-10-22', 35, 'Souper Lou'],
+                [self::ACCOUNT, '2026-10-28', 35, 'Souper Sacha'],
+            ]);
+
+            foreach ($items as $item) {
+                $this->assertSame(FinanceMovementNotesImporter::REASON_SHARED, $this->inspect($item)->reason);
+            }
+        } finally {
+            date_default_timezone_set($previous);
+        }
+    }
+
+    /**
      * The same category, set by a rule, the AI or a receivable, is not yet
      * what the file says: it is written again, as the manual choice that
      * keeps it.
