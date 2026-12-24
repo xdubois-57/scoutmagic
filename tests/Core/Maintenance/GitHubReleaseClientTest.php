@@ -178,4 +178,39 @@ class GitHubReleaseClientTest extends TestCase
 
         $this->assertSame($digest, $read);
     }
+
+    /** The digest is the one api.github.com answers itself: the lookup follows no redirect. */
+    public function testTheDigestLookupFollowsNoRedirect(): void
+    {
+        $http = new class extends \Core\Http\BoundedHttpClient {
+            public ?int $maxRedirects = null;
+
+            public function __construct()
+            {
+            }
+
+            public function request(
+                string $method,
+                string $url,
+                array $headers = [],
+                ?string $body = null,
+                float $timeoutSeconds = 10.0,
+                ?float $connectTimeoutSeconds = null,
+                ?int $maxBytes = null,
+                int $maxRedirects = 0
+            ): \Core\Http\BoundedHttpResponse {
+                $this->maxRedirects = $maxRedirects;
+
+                return new \Core\Http\BoundedHttpResponse(['HTTP/1.1 301 Moved Permanently'], '');
+            }
+        };
+
+        try {
+            (new GitHubReleaseClient('owner', 'repo', $http))->publishedAssetDigest('v1.1.0', 'scoutmagic.zip');
+            $this->fail('a redirect answered instead of the release was taken for one');
+        } catch (\Core\Maintenance\UpdateException $unreadable) {
+            $this->assertNotInstanceOf(\Core\Maintenance\ArtifactNotAvailableException::class, $unreadable);
+        }
+        $this->assertSame(0, $http->maxRedirects);
+    }
 }

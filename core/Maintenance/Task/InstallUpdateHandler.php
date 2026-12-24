@@ -1070,8 +1070,11 @@ class InstallUpdateHandler implements TaskHandlerInterface
         );
 
         throw new \Core\Maintenance\UpdateRefusedException(
-            'L\'archive téléchargée ne correspond pas à l\'empreinte que GitHub publie pour cette version : '
-            . 'aucune mise à jour n\'a été installée.'
+            $expected === null
+                ? 'GitHub ne publie aucune empreinte pour l\'archive de cette version, qui ne peut donc pas être '
+                    . 'vérifiée : aucune mise à jour n\'a été installée.'
+                : 'L\'archive téléchargée ne correspond pas à l\'empreinte que GitHub publie pour cette version : '
+                    . 'aucune mise à jour n\'a été installée.'
         );
     }
 

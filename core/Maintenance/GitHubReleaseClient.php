@@ -172,8 +172,12 @@ final class GitHubReleaseClient implements GitHubReleaseClientInterface
      */
     public function publishedAssetDigest(string $tag, string $assetName): ?string
     {
+        // No redirect followed: the digest is the one api.github.com itself
+        // answers, as the archive's download checks every hop it takes. A
+        // renamed repository's 301 fails the install like an unreadable API.
         [$status, $body] = $this->httpGet(
-            "https://api.github.com/repos/{$this->owner}/{$this->repo}/releases/tags/" . rawurlencode($tag)
+            "https://api.github.com/repos/{$this->owner}/{$this->repo}/releases/tags/" . rawurlencode($tag),
+            0
         );
         if ($status === 404) {
             throw new ArtifactNotAvailableException("GitHub ne publie plus la version {$tag}.");
@@ -285,14 +289,14 @@ final class GitHubReleaseClient implements GitHubReleaseClientInterface
     /**
      * @return array{0: int, 1: string}
      */
-    private function httpGet(string $url): array
+    private function httpGet(string $url, int $maxRedirects = self::MAX_REDIRECTS): array
     {
         $response = $this->http->request(
             'GET',
             $url,
             ['User-Agent: ' . self::USER_AGENT, 'Accept: application/vnd.github+json'],
             timeoutSeconds: self::TIMEOUT,
-            maxRedirects: self::MAX_REDIRECTS
+            maxRedirects: $maxRedirects
         );
         if ($response->body === null) {
             throw new UpdateException("Impossible de contacter l'API GitHub.");
