@@ -2363,6 +2363,55 @@ class RentalManagementController extends AbstractController
     }
 
     /**
+     * POST /mes-locations/adresse-locataire — replaces the renter's address
+     * (issue #2076). The confirmation page tells a visitor who typed it
+     * wrong to contact the unit; since the link goes only by e-mail
+     * (#2024), this is the one way back to their file.
+     *
+     * **The old address is told nothing and keeps nothing**: the link it
+     * received dies, the new one goes to the new address only, and mail
+     * from the old one no longer reaches the booking. Through
+     * `replaceTrackingLink()`, so the hour's ceiling of #2037 counts it and
+     * a refusal changes nothing — neither the address nor the link.
+     *
+     * @param array<string, string> $params
+     */
+    public function replaceRenterEmail(Request $request, array $params): Response
+    {
+        return $this->bookingAction($request, function (RentalBooking $booking, RentalAsset $asset) use (
+            $request
+        ): void {
+            if ($this->bookingService === null || $this->mailService === null) {
+                throw new RentalException("L'adresse du locataire ne peut pas être changée ici.");
+            }
+
+            $bookingService = $this->bookingService;
+            $email = $bookingService->checkReplacementRenterEmail(
+                $booking,
+                (string) $request->getBody('renter_email', '')
+            );
+            $sent = $this->mailService->replaceTrackingLink(
+                $booking->withRenterEmail($email),
+                $asset,
+                static fn(): string => $bookingService->replaceRenterEmail(
+                    $booking,
+                    $email,
+                    AuthSession::getUserAccountId()
+                )
+            );
+
+            FlashMessage::set(
+                $sent ? 'success' : 'warning',
+                $sent
+                    ? 'Adresse du locataire remplacée. Un nouveau lien de suivi lui a été envoyé à cette '
+                        . "adresse ; l'ancien ne fonctionne plus, et rien n'a été envoyé à l'ancienne adresse."
+                    : "Adresse du locataire remplacée et ancien lien désactivé, mais l'email portant le nouveau "
+                        . "n'a pas pu partir : utilisez « Renvoyer » sur cet email, dans l'onglet « Messages »."
+            );
+        });
+    }
+
+    /**
      * POST /mes-locations/document-reclasser — say what a document actually
      * is (§6.24, §7.8).
      *

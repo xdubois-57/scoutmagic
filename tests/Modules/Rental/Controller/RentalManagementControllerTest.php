@@ -544,7 +544,11 @@ class RentalManagementControllerTest extends TestCase
                 \Modules\Rental\Repository\RentalAsset $asset,
                 \Closure $mintToken
             ): bool {
-                $this->trackingLinkEmails[] = ['booking_id' => $booking->id, 'token' => $mintToken()];
+                $this->trackingLinkEmails[] = [
+                    'booking_id' => $booking->id,
+                    'token' => $mintToken(),
+                    'to' => $booking->renterEmail,
+                ];
 
                 return true;
             }
@@ -10152,6 +10156,159 @@ class RentalManagementControllerTest extends TestCase
             'SELECT COUNT(*) FROM event_log WHERE event_type = ? AND user_account_id = ?',
             ['rental_tracking_token_regenerated', (int) \Core\Security\AuthSession::getUserAccountId()]
         ));
+    }
+
+    // ── Replacing the renter's address (issue #2076) ───────────────────
+
+    public function testAManagerReplacesTheRenterAddressAndTheNewLinkGoesThereOnly(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $before = $this->bookingRepository->trackingTokenOf($booking->id);
+
+        $response = $this->post('/mes-locations/adresse-locataire', 'replaceRenterEmail', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'renter_email' => ' bonne.adresse@example.be ',
+        ]);
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $after = $this->bookingRepository->findById($booking->id);
+        $this->assertSame('bonne.adresse@example.be', $after?->renterEmail);
+        $token = $this->bookingRepository->trackingTokenOf($booking->id);
+        $this->assertNotSame($before, $token, 'the old link must stop working');
+        $this->assertSame(
+            [['booking_id' => $booking->id, 'token' => $token, 'to' => 'bonne.adresse@example.be']],
+            $this->trackingLinkEmails,
+            'one e-mail, to the new address, and nothing to the old one'
+        );
+        $this->assertTrue($this->bookingRepository->isRetiredAddressOf($after, $booking->renterEmail));
+        $logged = (string) json_encode($this->pdo->query(
+            "SELECT * FROM event_log WHERE event_type = 'rental_renter_email_replaced'"
+        )->fetchAll(\PDO::FETCH_ASSOC));
+        $this->assertStringContainsString('"user_account_id":' . (int) AuthSession::getUserAccountId(), $logged);
+        $this->assertStringNotContainsString('bonne.adresse', $logged);
+        $this->assertStringNotContainsString($booking->renterEmail, $logged);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function refusedReplacementAddresses(): array
+    {
+        return [
+            'not an address' => ['pas-une-adresse'],
+            'empty' => [''],
+            'the same, written otherwise' => [' JEANNE@example.be '],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('refusedReplacementAddresses')]
+    public function testARefusedAddressChangesNothing(string $address): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $before = $this->bookingRepository->trackingTokenOf($booking->id);
+
+        $this->post('/mes-locations/adresse-locataire', 'replaceRenterEmail', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'renter_email' => $address,
+        ]);
+
+        $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertSame($booking->renterEmail, $this->bookingRepository->findById($booking->id)?->renterEmail);
+        $this->assertSame($before, $this->bookingRepository->trackingTokenOf($booking->id));
+        $this->assertSame([], $this->trackingLinkEmails);
+    }
+
+    public function testTheAddressOfABookingOfAnotherAssetIsNotReplaced(): void
+    {
+        $this->loginAsManager();
+        $foreign = $this->createBooking($this->otherAssetId, 'LOC-W9Y8X7');
+
+        $response = $this->post('/mes-locations/adresse-locataire', 'replaceRenterEmail', [
+            'asset_id' => (string) $this->otherAssetId,
+            'booking_id' => (string) $foreign->id,
+            'renter_email' => 'intrus@example.be',
+        ]);
+
+        $this->assertSame(404, $response->getStatusCode());
+        $this->assertSame($foreign->renterEmail, $this->bookingRepository->findById($foreign->id)?->renterEmail);
+        $this->assertSame([], $this->trackingLinkEmails);
+    }
+
+    public function testAnIdentifiedVisitorWhoManagesNothingCannotReplaceTheAddress(): void
+    {
+        $this->addManager($this->assetId, 'manager@test.be');
+        $booking = $this->createBooking();
+        AuthSession::login(2, 'passerby@test.be', 'identified');
+
+        $response = $this->post('/mes-locations/adresse-locataire', 'replaceRenterEmail', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'renter_email' => 'intrus@example.be',
+        ]);
+
+        $this->assertSame(404, $response->getStatusCode());
+        $this->assertSame($booking->renterEmail, $this->bookingRepository->findById($booking->id)?->renterEmail);
+    }
+
+    /**
+     * Through the real e-mail service: past the hour's ceiling of #2037 the
+     * address is not replaced either — the old one would otherwise keep a
+     * working link — and the e-mail goes to the new address only.
+     */
+    public function testTheHoursCeilingRefusesTheReplacementWithNothingChanged(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $recipients = [];
+        $transport = $this->createStub(\Core\Mail\MailService::class);
+        $transport->method('send')->willReturnCallback(static function (string $to) use (&$recipients): void {
+            $recipients[] = $to;
+        });
+        (new \ReflectionProperty(RentalManagementController::class, 'mailService'))->setValue(
+            $this->controller,
+            new \Modules\Rental\Service\RentalBookingMailService(
+                $transport,
+                \Tests\Core\Mail\Template\EmailTemplateRendererFactory::shippedOnlyForModule($this->twig, 'rental'),
+                new SettingService(new SettingRepository($this->pdo)),
+                new JournalService(new JournalRepository($this->pdo)),
+                sentEmails: new \Modules\Rental\Repository\RentalSentEmailRepository($this->pdo, $this->encryption)
+            )
+        );
+        $replace = fn(string $email): Response => $this->post(
+            '/mes-locations/adresse-locataire',
+            'replaceRenterEmail',
+            ['asset_id' => (string) $this->assetId, 'booking_id' => (string) $booking->id, 'renter_email' => $email]
+        );
+        $limit = \Modules\Rental\Service\RentalBookingMailService::MAX_TRACKING_LINKS_PER_HOUR;
+        for ($i = 1; $i <= $limit; $i++) {
+            $replace("adresse{$i}@example.be");
+            $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
+        }
+        $token = $this->bookingRepository->trackingTokenOf($booking->id);
+
+        $replace('encore@example.be');
+
+        $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertSame("adresse{$limit}@example.be", $this->bookingRepository->findById($booking->id)?->renterEmail);
+        $this->assertSame($token, $this->bookingRepository->trackingTokenOf($booking->id));
+        $expected = array_map(static fn(int $i): string => "adresse{$i}@example.be", range(1, $limit));
+        $this->assertSame($expected, $recipients);
+    }
+
+    public function testTheBookingPageOffersToReplaceTheAddress(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+
+        $html = (string) $this->bookingPage('local-saint-georges', $booking->id)->getBody();
+
+        $this->assertStringContainsString('action="/mes-locations/adresse-locataire"', $html);
+        $this->assertStringContainsString("Corriger l'adresse e-mail du locataire", $html);
     }
 
     public function testTheNewTokenIsNeverRenderedOnTheBookingPage(): void

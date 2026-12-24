@@ -395,6 +395,63 @@ class RentalMessageConsumerTest extends TestCase
         $this->assertSame(LinkOrigin::REPLY_ADDRESS, $messages[0]->linkOrigin);
     }
 
+    /**
+     * Issue #2076: an address a manager replaced received the
+     * acknowledgement and its signed reply address — it may be a
+     * stranger's. Its reply files nothing; the renter's new address, and an
+     * unknown third party, still land by the same address.
+     */
+    public function testAReplyFromAReplacedAddressToTheSignedAddressFilesNothing(): void
+    {
+        $booking = $this->createBooking(email: 'mauvaise@example.be');
+        $address = (string) $this->replyAddresses->addressFor(RentalMessageConsumer::CONSUMER_ID, $booking->reference);
+        $this->bookingRepository->replaceRenterEmail($booking, 'jeanne@example.be');
+
+        $this->deliver(10, 'Re: Votre demande', from: 'Mauvaise@Example.be', extraHeaders: ['To' => $address]);
+        $this->deliver(11, 'Re: Votre demande', from: 'jeanne@example.be', extraHeaders: ['To' => $address]);
+        $this->deliver(12, 'Re: Votre demande', from: 'tresorier@groupe.example', extraHeaders: ['To' => $address]);
+        $this->sync();
+
+        $this->assertCount(2, $this->communicationService->timeline($booking));
+        $this->assertSame(2, $this->countRentalAssociations());
+    }
+
+    /** Nor does it reach the booking by answering a message already filed there. */
+    public function testAReplyFromAReplacedAddressInTheThreadFilesNothing(): void
+    {
+        $booking = $this->createBooking(email: 'mauvaise@example.be');
+        $this->deliver(10, 'Re: [LOC-K7Q2M4]', from: 'mauvaise@example.be', messageId: 'first@example.be');
+        $this->sync();
+        $this->assertCount(1, $this->communicationService->timeline($booking));
+        $this->bookingRepository->replaceRenterEmail($booking, 'jeanne@example.be');
+
+        $this->deliver(
+            11,
+            'Une question de plus',
+            from: 'mauvaise@example.be',
+            messageId: 'second@example.be',
+            extraHeaders: ['In-Reply-To' => '<first@example.be>']
+        );
+        $this->deliver(12, 'Re: [LOC-K7Q2M4]', from: 'mauvaise@example.be', messageId: 'third@example.be');
+        $this->sync();
+
+        $this->assertCount(1, $this->communicationService->timeline($booking), 'only what was filed before');
+    }
+
+    /** Taught back as one of the booking's addresses, it is the renter's again. */
+    public function testAReplacedAddressAddedBackIsTheRentersAgain(): void
+    {
+        $booking = $this->createBooking(email: 'mauvaise@example.be');
+        $address = (string) $this->replyAddresses->addressFor(RentalMessageConsumer::CONSUMER_ID, $booking->reference);
+        $this->bookingRepository->replaceRenterEmail($booking, 'jeanne@example.be');
+        $this->bookingRepository->addRenterEmail($booking->id, 'mauvaise@example.be');
+
+        $this->deliver(10, 'Re: Votre demande', from: 'mauvaise@example.be', extraHeaders: ['To' => $address]);
+        $this->sync();
+
+        $this->assertCount(1, $this->communicationService->timeline($booking));
+    }
+
     public function testAForgedSignatureIsAnOrdinaryAddress(): void
     {
         $this->createBooking();

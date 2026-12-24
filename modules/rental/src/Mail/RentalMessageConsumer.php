@@ -260,8 +260,13 @@ class RentalMessageConsumer implements
         // (`LOC-K7Q2M4`) and the mail layer lowercases recipients.
         $addressed = $message->addressedReferenceFor(self::CONSUMER_ID);
         $addressed = $addressed === null ? null : strtoupper($addressed);
-        if ($addressed !== null && $this->bookingRepository->findByReference($addressed) !== null) {
-            return AnalysisResult::linkedTo(self::CONSUMER_ID, $addressed, LinkOrigin::REPLY_ADDRESS);
+        $byReplyAddress = $addressed !== null ? $this->bookingRepository->findByReference($addressed) : null;
+        if ($byReplyAddress !== null) {
+            // An address a manager replaced (issue #2076) received the
+            // acknowledgement and its reply address: it may be a stranger's.
+            return $this->isRetiredFrom($byReplyAddress, $message)
+                ? AnalysisResult::nothing()
+                : AnalysisResult::linkedTo(self::CONSUMER_ID, $byReplyAddress->reference, LinkOrigin::REPLY_ADDRESS);
         }
 
         // Level 1: a reference quoted in the subject or the body. The
@@ -294,7 +299,12 @@ class RentalMessageConsumer implements
             $message->threadMessageIds()
         );
         if ($threaded !== null) {
-            return AnalysisResult::linkedTo(self::CONSUMER_ID, $threaded, LinkOrigin::THREAD);
+            // Nor does it reach the booking by answering what was sent there.
+            $byThread = $this->bookingRepository->findByReference($threaded);
+
+            return $byThread !== null && $this->isRetiredFrom($byThread, $message)
+                ? AnalysisResult::nothing()
+                : AnalysisResult::linkedTo(self::CONSUMER_ID, $threaded, LinkOrigin::THREAD);
         }
 
         // The address alone files nothing on the unit's general box
@@ -474,6 +484,18 @@ class RentalMessageConsumer implements
      * and trimmed — and never a substring: an address is equal to the
      * renter's or it is not.
      */
+    /**
+     * Whether the message comes from an address a manager replaced on this
+     * booking (issue #2076) — and not one of its addresses again since.
+     * Read at levels 0 and 2, the two that do not ask who the sender is;
+     * the others already file nothing from an address that is not the
+     * booking's.
+     */
+    private function isRetiredFrom(RentalBooking $booking, CandidateMessage $message): bool
+    {
+        return $this->bookingRepository->isRetiredAddressOf($booking, $message->fromEmail);
+    }
+
     private function isRenterOf(RentalBooking $booking, string $email): bool
     {
         // The renter's own address or one of the booking's other ones

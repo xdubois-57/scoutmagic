@@ -447,6 +447,79 @@ class RentalBookingRepository
     }
 
     /**
+     * Replaces the renter's address (issue #2076): a visitor who typed it
+     * wrong can no longer reach their file, the link going only by e-mail.
+     *
+     * **The old address stops attaching anything to the booking**: it may
+     * be a stranger's. Its blind index is replaced, the hold cap's one too
+     * when the booking still carries it, its entry among « Autres adresses
+     * du locataire » is removed, and it is kept — as a blind index only —
+     * among the booking's retired addresses, which the mail matching reads
+     * so that a reply from it to a message the site sent there is filed
+     * nowhere (`RentalMessageConsumer`). The new address leaves that list,
+     * and leaves « Autres adresses » since it is now the renter's own.
+     *
+     * Runs inside the caller's transaction (the booking's lock): the new
+     * tracking token is minted in the same one.
+     */
+    public function replaceRenterEmail(RentalBooking $booking, string $newEmail): void
+    {
+        $oldIndex = $this->encryption->blindIndex(
+            self::normalizeEmail($booking->renterEmail),
+            self::BLIND_INDEX_PURPOSE
+        );
+        $newIndex = $this->encryption->blindIndex(self::normalizeEmail($newEmail), self::BLIND_INDEX_PURPOSE);
+        $now = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
+
+        $this->pdo->prepare(
+            'UPDATE rental_bookings
+                SET renter_email_encrypted = ?, renter_email_blind_index = ?,
+                    renter_email_base_blind_index =
+                        CASE WHEN renter_email_base_blind_index IS NULL THEN NULL ELSE ? END,
+                    updated_at = ?
+              WHERE id = ?'
+        )->execute([
+            $this->encryption->encrypt($newEmail, self::CTX_EMAIL),
+            $newIndex,
+            $this->encryption->blindIndex(
+                self::normalizeEmailForHoldCap($newEmail),
+                self::EMAIL_BASE_BLIND_INDEX_PURPOSE
+            ),
+            $now,
+            $booking->id,
+        ]);
+        $this->pdo->prepare('DELETE FROM rental_booking_emails WHERE booking_id = ? AND email_blind_index IN (?, ?)')
+            ->execute([$booking->id, $oldIndex, $newIndex]);
+        $this->pdo->prepare(
+            'DELETE FROM rental_booking_retired_emails WHERE booking_id = ? AND email_blind_index IN (?, ?)'
+        )->execute([$booking->id, $oldIndex, $newIndex]);
+        if ($oldIndex !== $newIndex) {
+            $this->pdo->prepare(
+                'INSERT INTO rental_booking_retired_emails (booking_id, email_blind_index, retired_at) VALUES (?, ?, ?)'
+            )->execute([$booking->id, $oldIndex, $now]);
+        }
+    }
+
+    /**
+     * Whether $email is an address a manager replaced on this booking
+     * (issue #2076) and that is not one of its addresses again since: mail
+     * from it is filed on the booking by no rule at all.
+     */
+    public function isRetiredAddressOf(RentalBooking $booking, string $email): bool
+    {
+        $normalized = self::normalizeEmail($email);
+        if ($normalized === '' || $this->isAddressOfBooking($booking, $normalized)) {
+            return false;
+        }
+        $stmt = $this->pdo->prepare(
+            'SELECT 1 FROM rental_booking_retired_emails WHERE booking_id = ? AND email_blind_index = ? LIMIT 1'
+        );
+        $stmt->execute([$booking->id, $this->encryption->blindIndex($normalized, self::BLIND_INDEX_PURPOSE)]);
+
+        return $stmt->fetchColumn() !== false;
+    }
+
+    /**
      * Bookings holding an asset over a window — the availability query.
      *
      * One bounded query for the whole window (see `OccupancyProvider`), and

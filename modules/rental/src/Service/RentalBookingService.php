@@ -566,6 +566,51 @@ class RentalBookingService implements OccupancyProvider
     }
 
     /**
+     * The renter's new address, checked before anything changes (issue
+     * #2076): a valid address, and not the one the booking already has.
+     *
+     * @throws RentalException in French
+     */
+    public function checkReplacementRenterEmail(RentalBooking $booking, string $email): string
+    {
+        $email = trim($email);
+        if ($email === '' || filter_var($email, FILTER_VALIDATE_EMAIL) === false || strlen($email) > 254) {
+            throw new RentalException("Cette adresse e-mail n'est pas valide.");
+        }
+        $current = RentalBookingRepository::normalizeEmail($booking->renterEmail);
+        if (RentalBookingRepository::normalizeEmail($email) === $current) {
+            throw new RentalException('Cette adresse est déjà celle du locataire.');
+        }
+
+        return $email;
+    }
+
+    /**
+     * Replaces the renter's address and mints the new tracking link, as one
+     * write (issue #2076): the old address keeps neither the link nor any
+     * hold on the booking's mail (`RentalBookingRepository::replaceRenterEmail()`).
+     * Called under the booking's lock, by « Régénérer le lien »'s own path,
+     * so the hour's ceiling of #2037 counts it. The journal names the
+     * account that did it and no address.
+     *
+     * @return string the new tracking token, for the e-mail to the new address only
+     */
+    public function replaceRenterEmail(RentalBooking $booking, string $email, ?int $actorUserAccountId): string
+    {
+        $this->bookingRepository->replaceRenterEmail($booking, $email);
+        $this->journal->log(
+            'rental',
+            'rental_renter_email_replaced',
+            'security',
+            "Adresse e-mail du locataire remplacée pour une réservation : l'ancienne ne rattache plus rien",
+            ['booking_id' => $booking->id],
+            $actorUserAccountId
+        );
+
+        return $this->regenerateTrackingToken($booking->id, $actorUserAccountId);
+    }
+
+    /**
      * A manager adds one of the « Autres adresses du locataire » (#720,
      * step 5): mail from or to it is matched like the renter's own, within
      * the booking's window. Staff d'U may type any address but the unit's
