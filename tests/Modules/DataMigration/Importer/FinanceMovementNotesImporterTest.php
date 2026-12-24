@@ -302,6 +302,20 @@ final class FinanceMovementNotesImporterTest extends TestCase
         $this->assertStringContainsString('de ce mouvement ne change pas, son commentaire', $one[0]->text);
     }
 
+    public function testALineNeverWrittenTakesNoPlaceAmongTheCategoriesToCreate(): void
+    {
+        $rows = [['Numéro de compte', 'Date', 'Montant', 'Catégorie', 'Commentaires', 'Séquence']];
+        $limit = FinanceMovementNotesImporter::MAX_NAMED_CATEGORIES;
+        for ($i = 0; $i < $limit; $i++) {
+            $rows[] = [self::ACCOUNT, '2026-11-01', 1, 'Brouillon ' . $i, 'note', '0'];
+        }
+        $this->finance->add(300, '2026-11-02', 700, null, '', null, null);
+        $rows[] = [self::ACCOUNT, '2026-11-02', 7, 'Camp', 'note', '12'];
+        $items = $this->items($rows);
+
+        $this->assertContains(FinanceMovementNotesImporter::TAG_NEW_CATEGORY . 'Camp', $this->inspect($items[$limit])->tags);
+    }
+
     public function testLinesWithNothingToTakeOrNotFinalisedAreIgnored(): void
     {
         $this->finance->add(33, '2026-12-08', -431, null, 'PAIEMENT CARTE');

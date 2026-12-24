@@ -204,10 +204,12 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
         $twins = [];
         /** @var array<string, list<int>> $byAmount account|cents => positions */
         $byAmount = [];
-        /** @var array<string, true> $named the first category names of the file */
+        /** @var array<string, true> $named the first category names of the lines it writes */
         $named = [];
         foreach ($lines as $line) {
-            $name = is_array($line) ? (string) ($line['category'] ?? '') : '';
+            // A line never written (unreadable, not finalised) creates
+            // nothing: it must not take a name's place either.
+            $name = is_array($line) && self::wouldWrite($line) ? (string) ($line['category'] ?? '') : '';
             if ($name !== '' && count($named) < self::MAX_NAMED_CATEGORIES) {
                 $named[$name] = true;
             }
