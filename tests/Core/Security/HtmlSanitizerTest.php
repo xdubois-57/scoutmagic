@@ -665,8 +665,9 @@ class HtmlSanitizerTest extends TestCase
 
     public function testAttributesUpToTheBoundAreParsed(): void
     {
+        $attribute = static fn(int $i): string => "a{$i}=\"x\"";
         $tag = static fn(int $count, string $between): string => '<p '
-            . implode($between, array_map(static fn(int $i): string => "a{$i}=\"x\"", range(1, $count))) . '><b>x</b></p>';
+            . implode($between, array_map($attribute, range(1, $count))) . '><b>x</b></p>';
 
         foreach ([' ', '/', ''] as $between) {
             $this->assertSame('<p><b>x</b></p>', $this->sanitizer->sanitize($tag(1_000, $between)));
