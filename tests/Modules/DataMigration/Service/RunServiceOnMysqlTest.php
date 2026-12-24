@@ -58,6 +58,7 @@ final class RunServiceOnMysqlTest extends TestCase
     private string $storage;
     private TestImporter $importer;
     private RunRepository $runs;
+    private EncryptionService $encryption;
     private RunService $service;
     private UploadStorage $uploads;
     private \DateTimeImmutable $now;
@@ -72,18 +73,23 @@ final class RunServiceOnMysqlTest extends TestCase
         $this->importer = new TestImporter($this->pdo);
         $this->pdo->exec('DELETE FROM test_written');
 
-        $encryption = new EncryptionService(random_bytes(32), random_bytes(32));
+        $this->encryption = new EncryptionService(random_bytes(32), random_bytes(32));
+        $this->runs = new RunRepository($this->pdo, $this->encryption);
+        $this->uploads = new UploadStorage($this->storage);
+        $this->service = $this->serviceOn($this->runs);
+    }
+
+    private function serviceOn(RunRepository $runs): RunService
+    {
         $journal = new JournalService(new JournalRepository($this->pdo));
         $clock = fn (): \DateTimeImmutable => $this->now;
-        $this->runs = new RunRepository($this->pdo, $encryption);
-        $this->uploads = new UploadStorage($this->storage);
         $years = new MissingScoutYears(new ScoutYearService($this->pdo), $clock);
 
-        $this->service = new RunService(
-            $this->runs,
+        return new RunService(
+            $runs,
             new ImportEngine(
                 $this->pdo,
-                $this->runs,
+                $runs,
                 new ItemMappingRepository($this->pdo),
                 $years,
                 $this->uploads,
@@ -200,6 +206,47 @@ final class RunServiceOnMysqlTest extends TestCase
         $this->assertSame(0, $again->report['imported']);
         $this->assertSame(2, $again->report['present']);
         $this->assertSame(2, $this->writtenCount());
+    }
+
+    /**
+     * Issue #2078: « Relancer » gives the file to the new run in the same
+     * transaction as it creates it. A creation that fails leaves the
+     * finished run holding its file, still able to be re-run.
+     */
+    public function testAReRunThatFailsLeavesTheFinishedRunItsFile(): void
+    {
+        $run = $this->analysed(TestArchive::items([['id' => '1', 'name' => 'Un']]));
+        $run = $this->drive($this->service->confirm($run, []) ?? $this->fail('Not confirmed.'));
+        $failing = new class ($this->pdo, $this->encryption) extends RunRepository {
+            public function create(string $importerKey, array $fields, ?int $createdBy, string $now): int
+            {
+                throw new \RuntimeException('The new run cannot be written.');
+            }
+        };
+
+        try {
+            $this->serviceOn($failing)->restart($this->importer, $run, null);
+            $this->fail('The failure went unnoticed.');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('The new run cannot be written.', $e->getMessage());
+        }
+
+        $stored = $this->runs->find($run->id) ?? $this->fail('Run vanished.');
+        $this->assertSame($run->filePath, $stored->filePath);
+        $this->assertNotNull($this->service->restart($this->importer, $stored, null));
+    }
+
+    /** Two « Relancer » of the same finished run create one new run, not two. */
+    public function testARunAlreadyReRunIsNotReRunAgain(): void
+    {
+        $run = $this->analysed(TestArchive::items([['id' => '1', 'name' => 'Un']]));
+        $run = $this->drive($this->service->confirm($run, []) ?? $this->fail('Not confirmed.'));
+
+        $again = $this->service->restart($this->importer, $run, null) ?? $this->fail('No restart.');
+
+        // The second request read the finished run before the first one wrote.
+        $this->assertNull($this->service->restart($this->importer, $run, null));
+        $this->assertSame($again->id, $this->runs->latestFor($this->importer->key())?->id);
     }
 
     /**

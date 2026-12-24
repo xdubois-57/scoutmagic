@@ -11,6 +11,7 @@ namespace Tests\Modules\DataMigration\Controller;
 use Core\Config\AppConfig;
 use Core\Config\ScoutYearService;
 use Core\File\ChunkedUploadStore;
+use Core\Http\FlashMessage;
 use Core\Http\FrontController;
 use Core\Http\Request;
 use Core\Http\Response;
@@ -271,6 +272,8 @@ final class DataMigrationControllerTest extends TestCase
         $this->assertSame('analysed', $last['state']);
 
         $body = $this->page($page);
+        $run = $this->latestRunId();
+        $this->assertStringContainsString('name="run_id" value="' . $run . '"', $body);
         $this->assertStringContainsString('export.zip est valable.', $body);
         $this->assertStringContainsString('Années scoutes manquantes', $body);
         $this->assertStringContainsString('value="' . $pastYear . '"', $body);
@@ -280,20 +283,21 @@ final class DataMigrationControllerTest extends TestCase
 
         $response = $this->handle('POST', $page . '/confirmer', [
             '_csrf_token' => CsrfGuard::generateToken(),
+            'run_id' => (string) $run,
             'years' => [$pastYear],
         ]);
         $this->assertSame(302, $response->getStatusCode());
         $this->assertStringContainsString('Import en cours', $this->page($page));
 
         $this->handle('POST', $page . '/avancer', ['_csrf_token' => CsrfGuard::generateToken()]);
-        $this->handle('POST', $page . '/pause', ['_csrf_token' => CsrfGuard::generateToken()]);
+        $this->act($page . '/pause', $run);
         $this->assertStringContainsString("Reprendre l'import", $this->page($page));
         $this->assertStringContainsString(
             'Interrompu à',
             (string) $this->handle('GET', '/config/migration-donnees')->getBody()
         );
 
-        $this->handle('POST', $page . '/reprendre', ['_csrf_token' => CsrfGuard::generateToken()]);
+        $this->act($page . '/reprendre', $run);
         $this->slicesUntil($page, 'done');
 
         $body = $this->page($page);
@@ -304,6 +308,81 @@ final class DataMigrationControllerTest extends TestCase
         $this->assertStringContainsString('Relancer le même fichier', $body);
         $this->assertSame(2, (int) $this->pdo->query('SELECT COUNT(*) FROM data_migration_items')->fetchColumn());
         $this->assertNotNull((new ScoutYearService($this->pdo))->findByLabel($pastYear));
+    }
+
+    /**
+     * Issue #2078: another tab, or another superadmin, deposits a second
+     * file while the first preview is still on screen. « Importer » clicked
+     * there must not confirm the file nobody read.
+     */
+    public function testAConfirmationSentFromAnOlderPreviewConfirmsNothing(): void
+    {
+        AuthSession::login(1, 'superadmin@test.be', 'superadmin');
+        $page = '/config/migration-donnees/essai';
+
+        $this->deposit($page, TestArchive::items([['id' => '1', 'name' => 'Un']]));
+        $this->slicesUntil($page, 'analysed');
+        $seen = $this->latestRunId();
+
+        $this->deposit($page, TestArchive::items([['id' => '2', 'name' => 'Deux']]));
+        $this->slicesUntil($page, 'analysed');
+        $this->assertNotSame($seen, $this->latestRunId());
+
+        $this->assertSame(302, $this->act($page . '/confirmer', $seen)->getStatusCode());
+
+        $this->assertSame('analysed', $this->stateOf($this->latestRunId()));
+        $flash = FlashMessage::get();
+        $this->assertSame('warning', $flash['type'] ?? null);
+        $this->assertStringContainsString("Rien n'a été fait", (string) ($flash['message'] ?? ''));
+
+        // From the page of the file now on screen, it goes through.
+        $this->act($page . '/confirmer', $this->latestRunId());
+        $this->assertSame('confirmed', $this->stateOf($this->latestRunId()));
+    }
+
+    /**
+     * @return array<string, array{string, string}> route and the state it would have acted on
+     */
+    public static function actionsOfARun(): array
+    {
+        return [
+            'confirm' => ['confirmer', 'analysed'],
+            'pause' => ['pause', 'confirmed'],
+            'resume' => ['reprendre', 'interrupted'],
+            'abandon' => ['abandonner', 'analysed'],
+            'restart' => ['relancer', 'done'],
+        ];
+    }
+
+    #[DataProvider('actionsOfARun')]
+    public function testEveryActionRefusesARunThatIsNotTheCurrentOne(string $route, string $state): void
+    {
+        AuthSession::login(1, 'superadmin@test.be', 'superadmin');
+        $page = '/config/migration-donnees/essai';
+
+        $this->deposit($page, TestArchive::items([['id' => '1', 'name' => 'Un']]));
+        $this->slicesUntil($page, 'analysed');
+        $run = $this->latestRunId();
+        if ($state !== 'analysed') {
+            $this->act($page . '/confirmer', $run);
+        }
+        if ($state === 'interrupted') {
+            $this->act($page . '/pause', $run);
+        }
+        if ($state === 'done') {
+            $this->slicesUntil($page, 'done');
+        }
+        $this->assertSame($state, $this->stateOf($run));
+        FlashMessage::get();
+
+        // Another run's id, and no id at all.
+        foreach ([['run_id' => (string) ($run + 1000)], []] as $sent) {
+            $this->handle('POST', $page . '/' . $route, ['_csrf_token' => CsrfGuard::generateToken()] + $sent);
+
+            $this->assertSame($run, $this->latestRunId(), 'A run was created.');
+            $this->assertSame($state, $this->stateOf($run));
+            $this->assertSame('warning', FlashMessage::get()['type'] ?? null);
+        }
     }
 
     public function testARejectedArchiveSaysWhyOnTheSourceStep(): void
@@ -402,6 +481,27 @@ final class DataMigrationControllerTest extends TestCase
             }
         }
         $this->fail('The run never reached ' . $state . ': ' . json_encode($data));
+    }
+
+    private function act(string $path, int $runId): Response
+    {
+        return $this->handle('POST', $path, [
+            '_csrf_token' => CsrfGuard::generateToken(),
+            'run_id' => (string) $runId,
+        ]);
+    }
+
+    private function latestRunId(): int
+    {
+        return (int) $this->pdo->query('SELECT MAX(id) FROM data_migration_runs')->fetchColumn();
+    }
+
+    private function stateOf(int $runId): string
+    {
+        $stmt = $this->pdo->prepare('SELECT state FROM data_migration_runs WHERE id = ?');
+        $stmt->execute([$runId]);
+
+        return (string) $stmt->fetchColumn();
     }
 
     /**

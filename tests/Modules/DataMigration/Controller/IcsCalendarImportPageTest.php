@@ -134,7 +134,10 @@ final class IcsCalendarImportPageTest extends TestCase
         $this->assertStringContainsString('Importer 7 événements', $preview);
         $this->assertStringNotContainsString('private-abc', $preview);
 
-        $this->handle('POST', self::PAGE . '/confirmer', ['_csrf_token' => CsrfGuard::generateToken()]);
+        $this->handle('POST', self::PAGE . '/confirmer', [
+            '_csrf_token' => CsrfGuard::generateToken(),
+            'run_id' => (string) $this->pdo->query('SELECT MAX(id) FROM data_migration_runs')->fetchColumn(),
+        ]);
         $this->slicesUntil('done');
 
         $report = $this->page(self::PAGE);

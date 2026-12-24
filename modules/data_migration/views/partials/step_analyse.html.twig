@@ -20,5 +20,6 @@
 </div>
 <form method="post" action="{{ urls.abandon }}" data-confirm="Abandonner cet import ? Le fichier déposé est effacé du serveur.">
     {{ csrf_field()|raw }}
+    <input type="hidden" name="run_id" value="{{ run.id }}">
     <button type="submit" class="btn btn-outline-danger w-100-below-sm">Abandonner et effacer le fichier</button>
 </form>
