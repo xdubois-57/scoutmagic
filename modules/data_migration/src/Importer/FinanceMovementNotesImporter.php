@@ -350,22 +350,30 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
                 continue;
             }
             $notes[] = PreviewNote::warning(sprintf(
-                'Catégorie « %s » inconnue dans ScoutMagic (%s) : la catégorie de ces mouvements ne change pas, '
-                . 'leur commentaire est repris. Pour reprendre aussi la catégorie, créez-la dans Configuration › '
-                . 'Finances › Catégories, puis déposez à nouveau le fichier avant de confirmer.',
+                'Catégorie « %s » inconnue dans ScoutMagic (%s) : %s. Pour reprendre aussi la catégorie, '
+                . 'créez-la dans Configuration › Finances › Catégories, puis déposez à nouveau le fichier avant '
+                . 'de confirmer.',
                 substr($tag, strlen(self::TAG_UNKNOWN_CATEGORY)),
-                self::counted($count, 'ligne', 'lignes')
+                self::counted($count, 'ligne', 'lignes'),
+                $count > 1
+                    ? 'la catégorie de ces mouvements ne change pas, leur commentaire est repris'
+                    : 'la catégorie de ce mouvement ne change pas, son commentaire est repris'
             ));
         }
 
         $others = $summary->tag(self::TAG_UNKNOWN_CATEGORY_OTHER);
         if ($others > 0) {
-            $notes[] = PreviewNote::warning(sprintf(
-                '%s d\'autres catégories inconnues dans ScoutMagic, que l\'aperçu ne nomme pas : la catégorie '
-                . 'de ces mouvements ne change pas, leur commentaire est repris. Vérifiez la colonne « Catégorie » '
-                . 'du fichier.',
-                self::counted($others, 'ligne porte une', 'lignes portent')
-            ));
+            $notes[] = PreviewNote::warning(
+                ($others === 1
+                    ? '1 ligne porte une autre catégorie inconnue dans ScoutMagic, que l\'aperçu ne nomme pas : '
+                        . 'la catégorie de ce mouvement ne change pas, son commentaire est repris.'
+                    : sprintf(
+                        '%d lignes portent d\'autres catégories inconnues dans ScoutMagic, que l\'aperçu ne nomme '
+                        . 'pas : la catégorie de ces mouvements ne change pas, leur commentaire est repris.',
+                        $others
+                    ))
+                . ' Vérifiez la colonne « Catégorie » du fichier.'
+            );
         }
 
         $pending = $summary->ignoredReasons[self::REASON_PENDING] ?? 0;

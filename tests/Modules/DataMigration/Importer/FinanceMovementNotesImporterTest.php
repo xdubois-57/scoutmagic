@@ -217,6 +217,12 @@ final class FinanceMovementNotesImporterTest extends TestCase
         $this->assertSame(PreviewNote::WARNING, $notes[0]->level);
         $this->assertStringContainsString('Catégorie « Souper » inconnue dans ScoutMagic (2 lignes)', $notes[0]->text);
         $this->assertStringContainsString('Configuration › Finances › Catégories', $notes[0]->text);
+        $this->assertStringContainsString('de ces mouvements ne change pas, leur commentaire', $notes[0]->text);
+
+        $one = $this->importer->previewNotes(new AnalysisSummary(1, 1, 0, 0, [], [
+            FinanceMovementNotesImporter::TAG_UNKNOWN_CATEGORY . 'Souper' => 1,
+        ], []));
+        $this->assertStringContainsString('(1 ligne) : la catégorie de ce mouvement ne change pas, son', $one[0]->text);
     }
 
     /**
@@ -245,6 +251,13 @@ final class FinanceMovementNotesImporterTest extends TestCase
         ], []));
         $this->assertSame(PreviewNote::WARNING, $notes[0]->level);
         $this->assertStringContainsString('3 lignes portent d\'autres catégories inconnues', $notes[0]->text);
+        $this->assertStringContainsString('de ces mouvements ne change pas, leur commentaire', $notes[0]->text);
+
+        $one = $this->importer->previewNotes(new AnalysisSummary(1, 1, 0, 0, [], [
+            FinanceMovementNotesImporter::TAG_UNKNOWN_CATEGORY_OTHER => 1,
+        ], []));
+        $this->assertStringContainsString('1 ligne porte une autre catégorie inconnue', $one[0]->text);
+        $this->assertStringContainsString('de ce mouvement ne change pas, son commentaire', $one[0]->text);
     }
 
     public function testLinesWithNothingToTakeOrNotFinalisedAreIgnored(): void
