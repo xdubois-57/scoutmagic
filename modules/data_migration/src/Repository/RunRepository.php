@@ -159,20 +159,32 @@ class RunRepository
      */
     public function updateIfState(Run $run, string $expectedState, array $changes, string $now): ?Run
     {
-        return \Core\Database\TransactionScope::run(
-            $this->pdo,
-            function () use ($run, $expectedState, $changes, $now): ?Run {
-                $stmt = $this->pdo->prepare('SELECT state FROM data_migration_runs WHERE id = ? FOR UPDATE');
-                $stmt->execute([$run->id]);
-                $state = $stmt->fetchColumn();
-                $stmt->closeCursor();
-                $fresh = $state === $expectedState ? $this->find($run->id) : null;
+        // Written over the row as it is NOW, never over the caller's
+        // snapshot: the columns it does not change keep their value.
+        return $this->locked($run->id, fn (?Run $fresh): ?Run => $fresh?->state === $expectedState
+            ? $this->update($fresh, $changes, $now)
+            : null);
+    }
 
-                // Written over the row as it is NOW, never over the caller's
-                // snapshot: the columns it does not change keep their value.
-                return $fresh === null ? null : $this->update($fresh, $changes, $now);
-            }
-        );
+    /**
+     * Runs `$work` in one transaction (or in the caller's own), on the run
+     * as it is NOW — read by the statement that locks its row until the
+     * commit, so it is never an older snapshot. Null when the run is gone.
+     *
+     * @template T
+     * @param callable(?Run): T $work
+     * @return T
+     */
+    public function locked(int $id, callable $work): mixed
+    {
+        return \Core\Database\TransactionScope::run($this->pdo, function () use ($id, $work): mixed {
+            $stmt = $this->pdo->prepare('SELECT * FROM data_migration_runs WHERE id = ? FOR UPDATE');
+            $stmt->execute([$id]);
+            $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+            $stmt->closeCursor();
+
+            return $work($row === false ? null : $this->hydrate($row));
+        });
     }
 
     public function find(int $id): ?Run

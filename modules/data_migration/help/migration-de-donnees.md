@@ -23,6 +23,8 @@ Cette page sert à reprendre, une seule fois, ce que votre ancien site contenait
 5. **Exécution** : l'import avance par petits paquets. Gardez la page ouverte. Vous pouvez la « Mettre en pause » ; si elle se ferme, l'import s'arrête et vous le reprenez plus tard avec « Reprendre l'import ».
 6. **Bilan** : importés, déjà présents, ignorés et erreurs techniques.
 
+Si un autre fichier a été déposé entre-temps, un bouton de la page restée ouverte ne fait rien : relisez alors ce qu'elle affiche.
+
 ## Relancer sans doublon
 
 Le site retient, pour chaque élément importé, sa référence sur l'ancien site. « Relancer le même fichier » ne crée donc rien deux fois : seuls les éléments ignorés ou en erreur sont retentés. L'import n'envoie aucun courriel et aucune notification.

@@ -51,6 +51,7 @@
     {% if run.has_file %}
         <form method="post" action="{{ urls.restart }}">
             {{ csrf_field()|raw }}
+            <input type="hidden" name="run_id" value="{{ run.id }}">
             <button type="submit" class="btn btn-primary w-100-below-sm">Relancer le même fichier</button>
         </form>
     {% endif %}

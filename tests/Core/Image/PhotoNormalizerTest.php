@@ -11,6 +11,7 @@ namespace Tests\Core\Image;
 use Core\File\UploadException;
 use Core\Image\PhotoNormalizationException;
 use Core\Image\PhotoNormalizer;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -19,6 +20,15 @@ use PHPUnit\Framework\TestCase;
  */
 class PhotoNormalizerTest extends TestCase
 {
+    /** A 40×20 HEIC written by `heif-enc` (x265), 469 bytes. */
+    private const TINY_HEIC = 'AAAAHGZ0eXBoZWljAAAAAG1pZjFoZWljbWlhZgAAAX1tZXRhAAAAAAAAACFoZGxyAAAAAAAAAABwaWN0AAAAAAAAAAAAAAAA'
+        . 'AAAAAA5waXRtAAAAAAABAAAAImlsb2MAAAAAREAAAQABAAAAAAGhAAEAAAAAAAAANAAAACNpaW5mAAAAAAABAAAAFWluZmUC'
+        . 'AAAAAAEAAGh2YzEAAAAA/WlwcnAAAADdaXBjbwAAAHZodmNDAQNwAAAAAAAAAAAAHvAA/P34+AAADwMgAAEAGEABDAH//wNw'
+        . 'AAADAJAAAAMAAAMAHroCQCEAAQAqQgEBA3AAAAMAkAAAAwAAAwAeoCCBBZbqrprm4CGgwIAAAAMAgAAAAwCEIgABAAZEAcFz'
+        . 'wYkAAAAUaXNwZQAAAAAAAABAAAAAQAAAAChjbGFwAAAAKAAAAAEAAAAUAAAAAf///+gAAAAC////1AAAAAIAAAATY29scm5j'
+        . 'bHgAAQANAAaAAAAAEHBpeGkAAAAAAwgICAAAABhpcG1hAAAAAAAAAAEAAQWBAoMEBQAAADxtZGF0AAAAMCgBrwnIWZjQOSNX'
+        . 'f//Ytn//MP+h/A7e1Z/E6/rsZTrKQ59EsZPOO74MgIeDuF7LcA==';
+
     /** @var list<string> */
     private array $temporaryFiles = [];
 
@@ -419,8 +429,7 @@ PHP;
 
     /**
      * The server's own normaliser reads HEIC exactly when its Imagick
-     * lists the format — and when it does, Imagick's half of the work turns
-     * and strips like GD's does.
+     * lists the format.
      */
     public function testTheServersNormaliserReadsHeicOnlyWhenImagickDoes(): void
     {
@@ -428,13 +437,59 @@ PHP;
 
         $this->assertSame($imagickReadsHeic, PhotoNormalizer::serverReadsHeic());
         $this->assertSame($imagickReadsHeic, PhotoNormalizer::forThisServer()->readsHeic());
+    }
 
-        if (class_exists(\Imagick::class)) {
-            $jpeg = PhotoNormalizer::imagickToJpeg($this->jpegWithExif(40, 20, 6));
-            [$width, $height] = (array) getimagesizefromstring($jpeg);
-            $this->assertSame([20, 40], [$width, $height]);
-            $this->assertStringNotContainsString('ScoutCam', $jpeg);
+    /** A real 40×20 HEIC still comes out as a JPEG, the decoder forced (#2017). */
+    public function testARealHeicPhotoIsStillConverted(): void
+    {
+        if (!PhotoNormalizer::serverReadsHeic()) {
+            $this->markTestSkipped('This server\'s ImageMagick does not read HEIC.');
         }
+
+        try {
+            $jpeg = PhotoNormalizer::imagickToJpeg((string) base64_decode(self::TINY_HEIC, true));
+        } catch (\ImagickException $e) {
+            if (str_contains($e->getMessage(), 'Unsupported codec')) {
+                $this->markTestSkipped('This server\'s libheif has no HEVC decoder.');
+            }
+            throw $e;
+        }
+
+        $this->assertSame('image/jpeg', (new \finfo(FILEINFO_MIME_TYPE))->buffer($jpeg));
+        [$width, $height] = (array) getimagesizefromstring($jpeg);
+        $this->assertSame([40, 20], [$width, $height]);
+    }
+
+    /**
+     * #2017: these bytes are HEIC to `finfo` and PostScript to ImageMagick,
+     * which would run them in Ghostscript with no time limit.
+     *
+     * The page is harmless on purpose: an endless one would hang the suite,
+     * not fail it, if one of the two forced reads lost its decoder.
+     * `ExternalCommandsAreBoundedTest` pins both.
+     *
+     * In a process of its own: after one HEIC read, ImageMagick tries that
+     * signature first and no longer reads these bytes as PostScript.
+     */
+    #[RunInSeparateProcess]
+    public function testAPostScriptFileThatPassesForHeicIsRefusedUnread(): void
+    {
+        if (!PhotoNormalizer::serverReadsHeic()) {
+            $this->markTestSkipped('This server\'s ImageMagick does not read HEIC.');
+        }
+
+        $bytes = "%!\x00\x18ftypheic\x00\x00\x00\x00mif1heic\n"
+            . "newpath 10 10 moveto 100 10 lineto 100 100 lineto closepath fill showpage\n";
+        $this->assertSame('image/heic', (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes));
+
+        $started = microtime(true);
+        try {
+            PhotoNormalizer::forThisServer()->normalize($bytes);
+            $this->fail('PostScript dressed as HEIC must be refused.');
+        } catch (PhotoNormalizationException $e) {
+            $this->assertSame(PhotoNormalizer::UNREADABLE, $e->getMessage());
+        }
+        $this->assertLessThan(1.0, microtime(true) - $started);
     }
 
     public function testAnUploadIsNormalisedIntoATemporaryJpeg(): void
