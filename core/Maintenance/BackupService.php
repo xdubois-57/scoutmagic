@@ -191,13 +191,22 @@ class BackupService implements BackupServiceInterface
      * §8.17, "Nothing migrates in the process that replaced the files").
      * A rollback has to put back everything the install replaced.
      *
+     * `docs`, `scripts` and `types` joined for the same reason (issue
+     * #2044): an install replaces them too, and a restore only deletes
+     * under the trees its archive holds — left out, a failed version's
+     * help topics and tooling outlived its rollback. The root files stay
+     * out: `VERSION` and `config/` are the site's own, the root
+     * `.htaccess` is never shipped, and nothing else there is read.
+     *
      * @var string[]
      */
-    private const BACKED_UP_TOP_LEVEL = ['core', 'modules', 'public', 'schema', 'storage', 'vendor'];
+    private const BACKED_UP_TOP_LEVEL = [
+        'core', 'docs', 'modules', 'public', 'schema', 'scripts', 'storage', 'types', 'vendor',
+    ];
 
     /**
      * The trees the OPERATOR'S OWN downloadable backup archives — four,
-     * not the six above.
+     * not the nine above.
      *
      * `vendor` and `schema` are deliberately absent: every entry in this
      * archive is separately AES-256 encrypted, and paying that per-file
@@ -859,7 +868,9 @@ class BackupService implements BackupServiceInterface
      * quieter failure — nothing notices until the day a rollback is
      * actually needed.
      */
-    private const RESTORABLE_TOP_LEVEL = ['core', 'modules', 'public', 'schema', 'storage', 'vendor'];
+    private const RESTORABLE_TOP_LEVEL = [
+        'core', 'docs', 'modules', 'public', 'schema', 'scripts', 'storage', 'types', 'vendor',
+    ];
 
     /** Refuse an archive whose decompressed contents exceed this (zip bomb). */
     private const MAX_RESTORE_UNCOMPRESSED_BYTES = 4 * 1024 * 1024 * 1024;
@@ -1066,7 +1077,7 @@ class BackupService implements BackupServiceInterface
      * would be a number nobody could defend.
      *
      * @param string[]|null $topLevel which trees the caller is about to
-     *        archive. Null means the safety backup's six
+     *        archive. Null means the safety backup's nine
      *        (BACKED_UP_TOP_LEVEL); `createFullBackup()` passes its own
      *        four, because erring high is only safe up to a point —
      *        summing `vendor/` for an archive that does not contain it

@@ -128,7 +128,7 @@ class BackupServiceTest extends TestCase
     {
         $excludedBytes = strlen('secret-key-bytes') + strlen('secret-config') + strlen('ephemeral');
         $everything = 0;
-        foreach (['core', 'modules', 'public', 'schema', 'storage', 'vendor'] as $top) {
+        foreach (['core', 'docs', 'modules', 'public', 'schema', 'scripts', 'storage', 'types', 'vendor'] as $top) {
             $everything += \Core\Storage\DirectorySize::measure($this->basePath . '/' . $top, [], \Core\Storage\DirectoryWalk::Archive);
         }
 
@@ -585,6 +585,40 @@ class BackupServiceTest extends TestCase
         $this->assertFileExists($this->basePath . '/public/operator.txt');
         $this->assertFileExists($this->basePath . '/core/App.php');
         $this->assertFileExists($this->basePath . '/storage/keys/master.key');
+    }
+
+    /**
+     * Issue #2044: the safety copy an update takes holds `docs/`,
+     * `scripts/` and `types/` too, so a rollback puts back the help and
+     * tooling the failed version changed there and removes what it added
+     * — while a file at the root, which no backup holds, is left alone.
+     */
+    public function testARollbackPutsBackDocsScriptsAndTypesAndRemovesWhatTheFailedVersionAdded(): void
+    {
+        $this->makeFile('docs/help/guide.md', 'v1');
+        $this->makeFile('scripts/tool.sh', 'v1');
+        $this->makeFile('types/globals.d.ts', 'v1');
+        $this->writeManifestOfTheTree();
+        $zipPath = $this->service->createFileBackup();
+
+        // The failed update to N+1: each of the three trees changed and
+        // added to, a file added at the root, the manifest replaced.
+        $this->makeFile('docs/help/guide.md', 'v2');
+        $this->makeFile('docs/help/added.md', 'v2');
+        $this->makeFile('scripts/added.sh', 'v2');
+        $this->makeFile('types/added.d.ts', 'v2');
+        $this->makeFile('root-added.txt', 'v2');
+        $this->writeManifestOfTheTree();
+
+        $this->service->restoreFiles($zipPath);
+
+        $this->assertStringEqualsFile($this->basePath . '/docs/help/guide.md', 'v1');
+        $this->assertFileDoesNotExist($this->basePath . '/docs/help/added.md');
+        $this->assertFileDoesNotExist($this->basePath . '/scripts/added.sh');
+        $this->assertFileDoesNotExist($this->basePath . '/types/added.d.ts');
+        $this->assertStringEqualsFile($this->basePath . '/scripts/tool.sh', 'v1');
+        $this->assertStringEqualsFile($this->basePath . '/types/globals.d.ts', 'v1');
+        $this->assertFileExists($this->basePath . '/root-added.txt');
     }
 
     /**
