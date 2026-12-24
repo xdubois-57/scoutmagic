@@ -462,8 +462,11 @@ PHP;
 
     /**
      * #2017: these bytes are HEIC to `finfo` and PostScript to ImageMagick,
-     * which would run them in Ghostscript with no time limit. The harmless
-     * page comes first: a regression fails there, before the endless one.
+     * which would run them in Ghostscript with no time limit.
+     *
+     * The page is harmless on purpose: an endless one would hang the suite,
+     * not fail it, if one of the two forced reads lost its decoder.
+     * `ExternalCommandsAreBoundedTest` pins both.
      *
      * In a process of its own: after one HEIC read, ImageMagick tries that
      * signature first and no longer reads these bytes as PostScript.
@@ -475,25 +478,18 @@ PHP;
             $this->markTestSkipped('This server\'s ImageMagick does not read HEIC.');
         }
 
-        $header = "%!\x00\x18ftypheic\x00\x00\x00\x00mif1heic\n";
-        foreach (
-            [
-                "newpath 10 10 moveto 100 10 lineto 100 100 lineto closepath fill showpage\n",
-                "{ 1 1 add pop } loop\n",
-            ] as $program
-        ) {
-            $bytes = $header . $program;
-            $this->assertSame('image/heic', (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes));
+        $bytes = "%!\x00\x18ftypheic\x00\x00\x00\x00mif1heic\n"
+            . "newpath 10 10 moveto 100 10 lineto 100 100 lineto closepath fill showpage\n";
+        $this->assertSame('image/heic', (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes));
 
-            $started = microtime(true);
-            try {
-                PhotoNormalizer::forThisServer()->normalize($bytes);
-                $this->fail('PostScript dressed as HEIC must be refused.');
-            } catch (PhotoNormalizationException $e) {
-                $this->assertSame(PhotoNormalizer::UNREADABLE, $e->getMessage());
-            }
-            $this->assertLessThan(1.0, microtime(true) - $started);
+        $started = microtime(true);
+        try {
+            PhotoNormalizer::forThisServer()->normalize($bytes);
+            $this->fail('PostScript dressed as HEIC must be refused.');
+        } catch (PhotoNormalizationException $e) {
+            $this->assertSame(PhotoNormalizer::UNREADABLE, $e->getMessage());
         }
+        $this->assertLessThan(1.0, microtime(true) - $started);
     }
 
     public function testAnUploadIsNormalisedIntoATemporaryJpeg(): void
