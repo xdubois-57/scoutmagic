@@ -189,7 +189,14 @@ class DataMigrationController extends AbstractController
         }
 
         try {
-            $this->runs->acceptForm($importer, $request->getBodyAll(), AuthSession::getUserAccountId());
+            $fields = $request->getBodyAll();
+            // A form source may carry a file (the finance export, #2074): it
+            // rides the same POST, under the one name every such form uses.
+            $file = $request->getFile(FormSourceImporter::FILE_FIELD);
+            if ($file !== null) {
+                $fields[FormSourceImporter::FILE_FIELD] = $file;
+            }
+            $this->runs->acceptForm($importer, $fields, AuthSession::getUserAccountId());
         } catch (SourceRejectedException | UploadException $e) {
             FlashMessage::set('error', UserFacingMessage::from($e, 'La source n\'a pas pu être lue.'));
 

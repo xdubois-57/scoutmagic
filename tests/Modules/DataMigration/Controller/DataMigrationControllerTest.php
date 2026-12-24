@@ -22,6 +22,7 @@ use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Core\Security\EncryptionService;
 use Modules\DataMigration\Controller\DataMigrationController;
+use Modules\DataMigration\Importer\FormSourceImporter;
 use Modules\DataMigration\Importer\ImporterRegistry;
 use Modules\DataMigration\Manifest\ManifestReader;
 use Modules\DataMigration\Repository\ItemMappingRepository;
@@ -346,6 +347,40 @@ final class DataMigrationControllerTest extends TestCase
         ]);
         $this->slicesUntil($page, 'analysed');
         $this->assertStringContainsString('Importer 3 événements', $this->page($page));
+    }
+
+    /**
+     * A form source may carry a file (the finance export, issue #2074): the
+     * shared form is multipart, and the file reaches the import's
+     * acceptSource() under FormSourceImporter::FILE_FIELD.
+     */
+    public function testAFileSentWithASourceFormReachesTheImport(): void
+    {
+        AuthSession::login(1, 'superadmin@test.be', 'superadmin');
+        $page = '/config/migration-donnees/formulaire';
+        $this->assertStringContainsString('enctype="multipart/form-data"', $this->page($page));
+
+        $upload = sys_get_temp_dir() . '/dm_ctrl_form_' . bin2hex(random_bytes(6));
+        file_put_contents($upload, "a\nb\nc\nd\n");
+        $_FILES[FormSourceImporter::FILE_FIELD] = [
+            'name' => 'liste.txt',
+            'type' => 'text/plain',
+            'tmp_name' => $upload,
+            'error' => UPLOAD_ERR_OK,
+            'size' => (int) filesize($upload),
+        ];
+        try {
+            $this->handle('POST', $page . '/source', [
+                '_csrf_token' => CsrfGuard::generateToken(),
+                'adresse' => 'https://exemple.test/agenda.ics',
+                'nombre' => '1',
+            ]);
+        } finally {
+            $_FILES = [];
+            @unlink($upload);
+        }
+        $this->slicesUntil($page, 'analysed');
+        $this->assertStringContainsString('Importer 4 événements', $this->page($page));
     }
 
     // --- harness --------------------------------------------------------

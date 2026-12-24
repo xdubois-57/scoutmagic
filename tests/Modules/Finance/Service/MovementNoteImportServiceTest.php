@@ -1,0 +1,194 @@
+<?php
+/**
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Tests\Modules\Finance\Service;
+
+use Core\Journal\JournalRepository;
+use Core\Journal\JournalService;
+use Core\Security\EncryptionService;
+use Modules\Finance\Api\FinanceException;
+use Modules\Finance\Repository\AccountRepository;
+use Modules\Finance\Repository\CategoryRepository;
+use Modules\Finance\Repository\Transaction;
+use Modules\Finance\Repository\TransactionRepository;
+use Modules\Finance\Service\MovementNoteImportService;
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\TestCase;
+use Tests\DatabaseTestHelper;
+use Tests\Modules\Finance\FinanceTestHelper;
+
+/**
+ * The finance side of « Catégories et commentaires des mouvements »
+ * (issue #2074, Api\MovementNoteImportInterface): the accounts of an IBAN,
+ * the movements of one amount between two dates, a category by name, and
+ * the two fields written the way the movements page writes them — the
+ * comment encrypted, the category a manual choice, one journal line —
+ * without anything else changing.
+ */
+#[Group('database')]
+final class MovementNoteImportServiceTest extends TestCase
+{
+    private const IBAN = 'BE10000000000101';
+
+    private \PDO $pdo;
+    private EncryptionService $encryption;
+    private TransactionRepository $transactions;
+    private MovementNoteImportService $service;
+    private int $accountId;
+    private int $yearId;
+
+    protected function setUp(): void
+    {
+        $this->pdo = DatabaseTestHelper::createTestDatabase();
+        FinanceTestHelper::createTables($this->pdo);
+        $this->encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $accounts = new AccountRepository($this->pdo, $this->encryption);
+        $this->transactions = new TransactionRepository($this->pdo, $this->encryption);
+        $this->accountId = $accounts->create('Compte unité', 'bank', null, self::IBAN, null, 'intendant');
+        $this->yearId = FinanceTestHelper::createScoutYear($this->pdo, '2026-2027', '2026-09-01', '2027-08-31');
+        $this->service = new MovementNoteImportService(
+            $accounts,
+            $this->transactions,
+            new CategoryRepository($this->pdo),
+            $this->encryption,
+            new JournalService(new JournalRepository($this->pdo))
+        );
+    }
+
+    public function testTheAccountsOfAnIbanAreFoundWhateverItsSpelling(): void
+    {
+        $this->assertSame([$this->accountId], $this->service->accountIdsForIban('be10 0000 0000 0101'));
+        $this->assertSame([], $this->service->accountIdsForIban('BE00999999999999'));
+        $this->assertSame([], $this->service->accountIdsForIban(''));
+    }
+
+    public function testOnlyMovementsOfThatSignedAmountBetweenTheDatesComeBack(): void
+    {
+        $debit = $this->movement('2026-12-04', -1.20, 'DOMICILIATION HEBERGEUR', 'FR76 0000 0000 0000 0000 0000 099');
+        $this->movement('2026-12-04', 1.20, 'REMBOURSEMENT');
+        $this->movement('2026-12-10', -1.20, 'PLUS TARD');
+
+        $found = $this->service->movementsOf([$this->accountId], -120, '2026-12-01', '2026-12-07');
+
+        $this->assertCount(1, $found);
+        $this->assertSame($debit, $found[0]->id);
+        $this->assertSame('2026-12-04', $found[0]->date);
+        $this->assertSame('FR7600000000000000000000099', $found[0]->counterpartyIban);
+        $this->assertStringContainsString('DOMICILIATION', $found[0]->bankText);
+    }
+
+    public function testACategoryIsFoundByItsNameWithoutCaseOrAccents(): void
+    {
+        $cotisations = FinanceTestHelper::createCategory($this->pdo, 'Cotisations');
+        FinanceTestHelper::createCategory($this->pdo, 'Équipement');
+        $inactive = FinanceTestHelper::createCategory($this->pdo, 'Ancienne');
+        $this->pdo->prepare('UPDATE finance_categories SET is_active = 0 WHERE id = ?')->execute([$inactive]);
+
+        $this->assertSame($cotisations, $this->service->categoryIdByName('  COTISATIONS '));
+        $this->assertNotNull($this->service->categoryIdByName('equipement'));
+        $this->assertNull($this->service->categoryIdByName('Ancienne'), 'an inactive category is not offered');
+        $this->assertNull($this->service->categoryIdByName('Souper'));
+    }
+
+    public function testTheNotesAreWrittenLikeAManualEditAndJournaledWithoutTheirText(): void
+    {
+        $category = FinanceTestHelper::createCategory($this->pdo, 'Cotisations');
+        $id = $this->movement('2026-12-05', 82.0, 'VIREMENT', null, null, Transaction::CATEGORY_SOURCE_AUTO);
+
+        $this->service->applyNotes($id, $category, 'Cotisations Alix Exemple', 9);
+
+        $movement = $this->transactions->findById($id);
+        $this->assertSame($category, $movement?->categoryId);
+        $this->assertSame(Transaction::CATEGORY_SOURCE_MANUAL, $movement?->categorySource);
+        $this->assertSame('Cotisations Alix Exemple', $movement?->comment);
+        $stored = $this->pdo->query("SELECT comment FROM finance_transactions WHERE id = {$id}")->fetchColumn();
+        $this->assertStringNotContainsString('Alix', (string) $stored, 'the comment is stored encrypted');
+
+        $journal = $this->pdo->query("SELECT event_type, context, user_account_id FROM event_log WHERE category = 'finance'")
+            ->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $journal);
+        $this->assertSame('movement_updated', $journal[0]['event_type']);
+        $this->assertSame(9, (int) $journal[0]['user_account_id']);
+        $this->assertStringContainsString('data_migration', (string) $journal[0]['context']);
+        $this->assertStringNotContainsString('Alix', (string) $journal[0]['context']);
+        $this->assertStringNotContainsString('82', (string) $journal[0]['context']);
+    }
+
+    public function testWhatIsNullIsKeptAndNothingChangedWritesNothing(): void
+    {
+        $category = FinanceTestHelper::createCategory($this->pdo, 'Chocolats');
+        $id = $this->movement('2026-12-05', 50.0, 'VIREMENT', null, 'gardé', Transaction::CATEGORY_SOURCE_AUTO, $category);
+
+        $this->service->applyNotes($id, null, 'nouveau', 9);
+        $movement = $this->transactions->findById($id);
+        $this->assertSame($category, $movement?->categoryId);
+        $this->assertSame(Transaction::CATEGORY_SOURCE_AUTO, $movement?->categorySource, 'the category was not touched');
+        $this->assertSame('nouveau', $movement?->comment);
+
+        $this->service->applyNotes($id, $category, 'nouveau', 9);
+        $this->assertSame(
+            1,
+            (int) $this->pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'movement_updated'")->fetchColumn(),
+            'the second call changed nothing and journaled nothing'
+        );
+    }
+
+    public function testNothingElseOfTheMovementChanges(): void
+    {
+        $category = FinanceTestHelper::createCategory($this->pdo, 'Cotisations');
+        $id = $this->movement('2026-12-05', 82.0, 'VIREMENT', 'BE20 0000 0000 0202');
+        $before = $this->pdo->query(
+            "SELECT account_id, fiscal_year_id, bank_reference, transaction_date, label, amount, counterparty_account, "
+            . "source FROM finance_transactions WHERE id = {$id}"
+        )->fetch(\PDO::FETCH_ASSOC);
+
+        $this->service->applyNotes($id, $category, 'Cotisations', 9);
+
+        $this->assertSame($before, $this->pdo->query(
+            "SELECT account_id, fiscal_year_id, bank_reference, transaction_date, label, amount, counterparty_account, "
+            . "source FROM finance_transactions WHERE id = {$id}"
+        )->fetch(\PDO::FETCH_ASSOC));
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM finance_transactions')->fetchColumn());
+    }
+
+    public function testAVanishedCategoryIsRefusedAndAVanishedMovementIgnored(): void
+    {
+        $id = $this->movement('2026-12-05', 82.0, 'VIREMENT');
+
+        $this->service->applyNotes(99999, null, 'personne', 9);
+        $this->expectException(FinanceException::class);
+        $this->service->applyNotes($id, 99999, null, 9);
+    }
+
+    private function movement(
+        string $date,
+        float $amount,
+        string $label,
+        ?string $counterpartyIban = null,
+        ?string $comment = null,
+        ?string $categorySource = null,
+        ?int $categoryId = null
+    ): int {
+        return $this->transactions->create(
+            $this->accountId,
+            $this->yearId,
+            'REF-' . bin2hex(random_bytes(4)),
+            $date,
+            $label,
+            $amount,
+            $categoryId,
+            $comment,
+            Transaction::SOURCE_IMPORT,
+            '2026-12-20 10:00:00',
+            null,
+            $counterpartyIban,
+            null,
+            $categorySource
+        );
+    }
+}

@@ -1,0 +1,325 @@
+<?php
+/**
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Modules\DataMigration\Finance;
+
+use Core\Service\TextNormalizerService;
+use Modules\DataMigration\Importer\SourceRejectedException;
+use PhpOffice\PhpSpreadsheet\Reader\Xlsx as XlsxReader;
+use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
+
+/**
+ * Reads the Excel file a former site exports from its finance page
+ * (issue #2074, docs/formats/data-migration/finance-movement-notes.md) and
+ * writes one JSON line per movement line, in the run's workspace, for
+ * Importer\FinanceMovementNotesImporter to read slice by slice.
+ *
+ * **It refuses rather than guesses** (the same rule as
+ * Modules\Finance\Parser\BnpParser, issue #2038). The whole file is refused
+ * when it cannot be opened, when a required column is missing or named
+ * twice, when it holds no line or too many. One line whose date or amount
+ * cannot be read for certain is kept, marked unreadable with its reason,
+ * and the import ignores it: nothing is written from a guessed date or a
+ * guessed amount.
+ *
+ * Columns are found by their header, whatever their order, with case,
+ * accents and spacing not counting; the others are ignored.
+ */
+final class FinanceExportReader
+{
+    public const MAX_ROWS = 20000;
+    public const MAX_COMMENT_LENGTH = 5000;
+    public const MAX_CATEGORY_LENGTH = 100;
+
+    public const COLUMN_SEQUENCE = 'sequence';
+    public const COLUMN_DATE = 'date';
+    public const COLUMN_ACCOUNT = 'account';
+    public const COLUMN_AMOUNT = 'amount';
+    public const COLUMN_COUNTERPARTY = 'counterparty';
+    public const COLUMN_COMMUNICATION = 'communication';
+    public const COLUMN_CATEGORY = 'category';
+    public const COLUMN_COMMENT = 'comment';
+
+    /** The header of each column, folded (TextNormalizerService::fold()), and the names a person reads. */
+    private const HEADERS = [
+        self::COLUMN_SEQUENCE => [
+            ['sequence', 'n de sequence', 'no de sequence', 'numero de sequence'],
+            'Séquence',
+        ],
+        self::COLUMN_DATE => [['date', 'date d execution'], 'Date'],
+        self::COLUMN_ACCOUNT => [['numero de compte', 'compte'], 'Numéro de compte'],
+        self::COLUMN_AMOUNT => [['montant'], 'Montant'],
+        self::COLUMN_COUNTERPARTY => [['contrepartie', 'compte de la contrepartie'], 'Contrepartie'],
+        self::COLUMN_COMMUNICATION => [['communication'], 'Communication'],
+        self::COLUMN_CATEGORY => [['categorie'], 'Catégorie'],
+        self::COLUMN_COMMENT => [['commentaires', 'commentaire'], 'Commentaires'],
+    ];
+
+    private const REQUIRED = [self::COLUMN_ACCOUNT, self::COLUMN_DATE, self::COLUMN_AMOUNT];
+
+    /**
+     * Reads `$xlsxPath` and writes `$jsonlPath`. Returns the number of
+     * movement lines written.
+     *
+     * @throws SourceRejectedException with a French sentence for the page
+     */
+    public function convert(string $xlsxPath, string $jsonlPath): int
+    {
+        $rows = $this->readFirstSheet($xlsxPath);
+        $headerRow = array_key_first($rows);
+        if ($headerRow === null) {
+            throw new SourceRejectedException('Le fichier est vide : sa première feuille ne contient aucune ligne.');
+        }
+        $columns = $this->columns($rows[$headerRow]);
+        unset($rows[$headerRow]);
+
+        $lines = [];
+        foreach ($rows as $rowNumber => $cells) {
+            if (self::isBlank($cells)) {
+                continue;
+            }
+            if (count($lines) >= self::MAX_ROWS) {
+                throw new SourceRejectedException(sprintf(
+                    'Le fichier contient plus de %s lignes de mouvements : découpez-le, par exemple par exercice.',
+                    number_format(self::MAX_ROWS, 0, ',', "\u{202F}")
+                ));
+            }
+            $lines[] = $this->line((int) $rowNumber, $cells, $columns);
+        }
+        if ($lines === []) {
+            throw new SourceRejectedException('Le fichier ne contient aucune ligne sous la ligne des intitulés.');
+        }
+
+        $out = @fopen($jsonlPath, 'wb');
+        if ($out === false) {
+            throw new \RuntimeException('Cannot write the converted finance export.');
+        }
+        try {
+            foreach ($lines as $line) {
+                fwrite($out, json_encode($line, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n");
+            }
+        } finally {
+            fclose($out);
+        }
+
+        return count($lines);
+    }
+
+    /**
+     * A date as the export writes it: an Excel date (a number of days), or
+     * text `j/m/aa`, `j/m/aaaa` or `aaaa-mm-jj`. Null when it is anything
+     * else, or a day that does not exist. A two-digit year is in the 2000s.
+     */
+    public static function date(mixed $value): ?string
+    {
+        if (is_int($value) || is_float($value)) {
+            if ($value < 1 || $value > 2958465) {
+                return null;
+            }
+            $serial = (float) $value;
+            if (floor($serial) !== $serial) {
+                // A time of day on a movement date is not one the export
+                // writes: refused rather than rounded to a day.
+                return null;
+            }
+
+            return ExcelDate::excelToDateTimeObject($serial, new \DateTimeZone('UTC'))->format('Y-m-d');
+        }
+        if (!is_string($value)) {
+            return null;
+        }
+
+        $text = trim($value);
+        if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $text, $m) === 1) {
+            [$year, $month, $day] = [(int) $m[1], (int) $m[2], (int) $m[3]];
+        } elseif (preg_match('#^(\d{1,2})[/.](\d{1,2})[/.](\d{2}|\d{4})$#', $text, $m) === 1) {
+            [$day, $month, $year] = [(int) $m[1], (int) $m[2], (int) $m[3]];
+            if (strlen($m[3]) === 2) {
+                $year += 2000;
+            }
+        } else {
+            return null;
+        }
+
+        return checkdate($month, $day, $year) ? sprintf('%04d-%02d-%02d', $year, $month, $day) : null;
+    }
+
+    /**
+     * An amount in signed cents: an Excel number, or text written the
+     * Belgian way (`-4,31`, `1.234,50`, `82`) or with a decimal point and no
+     * thousands separator (`-4.31`). Null when it has more than two
+     * decimals, or could be read two ways (`1,234.5`).
+     */
+    public static function cents(mixed $value): ?int
+    {
+        if (is_int($value)) {
+            return abs($value) <= 99999999 ? $value * 100 : null;
+        }
+        if (is_float($value)) {
+            $cents = round($value * 100);
+            if (abs($cents - $value * 100) > 0.0001 || abs($cents) > 9999999999) {
+                return null;
+            }
+
+            return (int) $cents;
+        }
+        if (!is_string($value)) {
+            return null;
+        }
+
+        $text = str_replace(["\u{00A0}", "\u{202F}", ' ', '€'], '', trim($value));
+        $text = str_replace(["\u{2212}", "\u{2013}"], '-', $text);
+        if (preg_match('/^([+-]?)(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?$/', $text, $m) === 1) {
+            $whole = str_replace('.', '', $m[2]);
+            $fraction = $m[3] ?? '';
+        } elseif (preg_match('/^([+-]?)(\d+)\.(\d{1,2})$/', $text, $m) === 1) {
+            $whole = $m[2];
+            $fraction = $m[3];
+        } else {
+            return null;
+        }
+        if (strlen($whole) > 10) {
+            return null;
+        }
+
+        $cents = (int) $whole * 100 + (int) str_pad($fraction, 2, '0');
+
+        return $m[1] === '-' ? -$cents : $cents;
+    }
+
+    /**
+     * @return array<int, list<mixed>> by row number in the file (the header is 1)
+     *
+     * @throws SourceRejectedException
+     */
+    private function readFirstSheet(string $path): array
+    {
+        try {
+            $reader = new XlsxReader();
+            $reader->setReadDataOnly(true);
+            $reader->setReadEmptyCells(false);
+            $sheet = $reader->load($path)->getSheet(0);
+        } catch (\Throwable) {
+            throw new SourceRejectedException(
+                'Ce fichier n\'a pas pu être lu comme un classeur Excel (.xlsx). '
+                . 'Déposez le fichier tel que l\'ancien site l\'exporte, sans le convertir.'
+            );
+        }
+
+        $rows = [];
+        foreach ($sheet->toArray(null, false, false, true) as $number => $cells) {
+            $rows[(int) $number] = array_values($cells);
+        }
+
+        return $rows;
+    }
+
+    /**
+     * @param list<mixed> $header
+     * @return array<string, int> column => index
+     *
+     * @throws SourceRejectedException
+     */
+    private function columns(array $header): array
+    {
+        $columns = [];
+        foreach ($header as $index => $title) {
+            $folded = TextNormalizerService::fold(is_scalar($title) ? (string) $title : '');
+            foreach (self::HEADERS as $column => [$aliases, $shown]) {
+                if (!in_array($folded, $aliases, true)) {
+                    continue;
+                }
+                if (isset($columns[$column])) {
+                    throw new SourceRejectedException(sprintf(
+                        'La colonne « %s » apparaît deux fois dans la ligne des intitulés : gardez-en une seule.',
+                        $shown
+                    ));
+                }
+                $columns[$column] = $index;
+            }
+        }
+
+        $missing = [];
+        foreach (self::REQUIRED as $column) {
+            if (!isset($columns[$column])) {
+                $missing[] = '« ' . self::HEADERS[$column][1] . ' »';
+            }
+        }
+        if ($missing !== []) {
+            throw new SourceRejectedException(sprintf(
+                'La première ligne du fichier doit nommer ses colonnes. Il y manque %s.',
+                implode(', ', $missing)
+            ));
+        }
+        if (!isset($columns[self::COLUMN_CATEGORY]) && !isset($columns[self::COLUMN_COMMENT])) {
+            throw new SourceRejectedException(
+                'Le fichier n\'a ni colonne « Catégorie » ni colonne « Commentaires » : '
+                . 'il n\'y a rien à reprendre.'
+            );
+        }
+
+        return $columns;
+    }
+
+    /**
+     * @param list<mixed> $cells
+     * @param array<string, int> $columns
+     * @return array<string, mixed>
+     */
+    private function line(int $rowNumber, array $cells, array $columns): array
+    {
+        $cell = static fn (string $column): mixed => isset($columns[$column])
+            ? ($cells[$columns[$column]] ?? null)
+            : null;
+        $text = static fn (string $column): string => is_scalar($cell($column))
+            ? trim((string) $cell($column))
+            : '';
+        $iban = static fn (string $column): string => strtoupper(
+            (string) preg_replace('/[^A-Za-z0-9]/', '', $text($column))
+        );
+
+        $line = [
+            'row' => $rowNumber,
+            'sequence' => $text(self::COLUMN_SEQUENCE),
+            'account' => $iban(self::COLUMN_ACCOUNT),
+            'date' => self::date($cell(self::COLUMN_DATE)),
+            'cents' => self::cents($cell(self::COLUMN_AMOUNT)),
+            'counterparty' => $iban(self::COLUMN_COUNTERPARTY),
+            'communication' => $text(self::COLUMN_COMMUNICATION),
+            'category' => $text(self::COLUMN_CATEGORY),
+            'comment' => $text(self::COLUMN_COMMENT),
+            'unreadable' => null,
+        ];
+
+        if ($line['account'] === '') {
+            $line['unreadable'] = 'Numéro de compte absent';
+        } elseif ($line['date'] === null) {
+            $line['unreadable'] = 'Date illisible';
+        } elseif ($line['cents'] === null) {
+            $line['unreadable'] = 'Montant illisible';
+        } elseif (mb_strlen($line['comment']) > self::MAX_COMMENT_LENGTH) {
+            $line['unreadable'] = 'Commentaire trop long (plus de 5 000 caractères)';
+        } elseif (mb_strlen($line['category']) > self::MAX_CATEGORY_LENGTH) {
+            $line['unreadable'] = 'Nom de catégorie trop long';
+        }
+
+        return $line;
+    }
+
+    /** @param list<mixed> $cells */
+    private static function isBlank(array $cells): bool
+    {
+        foreach ($cells as $value) {
+            if ($value !== null && (!is_string($value) || trim($value) !== '')) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+}

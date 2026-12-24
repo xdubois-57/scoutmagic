@@ -1,0 +1,224 @@
+<?php
+/**
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Tests\Modules\DataMigration\Finance;
+
+use Modules\DataMigration\Finance\FinanceExportReader;
+use Modules\DataMigration\Importer\SourceRejectedException;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * The Excel file a former site exports from its finance page, read into one
+ * JSON line per movement (issue #2074) — refused whole when its columns are
+ * not there, a line marked unreadable when its date or amount cannot be
+ * read for certain, never guessed.
+ */
+final class FinanceExportReaderTest extends TestCase
+{
+    private string $directory;
+
+    protected function setUp(): void
+    {
+        $this->directory = sys_get_temp_dir() . '/dm_fin_' . bin2hex(random_bytes(6));
+        mkdir($this->directory, 0700, true);
+    }
+
+    protected function tearDown(): void
+    {
+        foreach (glob($this->directory . '/*') ?: [] as $file) {
+            unlink($file);
+        }
+        rmdir($this->directory);
+    }
+
+    public function testTheFormerSiteExportBecomesOneLinePerMovement(): void
+    {
+        $lines = $this->convert(FinanceExportWorkbook::export());
+
+        $this->assertCount(4, $lines);
+        $this->assertSame([
+            'row' => 2,
+            'sequence' => '0',
+            'account' => 'BE10000000000101',
+            'date' => '2026-12-08',
+            'cents' => -431,
+            'counterparty' => '',
+            'communication' => '',
+            'category' => '',
+            'comment' => 'Mouvement non finalisé, il est encore susceptible de changer lors de la prochaine exportation.',
+            'unreadable' => null,
+        ], $lines[0]);
+        $this->assertSame('2026-01393', $lines[1]['sequence']);
+        $this->assertSame('2026-12-05', $lines[1]['date']);
+        $this->assertSame(8200, $lines[1]['cents']);
+        $this->assertSame('BE20000000000202', $lines[1]['counterparty']);
+        $this->assertSame('+++100/0000/00101+++', $lines[1]['communication']);
+        $this->assertSame('Cotisations', $lines[1]['category']);
+        $this->assertSame('Cotisations Alix Exemple', $lines[1]['comment']);
+        $this->assertSame(-120, $lines[2]['cents'], 'an amount written as text with a comma');
+        $this->assertSame('2026-12-04', $lines[2]['date'], 'a date written as text j/m/aa');
+        $this->assertSame('', $lines[2]['comment']);
+    }
+
+    /**
+     * The example the format document points exporters at
+     * (docs/formats/data-migration/finance-movement-notes.md § 6) is this
+     * test's workbook, written by FinanceExportWorkbook::write(): it reads
+     * the same.
+     */
+    public function testTheCommittedExampleReadsLikeTheTestWorkbook(): void
+    {
+        $fixture = dirname(__DIR__, 3) . '/fixtures/data-migration/finance-movement-notes/exemple.xlsx';
+        $jsonl = $this->directory . '/fixture.jsonl';
+        (new FinanceExportReader())->convert($fixture, $jsonl);
+
+        $this->assertSame(
+            json_encode($this->convert(FinanceExportWorkbook::export())),
+            json_encode(array_map(
+                static fn (string $line): array => (array) json_decode($line, true),
+                array_values(array_filter(explode("\n", (string) file_get_contents($jsonl))))
+            ))
+        );
+    }
+
+    public function testColumnsAreFoundByTheirHeaderWhateverTheirOrderAndAccents(): void
+    {
+        $lines = $this->convert([
+            ['COMMENTAIRES', 'montant', 'Numero de compte', 'Date', 'Autre colonne'],
+            ['Souper', '12,50', 'BE10 0000 0000 0101', '2026-11-30', 'ignorée'],
+        ]);
+
+        $this->assertSame('BE10000000000101', $lines[0]['account']);
+        $this->assertSame(1250, $lines[0]['cents']);
+        $this->assertSame('Souper', $lines[0]['comment']);
+        $this->assertSame('', $lines[0]['category']);
+    }
+
+    /**
+     * @return iterable<string, array{0: list<list<mixed>>, 1: string}>
+     */
+    public static function refusedFiles(): iterable
+    {
+        yield 'no account column' => [
+            [['Date', 'Montant', 'Commentaires'], ['2026-11-30', 5, 'x']],
+            'Il y manque « Numéro de compte »',
+        ];
+        yield 'nothing to take' => [
+            [['Numéro de compte', 'Date', 'Montant'], ['BE10000000000101', '2026-11-30', 5]],
+            'ni colonne « Catégorie » ni colonne « Commentaires »',
+        ];
+        yield 'a column twice' => [
+            [['Numéro de compte', 'Date', 'Montant', 'Commentaire', 'Commentaires'], ['BE1', '2026-11-30', 5, 'a', 'b']],
+            'La colonne « Commentaires » apparaît deux fois',
+        ];
+        yield 'headers only' => [
+            [['Numéro de compte', 'Date', 'Montant', 'Catégorie']],
+            'aucune ligne sous la ligne des intitulés',
+        ];
+    }
+
+    /**
+     * @param list<list<mixed>> $rows
+     */
+    #[DataProvider('refusedFiles')]
+    public function testAFileWithoutWhatTheImportNeedsIsRefusedWhole(array $rows, string $why): void
+    {
+        $this->expectException(SourceRejectedException::class);
+        $this->expectExceptionMessage($why);
+
+        $this->convert($rows);
+    }
+
+    public function testAFileThatIsNotAWorkbookIsRefused(): void
+    {
+        $path = $this->directory . '/faux.xlsx';
+        file_put_contents($path, "Séquence;Date;Montant\n");
+
+        $this->expectException(SourceRejectedException::class);
+        $this->expectExceptionMessage('n\'a pas pu être lu comme un classeur Excel');
+
+        (new FinanceExportReader())->convert($path, $this->directory . '/lines.jsonl');
+    }
+
+    public function testALineWhoseDateOrAmountCannotBeReadIsMarkedNotGuessed(): void
+    {
+        $lines = $this->convert([
+            ['Numéro de compte', 'Date', 'Montant', 'Commentaires'],
+            ['BE10000000000101', '31/02/26', 5, 'jour inexistant'],
+            ['BE10000000000101', '2026-11-30', '1,234.5', 'montant à deux lectures'],
+            ['', '2026-11-30', 5, 'sans compte'],
+            ['BE10000000000101', '2026-11-30', 5, str_repeat('x', 5001)],
+        ]);
+
+        $this->assertSame('Date illisible', $lines[0]['unreadable']);
+        $this->assertSame('Montant illisible', $lines[1]['unreadable']);
+        $this->assertSame('Numéro de compte absent', $lines[2]['unreadable']);
+        $this->assertSame('Commentaire trop long (plus de 5 000 caractères)', $lines[3]['unreadable']);
+    }
+
+    /**
+     * @return iterable<string, array{0: mixed, 1: ?string}>
+     */
+    public static function dates(): iterable
+    {
+        yield 'Excel date' => [46364, '2026-12-08'];
+        yield 'j/m/aa' => ['8/12/26', '2026-12-08'];
+        yield 'jj/mm/aaaa' => ['08/12/2026', '2026-12-08'];
+        yield 'ISO' => ['2026-12-08', '2026-12-08'];
+        yield 'no such day' => ['30/02/2026', null];
+        yield 'month first' => ['12/31/2026', null];
+        yield 'with a time' => [46364.5, null];
+        yield 'words' => ['hier', null];
+    }
+
+    #[DataProvider('dates')]
+    public function testDates(mixed $value, ?string $expected): void
+    {
+        $this->assertSame($expected, FinanceExportReader::date($value));
+    }
+
+    /**
+     * @return iterable<string, array{0: mixed, 1: ?int}>
+     */
+    public static function amounts(): iterable
+    {
+        yield 'Excel integer' => [82, 8200];
+        yield 'Excel decimal' => [-4.31, -431];
+        yield 'Belgian text' => ['-4,31', -431];
+        yield 'thousands' => ['1.234,50', 123450];
+        yield 'decimal point' => ['19.50', 1950];
+        yield 'unicode minus and euro' => ["\u{2212}12,00 €", -1200];
+        yield 'three decimals' => ['1,234', null];
+        yield 'two readings' => ['1,234.50', null];
+        yield 'fraction of a cent' => [1.005, null];
+        yield 'words' => ['douze', null];
+    }
+
+    #[DataProvider('amounts')]
+    public function testAmounts(mixed $value, ?int $expected): void
+    {
+        $this->assertSame($expected, FinanceExportReader::cents($value));
+    }
+
+    /**
+     * @param list<list<mixed>> $rows
+     * @return list<array<string, mixed>>
+     */
+    private function convert(array $rows): array
+    {
+        $xlsx = FinanceExportWorkbook::write($rows, $this->directory . '/export.xlsx');
+        $jsonl = $this->directory . '/lines.jsonl';
+        (new FinanceExportReader())->convert($xlsx, $jsonl);
+
+        return array_map(
+            static fn (string $line): array => (array) json_decode($line, true),
+            array_values(array_filter(explode("\n", (string) file_get_contents($jsonl))))
+        );
+    }
+}

@@ -1,0 +1,344 @@
+<?php
+/**
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Tests\Modules\DataMigration\Importer;
+
+use Modules\DataMigration\Importer\AcceptedSource;
+use Modules\DataMigration\Importer\AnalysisSummary;
+use Modules\DataMigration\Importer\FinanceMovementNotesImporter;
+use Modules\DataMigration\Importer\FormSourceImporter;
+use Modules\DataMigration\Importer\ImportContext;
+use Modules\DataMigration\Importer\ImporterRegistry;
+use Modules\DataMigration\Importer\ImportSource;
+use Modules\DataMigration\Importer\ItemVerdict;
+use Modules\DataMigration\Importer\PreviewNote;
+use Modules\DataMigration\Importer\SourceItem;
+use Modules\DataMigration\Importer\SourceRejectedException;
+use PHPUnit\Framework\TestCase;
+use Tests\Modules\DataMigration\Finance\FinanceExportWorkbook;
+use Tests\Modules\DataMigration\Support\FakeMovementNoteImport;
+use Tests\TestTwig;
+
+/**
+ * « Catégories et commentaires des mouvements » (issue #2074): the file it
+ * accepts, how a line finds the movement it is, what it replaces and what
+ * it leaves, through the finance module's contract alone. The shared path
+ * around it — analysis, confirmation, slices — and the finance side are
+ * driven against a database in FinanceMovementNotesImportOnMysqlTest.
+ */
+final class FinanceMovementNotesImporterTest extends TestCase
+{
+    private const ACCOUNT = FinanceExportWorkbook::ACCOUNT;
+    private const COTISATIONS = 11;
+    private const CHOCOLATS = 12;
+
+    private string $workspace;
+    private FakeMovementNoteImport $finance;
+    private FinanceMovementNotesImporter $importer;
+
+    protected function setUp(): void
+    {
+        $this->workspace = sys_get_temp_dir() . '/fin_ws_' . bin2hex(random_bytes(6));
+        mkdir($this->workspace, 0700, true);
+        $this->finance = new FakeMovementNoteImport(
+            [self::ACCOUNT => [1]],
+            ['Cotisations' => self::COTISATIONS, 'Chocolats' => self::CHOCOLATS]
+        );
+        $this->importer = new FinanceMovementNotesImporter($this->finance);
+    }
+
+    protected function tearDown(): void
+    {
+        foreach (glob($this->workspace . '/*') ?: [] as $file) {
+            unlink($file);
+        }
+        rmdir($this->workspace);
+    }
+
+    public function testItIsAFormSourceImportOfTheFinanceModule(): void
+    {
+        $registry = new ImporterRegistry(static fn (string $module): bool => $module === 'finance');
+        $registry->add($this->importer);
+
+        $this->assertSame('finances', $this->importer->key());
+        $this->assertSame('finance', $this->importer->requiredModule());
+        $this->assertNull($this->importer->archiveFormat());
+        $this->assertInstanceOf(FormSourceImporter::class, $this->importer);
+        $this->assertSame($this->importer, $registry->find('finances'));
+        $this->assertNull((new ImporterRegistry(static fn (): bool => false))->find('finances'));
+    }
+
+    public function testItsFormPostsTheWorkbookUnderTheSharedFileField(): void
+    {
+        $html = TestTwig::create(['data_migration'])->render(
+            $this->importer->sourceFormTemplate(),
+            $this->importer->sourceFormContext(7)
+        );
+
+        $this->assertStringContainsString('name="' . FormSourceImporter::FILE_FIELD . '"', $html);
+        $this->assertStringContainsString('accept=".xlsx', $html);
+        $this->assertStringContainsString('Importez d\'abord les extraits bancaires.', $html);
+        $this->assertStringContainsString('10 Mo maximum', $html);
+        $this->assertStringContainsString('Lire le fichier', $html);
+    }
+
+    public function testTheDepositedWorkbookIsAccepted(): void
+    {
+        $accepted = $this->accept(FinanceExportWorkbook::export());
+
+        $this->assertSame(FinanceMovementNotesImporter::FORMAT, $accepted->format);
+        $this->assertStringStartsWith('finance-notes:', $accepted->installationId);
+        $this->assertNotSame(
+            $accepted->installationId,
+            $this->accept(FinanceExportWorkbook::export())->installationId,
+            'every deposit is a new source, so a later export is examined again'
+        );
+        $this->assertSame('finances.xlsx', $accepted->label);
+        $this->assertFileExists((string) $accepted->filePath);
+        $this->assertFileDoesNotExist($this->workspace . '/source.xlsx', 'the workbook is not kept, only its lines');
+    }
+
+    public function testAnythingButAnXlsxFileIsRefused(): void
+    {
+        $this->assertRefused([], 'Choisissez le fichier Excel');
+        $this->assertRefused([FormSourceImporter::FILE_FIELD => ['error' => UPLOAD_ERR_NO_FILE]], 'Choisissez');
+
+        $csv = $this->workspace . '/upload.csv';
+        file_put_contents($csv, "a;b\n");
+        $this->assertRefused([FormSourceImporter::FILE_FIELD => [
+            'name' => 'export.csv', 'tmp_name' => $csv, 'error' => UPLOAD_ERR_OK, 'size' => 4,
+        ]], 'classeur Excel (.xlsx)');
+    }
+
+    public function testALineFindsItsMovementAndReplacesCategoryAndComment(): void
+    {
+        $this->finance->add(30, '2026-12-05', 8200, 'BE20000000000202', 'VIREMENT', null, 'ancien commentaire');
+        $items = $this->items(FinanceExportWorkbook::export());
+
+        $verdict = $this->inspect($items[1]);
+        $this->assertSame(ItemVerdict::IMPORT, $verdict->outcome);
+        $this->assertSame(
+            [FinanceMovementNotesImporter::TAG_CATEGORY, FinanceMovementNotesImporter::TAG_COMMENT],
+            $verdict->tags
+        );
+
+        $target = $this->importer->write($items[1], $this->context());
+        $this->assertSame('30', $target->id);
+        $this->assertSame([[30, self::COTISATIONS, 'Cotisations Alix Exemple', 7]], $this->finance->applied);
+
+        $this->assertSame(ItemVerdict::PRESENT, $this->inspect($items[1])->outcome, 'already what the file says');
+    }
+
+    public function testTheReferenceNamesTheLineTheDateAndTheAmountNeverAName(): void
+    {
+        $items = $this->items(FinanceExportWorkbook::export());
+
+        $this->assertSame("ligne 3 · 05/12/2026 · 82,00 €", $items[1]->shownReference());
+        foreach ($items as $item) {
+            $this->assertStringNotContainsString('Exemple', $item->shownReference());
+            $this->assertStringNotContainsString('+++', $item->shownReference());
+        }
+    }
+
+    public function testAnEmptyCellLeavesTheValueAndAFilledOneReplacesIt(): void
+    {
+        $this->finance = new FakeMovementNoteImport([self::ACCOUNT => [1]], ['Infrastructure IT' => 13]);
+        $this->finance->add(31, '2026-12-04', -120, null, 'DOMICILIATION', self::CHOCOLATS, 'gardé');
+        $this->importer = new FinanceMovementNotesImporter($this->finance);
+        $item = $this->items(FinanceExportWorkbook::export())[2];
+
+        $this->assertSame(ItemVerdict::IMPORT, $this->inspect($item)->outcome);
+        $this->importer->write($item, $this->context());
+
+        $this->assertSame([[31, 13, null, 7]], $this->finance->applied, 'no comment in the file: the old one stays');
+        $this->assertSame('gardé', $this->finance->movements[31]->comment);
+    }
+
+    public function testAnUnknownCategoryNeverBlocksTheCommentAndIsNamedInThePreview(): void
+    {
+        $this->finance->add(32, '2026-11-30', 5000, null, '', null, null);
+        $this->finance->add(34, '2026-11-29', 5000, null, '', null, null);
+        $items = $this->items([
+            ['Numéro de compte', 'Date', 'Montant', 'Catégorie', 'Commentaires'],
+            [self::ACCOUNT, '2026-11-30', 50, 'Souper', 'Souper aux spaghettis'],
+            [self::ACCOUNT, '2026-11-29', 50, 'Souper', null],
+        ]);
+
+        $withComment = $this->inspect($items[0]);
+        $this->assertSame(ItemVerdict::IMPORT, $withComment->outcome);
+        $this->assertContains(FinanceMovementNotesImporter::TAG_UNKNOWN_CATEGORY . 'Souper', $withComment->tags);
+        $this->importer->write($items[0], $this->context());
+        $this->assertSame([[32, null, 'Souper aux spaghettis', 7]], $this->finance->applied);
+
+        $onlyCategory = $this->inspect($items[1]);
+        $this->assertSame(ItemVerdict::IGNORED, $onlyCategory->outcome);
+        $this->assertSame(FinanceMovementNotesImporter::REASON_UNKNOWN_CATEGORY_ONLY, $onlyCategory->reason);
+
+        $notes = $this->importer->previewNotes(new AnalysisSummary(2, 1, 0, 0, [], [
+            FinanceMovementNotesImporter::TAG_UNKNOWN_CATEGORY . 'Souper' => 2,
+        ], []));
+        $this->assertSame(PreviewNote::WARNING, $notes[0]->level);
+        $this->assertStringContainsString('Catégorie « Souper » inconnue dans ScoutMagic (2 lignes)', $notes[0]->text);
+        $this->assertStringContainsString('Configuration › Finances › Catégories', $notes[0]->text);
+    }
+
+    public function testLinesWithNothingToTakeOrNotFinalisedAreIgnored(): void
+    {
+        $this->finance->add(33, '2026-12-08', -431, null, 'PAIEMENT CARTE');
+        $items = $this->items([
+            ['Séquence', 'Numéro de compte', 'Date', 'Montant', 'Catégorie', 'Commentaires'],
+            [0, self::ACCOUNT, '2026-12-08', -4.31, null, 'Mouvement non finalisé'],
+            ['2026-01394', self::ACCOUNT, '2026-12-08', -4.31, null, null],
+            ['2026-01395', 'BE00999999999999', '2026-12-08', -4.31, 'Cotisations', null],
+            ['2026-01396', self::ACCOUNT, 'demain', -4.31, 'Cotisations', null],
+        ]);
+
+        $this->assertSame(FinanceMovementNotesImporter::REASON_PENDING, $this->inspect($items[0])->reason);
+        $this->assertSame(FinanceMovementNotesImporter::REASON_NOTHING, $this->inspect($items[1])->reason);
+        $this->assertSame(FinanceMovementNotesImporter::REASON_ACCOUNT, $this->inspect($items[2])->reason);
+        $this->assertTrue($items[3]->isUnreadable());
+        $this->assertSame('Ligne illisible : Date illisible', $this->inspect($items[3])->reason);
+    }
+
+    public function testNoMovementOrSeveralWritesNothing(): void
+    {
+        $this->finance->add(40, '2026-11-18', 7700, 'BE40000000000404', 'VIREMENT +++100/0000/00303+++');
+        $this->finance->add(41, '2026-11-18', 7700, 'BE40000000000404', 'VIREMENT +++100/0000/00404+++');
+        $this->finance->add(42, '2026-11-18', 1950, null, 'VIREMENT');
+        $this->finance->add(43, '2026-11-18', 1950, null, 'VIREMENT');
+        $items = $this->items([
+            ['Numéro de compte', 'Date', 'Montant', 'Contrepartie', 'Communication', 'Commentaires'],
+            [self::ACCOUNT, '2026-11-18', 77, 'BE40000000000404', '+++100/0000/00404+++', 'Cotisations Eden'],
+            [self::ACCOUNT, '2026-11-18', 19.5, 'BE70000000000707', null, 'Cotisations Robin'],
+            [self::ACCOUNT, '2026-10-01', 19.5, null, null, 'Rien ce jour-là'],
+        ]);
+
+        $this->assertSame(ItemVerdict::IMPORT, $this->inspect($items[0])->outcome, 'the communication tells them apart');
+        $this->assertSame('41', $this->importer->write($items[0], $this->context())->id);
+
+        $several = $this->inspect($items[1]);
+        $this->assertSame(ItemVerdict::AMBIGUOUS, $several->outcome);
+        $this->assertSame(FinanceMovementNotesImporter::REASON_SEVERAL, $several->reason);
+
+        $this->assertSame(FinanceMovementNotesImporter::REASON_NO_MATCH, $this->inspect($items[2])->reason);
+    }
+
+    public function testTheCounterpartyTellsTwoMovementsOfTheSameDayApart(): void
+    {
+        $this->finance->add(50, '2026-11-25', 7700, 'BE50000000000505', 'VIREMENT');
+        $this->finance->add(51, '2026-11-25', 7700, 'BE60000000000606', 'VIREMENT');
+        $item = $this->items([
+            ['Numéro de compte', 'Date', 'Montant', 'Contrepartie', 'Commentaires'],
+            [self::ACCOUNT, '2026-11-25', 77, 'BE60 0000 0000 0606', 'Cotisations Mila'],
+        ])[0];
+
+        $this->assertSame('51', $this->importer->write($item, $this->context())->id);
+    }
+
+    public function testAMovementAFewDaysApartIsFoundWhenNoneHasTheSameDate(): void
+    {
+        $this->finance->add(60, '2026-11-20', 8200, null, 'VIREMENT');
+        $this->finance->add(61, '2026-11-10', 8200, null, 'VIREMENT');
+        $item = $this->items([
+            ['Numéro de compte', 'Date', 'Montant', 'Commentaires'],
+            [self::ACCOUNT, '2026-11-18', 82, 'Cotisations Jules'],
+        ])[0];
+
+        $verdict = $this->inspect($item);
+        $this->assertSame(ItemVerdict::IMPORT, $verdict->outcome);
+        $this->assertContains(FinanceMovementNotesImporter::TAG_DATE_SHIFT, $verdict->tags);
+        $this->assertSame('60', $this->importer->write($item, $this->context())->id, '61 is eight days away');
+    }
+
+    public function testTwoIndistinguishableLinesOfTheFileAreBothAmbiguous(): void
+    {
+        $this->finance->add(70, '2026-12-04', 7200, 'BE30000000000303', 'VIREMENT');
+        $this->finance->add(71, '2026-12-04', 7200, 'BE30000000000303', 'VIREMENT');
+        $items = $this->items([
+            ['Numéro de compte', 'Date', 'Montant', 'Contrepartie', 'Commentaires'],
+            [self::ACCOUNT, '2026-12-04', 72, 'BE30000000000303', 'Cotisations Lou'],
+            [self::ACCOUNT, '2026-12-04', 72, 'BE30000000000303', 'Cotisations Sacha'],
+        ]);
+
+        foreach ($items as $item) {
+            $verdict = $this->inspect($item);
+            $this->assertSame(ItemVerdict::AMBIGUOUS, $verdict->outcome);
+            $this->assertSame(FinanceMovementNotesImporter::REASON_TWIN, $verdict->reason);
+        }
+    }
+
+    public function testItemsResumeAtAGivenPosition(): void
+    {
+        $accepted = $this->accept(FinanceExportWorkbook::export());
+        $items = iterator_to_array($this->importer->items(
+            new ImportSource(null, null, [], $accepted->filePath),
+            2
+        ));
+
+        $this->assertSame([2, 3], array_keys($items));
+    }
+
+    /**
+     * @param list<list<mixed>> $rows
+     */
+    private function accept(array $rows): AcceptedSource
+    {
+        $upload = FinanceExportWorkbook::write($rows, $this->workspace . '/upload-' . bin2hex(random_bytes(3)));
+
+        return $this->importer->acceptSource([FormSourceImporter::FILE_FIELD => [
+            'name' => 'finances.xlsx',
+            'tmp_name' => $upload,
+            'error' => UPLOAD_ERR_OK,
+            'size' => (int) filesize($upload),
+        ]], $this->workspace, 7);
+    }
+
+    /**
+     * @param list<list<mixed>> $rows
+     * @return list<SourceItem>
+     */
+    private function items(array $rows): array
+    {
+        $accepted = $this->accept($rows);
+
+        return array_values(iterator_to_array(
+            $this->importer->items(new ImportSource(null, null, [], $accepted->filePath), 0)
+        ));
+    }
+
+    private function inspect(SourceItem $item): ItemVerdict
+    {
+        return $this->importer->inspect($item, $this->context());
+    }
+
+    private function context(): ImportContext
+    {
+        return new ImportContext(
+            1,
+            'finance-notes:test',
+            FinanceMovementNotesImporter::FORMAT,
+            7,
+            new ImportSource(null, null),
+            static fn (): ?int => null,
+            true
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $fields
+     */
+    private function assertRefused(array $fields, string $why): void
+    {
+        try {
+            $this->importer->acceptSource($fields, $this->workspace, 7);
+            $this->fail('The source was accepted.');
+        } catch (SourceRejectedException $e) {
+            $this->assertStringContainsString($why, $e->getMessage());
+        }
+    }
+}

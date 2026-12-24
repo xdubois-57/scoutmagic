@@ -1,0 +1,61 @@
+<?php
+/**
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Modules\Finance\Api;
+
+/**
+ * Public contract for the data migration module (ARCHITECTURE.md §7.5,
+ * issue #2074): **give movements already on this site the category and the
+ * comment a former site had given them.**
+ *
+ * It creates nothing — no movement, no category, no account. It finds the
+ * movements a line of the former site's export may be, and writes the two
+ * fields a treasurer may edit on the movements page, the same way that page
+ * does: the comment encrypted, a category set as a manual choice, a journal
+ * line per movement. No e-mail, no notification, no automatic
+ * recategorisation.
+ *
+ * Every account is in scope: the data migration module is the
+ * superadministrator's alone, and the superadministrator reaches every
+ * account (specifications.md §28.2).
+ */
+interface MovementNoteImportInterface
+{
+    /**
+     * The ids of every account carrying this IBAN, whatever its status — an
+     * archived account keeps the movements it had. Empty when none does.
+     *
+     * @return list<int>
+     */
+    public function accountIdsForIban(string $iban): array;
+
+    /**
+     * The movements of these accounts of exactly this signed amount, in
+     * cents, dated from `$fromDate` to `$toDate` inclusive (`Y-m-d`), oldest
+     * first.
+     *
+     * @param list<int> $accountIds
+     * @return list<NotedMovement>
+     */
+    public function movementsOf(array $accountIds, int $amountCents, string $fromDate, string $toDate): array;
+
+    /**
+     * The active category of this name — case, accents, punctuation and
+     * spacing do not count — or null when there is none, or more than one.
+     */
+    public function categoryIdByName(string $name): ?int;
+
+    /**
+     * Writes what is given, keeps what is null: `$categoryId` becomes the
+     * movement's category as a manual choice, `$comment` replaces its comment
+     * whole. Does nothing for a movement that no longer exists.
+     *
+     * @throws FinanceException when the category no longer exists
+     */
+    public function applyNotes(int $movementId, ?int $categoryId, ?string $comment, ?int $actorUserAccountId): void;
+}

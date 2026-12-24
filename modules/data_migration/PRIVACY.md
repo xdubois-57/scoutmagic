@@ -4,7 +4,7 @@ Le détail du traitement des données personnelles par le module `data_migration
 
 ## Ce que le module traite
 
-**Finalité** : Reprendre une seule fois, lors de l'adoption du site, des données que l'unité tenait sur son ancien site (courriels envoyés, actualités, photos des membres, adresses e-mail secondaires des membres, galeries, endroits de camp, demandes d'inscription, événements de calendrier). Chaque import ne fonctionne que si le module qui accueille ces données est actif.
+**Finalité** : Reprendre une seule fois, lors de l'adoption du site, des données que l'unité tenait sur son ancien site (courriels envoyés, actualités, photos des membres, adresses e-mail secondaires des membres, galeries, endroits de camp, demandes d'inscription, événements de calendrier, catégories et commentaires des mouvements bancaires). Chaque import ne fonctionne que si le module qui accueille ces données est actif.
 
 **Données traitées** : Le fichier déposé par l'administrateur du site — une archive préparée sur l'ancien site — peut contenir des données personnelles des membres et de leurs familles, selon l'import. Il n'est lu que le temps de l'analyse et de l'import ; ce qui est importé rejoint ensuite le module concerné et suit **ses** règles (droits d'accès, chiffrement au repos, durées de conservation) exactement comme s'il avait été saisi sur ce site.
 
@@ -17,6 +17,8 @@ Le détail du traitement des données personnelles par le module `data_migration
 **Copie d'un calendrier en ligne** : pour l'import « Calendrier (fichier ICS) », le site télécharge **une seule fois** le fichier de l'agenda dont l'administrateur du site indique l'adresse. La requête part vers le serveur de cet agenda et n'y envoie **aucune donnée de l'unité**, seulement la demande du fichier. L'adresse elle-même n'est pas conservée — elle peut donner accès à un agenda privé — mais seulement une empreinte qui permet de reconnaître un nouvel import de la même adresse. Les événements copiés (titre, dates, lieu, description) rejoignent le calendrier choisi et en suivent les règles ; le fichier téléchargé suit la règle d'effacement ci-dessous.
 
 **Galeries photo** : pour chaque album importé, le site consulte une fois la page de l'album sur le site qui l'héberge, pour en reprendre le titre, la description et l'image d'aperçu publics (Open Graph) — exactement comme pour un album externe ajouté à la main (voir le module Galerie). Seule l'adresse de l'album est transmise à ce site ; aucune donnée de membre ne l'accompagne.
+
+**Catégories et commentaires des mouvements** : l'import du même nom lit le classeur Excel que la page Finances de l'ancien site exporte. Il contient les mouvements bancaires de l'unité, avec le nom et l'IBAN des personnes qui ont payé ou été payées, et des commentaires qui peuvent nommer un enfant. Le classeur est converti, à son dépôt, en un fichier de travail qui suit la règle d'effacement ci-dessous ; le classeur lui-même n'est pas gardé. L'import ne crée aucun mouvement : il remplace la catégorie et le commentaire de mouvements déjà importés des extraits bancaires, et le commentaire est **chiffré** comme tout commentaire saisi sur la page des mouvements. Ni le journal ni le bilan ne citent un nom, un commentaire ou un montant rattaché à une personne : le bilan désigne une ligne par son numéro, sa date et son montant.
 
 **Base légale** : Intérêt légitime (assurer la continuité des données de l'unité lors du changement de site).
 

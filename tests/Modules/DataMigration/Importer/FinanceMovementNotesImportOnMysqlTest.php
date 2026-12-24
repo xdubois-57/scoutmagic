@@ -1,0 +1,172 @@
+<?php
+/**
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Tests\Modules\DataMigration\Importer;
+
+use Core\Journal\JournalRepository;
+use Core\Journal\JournalService;
+use Core\Security\EncryptionService;
+use Modules\DataMigration\Importer\FinanceMovementNotesImporter;
+use Modules\DataMigration\Importer\FormSourceImporter;
+use Modules\DataMigration\Importer\ImportContext;
+use Modules\DataMigration\Importer\ImportSource;
+use Modules\DataMigration\Importer\ItemVerdict;
+use Modules\DataMigration\Importer\SourceItem;
+use Modules\Finance\Repository\AccountRepository;
+use Modules\Finance\Repository\CategoryRepository;
+use Modules\Finance\Repository\Transaction;
+use Modules\Finance\Repository\TransactionRepository;
+use Modules\Finance\Service\MovementNoteImportService;
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\TestCase;
+use Tests\Modules\DataMigration\Finance\FinanceExportWorkbook;
+use Tests\UsesProductionEngine;
+
+/**
+ * « Catégories et commentaires des mouvements » (issue #2074) on the engine
+ * production runs, with the real finance schema: the movements of one
+ * SIGNED amount are found by comparing the DECIMAL column with the decimal
+ * spelling of the cents (a debit included), the date window is inclusive,
+ * and the two fields are written — through the finance module's real
+ * service — on the movement the line is, and on no other.
+ */
+#[Group('database')]
+final class FinanceMovementNotesImportOnMysqlTest extends TestCase
+{
+    use UsesProductionEngine;
+
+    private \PDO $pdo;
+    private string $workspace;
+    private TransactionRepository $transactions;
+    private FinanceMovementNotesImporter $importer;
+    private int $accountId;
+    private int $yearId;
+
+    protected function setUp(): void
+    {
+        $this->pdo = $this->productionEngine();
+        $this->workspace = sys_get_temp_dir() . '/fin_mysql_' . bin2hex(random_bytes(6));
+        mkdir($this->workspace, 0700, true);
+
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $accounts = new AccountRepository($this->pdo, $encryption);
+        $this->transactions = new TransactionRepository($this->pdo, $encryption);
+        $this->pdo->exec(
+            "INSERT INTO scout_years (label, start_date, end_date) VALUES ('2026-2027', '2026-09-01', '2027-08-31')"
+        );
+        $this->yearId = (int) $this->pdo->lastInsertId();
+        $this->accountId = $accounts->create('Compte unité', 'bank', null, FinanceExportWorkbook::ACCOUNT, null, 'intendant');
+        $this->pdo->exec("INSERT INTO finance_categories (name, description) VALUES ('Cotisations', 'Cotisations')");
+        $this->pdo->exec(
+            "INSERT INTO finance_categories (name, description) VALUES ('Infrastructure IT', 'Hébergement')"
+        );
+
+        $this->importer = new FinanceMovementNotesImporter(new MovementNoteImportService(
+            $accounts,
+            $this->transactions,
+            new CategoryRepository($this->pdo),
+            $encryption,
+            new JournalService(new JournalRepository($this->pdo))
+        ));
+    }
+
+    protected function tearDown(): void
+    {
+        foreach (glob($this->workspace . '/*') ?: [] as $file) {
+            unlink($file);
+        }
+        rmdir($this->workspace);
+    }
+
+    public function testTheExportPutsItsNotesBackOnTheMovementsItNames(): void
+    {
+        $pending = $this->movement('2026-12-08', -4.31, 'PAIEMENT CARTE');
+        $cotisation = $this->movement('2026-12-05', 82.0, 'VIREMENT +++100/0000/00101+++', 'BE20000000000202');
+        $hosting = $this->movement('2026-12-03', -1.20, 'DOMICILIATION', 'FR7600000000000000000000099');
+        $refund = $this->movement('2026-12-04', 1.20, 'REMBOURSEMENT');
+        $elisa = $this->movement('2026-12-04', 72.0, 'VIREMENT +++100/0000/00202+++', 'BE30000000000303');
+
+        $items = $this->items();
+        $verdicts = array_map(fn (SourceItem $item): ItemVerdict => $this->importer->inspect($item, $this->context()), $items);
+
+        $this->assertSame(FinanceMovementNotesImporter::REASON_PENDING, $verdicts[0]->reason);
+        $this->assertSame(ItemVerdict::IMPORT, $verdicts[1]->outcome);
+        $this->assertSame(ItemVerdict::IMPORT, $verdicts[2]->outcome, 'the debit a day apart, not the credit');
+        $this->assertContains(FinanceMovementNotesImporter::TAG_DATE_SHIFT, $verdicts[2]->tags);
+        $this->assertSame(ItemVerdict::IMPORT, $verdicts[3]->outcome);
+
+        foreach ([1, 2, 3] as $position) {
+            $this->importer->write($items[$position], $this->context());
+        }
+
+        $this->assertSame('Cotisations Alix Exemple', $this->transactions->findById($cotisation)?->comment);
+        $this->assertSame(Transaction::CATEGORY_SOURCE_MANUAL, $this->transactions->findById($cotisation)?->categorySource);
+        $this->assertNotNull($this->transactions->findById($hosting)?->categoryId);
+        $this->assertNull($this->transactions->findById($hosting)?->comment, 'an empty cell leaves the comment');
+        $this->assertSame('Cotisations Noa Exemple', $this->transactions->findById($elisa)?->comment);
+        $this->assertNull($this->transactions->findById($refund)?->categoryId);
+        $this->assertNull($this->transactions->findById($pending)?->comment);
+
+        foreach ([1, 2, 3] as $position) {
+            $this->assertSame(
+                ItemVerdict::PRESENT,
+                $this->importer->inspect($items[$position], $this->context())->outcome,
+                'the same file again finds every movement already as it says'
+            );
+        }
+    }
+
+    /**
+     * @return list<SourceItem>
+     */
+    private function items(): array
+    {
+        $upload = FinanceExportWorkbook::write(FinanceExportWorkbook::export(), $this->workspace . '/upload');
+        $accepted = $this->importer->acceptSource([FormSourceImporter::FILE_FIELD => [
+            'name' => 'finances.xlsx',
+            'tmp_name' => $upload,
+            'error' => UPLOAD_ERR_OK,
+            'size' => (int) filesize($upload),
+        ]], $this->workspace, 1);
+
+        return array_values(iterator_to_array(
+            $this->importer->items(new ImportSource(null, null, [], $accepted->filePath), 0)
+        ));
+    }
+
+    private function context(): ImportContext
+    {
+        return new ImportContext(
+            1,
+            'finance-notes:test',
+            FinanceMovementNotesImporter::FORMAT,
+            1,
+            new ImportSource(null, null),
+            static fn (): ?int => null,
+            true
+        );
+    }
+
+    private function movement(string $date, float $amount, string $label, ?string $counterparty = null): int
+    {
+        return $this->transactions->create(
+            $this->accountId,
+            $this->yearId,
+            'REF-' . bin2hex(random_bytes(4)),
+            $date,
+            $label,
+            $amount,
+            null,
+            null,
+            Transaction::SOURCE_IMPORT,
+            '2026-12-20 10:00:00',
+            null,
+            $counterparty
+        );
+    }
+}
