@@ -92,11 +92,17 @@ class MessageContentSanitizer
         if (self::rendersNothing($sanitized)) {
             return '';
         }
-        if ($this->htmlSanitizer->exceedsParsingBounds($html)) {
+        if ($this->keepsOnlyText($html)) {
             $sanitized = self::SIMPLIFIED_MARK . $sanitized;
         }
 
         return $this->truncateHtml($sanitized);
+    }
+
+    /** Whether only the text of this body is kept, it being too complex to parse. */
+    public function keepsOnlyText(string $html): bool
+    {
+        return $this->htmlSanitizer->exceedsParsingBounds($html);
     }
 
     /**
@@ -117,7 +123,7 @@ class MessageContentSanitizer
             return '';
         }
 
-        return $this->htmlSanitizer->exceedsParsingBounds($html) ? self::SIMPLIFIED_MARK . $sanitized : $sanitized;
+        return $this->keepsOnlyText($html) ? self::SIMPLIFIED_MARK . $sanitized : $sanitized;
     }
 
     /**

@@ -236,6 +236,28 @@ class MailboxSyncServiceTest extends TestCase
         $this->assertStringNotContainsString('jeanne', $rows[0]['description'] . $rows[0]['context']);
     }
 
+    /** The notice is plain markup anyone can write: the journal asks what arrived, not what reads. */
+    public function testASenderQuotingTheSimplifiedNoticeIsNotJournalled(): void
+    {
+        $this->registry->register($this->claimEverything());
+        $this->service = $this->createSyncService(journal: new JournalService(new JournalRepository($this->pdo)));
+        $this->client->addRawMessage('INBOX', 10, InboundMailTestHelper::rawMessage([
+            'From' => 'Jeanne Martin <jeanne@example.be>',
+            'To' => 'locations@unite.be',
+            'Subject' => 'Demande de location',
+            'Message-ID' => '<cite@example.be>',
+            'Date' => 'Mon, 12 Jul 2027 09:30:00 +0200',
+            'Content-Type' => 'text/html; charset=UTF-8',
+        ], MessageContentSanitizer::SIMPLIFIED_MARK . '<p>Bonjour</p>'));
+
+        $this->assertFalse($this->sync()->isFailure());
+
+        $this->assertSame(1, $this->countMessages());
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'inbound_message_html_simplified'"
+        )->fetchColumn());
+    }
+
     private function countMessages(): int
     {
         return (int) $this->pdo->query('SELECT COUNT(*) FROM inbound_messages')->fetchColumn();

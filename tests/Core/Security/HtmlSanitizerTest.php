@@ -531,6 +531,17 @@ class HtmlSanitizerTest extends TestCase
         return array_values(array_unique($markup));
     }
 
+    public function testAStrayBracketLosesNothingOfATextTooLargeToParse(): void
+    {
+        $tags = str_repeat('<i></i>', 16_000);
+
+        $result = $this->sanitizer->sanitize(
+            '<p>Prix <5 €, <= 10 enfants</p><? x ?><!DOCTYPE x></5><p>à < 2 ans <b>fin</b></p>' . $tags
+        );
+
+        $this->assertSame('<p>Prix &lt;5 €, &lt;= 10 enfants à &lt; 2 ans fin</p>', $result);
+    }
+
     public function testAVeryLongValueIsEscapedWhole(): void
     {
         // `<1>`, not a tag name: the parsing bound counts every `<b` in the

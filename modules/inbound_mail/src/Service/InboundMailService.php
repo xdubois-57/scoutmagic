@@ -838,12 +838,8 @@ class InboundMailService implements InboundMailInterface
                 if ($cleaned !== $row['body_html']) {
                     $this->messageRepository->updateBodyHtml($row['id'], $cleaned);
                     $rewritten++;
-                    // Newly reduced to its text (issue #2065), not one
-                    // that already said so.
-                    if (
-                        str_starts_with($cleaned, MessageContentSanitizer::SIMPLIFIED_MARK)
-                        && !str_starts_with($row['body_html'], MessageContentSanitizer::SIMPLIFIED_MARK)
-                    ) {
+                    // Reduced to its text just now (issue #2065).
+                    if ($cleaned !== '' && $sanitizer->keepsOnlyText($row['body_html'])) {
                         $this->journalSimplifiedBody($row['id']);
                     }
                 }

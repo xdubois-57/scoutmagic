@@ -300,18 +300,20 @@ class HtmlSanitizer
      */
     private static function asEscapedText(string $html): string
     {
-        // Comments, and scripts and styles with their content, in one pass
-        // that reads whichever comes first: a `<script>` written in a comment
-        // or in an attribute's value opens nothing. Other tags are stepped
-        // over, quoted values included. Possessive: no backtracking.
+        // One pass, reading whichever comes first: comments, scripts and
+        // styles with their content, tags with their quoted values, and what
+        // the parser reads as a comment (`<!`, `<?`, `</5`). A `<` before
+        // anything else is text and stays: strip_tags() would drop all that
+        // follows it. Possessive: no backtracking.
         $html = preg_replace(
             '~<!---?>|<!--(?:[^-]++|-(?!->))*+(?:-->)?'
                 . '|<(script|style)\b(?:[^<]++|<(?!/\1))*+'
-                . '|</?[a-z](?:[^>"\'=]++|=\s*+(?:"[^"]*+"|\'[^\']*+\')?+|["\'])*+>?(*SKIP)(*FAIL)~i',
+                . '|</?[a-z](?:[^>"\'=]++|=\s*+(?:"[^"]*+"|\'[^\']*+\')?+|["\'])*+>?'
+                . '|<[!?/][^>]*+>?~i',
             ' ',
             $html
         ) ?? $html;
-        $text = html_entity_decode(strip_tags(str_replace('<', ' <', $html)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $text = trim((string) preg_replace('/\s++/', ' ', $text));
 
         return $text === ''

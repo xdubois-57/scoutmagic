@@ -1141,7 +1141,8 @@ class MailboxSyncService
             contentIdentity: $contentIdentity
         );
 
-        if ($keepBody && str_starts_with($candidate->bodyHtml, MessageContentSanitizer::SIMPLIFIED_MARK)) {
+        // Asked of what arrived: a sender can write the notice themselves.
+        if ($keepBody && $candidate->bodyHtml !== '' && $this->sanitizer->keepsOnlyText($message->bodyHtml)) {
             $this->journalMessageWarning(
                 'inbound_message_html_simplified',
                 'Un message de la boîte n° ' . $mailbox->id
