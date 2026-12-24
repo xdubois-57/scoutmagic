@@ -197,6 +197,67 @@ class MailboxSyncServiceTest extends TestCase
         return $this->service->syncMailbox($mailbox, new \DateTimeImmutable('2027-07-12 10:00:00'));
     }
 
+    /**
+     * Issue #2065: a body nested past what the parser is given must not stop
+     * the pass — it is stored once, as text, and the journal says so.
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    public function testADeeplyNestedMessageIsStoredAsTextAndTheOthersFollow(): void
+    {
+        $this->registry->register($this->claimEverything());
+        $this->service = $this->createSyncService(journal: new JournalService(new JournalRepository($this->pdo)));
+        $this->addMessage(10, messageId: 'avant@example.be');
+        $this->client->addRawMessage('INBOX', 11, InboundMailTestHelper::rawMessage([
+            'From' => 'Jeanne Martin <jeanne@example.be>',
+            'To' => 'locations@unite.be',
+            'Subject' => 'Demande de location',
+            'Message-ID' => '<profond@example.be>',
+            'Date' => 'Mon, 12 Jul 2027 09:30:00 +0200',
+            'Content-Type' => 'text/html; charset=UTF-8',
+        ], '<html><body>' . wordwrap(str_repeat('<b> ', 40_000), 70) . 'fond</body></html>'));
+        $this->addMessage(12, messageId: 'apres@example.be');
+
+        $this->assertFalse($this->sync()->isFailure());
+        $this->assertFalse($this->sync()->isFailure());
+
+        $this->assertSame(3, $this->countMessages());
+        $this->assertSame([10, 11, 12], $this->client->fetchedUids['INBOX'], 'each read once');
+        $stored = $this->messageRepository->findAnyForAnalysis((int) $this->pdo->query(
+            'SELECT id FROM inbound_messages WHERE imap_uid = 11'
+        )->fetchColumn());
+        $this->assertNotNull($stored);
+        $this->assertStringStartsWith(MessageContentSanitizer::SIMPLIFIED_MARK, $stored->bodyHtml);
+        $this->assertStringContainsString('fond', $stored->bodyHtml);
+        $rows = $this->pdo->query(
+            "SELECT description, context FROM event_log WHERE event_type = 'inbound_message_html_simplified'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $rows);
+        $this->assertSame(11, json_decode((string) $rows[0]['context'], true)['uid']);
+        $this->assertStringNotContainsString('jeanne', $rows[0]['description'] . $rows[0]['context']);
+    }
+
+    /** The notice is plain markup anyone can write: the journal asks what arrived, not what reads. */
+    public function testASenderQuotingTheSimplifiedNoticeIsNotJournalled(): void
+    {
+        $this->registry->register($this->claimEverything());
+        $this->service = $this->createSyncService(journal: new JournalService(new JournalRepository($this->pdo)));
+        $this->client->addRawMessage('INBOX', 10, InboundMailTestHelper::rawMessage([
+            'From' => 'Jeanne Martin <jeanne@example.be>',
+            'To' => 'locations@unite.be',
+            'Subject' => 'Demande de location',
+            'Message-ID' => '<cite@example.be>',
+            'Date' => 'Mon, 12 Jul 2027 09:30:00 +0200',
+            'Content-Type' => 'text/html; charset=UTF-8',
+        ], MessageContentSanitizer::SIMPLIFIED_MARK . '<p>Bonjour</p>'));
+
+        $this->assertFalse($this->sync()->isFailure());
+
+        $this->assertSame(1, $this->countMessages());
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'inbound_message_html_simplified'"
+        )->fetchColumn());
+    }
+
     private function countMessages(): int
     {
         return (int) $this->pdo->query('SELECT COUNT(*) FROM inbound_messages')->fetchColumn();

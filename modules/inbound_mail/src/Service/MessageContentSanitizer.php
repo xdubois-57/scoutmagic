@@ -35,6 +35,9 @@ use Core\Security\HtmlSanitizer;
  *   nothing else; once the image is gone there is nothing to show, and the
  *   screen has to be able to say so instead of rendering a blank card the
  *   reader cannot tell from a failure.
+ * - **A body with more tags or attributes than `HtmlSanitizer` parses keeps
+ *   its text only**, and says so (issue #2065): parsing it could stop the
+ *   whole collection pass.
  */
 class MessageContentSanitizer
 {
@@ -59,6 +62,8 @@ class MessageContentSanitizer
     public const TEXT_TRUNCATION_MARK = "\n\n[…] Message tronqué : seul son début a été conservé.";
     public const HTML_TRUNCATION_MARK =
         '<p><em>[…] Message tronqué : seul son début a été conservé.</em></p>';
+    public const SIMPLIFIED_MARK =
+        '<p><em>[…] Message trop complexe : sa mise en forme a été retirée.</em></p>';
 
     public function __construct(private HtmlSanitizer $htmlSanitizer)
     {
@@ -87,8 +92,17 @@ class MessageContentSanitizer
         if (self::rendersNothing($sanitized)) {
             return '';
         }
+        if ($this->keepsOnlyText($html)) {
+            $sanitized = self::SIMPLIFIED_MARK . $sanitized;
+        }
 
         return $this->truncateHtml($sanitized);
+    }
+
+    /** Whether only the text of this body is kept, it being too complex to parse. */
+    public function keepsOnlyText(string $html): bool
+    {
+        return $this->htmlSanitizer->exceedsParsingBounds($html);
     }
 
     /**
@@ -105,7 +119,11 @@ class MessageContentSanitizer
 
         $sanitized = $this->htmlSanitizer->sanitizeWithoutImages($html);
 
-        return self::rendersNothing($sanitized) ? '' : $sanitized;
+        if (self::rendersNothing($sanitized)) {
+            return '';
+        }
+
+        return $this->keepsOnlyText($html) ? self::SIMPLIFIED_MARK . $sanitized : $sanitized;
     }
 
     /**

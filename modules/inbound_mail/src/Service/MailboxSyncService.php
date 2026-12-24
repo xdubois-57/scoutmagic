@@ -556,7 +556,7 @@ class MailboxSyncService
         $mailboxId = $pass->mailbox->id;
 
         if ($cursor->keepsDyingOn($uid)) {
-            $this->journalSkippedMessage(
+            $this->journalMessageWarning(
                 'inbound_message_skipped_after_failures',
                 'Un message de la boîte n° ' . $mailboxId . ' a interrompu la relève '
                     . FolderCursor::MAX_READ_ATTEMPTS . ' fois de suite ; il est ignoré et la relève continue.',
@@ -575,7 +575,7 @@ class MailboxSyncService
             // RFC 3501 makes every server answer RFC822.SIZE; one that does
             // not for this UID leaves the ceiling unprovable, and a body of
             // unknown size is never fetched (#1542).
-            $this->journalSkippedMessage(
+            $this->journalMessageWarning(
                 'inbound_message_size_unknown',
                 'Le serveur n\'a pas donné la taille d\'un message de la boîte n° ' . $mailboxId
                     . ' ; il n\'est pas relevé et reste sur le serveur.',
@@ -587,7 +587,7 @@ class MailboxSyncService
 
         $ceiling = $this->maxMessageBytes();
         if ($size > $ceiling) {
-            $this->journalSkippedMessage(
+            $this->journalMessageWarning(
                 'inbound_message_too_large',
                 'Un message de la boîte n° ' . $mailboxId . ' dépasse la taille maximale relevée ('
                     . self::megabytes($ceiling) . ' Mo) ; il n\'est pas relevé et reste sur le serveur.',
@@ -646,9 +646,11 @@ class MailboxSyncService
     }
 
     /**
+     * A warning about one message.
+     *
      * @param array<string, int|string> $context the box, the folder, the UID — nothing the sender wrote
      */
-    private function journalSkippedMessage(string $event, string $message, array $context): void
+    private function journalMessageWarning(string $event, string $message, array $context): void
     {
         try {
             $this->journal?->log('inbound_mail', $event, 'warning', $message, $context);
@@ -1139,8 +1141,23 @@ class MailboxSyncService
             contentIdentity: $contentIdentity
         );
 
+        // Asked of what arrived: a sender can write the notice themselves.
+        if ($keepBody && $candidate->bodyHtml !== '' && $this->sanitizer->keepsOnlyText($message->bodyHtml)) {
+            $this->journalMessageWarning(
+                'inbound_message_html_simplified',
+                'Un message de la boîte n° ' . $mailbox->id
+                    . ' était trop complexe pour être mis en forme ; seul son texte a été conservé.',
+                [
+                    'mailbox_id' => $mailbox->id,
+                    'folder' => $message->folder,
+                    'uid' => $message->uid,
+                    'message_id' => $storedId,
+                ]
+            );
+        }
+
         if ($reusesMessageId) {
-            $this->journalSkippedMessage(
+            $this->journalMessageWarning(
                 'inbound_message_id_reused',
                 'Un message a repris l\'identifiant d\'un autre message de la boîte n° ' . $mailbox->id
                     . ' : conservé à part.',
