@@ -2196,6 +2196,21 @@ class MailboxSyncServiceTest extends TestCase
         $this->assertImageIsOmitted($this->heicBytes(), 'photo.heic');
     }
 
+    /** #2017: PostScript dressed as HEIC, through the server's own converter. */
+    public function testAPostScriptFileThatPassesForHeicIsOmittedAndTheMessageSurvives(): void
+    {
+        if (!PhotoNormalizer::serverReadsHeic()) {
+            $this->markTestSkipped('This server\'s ImageMagick does not read HEIC.');
+        }
+
+        $this->service = $this->createSyncService(PhotoNormalizer::forThisServer());
+        $this->assertImageIsOmitted(
+            "%!\x00\x18ftypheic\x00\x00\x00\x00mif1heic\n"
+            . "newpath 10 10 moveto 100 10 lineto 100 100 lineto closepath fill showpage\n",
+            'photo.heic'
+        );
+    }
+
     public function testNormalizedPhotoBytesAndQuotaMatchTheOneStoredFile(): void
     {
         $image = imagecreatetruecolor(400, 300);
