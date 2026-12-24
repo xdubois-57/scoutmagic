@@ -8860,6 +8860,47 @@ class RentalManagementControllerTest extends TestCase
         )['overpaid_cents']);
     }
 
+    /** Issue #2018: only the part nobody has to check is announced, and a treasurer is told the rest. */
+    public function testAPartlyHandAttachedSurplusIsSplitOnThePage(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->bookingOwedFor(46750, 15000);
+        $this->payOnReceivable($booking, 100.00);
+        $credit = (new TransactionRepository($this->pdo, $this->encryption))->create(
+            $this->financeAccountId,
+            FinanceTestHelper::createScoutYear($this->pdo, 'Exercice du camp', '2030-09-01', '2031-08-31'),
+            null,
+            '2030-10-02',
+            'Camp',
+            150.00,
+            null,
+            null,
+            'import',
+            null
+        );
+        $this->paymentService->reconcilePayment(
+            $booking,
+            $credit,
+            15000,
+            new \DateTimeImmutable('2030-09-01'),
+            7
+        );
+        $this->cancel($booking);
+
+        $body = $this->financesPage($booking);
+
+        $this->assertStringContainsString('À rembourser au locataire : 100,00', $body);
+        $this->assertStringContainsString('À vérifier par un trésorier avant tout virement : 150,00', $body);
+
+        $this->loginAsUnitStaff();
+        \Core\Security\AuthSession::login(2, 'chef@test.be', 'admin');
+        $body = $this->financesPage($booking);
+
+        $this->assertStringContainsString('À rembourser au locataire : 250,00', $body);
+        $this->assertStringContainsString('data-finance-refund-check', $body);
+        $this->assertStringContainsString('<strong>150,00', $body);
+    }
+
     /** Issue #2018: a transfer attached by hand, then a cancellation, opens none of the account's expenses. */
     public function testAHandAttachedTransferThenACancellationListsNoExpense(): void
     {
@@ -8887,9 +8928,19 @@ class RentalManagementControllerTest extends TestCase
         $this->cancel($booking);
         $debit = $this->debitWithoutCommunication(250.00);
 
+        // The renter is promised none of it either.
+        $instructions = $this->paymentService->paymentInstructions(
+            $booking,
+            $this->paymentService->settingsFor($booking->assetId)
+        );
+        $this->assertSame(25000, $instructions['overpaid_cents'] ?? null);
+        $this->assertSame(0, $instructions['announced_overpaid_cents'] ?? null);
+
         $body = $this->financesPage($booking);
 
-        $this->assertStringContainsString('adressez-vous à un trésorier', $body);
+        $this->assertStringContainsString('À vérifier par un trésorier avant tout virement', $body);
+        // Nothing of it is announced as money to transfer to the renter.
+        $this->assertStringNotContainsString('À rembourser au locataire', $body);
         $this->assertStringNotContainsString('value="' . $debit . '"', $body);
         $this->assertStringNotContainsString('Rapprocher le remboursement', $body);
 

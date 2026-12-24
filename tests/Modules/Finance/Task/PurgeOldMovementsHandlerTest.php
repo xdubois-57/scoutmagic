@@ -568,6 +568,31 @@ class PurgeOldMovementsHandlerTest extends TestCase
     }
 
     /**
+     * Issue #2018: once the movements are gone, only the frozen total says
+     * that a manager attached the money by hand. It must still say it.
+     */
+    public function testAPurgedManagersAttachmentStillWaitsForATreasurer(): void
+    {
+        $fiscalYearId = FinanceTestHelper::createScoutYear($this->pdo, '2014-2015', '2014-09-01', '2015-08-31');
+        $receivables = new \Modules\Finance\Repository\ExpectedReceivableRepository($this->pdo, $this->encryption);
+        $receivableId = $receivables->create('finance', 1, $this->accountId, 4500, '+++100/0000/00197+++', null);
+        $credit = $this->createTransaction($fiscalYearId, '2015-01-01', 45.0);
+        $api = FinanceTestHelper::receivableService($this->pdo, $this->encryption, $receivables);
+        // No role: the consuming module's manager, not a treasurer.
+        $api->reconcilePayment('finance', $receivableId, $credit, 4500, new \DateTimeImmutable('2014-09-01'), 7);
+
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+
+        $this->assertSame([], $this->transactionRepository->findByAccountId($this->accountId), 'the premise');
+        $api->updateReceivableAmount($receivableId, 0, true);
+        $this->assertSame(4500, $api->treasurerOnlyRefundCents('finance', $receivableId));
+        $this->assertSame(
+            0,
+            $api->treasurerOnlyRefundCents('finance', $receivableId, \Core\Security\Role::ADMIN)
+        );
+    }
+
+    /**
      * @return array{allocated: int, designated: int, refunded: int, overpaid: int, status: string, refund_state: string}
      */
     private function picture(\Modules\Finance\Service\ReceivableSettlement $settlement): array

@@ -953,7 +953,7 @@ class RentalPaymentService
      * @return array{
      *   communication: string, beneficiary: ?string, iban: ?string,
      *   amount_cents: int, stage: ?string, due_date: ?string, qr_data_uri: ?string, overpaid_cents: int,
-     *   includes_security_deposit: bool
+     *   announced_overpaid_cents: int, includes_security_deposit: bool
      * }|null
      */
     public function paymentInstructions(
@@ -1060,6 +1060,17 @@ class RentalPaymentService
         }
 
         return $this->receivables->treasurerOnlyRefundCents(self::SOURCE_MODULE, $receivableId, $actorRole);
+    }
+
+    /** What of this booking's money rests on a manual attachment nobody has checked (issue #2018). */
+    private function unvouchedCents(RentalBooking $booking): int
+    {
+        $receivableId = $this->receivableIdOf($booking);
+        if ($receivableId === null || $this->receivables === null) {
+            return 0;
+        }
+
+        return $this->receivables->unvouchedCents(self::SOURCE_MODULE, $receivableId);
     }
 
     /**
@@ -1815,7 +1826,7 @@ class RentalPaymentService
      * @return array{
      *   communication: string, beneficiary: ?string, iban: ?string,
      *   amount_cents: int, stage: ?string, due_date: ?string, qr_png: ?string, overpaid_cents: int,
-     *   includes_security_deposit: bool
+     *   announced_overpaid_cents: int, includes_security_deposit: bool
      * }|null
      */
     private function instructionsFrom(RentalBooking $booking, PaymentSettings $settings, array $status): ?array
@@ -1878,6 +1889,13 @@ class RentalPaymentService
             'due_date' => is_string($dueDate) ? $dueDate : null,
             'qr_png' => $png,
             'overpaid_cents' => $overpaidCents,
+            // What may be promised back to the renter: never the part
+            // resting on a manual attachment a treasurer has not checked
+            // (issue #2018). Taken off the surplus read here, which Finance
+            // may not share while an abandonment has not reached it.
+            'announced_overpaid_cents' => $overpaidCents > 0
+                ? max(0, $overpaidCents - $this->unvouchedCents($booking))
+                : 0,
             // Whether the amount asked for carries a security deposit, so
             // « caution comprise » is said only where it is true.
             'includes_security_deposit' => is_int($status['security_deposit']['amount_cents'] ?? null)

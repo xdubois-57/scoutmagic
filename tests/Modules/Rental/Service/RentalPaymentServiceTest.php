@@ -959,6 +959,49 @@ class RentalPaymentServiceTest extends TestCase
         $this->assertNull($instructions['qr_data_uri']);
     }
 
+    /**
+     * Finance not following an abandonment reads a smaller surplus than
+     * Rental does: what was attached by hand is still not promised to the
+     * renter (#2018).
+     */
+    public function testAHandAttachedAmountIsNotPromisedWhileFinanceHasNotFollowed(): void
+    {
+        $booking = $this->createBooking(46750);
+        $settings = $this->settings();
+        $this->service->ensureReceivable($booking, $settings);
+        $credit = $this->transactionRepository->create(
+            $this->accountId,
+            $this->fiscalYearId,
+            null,
+            '2027-02-01',
+            'Camp',
+            150.00,
+            null,
+            null,
+            'import',
+            null
+        );
+        $this->service->reconcilePayment($booking, $credit, 15000, new \DateTimeImmutable('2027-01-01'), 7);
+        $this->pay((string) $this->service->statusFor($booking, $settings)['communication'], 100.00);
+        $this->pdo->exec(
+            "CREATE TRIGGER refuse_amount BEFORE UPDATE OF amount_due_cents ON finance_expected_receivables
+             BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        );
+        $this->bookingRepository->setStatus(
+            $booking->id,
+            \Modules\Rental\Booking\BookingStatus::CANCELLED,
+            new \DateTimeImmutable()
+        );
+        $cancelled = $this->bookingRepository->findById($booking->id);
+        $this->assertNotNull($cancelled);
+        $this->assertFalse($this->service->abandonAmount($cancelled));
+
+        $instructions = $this->service->paymentInstructions($cancelled, $settings);
+
+        $this->assertSame(25000, $instructions['overpaid_cents'] ?? null);
+        $this->assertSame(10000, $instructions['announced_overpaid_cents'] ?? null);
+    }
+
     public function testAbandoningABookingWithoutAReceivableDoesNothing(): void
     {
         $booking = $this->createBooking();

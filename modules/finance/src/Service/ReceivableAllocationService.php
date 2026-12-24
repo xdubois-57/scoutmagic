@@ -1175,6 +1175,15 @@ class ReceivableAllocationService
             return $settlement->amountOverpaidCents;
         }
 
+        return max(0, $settlement->amountOverpaidCents - $this->unvouchedCents($receivable));
+    }
+
+    /**
+     * What rests on attachments made by hand without a treasurer's rights,
+     * whatever the surplus reads today (issue #2018).
+     */
+    public function unvouchedCents(ExpectedReceivable $receivable): int
+    {
         // Re-read: refreshAndSettle() may have moved the frozen split.
         $current = $this->receivableRepository->findById($receivable->id, $this->currentReads());
         $unvouched = $current !== null ? $current->purgedUnvouchedCents : 0;
@@ -1184,7 +1193,7 @@ class ReceivableAllocationService
             }
         }
 
-        return max(0, $settlement->amountOverpaidCents - $unvouched);
+        return $unvouched;
     }
 
     /**

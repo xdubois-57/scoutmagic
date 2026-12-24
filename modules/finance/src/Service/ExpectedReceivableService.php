@@ -271,6 +271,13 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
             : 0;
     }
 
+    public function unvouchedCents(string $sourceModule, int $receivableId): int
+    {
+        $receivable = $this->ownedBy($sourceModule, $receivableId);
+
+        return $receivable !== null ? $this->allocations->unvouchedCents($receivable) : 0;
+    }
+
     public function reconcileRefund(
         string $sourceModule,
         int $receivableId,

@@ -216,6 +216,13 @@ interface ExpectedReceivableInterface
     ): int;
 
     /**
+     * What rests on attachments made by hand without a treasurer's rights
+     * (issue #2018), for a module that works out a surplus of its own; 0 for
+     * a receivable that is not this module's.
+     */
+    public function unvouchedCents(string $sourceModule, int $receivableId): int;
+
+    /**
      * Records one candidate debit as the refund of this receivable's
      * surplus — its whole amount, as a person's decision that the
      * automatic matching never undoes.
