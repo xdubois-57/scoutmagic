@@ -13,7 +13,8 @@ namespace Modules\Finance\Api;
  * issue #2074): **give movements already on this site the category and the
  * comment a former site had given them.**
  *
- * It creates nothing — no movement, no category, no account. It finds the
+ * It creates no movement and no account — only a category the former site
+ * used and this site lacks, when asked (createCategory()). It finds the
  * movements a line of the former site's export may be, and writes the two
  * fields a treasurer may edit on the movements page, the same way that page
  * does: the comment encrypted, a category set as a manual choice, a journal
@@ -49,6 +50,21 @@ interface MovementNoteImportInterface
      * spacing do not count — or null when there is none, or more than one.
      */
     public function categoryIdByName(string $name): ?int;
+
+    /**
+     * True when no category, active or not, bears this name — folded as
+     * categoryIdByName() folds it — so that createCategory() would create
+     * one. False for a disabled category of this name, or several: the
+     * caller then leaves the movement's category as it is.
+     */
+    public function canCreateCategory(string $name): bool;
+
+    /**
+     * Creates an active category of this name, journaled as the
+     * configuration page journals one, and returns its id — or null when
+     * canCreateCategory() is false, or the name is empty or too long.
+     */
+    public function createCategory(string $name, ?int $actorUserAccountId): ?int;
 
     /**
      * Writes what is given, keeps what is null: `$categoryId` becomes the

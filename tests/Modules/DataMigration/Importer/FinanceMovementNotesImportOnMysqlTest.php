@@ -62,7 +62,7 @@ final class FinanceMovementNotesImportOnMysqlTest extends TestCase
         $this->accountId = $accounts->create('Compte unité', 'bank', null, FinanceExportWorkbook::ACCOUNT, null, 'intendant');
         $category = $this->pdo->prepare('INSERT INTO finance_categories (name, description) VALUES (?, ?)');
         $category->execute(['Cotisations', 'Cotisations']);
-        $category->execute(['Infrastructure IT', 'Hébergement']);
+        // « Infrastructure IT » is not here: the import creates it.
 
         $this->importer = new FinanceMovementNotesImporter(
             new MovementNoteImportService(
@@ -108,7 +108,11 @@ final class FinanceMovementNotesImportOnMysqlTest extends TestCase
 
         $this->assertSame('Cotisations Alix Exemple', $this->transactions->findById($cotisation)?->comment);
         $this->assertSame(Transaction::CATEGORY_SOURCE_MANUAL, $this->transactions->findById($cotisation)?->categorySource);
-        $this->assertNotNull($this->transactions->findById($hosting)?->categoryId);
+        $created = $this->pdo->prepare('SELECT id FROM finance_categories WHERE name = ? AND is_active = 1');
+        $created->execute(['Infrastructure IT']);
+        $createdId = $created->fetchColumn();
+        $this->assertNotFalse($createdId, 'the unknown category was created, active');
+        $this->assertSame((int) $createdId, $this->transactions->findById($hosting)?->categoryId);
         $this->assertNull($this->transactions->findById($hosting)?->comment, 'an empty cell leaves the comment');
         $this->assertSame('Cotisations Noa Exemple', $this->transactions->findById($elisa)?->comment);
         $this->assertNull($this->transactions->findById($refund)?->categoryId);

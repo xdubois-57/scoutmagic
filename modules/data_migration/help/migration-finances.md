@@ -15,7 +15,7 @@ paths: /config/migration-donnees/finances
 
 ## Avant de commencer
 
-Importez d'abord les extraits bancaires de toute la période, dans Finances › Importer. Créez aussi vos catégories sous le même nom dans Configuration › Finances › Catégories : une catégorie inconnue n'est jamais créée.
+Importez d'abord les extraits bancaires de toute la période, dans Finances › Importer. Les catégories que ScoutMagic ne connaît pas encore sont créées par l'import.
 
 ## Déposer le fichier
 
@@ -25,7 +25,7 @@ Déposez le fichier tel que l'ancien site l'exporte (.xlsx), puis cliquez sur «
 
 - Une cellule remplie remplace la catégorie ou le commentaire ; une cellule vide les laisse.
 - La catégorie reprise devient un choix manuel : les règles automatiques ne la changent plus.
-- Rien d'autre ne change, et aucun courriel n'est envoyé.
+- Aucun courriel n'est envoyé.
 
 ## Les lignes écartées
 
@@ -35,9 +35,9 @@ Chaque ligne cherche le mouvement du même compte, du même montant et de la mê
 - « Plusieurs mouvements correspondent » ou « Une autre ligne du fichier désigne le même mouvement » : rien n'est appliqué, complétez ce mouvement à la main dans Finances › Mouvements ;
 - « Mouvement non finalisé sur l'ancien site » : la ligne de séquence 0.
 
-## Une catégorie inconnue
+## Les catégories créées
 
-Le commentaire est repris quand même, la catégorie du mouvement ne change pas, et l'aperçu nomme la catégorie. Créez-la sous le même nom, puis déposez à nouveau le fichier avant de confirmer.
+Une catégorie inconnue est créée sous le nom du fichier, et l'aperçu la nomme ; complétez sa description dans Configuration › Finances › Catégories. Seules les vingt premières du fichier sont créées. Si une catégorie désactivée porte ce nom, réactivez-la, puis redéposez le fichier.
 
 ## Déposer un fichier plus récent
 

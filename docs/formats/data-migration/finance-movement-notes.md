@@ -78,14 +78,17 @@ Exemple de lignes (les colonnes du milieu sont omises) :
   le paiement d'une créance ne la changent ensuite. La même catégorie,
   posée par une règle, l'IA ou une créance, est donc reprise elle aussi :
   elle devient ce choix manuel.
-- **Une catégorie inconnue n'est jamais créée.** Le commentaire de la ligne
-  est repris quand même ; la catégorie du mouvement ne change pas. L'aperçu
-  nomme chaque catégorie inconnue avec son nombre de lignes — parmi les
-  vingt premiers noms de catégorie du fichier ; au-delà, les lignes sont
-  comptées sans être nommées. Créez la catégorie dans
-  Configuration › Finances › Catégories, sous le même nom, puis déposez à
-  nouveau le fichier avant de confirmer. Une ligne dont la catégorie est
-  inconnue et le commentaire vide n'a rien à reprendre : elle est ignorée.
+- **Une catégorie inconnue est créée**, active, sous le nom que le fichier
+  lui donne, par la première ligne écrite qui la porte ; sa description dit
+  qu'elle vient de l'ancien site. L'aperçu nomme chaque catégorie à créer
+  avec son nombre de lignes. Seuls les **vingt premiers noms** de catégorie
+  du fichier, dans l'ordre du fichier, peuvent être créés ; au-delà, les
+  lignes sont comptées sans être nommées et leur catégorie ne change pas.
+- Une catégorie n'est **pas créée** quand ScoutMagic en a déjà une
+  **désactivée** de ce nom, ou plusieurs : la catégorie du mouvement ne
+  change pas, l'aperçu le dit. Dans ces deux cas, le commentaire de la
+  ligne est repris quand même ; une ligne au commentaire vide n'a rien à
+  reprendre : elle est ignorée.
 - Un mouvement qui a déjà cette catégorie et ce commentaire est compté
   « déjà présent ».
 

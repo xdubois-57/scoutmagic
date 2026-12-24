@@ -29,6 +29,9 @@ use Modules\Finance\Repository\TransactionRepository;
  */
 final class MovementNoteImportService implements MovementNoteImportInterface
 {
+    /** The width of `finance_categories.name`. */
+    private const MAX_CATEGORY_NAME = 100;
+
     public function __construct(
         private AccountRepository $accounts,
         private TransactionRepository $transactions,
@@ -90,6 +93,43 @@ final class MovementNoteImportService implements MovementNoteImportInterface
         }
 
         return count($found) === 1 ? $found[0] : null;
+    }
+
+    public function canCreateCategory(string $name): bool
+    {
+        $wanted = TextNormalizerService::fold($name);
+        if ($wanted === '') {
+            return false;
+        }
+        foreach ($this->categories->findAllOrdered() as $category) {
+            if (TextNormalizerService::fold($category->name) === $wanted) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public function createCategory(string $name, ?int $actorUserAccountId): ?int
+    {
+        $name = trim($name);
+        if ($name === '' || mb_strlen($name) > self::MAX_CATEGORY_NAME || !$this->canCreateCategory($name)) {
+            return null;
+        }
+        // The description is what the AI categorisation reads to tell
+        // categories apart (FinanceService::createCategory()): the name says
+        // the most a migration knows.
+        $id = $this->categories->create($name, $name . ' (reprise de l\'ancien site)');
+        $this->journal?->log(
+            'finance',
+            'category_created',
+            'info',
+            "Catégorie « {$name} » créée par la migration de données",
+            ['category_id' => $id, 'origin' => 'data_migration'],
+            $actorUserAccountId
+        );
+
+        return $id;
     }
 
     public function applyNotes(int $movementId, ?int $categoryId, ?string $comment, ?int $actorUserAccountId): bool

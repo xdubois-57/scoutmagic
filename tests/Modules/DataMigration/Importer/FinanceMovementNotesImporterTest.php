@@ -191,7 +191,7 @@ final class FinanceMovementNotesImporterTest extends TestCase
         $this->assertSame('gardé', $this->finance->movements[31]->comment);
     }
 
-    public function testAnUnknownCategoryNeverBlocksTheCommentAndIsNamedInThePreview(): void
+    public function testAnUnknownCategoryIsCreatedOnceByTheFirstLineWrittenAndNamedInThePreview(): void
     {
         $this->finance->add(32, '2026-11-30', 5000, null, '', null, null);
         $this->finance->add(34, '2026-11-29', 5000, null, '', null, null);
@@ -203,60 +203,102 @@ final class FinanceMovementNotesImporterTest extends TestCase
 
         $withComment = $this->inspect($items[0]);
         $this->assertSame(ItemVerdict::IMPORT, $withComment->outcome);
-        $this->assertContains(FinanceMovementNotesImporter::TAG_UNKNOWN_CATEGORY . 'Souper', $withComment->tags);
+        $this->assertContains(FinanceMovementNotesImporter::TAG_NEW_CATEGORY . 'Souper', $withComment->tags);
+        $this->assertContains(FinanceMovementNotesImporter::TAG_CATEGORY, $withComment->tags);
+        $onlyCategory = $this->inspect($items[1]);
+        $this->assertSame(ItemVerdict::IMPORT, $onlyCategory->outcome, 'a category to create is something to take');
+        $this->assertSame([], $this->finance->created, 'the analysis creates nothing');
+
+        $this->importer->write($items[0], $this->context());
+        $this->importer->write($items[1], $this->context());
+        $this->assertSame([['Souper', 7]], $this->finance->created, 'created once, by the first line, as the actor');
+        $this->assertSame([[32, 1000, 'Souper aux spaghettis', 7], [34, 1000, null, 7]], $this->finance->applied);
+
+        $notes = $this->importer->previewNotes(new AnalysisSummary(2, 2, 0, 0, [], [
+            FinanceMovementNotesImporter::TAG_NEW_CATEGORY . 'Souper' => 2,
+            FinanceMovementNotesImporter::TAG_NEW_CATEGORY . 'Camp' => 1,
+        ], []));
+        $this->assertSame(PreviewNote::INFO, $notes[0]->level);
+        $this->assertStringContainsString('Catégories créées dans ScoutMagic : « Souper » (2 lignes), « Camp » (1 ligne)', $notes[0]->text);
+
+        $one = $this->importer->previewNotes(new AnalysisSummary(1, 1, 0, 0, [], [
+            FinanceMovementNotesImporter::TAG_NEW_CATEGORY . 'Camp' => 1,
+        ], []));
+        $this->assertStringStartsWith('Catégorie créée dans ScoutMagic : « Camp » (1 ligne)', $one[0]->text);
+    }
+
+    public function testACategoryADisabledOneAlreadyNamesIsNotCreatedButTheCommentIsTaken(): void
+    {
+        $this->finance->disabled['Ancienne'] = true;
+        $this->finance->add(32, '2026-11-30', 5000, null, '', null, null);
+        $this->finance->add(34, '2026-11-29', 5000, null, '', null, null);
+        $items = $this->items([
+            ['Numéro de compte', 'Date', 'Montant', 'Catégorie', 'Commentaires'],
+            [self::ACCOUNT, '2026-11-30', 50, 'Ancienne', 'Souper aux spaghettis'],
+            [self::ACCOUNT, '2026-11-29', 50, 'Ancienne', null],
+        ]);
+
+        $withComment = $this->inspect($items[0]);
+        $this->assertSame(ItemVerdict::IMPORT, $withComment->outcome);
+        $this->assertContains(FinanceMovementNotesImporter::TAG_UNKNOWN_CATEGORY . 'Ancienne', $withComment->tags);
         $this->importer->write($items[0], $this->context());
         $this->assertSame([[32, null, 'Souper aux spaghettis', 7]], $this->finance->applied);
+        $this->assertSame([], $this->finance->created);
 
         $onlyCategory = $this->inspect($items[1]);
         $this->assertSame(ItemVerdict::IGNORED, $onlyCategory->outcome);
         $this->assertSame(FinanceMovementNotesImporter::REASON_UNKNOWN_CATEGORY_ONLY, $onlyCategory->reason);
 
         $notes = $this->importer->previewNotes(new AnalysisSummary(2, 1, 0, 0, [], [
-            FinanceMovementNotesImporter::TAG_UNKNOWN_CATEGORY . 'Souper' => 2,
+            FinanceMovementNotesImporter::TAG_UNKNOWN_CATEGORY . 'Ancienne' => 2,
         ], []));
         $this->assertSame(PreviewNote::WARNING, $notes[0]->level);
-        $this->assertStringContainsString('Catégorie « Souper » inconnue dans ScoutMagic (2 lignes)', $notes[0]->text);
+        $this->assertStringContainsString('Catégorie « Ancienne » (2 lignes) : ScoutMagic en a une désactivée', $notes[0]->text);
         $this->assertStringContainsString('Configuration › Finances › Catégories', $notes[0]->text);
         $this->assertStringContainsString('de ces mouvements ne change pas, leur commentaire', $notes[0]->text);
 
         $one = $this->importer->previewNotes(new AnalysisSummary(1, 1, 0, 0, [], [
-            FinanceMovementNotesImporter::TAG_UNKNOWN_CATEGORY . 'Souper' => 1,
+            FinanceMovementNotesImporter::TAG_UNKNOWN_CATEGORY . 'Ancienne' => 1,
         ], []));
-        $this->assertStringContainsString('(1 ligne) : la catégorie de ce mouvement ne change pas, son', $one[0]->text);
+        $this->assertStringContainsString('la catégorie de ce mouvement ne change pas, son', $one[0]->text);
     }
 
     /**
      * A free-text « Catégorie » column must not make one tag — kept with the
-     * run and rewritten at each slice — per distinct spelling: past the
-     * first names of the file, an unknown category is counted, not named.
+     * run and rewritten at each slice — nor one category per distinct
+     * spelling: past the first names of the file, a category is counted,
+     * neither named nor created.
      */
-    public function testOnlyTheFirstCategoryNamesOfTheFileAreNamed(): void
+    public function testOnlyTheFirstCategoryNamesOfTheFileAreCreated(): void
     {
         $rows = [['Numéro de compte', 'Date', 'Montant', 'Catégorie', 'Commentaires']];
         $limit = FinanceMovementNotesImporter::MAX_NAMED_CATEGORIES;
         for ($i = 0; $i <= $limit; $i++) {
             $this->finance->add(200 + $i, '2026-11-01', 100 + $i, null, '', null, null);
-            $rows[] = [self::ACCOUNT, '2026-11-01', (100 + $i) / 100, 'Inconnue ' . $i, 'note ' . $i];
+            $rows[] = [self::ACCOUNT, '2026-11-01', (100 + $i) / 100, 'Nouvelle ' . $i, 'note ' . $i];
         }
         $items = $this->items($rows);
 
         $first = $this->inspect($items[0])->tags;
-        $this->assertContains(FinanceMovementNotesImporter::TAG_UNKNOWN_CATEGORY . 'Inconnue 0', $first);
+        $this->assertContains(FinanceMovementNotesImporter::TAG_NEW_CATEGORY . 'Nouvelle 0', $first);
         $last = $this->inspect($items[$limit])->tags;
         $this->assertContains(FinanceMovementNotesImporter::TAG_UNKNOWN_CATEGORY_OTHER, $last);
-        $this->assertNotContains(FinanceMovementNotesImporter::TAG_UNKNOWN_CATEGORY . 'Inconnue ' . $limit, $last);
+        $this->assertNotContains(FinanceMovementNotesImporter::TAG_NEW_CATEGORY . 'Nouvelle ' . $limit, $last);
+        $this->importer->write($items[$limit], $this->context());
+        $this->assertSame([], $this->finance->created, 'past the limit, nothing is created');
+        $this->assertSame([[200 + $limit, null, 'note ' . $limit, 7]], $this->finance->applied);
 
         $notes = $this->importer->previewNotes(new AnalysisSummary(1, 1, 0, 0, [], [
             FinanceMovementNotesImporter::TAG_UNKNOWN_CATEGORY_OTHER => 3,
         ], []));
         $this->assertSame(PreviewNote::WARNING, $notes[0]->level);
-        $this->assertStringContainsString('3 lignes portent d\'autres catégories inconnues', $notes[0]->text);
+        $this->assertStringContainsString('3 lignes portent des catégories au-delà des 20 premières', $notes[0]->text);
         $this->assertStringContainsString('de ces mouvements ne change pas, leur commentaire', $notes[0]->text);
 
         $one = $this->importer->previewNotes(new AnalysisSummary(1, 1, 0, 0, [], [
             FinanceMovementNotesImporter::TAG_UNKNOWN_CATEGORY_OTHER => 1,
         ], []));
-        $this->assertStringContainsString('1 ligne porte une autre catégorie inconnue', $one[0]->text);
+        $this->assertStringContainsString('1 ligne porte une catégorie au-delà des 20 premières', $one[0]->text);
         $this->assertStringContainsString('de ce mouvement ne change pas, son commentaire', $one[0]->text);
     }
 

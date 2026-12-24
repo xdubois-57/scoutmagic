@@ -30,6 +30,12 @@ final class FakeMovementNoteImport implements MovementNoteImportInterface
     /** @var array<int, true> */
     private array $forgottenOnApply = [];
 
+    /** @var list<array{0: string, 1: ?int}> name, actor — every category created */
+    public array $created = [];
+
+    /** @var array<string, true> names a disabled category already bears */
+    public array $disabled = [];
+
     /**
      * @param array<string, list<int>> $accountsByIban
      * @param array<string, int> $categories name => id
@@ -86,6 +92,23 @@ final class FakeMovementNoteImport implements MovementNoteImportInterface
     public function categoryIdByName(string $name): ?int
     {
         return $this->categories[$name] ?? null;
+    }
+
+    public function canCreateCategory(string $name): bool
+    {
+        return !isset($this->categories[$name]) && !isset($this->disabled[$name]);
+    }
+
+    public function createCategory(string $name, ?int $actorUserAccountId): ?int
+    {
+        if (!$this->canCreateCategory($name)) {
+            return null;
+        }
+        $id = 1000 + count($this->created);
+        $this->categories[$name] = $id;
+        $this->created[] = [$name, $actorUserAccountId];
+
+        return $id;
     }
 
     public function applyNotes(int $movementId, ?int $categoryId, ?string $comment, ?int $actorUserAccountId): bool

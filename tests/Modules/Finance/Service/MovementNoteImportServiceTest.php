@@ -95,6 +95,38 @@ final class MovementNoteImportServiceTest extends TestCase
         $this->assertNull($this->service->categoryIdByName('Souper'));
     }
 
+    public function testAMissingCategoryIsCreatedActiveOnceAndJournaled(): void
+    {
+        $this->assertTrue($this->service->canCreateCategory('Souper'));
+        $id = $this->service->createCategory('  Souper ', 9);
+
+        $this->assertNotNull($id);
+        $this->assertSame($id, $this->service->categoryIdByName('souper'), 'active, and found by its name');
+        $this->assertSame('Souper', $this->column('SELECT name FROM finance_categories WHERE id = ?', $id));
+        $this->assertNotSame('', $this->column('SELECT description FROM finance_categories WHERE id = ?', $id));
+        $this->assertFalse($this->service->canCreateCategory('SOUPER'), 'never twice');
+        $this->assertNull($this->service->createCategory('SOUPER', 9));
+
+        $stmt = $this->pdo->prepare('SELECT context, user_account_id FROM event_log WHERE event_type = ?');
+        $stmt->execute(['category_created']);
+        $journal = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $journal);
+        $this->assertSame(9, (int) $journal[0]['user_account_id']);
+        $this->assertStringContainsString('data_migration', (string) $journal[0]['context']);
+    }
+
+    public function testACategoryIsNotCreatedOverADisabledOneOrWithABadName(): void
+    {
+        $inactive = FinanceTestHelper::createCategory($this->pdo, 'Ancienne');
+        $this->pdo->prepare('UPDATE finance_categories SET is_active = 0 WHERE id = ?')->execute([$inactive]);
+
+        $this->assertFalse($this->service->canCreateCategory('ancienne'));
+        $this->assertNull($this->service->createCategory('ancienne', 9));
+        $this->assertNull($this->service->createCategory('   ', 9));
+        $this->assertNull($this->service->createCategory(str_repeat('a', 101), 9), 'wider than the column');
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM finance_categories')->fetchColumn());
+    }
+
     public function testTheNotesAreWrittenLikeAManualEditAndJournaledWithoutTheirText(): void
     {
         $category = FinanceTestHelper::createCategory($this->pdo, 'Cotisations');

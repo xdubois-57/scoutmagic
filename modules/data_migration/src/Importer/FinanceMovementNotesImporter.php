@@ -23,8 +23,9 @@ use Modules\Finance\Api\NotedMovement;
  *
  * The source is the Excel file the former site exports from its finance
  * page, posted in this import's form; FinanceExportReader turns it into one
- * JSON line per movement line in the run's workspace. **It creates nothing**:
- * a line finds the movement it is, by account, amount and date, then
+ * JSON line per movement line in the run's workspace. **It creates no
+ * movement** — only a category the file names and ScoutMagic lacks, among
+ * the file's first MAX_NAMED_CATEGORIES names: a line finds the movement it is, by account, amount and date, then
  * counterparty and communication, and replaces only its category and its
  * comment. A line that finds none is ignored; a line that finds several is
  * ambiguous and writes nothing.
@@ -54,21 +55,25 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
     public const REASON_SEVERAL = 'Plusieurs mouvements correspondent';
     public const REASON_TWIN = 'Ligne identique à une autre ligne du fichier';
     public const REASON_SHARED = 'Une autre ligne du fichier désigne le même mouvement';
-    public const REASON_UNKNOWN_CATEGORY_ONLY = 'Catégorie inconnue dans ScoutMagic, pas de commentaire';
+    public const REASON_UNKNOWN_CATEGORY_ONLY = 'Catégorie non reprise, pas de commentaire';
     public const UNREADABLE_PREFIX = 'Ligne illisible : ';
 
     public const TAG_CATEGORY = 'category';
     public const TAG_COMMENT = 'comment';
     public const TAG_DATE_SHIFT = 'date-shift';
+    /** A category ScoutMagic lacks, created when the line is written. */
+    public const TAG_NEW_CATEGORY = 'new-category:';
+    /** A category that cannot be created: a disabled one bears its name, or several do. */
     public const TAG_UNKNOWN_CATEGORY = 'unknown-category:';
-    /** An unknown category past the MAX_NAMED_CATEGORIES first names: counted, not named. */
+    /** A category past the MAX_NAMED_CATEGORIES first names of the file: neither created nor named. */
     public const TAG_UNKNOWN_CATEGORY_OTHER = 'unknown-category-other';
 
     /**
      * How many distinct category names of the file, in file order, can be
-     * named in the preview. Each name is a tag, kept with the run's counts
-     * and rewritten at every slice: a free-text column must not make
-     * thousands of them. A real unit has a few dozen categories at most.
+     * created and named in the preview. Each name is a tag, kept with the
+     * run's counts and rewritten at every slice, and each could become a
+     * category: a free-text column must not make thousands of either. A
+     * real unit has a few dozen categories at most.
      */
     public const MAX_NAMED_CATEGORIES = 20;
 
@@ -265,20 +270,25 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
 
         $tags = $shifted ? [self::TAG_DATE_SHIFT] : [];
         $categoryId = null;
+        $createsCategory = false;
         if ($categoryName !== '') {
             $categoryId = $this->finance()->categoryIdByName($categoryName);
             if ($categoryId === null) {
-                $tags[] = ($line['categoryNamed'] ?? false) === true
-                    ? self::TAG_UNKNOWN_CATEGORY . $categoryName
-                    : self::TAG_UNKNOWN_CATEGORY_OTHER;
-                if ($comment === '') {
-                    return ItemVerdict::ignored(self::REASON_UNKNOWN_CATEGORY_ONLY)->tagged(...$tags);
+                $named = ($line['categoryNamed'] ?? false) === true;
+                $createsCategory = $named && $this->finance()->canCreateCategory($categoryName);
+                if ($createsCategory) {
+                    $tags[] = self::TAG_NEW_CATEGORY . $categoryName;
+                } else {
+                    $tags[] = $named ? self::TAG_UNKNOWN_CATEGORY . $categoryName : self::TAG_UNKNOWN_CATEGORY_OTHER;
+                    if ($comment === '') {
+                        return ItemVerdict::ignored(self::REASON_UNKNOWN_CATEGORY_ONLY)->tagged(...$tags);
+                    }
                 }
             }
         }
 
-        $changesCategory = $categoryId !== null
-            && ($categoryId !== $movement->categoryId || !$movement->categoryIsManual);
+        $changesCategory = $createsCategory || ($categoryId !== null
+            && ($categoryId !== $movement->categoryId || !$movement->categoryIsManual));
         $changesComment = $comment !== '' && $comment !== $movement->comment;
         if (!$changesCategory && !$changesComment) {
             return ItemVerdict::present()->tagged(...$tags);
@@ -303,9 +313,17 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
         $categoryName = (string) ($item->data['category'] ?? '');
         $comment = (string) ($item->data['comment'] ?? '');
 
+        $categoryId = null;
+        if ($categoryName !== '') {
+            $categoryId = $this->finance()->categoryIdByName($categoryName);
+            if ($categoryId === null && ($item->data['categoryNamed'] ?? false) === true) {
+                // Created by the first line that needs it; the next ones find it.
+                $categoryId = $this->finance()->createCategory($categoryName, $context->userAccountId);
+            }
+        }
         $applied = $this->finance()->applyNotes(
             $movement->id,
-            $categoryName !== '' ? $this->finance()->categoryIdByName($categoryName) : null,
+            $categoryId,
             $comment !== '' ? $comment : null,
             $context->userAccountId
         );
@@ -345,14 +363,33 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
             ));
         }
 
+        $created = [];
+        foreach ($summary->tags as $tag => $count) {
+            if (str_starts_with($tag, self::TAG_NEW_CATEGORY)) {
+                $created[] = sprintf(
+                    '« %s » (%s)',
+                    substr($tag, strlen(self::TAG_NEW_CATEGORY)),
+                    self::counted($count, 'ligne', 'lignes')
+                );
+            }
+        }
+        if ($created !== []) {
+            $notes[] = PreviewNote::info(sprintf(
+                '%s dans ScoutMagic : %s. Renommez-les ou complétez leur description ensuite dans '
+                . 'Configuration › Finances › Catégories si besoin.',
+                count($created) > 1 ? 'Catégories créées' : 'Catégorie créée',
+                implode(', ', $created)
+            ));
+        }
+
         foreach ($summary->tags as $tag => $count) {
             if (!str_starts_with($tag, self::TAG_UNKNOWN_CATEGORY)) {
                 continue;
             }
             $notes[] = PreviewNote::warning(sprintf(
-                'Catégorie « %s » inconnue dans ScoutMagic (%s) : %s. Pour reprendre aussi la catégorie, '
-                . 'créez-la dans Configuration › Finances › Catégories, puis déposez à nouveau le fichier avant '
-                . 'de confirmer.',
+                'Catégorie « %s » (%s) : ScoutMagic en a une désactivée de ce nom, ou plusieurs ; %s. '
+                . 'Réactivez-la ou renommez le doublon dans Configuration › Finances › Catégories, puis déposez '
+                . 'à nouveau le fichier avant de confirmer.',
                 substr($tag, strlen(self::TAG_UNKNOWN_CATEGORY)),
                 self::counted($count, 'ligne', 'lignes'),
                 $count > 1
@@ -365,12 +402,16 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
         if ($others > 0) {
             $notes[] = PreviewNote::warning(
                 ($others === 1
-                    ? '1 ligne porte une autre catégorie inconnue dans ScoutMagic, que l\'aperçu ne nomme pas : '
-                        . 'la catégorie de ce mouvement ne change pas, son commentaire est repris.'
+                    ? sprintf(
+                        '1 ligne porte une catégorie au-delà des %d premières du fichier : elle n\'est pas créée, '
+                        . 'la catégorie de ce mouvement ne change pas, son commentaire est repris.',
+                        self::MAX_NAMED_CATEGORIES
+                    )
                     : sprintf(
-                        '%d lignes portent d\'autres catégories inconnues dans ScoutMagic, que l\'aperçu ne nomme '
-                        . 'pas : la catégorie de ces mouvements ne change pas, leur commentaire est repris.',
-                        $others
+                        '%d lignes portent des catégories au-delà des %d premières du fichier : elles ne sont pas '
+                        . 'créées, la catégorie de ces mouvements ne change pas, leur commentaire est repris.',
+                        $others,
+                        self::MAX_NAMED_CATEGORIES
                     ))
                 . ' Vérifiez la colonne « Catégorie » du fichier.'
             );
@@ -390,7 +431,9 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
     public function effects(): array
     {
         return [
-            'Rien n\'est créé : seuls la catégorie et le commentaire de mouvements déjà importés changent.',
+            'Aucun mouvement n\'est créé : seuls la catégorie et le commentaire de mouvements déjà importés '
+                . 'changent.',
+            'Une catégorie que ScoutMagic ne connaît pas est créée, sous le nom que le fichier lui donne.',
             'Une cellule remplie remplace la valeur de ScoutMagic ; une cellule vide la laisse intacte.',
             'La catégorie reprise compte comme un choix manuel : les règles automatiques ne la changent plus.',
             'Aucun courriel, aucune notification.',
