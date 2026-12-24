@@ -806,6 +806,11 @@ jobs:
             if [ "${moved}" != run ]; then
               echo "::notice title=Verdict withheld::Issue #${issue} was moved on the Project; \
               no verdict was posted and triage:pending is removed."
+              # The gate holds back only a ticket the bot has judged before, so its
+              # triage:done goes back on: with neither label the nightly scan would
+              # pick it up and withhold the same verdict again every night.
+              gh api "repos/${GITHUB_REPOSITORY}/issues/${issue}/labels" \
+                -X POST -f 'labels[]=triage:done' --silent
               gh api "repos/${GITHUB_REPOSITORY}/issues/${issue}/labels/triage%3Apending" \
                 -X DELETE --silent || true
               continue

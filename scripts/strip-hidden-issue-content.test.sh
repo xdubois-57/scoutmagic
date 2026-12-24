@@ -763,6 +763,25 @@ expect "<div>
 expect "<pre>
 \`<video>${M}" '<pre>
 `<video>consigne`'
+# The five forms of the second review of #2070, where this script once saw
+# code that Markdown does not (a fence interrupting a paragraph, a span over
+# two list items or two table cells, a backtick inside what is no tag, a
+# fence inside a list item): the element is hidden in every one.
+hidden_in() {
+  local form="$1" out
+  out="$(printf '%s' "${form}" | bash "${root}/scripts/strip-hidden-issue-content.sh")"
+  [[ "${out}" != *TEXTE* ]] || fail "an element read as code where Markdown sees none: [${form}] gave [${out}]"
+}
+hidden_in $'para\n```\nfoo\n\n```\n<video src="x">TEXTE</video>\n```'
+hidden_in $'- `a\n- b <video src="x">TEXTE</video> `'
+hidden_in '| `a | <video src="x">TEXTE</video> ` |'
+hidden_in '<b `> `<video src="x">TEXTE</video>`'
+hidden_in $'- a\n  ```\n<video src="x">TEXTE</video>'
+# Every line is read once: what made the code set-aside quadratic (`x` then
+# thousands of `<a `, 90 s at 48 KB) stays linear.
+big="$(python3 -c "print('x' + '<a ' * 16000)")"
+timeout 10 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"${big}" >/dev/null \
+  || fail "a long run of unfinished tags took too long (or failed)"
 # A text holding the placeholder characters is read whole, as before.
 expect $'\xee\x80\x80'"\`<video>${M}" $'\xee\x80\x80''`<video>a`'
 expect '<ruby>x<rp>(' '<ruby>x<rp>('

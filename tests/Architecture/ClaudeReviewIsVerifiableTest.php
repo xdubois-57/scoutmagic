@@ -366,6 +366,17 @@ final class ClaudeReviewIsVerifiableTest extends TestCase
                 "Both jobs must write .pr-review/{$file} before their agent starts.",
             );
         }
+        // The workspace is the pull request's own checkout: a `.pr-review`
+        // the branch ships (a link to /dev/null, or to a file outside) would
+        // receive these writes, so each step refuses one and makes the
+        // directory itself (the second review of #2070).
+        $this->assertSame(2, substr_count($workflow, '[ -n "$(git ls-files -- "${out}")" ]'));
+        $this->assertSame(2, substr_count($workflow, '[ -L "${out}" ]'));
+        $this->assertSame(2, substr_count($workflow, "\n          mkdir \"\${out}\"\n"));
+        $this->assertStringNotContainsString('mkdir -p "${out}"', $workflow);
+        // The eligibility checks read .pr-review/ now, so the evidence that
+        // the diff was opened counts only diff.patch there (both jobs).
+        $this->assertSame(2, substr_count($workflow, 'test("(^|/)\\\\.pr-review/diff\\\\.patch$")'));
         preg_match_all('/--append-system-prompt "([^"]*)"/', $workflow, $prompts);
         $this->assertCount(2, $prompts[1]);
         foreach ($prompts[1] as $prompt) {

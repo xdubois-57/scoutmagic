@@ -984,7 +984,10 @@ have no shell** (the maintainer's choice over a longer deny list): `Bash`
 is denied whole, and a step before each agent, in which no agent runs,
 writes into `.pr-review/` what they used it for — the diff, the changed
 paths, the commits, the head sha, the pull request and its inline
-comments. They read those and the repository with `Read`, `Grep` and
+comments. That step fails when the branch itself ships a `.pr-review`
+(a link committed there would receive its writes), and a read under
+`.pr-review/` counts as opening the diff only when it is `diff.patch`.
+They read those and the repository with `Read`, `Grep` and
 `Glob`, and post only through the action's inline-comment tool. Also
 denied: Write, Edit, WebFetch, WebSearch, and reading /proc, Claude's
 settings and the runner's temporary directory. The allowlists are compared

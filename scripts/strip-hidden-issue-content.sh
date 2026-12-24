@@ -540,55 +540,56 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # code is no element, and the rules below, which since #2045
             # hide an unclosed element to the end of the text, would take a
             # report that quotes one with them. So code is set aside before
-            # these three rules and put back after them, and only code that
-            # cannot be HTML: a fence at the start of a line after a blank
-            # line (or the start of the text), to its closing fence or the
-            # end, and an inline code span on the lines of a paragraph before
-            # any line that starts with a tag (which may open an HTML block,
-            # where backticks are plain text). A tag, an escape and an
-            # autolink are read whole before a backtick, as GitHub reads them.
-            # Not set aside at all when the text holds an element whose
-            # contents HTML reads raw (pre, textarea, script, style...), a
-            # comment or a declaration, or the characters used as the
-            # placeholder: then the rules read code too, as before.
+            # these three rules and put back after them, but only code that
+            # is code however Markdown is read, since every place where this
+            # script and GitHub disagree about code is a way past the rules:
+            # an inline code span on a single line of at most 2000 characters,
+            # with no `|` in it (a table cell ends there), no `<` before it on
+            # its line and no backslash before it, on a line of a paragraph
+            # before any line that starts with a tag (an HTML block may begin
+            # there); and a fence, only at the start of a line after a blank
+            # line, to its closing fence, and only in a text with no list, no
+            # quote and no other line shaped like a fence (each may end or
+            # start a code block where this reading would not). Nothing is set
+            # aside when the text holds an element whose contents HTML reads
+            # raw (pre, textarea, script...), a comment or a declaration, or
+            # the characters used as the placeholder. Every line is read once.
             my @code;
             my $keep = sub { push @code, $_[0]; return "\x{E000}" . $#code . "\x{E001}" };
             my $tagged = qr/\A(?:[ \t]*(?:>|[*+-]|\d{1,9}[.)])(?=[ \t]|$))*[ \t]*</;
-            my $whole = qr/<\/?[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>|<[A-Za-z][A-Za-z0-9.+-]{1,31}:[^\s<>]*>/;
-            my $spans = sub {
-                my ($text) = @_;
+            my $fence_like = qr/\A {0,3}(?:`{3,}|~{3,})/;
+            my $span_line = sub {
+                my ($line) = @_;
+                return $line if length($line) > 2000;
                 my $out = "";
-                pos($text) = 0;
-                while (pos($text) < length $text) {
-                    if ($text =~ /\G(\\.|$whole)/gcs) {
-                        $out .= $1;
-                    } elsif ($text =~ /\G(`+)/gc) {
-                        my ($run, $from) = ($1, pos($text));
-                        my $n = length $run;
-                        if ($text =~ /\G(.*?(?<!`)`{$n}(?!`))/gcs) {
-                            $out .= $keep->($run . $1);
-                        } else {
-                            pos($text) = $from;
-                            $out .= $run;
-                        }
+                pos($line) = 0;
+                while ($line =~ /\G((?:[^`\\]|\\.)*?)(`+)/gcs) {
+                    my ($before, $run) = ($1, $2);
+                    $out .= $before;
+                    my $n = length $run;
+                    my $rest = substr($line, pos($line));
+                    if ($out !~ /</ && $rest =~ /\A([^`\r\n|]*(?:`+[^`\r\n|]+)*?)(?<!`)`{$n}(?!`)/) {
+                        my $inner = $1;
+                        $out .= $keep->($run . $inner . ("`" x $n));
+                        pos($line) += length($inner) + $n;
                     } else {
-                        $text =~ /\G([^\\<`]+|.)/gcs;
-                        $out .= $1;
+                        $out .= $run;
                     }
                 }
-                return $out;
+                return $out . substr($line, pos($line) // 0);
             };
             my $raw = qr/<(?:pre|textarea|script|style|xmp|plaintext|listing|noembed|noframes|iframe|noscript)/i;
             $raw = qr/$raw(?=[\s\/>])/;
             unless (/[\x{E000}\x{E001}]|$raw|<[!?]/) {
-                my ($out, $after_blank, $fence, $block, $para) = ("", 1, undef, "", "");
+                my $fences = !/^[ \t]{0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)|^[ \t]{0,3}>/m;
+                my ($out, $after_blank, $fence, $block, $para, $stray) = ("", 1, undef, "", "", 0);
                 my $flush = sub {
                     return if $para eq "";
-                    my @lines = split /(?<=\n)/, $para;
-                    my $i = 0;
-                    $i++ while $i < @lines && $lines[$i] !~ $tagged;
-                    $out .= $spans->(join "", @lines[0 .. $i - 1]) if $i > 0;
-                    $out .= join "", @lines[$i .. $#lines] if $i <= $#lines;
+                    my $open = 1;
+                    for my $line (split /(?<=\n)/, $para) {
+                        $open = 0 if $line =~ $tagged;
+                        $out .= $open ? $span_line->($line) : $line;
+                    }
                     $para = "";
                 };
                 for my $line (split /(?<=\n)/, $_) {
@@ -601,10 +602,13 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                         ($fence, $block, $after_blank) = (undef, "", 1);
                         next;
                     }
-                    if ($after_blank && $line =~ /\A {0,3}(`{3,}(?=[^`]*\z)|~{3,})/) {
-                        $flush->();
-                        ($fence, $block) = ($1, $line);
-                        next;
+                    if ($line =~ $fence_like) {
+                        if ($fences && $after_blank && $line =~ /\A {0,3}(`{3,}(?=[^`]*\z)|~{3,})/) {
+                            $flush->();
+                            ($fence, $block) = ($1, $line);
+                            next;
+                        }
+                        $stray = 1;
                     }
                     if ($line =~ /\A[ \t]*\r?\n?\z/) {
                         $flush->();
@@ -617,7 +621,14 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                 }
                 $flush->();
                 $out .= $keep->($block) if defined $fence;
-                $_ = $out;
+                # A line shaped like a fence that this reading did not open or
+                # close means Markdown may see code where this does not, or the
+                # reverse: then nothing is set aside.
+                if ($stray) {
+                    @code = ();
+                } else {
+                    $_ = $out;
+                }
             }
             # The parentheses a ruby annotation is given by convention carry no
             # sentence: a lone bracket stays, anything longer goes. HTML lets

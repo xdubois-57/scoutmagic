@@ -2852,9 +2852,20 @@ class IssueTriageWorkflowPermissionsTest extends TestCase
             );
             // The answer is acted on, not only asked for (the reviewer of #2070
             // found the tests green with it ignored).
-            $acted = strpos($apply, '[ "${' . $answer . '}" != run ]');
-            self::assertIsInt($acted, $workflow . ' asks the gate and ignores its answer.');
+            // A whole line, so a condition slipped in front of it fails too.
+            self::assertSame(
+                1,
+                preg_match('/^ *if \[ "\$\{' . $answer . '\}" != run \]; then$/m', $apply, $hit, PREG_OFFSET_CAPTURE),
+                $workflow . ' asks the gate and ignores its answer.',
+            );
+            $acted = (int) $hit[0][1];
             self::assertLessThan((int) strpos($apply, '/comments'), $acted);
+            // A withheld verdict puts triage:done back, before triage:pending
+            // goes: with neither label the nightly scan picks the ticket up
+            // and withholds the same verdict again every night.
+            $done = strpos($apply, "-X POST -f 'labels[]=triage:done'", $acted);
+            self::assertIsInt($done, $workflow . ' withholds a verdict and leaves the ticket for the nightly scan.');
+            self::assertLessThan((int) strpos($apply, 'labels/triage%3Apending', $acted), $done);
         }
 
         foreach ($this->stepBlocks(self::TRIAGE) as $step) {
