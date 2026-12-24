@@ -10163,6 +10163,7 @@ class RentalManagementControllerTest extends TestCase
     public function testAManagerReplacesTheRenterAddressAndTheNewLinkGoesThereOnly(): void
     {
         $this->loginAsManager();
+        $this->withAuditedBookingService();
         $booking = $this->createBooking();
         $before = $this->bookingRepository->trackingTokenOf($booking->id);
 
@@ -10190,6 +10191,14 @@ class RentalManagementControllerTest extends TestCase
         $this->assertStringContainsString('"user_account_id":' . (int) AuthSession::getUserAccountId(), $logged);
         $this->assertStringNotContainsString('bonne.adresse', $logged);
         $this->assertStringNotContainsString($booking->renterEmail, $logged);
+        // The booking's history says it to its other managers, without the old address.
+        $this->assertSame(1, (int) $this->fetchScalar(
+            'SELECT COUNT(*) FROM entity_changes WHERE field_key = ? AND from_value IS NULL',
+            ['renter_email_replaced']
+        ));
+        $page = (string) $this->bookingPage('local-saint-georges', $booking->id)->getBody();
+        $this->assertStringContainsString('Adresse du locataire', $page);
+        $this->assertStringNotContainsString($booking->renterEmail, $page);
     }
 
     /**

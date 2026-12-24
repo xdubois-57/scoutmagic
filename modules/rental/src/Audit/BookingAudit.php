@@ -64,6 +64,12 @@ final class BookingAudit
      */
     public const OTHER_EMAIL_CHANGED = 'other_email_changed';
     /**
+     * The renter's own address replaced by a manager (issue #2076): the new
+     * one in `to`, the old one nowhere — it may be a stranger's, and the
+     * booking keeps nothing of it but a blind index.
+     */
+    public const RENTER_EMAIL_REPLACED = 'renter_email_replaced';
+    /**
      * Money moved on the booking's receivable by a person: a refund
      * reconciled from « Finances » (chantier #927, §2.6). Not « Prix »:
      * nothing about what the booking costs changed.
@@ -88,6 +94,7 @@ final class BookingAudit
         self::COMMENT_ADDED => 'Commentaire',
         self::STEP_MARKED => 'Étape cochée à la main',
         self::OTHER_EMAIL_CHANGED => 'Autre adresse du locataire',
+        self::RENTER_EMAIL_REPLACED => 'Adresse du locataire',
         self::PAYMENT_RECORDED => 'Paiement',
     ];
 

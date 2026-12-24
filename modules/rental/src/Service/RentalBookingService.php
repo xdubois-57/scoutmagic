@@ -606,6 +606,16 @@ class RentalBookingService implements OccupancyProvider
             ['booking_id' => $booking->id],
             $actorUserAccountId
         );
+        // On the booking's history too, where its other managers read it.
+        $this->bookingAudit?->record(
+            $booking->id,
+            BookingAudit::RENTER_EMAIL_REPLACED,
+            null,
+            RentalBookingRepository::normalizeEmail($email),
+            'Adresse remplacée ; nouveau lien de suivi envoyé',
+            null,
+            $actorUserAccountId
+        );
 
         return $this->regenerateTrackingToken($booking->id, $actorUserAccountId);
     }
