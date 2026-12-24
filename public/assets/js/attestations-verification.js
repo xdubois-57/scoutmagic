@@ -32,6 +32,7 @@
     var LIST_ID = 'attestations-lines';
     var VISIBLE_COUNT_ID = 'attestations-visible-count';
     var SELECTED_COUNT_ID = 'attestations-selected-count';
+    var PENDING_COUNT_ID = 'attestations-pending-count';
     var TOGGLE_ID = 'attestations-toggle-visible';
     var HIDDEN_CLASS = 'd-none';
 
@@ -126,17 +127,48 @@
     }
 
     /**
-     * Whether every visible, tickable row is already ticked — which decides
-     * whether the command offers to select or to deselect.
+     * The rows still waiting on a person, counted as the server does: no
+     * member yet, or held back for a check and not ticked.
+     *
+     * @param {HTMLElement[]} rows
+     * @param {HTMLElement|null} pendingEl
+     * @returns {void}
+     */
+    function refreshPending(rows, pendingEl) {
+        if (!pendingEl) {
+            return;
+        }
+        pendingEl.textContent = String(rows.filter(function (row) {
+            return row.dataset.needsMember === '1'
+                || (row.dataset.needsCheck === '1' && checkboxOf(row)?.checked !== true);
+        }).length);
+    }
+
+    /**
+     * The rows the bulk command acts on: shown, tickable, and — unless
+     * already ticked by hand — not held back for a check. Ticking such a row
+     * is a decision about that row, after opening its PDF (issue #2036).
+     *
+     * @param {HTMLElement[]} rows
+     * @returns {HTMLElement[]}
+     */
+    function bulkRows(rows) {
+        return rows.filter(function (row) {
+            var box = checkboxOf(row);
+            return isVisible(row) && box !== null && !box.disabled
+                && (row.dataset.needsCheck !== '1' || box.checked);
+        });
+    }
+
+    /**
+     * Whether every row the command acts on is already ticked — which decides
+     * whether it offers to select or to deselect.
      *
      * @param {HTMLElement[]} rows
      * @returns {boolean}
      */
     function allVisibleChecked(rows) {
-        var tickable = rows.filter(function (row) {
-            var box = checkboxOf(row);
-            return isVisible(row) && box !== null && !box.disabled;
-        });
+        var tickable = bulkRows(rows);
 
         return tickable.length > 0 && tickable.every(function (row) {
             var box = checkboxOf(row);
@@ -154,10 +186,7 @@
      * @returns {void}
      */
     function refreshToggleLabel(button, rows) {
-        var count = rows.filter(function (row) {
-            var box = checkboxOf(row);
-            return isVisible(row) && box !== null && !box.disabled;
-        }).length;
+        var count = bulkRows(rows).length;
 
         var template = allVisibleChecked(rows)
             ? (button.dataset.deselectLabel || '')
@@ -173,9 +202,9 @@
      */
     function toggleVisible(rows) {
         var check = !allVisibleChecked(rows);
-        rows.forEach(function (row) {
+        bulkRows(rows).forEach(function (row) {
             var box = checkboxOf(row);
-            if (isVisible(row) && box !== null && !box.disabled) {
+            if (box !== null) {
                 box.checked = check;
             }
         });
@@ -190,11 +219,13 @@
         var rows = rowsOf(/** @type {HTMLElement} */ (list));
         var visibleEl = document.getElementById(VISIBLE_COUNT_ID);
         var selectedEl = document.getElementById(SELECTED_COUNT_ID);
+        var pendingEl = document.getElementById(PENDING_COUNT_ID);
         var toggle = document.getElementById(TOGGLE_ID);
         var filter = document.getElementById(FILTER_ID);
 
         function refresh() {
             refreshCounters(rows, visibleEl, selectedEl);
+            refreshPending(rows, pendingEl);
             if (toggle) {
                 refreshToggleLabel(/** @type {HTMLElement} */ (toggle), rows);
             }

@@ -15,6 +15,7 @@ use Modules\Attestations\Service\AttestationsException;
 use Modules\Attestations\Service\BatchDepositService;
 use Modules\Attestations\Service\BatchVerificationService;
 use Modules\Attestations\Value\AttestationCategory;
+use Modules\Attestations\Value\LineCheck;
 use Modules\Attestations\Value\MatchState;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
@@ -187,6 +188,35 @@ class BatchVerificationServiceTest extends TestCase
             $this->memberIds['zoe_a'],
             $this->files->findById($line->fileId)?->ownerMemberId
         );
+    }
+
+    /**
+     * Except on a line held back for a check (issue #2036): its pages may be
+     * another family's, so the certificate stays nobody's until published.
+     */
+    public function testResolvingAHeldBackLineLeavesItsCertificateUnowned(): void
+    {
+        $fileId = $this->storeCertificate(null);
+        $lineId = $this->lines->create(
+            $this->batchId,
+            4,
+            7,
+            8,
+            'HERREMANS Zoé',
+            null,
+            MatchState::Ambiguous,
+            $fileId,
+            [$this->memberIds['zoe_a'], $this->memberIds['zoe_b']],
+            LineCheck::UnnamedPage,
+            8
+        );
+
+        $this->service->assignMember($this->batchId, $lineId, $this->memberIds['zoe_a']);
+
+        $file = $this->files->findById($fileId);
+        $this->assertNull($file?->ownerMemberId);
+        $this->assertSame(BatchDepositService::FILE_ROLE_MIN_UNOWNED, $file?->roleMin);
+        $this->assertFalse($this->lines->findById($lineId)?->isSelected);
     }
 
     /**

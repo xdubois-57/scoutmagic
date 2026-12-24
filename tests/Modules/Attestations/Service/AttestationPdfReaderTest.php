@@ -7,6 +7,7 @@ namespace Tests\Modules\Attestations\Service;
 use Modules\Attestations\Service\AttestationPdfReader;
 use Modules\Attestations\Service\AttestationsException;
 use Modules\Attestations\Service\MemberNameDirectory;
+use Modules\Attestations\Value\LineCheck;
 use Modules\Attestations\Value\MatchState;
 use PHPUnit\Framework\TestCase;
 use Tests\Modules\Attestations\AttestationsTestHelper;
@@ -173,7 +174,8 @@ class AttestationPdfReaderTest extends TestCase
                 [1, 2, 3],
                 array_map(static fn($a): ?int => $a->matchedMemberId(), $analysis->attestations)
             );
-            $this->assertSame(0, $analysis->pendingCount());
+            // The annex names nobody: that line waits on a person (issue #2036).
+            $this->assertSame(1, $analysis->pendingCount());
             // The size the screen shows is the most frequent one.
             $this->assertSame(1, $analysis->pagesPerDocument);
         } finally {
@@ -390,9 +392,37 @@ class AttestationPdfReaderTest extends TestCase
             $this->assertCount(1, $analysis->attestations);
             $this->assertSame('1–3', $analysis->attestations[0]->pageRangeLabel());
             $this->assertSame(1, $analysis->attestations[0]->matchedMemberId());
+            $this->assertSame(LineCheck::SingleDocument, $analysis->attestations[0]->check);
         } finally {
             @unlink($path);
         }
+    }
+
+    /**
+     * Issue #2036, the other side: the shapes that were already right stay
+     * ticked — every following page carries its member's name, whatever the
+     * lengths, and titles or the federation's name are nobody's second name.
+     */
+    public function testCertificatesWhoseEveryPageNamesItsMemberAreNotHeldBack(): void
+    {
+        $path = AttestationsTestHelper::writeTemporaryPdf([
+            ['ATTESTATION FISCALE', 'Les Scouts', 'VANDENBRANDE Margaux'],
+            ['ANNEXE DETAIL', 'Les Scouts', 'Margaux Vandenbrande', 'Cotisation annuelle : 39,00 EUR'],
+            ['ATTESTATION FISCALE', 'Les Scouts', 'Sacha MEUNIER'],
+            ['ATTESTATION FISCALE', 'Les Scouts', 'Timéo ROSKAM'],
+            ['ANNEXE DETAIL', 'Les Scouts', 'Beneficiaire : Timéo ROSKAM'],
+        ]);
+
+        try {
+            $analysis = $this->reader->analyze($path, $this->directory());
+        } finally {
+            @unlink($path);
+        }
+
+        $this->assertSame(
+            [null, null, null],
+            array_map(static fn($a) => $a->check, $analysis->attestations)
+        );
     }
 
     /**
@@ -450,6 +480,9 @@ class AttestationPdfReaderTest extends TestCase
         $this->assertSame(1, $analysis->attestations[0]->matchedMemberId());
         $this->assertNull($analysis->attestations[1]->matchedMemberId());
         $this->assertSame(1, $analysis->pendingCount());
+        $this->assertSame(LineCheck::UnreadablePage, $analysis->attestations[1]->check);
+        // Page 4 of the deposited file, page 2 of the PDF cut for this line.
+        $this->assertSame(2, $analysis->attestations[1]->checkPage);
     }
 
     /**

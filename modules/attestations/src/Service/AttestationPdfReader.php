@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Attestations\Service;
 
+use Modules\Attestations\Value\LineCheck;
 use Modules\Attestations\Value\PdfAnalysis;
 use Modules\Attestations\Value\ReadAttestation;
 use Smalot\PdfParser\Document;
@@ -42,6 +43,14 @@ use Smalot\PdfParser\Parser;
  * nothing downstream would ever catch it: each certificate sits on a
  * member's page under a title that says nothing about whose name is printed
  * inside.
+ *
+ * **A cut it cannot vouch for is never ticked in advance** (issue #2036). A
+ * page without a marker and without a known name is attached to the
+ * certificate before it, so the line says so (Value\LineCheck): a page with
+ * no readable text, a following page naming no member or carrying several
+ * names, a first page naming no member on a certificate matched by a later
+ * one, or a file of several pages in which nothing marks a second certificate
+ * (a cover letter on page 1).
  *
  * **Matching runs over every text field of the certificate's pages**, not
  * just the first: the name sits wherever the template put it, and the only
@@ -80,9 +89,21 @@ class AttestationPdfReader
 
         $ranges = $this->documentRanges($pages);
 
+        $boilerplate = self::fieldsOfSeveralCertificates($pages, $ranges);
+        // Does this file print the member's name on the page that opens a
+        // certificate? If so, an opening page without one is not this line's.
+        $namesOnFirstPages = array_filter(
+            $ranges,
+            static fn(array $range): bool => self::namesAMember($pages[$range[0] - 1], $directory)
+        ) !== [];
+
         $attestations = [];
         foreach ($ranges as [$first, $last]) {
-            $attestations[] = $this->readOne($pages, $first, $last, $directory);
+            $read = $this->readOne($pages, $first, $last, $directory);
+            [$check, $checkPage] = count($ranges) === 1 && $pageCount > 1
+                ? [LineCheck::SingleDocument, null]
+                : $this->pageToCheck($pages, $first, $last, $directory, $boilerplate, $namesOnFirstPages);
+            $attestations[] = $check === null ? $read : $read->toCheck($check, $checkPage);
         }
 
         return new PdfAnalysis($pageCount, self::mostFrequentSize($ranges), $attestations);
@@ -148,6 +169,134 @@ class AttestationPdfReader
         }
 
         return $best;
+    }
+
+    /**
+     * The first page of a certificate that a person has to look at, and why.
+     * A following page never opens on the marker — that would have started
+     * another certificate — so it must show by itself that it belongs here.
+     * The first page can be somebody else's too, when the next certificate
+     * lost its marker: it is held back when it names no member and either
+     * prints a name the site does not know, or other certificates do name
+     * their member there.
+     * The page is numbered inside the certificate: the cut PDF is the only
+     * one a person can open, the deposited file being gone.
+     *
+     * @param list<list<string>>  $pages
+     * @param array<string, true> $boilerplate fields printed on several certificates
+     *
+     * @return array{0: LineCheck|null, 1: int|null}
+     */
+    private function pageToCheck(
+        array $pages,
+        int $firstPage,
+        int $lastPage,
+        MemberNameDirectory $directory,
+        array $boilerplate,
+        bool $namesOnFirstPages
+    ): array {
+        foreach (array_slice($pages, $firstPage - 1, $lastPage - $firstPage + 1) as $index => $fields) {
+            $page = $index + 1;
+            if ($fields === []) {
+                return [LineCheck::UnreadablePage, $page];
+            }
+            if ($index === 0) {
+                // A one-page certificate that names nobody is unmatched
+                // already.
+                if ($lastPage > $firstPage
+                    && !self::namesAMember($fields, $directory)
+                    && ($namesOnFirstPages || self::personNames($fields, $boilerplate) !== [])
+                ) {
+                    return [LineCheck::UnnamedPage, $page];
+                }
+                continue;
+            }
+            if (!self::namesAMember($fields, $directory)) {
+                return [LineCheck::UnnamedPage, $page];
+            }
+            if (count(self::personNames($fields, $boilerplate)) > 1) {
+                return [LineCheck::SeveralNames, $page];
+            }
+        }
+
+        return [null, null];
+    }
+
+    /** @param list<string> $fields */
+    private static function namesAMember(array $fields, MemberNameDirectory $directory): bool
+    {
+        foreach (array_slice($fields, 0, self::MAX_FIELDS_PER_PAGE) as $field) {
+            foreach (self::candidates($field) as $candidate) {
+                if ($directory->lookup($candidate) !== []) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /** A word a printed name is made of: capitalised, or the particle of a surname. */
+    private const NAME_WORD = '/^(?:(?:d[\'’])?\p{Lu}[\p{L}\'’-]*|de|du|des|van|von|der|den|le|la)$/u';
+
+    /**
+     * The distinct people a page seems to name, known to the site or not:
+     * two to five words, all capitalised apart from the particles of a
+     * surname. One person printed twice, in either order, counts once; a
+     * line every certificate carries is nobody's name.
+     *
+     * @param list<string>        $fields
+     * @param array<string, true> $boilerplate
+     *
+     * @return array<string, true>
+     */
+    private static function personNames(array $fields, array $boilerplate): array
+    {
+        $names = [];
+        foreach ($fields as $field) {
+            if (isset($boilerplate[mb_strtolower($field)])) {
+                continue;
+            }
+            $candidates = self::candidates($field);
+            $words = explode(' ', $candidates[count($candidates) - 1]);
+            $isName = count($words) >= 2 && count($words) <= 5
+                && preg_grep(self::NAME_WORD, $words, PREG_GREP_INVERT) === []
+                && count(preg_grep('/^\p{Lu}/u', $words) ?: []) >= 2;
+            if ($isName) {
+                $words = array_map(mb_strtolower(...), $words);
+                sort($words);
+                $names[implode(' ', $words)] = true;
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * The fields found on two certificates or more: titles, the federation's
+     * name, a fixed sentence.
+     *
+     * @param list<list<string>>          $pages
+     * @param list<array{0: int, 1: int}> $ranges
+     *
+     * @return array<string, true>
+     */
+    private static function fieldsOfSeveralCertificates(array $pages, array $ranges): array
+    {
+        $seenIn = [];
+        $repeated = [];
+        foreach ($ranges as $certificate => [$first, $last]) {
+            for ($page = $first; $page <= $last; $page++) {
+                foreach ($pages[$page - 1] as $field) {
+                    $key = mb_strtolower($field);
+                    if (($seenIn[$key] ??= $certificate) !== $certificate) {
+                        $repeated[$key] = true;
+                    }
+                }
+            }
+        }
+
+        return $repeated;
     }
 
     /**

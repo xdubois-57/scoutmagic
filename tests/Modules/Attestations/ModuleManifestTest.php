@@ -47,7 +47,7 @@ class ModuleManifestTest extends TestCase
      */
     public function testTheVersionIsBumpedWheneverTheSchemaChanges(): void
     {
-        $this->assertSame('1.5.5', $this->manifest->version);
+        $this->assertSame('1.5.6', $this->manifest->version);
     }
 
     /**

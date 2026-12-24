@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\Attestations\Repository;
 
 use Modules\Attestations\Value\DeliveryState;
+use Modules\Attestations\Value\LineCheck;
 use Modules\Attestations\Value\MatchState;
 
 /**
@@ -41,7 +42,9 @@ final class BatchLine
         public readonly array $candidateMemberIds = [],
         public readonly ?int $memberDocumentId = null,
         public readonly DeliveryState $deliveryState = DeliveryState::Pending,
-        public readonly ?string $sentAt = null
+        public readonly ?string $sentAt = null,
+        public readonly ?LineCheck $check = null,
+        public readonly ?int $checkPage = null
     ) {
     }
 
@@ -70,6 +73,12 @@ final class BatchLine
     public function pageCount(): int
     {
         return $this->lastPage - $this->firstPage + 1;
+    }
+
+    /** Why the line was not ticked in advance, or null when it was not held back. */
+    public function checkMessage(): ?string
+    {
+        return $this->check?->message($this->checkPage);
     }
 
     /** « 1–2 », or « 3 » for a one-page certificate. */

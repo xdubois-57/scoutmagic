@@ -13,6 +13,7 @@ use Core\Database\Connection;
 use Core\Security\EncryptionService;
 use Modules\Attestations\Value\BatchStatus;
 use Modules\Attestations\Value\DeliveryState;
+use Modules\Attestations\Value\LineCheck;
 use Modules\Attestations\Value\MatchState;
 
 /**
@@ -47,13 +48,15 @@ class BatchLineRepository
         ?int $memberId,
         MatchState $state,
         int $fileId,
-        array $candidateMemberIds = []
+        array $candidateMemberIds = [],
+        ?LineCheck $check = null,
+        ?int $checkPage = null
     ): int {
         $stmt = $this->connection->getPdo()->prepare(
             'INSERT INTO attestation_batch_lines
                  (batch_id, position, first_page, last_page, read_name_encrypted,
-                  member_id, state, file_id, is_selected, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                  member_id, state, file_id, is_selected, check_reason, check_page, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $batchId,
@@ -66,8 +69,12 @@ class BatchLineRepository
             $fileId,
             // A line with no member cannot be selected: it has no
             // destination, so offering it as "will be distributed" would be
-            // a promise the validation could not keep.
-            $memberId !== null ? 1 : 0,
+            // a promise the validation could not keep. A line to check is
+            // not ticked either (issue #2036): a person ticks it after
+            // opening the PDF.
+            $memberId !== null && $check === null ? 1 : 0,
+            $check?->value,
+            $checkPage,
             AppClock::now()->format('Y-m-d H:i:s'),
         ]);
 
@@ -145,7 +152,8 @@ class BatchLineRepository
     public function assignMember(int $lineId, int $memberId): bool
     {
         $stmt = $this->connection->getPdo()->prepare(
-            'UPDATE attestation_batch_lines SET member_id = ?, state = ?, is_selected = 1
+            'UPDATE attestation_batch_lines
+             SET member_id = ?, state = ?, is_selected = CASE WHEN check_reason IS NULL THEN 1 ELSE 0 END
              WHERE id = ? AND member_id IS NULL'
         );
         $stmt->execute([$memberId, MatchState::Matched->value, $lineId]);
@@ -594,7 +602,9 @@ class BatchLineRepository
             deliveryState: DeliveryState::tryFromValue(
                 isset($row['delivery_state']) ? (string) $row['delivery_state'] : null
             ) ?? DeliveryState::Pending,
-            sentAt: ($row['sent_at'] ?? null) !== null ? (string) $row['sent_at'] : null
+            sentAt: ($row['sent_at'] ?? null) !== null ? (string) $row['sent_at'] : null,
+            check: LineCheck::tryFrom((string) ($row['check_reason'] ?? '')),
+            checkPage: ($row['check_page'] ?? null) !== null ? (int) $row['check_page'] : null
         );
     }
 

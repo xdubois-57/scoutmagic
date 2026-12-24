@@ -169,6 +169,59 @@ describe('the bulk command', () => {
     });
 });
 
+describe('a row held back for a check', () => {
+    function heldBackBatch() {
+        renderRows([
+            [1, 'Scout', 0, true, false],
+            [2, 'Scout', 1, false, false],
+        ]);
+        document.querySelector('[data-line-id="2"]').dataset.needsCheck = '1';
+    }
+
+    it('is never ticked by the bulk command', async () => {
+        const api = await loadVerification();
+        heldBackBatch();
+        const rows = api.rowsOf(document.getElementById('attestations-lines'));
+        const button = document.getElementById('attestations-toggle-visible');
+
+        api.refreshToggleLabel(button, rows);
+        expect(button.textContent).toBe('Désélectionner les 1 lignes affichées');
+
+        api.toggleVisible(rows);
+        api.toggleVisible(rows);
+
+        expect(rows[0].querySelector('input').checked).toBe(true);
+        expect(rows[1].querySelector('input').checked).toBe(false);
+    });
+
+    it('stays « à traiter » until somebody ticks it', async () => {
+        heldBackBatch();
+        document.body.insertAdjacentHTML('beforeend', '<div id="attestations-pending-count"></div>');
+        await loadVerification();
+        const pending = document.getElementById('attestations-pending-count');
+        const box = document.querySelector('[data-line-id="2"] input');
+
+        document.dispatchEvent(new Event('DOMContentLoaded'));
+        expect(pending.textContent).toBe('1');
+
+        box.checked = true;
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+        expect(pending.textContent).toBe('0');
+    });
+
+    it('once ticked by hand, is unticked with the others', async () => {
+        const api = await loadVerification();
+        heldBackBatch();
+        const rows = api.rowsOf(document.getElementById('attestations-lines'));
+        rows[1].querySelector('input').checked = true;
+
+        api.toggleVisible(rows);
+
+        expect(rows[0].querySelector('input').checked).toBe(false);
+        expect(rows[1].querySelector('input').checked).toBe(false);
+    });
+});
+
 describe('the two counters', () => {
     it('answers two different questions, and only one of them decides', async () => {
         const api = await loadVerification();
