@@ -80,7 +80,9 @@ Exemple de lignes (les colonnes du milieu sont omises) :
   elle devient ce choix manuel.
 - **Une catégorie inconnue n'est jamais créée.** Le commentaire de la ligne
   est repris quand même ; la catégorie du mouvement ne change pas. L'aperçu
-  nomme chaque catégorie inconnue avec son nombre de lignes : créez-la dans
+  nomme chaque catégorie inconnue avec son nombre de lignes — parmi les
+  vingt premiers noms de catégorie du fichier ; au-delà, les lignes sont
+  comptées sans être nommées. Créez la catégorie dans
   Configuration › Finances › Catégories, sous le même nom, puis déposez à
   nouveau le fichier avant de confirmer. Une ligne dont la catégorie est
   inconnue et le commentaire vide n'a rien à reprendre : elle est ignorée.

@@ -61,6 +61,16 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
     public const TAG_COMMENT = 'comment';
     public const TAG_DATE_SHIFT = 'date-shift';
     public const TAG_UNKNOWN_CATEGORY = 'unknown-category:';
+    /** An unknown category past the MAX_NAMED_CATEGORIES first names: counted, not named. */
+    public const TAG_UNKNOWN_CATEGORY_OTHER = 'unknown-category-other';
+
+    /**
+     * How many distinct category names of the file, in file order, can be
+     * named in the preview. Each name is a tag, kept with the run's counts
+     * and rewritten at every slice: a free-text column must not make
+     * thousands of them. A real unit has a few dozen categories at most.
+     */
+    public const MAX_NAMED_CATEGORIES = 20;
 
     /** @var \Closure(string): bool */
     private \Closure $isUploadedFile;
@@ -189,6 +199,14 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
         $twins = [];
         /** @var array<string, list<int>> $byAmount account|cents => positions */
         $byAmount = [];
+        /** @var array<string, true> $named the first category names of the file */
+        $named = [];
+        foreach ($lines as $line) {
+            $name = is_array($line) ? (string) ($line['category'] ?? '') : '';
+            if ($name !== '' && count($named) < self::MAX_NAMED_CATEGORIES) {
+                $named[$name] = true;
+            }
+        }
         foreach ($lines as $position => $line) {
             if (is_array($line) && self::wouldWrite($line)) {
                 $key = self::twinKey($line);
@@ -201,7 +219,13 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
             if ($position < $from) {
                 continue;
             }
-            yield $position => self::item($position, $line, $twins, self::siblings($position, $lines, $byAmount));
+            yield $position => self::item(
+                $position,
+                $line,
+                $twins,
+                self::siblings($position, $lines, $byAmount),
+                $named
+            );
         }
     }
 
@@ -244,7 +268,9 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
         if ($categoryName !== '') {
             $categoryId = $this->finance()->categoryIdByName($categoryName);
             if ($categoryId === null) {
-                $tags[] = self::TAG_UNKNOWN_CATEGORY . $categoryName;
+                $tags[] = ($line['categoryNamed'] ?? false) === true
+                    ? self::TAG_UNKNOWN_CATEGORY . $categoryName
+                    : self::TAG_UNKNOWN_CATEGORY_OTHER;
                 if ($comment === '') {
                     return ItemVerdict::ignored(self::REASON_UNKNOWN_CATEGORY_ONLY)->tagged(...$tags);
                 }
@@ -329,6 +355,16 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
                 . 'Finances › Catégories, puis déposez à nouveau le fichier avant de confirmer.',
                 substr($tag, strlen(self::TAG_UNKNOWN_CATEGORY)),
                 self::counted($count, 'ligne', 'lignes')
+            ));
+        }
+
+        $others = $summary->tag(self::TAG_UNKNOWN_CATEGORY_OTHER);
+        if ($others > 0) {
+            $notes[] = PreviewNote::warning(sprintf(
+                '%s d\'autres catégories inconnues dans ScoutMagic, que l\'aperçu ne nomme pas : la catégorie '
+                . 'de ces mouvements ne change pas, leur commentaire est repris. Vérifiez la colonne « Catégorie » '
+                . 'du fichier.',
+                self::counted($others, 'ligne porte une', 'lignes portent')
             ));
         }
 
@@ -519,8 +555,15 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
      * @param array<string, mixed>|null $line
      * @param array<string, int> $twins
      * @param list<array<string, mixed>> $siblings
+     * @param array<string, true> $named
      */
-    private static function item(int $position, ?array $line, array $twins, array $siblings): SourceItem
+    private static function item(
+        int $position,
+        ?array $line,
+        array $twins,
+        array $siblings,
+        array $named
+    ): SourceItem
     {
         if ($line === null) {
             return SourceItem::unreadable(
@@ -540,6 +583,7 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
         $sourceId = 'row:' . (int) ($line['row'] ?? 0) . ':' . hash('sha256', (string) json_encode($line));
         $line['twin'] = self::wouldWrite($line) && ($twins[self::twinKey($line)] ?? 0) > 1;
         $line['siblings'] = $siblings;
+        $line['categoryNamed'] = isset($named[(string) ($line['category'] ?? '')]);
 
         return new SourceItem(self::KIND, $sourceId, $line, $reference);
     }

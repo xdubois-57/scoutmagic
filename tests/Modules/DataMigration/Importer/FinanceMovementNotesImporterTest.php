@@ -219,6 +219,34 @@ final class FinanceMovementNotesImporterTest extends TestCase
         $this->assertStringContainsString('Configuration › Finances › Catégories', $notes[0]->text);
     }
 
+    /**
+     * A free-text « Catégorie » column must not make one tag — kept with the
+     * run and rewritten at each slice — per distinct spelling: past the
+     * first names of the file, an unknown category is counted, not named.
+     */
+    public function testOnlyTheFirstCategoryNamesOfTheFileAreNamed(): void
+    {
+        $rows = [['Numéro de compte', 'Date', 'Montant', 'Catégorie', 'Commentaires']];
+        $limit = FinanceMovementNotesImporter::MAX_NAMED_CATEGORIES;
+        for ($i = 0; $i <= $limit; $i++) {
+            $this->finance->add(200 + $i, '2026-11-01', 100 + $i, null, '', null, null);
+            $rows[] = [self::ACCOUNT, '2026-11-01', (100 + $i) / 100, 'Inconnue ' . $i, 'note ' . $i];
+        }
+        $items = $this->items($rows);
+
+        $first = $this->inspect($items[0])->tags;
+        $this->assertContains(FinanceMovementNotesImporter::TAG_UNKNOWN_CATEGORY . 'Inconnue 0', $first);
+        $last = $this->inspect($items[$limit])->tags;
+        $this->assertContains(FinanceMovementNotesImporter::TAG_UNKNOWN_CATEGORY_OTHER, $last);
+        $this->assertNotContains(FinanceMovementNotesImporter::TAG_UNKNOWN_CATEGORY . 'Inconnue ' . $limit, $last);
+
+        $notes = $this->importer->previewNotes(new AnalysisSummary(1, 1, 0, 0, [], [
+            FinanceMovementNotesImporter::TAG_UNKNOWN_CATEGORY_OTHER => 3,
+        ], []));
+        $this->assertSame(PreviewNote::WARNING, $notes[0]->level);
+        $this->assertStringContainsString('3 lignes portent d\'autres catégories inconnues', $notes[0]->text);
+    }
+
     public function testLinesWithNothingToTakeOrNotFinalisedAreIgnored(): void
     {
         $this->finance->add(33, '2026-12-08', -431, null, 'PAIEMENT CARTE');
