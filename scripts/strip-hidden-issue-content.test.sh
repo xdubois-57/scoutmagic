@@ -777,6 +777,10 @@ hidden_in $'- `a\n- b <video src="x">TEXTE</video> `'
 hidden_in '| `a | <video src="x">TEXTE</video> ` |'
 hidden_in '<b `> `<video src="x">TEXTE</video>`'
 hidden_in $'- a\n  ```\n<video src="x">TEXTE</video>'
+# Math between dollars, which GitHub renders, may hold the backtick (the
+# third review of #2070): a line with a dollar sign sets nothing aside.
+hidden_in '$a `b$ puis <video src="x">TEXTE</video> `'
+hidden_in $'$$\n```\n$$\n\n<video src="x">TEXTE</video>\n```'
 # Every line is read once: what made the code set-aside quadratic (`x` then
 # thousands of `<a `, 90 s at 48 KB) stays linear.
 big="$(python3 -c "print('x' + '<a ' * 16000)")"

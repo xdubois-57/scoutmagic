@@ -985,8 +985,9 @@ is denied whole, and a step before each agent, in which no agent runs,
 writes into `.pr-review/` what they used it for — the diff, the changed
 paths, the commits, the head sha, the pull request and its inline
 comments. That step fails when the branch itself ships a `.pr-review`
-(a link committed there would receive its writes), and a read under
-`.pr-review/` counts as opening the diff only when it is `diff.patch`.
+(a link committed there would receive its writes), and a call naming
+`.pr-review` in its path, pattern or glob counts as opening the diff only
+when it is a Read of `diff.patch`.
 They read those and the repository with `Read`, `Grep` and
 `Glob`, and post only through the action's inline-comment tool. Also
 denied: Write, Edit, WebFetch, WebSearch, and reading /proc, Claude's

@@ -377,6 +377,11 @@ final class ClaudeReviewIsVerifiableTest extends TestCase
         // The eligibility checks read .pr-review/ now, so the evidence that
         // the diff was opened counts only diff.patch there (both jobs).
         $this->assertSame(2, substr_count($workflow, 'test("(^|/)\\\\.pr-review/diff\\\\.patch$")'));
+        // A Glob or Grep names the folder in its pattern or glob as often as
+        // in its path, with or without a slash (the third review of #2070).
+        $this->assertSame(2, substr_count($workflow, '[.input.file_path, .input.path, .input.pattern, .input.glob]'));
+        $this->assertSame(2, substr_count($workflow, '(($all | test("\\\\.pr-review")) | not)'));
+        $this->assertSame(2, substr_count($workflow, 'or ((.name == "Read") and ($p | test('));
         preg_match_all('/--append-system-prompt "([^"]*)"/', $workflow, $prompts);
         $this->assertCount(2, $prompts[1]);
         foreach ($prompts[1] as $prompt) {
