@@ -87,6 +87,7 @@ class BatchPublicationService
 
         try {
             $published = 0;
+            $heldBack = [];
             foreach ($this->lines->findByBatch($batchId) as $line) {
                 if ($line->memberId === null) {
                     continue;
@@ -96,6 +97,7 @@ class BatchPublicationService
                 // person has now kept it (issue #2036).
                 if ($line->check !== null) {
                     $this->verification->releaseToOwner($line->fileId, $line->memberId);
+                    $heldBack[] = $line->position;
                 }
 
                 $documentId = $this->documents->create(
@@ -119,14 +121,26 @@ class BatchPublicationService
             throw $e;
         }
 
-        // Counts only (SECURITY.md §11). Which members received one is on
-        // their own pages, which is where it belongs.
+        // Counts and line numbers only (SECURITY.md §11). Which members
+        // received one is on their own pages, which is where it belongs. The
+        // held-back lines a person chose to publish are named, so that a
+        // certificate reported as wrong can be traced to that choice
+        // (issue #2036).
         $this->journal->log(
             'attestations',
             'attestation_batch_published',
             'info',
-            sprintf('Lot %d : %d attestations publiées, %d écartées.', $batchId, $published, $discarded),
-            ['batch_id' => $batchId, 'published_count' => $published, 'discarded_count' => $discarded],
+            sprintf('Lot %d : %d attestations publiées, %d écartées.', $batchId, $published, $discarded)
+                . ($heldBack === [] ? '' : sprintf(
+                    ' Publiées après contrôle « à vérifier » : ligne(s) %s.',
+                    implode(', ', $heldBack)
+                )),
+            [
+                'batch_id' => $batchId,
+                'published_count' => $published,
+                'discarded_count' => $discarded,
+                'held_back_published_lines' => $heldBack,
+            ],
             $actorAccountId
         );
 

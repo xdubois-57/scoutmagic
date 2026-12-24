@@ -185,6 +185,13 @@ class BatchPublicationServiceTest extends TestCase
         $file = $this->files->findById($fileId);
         $this->assertSame($this->memberIds['sacha'], $file?->ownerMemberId);
         $this->assertSame(BatchDepositService::FILE_ROLE_MIN_OWNED, $file?->roleMin);
+
+        // The journal says which held-back line a person chose to publish.
+        $row = $this->pdo->query(
+            "SELECT description, context FROM event_log WHERE event_type = 'attestation_batch_published'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertStringContainsString('« à vérifier » : ligne(s) 4.', (string) $row['description']);
+        $this->assertSame([4], json_decode((string) $row['context'], true)['held_back_published_lines']);
     }
 
     /**
