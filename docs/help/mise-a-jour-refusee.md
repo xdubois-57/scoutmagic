@@ -12,11 +12,12 @@ related: mises-a-jour, journal
 ---
 
 Avant même la sauvegarde de sécurité, le site compare l'archive
-téléchargée à l'empreinte que GitHub publie pour cette version. Dès que
-la version installée a une liste de ses fichiers, il refuse aussi une
-archive sans liste lisible.
+téléchargée à l'empreinte que GitHub publie pour cette version. Il
+vérifie aussi que l'archive porte bien le numéro de la version annoncée.
+Dès que la version installée a une liste de ses fichiers, il refuse
+enfin une archive sans liste lisible.
 
-Si l'une ou l'autre ne correspond pas, aucun fichier du site n'est
+Si l'une de ces vérifications échoue, aucun fichier du site n'est
 remplacé : l'archive a peut-être été remplacée en chemin ou chez GitHub. Un point
 d'attention le signale sur le tableau de bord jusqu'à la prochaine
 installation réussie, et le journal des événements en garde le détail.

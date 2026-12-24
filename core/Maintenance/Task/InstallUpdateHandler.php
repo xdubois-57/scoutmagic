@@ -104,8 +104,8 @@ class InstallUpdateHandler implements TaskHandlerInterface
             '',
             'text',
             'Mise à jour refusée pour son intégrité',
-            'Version et date de la dernière archive de mise à jour refusée parce qu\'elle ne correspondait pas à '
-            . 'ce que GitHub publie. Géré automatiquement.',
+            'Version et date de la dernière archive de mise à jour refusée parce qu\'elle n\'était pas celle que '
+            . 'GitHub publie (empreinte, version ou liste des fichiers). Géré automatiquement.',
             null,
             null,
             null,

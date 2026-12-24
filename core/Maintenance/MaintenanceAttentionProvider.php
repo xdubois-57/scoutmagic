@@ -83,9 +83,12 @@ class MaintenanceAttentionProvider implements AttentionPointProvider
             title: $version !== null
                 ? 'La mise à jour vers la version ' . $version . ' a été refusée'
                 : 'Une mise à jour a été refusée',
-            why: "L'archive téléchargée ne correspondait pas à ce que GitHub publie pour cette version, ou n'avait "
-                . "pas de liste de fichiers lisible : elle a peut-être été remplacée. Rien n'a été installé. "
-                . 'Le journal des événements en dit plus.',
+            // Every refusal of the archive itself lands here: the digest
+            // GitHub publishes, the version the archive says it is, its list
+            // of files (review of #2058) — the text names all three.
+            why: "L'archive téléchargée n'était pas celle que GitHub publie pour cette version (empreinte, "
+                . "numéro de version ou liste des fichiers) : elle a peut-être été remplacée. Rien n'a été "
+                . "installé. Le journal des événements dit laquelle de ces vérifications a échoué.",
             actionLabel: 'Voir les mises à jour',
             actionUrl: '/config/maintenance/mise-a-jour',
             severity: AttentionPoint::SEVERITY_URGENT

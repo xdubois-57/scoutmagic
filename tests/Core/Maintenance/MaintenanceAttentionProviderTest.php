@@ -201,6 +201,12 @@ class MaintenanceAttentionProviderTest extends TestCase
         $this->assertCount(1, $points);
         $this->assertSame('La mise à jour vers la version 2.5.0 a été refusée', $points[0]->title);
         $this->assertSame(AttentionPoint::SEVERITY_URGENT, $points[0]->severity);
+        // The one point every refusal of the archive leaves (the digest,
+        // the announced version, the file list): its text names all three
+        // rather than blaming the digest for the other two (review of #2058).
+        foreach (['empreinte', 'numéro de version', 'liste des fichiers'] as $cause) {
+            $this->assertStringContainsString($cause, $points[0]->why);
+        }
 
         $this->settings->values[\Core\Maintenance\Task\InstallUpdateHandler::INTEGRITY_REFUSAL_SETTING] = '';
         $this->assertSame([], $this->points());
