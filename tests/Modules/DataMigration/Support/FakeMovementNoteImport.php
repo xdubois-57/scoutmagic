@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Tests\Modules\DataMigration\Support;
 
+use Core\Service\TextNormalizerService;
 use Modules\Finance\Api\MovementNoteImportInterface;
 use Modules\Finance\Api\NotedMovement;
 
@@ -89,14 +90,27 @@ final class FakeMovementNoteImport implements MovementNoteImportInterface
         return $found;
     }
 
+    /** Folded as the finance module folds a name: case, accents and spacing do not count. */
     public function categoryIdByName(string $name): ?int
     {
-        return $this->categories[$name] ?? null;
+        foreach ($this->categories as $known => $id) {
+            if (TextNormalizerService::fold($known) === TextNormalizerService::fold($name)) {
+                return $id;
+            }
+        }
+
+        return null;
     }
 
     public function canCreateCategory(string $name): bool
     {
-        return !isset($this->categories[$name]) && !isset($this->disabled[$name]);
+        foreach (array_keys($this->categories + $this->disabled) as $known) {
+            if (TextNormalizerService::fold((string) $known) === TextNormalizerService::fold($name)) {
+                return false;
+            }
+        }
+
+        return TextNormalizerService::fold($name) !== '';
     }
 
     public function createCategory(string $name, ?int $actorUserAccountId): ?int

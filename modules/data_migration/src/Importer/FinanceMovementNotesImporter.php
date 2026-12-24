@@ -204,14 +204,21 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
         $twins = [];
         /** @var array<string, list<int>> $byAmount account|cents => positions */
         $byAmount = [];
-        /** @var array<string, true> $named the first category names of the lines it writes */
+        /**
+         * The first category names of the lines it writes, folded as the
+         * finance module compares them (« Dons » and « dons » are one
+         * category), each with its first spelling in the file.
+         *
+         * @var array<string, string> $named
+         */
         $named = [];
         foreach ($lines as $line) {
             // A line never written (unreadable, not finalised) creates
             // nothing: it must not take a name's place either.
             $name = is_array($line) && self::wouldWrite($line) ? (string) ($line['category'] ?? '') : '';
-            if ($name !== '' && count($named) < self::MAX_NAMED_CATEGORIES) {
-                $named[$name] = true;
+            $key = TextNormalizerService::fold($name);
+            if ($key !== '' && !isset($named[$key]) && count($named) < self::MAX_NAMED_CATEGORIES) {
+                $named[$key] = $name;
             }
         }
         foreach ($lines as $position => $line) {
@@ -277,11 +284,12 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
             $categoryId = $this->finance()->categoryIdByName($categoryName);
             if ($categoryId === null) {
                 $named = ($line['categoryNamed'] ?? false) === true;
-                $createsCategory = $named && $this->finance()->canCreateCategory($categoryName);
+                $label = (string) ($line['categoryLabel'] ?? $categoryName);
+                $createsCategory = $named && $this->finance()->canCreateCategory($label);
                 if ($createsCategory) {
-                    $tags[] = self::TAG_NEW_CATEGORY . $categoryName;
+                    $tags[] = self::TAG_NEW_CATEGORY . $label;
                 } else {
-                    $tags[] = $named ? self::TAG_UNKNOWN_CATEGORY . $categoryName : self::TAG_UNKNOWN_CATEGORY_OTHER;
+                    $tags[] = $named ? self::TAG_UNKNOWN_CATEGORY . $label : self::TAG_UNKNOWN_CATEGORY_OTHER;
                     if ($comment === '') {
                         return ItemVerdict::ignored(self::REASON_UNKNOWN_CATEGORY_ONLY)->tagged(...$tags);
                     }
@@ -320,7 +328,10 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
             $categoryId = $this->finance()->categoryIdByName($categoryName);
             if ($categoryId === null && ($item->data['categoryNamed'] ?? false) === true) {
                 // Created by the first line that needs it; the next ones find it.
-                $categoryId = $this->finance()->createCategory($categoryName, $context->userAccountId);
+                $categoryId = $this->finance()->createCategory(
+                    (string) ($item->data['categoryLabel'] ?? $categoryName),
+                    $context->userAccountId
+                );
             }
         }
         $applied = $this->finance()->applyNotes(
@@ -610,7 +621,7 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
      * @param array<string, mixed>|null $line
      * @param array<string, int> $twins
      * @param list<array<string, mixed>> $siblings
-     * @param array<string, true> $named
+     * @param array<string, string> $named folded name => first spelling
      */
     private static function item(
         int $position,
@@ -638,7 +649,12 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
         $sourceId = 'row:' . (int) ($line['row'] ?? 0) . ':' . hash('sha256', (string) json_encode($line));
         $line['twin'] = self::wouldWrite($line) && ($twins[self::twinKey($line)] ?? 0) > 1;
         $line['siblings'] = $siblings;
-        $line['categoryNamed'] = isset($named[(string) ($line['category'] ?? '')]);
+        $folded = TextNormalizerService::fold((string) ($line['category'] ?? ''));
+        $line['categoryNamed'] = isset($named[$folded]);
+        if (isset($named[$folded])) {
+            // Every spelling of one category is created, and announced, as the first.
+            $line['categoryLabel'] = $named[$folded];
+        }
 
         return new SourceItem(self::KIND, $sourceId, $line, $reference);
     }

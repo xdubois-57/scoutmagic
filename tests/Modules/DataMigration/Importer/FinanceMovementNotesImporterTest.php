@@ -316,6 +316,28 @@ final class FinanceMovementNotesImporterTest extends TestCase
         $this->assertContains(FinanceMovementNotesImporter::TAG_NEW_CATEGORY . 'Camp', $this->inspect($items[$limit])->tags);
     }
 
+    public function testSpellingsOfOneCategoryMakeOneCategoryToCreate(): void
+    {
+        $this->finance->add(32, '2026-11-30', 5000, null, '', null, null);
+        $this->finance->add(34, '2026-11-29', 6000, null, '', null, null);
+        $items = $this->items([
+            ['Numéro de compte', 'Date', 'Montant', 'Catégorie', 'Commentaires'],
+            [self::ACCOUNT, '2026-11-30', 50, 'Dons', null],
+            [self::ACCOUNT, '2026-11-29', 60, ' DONS ', null],
+        ]);
+
+        $this->assertContains(FinanceMovementNotesImporter::TAG_NEW_CATEGORY . 'Dons', $this->inspect($items[0])->tags);
+        $this->assertContains(
+            FinanceMovementNotesImporter::TAG_NEW_CATEGORY . 'Dons',
+            $this->inspect($items[1])->tags,
+            'announced under its first spelling, once'
+        );
+        $this->importer->write($items[0], $this->context());
+        $this->importer->write($items[1], $this->context());
+        $this->assertSame([['Dons', 7]], $this->finance->created);
+        $this->assertSame([[32, 1000, null, 7], [34, 1000, null, 7]], $this->finance->applied);
+    }
+
     public function testLinesWithNothingToTakeOrNotFinalisedAreIgnored(): void
     {
         $this->finance->add(33, '2026-12-08', -431, null, 'PAIEMENT CARTE');
