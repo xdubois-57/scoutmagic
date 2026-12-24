@@ -56,7 +56,8 @@ lien-là vaut une heure, ne sert qu'une fois, et ouvre une page où
 choisir votre nouveau mot de passe : douze caractères au moins, avec
 majuscule, minuscule, chiffre et caractère spécial.
 Après plusieurs échecs, la page vous demande de patienter quelques
-minutes.
+minutes. Si votre adresse n'est plus celle d'aucun membre pendant 30
+jours, mot de passe et clés sont retirés.
 
 ## La clé numérique
 

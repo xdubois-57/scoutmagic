@@ -43,6 +43,14 @@ final class PasskeyVerifyThrottle
     /** The key of this limit among the human-check counters. */
     public const FORM_KEY = 'passkey_verify';
 
+    /**
+     * The options request's own ceiling (issue #2043): each one leaves a
+     * challenge in a session file. Twice the other, since a sign-in that
+     * the person cancels asks for options and verifies nothing.
+     */
+    public const MAX_OPTIONS_PER_IP_PER_HOUR = 60;
+    public const OPTIONS_FORM_KEY = 'passkey_options';
+
     /** The answer to a refused request. It names no limit and no remedy beyond waiting. */
     public const REFUSAL_MESSAGE = 'Trop de tentatives de connexion. Veuillez réessayer plus tard.';
 
@@ -61,6 +69,28 @@ final class PasskeyVerifyThrottle
      */
     public function admit(?string $ipAddress): bool
     {
+        return $this->admitUpTo(
+            self::MAX_PER_IP_PER_HOUR,
+            self::FORM_KEY,
+            LoginRequestThrottleJournal::MECHANISM_PASSKEY,
+            $ipAddress
+        );
+    }
+
+    /** The same for `GET /login/passkey/options`, on a counter of its own. */
+    public function admitOptions(?string $ipAddress): bool
+    {
+        return $this->admitUpTo(
+            self::MAX_OPTIONS_PER_IP_PER_HOUR,
+            self::OPTIONS_FORM_KEY,
+            LoginRequestThrottleJournal::MECHANISM_PASSKEY_OPTIONS,
+            $ipAddress
+        );
+    }
+
+    /** @param LoginRequestThrottleJournal::MECHANISM_* $mechanism */
+    private function admitUpTo(int $ceiling, string $formKey, string $mechanism, ?string $ipAddress): bool
+    {
         if ($ipAddress === null || trim($ipAddress) === '') {
             return true;
         }
@@ -69,26 +99,26 @@ final class PasskeyVerifyThrottle
         $since = (new \DateTimeImmutable('-' . LoginRequestThrottleJournal::WINDOW_SECONDS . ' seconds'))
             ->format('Y-m-d H:i:s');
 
-        if ($this->attempts->countSince($sourceHash, self::FORM_KEY, $since) >= self::MAX_PER_IP_PER_HOUR) {
-            $this->report($sourceHash);
+        if (!$this->attempts->admit($sourceHash, $formKey, $since, $ceiling)) {
+            $this->report($mechanism, $sourceHash);
 
             return false;
         }
-
-        $this->attempts->record($sourceHash, self::FORM_KEY);
 
         return true;
     }
 
     /**
-     * One line per source and hour. A journal that refuses it costs the
+     * One line per ceiling, source and hour. A journal that refuses it costs the
      * refusal nothing: the request is turned away all the same, and the
      * failure is reported to the PHP error log (the class only).
+     *
+     * @param LoginRequestThrottleJournal::MECHANISM_* $mechanism
      */
-    private function report(string $sourceHash): void
+    private function report(string $mechanism, string $sourceHash): void
     {
         try {
-            $this->throttleJournal->record($this->journal, LoginRequestThrottleJournal::MECHANISM_PASSKEY, $sourceHash);
+            $this->throttleJournal->record($this->journal, $mechanism, $sourceHash);
         } catch (\Throwable $e) {
             // A fixed sentence and the class, never the message (SECURITY.md
             // §2): the journal goes through the same database that may just

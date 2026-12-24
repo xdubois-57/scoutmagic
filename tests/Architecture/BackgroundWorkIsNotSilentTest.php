@@ -83,6 +83,8 @@ class BackgroundWorkIsNotSilentTest extends TestCase
         'core/Notification/Task/SendNotificationsHandler.php' => 'core/Notification/NotificationService.php',
         'core/Notification/Task/PruneShutOutPushDevicesHandler.php'
             => 'core/Notification/NotificationService.php',
+        // One line per account that lost its credentials (issue #2043).
+        'core/Security/Task/RetireDetachedCredentialsHandler.php' => 'core/Security/AccountAccessRevoker.php',
         // The RGPD retention purge (IT-04): each pass, each erasure and
         // each refusal is journaled by the purge and the engine it drives.
         'core/Privacy/Task/PurgeFormerMembersHandler.php' => 'core/Privacy/Retention/RetentionPurge.php',

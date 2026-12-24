@@ -34,6 +34,12 @@ final class LoginRequestThrottleJournal
     public const MECHANISM_PASSWORD_RESET = 'password_reset';
     /** `POST /login/passkey/verify`, per source rather than per address (issue #1610). */
     public const MECHANISM_PASSKEY = 'passkey';
+    /**
+     * `GET /login/passkey/options`, per source (issue #2043). Its own name:
+     * under the one above, requests that verify nothing would take the
+     * hour's only line from a flood of verifications.
+     */
+    public const MECHANISM_PASSKEY_OPTIONS = 'passkey_options';
     /** Unknown codes tried at `GET /s/{code}`, per source (issue #1586, Core\Url\ShortUrlFailureThrottle). */
     public const MECHANISM_SHORT_URL = 'short_url';
 
@@ -72,6 +78,8 @@ final class LoginRequestThrottleJournal
                         => 'Demandes de lien magique refusées pour une adresse : limite horaire atteinte',
                     self::MECHANISM_PASSKEY
                         => 'Vérifications de passkey refusées pour une source : limite horaire atteinte',
+                    self::MECHANISM_PASSKEY_OPTIONS
+                        => 'Demandes de connexion par passkey refusées pour une source : limite horaire atteinte',
                     self::MECHANISM_SHORT_URL
                         => 'Liens courts refusés pour une source : trop de codes inconnus essayés en une heure',
                     default

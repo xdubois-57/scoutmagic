@@ -8,8 +8,12 @@ declare(strict_types=1);
 
 namespace Core\Security\HumanCheck;
 
+use Core\Database\AdvisoryLock;
+
 class HumanCheckRateLimitRepository
 {
+    private const LOCK_WAIT_SECONDS = 5;
+
     public function __construct(private \PDO $pdo)
     {
     }
@@ -43,6 +47,33 @@ class HumanCheckRateLimitRepository
         $stmt->execute([$ipHash, $formKey, $sinceDatetime]);
 
         return (int) $stmt->fetchColumn();
+    }
+
+    /**
+     * Counts one more submission unless $ceiling is already reached since
+     * $sinceDatetime, and says whether it was admitted — the count and the
+     * insert as one step, under a lock on this source and form, so that
+     * requests sent together cannot all read the count before any added to
+     * it (issue #2043). The wait is bounded and the section is two short
+     * queries; a lock not obtained refuses: the request is not known to be
+     * within the limit.
+     */
+    public function admit(string $ipHash, string $formKey, string $sinceDatetime, int $ceiling): bool
+    {
+        $lock = 'human-check:' . $formKey . ':' . $ipHash;
+        if (!AdvisoryLock::acquire($this->pdo, $lock, self::LOCK_WAIT_SECONDS)) {
+            return false;
+        }
+        try {
+            if ($this->countSince($ipHash, $formKey, $sinceDatetime) >= $ceiling) {
+                return false;
+            }
+            $this->record($ipHash, $formKey);
+
+            return true;
+        } finally {
+            AdvisoryLock::release($this->pdo, $lock);
+        }
     }
 
     /**

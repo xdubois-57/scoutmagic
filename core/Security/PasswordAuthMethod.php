@@ -64,8 +64,8 @@ class PasswordAuthMethod
         // alone never accumulates enough failures on any one address to see it.
         $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
 
-        // Check lockout
-        $lockout = $this->throttler->getLockoutRemaining($blindIndex, $ip);
+        // Refused, or counted before anything is compared (issue #2043).
+        $lockout = $this->throttler->admitAttempt($blindIndex, $ip);
         if ($lockout > 0) {
             $this->journalService?->log(
                 'core',
@@ -87,17 +87,15 @@ class PasswordAuthMethod
         // by response content and by timing alike).
         if ($account === null || $account->passwordHash === null) {
             password_verify($password, self::dummyHash());
-            $this->throttler->recordFailure($blindIndex, $ip);
             return ['account' => null, 'locked_seconds' => 0];
         }
 
         // Verify password
         if (!password_verify($password, $account->passwordHash)) {
-            $this->throttler->recordFailure($blindIndex, $ip);
             return ['account' => null, 'locked_seconds' => 0];
         }
 
-        // Success — clear failures
+        // Success — clear failures, this attempt's own count included
         $this->throttler->clearFailures($blindIndex);
 
         // No `login_success` here (issue #1458): a right password is not yet
@@ -125,7 +123,7 @@ class PasswordAuthMethod
         $blindIndex = $this->encryption->blindIndex(strtolower(trim($account->email)), 'email');
         $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
 
-        $lockout = $this->throttler->getLockoutRemaining($blindIndex, $ip);
+        $lockout = $this->throttler->admitAttempt($blindIndex, $ip);
         if ($lockout > 0) {
             $this->journalService?->log(
                 'core',
@@ -142,8 +140,6 @@ class PasswordAuthMethod
         $hash = $account->passwordHash;
         $verified = password_verify($password, $hash ?? self::dummyHash()) && $hash !== null;
         if (!$verified) {
-            $this->throttler->recordFailure($blindIndex, $ip);
-
             return ['verified' => false, 'locked_seconds' => 0];
         }
 

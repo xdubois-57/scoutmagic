@@ -469,6 +469,18 @@ class SchedulerBootstrapTest extends TestCase
         );
     }
 
+    /** Issue #2043: the credentials of an address no member carries, on every site — once. */
+    public function testTheDetachedCredentialsTaskIsSeededByTheSharedRoot(): void
+    {
+        ['context' => $context] = $this->bootstrap([]);
+        $this->bootstrap([], $context->connection->getPdo());
+
+        $this->assertSame(
+            1,
+            self::pendingOf($context, \Core\Security\Task\RetireDetachedCredentialsHandler::TASK_KEY, 'core')
+        );
+    }
+
     /**
      * The RGPD retention purge (chantier #1672, IT-04) is armed by the
      * shared root on every site, whatever modules are on — once.

@@ -859,4 +859,55 @@ class PersonalFeedServiceTest extends TestCase
 
         $this->addToAssertionCount(1);
     }
+
+    /**
+     * Issue #2043: a deactivated super-admin kept the calendars of the
+     * leaders and the administrators, for ever, through the link.
+     */
+    public function testADeactivatedAccountReadsNothing(): void
+    {
+        $accountId = $this->createUserAccount('ancien@example.be');
+        (new UserAccountRepository($this->pdo, $this->encryption))->grantSuperAdmin($accountId);
+        $this->supplementaryEventFor('admin', 'Réunion');
+        $token = $this->service->getOrCreateToken($accountId);
+        $registry = new VirtualEventRegistry();
+        $registry->register($this->capturingProvider([$this->virtualEvent('rental-booking-1@scoutmagic')]));
+        $this->assertSame(['Réunion'], $this->titlesFor($token), 'active, the link shows it');
+
+        (new UserAccountRepository($this->pdo, $this->encryption))->deactivate($accountId);
+
+        $this->assertSame([], $this->titlesFor($token));
+        $this->assertSame([], $this->service->getVirtualEventsForToken($token, $this->scoutYearId, $registry));
+    }
+
+    /** An account that could no longer sign in reads what an anonymous visitor would. */
+    public function testAnAccountWhoseAddressReachesNoMemberKeepsOnlyThePublicCalendars(): void
+    {
+        $token = $this->service->getOrCreateToken($this->createUserAccount('partie@example.be'));
+        $this->supplementaryEventFor('public', 'Fête');
+        $this->supplementaryEventFor('chief', 'Réunion de staff');
+        $provider = $this->capturingProvider([]);
+        $registry = new VirtualEventRegistry();
+        $registry->register($provider);
+
+        $this->assertSame(['Fête'], $this->titlesFor($token));
+        $this->service->getVirtualEventsForToken($token, $this->scoutYearId, $registry);
+        $this->assertSame(\Core\Security\Role::PUBLIC, $provider->lastViewer?->role);
+        $this->assertNull($provider->lastViewer->email, 'no other module takes them for an identified reader');
+    }
+
+    private function supplementaryEventFor(string $visibility, string $title): void
+    {
+        $calendar = $this->calendarService->addCalendar($title, $visibility);
+        $this->eventRepository->create($calendar->id, $title, '2026-03-15', null, null, null, null, null, null);
+    }
+
+    /** @return list<string> */
+    private function titlesFor(string $token): array
+    {
+        return array_values(array_map(
+            static fn($event): string => $event->title,
+            $this->service->getEventsForToken($token, $this->scoutYearId)
+        ));
+    }
 }

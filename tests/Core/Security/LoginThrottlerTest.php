@@ -274,4 +274,18 @@ class LoginThrottlerTest extends TestCase
 
         $this->assertSame(0, $this->ipThrottler->getLockoutRemaining('acct_x', ''));
     }
+
+    /** Issue #2043: an admitted attempt is counted at once, a refused one is not. */
+    public function testAnAttemptIsCountedWhenItIsAdmitted(): void
+    {
+        for ($i = 0; $i < 5; $i++) {
+            $this->assertSame(0, $this->ipThrottler->admitAttempt('burst', '203.0.113.7'));
+        }
+
+        $this->assertGreaterThan(0, $this->ipThrottler->admitAttempt('burst', '203.0.113.7'));
+        $this->assertSame(5, (int) $this->pdo->query('SELECT COUNT(*) FROM login_attempts')->fetchColumn());
+
+        $this->ipThrottler->clearFailures('burst');
+        $this->assertSame(0, $this->ipThrottler->admitAttempt('burst', '203.0.113.7'));
+    }
 }

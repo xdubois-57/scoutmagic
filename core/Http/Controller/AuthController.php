@@ -655,6 +655,13 @@ class AuthController extends AbstractController
             return $this->json(['error' => 'Méthode non disponible.'], 500);
         }
 
+        // Before the challenge is written: past the ceiling the request
+        // leaves nothing in the session (issue #2043).
+        if ($this->passkeyThrottle !== null
+            && !$this->passkeyThrottle->admitOptions((string) $request->getServer('REMOTE_ADDR', ''))) {
+            return $this->json(['error' => PasskeyVerifyThrottle::REFUSAL_MESSAGE], 429);
+        }
+
         $options = $this->webAuthnService->generateAuthenticationOptions();
         return $this->json($options);
     }

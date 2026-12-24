@@ -44,7 +44,8 @@ class WebAuthnService
     /** Session keys of the two pending challenges. */
     private const SESSION_REGISTRATION_CHALLENGE = 'webauthn_challenge';
     private const SESSION_REGISTRATION_USER = 'webauthn_user_id';
-    private const SESSION_AUTHENTICATION_CHALLENGE = 'webauthn_auth_challenge';
+    /** Read by Task\PurgeSessionFilesHandler: alone in a session, it is a visit that never signed in. */
+    public const SESSION_AUTHENTICATION_CHALLENGE = 'webauthn_auth_challenge';
 
     /** Size of the opaque user handle, in bytes (the WebAuthn spec allows up to 64). */
     private const USER_HANDLE_BYTES = 32;
