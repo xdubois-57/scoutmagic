@@ -81,7 +81,7 @@ class FamilyAbsenceService
     public const WORD_CHANGES_PER_HOUR = 30;
 
     /**
-     * Lines written per hour, per account, child and meeting, for a change
+     * Lines written per hour and per account, all children and meetings together, for a change
      * refused because a deadline passed (issue #2042). The refusal itself is
      * always given; the first ones are what answers « I did try ».
      */
