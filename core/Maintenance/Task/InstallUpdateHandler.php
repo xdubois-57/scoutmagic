@@ -1097,8 +1097,9 @@ class InstallUpdateHandler implements TaskHandlerInterface
             return null;
         }
 
-        return (new \Core\Maintenance\GitHubReleaseClient($owner, $repo, $this->httpClient()))
-            ->publishedAssetDigest(rawurldecode($m[1]), rawurldecode($m[2]));
+        $client = new \Core\Maintenance\GitHubReleaseClient($owner, $repo, $this->httpClient());
+
+        return $client->publishedAssetDigest(rawurldecode($m[1]), rawurldecode($m[2]));
     }
 
     /**

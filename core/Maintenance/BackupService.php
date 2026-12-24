@@ -767,10 +767,8 @@ class BackupService implements BackupServiceInterface
             // trees half one version, half the other.
             $restored = FileManifest::read($this->basePath);
             if ($leaving !== null && $restored !== null) {
-                FileManifest::prune($this->basePath, FileManifest::under(
-                    FileManifest::removedFiles($leaving, $restored),
-                    $restoredTrees
-                ));
+                $prunable = FileManifest::under(FileManifest::removedFiles($leaving, $restored), $restoredTrees);
+                FileManifest::prune($this->basePath, $prunable);
             }
         } finally {
             CompiledTemplateCache::clear($this->basePath);
