@@ -239,12 +239,27 @@ class ReconciliationService
             // of them on its own (issue #2019): a treasurer's decision, so
             // it waits here rather than nowhere.
             $tooOld = self::waitsOnAHand($credit, $namedHere, $allocationsByTransaction[$credit->id] ?? []);
+            // Naming several receivables of this account and paying none,
+            // it is nobody's trop-perçu (settlementsFor()) and nothing to
+            // split: it waits here too (issue #2060). One that reached a
+            // receivable has already left the loop above (issue #837).
+            $namesSeveral = count(array_unique(array_map(
+                static fn(ExpectedReceivable $receivable): int => $receivable->id,
+                $namedHere
+            ))) > 1;
 
-            if ($credit->notAReceivableAt !== null || (!$tooOld && (!$carriesAValidOne || $namesOneHere))) {
+            $namesNothing = $carriesAValidOne && !$namesOneHere;
+            if ($credit->notAReceivableAt !== null || !($tooOld || $namesSeveral || $namesNothing)) {
                 continue;
             }
 
-            $orphans[] = $this->orphanRow($credit, $remainder, $tooOld);
+            $orphans[] = $this->orphanRow($credit, $remainder, match (true) {
+                $tooOld => 'Ce virement est daté de plus d\'un an scout avant la créance que sa communication '
+                    . 'désigne : il n\'est pas rapproché tout seul. Rattachez-le si c\'est bien son paiement.',
+                $namesSeveral => 'Ce virement porte les communications de plusieurs créances et n\'a été rapproché '
+                    . 'd\'aucune. Rattachez-le à la bonne, ou indiquez qu\'il n\'en paie aucune.',
+                default => 'La communication structurée de ce virement ne correspond à aucune créance.',
+            });
         }
 
         $overpaid = [];
@@ -471,7 +486,7 @@ class ReconciliationService
      *
      * @return array<string, mixed>
      */
-    private function orphanRow(Transaction $credit, int $remainder, bool $tooOld): array
+    private function orphanRow(Transaction $credit, int $remainder, string $reason): array
     {
         return [
             'transaction_id' => $credit->id,
@@ -479,10 +494,7 @@ class ReconciliationService
             'amount_cents' => $remainder,
             'counterparty' => $credit->counterpartyName,
             'label' => $credit->label,
-            'reason' => $tooOld
-                ? 'Ce virement est daté de plus d\'un an scout avant la créance que sa communication désigne : '
-                    . 'il n\'est pas rapproché tout seul. Rattachez-le si c\'est bien son paiement.'
-                : 'La communication structurée de ce virement ne correspond à aucune créance.',
+            'reason' => $reason,
         ];
     }
 

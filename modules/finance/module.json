@@ -2,7 +2,7 @@
   "id": "finance",
   "name": "Finances",
   "description": "Comptes, mouvements et justificatifs.",
-  "version": "1.35.0",
+  "version": "1.35.1",
   "privacy": {
     "declarations": "Modules\\Finance\\Privacy\\FinanceProcessingDeclarations",
     "data_provider": "Modules\\Finance\\Privacy\\FinancePersonalDataProvider"
