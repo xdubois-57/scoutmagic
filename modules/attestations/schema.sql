@@ -135,6 +135,13 @@ CREATE TABLE IF NOT EXISTS attestation_batch_lines (
     -- forty boxes for a normal batch.
     is_selected BOOLEAN NOT NULL DEFAULT TRUE,
 
+    -- Why the line was NOT ticked in advance although its member is known
+    -- (Value\LineCheck, issue #2036): the cut may have swallowed somebody
+    -- else's page. `check_page` is the page of the line's own cut PDF it
+    -- points at, NULL when the reason is about the whole file.
+    check_reason VARCHAR(30) NULL,
+    check_page INT UNSIGNED NULL,
+
     -- What publication put on the member's page. This is what makes a batch
     -- reversible: it names exactly the rows THIS batch created, so taking
     -- the batch back deletes what it produced and nothing else.

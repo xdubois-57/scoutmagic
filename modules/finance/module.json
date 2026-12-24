@@ -755,8 +755,8 @@
       "default_value": "5",
       "type": "number",
       "label": "Durée de conservation",
-      "description": "Nombre d'années, entier de 1 à 99, après lesquelles les mouvements bancaires d'un exercice clôturé sont supprimés — un exercice par mois, le plus ancien d'abord. Une créance déjà payée le reste : son règlement est conservé avant la suppression. Une valeur vide ou invalide est remplacée par 5 ans, et le journal le signale.",
-      "validation_regex": "^([1-9]|[1-9]\\d)$"
+      "description": "Nombre d'années, entier de 2 à 99, après lesquelles les mouvements bancaires d'un exercice clôturé sont supprimés — un exercice par mois, le plus ancien d'abord. Une créance déjà payée le reste : son règlement est conservé avant la suppression. Une valeur vide ou invalide est remplacée par 5 ans, et le journal le signale ; 1 est lu comme 2.",
+      "validation_regex": "^([2-9]|[1-9]\\d)$"
     },
     {
       "key": "finance_mail_receipts_caught_up_at",

@@ -234,9 +234,10 @@ class AttestationsRbacTest extends TestCase
     }
 
     /**
-     * Issue #1931: certificates of unequal length are deposited, cut where
-     * each one begins, and the verification screen names the ones that differ
-     * from the usual length — and the one whose pages name two members.
+     * Issues #1931 and #2036: certificates of unequal length are deposited,
+     * cut where each one begins, and the verification screen names the ones
+     * that differ from the usual length — and the one whose pages name two
+     * members.
      */
     public function testACertificateOfUnusualLengthIsFlaggedOnTheVerificationScreen(): void
     {
@@ -268,12 +269,56 @@ class AttestationsRbacTest extends TestCase
 
             $this->assertStringContainsString('id="attestations-size-deviations"', $body);
             $this->assertStringContainsString('1 attestation a une longueur différente des autres', $body);
+            $this->assertStringContainsString(
+                '<li> p. 3–4 — VANDENBRANDE Margaux / Sacha MEUNIER (2 pages) </li>',
+                $body
+            );
             $this->assertStringContainsString('Cette attestation compte 2 pages, les autres en général 1.', $body);
             $this->assertStringContainsString('Plusieurs noms', $body);
             $this->assertSame(1, substr_count($body, 'data-size-deviation'));
         } finally {
             @unlink($path);
         }
+    }
+
+    /** Issue #2036: a line that swallowed a page says so and is not ticked. */
+    public function testAHeldBackLineIsFlaggedAndNotTickedOnTheVerificationScreen(): void
+    {
+        AuthSession::login(1, 'chef-unite@test.be', 'admin');
+        AttestationsTestHelper::createMember($this->pdo, $this->scoutYearId, 'Margaux', 'Vandenbrande');
+        AttestationsTestHelper::createMember($this->pdo, $this->scoutYearId, 'Timéo', 'Roskam');
+
+        $path = AttestationsTestHelper::writeTemporaryPdf([
+            ['ATTESTATION FISCALE', 'VANDENBRANDE Margaux'],
+            ['Attestation', 'MARTIN Alice'],
+            ['ATTESTATION FISCALE', 'Timéo ROSKAM'],
+        ]);
+
+        try {
+            $response = $this->post($path, [
+                'scout_year_id' => (string) $this->scoutYearId,
+                'category' => AttestationCategory::Tax->value,
+                'label' => 'Attestation fiscale 2025',
+            ]);
+            $screen = $this->frontController()->handle(
+                new Request('GET', (string) $response->getHeaders()['Location'], [], [], [], [])
+            );
+        } finally {
+            @unlink($path);
+        }
+
+        $body = (string) preg_replace('/\s+/', ' ', (string) $screen->getBody());
+
+        $this->assertStringContainsString(
+            'À vérifier — La page 2 du PDF découpé ne nomme aucun membre : elle appartient peut-être à quelqu&#039;un d&#039;autre.',
+            $body
+        );
+        $this->assertSame(1, substr_count($body, 'data-line-check'));
+        preg_match_all('/<input type="checkbox" class="form-check-input attestations-line-check"[^>]*>/', $body, $boxes);
+        $this->assertCount(2, $boxes[0]);
+        $this->assertStringNotContainsString('checked', $boxes[0][0]);
+        $this->assertStringNotContainsString('disabled', $boxes[0][0]);
+        $this->assertStringContainsString('checked', $boxes[0][1]);
     }
 
     public function testAFileThatIsNotAPdfIsRefused(): void

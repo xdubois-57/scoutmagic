@@ -162,7 +162,8 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
      * year already closed, one a month, the receipts with them. Whatever
      * is not a whole number of at least one year is discarded for the
      * default, and the journal says so: the purge that follows deletes
-     * what five years allows, and somebody should fix the field.
+     * what five years allows, and somebody should fix the field. One year
+     * is read as the minimum of two (MovementRetention::MIN_YEARS).
      */
     private function retentionYears(TaskContext $context): int
     {

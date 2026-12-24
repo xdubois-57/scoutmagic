@@ -23,6 +23,9 @@ namespace Modules\Attestations\Value;
  * pages name two different members (issue #1931), which is what a split that
  * swallowed a neighbour's page looks like. `$memberIds` is then every member
  * named, `$readName` every name read, and the state is MatchState::Conflict.
+ *
+ * `$check` is why a line whose member is known is still not ticked in advance
+ * (issue #2036), with the page of its own cut PDF it points at.
  */
 final class ReadAttestation
 {
@@ -43,7 +46,9 @@ final class ReadAttestation
         public readonly int $lastPage,
         public readonly ?string $readName,
         public readonly array $memberIds,
-        public readonly bool $mixedNames = false
+        public readonly bool $mixedNames = false,
+        public readonly ?LineCheck $check = null,
+        public readonly ?int $checkPage = null
     ) {
     }
 
@@ -58,6 +63,20 @@ final class ReadAttestation
             1 => MatchState::Matched,
             default => MatchState::Ambiguous,
         };
+    }
+
+    /** The same reading, to be looked at by a person before it is distributed. */
+    public function toCheck(LineCheck $check, ?int $page): self
+    {
+        return new self(
+            $this->firstPage,
+            $this->lastPage,
+            $this->readName,
+            $this->memberIds,
+            $this->mixedNames,
+            $check,
+            $page
+        );
     }
 
     /** The single matched member, or null when there is not exactly one. */

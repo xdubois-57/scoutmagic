@@ -14,10 +14,12 @@ use Core\Scheduler\SchedulerService;
 use Modules\Attestations\Repository\BatchLineRepository;
 use Modules\Attestations\Repository\BatchRepository;
 use Modules\Attestations\Service\AttestationsException;
+use Modules\Attestations\Service\BatchDepositService;
 use Modules\Attestations\Service\BatchPublicationService;
 use Modules\Attestations\Service\BatchVerificationService;
 use Modules\Attestations\Value\AttestationCategory;
 use Modules\Attestations\Value\BatchStatus;
+use Modules\Attestations\Value\LineCheck;
 use Modules\Attestations\Value\MatchState;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
@@ -50,6 +52,10 @@ class BatchPublicationServiceTest extends TestCase
     /** @var array<string, int> */
     private array $lineIds = [];
 
+    private FileRepository $files;
+
+    private EncryptedFileStorageService $fileStorage;
+
     protected function setUp(): void
     {
         $this->pdo = DatabaseTestHelper::createTestDatabase();
@@ -59,7 +65,7 @@ class BatchPublicationServiceTest extends TestCase
 
         $connection = Connection::withPdo($this->pdo);
         $encryption = AttestationsTestHelper::encryption();
-        $files = new FileRepository($this->pdo);
+        $files = $this->files = new FileRepository($this->pdo);
         $fileStorage = new EncryptedFileStorageService($files, $encryption, $this->storageRoot);
         $journal = new JournalService(new JournalRepository($this->pdo));
 
@@ -77,6 +83,7 @@ class BatchPublicationServiceTest extends TestCase
             $journal
         );
 
+        $this->fileStorage = $fileStorage;
         $this->seedBatch($fileStorage);
     }
 
@@ -140,6 +147,51 @@ class BatchPublicationServiceTest extends TestCase
             $this->assertCount(1, $documents, $key);
             $this->assertSame('Attestation fiscale 2025', $documents[0]->title);
         }
+    }
+
+    /**
+     * A line held back for a check is stored with no owner; publishing it,
+     * after a person ticked it, hands it to its member (issue #2036).
+     */
+    public function testPublishingAHeldBackLineHandsItsCertificateToTheMember(): void
+    {
+        $fileId = $this->fileStorage->store(
+            '%PDF-1.4 fake',
+            'application/pdf',
+            'attestation.pdf',
+            'attestations/documents',
+            'admin',
+            'attestations',
+            null,
+            null
+        );
+        $lineId = $this->lines->create(
+            $this->batchId,
+            4,
+            7,
+            8,
+            'MEUNIER Sacha',
+            $this->memberIds['sacha'],
+            MatchState::Matched,
+            $fileId,
+            [],
+            LineCheck::UnreadablePage,
+            8
+        );
+        $this->assertNull($this->files->findById($fileId)?->ownerMemberId);
+
+        $this->service->publish($this->batchId, [$lineId], null);
+
+        $file = $this->files->findById($fileId);
+        $this->assertSame($this->memberIds['sacha'], $file?->ownerMemberId);
+        $this->assertSame(BatchDepositService::FILE_ROLE_MIN_OWNED, $file?->roleMin);
+
+        // The journal says which held-back line a person chose to publish.
+        $row = $this->pdo->query(
+            "SELECT description, context FROM event_log WHERE event_type = 'attestation_batch_published'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertStringContainsString('« à vérifier » : ligne(s) 4.', (string) $row['description']);
+        $this->assertSame([4], json_decode((string) $row['context'], true)['held_back_published_lines']);
     }
 
     /**

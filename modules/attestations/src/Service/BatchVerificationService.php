@@ -81,12 +81,12 @@ class BatchVerificationService
         }
 
         // The certificate becomes readable by its owner and by nobody else
-        // the moment it has one — not later, at publication. Both halves
-        // move together: the owner check takes over the deciding, so the
-        // strict floor an unowned file carries comes down to the one a
-        // family can actually reach (BatchDepositService's two constants).
-        $this->files->updateOwnerMember($line->fileId, $memberId);
-        $this->files->updateRoleMin($line->fileId, BatchDepositService::FILE_ROLE_MIN_OWNED);
+        // the moment it has one — not later, at publication. A line held back
+        // for a check is the exception (issue #2036): its pages may be
+        // somebody else's until a person has kept it.
+        if ($line->check === null) {
+            $this->releaseToOwner($line->fileId, $memberId);
+        }
 
         $this->journal->log(
             'attestations',
@@ -95,6 +95,18 @@ class BatchVerificationService
             sprintf('Lot %d : ligne %d rattachée à un membre.', $batchId, $lineId),
             ['batch_id' => $batchId, 'line_id' => $lineId, 'member_id' => $memberId]
         );
+    }
+
+    /**
+     * Hand a certificate to its member. Both halves move together: the owner
+     * check takes over the deciding, so the strict floor an unowned file
+     * carries comes down to the one a family can actually reach
+     * (BatchDepositService's two constants).
+     */
+    public function releaseToOwner(int $fileId, int $memberId): void
+    {
+        $this->files->updateOwnerMember($fileId, $memberId);
+        $this->files->updateRoleMin($fileId, BatchDepositService::FILE_ROLE_MIN_OWNED);
     }
 
     /**
