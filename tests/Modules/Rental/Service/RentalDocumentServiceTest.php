@@ -2655,6 +2655,58 @@ class RentalDocumentServiceTest extends TestCase
         $booking = $this->createBooking();
         $this->documentRepository->saveText($booking->id, DocumentType::CONTRACT, $stored);
 
+        $body = $this->bodyHandedToThePdf($booking);
+
+        $this->assertStringNotContainsString('<script', $body);
+        $this->assertStringContainsString('&lt;script', $body, 'the value is still there, as text');
+        // No keyword in it, so what dompdf received is the cleaned template.
+        $this->assertSame((new HtmlSanitizer())->sanitize($body), $body);
+    }
+
+    /**
+     * Issue #2041, the second sanitizing: the repair takes the markup out of
+     * a keyword one tag at a time, and leaves a tag nobody closes.
+     */
+    public function testWhatTheKeywordRepairLeavesOpenIsClosedAgain(): void
+    {
+        $booking = $this->createBooking();
+        $this->documentRepository->saveText(
+            $booking->id,
+            DocumentType::CONTRACT,
+            '<p>Locataire : <b>{{ locataire</b>_nom }}</p><p>Suite</p>'
+        );
+
+        $this->assertMatchesRegularExpression(
+            '~^<p>Locataire : <b>[^<{]+</b></p>~',
+            $this->bodyHandedToThePdf($booking)
+        );
+    }
+
+    /** Issue #2041: the address of a link or an image is judged once the renter's value is in it. */
+    #[\PHPUnit\Framework\Attributes\TestWith(['javascript:app.alert(1)', false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['JavaScript:app.alert(1)', false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['.', false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['data:image/svg+xml;base64,PHN2Zz4=', false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['https://exemple.org', true])]
+    public function testARentersValueIsOnlyEverAnAbsoluteAddress(string $name, bool $kept): void
+    {
+        $booking = $this->createBooking($name);
+        $this->documentRepository->saveText(
+            $booking->id,
+            DocumentType::CONTRACT,
+            '<p>Contrat <a href="{{ locataire_nom }}">cliquez ici</a> de {{ locataire_nom }}'
+                . '<img src="{{ locataire_nom }}"></p>'
+        );
+
+        $body = $this->bodyHandedToThePdf($booking);
+
+        $this->assertSame($kept, str_contains($body, 'href="' . $name . '"'));
+        $this->assertSame($kept, str_contains($body, '<img src="' . $name . '"'));
+        $this->assertStringContainsString('cliquez ici</a> de ' . $name, $body, 'the text is untouched');
+    }
+
+    private function bodyHandedToThePdf(RentalBooking $booking): string
+    {
         $captured = new class () extends DocumentPdfService {
             public string $body = '';
 
@@ -2675,9 +2727,6 @@ class RentalDocumentServiceTest extends TestCase
 
         $this->service->generate($booking, $this->asset(), DocumentType::CONTRACT, $this->settings());
 
-        $this->assertStringNotContainsString('<script', $captured->body);
-        $this->assertStringContainsString('&lt;script', $captured->body, 'the value is still there, as text');
-        // No keyword in it, so what dompdf received is the cleaned template.
-        $this->assertSame((new HtmlSanitizer())->sanitize($captured->body), $captured->body);
+        return $captured->body;
     }
 }

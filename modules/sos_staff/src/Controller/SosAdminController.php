@@ -714,6 +714,7 @@ class SosAdminController extends AbstractController
         }
 
         $previousMemberId = $this->settingsService->chosenDefaultNumberMemberId();
+        $previouslyReached = $this->settingsService->resolveDefaultNumberMemberId($effectiveYear->id);
         $this->settingsService->setDefaultNumberFromMember($memberId);
 
         $this->journalService->log(
@@ -722,8 +723,14 @@ class SosAdminController extends AbstractController
             'info',
             'Numéro par défaut SOS modifié',
             // Ids only, never the number (issue #2039). Null before: nobody
-            // had been chosen, the site resolved the default number itself.
-            ['previous_member_id' => $previousMemberId, 'new_member_id' => $memberId],
+            // had been chosen, the site resolved the default number itself —
+            // to the member `previous_effective_member_id` names, who is the
+            // one the calls leave.
+            [
+                'previous_member_id' => $previousMemberId,
+                'previous_effective_member_id' => $previouslyReached,
+                'new_member_id' => $memberId,
+            ],
             AuthSession::getUserAccountId()
         );
 

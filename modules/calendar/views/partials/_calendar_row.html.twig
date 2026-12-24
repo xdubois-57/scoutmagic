@@ -28,6 +28,9 @@
     color            -- string|null, the section's colour dot (sections only)
     badges           -- string[], optional badges after the name
     visibility       -- 'public'|'chief'|'admin'
+    admin_offered    -- bool, default true. False for a section calendar
+                        other than Staff d'U (issue #2034): 'admin' is not
+                        offered; one already set so shows it, disabled
     edit_role_min    -- 'chief'|'admin'
     edit_chief_label -- the wording of the 'chief' option ("ses animateurs"
                         on a section calendar, "les animateurs" elsewhere)
@@ -46,6 +49,17 @@
             <span class="badge text-bg-secondary">{{ badge }}</span>
         {% endfor %}
     </div>
+    {# `default(true)` would also replace a passed `false`. #}
+    {% set offered = admin_offered is defined ? admin_offered : true %}
+    {% set visibility_options = [
+        { value: 'public', label: 'Tous', selected: visibility == 'public' },
+        { value: 'chief', label: 'Les animateurs', selected: visibility == 'chief' },
+    ] %}
+    {% if offered or visibility == 'admin' %}
+        {% set visibility_options = visibility_options|merge([
+            { value: 'admin', label: "Les chefs d'unité", selected: visibility == 'admin', disabled: not offered },
+        ]) %}
+    {% endif %}
     <div class="row g-2">
         <div class="col-12 col-sm-6">
             {% include 'partials/form_field.html.twig' with {
@@ -54,11 +68,11 @@
                 control_class_extra: 'visibility-select',
                 data: { 'calendar-id': calendar_id },
                 label_suffix: ' — ' ~ name,
-                options: [
-                    { value: 'public', label: 'Tous', selected: visibility == 'public' },
-                    { value: 'chief', label: 'Les animateurs', selected: visibility == 'chief' },
-                    { value: 'admin', label: "Les chefs d'unité", selected: visibility == 'admin' },
-                ],
+                options: visibility_options,
+                help: not offered and visibility == 'admin'
+                    ? "« Les chefs d'unité » n'est plus proposé pour un calendrier de section. Cet ancien réglage reste "
+                        ~ "en place tant que vous ne choisissez pas une autre visibilité."
+                    : null,
             } only %}
         </div>
         <div class="col-12 col-sm-6">

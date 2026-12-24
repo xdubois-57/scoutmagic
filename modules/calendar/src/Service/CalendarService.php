@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\Calendar\Service;
 
 use Core\Member\SectionService;
+use Core\Member\UnitStaffSectionService;
 use Core\Security\CapabilityToken;
 use Core\Security\Role;
 use Core\Service\DateInput;
@@ -592,6 +593,24 @@ class CalendarService implements
     }
 
     /**
+     * Whether « Les chefs d'unité » may be chosen for who sees this calendar.
+     * Not for a section calendar (issue #2034): the presence pages and the
+     * multi-day reminder answer to the section's staff, not to `visibility`,
+     * so its events would still reach them. Calendars set so before keep it
+     * until it is changed. Staff d'U is the exception (maintainer's decision
+     * on the review of #2034): its staff are the chefs d'unité themselves.
+     */
+    public function mayBeReservedToTheChefsDUnite(Calendar $calendar): bool
+    {
+        if ($calendar->sectionId === null) {
+            return true;
+        }
+        $section = $this->sectionService->getSection($calendar->sectionId);
+
+        return $section !== null && $section['desk_code'] === UnitStaffSectionService::DESK_CODE;
+    }
+
+    /**
      * @throws CalendarException when the calendar doesn't exist or the
      *                           visibility value is invalid
      */
@@ -602,6 +621,12 @@ class CalendarService implements
             throw new CalendarException('Calendrier introuvable.');
         }
         $this->assertValidVisibility($visibility);
+        if ($visibility === Calendar::VISIBILITY_ADMIN && !$this->mayBeReservedToTheChefsDUnite($calendar)) {
+            throw new CalendarException(
+                "Un calendrier de section ne peut pas être réservé aux chefs d'unité : les animateurs de la section "
+                    . 'voient ses évènements dans les présences. Choisissez « Tous » ou « Les animateurs ».'
+            );
+        }
         $this->calendarRepository->updateVisibility($id, $visibility);
 
         // Narrowing WHO SEES implies narrowing WHO WRITES: a calendar only
