@@ -586,7 +586,7 @@ class ImportService
         $dates = array_keys($expired);
         sort($dates);
         // The oldest scout year still kept is the one holding the cutoff.
-        $cutoff = new \DateTimeImmutable($cutoffDate);
+        $cutoff = DateInput::requireFromStorage($cutoffDate, 'retention cutoff');
         $earliest = substr(ScoutYearService::labelForDate($cutoff), 0, 4) . '-09-01';
 
         throw new StatementImportRefused(
