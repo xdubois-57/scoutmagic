@@ -523,13 +523,14 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # these three rules and put back after them, but only code that
             # is code however Markdown is read, since every place where this
             # script and GitHub disagree about code is a way past the rules:
-            # an inline code span on a single line of at most 2000 characters,
+            # an inline code span on a single line of at most 2000 characters
+            # and with no dollar sign (GitHub reads math between dollars),
             # with no `|` in it (a table cell ends there), no `<` before it on
             # its line and no backslash before it, on a line of a paragraph
             # before any line that starts with a tag (an HTML block may begin
             # there); and a fence, only at the start of a line after a blank
             # line, to its closing fence, and only in a text with no list, no
-            # quote and no other line shaped like a fence (each may end or
+            # quote, no $$ math block and no other line shaped like a fence (each may end or
             # start a code block where this reading would not). Nothing is set
             # aside when the text holds an element whose contents HTML reads
             # raw (pre, textarea, script...), a comment or a declaration, or
@@ -540,7 +541,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             my $fence_like = qr/\A {0,3}(?:`{3,}|~{3,})/;
             my $span_line = sub {
                 my ($line) = @_;
-                return $line if length($line) > 2000;
+                return $line if length($line) > 2000 || $line =~ /\$/;
                 my $out = "";
                 pos($line) = 0;
                 while ($line =~ /\G((?:[^`\\]|\\.)*?)(`+)/gcs) {
@@ -561,7 +562,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             my $raw = qr/<(?:pre|textarea|script|style|xmp|plaintext|listing|noembed|noframes|iframe|noscript)/i;
             $raw = qr/$raw(?=[\s\/>])/;
             unless (/[\x{E000}\x{E001}]|$raw|<[!?]/) {
-                my $fences = !/^[ \t]{0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)|^[ \t]{0,3}>/m;
+                my $fences = !/^[ \t]{0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)|^[ \t]{0,3}>|\$\$/m;
                 my ($out, $after_blank, $fence, $block, $para, $stray) = ("", 1, undef, "", "", 0);
                 my $flush = sub {
                     return if $para eq "";

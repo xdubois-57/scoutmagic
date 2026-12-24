@@ -863,8 +863,9 @@ jobs:
           #               them, so zero means the diff was never opened. Since
           #               issue #2045 they read .pr-review/pull-request.json
           #               and review-comments.json instead of `gh pr view`, so
-          #               a read under .pr-review/ counts only when it is the
-          #               diff itself, diff.patch.
+          #               a call that names .pr-review in its path, pattern
+          #               or glob counts only when it is a Read of the diff
+          #               itself, diff.patch.
           #   declined    the final message SAYING it stopped. A wording,
           #               and therefore a second line of evidence rather than
           #               the only one: the procedure is not pinned (see
@@ -898,7 +899,10 @@ jobs:
                 | select(
                     ((.name == "Read" or .name == "Grep" or .name == "Glob")
                       and ((((.input.file_path // .input.path // "") | tostring)) as $p
-                        | (($p | test("(^|/)\\.pr-review/")) | not) or ($p | test("(^|/)\\.pr-review/diff\\.patch$"))))
+                        | ([.input.file_path, .input.path, .input.pattern, .input.glob]
+                            | map(select(. != null) | tostring) | join("\n")) as $all
+                        | (($all | test("\\.pr-review")) | not)
+                          or ((.name == "Read") and ($p | test("(^|/)\\.pr-review/diff\\.patch$")))))
                     or (.name == "Bash" and (((.input.command // "") | tostring) | test("^ *(gh pr diff|git diff|git show)( |$)")))
                   )
               ] as $reads
@@ -1651,9 +1655,11 @@ jobs:
                 | select(
                     ((.name == "Read" or .name == "Grep" or .name == "Glob")
                       and ((((.input.file_path // .input.path // "") | tostring)) as $p
+                        | ([.input.file_path, .input.path, .input.pattern, .input.glob]
+                            | map(select(. != null) | tostring) | join("\n")) as $all
                         | (($p | test("\\.claude/skills/")) | not)
-                          and ((($p | test("(^|/)\\.pr-review/")) | not)
-                            or ($p | test("(^|/)\\.pr-review/diff\\.patch$")))))
+                          and ((($all | test("\\.pr-review")) | not)
+                            or ((.name == "Read") and ($p | test("(^|/)\\.pr-review/diff\\.patch$"))))))
                     or (.name == "Bash" and (((.input.command // "") | tostring) | test("^ *(gh pr diff|git diff|git show)( |$)")))
                   )] | length' "${EXECUTION_FILE}" 2>/dev/null || echo -1)"
             # The inline comments that were actually posted: a call whose
