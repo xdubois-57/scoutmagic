@@ -533,9 +533,127 @@ class HtmlSanitizerTest extends TestCase
 
     public function testAVeryLongValueIsEscapedWhole(): void
     {
-        $result = $this->sanitizer->sanitize('<p><a href="/x" title="' . str_repeat('<b>', 700_000) . '">x</a></p>');
+        // `<1>`, not a tag name: the parsing bound counts every `<b` in the
+        // input, quoted or not.
+        $result = $this->sanitizer->sanitize('<p><a href="/x" title="' . str_repeat('<1>', 700_000) . '">x</a></p>');
 
-        $this->assertStringNotContainsString('<b>', $result);
-        $this->assertSame(700_000, substr_count($result, '&lt;b&gt;'));
+        $this->assertStringNotContainsString('<1>', $result);
+        $this->assertSame(700_000, substr_count($result, '&lt;1&gt;'));
+    }
+
+    /**
+     * Issue #2065: nesting written by a stranger overflowed the call stack
+     * and killed the process. In a process of its own, so that a regression
+     * is one red test and not the end of the run.
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\TestWith(['b', true])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['b', false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['blockquote', true])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['blockquote', false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['div', true])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['div', false])]
+    public function testAHundredThousandNestedTagsComeOutAsText(string $tag, bool $closed): void
+    {
+        $html = str_repeat("<{$tag}>", 100_000) . 'Bonjour &lt;script&gt;'
+            . ($closed ? str_repeat("</{$tag}>", 100_000) : '');
+
+        $started = hrtime(true);
+        $this->assertSame('<p>Bonjour &lt;script&gt;</p>', $this->sanitizer->sanitize($html));
+        $this->assertSame('<p>Bonjour &lt;script&gt;</p>', $this->sanitizer->sanitizeWithoutImages($html));
+        $this->assertLessThan(5.0, (hrtime(true) - $started) / 1e9);
+    }
+
+    /**
+     * Under the bound the input is parsed and walked: that walk is what
+     * recursed. Elements below the depth kept are unwrapped, text included.
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\TestWith(['b'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['blockquote'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['span'])]
+    public function testNestingUnderTheParsingBoundIsCutAtTheDepthKept(string $tag): void
+    {
+        $html = str_repeat("<{$tag}>", 29_000) . 'fond <img src="javascript:x" onerror="y">';
+
+        $result = $this->sanitizer->sanitize($html);
+
+        $this->assertStringContainsString('fond', $result);
+        $this->assertStringNotContainsString('onerror', $result);
+        $this->assertSame($tag === 'span' ? 0 : 100, substr_count($result, "<{$tag}>"));
+    }
+
+    public function testOrdinaryNestingComesOutUnchanged(): void
+    {
+        $html = str_repeat('<blockquote><table><tbody><tr><td><ul><li><b>', 8)
+            . 'texte' . str_repeat('</b></li></ul></td></tr></tbody></table></blockquote>', 8);
+
+        $this->assertSame($html, $this->sanitizer->sanitize($html));
+    }
+
+    /**
+     * Formatting tags left open are opened again by the parser in each block
+     * that follows: thirty kilobytes became four million elements.
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    public function testFormattingTagsLeftOpenAreNotReopenedInEveryBlock(): void
+    {
+        $opened = '';
+        for ($i = 0; $i < 2_000; $i++) {
+            $opened .= "<b x={$i}>";
+        }
+
+        $result = $this->sanitizer->sanitize('<p>' . $opened . '</p>' . str_repeat('<p>x</p>', 2_000));
+
+        $this->assertStringContainsString(str_repeat('<p>x</p>', 2_000), $result);
+        $this->assertLessThan(40_000, strlen($result));
+        $this->assertStringNotContainsString('sm-fmt', $result);
+    }
+
+    /** One link with a long address was copied into every following block. */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    public function testALongLinkLeftOpenIsNotCopiedIntoEveryBlock(): void
+    {
+        $address = 'https://exemple.org/' . str_repeat('a', 200_000);
+
+        $result = $this->sanitizer->sanitize('<p><a href="' . $address . '"></p>' . str_repeat('<p>x</p>', 2_000));
+
+        $this->assertLessThan(250_000, strlen($result));
+        $this->assertStringContainsString($address, $result);
+    }
+
+    /** Above the threshold the names are changed for the parser only. */
+    public function testALargeWellFormedTextKeepsItsFormatting(): void
+    {
+        $html = str_repeat(
+            '<p><b>gras</b> <em>penché</em> <u>souligné</u> '
+                . '<a href="https://exemple.org" title="t" target="_blank" rel="noopener noreferrer">lien</a></p>',
+            200
+        );
+
+        $this->assertSame($html, $this->sanitizer->sanitize($html));
+    }
+
+    public function testARenamedTagQuotedInAValueKeepsItsSpelling(): void
+    {
+        $html = '<p><a title="&lt;b&gt; et &lt;/i&gt;">x</a></p>';
+        $many = str_repeat('<p><b>y</b></p>', 200);
+
+        $this->assertSame(
+            $html . $many,
+            $this->sanitizer->sanitize('<p><a title="<b> et </i>">x</a></p>' . $many)
+        );
+    }
+
+    public function testAnOversizedInputDropsTheContentOfScriptAndStyle(): void
+    {
+        $html = '<style>p { color: red }</style><script>alert("</p>")</script>'
+            . str_repeat('<p>mot</p>', 30_001);
+
+        $result = $this->sanitizer->sanitize($html);
+
+        $this->assertStringStartsWith('<p>mot mot', $result);
+        $this->assertStringNotContainsString('color', $result);
+        $this->assertStringNotContainsString('alert', $result);
     }
 }

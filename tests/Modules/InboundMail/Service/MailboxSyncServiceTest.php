@@ -197,6 +197,38 @@ class MailboxSyncServiceTest extends TestCase
         return $this->service->syncMailbox($mailbox, new \DateTimeImmutable('2027-07-12 10:00:00'));
     }
 
+    /**
+     * Issue #2065: a body nested past what the parser is given must not stop
+     * the pass — it is stored once, as text, and the journal says so.
+     */
+    public function testADeeplyNestedMessageIsStoredAsTextAndTheOthersFollow(): void
+    {
+        $this->registry->register($this->claimEverything());
+        $this->service = $this->createSyncService(journal: new JournalService(new JournalRepository($this->pdo)));
+        $this->addMessage(10, messageId: 'avant@example.be');
+        $this->client->addRawMessage('INBOX', 11, InboundMailTestHelper::rawMessage([
+            'From' => 'Jeanne Martin <jeanne@example.be>',
+            'To' => 'locations@unite.be',
+            'Subject' => 'Demande de location',
+            'Message-ID' => '<profond@example.be>',
+            'Date' => 'Mon, 12 Jul 2027 09:30:00 +0200',
+            'Content-Type' => 'text/html; charset=UTF-8',
+        ], '<html><body>' . wordwrap(str_repeat('<b> ', 40_000), 70) . 'fond</body></html>'));
+        $this->addMessage(12, messageId: 'apres@example.be');
+
+        $this->assertFalse($this->sync()->isFailure());
+        $this->assertFalse($this->sync()->isFailure());
+
+        $this->assertSame(3, $this->countMessages());
+        $this->assertSame([10, 11, 12], $this->client->fetchedUids['INBOX'], 'each read once');
+        $rows = $this->pdo->query(
+            "SELECT description, context FROM event_log WHERE event_type = 'inbound_message_html_simplified'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $rows);
+        $this->assertSame(11, json_decode((string) $rows[0]['context'], true)['uid']);
+        $this->assertStringNotContainsString('jeanne', $rows[0]['description'] . $rows[0]['context']);
+    }
+
     private function countMessages(): int
     {
         return (int) $this->pdo->query('SELECT COUNT(*) FROM inbound_messages')->fetchColumn();

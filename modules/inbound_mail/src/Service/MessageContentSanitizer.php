@@ -35,6 +35,9 @@ use Core\Security\HtmlSanitizer;
  *   nothing else; once the image is gone there is nothing to show, and the
  *   screen has to be able to say so instead of rendering a blank card the
  *   reader cannot tell from a failure.
+ * - **A body with more tags than `HtmlSanitizer` parses keeps its text
+ *   only**, and says so (issue #2065): parsing it could stop the whole
+ *   collection pass.
  */
 class MessageContentSanitizer
 {
@@ -59,9 +62,17 @@ class MessageContentSanitizer
     public const TEXT_TRUNCATION_MARK = "\n\n[…] Message tronqué : seul son début a été conservé.";
     public const HTML_TRUNCATION_MARK =
         '<p><em>[…] Message tronqué : seul son début a été conservé.</em></p>';
+    public const SIMPLIFIED_MARK =
+        '<p><em>[…] Message trop complexe : sa mise en forme a été retirée.</em></p>';
 
     public function __construct(private HtmlSanitizer $htmlSanitizer)
     {
+    }
+
+    /** Whether this body comes out as its text only, see the class docblock. */
+    public function exceedsParsingBounds(string $html): bool
+    {
+        return $this->htmlSanitizer->exceedsParsingBounds($html);
     }
 
     public function sanitizeHtml(string $html): string
@@ -86,6 +97,9 @@ class MessageContentSanitizer
         // answer and the one a reader can act on.
         if (self::rendersNothing($sanitized)) {
             return '';
+        }
+        if ($this->exceedsParsingBounds($html)) {
+            $sanitized = self::SIMPLIFIED_MARK . $sanitized;
         }
 
         return $this->truncateHtml($sanitized);

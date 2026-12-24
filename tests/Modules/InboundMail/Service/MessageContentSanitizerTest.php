@@ -216,4 +216,18 @@ class MessageContentSanitizerTest extends TestCase
 
         $this->assertStringContainsString('Bonjour', $text);
     }
+
+    /** Issue #2065: such a body killed the collection pass. */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    public function testAHundredThousandNestedTagsAreKeptAsTextAndSaidSo(): void
+    {
+        $html = '<html><body>' . str_repeat('<b>', 100_000) . 'Bonjour</body></html>';
+
+        $this->assertSame(
+            MessageContentSanitizer::SIMPLIFIED_MARK . '<p>Bonjour</p>',
+            $this->sanitizer->sanitizeHtml($html)
+        );
+        $this->assertSame('<p>Bonjour</p>', $this->sanitizer->resanitizeStoredHtml($html));
+        $this->assertSame('', $this->sanitizer->sanitizeHtml(str_repeat('<b>', 100_000)));
+    }
 }
