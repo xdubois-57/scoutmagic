@@ -1041,7 +1041,7 @@ jobs:
         env:
           SET_ASIDE: ${{ steps.clean.outputs.set_aside }}
         run: |
-          echo "::error title=Issues set aside::Issue(s) ${SET_ASIDE} could not be cleaned of their hidden content and were not triaged. The others were. Read them on GitHub, then close or edit them."
+          echo "::error title=Issues set aside::Issue(s) ${SET_ASIDE} could not be cleaned of their hidden content and were not triaged by this run. The steps above say what became of the others. Read these on GitHub, then close or edit them."
           exit 1
 
       # THE EXTRACTS LEAVE WITH THE RUNNER — see issue-triage.yml's last

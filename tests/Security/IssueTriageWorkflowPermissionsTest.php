@@ -3144,6 +3144,11 @@ class IssueTriageWorkflowPermissionsTest extends TestCase
                 );
             }
         }
+        // Named where a session without the log looks: the run's annotations.
+        self::assertStringContainsString(
+            "elif grep -q '^FILTER-FAILED: ' \"\${err}\"; then",
+            $this->contents('.github/workflows/backlog-project.yml'),
+        );
         self::assertSame(2, $calls, 'The filter is called by the sanitizer and by the reader, once each.');
     }
 

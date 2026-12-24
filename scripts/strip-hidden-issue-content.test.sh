@@ -871,17 +871,20 @@ millis() { # millis <number of tags>
   local from
   repeat '</b>' "$1" >"${pile_file}"
   from="$(date +%s%N)"
-  { printf '<video>'; cat "${pile_file}"; } | timeout 30 bash "${root}/scripts/strip-hidden-issue-content.sh" >/dev/null || return 1
+  { printf '<video>'; cat "${pile_file}"; } | timeout 30 bash "${root}/scripts/strip-hidden-issue-content.sh" >"${out_file}" || return 1
+  # Fast because a rule was given up is no success: the text must be hidden.
+  [[ "$(cat "${out_file}")" == "<video>${M}" ]] || return 1
   echo $(( ($(date +%s%N) - from) / 1000000 + 1 ))
 }
 pile_file="$(mktemp)"
+out_file="$(mktemp)"
 previous=""
 for count in 1000 10000 100000; do
-  took="$(millis "${count}")" || fail "${count} closing tags after <video> took too long"
+  took="$(millis "${count}")" || fail "${count} closing tags after <video> took too long, or were not hidden"
   [[ -z "${previous}" ]] || (( took <= previous * 10 + 500 )) || fail "${count} tags took ${took} ms, a tenth of them ${previous} ms"
   previous="${took}"
 done
-rm -f "${pile_file}"
+rm -f "${pile_file}" "${out_file}"
 # A destination nests 32 parentheses deep, GitHub's own limit: deeper, the
 # text is no link, and shows.
 deep_open="$(repeat '(' 31)"; deep_close="$(repeat ')' 31)"

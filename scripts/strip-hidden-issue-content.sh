@@ -148,7 +148,10 @@ SOURCE_IDS='
 # END external-source ids
 OWN_IDS="$(printf '%s' "${SOURCE_IDS}" | tr -s ' \n' '\n' | grep -v '^$' | paste -sd '|' -)"
 
-MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_IDS}" exec perl -CSDA -0777 -pe '
+# A warning of the regular expression engine is an error: past its repeat limit
+# (65534 on some versions) it gives a rule up, warns and exits 0, and the text
+# would leave with what that rule hides.
+MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_IDS}" exec perl -Mwarnings=FATAL,regexp -CSDA -0777 -pe '
   # Every rule, again and again until the text stops changing: removing one
   # construct can join the halves of another around it — `<!\\phantom--`
   # becomes a comment once the formula rule has run, `&#x2\\phantom00B;` an
