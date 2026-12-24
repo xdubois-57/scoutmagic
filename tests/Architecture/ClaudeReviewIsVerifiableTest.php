@@ -286,18 +286,48 @@ final class ClaudeReviewIsVerifiableTest extends TestCase
     }
 
     /**
-     * The other three refusals on that run were one `git fetch` of the
-     * pull request head, retried after each one. It reads and writes
-     * nothing; a reviewer that cannot reach the commit it was asked to
-     * read spends its turns working around that.
+     * The other three refusals on #208 were one `git fetch` of the pull
+     * request head, and it was granted for them. Issue #2045 took the whole
+     * shell back: every command granted to a reviewer was found to reach
+     * further than its name (`wc --files0-from`, `gh … --jq`, `git diff
+     * /dev/null`, `git log --output`), and a permission rule matches only a
+     * prefix. The agent's one way to post is the inline-comment tool:
+     * `gh pr comment` was granted on the belief that it returned 403, and it
+     * posted (run 51238377996), because the agent holds the App token.
+     *
+     * The allowlists are compared whole, so a grant added later — `Bash(env:*)`,
+     * `Bash(curl:*)` — fails here rather than passing unnoticed.
      */
-    public function testTheReviewerCanFetchTheCommitItReviews(): void
+    public function testTheReviewersHaveNoShellAndPostOnlyInline(): void
     {
-        $this->assertStringContainsString(
-            'Bash(git fetch:*)',
-            self::claudeArgs(),
-            'The reviewer was refused `git fetch` of the pull request ref three times in a row on #208 '
-            . 'before giving up on reading the commit locally.',
+        $workflow = (string) file_get_contents(dirname(__DIR__, 2) . '/.github/workflows/claude-review.yml');
+        preg_match_all('/--allowedTools "([^"]*)"/', $workflow, $allowed);
+        preg_match_all('/--disallowedTools "([^"]*)"/', $workflow, $denied);
+        $this->assertSame(
+            [
+                'Skill,Task,Agent,Read,Glob,Grep,TodoWrite,mcp__github_inline_comment__create_inline_comment',
+                'Read,Glob,Grep,TodoWrite,mcp__github_inline_comment__create_inline_comment',
+            ],
+            $allowed[1],
+            'A reviewer was granted something new. Each grant here reads an untrusted diff with the App token in '
+            . 'its environment: say in the workflow why it cannot leak or write, then change this list.',
+        );
+        $this->assertCount(2, $denied[1], 'The review and the security pass each deny what they must not do.');
+        foreach ($denied[1] as $list) {
+            $tools = explode(',', $list);
+            foreach ([
+                'Bash', 'Write', 'Edit', 'NotebookEdit', 'WebFetch', 'WebSearch',
+                'Read(//proc/**)', 'Read(~/.claude/**)', 'Read(//home/runner/work/_temp/**)',
+            ] as $tool) {
+                $this->assertContains($tool, $tools, "A reviewer is no longer denied {$tool}.");
+            }
+        }
+        $this->assertMatchesRegularExpression('/^  CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"$/m', $workflow);
+        $this->assertSame(2, substr_count($workflow, 'name: Install bubblewrap for the subprocess scrub'));
+        $this->assertStringNotContainsString(
+            'returns 403',
+            $workflow,
+            'The comment that the write is refused is back; it is false.',
         );
     }
 
@@ -320,19 +350,44 @@ final class ClaudeReviewIsVerifiableTest extends TestCase
 
     /**
      * The command reads the pull request through `gh`, and its linking
-     * rule needs a full commit sha, which is a `git rev-parse`.
+     * rule needs a full commit sha. With no shell (issue #2045), both come
+     * from files a step writes before each agent starts, and both prompts
+     * name them: without them the review guesses at the diff it was asked
+     * to read.
      */
     public function testTheReviewerCanReadThePullRequest(): void
     {
-        $args = self::claudeArgs();
-
-        foreach (['Bash(gh pr view:*)', 'Bash(gh pr diff:*)', 'Bash(git rev-parse:*)'] as $tool) {
-            $this->assertStringContainsString(
-                $tool,
-                $args,
-                $tool . ' is declared by the code-review command itself; not granting it leaves the review '
-                . 'guessing at the diff it was asked to read.',
+        $workflow = (string) file_get_contents(dirname(__DIR__, 2) . '/.github/workflows/claude-review.yml');
+        $this->assertSame(2, substr_count($workflow, '- name: Write the pull request out for the agent to read'));
+        foreach (['diff.patch', 'files.txt', 'commits.txt', 'head.txt', 'pull-request.json'] as $file) {
+            $this->assertSame(
+                2,
+                substr_count($workflow, '"${out}/' . $file . '"'),
+                "Both jobs must write .pr-review/{$file} before their agent starts.",
             );
+        }
+        // The workspace is the pull request's own checkout: a `.pr-review`
+        // the branch ships (a link to /dev/null, or to a file outside) would
+        // receive these writes, so each step refuses one and makes the
+        // directory itself (the second review of #2070).
+        $this->assertSame(2, substr_count($workflow, '[ -n "$(git ls-files -- "${out}")" ]'));
+        $this->assertSame(2, substr_count($workflow, '[ -L "${out}" ]'));
+        $this->assertSame(2, substr_count($workflow, "\n          mkdir \"\${out}\"\n"));
+        $this->assertStringNotContainsString('mkdir -p "${out}"', $workflow);
+        // The eligibility checks read .pr-review/ now, so the evidence that
+        // the diff was opened counts only diff.patch there (both jobs).
+        $this->assertSame(2, substr_count($workflow, 'test("(^|/)\\\\.pr-review/diff\\\\.patch$")'));
+        // A Glob or Grep names the folder in its pattern or glob as often as
+        // in its path, with or without a slash (the third review of #2070).
+        $this->assertSame(2, substr_count($workflow, '[.input.file_path, .input.path, .input.pattern, .input.glob]'));
+        $this->assertSame(2, substr_count($workflow, '(($all | test("\\\\.pr-review")) | not)'));
+        $this->assertSame(2, substr_count($workflow, 'or ((.name == "Read") and ($p | test('));
+        preg_match_all('/--append-system-prompt "([^"]*)"/', $workflow, $prompts);
+        $this->assertCount(2, $prompts[1]);
+        foreach ($prompts[1] as $prompt) {
+            $this->assertStringContainsString('.pr-review/', $prompt);
+            $this->assertStringContainsString('head.txt', $prompt);
+            $this->assertStringContainsString('Bash is refused whole', $prompt);
         }
     }
 
@@ -982,20 +1037,21 @@ final class ClaudeReviewIsVerifiableTest extends TestCase
      * that ever got past its opening call (#217) was refused nineteen
      * shell commands, and not one of them was a `gh` call or a diff: they
      * were `grep`, `ls`, `find`, `wc`, `jq` — checking a document's claims
-     * against the code, which is the work. `Grep` and `Read` cover reading;
-     * these cover counting, and refusing them only bought turns spent
-     * rediscovering the gap.
+     * against the code, which is the work. Issue #2045 moved that reading
+     * back to the tools the permission engine checks by path — `Grep`,
+     * `Glob`, `Read` — because `cat`, `grep`, `head` and the others print
+     * /proc/self/environ as readily as a source file — and later the whole
+     * shell, `ls` and `wc` included (`wc --files0-from`).
      */
     public function testTheReviewerCanCountWhatItReads(): void
     {
         $args = self::claudeArgs();
 
-        foreach (['grep', 'ls', 'find', 'wc', 'sort', 'head', 'cat', 'jq'] as $tool) {
-            $this->assertStringContainsString(
-                'Bash(' . $tool . ':*)',
+        foreach (['Read', 'Glob', 'Grep'] as $tool) {
+            $this->assertMatchesRegularExpression(
+                '/--allowedTools "(?:[^"]*,)?' . preg_quote($tool, '/') . '(?:,[^"]*)?"/',
                 $args,
-                'The reviewer was refused `' . $tool . '` on #217 while checking a document against the '
-                . 'repository. It reads and writes nothing.',
+                'The reviewer lost `' . $tool . '`, with which it checks a document against the repository.',
             );
         }
     }

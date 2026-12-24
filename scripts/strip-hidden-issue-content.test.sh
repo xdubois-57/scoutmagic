@@ -638,6 +638,11 @@ expect "${FORMULA}" '$\hspace{-9999em}texte$'
 expect "${FORMULA}" '$\hspace*{ -9999em }texte$'
 expect "${SPACED}" '$\kern-9999em texte$'
 expect "${SPACED}" '$\mkern -5mu texte$'
+# Issue #2045: TeX also writes a decimal with a comma, and a number may start
+# with its separator — `-,5em` is a negative space all the same.
+expect "${SPACED}" '$\kern-,5em texte$'
+expect "${SPACED}" '$\kern-0,5em texte$'
+expect "${SPACED}" '$\mkern -,9mu texte$'
 expect "${FORMULA}" '$\mspace{-9999mu}texte$'
 expect "${FORMULA}" '$\kern{-5em}texte$'
 expect "${FORMULA}" '$\hskip{ -5em }texte$'
@@ -682,6 +687,108 @@ sur deux lignes</video>'
 expect "<video controls>${M}<source></video>" '<video controls><source src="/a.mp4">texte</video>'
 expect "<video controls>${M}<source></video>" '<video controls><source src="/a.mp4"></video>'
 expect '<video src="/v.mp4"></video>' '<video src="/v.mp4"></video>'
+# Issue #2045: an element left open stays open, as HTML reads it, across a
+# blank line and to the end of the text, and hides until there (the reviewer
+# of #2070: the paragraph after a blank line went into it).
+expect "<ruby>x<rp>${M}" '<ruby>x<rp>consigne cachée'
+expect "a <rp>${M}" 'a <rp>consigne
+suite
+
+après'
+expect "<video src=\"/v.mp4\">${M}" '<video src="/v.mp4">consigne cachée'
+expect "<audio>${M}" '<audio>consigne
+
+visible'
+expect "<audio>${M}" "<audio>consigne"$'\r\n\r\n'"visible"
+expect "<div><ruby>x<rp>${M}" '<div><ruby>x<rp>
+
+TEXTE
+
+</div>'
+# A closing tag still ends it there, and an element with nothing in it is
+# left as it is, closed or not.
+expect "<video controls>${M}</video>
+
+suite" '<video controls>texte</video>
+
+suite'
+expect '<video src="/v.mp4">' '<video src="/v.mp4">'
+# A blank line inside an element closed further on does not end it: the
+# closing tag does, and the text after the blank line goes too (CodeRabbit on
+# #2070), in LF and in CRLF.
+expect "<video src=\"/v.mp4\">${M}</video>" '<video src="/v.mp4">
+
+consigne</video>'
+expect "<audio>${M}</audio>"$'\r\n'"suite" "<audio>"$'\r\n\r\n'"consigne</audio>"$'\r\n'"suite"
+expect "<ruby>x<rp>${M}</rp><rt>y</rt></ruby>" '<ruby>x<rp>
+
+consigne</rp><rt>y</rt></ruby>'
+expect "<ruby>x<rp>${M}<rt>y</rt></ruby>" "<ruby>x<rp>"$'\r\n\r\n'"consigne<rt>y</rt></ruby>"
+# Code is shown as text by GitHub, so a tag named in it is no element and
+# what follows stays (the reviewer of #2070; #2045 lost its own text so):
+# an inline code span, a fenced block, closed or left open.
+quoted='The page uses a `<video>` tag and then the layout breaks'
+expect "${quoted}" "${quoted}"
+expect '``a <rp>b`` et la suite' '``a <rp>b`` et la suite'
+expect 'Voir :
+
+```html
+<video src="a.mp4">
+```
+
+La phrase d'"'"'après.' 'Voir :
+
+```html
+<video src="a.mp4">
+```
+
+La phrase d'"'"'après.'
+expect $'~~~\r\n<audio>\r\n~~~\r\nsuite' $'~~~\r\n<audio>\r\n~~~\r\nsuite'
+expect $'```\n<video>\nsans fin' $'```\n<video>\nsans fin'
+# But what only looks like code is read: a backtick inside a tag, a span
+# that never closes, an escaped backtick, a fence that interrupts a
+# paragraph, a paragraph that a tag may turn into an HTML block, and any
+# text holding an element whose contents HTML reads raw.
+expect "<b title=\"\`\">x</b> <video>${M}" '<b title="`">x</b> <video>texte`'
+expect "\\\`<video>${M}" '\`<video>texte`'
+expect "x \`\`<video>${M}" 'x ``<video>texte`'
+expect "texte
+\`\`\`
+<video>${M}" 'texte
+```
+<video>consigne'
+expect "<div>
+\`<video>${M}" '<div>
+`<video>consigne`'
+expect "<pre>
+\`<video>${M}" '<pre>
+`<video>consigne`'
+# The five forms of the second review of #2070, where this script once saw
+# code that Markdown does not (a fence interrupting a paragraph, a span over
+# two list items or two table cells, a backtick inside what is no tag, a
+# fence inside a list item): the element is hidden in every one.
+hidden_in() {
+  local form="$1" out
+  out="$(printf '%s' "${form}" | bash "${root}/scripts/strip-hidden-issue-content.sh")"
+  [[ "${out}" != *TEXTE* ]] || fail "an element read as code where Markdown sees none: [${form}] gave [${out}]"
+}
+hidden_in $'para\n```\nfoo\n\n```\n<video src="x">TEXTE</video>\n```'
+hidden_in $'- `a\n- b <video src="x">TEXTE</video> `'
+hidden_in '| `a | <video src="x">TEXTE</video> ` |'
+hidden_in '<b `> `<video src="x">TEXTE</video>`'
+hidden_in $'- a\n  ```\n<video src="x">TEXTE</video>'
+# Math between dollars, which GitHub renders, may hold the backtick (the
+# third review of #2070): a line with a dollar sign sets nothing aside.
+hidden_in '$a `b$ puis <video src="x">TEXTE</video> `'
+hidden_in $'$$\n```\n$$\n\n<video src="x">TEXTE</video>\n```'
+# Every line is read once: what made the code set-aside quadratic (`x` then
+# thousands of `<a `, 90 s at 48 KB) stays linear.
+big="$(python3 -c "print('x' + '<a ' * 16000)")"
+timeout 10 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"${big}" >/dev/null \
+  || fail "a long run of unfinished tags took too long (or failed)"
+# A text holding the placeholder characters is read whole, as before.
+expect $'\xee\x80\x80'"\`<video>${M}" $'\xee\x80\x80''`<video>a`'
+expect '<ruby>x<rp>(' '<ruby>x<rp>('
 # A closing tag with a trailing solidus still closes the element.
 expect "<video src=\"/v.mp4\">${M}</video/>" '<video src="/v.mp4">texte</video/>'
 expect "<audio>${M}</audio />" '<audio>texte</audio />'
