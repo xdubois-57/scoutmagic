@@ -177,7 +177,7 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
             'movements_purge_setting_invalid',
             'warning',
             'Purge automatique des mouvements : la durée de conservation réglée n\'est pas un nombre entier '
-            . 'd\'années. La purge applique ' . self::DEFAULT_RETENTION_YEARS
+            . 'd\'années supérieur ou égal à 1. La purge applique ' . self::DEFAULT_RETENTION_YEARS
             . ' ans. Corrigez le réglage « Durée de conservation » du module Finances.',
             ['fallback_years' => self::DEFAULT_RETENTION_YEARS],
             null
