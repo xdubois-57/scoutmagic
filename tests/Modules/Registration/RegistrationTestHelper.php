@@ -720,7 +720,11 @@ class RegistrationTestHelper
             $decisions,
             $requests,
             $scoutYears,
-            $journal
+            $journal,
+            new \Modules\Registration\Service\ResemblingMemberFinder(
+                new \Modules\Registration\Repository\ImportedMemberRepository($pdo, $encryption),
+                $resolver
+            )
         );
     }
 

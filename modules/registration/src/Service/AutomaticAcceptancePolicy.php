@@ -240,11 +240,17 @@ class AutomaticAcceptancePolicy
      * (see the class comment for the rules).
      *
      * @param array<int, Recommendation> $queue
+     * @param list<int> $leftToAPerson requests passed over like those of an
+     *        already refused child: a pass found the child resembles an
+     *        existing member (issue #2076)
      */
-    public static function nextAcceptable(array $queue, \DateTimeImmutable $effectiveFrom): ?Recommendation
-    {
+    public static function nextAcceptable(
+        array $queue,
+        \DateTimeImmutable $effectiveFrom,
+        array $leftToAPerson = []
+    ): ?Recommendation {
         foreach ($queue as $entry) {
-            if (!$entry->isQueued()) {
+            if (!$entry->isQueued() || in_array($entry->requestId, $leftToAPerson, true)) {
                 continue;
             }
             // Filed before the date of effect: left aside, never a stop.

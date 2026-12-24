@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\Registration\Repository;
 
 use Core\Member\NameDobKey;
+use Core\Security\DecryptionException;
 use Core\Security\EncryptionService;
 
 /**
@@ -89,6 +90,34 @@ class ImportedMemberRepository
         $stmt->execute([$scoutYearId]);
 
         return array_map($this->hydrateMember(...), $stmt->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    /**
+     * findActiveForYear(), with a member whose record no longer decrypts
+     * left out and counted instead of stopping the whole read (issue
+     * #2076): what a comparison that must go on for everybody else reads.
+     *
+     * @return array{members: list<ImportedMember>, unreadable: int}
+     */
+    public function findReadableActiveForYear(int $scoutYearId): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT id, member_id, first_name_encrypted, last_name_encrypted, birth_date_encrypted
+             FROM member_years
+             WHERE scout_year_id = ? AND is_active = 1 AND birth_date_encrypted IS NOT NULL'
+        );
+        $stmt->execute([$scoutYearId]);
+        $members = [];
+        $unreadable = 0;
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            try {
+                $members[] = $this->hydrateMember($row);
+            } catch (DecryptionException) {
+                $unreadable++;
+            }
+        }
+
+        return ['members' => $members, 'unreadable' => $unreadable];
     }
 
     /**

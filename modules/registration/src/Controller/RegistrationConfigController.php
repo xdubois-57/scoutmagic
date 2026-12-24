@@ -36,6 +36,7 @@ use Modules\Registration\Service\RegistrationException;
 use Modules\Registration\Service\RequestDecisionService;
 use Modules\Registration\Service\RequestExportService;
 use Modules\Registration\Service\RequestStatusService;
+use Modules\Registration\Service\ResemblingMemberFinder;
 use Modules\Registration\Service\SlotMath;
 use Modules\Registration\Service\SlotService;
 use Modules\Registration\Task\OpenRegistrationHandler;
@@ -116,7 +117,8 @@ class RegistrationConfigController extends AbstractController
         private JournalService $journalService,
         private SettingService $settingService,
         private RequestExportService $requestExportService,
-        private PriorityOrderService $priorityOrderService
+        private PriorityOrderService $priorityOrderService,
+        private ?ResemblingMemberFinder $resemblingMembers = null
     ) {
     }
 
@@ -795,6 +797,7 @@ class RegistrationConfigController extends AbstractController
 
         $years = $this->resolveSelectableYears($publicYear);
         $requestRows = $this->buildFilteredRequestRows($selectedYearId, $selectedYear, $statusFilter, $search);
+        [$requestRows, $unreadable] = $isPastYear ? [$requestRows, 0] : $this->markResemblances($requestRows);
         $anyPendingShown = in_array(
             RegistrationRequest::STATUS_PENDING,
             array_map(static fn(array $row) => $row['request']->status, $requestRows),
@@ -814,6 +817,8 @@ class RegistrationConfigController extends AbstractController
             'is_past_year' => $isPastYear,
 
             'request_rows' => $requestRows,
+            // Members no comparison could read (issue #2076), said once.
+            'resemblance_unreadable' => $unreadable,
             'status_filter' => $statusFilter,
             'search' => $search,
 
@@ -823,6 +828,35 @@ class RegistrationConfigController extends AbstractController
             // #843, IT-04): views/config/_decide_dialogs.html.twig.
             'decision' => $this->decisionService->dialogContext($selectedYearId, $anyPendingShown),
         ];
+    }
+
+    /**
+     * Each pending request whose child resembles an existing member marked
+     * `resembles_member` (issue #2076) — what the request's page warns
+     * about, and what the automatic acceptance leaves to a person — and the
+     * number of members whose record could not be compared. A request
+     * already decided is not compared: nothing waits on it.
+     *
+     * @param array<int, array<string, mixed>> $rows
+     * @return array{array<int, array<string, mixed>>, int}
+     */
+    private function markResemblances(array $rows): array
+    {
+        if ($this->resemblingMembers === null) {
+            return [$rows, 0];
+        }
+        $unreadable = 0;
+        foreach ($rows as $i => $row) {
+            $request = $row['request'];
+            if (!$request instanceof RegistrationRequest || $request->status !== RegistrationRequest::STATUS_PENDING) {
+                continue;
+            }
+            $check = $this->resemblingMembers->check($request);
+            $rows[$i]['resembles_member'] = $check->resembles();
+            $unreadable = max($unreadable, $check->unreadable);
+        }
+
+        return [$rows, $unreadable];
     }
 
     /**

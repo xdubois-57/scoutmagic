@@ -60,6 +60,7 @@ class RegistrationConfigControllerTest extends TestCase
     private int $baladinsId;
     private int $currentYearId;
     private int $targetYearId;
+    private EncryptionService $encryption;
     private int $pastYearId;
     private JournalRepository $journalRepository;
     private SlotCapacityRepository $slotCapacityRepository;
@@ -155,8 +156,13 @@ class RegistrationConfigControllerTest extends TestCase
             $scoutYearResolver, $this->scoutYearService, $this->requestRepository, $slotService, $sectionService,
             $editableContentService, $statusService, $decisionService, $journalService, $settingService,
             new \Modules\Registration\Service\RequestExportService(),
-            new \Modules\Registration\Service\PriorityOrderService($settingService)
+            new \Modules\Registration\Service\PriorityOrderService($settingService),
+            new \Modules\Registration\Service\ResemblingMemberFinder(
+                new \Modules\Registration\Repository\ImportedMemberRepository($this->pdo, $encryption),
+                $scoutYearResolver
+            )
         );
+        $this->encryption = $encryption;
         $this->journalRepository = new JournalRepository($this->pdo);
 
         if (session_status() === PHP_SESSION_NONE) {
@@ -1785,6 +1791,63 @@ class RegistrationConfigControllerTest extends TestCase
         $this->assertStringContainsString('Consultation seule', $body);
         $this->assertStringContainsString('Léa', $body);
         $this->assertStringContainsString('aucune action groupée possible', $body);
+    }
+
+    /**
+     * Issue #2076: a pending request whose child resembles an existing
+     * member is marked on the list, as its page warns; one that resembles
+     * nobody, or that is already decided, is not.
+     */
+    public function testTheListMarksAPendingRequestThatResemblesAMember(): void
+    {
+        $this->activeMember('Dupont', 'Léa', '2020-06-01');
+        $this->createRequest($this->targetYearId);
+        $this->createRequest($this->targetYearId, 'Noa', '2019-01-01');
+
+        $body = $this->renderPage('requests');
+
+        $this->assertSame(1, substr_count($body, 'data-resembles-member'));
+        $this->assertStringNotContainsString('data-resemblance-unknown', $body);
+    }
+
+    public function testTheListMarksNothingOnceTheRequestIsDecided(): void
+    {
+        $this->activeMember('Dupont', 'Léa', '2020-06-01');
+        $id = $this->createRequest($this->targetYearId);
+        $this->requestRepository->updateStatus($id, 'refused', new \DateTimeImmutable());
+
+        $this->assertStringNotContainsString('data-resembles-member', $this->renderPage('requests'));
+    }
+
+    /** An unreadable member is left out and said once; the readable ones are still compared. */
+    public function testTheListSaysAMemberCouldNotBeCompared(): void
+    {
+        $this->activeMember('Dupont', 'Léa', '2020-06-01');
+        $broken = $this->activeMember('Durand', 'Tom', '2015-01-01');
+        $this->pdo->prepare('UPDATE member_years SET last_name_encrypted = ? WHERE member_id = ?')
+            ->execute([str_repeat('x', 60), $broken]);
+        $this->createRequest($this->targetYearId);
+
+        $body = $this->renderPage('requests');
+
+        $this->assertSame(1, substr_count($body, 'data-resemblance-unknown'));
+        $this->assertStringContainsString("La fiche d'un membre est illisible", $body);
+        $this->assertSame(1, substr_count($body, 'data-resembles-member'));
+    }
+
+    private function activeMember(string $lastName, string $firstName, string $birthDate): int
+    {
+        $memberId = RegistrationTestHelper::insertMember($this->pdo, 'R' . $lastName . $firstName);
+        $this->pdo->prepare('INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, '
+            . 'last_name_encrypted, birth_date_encrypted, is_active) VALUES (?, ?, ?, ?, ?, 1)')->execute([
+                $memberId,
+                $this->currentYearId,
+                $this->encryption->encrypt($firstName, 'member_years.first_name'),
+                $this->encryption->encrypt($lastName, 'member_years.last_name'),
+                $this->encryption->encrypt($birthDate, 'member_years.birth_date'),
+            ]);
+
+        return $memberId;
     }
 
     public function testRequestsIgnoreAYearBeyondTarget(): void

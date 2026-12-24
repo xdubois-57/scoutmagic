@@ -1847,6 +1847,29 @@ class RegistrationRequestControllerTest extends TestCase
         $this->assertStringContainsString('data-resemblance-unknown', (string) $response->getBody());
     }
 
+    /**
+     * Issue #2076: the unreadable member is left out and said, and the
+     * members that can be read are still compared — a resembling one is
+     * still named, with the word that the site will not accept it alone.
+     */
+    public function testAnUnreadableMemberDoesNotHideAResemblingOne(): void
+    {
+        $id = $this->createRequest();
+        $this->oldMember('DESK2', 'Dupont', 'Léa', '2020-06-01');
+        $broken = $this->oldMember('DESK3', 'Durand', 'Tom', '2015-01-01');
+        $this->pdo->prepare('UPDATE member_years SET last_name_encrypted = ? WHERE member_id = ?')
+            ->execute([str_repeat('x', 60), $broken]);
+
+        $body = (string) $this->controller->show(
+            new Request('GET', "/config/inscriptions/demandes/{$id}", [], [], [], []),
+            ['id' => (string) $id]
+        )->getBody();
+
+        $this->assertStringContainsString('data-resemblance-unknown', $body);
+        $this->assertStringContainsString('data-resembling-members', $body);
+        $this->assertStringContainsString('Le site ne l', $body);
+    }
+
     /** A member whose name cannot be read cannot be compared: said in French, on both steps, and nothing linked. */
     public function testAnUnreadableMemberCannotBeLinkedAndSaysSo(): void
     {

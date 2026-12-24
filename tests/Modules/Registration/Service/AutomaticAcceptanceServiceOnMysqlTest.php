@@ -149,12 +149,18 @@ class AutomaticAcceptanceServiceOnMysqlTest extends TestCase
         $other = new RegistrationRequestRepository($this->otherSession, $this->encryption);
         $this->assertTrue($other->acquireAutoAcceptLock($this->targetYearId, $this->louveteauxId, 1));
 
-        $this->assertSame(['accepted' => 1, 'busy' => 1, 'more' => false], $this->service($this->pdo)->run());
+        $this->assertSame(
+            ['accepted' => 1, 'busy' => 1, 'more' => false, 'held' => 0, 'unreadable' => 0],
+            $this->service($this->pdo)->run()
+        );
         $this->assertSame(RegistrationRequest::STATUS_PENDING, $this->statusOf($first));
         $this->assertSame(RegistrationRequest::STATUS_ACCEPTED, $this->statusOf($second));
 
         $other->releaseAutoAcceptLock($this->targetYearId, $this->louveteauxId, 1);
-        $this->assertSame(['accepted' => 1, 'busy' => 0, 'more' => false], $this->service($this->pdo)->run());
+        $this->assertSame(
+            ['accepted' => 1, 'busy' => 0, 'more' => false, 'held' => 0, 'unreadable' => 0],
+            $this->service($this->pdo)->run()
+        );
         $this->assertSame(RegistrationRequest::STATUS_ACCEPTED, $this->statusOf($first));
     }
 
@@ -180,8 +186,8 @@ class AutomaticAcceptanceServiceOnMysqlTest extends TestCase
 
         $firstPass = $this->service($this->pdo, $hook)->run();
 
-        $this->assertSame(['accepted' => 0, 'busy' => 1, 'more' => false], $secondPass);
-        $this->assertSame(['accepted' => 2, 'busy' => 0, 'more' => false], $firstPass);
+        $this->assertSame(['accepted' => 0, 'busy' => 1, 'more' => false, 'held' => 0, 'unreadable' => 0], $secondPass);
+        $this->assertSame(['accepted' => 2, 'busy' => 0, 'more' => false, 'held' => 0, 'unreadable' => 0], $firstPass);
         foreach ($ids as $id) {
             $this->assertSame(RegistrationRequest::STATUS_ACCEPTED, $this->statusOf($id));
             $this->assertSame(1, $this->countRows('event_log', "event_type = 'registration_request_auto_accepted' "

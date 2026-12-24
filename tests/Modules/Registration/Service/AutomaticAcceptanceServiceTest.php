@@ -96,7 +96,10 @@ class AutomaticAcceptanceServiceTest extends TestCase
         RegistrationTestHelper::enableAutomaticAcceptance($this->settings, '2026-09-01', false);
         $id = $this->file('Emma', 'Vidal', self::LOU1_BIRTH, '2026-10-08 10:00:00');
 
-        $this->assertSame(['accepted' => 0, 'busy' => 0, 'more' => false], $this->service()->run());
+        $this->assertSame(
+            ['accepted' => 0, 'busy' => 0, 'more' => false, 'held' => 0, 'unreadable' => 0],
+            $this->service()->run()
+        );
         $this->assertSame(RegistrationRequest::STATUS_PENDING, $this->statusOf($id));
     }
 
@@ -145,7 +148,10 @@ class AutomaticAcceptanceServiceTest extends TestCase
 
         $outcome = $this->service()->run();
 
-        $this->assertSame(['accepted' => 6, 'busy' => 0, 'more' => false], $outcome);
+        $this->assertSame(
+            ['accepted' => 6, 'busy' => 0, 'more' => false, 'held' => 0, 'unreadable' => 0],
+            $outcome
+        );
         $this->assertSame([416, 417, 409, 418, 419, 398], $this->autoAcceptedIds());
         foreach ([416, 417, 409, 418, 419, 398] as $id) {
             $this->assertSame(RegistrationRequest::STATUS_ACCEPTED, $this->statusOf($id), "#{$id}");
@@ -164,7 +170,7 @@ class AutomaticAcceptanceServiceTest extends TestCase
             $this->assertTrue($context['automatic'] ?? false);
         }
         $this->assertSame(
-            ['accepted' => 6, 'busy' => 0, 'more' => false],
+            ['accepted' => 6, 'busy' => 0, 'more' => false, 'held' => 0, 'unreadable' => 0],
             $this->journalContexts('registration_requests_auto_accept_run')[0] ?? null
         );
     }
@@ -393,7 +399,10 @@ class AutomaticAcceptanceServiceTest extends TestCase
         $this->seedMockupDataSet();
 
         $this->assertSame(6, $this->service()->run()['accepted']);
-        $this->assertSame(['accepted' => 0, 'busy' => 0, 'more' => false], $this->service()->run());
+        $this->assertSame(
+            ['accepted' => 0, 'busy' => 0, 'more' => false, 'held' => 0, 'unreadable' => 0],
+            $this->service()->run()
+        );
 
         $this->assertCount(6, $this->autoAcceptedIds());
         $this->assertSame(6, (int) $this->pdo->query(
@@ -442,7 +451,10 @@ class AutomaticAcceptanceServiceTest extends TestCase
             }
         };
 
-        $this->assertSame(['accepted' => 0, 'busy' => 0, 'more' => false], $this->service()->run());
+        $this->assertSame(
+            ['accepted' => 0, 'busy' => 0, 'more' => false, 'held' => 0, 'unreadable' => 0],
+            $this->service()->run()
+        );
 
         $this->assertSame(RegistrationRequest::STATUS_PENDING, $this->statusOf($blocked));
         $this->assertSame(RegistrationRequest::STATUS_PENDING, $this->statusOf($other));
@@ -467,7 +479,10 @@ class AutomaticAcceptanceServiceTest extends TestCase
         $this->pdo->prepare("UPDATE registration_requests SET child_last_name_encrypted = 'corrompu' WHERE id = ?")
             ->execute([$broken]);
 
-        $this->assertSame(['accepted' => 1, 'busy' => 0, 'more' => false], $this->service()->run());
+        $this->assertSame(
+            ['accepted' => 1, 'busy' => 0, 'more' => false, 'held' => 0, 'unreadable' => 0],
+            $this->service()->run()
+        );
 
         $this->assertSame([$other], $this->autoAcceptedIds());
         $this->assertSame(RegistrationRequest::STATUS_PENDING, $this->statusOf($behind));
@@ -494,7 +509,10 @@ class AutomaticAcceptanceServiceTest extends TestCase
             }
         };
 
-        $this->assertSame(['accepted' => 1, 'busy' => 0, 'more' => false], $this->service()->run());
+        $this->assertSame(
+            ['accepted' => 1, 'busy' => 0, 'more' => false, 'held' => 0, 'unreadable' => 0],
+            $this->service()->run()
+        );
 
         $this->assertSame(RegistrationRequest::STATUS_PENDING, $this->statusOf($current));
         $this->assertSame(RegistrationRequest::STATUS_ACCEPTED, $this->statusOf($target));
@@ -522,7 +540,10 @@ class AutomaticAcceptanceServiceTest extends TestCase
             }
         };
 
-        $this->assertSame(['accepted' => 1, 'busy' => 0, 'more' => false], $this->service()->run());
+        $this->assertSame(
+            ['accepted' => 1, 'busy' => 0, 'more' => false, 'held' => 0, 'unreadable' => 0],
+            $this->service()->run()
+        );
 
         $this->assertSame(RegistrationRequest::STATUS_PENDING, $this->statusOf($first));
         $this->assertSame(RegistrationRequest::STATUS_PENDING, $this->statusOf($second));
@@ -676,6 +697,75 @@ class AutomaticAcceptanceServiceTest extends TestCase
             . 'WHERE registration_request_id = ?')->execute([$id, $created]);
 
         return $id;
+    }
+
+    /**
+     * Issue #2076: a request whose child resembles an existing member is
+     * left to a person — passed over like one whose child was already
+     * refused, so the request behind it is still accepted — and the pass's
+     * report says how many.
+     */
+    public function testARequestResemblingAMemberIsLeftToAPersonAndTheNextOneIsAccepted(): void
+    {
+        $this->member('Emma', 'Vidal', self::LOU1_BIRTH);
+        $resembling = $this->file('Emma', 'Vidal', self::LOU1_BIRTH, '2026-10-01 10:00:00');
+        $behind = $this->file('Sofia', 'Claes', self::LOU1_BIRTH, '2026-10-02 10:00:00');
+
+        $outcome = $this->service()->run();
+
+        $this->assertSame(1, $outcome['accepted']);
+        $this->assertSame(1, $outcome['held']);
+        $this->assertSame(0, $outcome['unreadable']);
+        $this->assertSame(RegistrationRequest::STATUS_PENDING, $this->statusOf($resembling));
+        $this->assertSame(RegistrationRequest::STATUS_ACCEPTED, $this->statusOf($behind));
+        $this->assertSame($outcome, $this->journalContexts('registration_requests_auto_accept_run')[0] ?? null);
+
+        // Held again at the next pass, and reported again: nothing else to take.
+        $again = $this->service()->run();
+        $this->assertSame(0, $again['accepted']);
+        $this->assertSame(1, $again['held']);
+        $this->assertSame(RegistrationRequest::STATUS_PENDING, $this->statusOf($resembling));
+    }
+
+    /**
+     * A member whose record cannot be read is left out of the comparison and
+     * counted (the maintainer's decision on #2076): it neither stops the
+     * pass nor goes unsaid, and a resembling request is still held.
+     */
+    public function testAnUnreadableMemberIsLeftOutAndCountedNotABlock(): void
+    {
+        $this->member('Emma', 'Vidal', self::LOU1_BIRTH);
+        $broken = $this->member('Tom', 'Durand', '2015-01-01');
+        $this->pdo->prepare('UPDATE member_years SET last_name_encrypted = ? WHERE member_id = ?')
+            ->execute([str_repeat('x', 60), $broken]);
+        $resembling = $this->file('Emma', 'Vidal', self::LOU1_BIRTH, '2026-10-01 10:00:00');
+        $other = $this->file('Sofia', 'Claes', self::LOU1_BIRTH, '2026-10-02 10:00:00');
+
+        $outcome = $this->service()->run();
+
+        $this->assertSame(['accepted' => 1, 'held' => 1, 'unreadable' => 1], array_intersect_key(
+            $outcome,
+            ['accepted' => 0, 'held' => 0, 'unreadable' => 0]
+        ));
+        $this->assertSame(RegistrationRequest::STATUS_PENDING, $this->statusOf($resembling));
+        $this->assertSame(RegistrationRequest::STATUS_ACCEPTED, $this->statusOf($other));
+        $this->assertSame($outcome, $this->journalContexts('registration_requests_auto_accept_run')[0] ?? null);
+    }
+
+    /** An active member of the current scout year, with a birth date: someone a child may resemble. */
+    private function member(string $firstName, string $lastName, string $birthDate): int
+    {
+        $memberId = RegistrationTestHelper::insertMember($this->pdo, 'R' . (++$this->memberSeq));
+        $this->pdo->prepare('INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, '
+            . 'last_name_encrypted, birth_date_encrypted, is_active) VALUES (?, ?, ?, ?, ?, 1)')->execute([
+                $memberId,
+                $this->publicYearId,
+                $this->encryption->encrypt($firstName, 'member_years.first_name'),
+                $this->encryption->encrypt($lastName, 'member_years.last_name'),
+                $this->encryption->encrypt($birthDate, 'member_years.birth_date'),
+            ]);
+
+        return $memberId;
     }
 
     /** A member enrolled, active, in the current scout year: a sibling still in the unit. */

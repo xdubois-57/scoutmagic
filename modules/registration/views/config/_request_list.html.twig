@@ -64,6 +64,9 @@
             </span>
         </div>
 
+        {% if resemblance_unreadable > 0 %}
+            <p class="alert alert-warning small" data-resemblance-unknown>{% if resemblance_unreadable > 1 %}Les fiches de {{ resemblance_unreadable }} membres sont illisibles : les demandes en attente n'ont pas été comparées à ces membres.{% else %}La fiche d'un membre est illisible : les demandes en attente n'ont pas été comparées à ce membre.{% endif %}</p>
+        {% endif %}
         <div class="table-responsive">
             <table class="table table-sm align-middle">
                 <thead>
@@ -88,6 +91,9 @@
                                 <a href="/config/inscriptions/demandes/{{ r.id }}">{{ r.childFirstName }} {{ r.childLastName }}</a>
                                 {% if recommendation and recommendation.duplicateOfRequestId %}
                                     <div><span class="badge text-bg-warning">Doublon possible de #{{ recommendation.duplicateOfRequestId }}</span></div>
+                                {% endif %}
+                                {% if row.resembles_member ?? false %}
+                                    <div><span class="badge text-bg-warning" data-resembles-member>Ressemble à un membre existant</span></div>
                                 {% endif %}
                             </td>
                             <td>{{ row.slot_label }}</td>

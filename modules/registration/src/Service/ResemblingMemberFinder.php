@@ -35,7 +35,12 @@ use Modules\Registration\Repository\RegistrationRequest;
  * member, or before the form refused that spelling.
  *
  * **Against whom.** The active members of the current public year and of
- * the request's own, as the refusal does.
+ * the request's own, as the refusal does — those whose record can be read:
+ * the others are counted (ResemblanceCheck::$unreadable) and said.
+ *
+ * **Who asks.** The request's page and the list of requests, which show
+ * it, and the automatic acceptance, which leaves a request that resembles
+ * a member to a person (issue #2076).
  */
 class ResemblingMemberFinder
 {
@@ -45,20 +50,36 @@ class ResemblingMemberFinder
     ) {
     }
 
-    /** @return list<ImportedMember> each member once */
-    public function find(RegistrationRequest $request): array
+    /**
+     * Active members of each compared year, read once per finder: the list
+     * of requests and a pass of the automatic acceptance compare many
+     * requests against the same members (issue #2076).
+     *
+     * @var array<int, array{members: list<ImportedMember>, unreadable: int}>
+     */
+    private array $byYear = [];
+
+    /**
+     * The members the request's child resembles, and how many could not be
+     * compared (issue #2076): an unreadable record is left out and counted,
+     * never a reason to compare nobody.
+     */
+    public function check(RegistrationRequest $request): ResemblanceCheck
     {
         $publicYearId = (int) $this->scoutYearResolver->getCurrentPublicYear()['id'];
         $found = [];
+        $unreadable = 0;
         foreach (array_unique([$publicYearId, $request->scoutYearId]) as $scoutYearId) {
-            foreach ($this->members->findActiveForYear($scoutYearId) as $member) {
+            $year = $this->byYear[$scoutYearId] ??= $this->members->findReadableActiveForYear($scoutYearId);
+            $unreadable += $year['unreadable'];
+            foreach ($year['members'] as $member) {
                 if (!isset($found[$member->memberId]) && $this->resembles($request, $member)) {
                     $found[$member->memberId] = $member;
                 }
             }
         }
 
-        return array_values($found);
+        return new ResemblanceCheck(array_values($found), $unreadable);
     }
 
     private function resembles(RegistrationRequest $request, ImportedMember $member): bool

@@ -42,17 +42,18 @@
                 {% if earlier_refusal %}
                     <p class="small mb-3" data-earlier-refusal>Une demande précédente pour cet enfant a été refusée{% if earlier_refusal.at %} le {{ earlier_refusal.at|date_fr }}{% endif %} : cette demande n'est pas acceptée automatiquement, elle attend une décision.</p>
                 {% endif %}
-                {% if resembling_members is null %}
-                    <p class="alert alert-warning small mb-3" data-resemblance-unknown>Le site n'a pas pu vérifier si cet enfant ressemble à un membre existant : la fiche d'un membre est illisible. Vérifiez-le vous-même avant d'accepter ou de lier la demande.</p>
-                {% elseif resembling_members is not empty %}
+                {% if resemblance and resemblance.unreadable > 0 %}
+                    <p class="alert alert-warning small mb-3" data-resemblance-unknown>{% if resemblance.unreadable > 1 %}Les fiches de {{ resemblance.unreadable }} membres sont illisibles : cet enfant n'a pas été comparé à ces membres.{% else %}La fiche d'un membre est illisible : cet enfant n'a pas été comparé à ce membre.{% endif %} Vérifiez vous-même qu'il ne s'agit pas du même enfant avant d'accepter ou de lier la demande.</p>
+                {% endif %}
+                {% if resemblance and resemblance.resembles %}
                     <div class="alert alert-warning small mb-3" data-resembling-members>
-                        <strong>{% if resembling_members|length > 1 %}Cet enfant ressemble à des membres existants{% else %}Cet enfant ressemble à un membre existant{% endif %}&nbsp;:</strong>
+                        <strong>{% if resemblance.members|length > 1 %}Cet enfant ressemble à des membres existants{% else %}Cet enfant ressemble à un membre existant{% endif %}&nbsp;:</strong>
                         <ul class="mb-1 ps-3">
-                            {% for member in resembling_members %}
+                            {% for member in resemblance.members %}
                                 <li><a href="/members/{{ member.memberYearId }}">{{ member.firstName|normalize_name }} {{ member.lastName|normalize_name }}</a>, né·e le {{ member.birthDate|french_date }}</li>
                             {% endfor %}
                         </ul>
-                        S'il s'agit du même enfant, une nouvelle demande n'est pas nécessaire. Vérifiez qui l'a déposée avant de l'accepter ou de la lier.
+                        S'il s'agit du même enfant, une nouvelle demande n'est pas nécessaire. Vérifiez qui l'a déposée avant de l'accepter ou de la lier. Le site ne l'accepte pas automatiquement : elle attend votre décision.
                     </div>
                 {% endif %}
                 {% if not decidable %}
