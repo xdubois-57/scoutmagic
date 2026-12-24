@@ -515,6 +515,90 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                 my $kept = join "", $inner =~ /($media)/g;
                 return $open . $m . $kept . $close;
             };
+            # Issue #2045 (the reviewer of #2070; chosen by the maintainer):
+            # GitHub shows the contents of code as text, so a tag named in
+            # code is no element, and the rules below, which since #2045
+            # hide an unclosed element to the end of the text, would take a
+            # report that quotes one with them. So code is set aside before
+            # these three rules and put back after them, and only code that
+            # cannot be HTML: a fence at the start of a line after a blank
+            # line (or the start of the text), to its closing fence or the
+            # end, and an inline code span on the lines of a paragraph before
+            # any line that starts with a tag (which may open an HTML block,
+            # where backticks are plain text). A tag, an escape and an
+            # autolink are read whole before a backtick, as GitHub reads them.
+            # Not set aside at all when the text holds an element whose
+            # contents HTML reads raw (pre, textarea, script, style...), a
+            # comment or a declaration, or the characters used as the
+            # placeholder: then the rules read code too, as before.
+            my @code;
+            my $keep = sub { push @code, $_[0]; return "\x{E000}" . $#code . "\x{E001}" };
+            my $tagged = qr/\A(?:[ \t]*(?:>|[*+-]|\d{1,9}[.)])(?=[ \t]|$))*[ \t]*</;
+            my $whole = qr/<\/?[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>|<[A-Za-z][A-Za-z0-9.+-]{1,31}:[^\s<>]*>/;
+            my $spans = sub {
+                my ($text) = @_;
+                my $out = "";
+                pos($text) = 0;
+                while (pos($text) < length $text) {
+                    if ($text =~ /\G(\\.|$whole)/gcs) {
+                        $out .= $1;
+                    } elsif ($text =~ /\G(`+)/gc) {
+                        my ($run, $from) = ($1, pos($text));
+                        my $n = length $run;
+                        if ($text =~ /\G(.*?(?<!`)`{$n}(?!`))/gcs) {
+                            $out .= $keep->($run . $1);
+                        } else {
+                            pos($text) = $from;
+                            $out .= $run;
+                        }
+                    } else {
+                        $text =~ /\G([^\\<`]+|.)/gcs;
+                        $out .= $1;
+                    }
+                }
+                return $out;
+            };
+            my $raw = qr/<(?:pre|textarea|script|style|xmp|plaintext|listing|noembed|noframes|iframe|noscript)/i;
+            $raw = qr/$raw(?=[\s\/>])/;
+            unless (/[\x{E000}\x{E001}]|$raw|<[!?]/) {
+                my ($out, $after_blank, $fence, $block, $para) = ("", 1, undef, "", "");
+                my $flush = sub {
+                    return if $para eq "";
+                    my @lines = split /(?<=\n)/, $para;
+                    my $i = 0;
+                    $i++ while $i < @lines && $lines[$i] !~ $tagged;
+                    $out .= $spans->(join "", @lines[0 .. $i - 1]) if $i > 0;
+                    $out .= join "", @lines[$i .. $#lines] if $i <= $#lines;
+                    $para = "";
+                };
+                for my $line (split /(?<=\n)/, $_) {
+                    if (defined $fence) {
+                        $block .= $line;
+                        my ($fch, $flen) = (substr($fence, 0, 1), length $fence);
+                        next unless $line =~ /\A {0,3}\Q$fch\E{$flen,}[ \t]*\r?\n?\z/;
+                        (my $body = $block) =~ s/(\r?\n)\z//;
+                        $out .= $keep->($body) . ($1 // "");
+                        ($fence, $block, $after_blank) = (undef, "", 1);
+                        next;
+                    }
+                    if ($after_blank && $line =~ /\A {0,3}(`{3,}(?=[^`]*\z)|~{3,})/) {
+                        $flush->();
+                        ($fence, $block) = ($1, $line);
+                        next;
+                    }
+                    if ($line =~ /\A[ \t]*\r?\n?\z/) {
+                        $flush->();
+                        $out .= $line;
+                        $after_blank = 1;
+                        next;
+                    }
+                    $para .= $line;
+                    $after_blank = 0;
+                }
+                $flush->();
+                $out .= $keep->($block) if defined $fence;
+                $_ = $out;
+            }
             # The parentheses a ruby annotation is given by convention carry no
             # sentence: a lone bracket stays, anything longer goes. HTML lets
             # `</rp>` go when an `<rt>`, another `<rp>` or `</ruby>` follows: the
@@ -522,15 +606,15 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # tag may carry a trailing solidus (`</video/>`), which browsers accept.
             # The text is read tag by tag: a nested tag is taken whole, quoted
             # values included, so a `<rt ` inside a title is not a boundary.
-            # Issue #2045: an element nobody closes ends with its block, as the
-            # paragraph or the HTML block around it closes it — at the next
-            # blank line, or at the end of the text. Until then it hides, so a
-            # `<rp>` or a `<video>` left open is hidden to there, not kept whole.
-            my $block_end = qr/(?=\r?\n[ \t]*\r?\n|\z)/;
+            # Issue #2045: an element nobody closes stays open, as HTML reads
+            # it, across blank lines and to the end of the text (an ancestor
+            # closing it first is not looked for: the end is the safe reading).
+            # So a `<rp>` or a `<video>` left open is hidden to there.
+            my $block_end = qr/\z/;
             my $stop = qr/<rt[\s\/>]|<rp[\s\/>]|<\/ruby[\s\/]*>/i;
             # Two passes, so that an element closed further on is hidden to its
-            # real end, a blank line inside it included: the closing tag or
-            # the stop first, then the end of the block for what is still open.
+            # real end and no further: the closing tag or the stop first, then
+            # the end of the text for what is still open.
             for my $end (qr/<\/rp[\s\/]*>|(?=$stop)/i, qr/<\/rp[\s\/]*>|(?=$stop)|$block_end/i) {
                 s{(<rp(?=[\s\/>])$attrs>)((?:(?!$stop)(?:<\/?[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>|.))*?)($end)}{
                     my ($all, $open, $inner, $close) = ($&, $1, $2, $3);
@@ -542,6 +626,9 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # `<rp>`, a nested tag is read whole, so a quoted `</video>` is no boundary.
             s{(<(video|audio)(?=[\s\/>])$attrs>)((?:<\/?[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>|.)*?)(<\/\2[\s\/]*>)}{$hidden->($1, $3, $4)}gise;
             s{(<(video|audio)(?=[\s\/>])$attrs>)((?:<\/?[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>|.)*?)(<\/\2[\s\/]*>|$block_end)}{$hidden->($1, $3, $4)}gise;
+            # The code set aside above goes back; what an open element hid
+            # went with it, behind the marker.
+            s{\x{E000}(\d+)\x{E001}}{$code[$1]}g;
         }
         # Text nested in <sub>, <sup> or <small> shrinks at every level until
         # nobody can read it: only the outermost level is kept.

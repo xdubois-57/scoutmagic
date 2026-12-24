@@ -472,24 +472,28 @@ write. Its judgement lives in `.claude/skills/triage/SKILL.md`, reviewed
 like code, and the workflow fetches that file from `main` rather than from
 a working copy it does not have.
 
-**No re-triage once the maintainer has moved the ticket** (issue #2045).
-A reopening or a reporter's answer on an issue already moved on Project #1
-(to Ready or further) posts no new verdict: `scripts/triage-project-gate.sh`
-reads the issue's timeline with the repository token, and a Status change
-by anyone but the Project's own automation stops the job before any label
-changes. Otherwise a reporter could comment, close and reopen, and the
-verdict that rephrased their comment, posted as `github-actions[bot]`, would
-reach the backlog agent as trusted text. The gate is asked again just before
+**No second verdict once the maintainer has moved the ticket** (issue
+#2045). A reopening or a reporter's answer on an issue that already has a
+verdict and was moved on Project #1 (to Ready or further) posts no new
+verdict: `scripts/triage-project-gate.sh` reads the issue's timeline with
+the repository token, and a Status change by anyone but the Project's own
+automation, after a `triage:done` the bot applied, stops the job before
+any label changes. Otherwise a reporter could comment, close and reopen,
+and the verdict that rephrased their comment, posted as
+`github-actions[bot]`, would reach the backlog agent as trusted text. The
+first verdict of a ticket is never held back: the maintainer often moves a
+ticket while it is being written (24 of the 60 latest tickets), and it
+reads the text the maintainer accepts. The gate is asked again just before
 a verdict is posted, in `issue-triage.yml` and in the nightly
-`issue-backlog-scan.yml`, which retries what a triage left pending: a move
-made while the agent works withholds the verdict too, and the ticket loses
-`triage:pending`. Two limits remain. A move in the seconds between that last
-check and the post is not seen. And the gate reads what the job's token
-shows of the timeline: when it shows no Project event at all, the gate
-cannot tell, says so as a warning on the run, and lets the triage run as
-before. The skill also takes only the
-reporter's and the maintainer's words as evidence; any other comment is
-named, never rephrased.
+`issue-backlog-scan.yml`: a move made while a second verdict is written
+withholds it too, and the ticket loses `triage:pending`. When the timeline
+shows no Project event at all, the gate cannot see the moves: it then
+triages no ticket that already has a verdict, and says so as a warning on
+the run. Two limits remain: a move in the seconds between that last check
+and the post is not seen, and any Status change counts, whichever project
+made it (the events name none; this repository has one). The skill also
+takes only the reporter's and the maintainer's words as evidence; any
+other comment is named, never rephrased.
 
 **The model decides; the workflow writes.** `issues: write` is
 repository-wide — GitHub has no issue-scoped token — so while the agent
@@ -965,22 +969,26 @@ review is a check people learn to skip.
 2026). The action trades `id-token: write` for the Claude GitHub App's own
 token and gives that to the agent, so `pull-requests: read` bounds nothing
 the agent does: on run 51238377996 (#2012) a granted `gh pr comment`
-posted as `claude[bot]`, where this file had said it would get a 403. Both
-jobs now pass a `--disallowedTools` list modelled on the triage's — every
-GitHub write but the action's inline-comment tool (`gh pr comment`,
-`gh pr review`, `gh api`), `gh auth`, `git fetch` and `git push` (the
-checkout is a full clone), `git diff --no-index`, Write, Edit, WebFetch,
-WebSearch, and reading /proc, Claude's settings and the runner's temporary
-directory. The shell utilities that print a file or a variable (`cat`,
-`jq`, `grep`, `head`, `tail`, `sort`, `uniq`, `find`, `echo`, `printf`) are
-no longer granted, since `Read`, `Grep` and `Glob` do that reading where the
-permission engine checks the path; `ls` and `wc` stay. A pipe or a `;`
-between granted commands does run: the engine checks each part, which the
-prompt now says. `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` strips the Anthropic
-credentials from every command the agents run, in a bubblewrap sandbox
-installed before each of them; it does not remove the GitHub token `gh`
-reads, which is why nothing granted prints the environment. The summary
-the code-review skill posts when it finds nothing is refused with the rest;
+posted as `claude[bot]`, where this file had said it would get a 403. A
+first fix narrowed the shell commands granted; the review of #2070 then
+found each remaining one reaching further than its name —
+`wc --files0-from=/proc/self/environ` printed the environment,
+`gh pr view --jq env` the App token, `git diff /dev/null <path>` a file
+outside the checkout, `git log --output=.git/config` rewrote git's
+configuration and with it what the next `git diff` ran — and a permission
+rule matches a command's prefix, not what its flags do. So **the reviewers
+have no shell** (the maintainer's choice over a longer deny list): `Bash`
+is denied whole, and a step before each agent, in which no agent runs,
+writes into `.pr-review/` what they used it for — the diff, the changed
+paths, the commits, the head sha, the pull request and its inline
+comments. They read those and the repository with `Read`, `Grep` and
+`Glob`, and post only through the action's inline-comment tool. Also
+denied: Write, Edit, WebFetch, WebSearch, and reading /proc, Claude's
+settings and the runner's temporary directory. The allowlists are compared
+whole by `ClaudeReviewIsVerifiableTest`, so any grant added later fails
+there. `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` stays, with bubblewrap installed
+for it, for the hooks that still start processes. The summary the
+code-review skill posts when it finds nothing is a refused `gh pr comment`;
 the status job writes that verdict. A pull request that edits
 `claude-review.yml` is not reviewed (the action skips it), so the first run
 that shows these limits at work is the one on the next pull request.

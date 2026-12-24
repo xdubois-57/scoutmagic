@@ -687,25 +687,26 @@ sur deux lignes</video>'
 expect "<video controls>${M}<source></video>" '<video controls><source src="/a.mp4">texte</video>'
 expect "<video controls>${M}<source></video>" '<video controls><source src="/a.mp4"></video>'
 expect '<video src="/v.mp4"></video>' '<video src="/v.mp4"></video>'
-# Issue #2045: an element left open ends with its block — the next blank
-# line or the end of the text — and hides until there, as the paragraph that
-# closes it would. What follows the blank line is a new block and stays.
+# Issue #2045: an element left open stays open, as HTML reads it, across a
+# blank line and to the end of the text, and hides until there (the reviewer
+# of #2070: the paragraph after a blank line went into it).
 expect "<ruby>x<rp>${M}" '<ruby>x<rp>consigne cachée'
-expect "a <rp>${M}
-
-après" 'a <rp>consigne
+expect "a <rp>${M}" 'a <rp>consigne
 suite
 
 après'
 expect "<video src=\"/v.mp4\">${M}" '<video src="/v.mp4">consigne cachée'
-expect "<audio>${M}
-
-visible" '<audio>consigne
+expect "<audio>${M}" '<audio>consigne
 
 visible'
-expect "<audio>${M}"$'\r\n\r\n'"visible" "<audio>consigne"$'\r\n\r\n'"visible"
-# A closing tag before the blank line still ends it there, and an element
-# with nothing in it is left as it is, closed or not.
+expect "<audio>${M}" "<audio>consigne"$'\r\n\r\n'"visible"
+expect "<div><ruby>x<rp>${M}" '<div><ruby>x<rp>
+
+TEXTE
+
+</div>'
+# A closing tag still ends it there, and an element with nothing in it is
+# left as it is, closed or not.
 expect "<video controls>${M}</video>
 
 suite" '<video controls>texte</video>
@@ -723,6 +724,47 @@ expect "<ruby>x<rp>${M}</rp><rt>y</rt></ruby>" '<ruby>x<rp>
 
 consigne</rp><rt>y</rt></ruby>'
 expect "<ruby>x<rp>${M}<rt>y</rt></ruby>" "<ruby>x<rp>"$'\r\n\r\n'"consigne<rt>y</rt></ruby>"
+# Code is shown as text by GitHub, so a tag named in it is no element and
+# what follows stays (the reviewer of #2070; #2045 lost its own text so):
+# an inline code span, a fenced block, closed or left open.
+quoted='The page uses a `<video>` tag and then the layout breaks'
+expect "${quoted}" "${quoted}"
+expect '``a <rp>b`` et la suite' '``a <rp>b`` et la suite'
+expect 'Voir :
+
+```html
+<video src="a.mp4">
+```
+
+La phrase d'"'"'après.' 'Voir :
+
+```html
+<video src="a.mp4">
+```
+
+La phrase d'"'"'après.'
+expect $'~~~\r\n<audio>\r\n~~~\r\nsuite' $'~~~\r\n<audio>\r\n~~~\r\nsuite'
+expect $'```\n<video>\nsans fin' $'```\n<video>\nsans fin'
+# But what only looks like code is read: a backtick inside a tag, a span
+# that never closes, an escaped backtick, a fence that interrupts a
+# paragraph, a paragraph that a tag may turn into an HTML block, and any
+# text holding an element whose contents HTML reads raw.
+expect "<b title=\"\`\">x</b> <video>${M}" '<b title="`">x</b> <video>texte`'
+expect "\\\`<video>${M}" '\`<video>texte`'
+expect "x \`\`<video>${M}" 'x ``<video>texte`'
+expect "texte
+\`\`\`
+<video>${M}" 'texte
+```
+<video>consigne'
+expect "<div>
+\`<video>${M}" '<div>
+`<video>consigne`'
+expect "<pre>
+\`<video>${M}" '<pre>
+`<video>consigne`'
+# A text holding the placeholder characters is read whole, as before.
+expect $'\xee\x80\x80'"\`<video>${M}" $'\xee\x80\x80''`<video>a`'
 expect '<ruby>x<rp>(' '<ruby>x<rp>('
 # A closing tag with a trailing solidus still closes the element.
 expect "<video src=\"/v.mp4\">${M}</video/>" '<video src="/v.mp4">texte</video/>'
