@@ -1094,6 +1094,7 @@ $settingService->register(
     false,
     116
 );
+\Core\Maintenance\Task\InstallUpdateHandler::registerIntegrityRefusalSetting($settingService);
 $settingService->register(
     'update_dependencies_changed',
     '0',

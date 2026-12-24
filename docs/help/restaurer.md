@@ -38,8 +38,7 @@ bougent pas. La phrase sous la liste le rappelle.
 
 Pour une archive venue d'ailleurs, choisissez « Depuis un fichier
 téléversé » : le champ du mot de passe apparaît alors. C'est celui que
-vous avez noté en téléchargeant l'archive. Un gros fichier s'envoie
-automatiquement par morceaux, et une barre montre la part déjà envoyée.
+vous avez noté en téléchargeant l'archive. Une barre montre l'envoi.
 
 L'archive est ensuite vérifiée avec ce mot de passe, avant que rien ne
 commence. S'il est faux, le site le dit aussitôt, supprime le fichier
@@ -71,7 +70,8 @@ lui-même.
 ## Ce qui reste celui d'aujourd'hui
 
 La liste des sauvegardes, le journal et la destination hors site ne
-reviennent pas en arrière. Un envoi hors site en cours est interrompu,
+reviennent pas en arrière, ni les bibliothèques, le schéma et la
+documentation, absents d'une sauvegarde ordinaire. Un envoi hors site en cours est interrompu,
 et les tâches planifiées repartent de zéro.
 
 ## Avant de confirmer

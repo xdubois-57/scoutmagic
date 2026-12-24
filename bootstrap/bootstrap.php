@@ -294,8 +294,11 @@ function bootstrapSelectLayout(string $docRoot, callable $writableProbe): array
  * Picking assets[0] unconditionally downloaded bootstrap.php itself and
  * failed the ZIP-magic-byte check downstream.
  *
+ * `digest` is the SHA-256 GitHub publishes for the asset (#2044), read
+ * from the API and not from the archive; a zipball has none.
+ *
  * @param array<string, mixed> $release
- * @return array{url: string, size: int, source: 'asset'|'zipball'}
+ * @return array{url: string, size: int, source: 'asset'|'zipball', digest: ?string}
  */
 function bootstrapResolveArchiveUrl(array $release): array
 {
@@ -307,12 +310,13 @@ function bootstrapResolveArchiveUrl(array $release): array
                 'url' => (string) $asset['browser_download_url'],
                 'size' => (int) ($asset['size'] ?? 0),
                 'source' => 'asset',
+                'digest' => bootstrapAssetDigest($asset),
             ];
         }
     }
 
     if (!empty($release['zipball_url'])) {
-        return ['url' => (string) $release['zipball_url'], 'size' => 0, 'source' => 'zipball'];
+        return ['url' => (string) $release['zipball_url'], 'size' => 0, 'source' => 'zipball', 'digest' => null];
     }
 
     throw new RuntimeException("Impossible de déterminer l'URL de l'archive de la dernière version publiée.");
@@ -1263,6 +1267,39 @@ function bootstrapRequireVerifiedHttps(array $state): void
 }
 
 /**
+ * The `sha256:` digest of a release asset as lowercase hex, or null for
+ * any other shape — the same reading as
+ * Core\Maintenance\GitHubReleaseClient::digestOfAsset(), which this
+ * standalone file cannot load.
+ *
+ * @param mixed $asset
+ */
+function bootstrapAssetDigest($asset): ?string
+{
+    $digest = is_array($asset) ? ($asset['digest'] ?? null) : null;
+    if (is_string($digest) && preg_match('/^sha256:([0-9a-fA-F]{64})$/', $digest, $m) === 1) {
+        return strtolower($m[1]);
+    }
+
+    return null;
+}
+
+/**
+ * The downloaded archive against the digest GitHub published for it
+ * (#2044): whoever replaces the archive does not replace that digest.
+ */
+function bootstrapAssertArchiveDigest(string $artifactPath, ?string $expected): void
+{
+    $actual = @hash_file('sha256', $artifactPath);
+    if ($expected === null || $actual === false || !hash_equals($expected, $actual)) {
+        throw new RuntimeException(
+            "L'archive téléchargée ne correspond pas à l'empreinte que GitHub publie pour cette version : "
+            . "rien n'a été installé. Réessayez plus tard ; si le refus persiste, signalez-le au mainteneur."
+        );
+    }
+}
+
+/**
  * @param array<string, mixed> $state
  * @return array<string, mixed>
  */
@@ -1277,6 +1314,12 @@ function bootstrapStepResolve(string $docRoot, array $state, ?callable $httpGet 
         ? bootstrapFetchReleaseByVersion($httpGet, $wanted)
         : bootstrapFetchLatestRelease($httpGet);
     $archive = bootstrapResolveArchiveUrl($release);
+    if ($archive['digest'] === null) {
+        throw new RuntimeException(
+            "GitHub ne publie aucune empreinte pour l'archive de cette version : elle ne peut pas être vérifiée, "
+            . "rien n'a été installé."
+        );
+    }
 
     $installTarget = $state['layout'] === 'A' ? $state['layout_parent'] : $docRoot;
     $diskCheck = bootstrapCheckDiskSpace($installTarget, $archive['size']);
@@ -1288,6 +1331,7 @@ function bootstrapStepResolve(string $docRoot, array $state, ?callable $httpGet 
     $state['archive_url'] = $archive['url'];
     $state['archive_size'] = $archive['size'];
     $state['source_type'] = $archive['source'];
+    $state['archive_digest'] = $archive['digest'];
     $state['disk_check'] = $diskCheck;
     $state['label'] = $wanted !== '' ? 'Résolution de la version ' . $wanted : 'Résolution de la dernière version';
     $state['percent'] = 100;
@@ -1316,6 +1360,16 @@ function bootstrapStepDownload(string $docRoot, array $state): array
     $header = (string) @file_get_contents($artifactPath, false, null, 0, 2);
     if (filesize($artifactPath) < 4 || $header !== 'PK') {
         throw new RuntimeException("Le fichier téléchargé n'est pas une archive ZIP valide.");
+    }
+    try {
+        bootstrapAssertArchiveDigest(
+            $artifactPath,
+            isset($state['archive_digest']) ? (string) $state['archive_digest'] : null
+        );
+    } catch (RuntimeException $refused) {
+        // Nothing of a refused archive stays on the server.
+        bootstrapRemoveDirectory($tempDir);
+        throw $refused;
     }
 
     $state['temp_dir'] = $tempDir;

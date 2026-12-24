@@ -74,6 +74,7 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
         $settings->register('update_github_repo', '', 'text', 'Repo', 'Fixture.');
         $settings->set('update_github_owner', 'owner');
         $settings->set('update_github_repo', 'repo');
+        InstallUpdateHandler::registerIntegrityRefusalSetting($settings);
     }
 
     protected function tearDown(): void
@@ -173,6 +174,7 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
         $oneShot = $this->row('tache_ponctuelle', null, 'pending', $due);
 
         $failingDownload = new class extends InstallUpdateHandler {
+            use \Tests\Support\PublishesTheDownloadedDigest;
             protected function attemptDownload(string $url, string $destPath): array
             {
                 // Fetched before the safety copy since #1884: the failure that
@@ -220,6 +222,7 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
         $chain = $this->row('tache_recurrente', 'auto', 'pending', $due);
 
         $announcedRelease = new class extends InstallUpdateHandler {
+            use \Tests\Support\PublishesTheDownloadedDigest;
             protected function attemptDownload(string $url, string $destPath): array
             {
                 $zip = new \ZipArchive();
@@ -282,9 +285,17 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
     public function testACompletedDevelopmentInstallOfTheHeadQueuesNothingMore(): void
     {
         $this->devChannelSettings();
+        $settings = new SettingService(new SettingRepository($this->pdo()));
+        $settings->setInternal(InstallUpdateHandler::INTEGRITY_REFUSAL_SETTING, '{"version":"dev-0000000"}');
         $completed = $this->installDevBuild('aaaaaaa1111111111111111111111111111111111', 'aaaaaaa1111111111111111111111111111111111');
 
         $this->assertSame('completed', $completed);
+        $this->assertSame(
+            '',
+            (string) (new SettingService(new SettingRepository($this->pdo())))
+                ->get(InstallUpdateHandler::INTEGRITY_REFUSAL_SETTING),
+            'an install that succeeds clears the attention point of an earlier refusal (issue #2044)'
+        );
         $this->assertSame([], array_filter(
             $this->liveRows(),
             static fn (array $row): bool => $row[0] === 'install_update'
@@ -318,6 +329,7 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
         $this->row('install_update', 'push_install', 'pending', $due, (string) json_encode($payload));
 
         $handler = new class extends InstallUpdateHandler {
+            use \Tests\Support\PublishesTheDownloadedDigest;
             protected function attemptDownload(string $url, string $destPath): array
             {
                 $zip = new \ZipArchive();
@@ -455,6 +467,7 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
         ]));
 
         $handler = new class ($versionTo, $head) extends InstallUpdateHandler {
+            use \Tests\Support\PublishesTheDownloadedDigest;
             public function __construct(private string $versionTo, private ?string $head)
             {
             }
@@ -509,6 +522,7 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
         $this->row('install_update', null, 'pending', $due, $this->installPayload($historyId));
 
         $olderRelease = new class extends InstallUpdateHandler {
+            use \Tests\Support\PublishesTheDownloadedDigest;
             protected function attemptDownload(string $url, string $destPath): array
             {
                 $zip = new \ZipArchive();
@@ -539,6 +553,9 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
         $line = $this->journalLine('update_failed');
         $this->assertSame('security', $line['level'], 'the refusal survives: nothing restored the database');
         $this->assertSame('1.0.5', json_decode((string) $line['context'], true)['archive_version']);
+        $fact = json_decode((string) (new SettingService(new SettingRepository($this->pdo())))
+            ->get(InstallUpdateHandler::INTEGRITY_REFUSAL_SETTING), true);
+        $this->assertSame('1.1.0', $fact['version'] ?? null, 'a refusal after the backup leaves its attention point');
     }
 
     // ── fixture ───────────────────────────────────────────────────────

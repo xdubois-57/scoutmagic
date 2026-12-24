@@ -229,6 +229,9 @@ $cronSettingRepository->updateValue(null, 'cron_last_run', (string) time());
 // What THIS PHP can execute (#700) is measured after the scheduled work
 // below: see CronExecutionFacts::recordIfDue() further down.
 \Core\System\CronExecutionFacts::register($settingService);
+// The install that can refuse an archive runs here, so the row it writes
+// for the dashboard is declared here too (issue #2044).
+\Core\Maintenance\Task\InstallUpdateHandler::registerIntegrityRefusalSetting($settingService);
 $journalRepo = new JournalRepository($pdo);
 $journalService = new JournalService($journalRepo);
 $settingService->setJournalService($journalService);

@@ -186,6 +186,22 @@ if grep -qE '[[:space:]]\.htaccess$' "${LISTING_FILE}"; then
     exit 1
 fi
 
+# Nor a PHP file at the root (issue #2044). A rollback puts back only the
+# trees its safety copy holds, and the root is in none: it is where the
+# host and the operator keep files of their own (the layout-B index.php
+# stub, robots.txt, a .user.ini), so nothing there is ever replaced or
+# deleted. A script a failed version left at the root would therefore
+# outlive the rollback — and in layout B it is executed. Today's root
+# holds no code; this keeps it so. Anchored on the HH:MM column of the
+# `unzip -l` row, so the whole name must be slash-free: a nested file with
+# a space in its name (`vendor/x/My Class.php`) is not mistaken for a root
+# one. Case-blind, because some servers hand `.PHP` to PHP too.
+if grep -qiE '[0-9]{2}:[0-9]{2}[[:space:]]+[^/]+\.(php[0-9]?|phtml|phar)$' "${LISTING_FILE}"; then
+    echo "ERROR: artifact ships a PHP file at its root — aborting." >&2
+    rm -f "${ARTIFACT}"
+    exit 1
+fi
+
 if ! grep -q 'vendor/autoload.php' "${LISTING_FILE}"; then
     echo "ERROR: artifact is missing vendor/autoload.php — aborting." >&2
     rm -f "${ARTIFACT}"

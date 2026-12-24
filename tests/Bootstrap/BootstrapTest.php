@@ -84,6 +84,56 @@ class BootstrapTest extends TestCase
         $this->assertSame('zipball', $result['source']);
     }
 
+    /** #2044: the digest GitHub publishes for the asset travels with its address; a zipball has none. */
+    public function testResolveArchiveUrlCarriesTheAssetsPublishedDigest(): void
+    {
+        $release = ['assets' => [
+            ['name' => 'bootstrap.php', 'browser_download_url' => 'https://example.com/b.php',
+                'digest' => 'sha256:' . str_repeat('b', 64)],
+            ['name' => 'release-v1.0.1.zip', 'browser_download_url' => 'https://example.com/r.zip',
+                'digest' => 'sha256:' . str_repeat('E', 64)],
+        ], 'zipball_url' => 'https://example.com/zip'];
+
+        $this->assertSame(str_repeat('e', 64), \bootstrapResolveArchiveUrl($release)['digest']);
+        $zipball = ['assets' => [], 'zipball_url' => 'https://example.com/zip'];
+        $this->assertNull(\bootstrapResolveArchiveUrl($zipball)['digest']);
+        $this->assertNull(\bootstrapAssetDigest(['digest' => 'md5:' . str_repeat('a', 32)]));
+    }
+
+    /** #2044: the downloaded archive must be the one GitHub published a digest for. */
+    public function testTheDownloadedArchiveIsComparedWithThePublishedDigest(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'bootstrap-digest-');
+        file_put_contents($path, 'PK the archive');
+        $digest = hash_file('sha256', $path);
+
+        \bootstrapAssertArchiveDigest($path, $digest);
+        foreach ([str_repeat('0', 64), null] as $other) {
+            try {
+                \bootstrapAssertArchiveDigest($path, $other);
+                $this->fail('An archive whose digest is not the published one must be refused.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('empreinte', $e->getMessage());
+            }
+        }
+        unlink($path);
+    }
+
+    /** #2044: a version with no published digest (a zipball) is refused at resolution. */
+    public function testAReleaseWithoutAPublishedDigestIsRefusedAtResolution(): void
+    {
+        $release = ['tag_name' => 'v1.0.1', 'assets' => [], 'zipball_url' => 'https://example.com/zip'];
+        $httpGet = static fn(string $url): array => [
+            'status' => 200,
+            'headers' => [],
+            'body' => (string) json_encode($release),
+        ];
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('aucune empreinte');
+        \bootstrapStepResolve(sys_get_temp_dir(), ['layout' => 'B'], $httpGet);
+    }
+
     public function testResolveArchiveUrlThrowsWhenNeitherPresent(): void
     {
         $this->expectException(RuntimeException::class);

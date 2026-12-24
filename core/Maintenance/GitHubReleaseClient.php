@@ -153,6 +153,78 @@ final class GitHubReleaseClient implements GitHubReleaseClientInterface
         return null;
     }
 
+    /**
+     * The SHA-256 GitHub publishes for one asset of one release, as
+     * lowercase hex — the digest an update compares the downloaded archive
+     * with (issue #2044). It comes from the API, not from the archive, so
+     * replacing the file does not replace it. Null only for an asset that
+     * exists and carries no usable digest: that is the one answer that says
+     * something about the archive, and the caller refuses it.
+     *
+     * The other answers say nothing about the archive and are kept apart:
+     * a release or an asset GitHub no longer lists is a missing artifact
+     * (the development channel deletes and recreates `dev-latest` on every
+     * build, so its asset can vanish between the download and this read),
+     * and a body that does not read as a release is an unreadable API.
+     *
+     * @throws ArtifactNotAvailableException when the release or the asset is not listed
+     * @throws UpdateException when the API cannot be read
+     */
+    public function publishedAssetDigest(string $tag, string $assetName): ?string
+    {
+        // No redirect followed: the digest is the one api.github.com itself
+        // answers, as the archive's download checks every hop it takes. A
+        // renamed repository's 301 fails the install like an unreadable API.
+        [$status, $body] = $this->httpGet(
+            "https://api.github.com/repos/{$this->owner}/{$this->repo}/releases/tags/" . rawurlencode($tag),
+            0
+        );
+        if ($status === 404) {
+            throw new ArtifactNotAvailableException("GitHub ne publie plus la version {$tag}.");
+        }
+        if ($status < 200 || $status >= 300) {
+            throw new UpdateException("L'API GitHub a répondu avec le statut {$status}.");
+        }
+        $decoded = json_decode($body, true);
+        if (!is_array($decoded) || !is_array($decoded['assets'] ?? null)) {
+            throw new UpdateException("L'API GitHub a renvoyé une réponse illisible pour la version {$tag}.");
+        }
+        $listed = array_filter(
+            $decoded['assets'],
+            static fn (mixed $asset): bool => is_array($asset) && ($asset['name'] ?? null) === $assetName
+        );
+        if ($listed === []) {
+            throw new ArtifactNotAvailableException("La version {$tag} ne contient plus l'archive téléchargée.");
+        }
+
+        return self::digestOfAsset($decoded, $assetName);
+    }
+
+    /**
+     * The `sha256:` digest of the asset named exactly $assetName in a
+     * release object, as lowercase hex; null for any other shape, never a
+     * guess.
+     *
+     * @param array<string, mixed> $release
+     */
+    public static function digestOfAsset(array $release, string $assetName): ?string
+    {
+        $assets = is_array($release['assets'] ?? null) ? $release['assets'] : [];
+        foreach ($assets as $asset) {
+            if (!is_array($asset) || ($asset['name'] ?? null) !== $assetName) {
+                continue;
+            }
+            $digest = $asset['digest'] ?? null;
+            if (is_string($digest) && preg_match('/^sha256:([0-9a-fA-F]{64})$/', $digest, $m) === 1) {
+                return strtolower($m[1]);
+            }
+
+            return null;
+        }
+
+        return null;
+    }
+
     public function getLatestCommit(string $branch): ?CommitInfo
     {
         return $this->fetchCommit($branch);
@@ -217,14 +289,14 @@ final class GitHubReleaseClient implements GitHubReleaseClientInterface
     /**
      * @return array{0: int, 1: string}
      */
-    private function httpGet(string $url): array
+    private function httpGet(string $url, int $maxRedirects = self::MAX_REDIRECTS): array
     {
         $response = $this->http->request(
             'GET',
             $url,
             ['User-Agent: ' . self::USER_AGENT, 'Accept: application/vnd.github+json'],
             timeoutSeconds: self::TIMEOUT,
-            maxRedirects: self::MAX_REDIRECTS
+            maxRedirects: $maxRedirects
         );
         if ($response->body === null) {
             throw new UpdateException("Impossible de contacter l'API GitHub.");

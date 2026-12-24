@@ -172,6 +172,7 @@ class InstallUpdateHandlerTest extends TestCase
         $id = $this->updateHistoryRepository->create('1.0.0', '1.1.0', false, $this->userId);
 
         $probing = new class extends InstallUpdateHandler {
+            use \Tests\Support\PublishesTheDownloadedDigest;
             public int $probes = 0;
 
             protected function probeArtifactStatus(string $url): ?int
@@ -262,6 +263,7 @@ class InstallUpdateHandlerTest extends TestCase
     private function handlerWritingBackupsTo(string $dir, bool $archiveFails): InstallUpdateHandler
     {
         return new class ($dir, $archiveFails) extends InstallUpdateHandler {
+            use \Tests\Support\PublishesTheDownloadedDigest;
             public function __construct(private string $dir, private bool $archiveFails)
             {
             }
@@ -389,6 +391,7 @@ class InstallUpdateHandlerTest extends TestCase
     private function handlerProbing(?int $status): InstallUpdateHandler
     {
         return new class ($status) extends InstallUpdateHandler {
+            use \Tests\Support\PublishesTheDownloadedDigest;
             public function __construct(private ?int $probeStatus)
             {
             }
@@ -532,6 +535,7 @@ class InstallUpdateHandlerTest extends TestCase
     private function handlerWhoseDownloadAnswers(string $dir, array $download): InstallUpdateHandler
     {
         return new class ($dir, $download) extends InstallUpdateHandler {
+            use \Tests\Support\PublishesTheDownloadedDigest;
             /** @param array{0: bool, 1: int|null, 2: string} $download */
             public function __construct(private string $dir, private array $download)
             {
@@ -721,6 +725,7 @@ class InstallUpdateHandlerTest extends TestCase
         $id = $this->updateHistoryRepository->create('dev-0000000', 'dev-a1b2c3d', false, $this->userId);
 
         $handler = new class (new UpdateHistoryRepository($this->pdo), $id, $download) extends InstallUpdateHandler {
+            use \Tests\Support\PublishesTheDownloadedDigest;
             /** @param array{0: bool, 1: int|null, 2: string} $download */
             public function __construct(
                 private UpdateHistoryRepository $history,
@@ -768,6 +773,345 @@ class InstallUpdateHandlerTest extends TestCase
     }
 
     /**
+     * Issue #2044: the downloaded archive is compared with the digest GitHub
+     * publishes for it, before the safety copy. A different digest refuses
+     * the install: a `security` line, the row failed, no backup taken, and
+     * the fact the maintenance page shows as an attention point — for a
+     * release as for a development build. No digest at all fails too, as
+     * an ordinary error (the next test).
+     *
+     * @return array<string, array{string, string, ?string}>
+     */
+    public static function digestsThatRefuse(): array
+    {
+        return [
+            'release, another digest' => ['1.1.0', self::ARTIFACT_URL, str_repeat('0', 64)],
+            'development build, another digest' => ['dev-a1b2c3d', self::DEV_ARTIFACT_URL, str_repeat('f', 64)],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('digestsThatRefuse')]
+    public function testAnArchiveThatIsNotTheOneGitHubPublishesIsRefusedBeforeTheBackup(
+        string $versionTo,
+        string $url,
+        ?string $published
+    ): void {
+        $this->context->settings->register('update_integrity_refusal', '', 'text', 'R', 'R', null, null, null, false);
+        $dir = $this->storagePath . '/maintenance';
+        $id = $this->updateHistoryRepository->create('1.0.0', $versionTo, false, null);
+        $handler = new class ($dir, $published) extends InstallUpdateHandler {
+            public bool $backedUp = false;
+
+            public function __construct(private string $dir, private ?string $published)
+            {
+            }
+
+            protected function probeArtifactStatus(string $url): ?int
+            {
+                return 200;
+            }
+
+            protected function newBackupService(TaskContext $context): \Core\Maintenance\BackupServiceInterface
+            {
+                return new DumpWritingBackupService($this->dir, false);
+            }
+
+            protected function claimForBackup(UpdateHistoryRepository $updateHistory, int $historyId): bool
+            {
+                $this->backedUp = true;
+
+                return parent::claimForBackup($updateHistory, $historyId);
+            }
+
+            protected function attemptDownload(string $url, string $destPath): array
+            {
+                file_put_contents($destPath, 'an archive someone replaced');
+
+                return [true, 200, ''];
+            }
+
+            protected function publishedDigest(string $downloadUrl, string $artifactPath, TaskContext $context): ?string
+            {
+                return $this->published;
+            }
+        };
+
+        $handler->handle([
+            'history_id' => $id,
+            'download_url' => $url,
+            'source_type' => 'release',
+            'wait_for_artifact_until' => time() + 600,
+        ], $this->context);
+
+        $history = $this->updateHistoryRepository->findById($id);
+        $this->assertSame('failed', $history->status);
+        $this->assertStringContainsString('empreinte', (string) $history->errorMessage);
+        $this->assertNull($history->backupId);
+        $this->assertFalse($handler->backedUp, 'no safety copy for an archive that is refused');
+        $this->assertSame(1, $this->securityRefusalLines());
+        $fact = json_decode((string) $this->context->settings->get('update_integrity_refusal'), true);
+        $this->assertSame($versionTo, $fact['version'] ?? null);
+    }
+
+    /**
+     * A release whose asset upload failed resolves to the zipball, which
+     * GitHub never hashes (review of #2058): nothing is installed, but the
+     * row fails as an ordinary error — no `security` line, no attention
+     * point saying the archive was replaced, which nothing here shows.
+     */
+    public function testAnArchiveWithNoPublishedDigestFailsWithoutAnIntegrityAlert(): void
+    {
+        $this->context->settings->register('update_integrity_refusal', '', 'text', 'R', 'R', null, null, null, false);
+        $dir = $this->storagePath . '/maintenance';
+        $id = $this->updateHistoryRepository->create('1.0.0', '1.1.0', false, null);
+        $handler = new class ($dir) extends InstallUpdateHandler {
+            public bool $backedUp = false;
+
+            public function __construct(private string $dir)
+            {
+            }
+
+            protected function probeArtifactStatus(string $url): ?int
+            {
+                return 200;
+            }
+
+            protected function newBackupService(TaskContext $context): \Core\Maintenance\BackupServiceInterface
+            {
+                return new DumpWritingBackupService($this->dir, false);
+            }
+
+            protected function claimForBackup(UpdateHistoryRepository $updateHistory, int $historyId): bool
+            {
+                $this->backedUp = true;
+
+                return parent::claimForBackup($updateHistory, $historyId);
+            }
+
+            protected function attemptDownload(string $url, string $destPath): array
+            {
+                file_put_contents($destPath, 'a zipball GitHub never hashed');
+
+                return [true, 200, ''];
+            }
+
+            protected function publishedDigest(string $downloadUrl, string $artifactPath, TaskContext $context): ?string
+            {
+                return null;
+            }
+        };
+
+        $handler->handle([
+            'history_id' => $id,
+            'download_url' => self::ARTIFACT_URL,
+            'source_type' => 'release',
+        ], $this->context);
+
+        $history = $this->updateHistoryRepository->findById($id);
+        $this->assertSame('failed', $history->status);
+        $this->assertStringContainsString('aucune empreinte', (string) $history->errorMessage);
+        $this->assertNull($history->backupId);
+        $this->assertFalse($handler->backedUp, 'nothing unverifiable reaches the safety copy');
+        $this->assertSame(0, $this->securityRefusalLines());
+        $this->assertSame('', (string) $this->context->settings->get('update_integrity_refusal'));
+    }
+
+    /**
+     * A newer push can supersede the install while its archive downloads:
+     * a refusal that follows leaves the « Ignorée » marker, records no
+     * attention point and tells nobody (issue #2044, review of #2058).
+     */
+    public function testARefusalWhileTheInstallIsSupersededStandsDown(): void
+    {
+        $this->context->settings->register('update_integrity_refusal', '', 'text', 'R', 'R', null, null, null, false);
+        $id = $this->updateHistoryRepository->create('dev-0000000', 'dev-a1b2c3d', false, $this->userId);
+        $handler = new class (new UpdateHistoryRepository($this->pdo), $id) extends InstallUpdateHandler {
+            public function __construct(private UpdateHistoryRepository $history, private int $historyId)
+            {
+            }
+
+            protected function probeArtifactStatus(string $url): ?int
+            {
+                return 200;
+            }
+
+            protected function attemptDownload(string $url, string $destPath): array
+            {
+                $this->history->markSkipped($this->historyId, 'Installation remplacée : un push plus récent.');
+                file_put_contents($destPath, 'an archive');
+
+                return [true, 200, ''];
+            }
+
+            protected function publishedDigest(string $downloadUrl, string $artifactPath, TaskContext $context): ?string
+            {
+                return str_repeat('0', 64);
+            }
+        };
+
+        $handler->handle([
+            'history_id' => $id,
+            'download_url' => self::DEV_ARTIFACT_URL,
+            'source_type' => 'release',
+            'wait_for_artifact_until' => time() + 600,
+            'reference' => 'push_install',
+        ], $this->context);
+
+        $this->assertSame('skipped', $this->updateHistoryRepository->findById($id)->status);
+        $this->assertSame('', (string) $this->context->settings->get('update_integrity_refusal'));
+        $this->assertSame(
+            [],
+            (new NotificationRepository($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))))
+                ->findByUserAccountId($this->userId)
+        );
+    }
+
+    /**
+     * `dev-latest` is deleted and recreated by every development build, so
+     * the asset just downloaded can be gone when its digest is read. That
+     * is a missing artifact, never a refusal: the install waits as for a
+     * 404 of the download, with no `security` line and no attention point.
+     */
+    public function testAnAssetGoneFromTheReleaseWaitsInsteadOfBeingRefused(): void
+    {
+        $this->context->settings->register('update_integrity_refusal', '', 'text', 'R', 'R', null, null, null, false);
+        $id = $this->updateHistoryRepository->create('dev-0000000', 'dev-a1b2c3d', false, null);
+        $handler = new class extends InstallUpdateHandler {
+            protected function probeArtifactStatus(string $url): ?int
+            {
+                return 200;
+            }
+
+            protected function attemptDownload(string $url, string $destPath): array
+            {
+                file_put_contents($destPath, 'an archive');
+
+                return [true, 200, ''];
+            }
+
+            protected function publishedDigest(string $downloadUrl, string $artifactPath, TaskContext $context): ?string
+            {
+                throw new \Core\Maintenance\ArtifactNotAvailableException('La version ne contient plus l\'archive.');
+            }
+        };
+
+        $handler->handle([
+            'history_id' => $id,
+            'download_url' => self::DEV_ARTIFACT_URL,
+            'source_type' => 'release',
+            'wait_for_artifact_until' => time() + 600,
+            'reference' => 'push_install',
+        ], $this->context);
+
+        $this->assertNotSame('failed', $this->updateHistoryRepository->findById($id)->status);
+        $this->assertCount(
+            1,
+            (new SchedulerRepository($this->pdo))->findByModuleAndTaskKey('core', 'install_update', 10),
+            'the install waits for its archive, as for a 404'
+        );
+        $this->assertSame(0, $this->securityRefusalLines());
+        $this->assertSame('', (string) $this->context->settings->get('update_integrity_refusal'));
+    }
+
+    /**
+     * The row the refusal writes is declared by public/cron.php too, where
+     * the install runs: a site whose cron ran before any web request would
+     * otherwise have no row to write, and no attention point.
+     */
+    public function testTheRefusalSettingIsDeclaredReadOnlyByBothEntryPoints(): void
+    {
+        $repository = new \Core\Config\SettingRepository(\Tests\DatabaseTestHelper::createTestDatabase());
+        InstallUpdateHandler::registerIntegrityRefusalSetting(new \Core\Config\SettingService($repository));
+
+        $row = $repository->findByModuleAndKey(null, InstallUpdateHandler::INTEGRITY_REFUSAL_SETTING);
+        $this->assertIsArray($row);
+        $this->assertSame('', (string) $row['setting_value']);
+        $this->assertFalse((bool) $row['editable']);
+        foreach (['public/cron.php', 'public/index.php'] as $entryPoint) {
+            $this->assertStringContainsString(
+                'InstallUpdateHandler::registerIntegrityRefusalSetting($settingService);',
+                (string) file_get_contents(dirname(__DIR__, 4) . '/' . $entryPoint),
+                $entryPoint . ' does not declare the refusal setting'
+            );
+        }
+    }
+
+    /** The `security` lines a refused archive wrote, read through a prepared statement. */
+    private function securityRefusalLines(): int
+    {
+        $statement = $this->pdo->prepare('SELECT COUNT(*) FROM event_log WHERE event_type = ? AND level = ?');
+        $statement->execute(['update_failed', 'security']);
+
+        return (int) $statement->fetchColumn();
+    }
+
+    /** The digest GitHub publishes is read for the release and asset the address names. */
+    public function testThePublishedDigestIsReadForTheReleaseAndAssetTheAddressNames(): void
+    {
+        $handler = new class extends InstallUpdateHandler {
+            /** @var list<string> */
+            public array $asked = [];
+
+            protected function httpClient(): \Core\Http\BoundedHttpClient
+            {
+                $asked = &$this->asked;
+
+                return new class ($asked) extends \Core\Http\BoundedHttpClient {
+                    /** @param list<string> $asked */
+                    public function __construct(private array &$asked)
+                    {
+                    }
+
+                    public function request(
+                        string $method,
+                        string $url,
+                        array $headers = [],
+                        ?string $body = null,
+                        float $timeoutSeconds = 10.0,
+                        ?float $connectTimeoutSeconds = null,
+                        ?int $maxBytes = null,
+                        int $maxRedirects = 0
+                    ): \Core\Http\BoundedHttpResponse {
+                        $this->asked[] = $url;
+
+                        return new \Core\Http\BoundedHttpResponse(
+                            ['HTTP/1.1 200 OK'],
+                            (string) json_encode(['tag_name' => 'v1.1.0', 'assets' => [
+                                ['name' => 'bootstrap.php', 'digest' => 'sha256:' . str_repeat('b', 64)],
+                                ['name' => 'scoutmagic.zip', 'digest' => 'sha256:' . str_repeat('A', 64)],
+                            ]])
+                        );
+                    }
+                };
+            }
+        };
+        $read = new \ReflectionMethod(InstallUpdateHandler::class, 'publishedDigest');
+
+        $this->assertSame(str_repeat('a', 64), $read->invoke($handler, self::ARTIFACT_URL, '/nowhere', $this->context));
+        $this->assertSame(['https://api.github.com/repos/owner/repo/releases/tags/v1.1.0'], $handler->asked);
+        // The settings read as every other reader reads them: trimmed.
+        $this->context->settings->set('update_github_owner', ' owner ');
+        $this->context->settings->set('update_github_repo', "repo\t");
+        $this->assertSame(str_repeat('a', 64), $read->invoke($handler, self::ARTIFACT_URL, '/nowhere', $this->context));
+        $this->context->settings->set('update_github_owner', 'owner');
+        $this->context->settings->set('update_github_repo', 'repo');
+        $this->assertNull(
+            $read->invoke($handler, 'https://api.github.com/repos/owner/repo/zipball/v1.1.0', '/x', $this->context),
+            'a zipball has no published digest'
+        );
+        $this->assertNull(
+            $read->invoke(
+                $handler,
+                'https://github.com/other/repo/releases/download/v1.1.0/scoutmagic.zip',
+                '/x',
+                $this->context
+            ),
+            'another repository is never asked'
+        );
+        $this->assertCount(2, $handler->asked, 'only the two addresses of the configured repository were read');
+    }
+
+    /**
      * The other half of the ordering: when the archive IS fetched, it is the
      * download that comes first and the claim for the safety copy that comes
      * after — and the update goes on from there, here to its failure at the
@@ -779,6 +1123,7 @@ class InstallUpdateHandlerTest extends TestCase
         $id = $this->updateHistoryRepository->create('dev-0000000', 'dev-a1b2c3d', false, null);
 
         $handler = new class ($dir) extends InstallUpdateHandler {
+            use \Tests\Support\PublishesTheDownloadedDigest;
             /** @var list<string> */
             public array $steps = [];
 
@@ -969,6 +1314,7 @@ class InstallUpdateHandlerTest extends TestCase
         $id = $this->updateHistoryRepository->create('dev-0000000', 'dev-a1b2c3d', false, null);
 
         $handler = new class (new UpdateHistoryRepository($this->pdo), $id) extends InstallUpdateHandler {
+            use \Tests\Support\PublishesTheDownloadedDigest;
             public function __construct(private UpdateHistoryRepository $repo, private int $rowId)
             {
             }
@@ -1024,6 +1370,7 @@ class InstallUpdateHandlerTest extends TestCase
     private function handlerSupersededMidProbe(int $historyId, ?int $status): InstallUpdateHandler
     {
         return new class ($status, new UpdateHistoryRepository($this->pdo), $historyId) extends InstallUpdateHandler {
+            use \Tests\Support\PublishesTheDownloadedDigest;
             public function __construct(
                 private ?int $probeStatus,
                 private UpdateHistoryRepository $history,
@@ -1202,6 +1549,7 @@ class InstallUpdateHandlerTest extends TestCase
         $id = $this->updateHistoryRepository->create('1.0.0', '2.0.0', false, $this->userId);
 
         $probing = new class extends InstallUpdateHandler {
+            use \Tests\Support\PublishesTheDownloadedDigest;
             public int $probes = 0;
 
             protected function probeArtifactStatus(string $url): ?int
@@ -1262,6 +1610,7 @@ class InstallUpdateHandlerTest extends TestCase
         bool $accepted
     ): void {
         $handler = new class extends InstallUpdateHandler {
+            use \Tests\Support\PublishesTheDownloadedDigest;
             protected function attemptDownload(string $url, string $destPath): array
             {
                 return [true, 200, ''];
@@ -1432,11 +1781,57 @@ class InstallUpdateHandlerTest extends TestCase
         $this->assertFileExists($dest . '/public/legacy.php');
     }
 
-    public function testAnArchiveWithoutAManifestDeletesNothing(): void
+    /** The first update to a version that ships a manifest: nothing to compare, nothing deleted. */
+    public function testAnArchiveWithoutAManifestOnASiteWithoutOneDeletesNothing(): void
     {
-        $dest = $this->updateTreeWith(['core/App.php' => 'old', 'public/legacy.php' => 'x'], null, true);
+        $dest = $this->updateTreeWith(['core/App.php' => 'old', 'public/legacy.php' => 'x'], null, false);
 
         $this->assertFileExists($dest . '/public/legacy.php');
+    }
+
+    /**
+     * Issue #2044: once the installed version has a manifest, every later
+     * one does — an archive without one, or with one that does not parse,
+     * is refused before anything is copied, with a `security` line.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('manifestsThatAreNotOne')]
+    public function testAnArchiveWithoutAReadableManifestIsRefusedOnASiteThatHasOne(?string $manifest): void
+    {
+        $base = sys_get_temp_dir() . '/manifest_missing_' . uniqid();
+        mkdir($base . '/src/core', 0755, true);
+        mkdir($base . '/live/core', 0755, true);
+        file_put_contents($base . '/live/core/App.php', 'old');
+        \Core\Maintenance\FileManifest::write(
+            $base . '/live',
+            \Core\Maintenance\FileManifest::serialize(\Core\Maintenance\FileManifest::build($base . '/live'))
+        );
+        file_put_contents($base . '/src/core/App.php', 'new');
+        if ($manifest !== null) {
+            file_put_contents($base . '/src/' . \Core\Maintenance\FileManifest::PATH, $manifest);
+        }
+        $id = $this->updateHistoryRepository->create('1.0.0', '1.1.0', false, $this->userId);
+        $history = $this->updateHistoryRepository->findById($id);
+        $prepare = new \ReflectionMethod(InstallUpdateHandler::class, 'prepareFileManifest');
+
+        try {
+            $prepare->invoke($this->handler, $base . '/src', $base . '/live', 'release', $history, $this->context);
+            $this->fail('An archive without a readable manifest must be refused.');
+        } catch (\Core\Maintenance\UpdateRefusedException $e) {
+            $this->assertStringContainsString('liste de fichiers lisible', $e->getMessage());
+        }
+
+        $this->assertSame('old', file_get_contents($base . '/live/core/App.php'));
+        $this->assertSame(1, $this->securityRefusalLines());
+    }
+
+    /** @return array<string, array{?string}> */
+    public static function manifestsThatAreNotOne(): array
+    {
+        return [
+            'no manifest' => [null],
+            'one illegible line' => ["scoutmagic-files-v1\nnot a manifest line\n"],
+            'no header' => ["0000000000000000000000000000000000000000000000000000000000000000  core/App.php\n"],
+        ];
     }
 
     public function testADevelopmentBranchArchiveGetsAManifestGeneratedFromItself(): void
@@ -1634,6 +2029,7 @@ class InstallUpdateHandlerTest extends TestCase
     public function testDownloadAcceptsTheConfiguredRepositoryPastTheUrlCheck(): void
     {
         $handler = new class extends InstallUpdateHandler {
+            use \Tests\Support\PublishesTheDownloadedDigest;
             protected function attemptDownload(string $url, string $destPath): array
             {
                 return [true, 200, ''];

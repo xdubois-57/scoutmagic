@@ -82,6 +82,13 @@ echo 'wasm' > "${root}/public/assets/vendor/mupdf/mupdf-wasm.wasm"
 echo '{"name":"mupdf"}' > "${root}/public/assets/vendor/mupdf/package.json"
 EOF
     chmod +x "${root}/scripts/fetch-vendored-assets.sh"
+    # The build writes core/files.manifest with the real script, which
+    # loads three core classes (issue #1938): copied, not faked.
+    cp "${SCRIPT_DIR}/build-file-manifest.php" "${root}/scripts/build-file-manifest.php"
+    mkdir -p "${root}/core/Exception" "${root}/core/Maintenance"
+    cp "${SCRIPT_DIR}/../core/Exception/UserFacingException.php" "${root}/core/Exception/"
+    cp "${SCRIPT_DIR}/../core/Maintenance/UpdateException.php" "${root}/core/Maintenance/"
+    cp "${SCRIPT_DIR}/../core/Maintenance/FileManifest.php" "${root}/core/Maintenance/"
 
     mkdir -p "${root}/core" "${root}/modules/gallery" "${root}/public" \
              "${root}/docs/help" "${root}/schema" \
@@ -95,6 +102,9 @@ EOF
     echo '# aide' > "${root}/docs/help/mise-a-jour.md"
     echo 'CREATE TABLE members (id INT);' > "${root}/schema/core.sql"
     echo '<?php' > "${root}/vendor/autoload.php"
+    # A nested PHP file with a space in its name: not at the root, so the
+    # root-PHP refusal must let it through (review of #2058).
+    echo '<?php' > "${root}/vendor/twig/My Class.php"
     echo '<?php' > "${root}/vendor/twig/Environment.php"
     echo '<?php' > "${root}/tests/Core/AppTest.php"
     echo '<?php' > "${root}/bootstrap/bootstrap.php"
@@ -179,6 +189,26 @@ else
     pass "the rejected artifact is deleted rather than left lying around"
 fi
 assert_contains "${COMPOSER_CALL_LOG}" '^install --no-interaction' "dev dependencies are restored even when the build aborts"
+
+echo "── A tree that would ship a PHP file at its root ───────────────────"
+for name in setup.php LEGACY.PHP shell.phtml 'two words.php'; do
+    ROOT="$(make_fixture rootphp)"
+    echo '<?php' > "${ROOT}/${name}"
+    export COMPOSER_CALL_LOG="${WORK_DIR}/composer-rootphp.log"
+    : > "${COMPOSER_CALL_LOG}"
+    ARTIFACT="${WORK_DIR}/rootphp.zip"
+    if "${ROOT}/scripts/build-artifact.sh" "${ARTIFACT}" > "${WORK_DIR}/rootphp.out" 2>&1; then
+        fail "a root-level ${name} aborts the build"
+    else
+        pass "a root-level ${name} aborts the build"
+    fi
+    if [[ -f "${ARTIFACT}" ]]; then
+        fail "the artifact refused for ${name} is deleted"
+    else
+        pass "the artifact refused for ${name} is deleted"
+    fi
+    assert_contains "${WORK_DIR}/rootphp.out" 'PHP file at its root' "the failure says why (${name})"
+done
 
 echo "── A tree with no production vendor/ ───────────────────────────────"
 ROOT="$(make_fixture novendor)"

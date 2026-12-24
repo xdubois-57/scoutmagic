@@ -88,6 +88,32 @@ use Core\Storage\Location\DeclaredStorageDirectories;
  */
 class InstallUpdateHandler implements TaskHandlerInterface
 {
+    /** The stored fact of an archive refused for its integrity (issue #2044). */
+    public const INTEGRITY_REFUSAL_SETTING = 'update_integrity_refusal';
+
+    /**
+     * Declared by both entry points: the web one, for the dashboard that
+     * reads it, and public/cron.php, where the install that writes it
+     * runs. A refusal on a site whose cron ran before any web request
+     * would otherwise find no row to write, and leave no attention point.
+     */
+    public static function registerIntegrityRefusalSetting(\Core\Config\SettingService $settings): void
+    {
+        $settings->register(
+            self::INTEGRITY_REFUSAL_SETTING,
+            '',
+            'text',
+            'Mise à jour refusée pour son intégrité',
+            'Version et date de la dernière archive de mise à jour refusée parce qu\'elle n\'était pas celle que '
+            . 'GitHub publie (empreinte, version ou liste des fichiers). Géré automatiquement.',
+            null,
+            null,
+            null,
+            false,
+            116
+        );
+    }
+
     /** Seconds a HEAD probe of a release artifact may take, whole. */
     public const HEAD_TIMEOUT_SECONDS = 30;
 
@@ -442,6 +468,7 @@ class InstallUpdateHandler implements TaskHandlerInterface
                     UpdateHistoryRepository::ERROR_MESSAGE_MAX
                 );
                 $updateHistoryRepository->markFailed($historyId, $refusal);
+                self::recordIntegrityRefusal($history, $context);
                 $this->announce(
                     $context,
                     $history,
@@ -942,8 +969,18 @@ class InstallUpdateHandler implements TaskHandlerInterface
                 throw new UpdateException('Impossible de créer le dossier temporaire de mise à jour.');
             }
             $this->download($downloadUrl, $artifactPath, $context, $history->versionTo);
+            $this->assertMatchesItsPublishedDigest($downloadUrl, $artifactPath, $history, $context);
 
             return true;
+        } catch (\Core\Maintenance\UpdateRefusedException $refused) {
+            // A newer push can have superseded this install while it was
+            // downloading: its « Ignorée » stays, and nobody is told.
+            if ($this->standsDownBecauseSuperseded($historyId, $history, null, $context, $updateHistoryRepository)) {
+                return false;
+            }
+            $this->refuseBeforeTheBackup($refused, $historyId, $history, $context, $updateHistoryRepository);
+
+            return false;
         } catch (\Core\Maintenance\ArtifactNotAvailableException $notThere) {
             // The row stays « pending » while the archive is fetched, so a
             // newer push can have superseded this install in the meantime.
@@ -983,6 +1020,145 @@ class InstallUpdateHandler implements TaskHandlerInterface
             $this->failBeforeTheBackup($error, $historyId, $history, $context, $updateHistoryRepository);
 
             return false;
+        }
+    }
+
+    /**
+     * The downloaded archive against the SHA-256 GitHub publishes for it
+     * (issue #2044). The manifest travels in the archive it describes, so
+     * whoever replaces the archive replaces the manifest: this digest is
+     * read from the API instead, for the release and asset the address
+     * names — an address already bound to the configured repository. An
+     * archive with no published digest (GitHub's zipball, an asset GitHub
+     * never hashed) is not installed either, but fails as an ordinary
+     * error: having nothing to compare with says nothing of a substitution.
+     *
+     * A release or asset GitHub no longer lists is not a refusal: it is
+     * the 404 the download itself can meet, and goes the same way (a
+     * development install waits for its archive, then gives up).
+     *
+     * @throws \Core\Maintenance\UpdateRefusedException on a different digest
+     * @throws UpdateException when no digest is published, or the API cannot be read
+     * @throws \Core\Maintenance\ArtifactNotAvailableException when the release or asset is no longer listed
+     */
+    private function assertMatchesItsPublishedDigest(
+        string $downloadUrl,
+        string $artifactPath,
+        UpdateHistory $history,
+        TaskContext $context
+    ): void {
+        $expected = $this->publishedDigest($downloadUrl, $artifactPath, $context);
+        if ($expected === null) {
+            // Nothing to compare with is not evidence of a substitution: a
+            // release whose asset upload failed falls back to the zipball,
+            // which GitHub never hashes. Still not installed, but an
+            // ordinary failure, with no security line and no attention
+            // point telling the operator the archive was replaced.
+            throw new UpdateException(
+                'GitHub ne publie aucune empreinte pour l\'archive de cette version, qui ne peut donc pas être '
+                . 'vérifiée : aucune mise à jour n\'a été installée.'
+            );
+        }
+        $actual = @hash_file('sha256', $artifactPath);
+        if ($actual !== false && hash_equals($expected, $actual)) {
+            return;
+        }
+
+        $context->journal->log(
+            'core',
+            'update_failed',
+            'security',
+            'Installation de mise à jour refusée : l\'archive ne correspond pas à l\'empreinte publiée par GitHub',
+            [
+                'history_id' => $history->id,
+                'version_to' => $history->versionTo,
+                'expected' => $expected,
+                'actual' => $actual === false ? null : $actual,
+            ],
+            $history->requestedBy
+        );
+
+        throw new \Core\Maintenance\UpdateRefusedException(
+            'L\'archive téléchargée ne correspond pas à l\'empreinte que GitHub publie pour cette version : '
+            . 'aucune mise à jour n\'a été installée.'
+        );
+    }
+
+    /**
+     * The digest GitHub publishes for the asset a download address names,
+     * `https://github.com/{owner}/{repo}/releases/download/{tag}/{asset}`;
+     * null for any other address. A seam for the tests, which is why it is
+     * told where the archive was written: a test stands in for GitHub by
+     * publishing that file's digest, or another one.
+     *
+     * @throws UpdateException when the API cannot be read
+     */
+    protected function publishedDigest(string $downloadUrl, string $artifactPath, TaskContext $context): ?string
+    {
+        // Trimmed as every other reader of these two settings trims them
+        // (GitHubUrlValidator, GitHubWebhookService): a pasted trailing
+        // space must not turn every install into a refused one.
+        $owner = trim((string) ($context->settings->get('update_github_owner') ?: ''));
+        $repo = trim((string) ($context->settings->get('update_github_repo') ?: ''));
+        $pattern = '#^https://github\.com/' . preg_quote($owner, '#') . '/' . preg_quote($repo, '#')
+            . '/releases/download/([^/?\#]+)/([^/?\#]+)$#i';
+        if ($owner === '' || $repo === '' || preg_match($pattern, $downloadUrl, $m) !== 1) {
+            return null;
+        }
+
+        $client = new \Core\Maintenance\GitHubReleaseClient($owner, $repo, $this->httpClient());
+
+        return $client->publishedAssetDigest(rawurldecode($m[1]), rawurldecode($m[2]));
+    }
+
+    /**
+     * A refusal of the archive before the backup: nothing was replaced, no
+     * backup exists. The security line is already journaled; the row
+     * fails, the accounts are told, and the maintenance page keeps an
+     * attention point until an install succeeds.
+     */
+    private function refuseBeforeTheBackup(
+        \Core\Maintenance\UpdateRefusedException $refused,
+        int $historyId,
+        UpdateHistory $history,
+        TaskContext $context,
+        UpdateHistoryRepository $updateHistoryRepository
+    ): void {
+        $refusal = JournalTextRedaction::redact(
+            UserFacingMessage::from($refused, 'La mise à jour a été refusée avant toute modification.'),
+            UpdateHistoryRepository::ERROR_MESSAGE_MAX
+        );
+        $updateHistoryRepository->markFailed($historyId, $refusal);
+        self::recordIntegrityRefusal($history, $context);
+        $this->announce($context, $history, 'core.update_failed', 'Échec de la mise à jour', $refusal);
+    }
+
+    /**
+     * The stored fact Core\Maintenance\MaintenanceAttentionProvider turns
+     * into an attention point: the version refused, and when. Cleared by
+     * the next install that succeeds.
+     */
+    private static function recordIntegrityRefusal(UpdateHistory $history, TaskContext $context): void
+    {
+        $fact = (string) json_encode([
+            'version' => $history->versionTo,
+            'at' => (new \DateTimeImmutable())->format('Y-m-d H:i:s'),
+        ]);
+        self::writeIntegrityFact($context, $fact);
+    }
+
+    /**
+     * Bookkeeping, never a reason for an install or a refusal to end any
+     * other way: a database without the setting declared (an older one,
+     * a test's) leaves the attention point unshown, and the journal line
+     * the refusal already wrote stays the record.
+     */
+    private static function writeIntegrityFact(TaskContext $context, string $value): void
+    {
+        try {
+            $context->settings->setInternal(self::INTEGRITY_REFUSAL_SETTING, $value);
+        } catch (\Core\Config\SettingException) {
+            // See above.
         }
     }
 
@@ -1096,6 +1272,7 @@ class InstallUpdateHandler implements TaskHandlerInterface
         $basePath = dirname($context->storagePath);
         VersionFile::write($basePath, $history->versionTo);
         $context->settings->setInternal('site_version', $history->versionTo);
+        self::writeIntegrityFact($context, '');
         $this->refreshRootHtaccess($basePath, $context, $history);
 
         $updateHistoryRepository->markCompleted($historyId);
@@ -1897,7 +2074,8 @@ class InstallUpdateHandler implements TaskHandlerInterface
      * that does not match is refused. A branch zipball has none, so one is
      * generated from it (nothing to verify). Without a manifest on either
      * side — the first update to a version that has one — nothing is
-     * deleted.
+     * deleted. An archive without a readable one, once the installed
+     * version has one, is refused (issue #2044).
      *
      * @return list<string>
      */
@@ -1913,6 +2091,25 @@ class InstallUpdateHandler implements TaskHandlerInterface
         }
 
         $new = FileManifest::read($sourceRoot);
+        $old = FileManifest::read($basePath);
+        if ($new === null && $old !== null) {
+            // Issue #2044: the installed version has a manifest, so every
+            // version after it does. An archive without one, or with one
+            // that does not parse, is not a release of ours.
+            $context->journal->log(
+                'core',
+                'update_failed',
+                'security',
+                'Installation de mise à jour refusée : l\'archive n\'a pas de liste de fichiers lisible',
+                ['history_id' => $history->id, 'version_to' => $history->versionTo],
+                $history->requestedBy
+            );
+
+            throw new \Core\Maintenance\UpdateRefusedException(
+                'L\'archive téléchargée n\'a pas de liste de fichiers lisible : '
+                . 'aucune mise à jour n\'a été installée.'
+            );
+        }
         if ($new === null) {
             return [];
         }
@@ -1937,8 +2134,6 @@ class InstallUpdateHandler implements TaskHandlerInterface
                 'L\'archive téléchargée est incomplète ou altérée : aucune mise à jour n\'a été installée.'
             );
         }
-
-        $old = FileManifest::read($basePath);
 
         return $old === null ? [] : FileManifest::removedFiles($old, $new);
     }

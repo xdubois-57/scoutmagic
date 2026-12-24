@@ -128,7 +128,7 @@ class BackupServiceTest extends TestCase
     {
         $excludedBytes = strlen('secret-key-bytes') + strlen('secret-config') + strlen('ephemeral');
         $everything = 0;
-        foreach (['core', 'modules', 'public', 'schema', 'storage', 'vendor'] as $top) {
+        foreach (['core', 'docs', 'modules', 'public', 'schema', 'scripts', 'storage', 'types', 'vendor'] as $top) {
             $everything += \Core\Storage\DirectorySize::measure($this->basePath . '/' . $top, [], \Core\Storage\DirectoryWalk::Archive);
         }
 
@@ -585,6 +585,111 @@ class BackupServiceTest extends TestCase
         $this->assertFileExists($this->basePath . '/public/operator.txt');
         $this->assertFileExists($this->basePath . '/core/App.php');
         $this->assertFileExists($this->basePath . '/storage/keys/master.key');
+    }
+
+    /**
+     * Issue #2044: the safety copy an update takes holds `docs/`,
+     * `scripts/` and `types/` too, so a rollback puts back the help and
+     * tooling the failed version changed there and removes what it added
+     * — while a file at the root, which no backup holds, is left alone.
+     */
+    public function testARollbackPutsBackDocsScriptsAndTypesAndRemovesWhatTheFailedVersionAdded(): void
+    {
+        $this->makeFile('docs/help/guide.md', 'v1');
+        $this->makeFile('scripts/tool.sh', 'v1');
+        $this->makeFile('types/globals.d.ts', 'v1');
+        $this->writeManifestOfTheTree();
+        $zipPath = $this->service->createFileBackup();
+
+        // The failed update to N+1: each of the three trees changed and
+        // added to, a file added at the root, the manifest replaced.
+        $this->makeFile('docs/help/guide.md', 'v2');
+        $this->makeFile('docs/help/added.md', 'v2');
+        $this->makeFile('scripts/added.sh', 'v2');
+        $this->makeFile('types/added.d.ts', 'v2');
+        $this->makeFile('root-added.txt', 'v2');
+        $this->writeManifestOfTheTree();
+
+        $this->service->restoreFiles($zipPath);
+
+        $this->assertStringEqualsFile($this->basePath . '/docs/help/guide.md', 'v1');
+        $this->assertFileDoesNotExist($this->basePath . '/docs/help/added.md');
+        $this->assertFileDoesNotExist($this->basePath . '/scripts/added.sh');
+        $this->assertFileDoesNotExist($this->basePath . '/types/added.d.ts');
+        $this->assertStringEqualsFile($this->basePath . '/scripts/tool.sh', 'v1');
+        $this->assertStringEqualsFile($this->basePath . '/types/globals.d.ts', 'v1');
+        $this->assertFileExists($this->basePath . '/root-added.txt');
+    }
+
+    /**
+     * Issue #2044: the operator's own backup holds four trees, not
+     * `vendor/`, `schema/` nor `docs/`. Restoring one taken before an
+     * update must leave what the update added there — those trees are not
+     * put back — and every file at the root, while still removing what
+     * the update added under a tree the backup does hold.
+     *
+     * @group database
+     */
+    #[\PHPUnit\Framework\Attributes\Group('database')]
+    public function testRestoringAFourTreeBackupAfterAnUpdateDeletesOnlyInTheTreesItHolds(): void
+    {
+        $this->makeFile('docs/help/guide.md', 'v1');
+        $this->makeFile('composer.lock', '{"v":1}');
+        $this->writeManifestOfTheTree();
+        $result = $this->realDbService()->createFullBackup('full_no_gallery', 'correct-horse-battery-staple');
+
+        // The update to N+1: new files in every tree, the root replaced.
+        $this->makeFile('vendor/newpkg/src/Loaded.php', '<?php');
+        $this->makeFile('schema/added.sql', 'CREATE TABLE added (id INT);');
+        $this->makeFile('docs/help/added.md', 'v2');
+        $this->makeFile('root-added.txt', 'v2');
+        $this->makeFile('public/added-by-update.php', '<?php');
+        $this->writeManifestOfTheTree();
+
+        $this->realDbService()->restoreFiles($result['zipPath'], 'correct-horse-battery-staple');
+
+        $this->assertFileExists($this->basePath . '/vendor/newpkg/src/Loaded.php');
+        $this->assertFileExists($this->basePath . '/schema/added.sql');
+        $this->assertFileExists($this->basePath . '/docs/help/added.md');
+        $this->assertFileExists($this->basePath . '/root-added.txt');
+        $this->assertFileDoesNotExist($this->basePath . '/public/added-by-update.php');
+
+        unlink($result['zipPath']);
+        unlink($result['dbDumpPath']);
+    }
+
+    /**
+     * Review of #2058: an empty directory entry restores nothing, so it
+     * does not open its tree to the prune. An archive with real files under
+     * core/ and only a bare `vendor/` marker leaves the live vendor/ alone,
+     * even where the two manifests disagree about it.
+     */
+    public function testABareDirectoryEntryDoesNotOpenItsTreeToThePrune(): void
+    {
+        $this->makeFile('vendor/pkg/Loaded.php', '<?php');
+        $this->writeManifestOfTheTree();
+
+        // The restored version: core/ only, its manifest without vendor/.
+        $other = sys_get_temp_dir() . '/bare-dir-' . bin2hex(random_bytes(4));
+        mkdir($other . '/core', 0755, true);
+        file_put_contents($other . '/core/App.php', '<?php');
+        \Core\Maintenance\FileManifest::write(
+            $other,
+            \Core\Maintenance\FileManifest::serialize(\Core\Maintenance\FileManifest::build($other))
+        );
+        $zipPath = $other . '.zip';
+        $zip = new \ZipArchive();
+        $zip->open($zipPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE);
+        $zip->addFile($other . '/core/App.php', 'core/App.php');
+        $zip->addFile($other . '/core/files.manifest', 'core/files.manifest');
+        $zip->addEmptyDir('vendor');
+        $zip->close();
+
+        $this->service->restoreFiles($zipPath);
+
+        $this->assertFileExists($this->basePath . '/vendor/pkg/Loaded.php');
+        unlink($zipPath);
+        $this->removeDirectory($other);
     }
 
     public function testARestoreWhoseArchiveHasNoManifestDeletesNothing(): void

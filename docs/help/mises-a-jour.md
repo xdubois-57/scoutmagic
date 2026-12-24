@@ -8,7 +8,7 @@ discovery: off
 question: Comment installer la dernière version du site ?
 question: Comment faire installer les mises à jour toutes seules ?
 paths: /config/maintenance/mise-a-jour
-related: sauvegardes, reinitialisation
+related: sauvegardes, reinitialisation, mise-a-jour-refusee
 ---
 
 Le site se met à jour depuis ses versions officielles publiées en

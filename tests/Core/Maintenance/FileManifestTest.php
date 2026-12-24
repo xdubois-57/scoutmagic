@@ -185,4 +185,16 @@ final class FileManifestTest extends TestCase
             chmod($this->root . '/core/locked', 0755);
         }
     }
+
+    /** Issue #2044: only paths under the trees named, never a root file. */
+    public function testUnderKeepsOnlyThePathsInsideTheTreesNamed(): void
+    {
+        $this->assertSame(
+            ['core/a.php', 'public/b.php'],
+            FileManifest::under(
+                ['core/a.php', 'vendor/c.php', 'public/b.php', 'composer.lock', 'corex/d.php'],
+                ['core', 'public']
+            )
+        );
+    }
 }

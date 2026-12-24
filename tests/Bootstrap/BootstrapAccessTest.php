@@ -287,7 +287,12 @@ final class BootstrapAccessTest extends TestCase
 
             return ['status' => 200, 'headers' => [], 'body' => json_encode([
                 'tag_name' => 'v1.4.2',
-                'assets' => [['name' => 'release-v1.4.2.zip', 'browser_download_url' => 'https://example.invalid/r.zip', 'size' => 10]],
+                'assets' => [[
+                    'name' => 'release-v1.4.2.zip',
+                    'browser_download_url' => 'https://example.invalid/r.zip',
+                    'size' => 10,
+                    'digest' => 'sha256:' . str_repeat('a', 64),
+                ]],
             ])];
         });
 
