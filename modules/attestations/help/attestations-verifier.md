@@ -22,9 +22,8 @@ une attestation concerne souvent quelqu'un qui a quitté l'unité.
 
 ## Contrôler le découpage
 
-Le bouton **PDF** d'une ligne télécharge l'attestation telle qu'elle a été
-découpée pour elle. Le nom lu peut être juste et les pages appartenir au
-voisin : c'est ainsi qu'on le voit.
+Le bouton **PDF** d'une ligne télécharge ses pages découpées. Le nom lu peut
+être juste et les pages appartenir au voisin : c'est ainsi qu'on le voit.
 
 Chaque ouverture d'une attestation rattachée à un membre est journalisée,
 sauf celle d'une ligne « à vérifier » avant sa publication.
@@ -52,6 +51,7 @@ déposer le document, ni destinataire.
 (illisible, sans nom de membre, avec plusieurs noms) ou tout le fichier forme
 une seule attestation. Jamais cochée d'avance, ni par la commande
 d'ensemble : ouvrez le PDF, puis cochez la ligne si tout concerne ce membre.
+Sinon redéposez un fichier corrigé.
 
 Ces lignes restent affichées quel que soit le filtre.
 

@@ -23,7 +23,7 @@ enum LineCheck: string
     /** A page whose text cannot be read: a scan, or a damaged page. */
     case UnreadablePage = 'unreadable_page';
 
-    /** A following page that names no member at all. */
+    /** A page that names no member at all, the first one included. */
     case UnnamedPage = 'unnamed_page';
 
     /** A following page that carries more than one name. */

@@ -293,6 +293,22 @@ class BatchDepositServiceTest extends TestCase
                 LineCheck::SeveralNames,
                 2,
             ],
+            // The mirror shape: the next certificate lost its marker, so the
+            // swallowed page OPENS the line and the member is named later.
+            'an unknown person on the first page' => [
+                [['ATTESTATION FISCALE', 'MARTIN Alice'], ['Duplicata', ...$first], $last],
+                LineCheck::UnnamedPage,
+                1,
+            ],
+            'a first page naming nobody where the others do' => [
+                [
+                    ['ATTESTATION FISCALE', 'Nous certifions que Zoé a participé au camp.'],
+                    ['Duplicata', ...$first],
+                    $last,
+                ],
+                LineCheck::UnnamedPage,
+                1,
+            ],
             'a cover letter before the first certificate' => [
                 [['Chers parents,', 'Les Scouts'], $first, ['ATTESTATION FISCALE', 'MARTIN Alice']],
                 LineCheck::SingleDocument,

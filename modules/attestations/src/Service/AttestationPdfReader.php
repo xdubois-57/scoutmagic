@@ -48,8 +48,9 @@ use Smalot\PdfParser\Parser;
  * page without a marker and without a known name is attached to the
  * certificate before it, so the line says so (Value\LineCheck): a page with
  * no readable text, a following page naming no member or carrying several
- * names, or a file of several pages in which nothing marks a second
- * certificate (a cover letter on page 1).
+ * names, a first page naming no member on a certificate matched by a later
+ * one, or a file of several pages in which nothing marks a second certificate
+ * (a cover letter on page 1).
  *
  * **Matching runs over every text field of the certificate's pages**, not
  * just the first: the name sits wherever the template put it, and the only
@@ -89,13 +90,19 @@ class AttestationPdfReader
         $ranges = $this->documentRanges($pages);
 
         $boilerplate = self::fieldsOfSeveralCertificates($pages, $ranges);
+        // Does this file print the member's name on the page that opens a
+        // certificate? If so, an opening page without one is not this line's.
+        $namesOnFirstPages = array_filter(
+            $ranges,
+            static fn(array $range): bool => self::namesAMember($pages[$range[0] - 1], $directory)
+        ) !== [];
 
         $attestations = [];
         foreach ($ranges as [$first, $last]) {
             $read = $this->readOne($pages, $first, $last, $directory);
             [$check, $checkPage] = count($ranges) === 1 && $pageCount > 1
                 ? [LineCheck::SingleDocument, null]
-                : $this->pageToCheck($pages, $first, $last, $directory, $boilerplate);
+                : $this->pageToCheck($pages, $first, $last, $directory, $boilerplate, $namesOnFirstPages);
             $attestations[] = $check === null ? $read : $read->toCheck($check, $checkPage);
         }
 
@@ -168,6 +175,10 @@ class AttestationPdfReader
      * The first page of a certificate that a person has to look at, and why.
      * A following page never opens on the marker — that would have started
      * another certificate — so it must show by itself that it belongs here.
+     * The first page can be somebody else's too, when the next certificate
+     * lost its marker: it is held back when it names no member and either
+     * prints a name the site does not know, or other certificates do name
+     * their member there.
      * The page is numbered inside the certificate: the cut PDF is the only
      * one a person can open, the deposited file being gone.
      *
@@ -181,7 +192,8 @@ class AttestationPdfReader
         int $firstPage,
         int $lastPage,
         MemberNameDirectory $directory,
-        array $boilerplate
+        array $boilerplate,
+        bool $namesOnFirstPages
     ): array {
         foreach (array_slice($pages, $firstPage - 1, $lastPage - $firstPage + 1) as $index => $fields) {
             $page = $index + 1;
@@ -189,6 +201,14 @@ class AttestationPdfReader
                 return [LineCheck::UnreadablePage, $page];
             }
             if ($index === 0) {
+                // A one-page certificate that names nobody is unmatched
+                // already.
+                if ($lastPage > $firstPage
+                    && !self::namesAMember($fields, $directory)
+                    && ($namesOnFirstPages || self::personNames($fields, $boilerplate) !== [])
+                ) {
+                    return [LineCheck::UnnamedPage, $page];
+                }
                 continue;
             }
             if (!self::namesAMember($fields, $directory)) {
