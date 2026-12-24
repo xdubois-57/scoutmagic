@@ -14,7 +14,9 @@ related: campagnes, finances, importer-extraits, controle-des-creances
 ---
 
 Le site rattache tout seul un virement dont la communication structurée
-désigne une créance qu'il connaît. « Paiements à traiter » réunit
+désigne une créance qu'il connaît — sauf un virement daté de bien avant
+elle (avant l'année scoute qui précède celle où elle a été créée), qui
+attend votre décision. « Paiements à traiter » réunit
 **uniquement** ce qui attend ensuite une décision de votre part. Une
 situation n'apparaît que dans **une seule** des quatre rubriques, et
 chacune a une issue : tout traité, la page est vide.
@@ -33,7 +35,9 @@ plutôt » : le surplus passe en trop-perçu à rembourser.
 ## Non imputés
 
 Un crédit qui porte une **communication structurée valide** ne
-correspondant à aucune créance, sur aucun compte. Deux issues :
+correspondant à aucune créance, sur aucun compte — ou qui désigne une
+créance créée bien après lui : la page le dit, et ne le rattache pas
+toute seule. Deux issues :
 
 - le **rattacher** à une créance, en tapant le nom du membre ;
 - indiquer que **ce paiement ne correspond pas à une créance

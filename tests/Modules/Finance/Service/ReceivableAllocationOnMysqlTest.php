@@ -50,6 +50,7 @@ final class ReceivableAllocationOnMysqlTest extends TestCase
     protected function setUp(): void
     {
         $this->pdo = $this->productionEngine();
+        FinanceTestHelper::raiseReceivablesInAFixedYear($this->pdo);
         $this->encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
         $this->receivables = new ExpectedReceivableRepository($this->pdo, $this->encryption);
         $this->transactions = new TransactionRepository($this->pdo, $this->encryption);

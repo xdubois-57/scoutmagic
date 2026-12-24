@@ -10007,6 +10007,7 @@ if ($isEnabled('finance')) {
         $financeReceiptMatchingService,
         $financeBulkCategorizationService,
         $financeAllocationService,
+        $settingService,
         $financeJournal
     );
     $financeEncryptedFileStorage = new \Core\File\EncryptedFileStorageService(

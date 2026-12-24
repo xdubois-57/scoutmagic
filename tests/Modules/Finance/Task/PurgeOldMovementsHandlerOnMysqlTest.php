@@ -285,6 +285,37 @@ final class PurgeOldMovementsHandlerOnMysqlTest extends TestCase
      * later credit carrying the same communication is a surplus, never a
      * second payment.
      */
+    /**
+     * The path issue #2019 replayed: a line dated years back carrying the
+     * communication of a current receivable, then the monthly purge. It
+     * settles nothing, before or after.
+     */
+    public function testACreditFarOlderThanTheReceivableSettlesNothingThroughThePurge(): void
+    {
+        $oldYearId = $this->scoutYear('2014-2015', '2014-09-01', '2015-08-31');
+        $currentYearId = (int) (new ScoutYearService($this->pdo))->getCurrentYear()['id'];
+        $accountId = $this->account();
+        $current = $this->receivable($accountId, $currentYearId, 'Lucie', 4500, 1);
+        $this->credit($accountId, $oldYearId, $current, 45.0);
+        $allocations = FinanceTestHelper::allocationService($this->pdo, $this->encryption);
+        $allocations->reconcileAccount($accountId);
+
+        (new PurgeOldMovementsHandler())->handle([], $this->taskContext());
+        $allocations->reconcileAccount($accountId);
+
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query('SELECT COUNT(*) FROM finance_transactions')->fetchColumn(),
+            'the movement is purged'
+        );
+        $receivable = $this->freshReceivable($current);
+        $this->assertSame(0, $receivable->purgedSurplusCents);
+        $this->assertSame(
+            ReceivableSettlement::STATUS_UNPAID,
+            $allocations->settlementFor($receivable)->status
+        );
+    }
+
     public function testAReceivablePaidByAPurgedMovementAbsorbsNoLaterCredit(): void
     {
         $oldYearId = $this->scoutYear('2014-2015', '2014-09-01', '2015-08-31');
@@ -1145,7 +1176,7 @@ final class PurgeOldMovementsHandlerOnMysqlTest extends TestCase
         $rowId = (new CampaignRowRepository($this->pdo, $this->encryption))
             ->create($campaignId, $memberId, $amountCents, $sequence, []);
 
-        return $this->receivables()->create(
+        $receivableId = $this->receivables()->create(
             CampaignService::SOURCE_MODULE,
             $rowId,
             $accountId,
@@ -1154,6 +1185,14 @@ final class PurgeOldMovementsHandlerOnMysqlTest extends TestCase
             null,
             $memberId
         );
+        // Raised in its campaign's own year, as in real life: a receivable
+        // born today is not settled by a movement of 2015 (issue #2019).
+        $this->pdo->prepare(
+            'UPDATE finance_expected_receivables SET created_at = '
+            . '(SELECT start_date FROM scout_years WHERE id = ?) WHERE id = ?'
+        )->execute([$scoutYearId, $receivableId]);
+
+        return $receivableId;
     }
 
     private function credit(int $accountId, int $fiscalYearId, int $receivableId, float $amount): void

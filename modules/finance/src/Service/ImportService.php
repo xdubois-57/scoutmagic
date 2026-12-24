@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\Finance\Service;
 
 use Core\Config\ScoutYearService;
+use Core\Config\SettingService;
 use Core\Security\EncryptionService;
 use Core\Service\DateInput;
 use Modules\Finance\Api\FinanceException;
@@ -77,6 +78,7 @@ class ImportService
         private ReceiptMatchingService $receiptMatchingService,
         private BulkCategorizationService $bulkCategorizationService,
         private ReceivableAllocationService $allocationService,
+        private SettingService $settings,
         private FinanceJournal $journal = new FinanceJournal()
     ) {
     }
@@ -157,6 +159,7 @@ class ImportService
             }
 
             $this->assertEveryDateHasAScoutYear($targets, $linesByIban);
+            $this->assertEveryDateIsWithinRetention($targets, $linesByIban);
 
             /** @var array<string, bool> $firstImports */
             $firstImports = [];
@@ -540,6 +543,58 @@ class ImportService
             . ' L\'année manquante se prépare depuis la page « Année scoute » ;'
             . ' si ces dates vous semblent fausses, vérifiez le fichier.',
             StatementImportRefused::REASON_DATE_OUTSIDE_SCOUT_YEAR
+        );
+    }
+
+    /**
+     * A line dated in a scout year already out of retention would be
+     * deleted by the next monthly purge, after the automatic pass had let
+     * it settle whatever it names (issue #2019): the file is refused whole,
+     * before any write, with the earliest date still accepted. Same cutoff
+     * as Task\PurgeOldMovementsHandler. Runs after
+     * assertEveryDateHasAScoutYear(), so every date has its year.
+     *
+     * @param array<string, Account> $targets
+     * @param array<string, StatementLine[]> $linesByIban
+     * @throws FinanceException
+     */
+    private function assertEveryDateIsWithinRetention(array $targets, array $linesByIban): void
+    {
+        // An invalid setting reads as the default, as the purge reads it
+        // (which is also the one that says so in the journal).
+        $years = MovementRetention::configuredYears(
+            $this->settings->get(MovementRetention::SETTING_KEY, 'finance')
+        ) ?? MovementRetention::DEFAULT_YEARS;
+        $cutoffDate = MovementRetention::cutoffDate($years, new \DateTimeImmutable());
+
+        $expired = [];
+        foreach (array_keys($targets) as $iban) {
+            foreach ($linesByIban[$iban] as $line) {
+                $date = $line->transactionDate->format('Y-m-d');
+                $fiscalYear = $this->fiscalYearRepository->findForDate($date);
+                \assert($fiscalYear !== null);
+                if ($fiscalYear->endDate < $cutoffDate) {
+                    $expired[$date] = true;
+                }
+            }
+        }
+
+        if ($expired === []) {
+            return;
+        }
+
+        $dates = array_keys($expired);
+        sort($dates);
+        // The oldest scout year still kept is the one holding the cutoff.
+        $cutoff = new \DateTimeImmutable($cutoffDate);
+        $earliest = substr(ScoutYearService::labelForDate($cutoff), 0, 4) . '-09-01';
+
+        throw new StatementImportRefused(
+            'Ce fichier contient ' . self::describeDates($dates) . ' : les mouvements sont conservés ' . $years
+            . ' an(s), et la purge automatique effacerait ces lignes. Les mouvements à partir du '
+            . DateInput::requireFromStorage($earliest, 'retention floor')->format('d/m/Y')
+            . ' sont acceptés. Aucun mouvement n\'a été importé.',
+            StatementImportRefused::REASON_DATE_BEYOND_RETENTION
         );
     }
 

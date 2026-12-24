@@ -31,6 +31,9 @@ class StatementImportRefused extends FinanceException
     /** A date of the file falls in no scout year of the site. */
     public const REASON_DATE_OUTSIDE_SCOUT_YEAR = 'date_outside_scout_year';
 
+    /** A date of the file falls in a scout year already out of retention (issue #2019). */
+    public const REASON_DATE_BEYOND_RETENTION = 'date_beyond_retention';
+
     /** The first import of an account, from a format stating no balance, without a typed one. */
     public const REASON_MISSING_OPENING_BALANCE = 'missing_opening_balance';
 
@@ -41,6 +44,7 @@ class StatementImportRefused extends FinanceException
         self::REASON_FORMAT_NOT_RECOGNIZED,
         self::REASON_INVALID_FILE,
         self::REASON_DATE_OUTSIDE_SCOUT_YEAR,
+        self::REASON_DATE_BEYOND_RETENTION,
         self::REASON_MISSING_OPENING_BALANCE,
         self::REASON_UNEXPECTED_BALANCE,
     ];

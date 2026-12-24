@@ -453,6 +453,7 @@ final class FinanceSeeder
                 // A seeder acts for the installation, not for a person.
                 new AccountVisibility(TreasurerScope::systemCaller()),
             ),
+            $settingService,
         );
     }
 

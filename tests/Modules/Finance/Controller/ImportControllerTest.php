@@ -84,6 +84,8 @@ class ImportControllerTest extends TestCase
         $parserFactory = new BankStatementParserFactory();
 
         $settingService = new \Core\Config\SettingService(new \Core\Config\SettingRepository($this->pdo));
+        // Far beyond the fixtures' fixed dates, whenever the suite runs (issue #2019).
+        $settingService->register('finance_retention_years', '100', 'number', 'Durée de conservation', 'Test', 'finance');
         $accountTransferCategoryService = new \Modules\Finance\Service\AccountTransferCategoryService(
             $categoryRepository, $categoryRuleRepository, $transactionRepository
         );
@@ -110,7 +112,7 @@ class ImportControllerTest extends TestCase
         $importServiceWith = fn (ReceivableAllocationService $allocations): ImportService => new ImportService(
             $this->pdo, $encryption, $parserFactory, $this->accountRepository, $transactionRepository,
             $this->checkpointRepository, $statementImportRepository, $fiscalYearRepository, $ruleEngine, $balanceService,
-            $receiptMatchingService, $bulkCategorizationService, $allocations,
+            $receiptMatchingService, $bulkCategorizationService, $allocations, $settingService,
             new FinanceJournal(new JournalService(new JournalRepository($this->pdo)))
         );
         $importService = $importServiceWith(FinanceTestHelper::allocationService($this->pdo, $encryption));

@@ -582,6 +582,33 @@ class ReconciliationServiceTest extends TestCase
         );
     }
 
+    /**
+     * A credit naming a receivable raised more than a scout year after it is
+     * left to a treasurer (issue #2019), so it must be on the screen.
+     */
+    public function testACreditTooOldForTheReceivableItNamesWaitsForATreasurer(): void
+    {
+        $this->receivable('Lucie', 4500, '+++100/0000/00197+++');
+        $movement = $this->transactions->create(
+            $this->accountId,
+            $this->scoutYearId,
+            null,
+            '2015-03-15',
+            'Virement +++100/0000/00197+++',
+            45.0,
+            null,
+            null,
+            'import',
+            null
+        );
+
+        $view = $this->build();
+
+        $this->assertSame([$movement], array_column($view['orphans'], 'transaction_id'));
+        $this->assertStringContainsString('plus d\'un an scout', $view['orphans'][0]['reason']);
+        $this->assertSame([], $view['overpaid']);
+    }
+
     private function build(): array
     {
         return $this->service->build($this->accountId, $this->scoutYearId, Role::INTENDANT);

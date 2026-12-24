@@ -188,6 +188,9 @@ final class RentalPurgedMovementsTest extends TestCase
         $booking = $this->reload($created['id']);
         $communication = $this->payments->communicationForContract($booking, $this->settings());
         $this->assertNotNull($communication);
+        // Raised in the year of the movements that pay it: a receivable born
+        // later is not settled by them (issue #2019).
+        $this->pdo->exec("UPDATE finance_expected_receivables SET created_at = '2014-09-01 08:00:00'");
 
         return [$booking, $communication];
     }

@@ -75,7 +75,7 @@ final class CampaignSeeder
      *        keep the roster to members this instance actually has
      */
     public function __construct(
-        \PDO $pdo,
+        private readonly \PDO $pdo,
         EncryptionService $encryption,
         private readonly string $storagePath,
         private readonly string $datasetRoot,
@@ -143,6 +143,18 @@ final class CampaignSeeder
                 @unlink($path);
             }
         }
+
+        // Raised in September of its own year, as a treasurer would have: the
+        // payments below are dated then, and a receivable born the day the
+        // dataset is built would not be settled by them (issue #2019).
+        $this->pdo->prepare(
+            'UPDATE finance_expected_receivables SET created_at = ? WHERE source_module = ? '
+            . 'AND source_reference_id IN (SELECT id FROM finance_campaign_rows WHERE campaign_id = ?)'
+        )->execute([
+            substr(CampaignBlueprint::YEAR, 0, 4) . '-09-01 08:00:00',
+            CampaignService::SOURCE_MODULE,
+            $campaignId,
+        ]);
 
         $rows = $this->campaignService->rowsOf($campaignId);
         $lines = $this->paymentLines($rows);

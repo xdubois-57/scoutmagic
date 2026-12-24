@@ -8,6 +8,9 @@ declare(strict_types=1);
 
 namespace Modules\Finance\Repository;
 
+use Core\Config\ScoutYearService;
+use Core\Service\DateInput;
+
 final class ExpectedReceivable
 {
     public function __construct(
@@ -53,6 +56,20 @@ final class ExpectedReceivable
         public readonly int $purgedHeldSurplusCents = 0,
         public readonly int $purgedUnvouchedCents = 0
     ) {
+    }
+
+    /**
+     * Whether a movement of that date is too old to designate this
+     * receivable on its own (issue #2019): dated before the scout year
+     * preceding the one that saw the receivable born. A payment made some
+     * weeks or months early stays well inside; a statement line dated years
+     * back settles nothing until a treasurer attaches it by hand.
+     */
+    public function isTooRecentFor(string $movementDate): bool
+    {
+        return $movementDate < ScoutYearService::previousYearStart(
+            DateInput::requireFromStorage($this->createdAt, 'receivable creation date')
+        );
     }
 
     /**

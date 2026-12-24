@@ -896,6 +896,91 @@ class ReceivableAllocationServiceTest extends TestCase
         $this->assertSame(5000, $this->settlement($first)->amountDesignatedCents, 'what the full read says too');
     }
 
+    // ── a movement much older than the receivable (issue #2019) ─────────
+
+    /** The fixtures raise receivables on 1 September 2025: the floor is 1 September 2024. */
+    public function testAMovementDatedMoreThanOneScoutYearEarlierSettlesNothingOnItsOwn(): void
+    {
+        $early = $this->receivable(4500, '+++123/4567/89012+++');
+        $onTheFloor = $this->receivable(4500, '+++123/4567/89013+++');
+        $this->datedMovement('2024-08-31', 'Virement +++123/4567/89012+++', 45.00);
+        $this->datedMovement('2024-09-01', 'Virement +++123/4567/89013+++', 45.00);
+
+        $this->service->reconcileAccount($this->accountId);
+
+        $this->assertSame(ReceivableSettlement::STATUS_UNPAID, $this->settlement($early)->status);
+        $this->assertSame(0, $this->settlement($early)->amountDesignatedCents, 'nor is it a surplus of it');
+        $this->assertSame(ReceivableSettlement::STATUS_PAID, $this->settlement($onTheFloor)->status);
+    }
+
+    public function testATreasurerMayStillAttachAnEarlierMovementByHand(): void
+    {
+        $id = $this->receivable(4500, '+++123/4567/89012+++');
+        $movement = $this->datedMovement('2015-03-15', 'Virement +++123/4567/89012+++', 45.00);
+
+        $this->service->allocate($movement, $id, 4500, Role::ADMIN, 1);
+        $this->service->reconcileAccount($this->accountId);
+
+        $this->assertSame(ReceivableSettlement::STATUS_PAID, $this->settlement($id)->status);
+    }
+
+    public function testAnEarlierDebitGivesNothingBackOnItsOwn(): void
+    {
+        $id = $this->receivable(3825, '+++123/4567/89012+++');
+        $this->credit('Virement +++123/4567/89012+++', 45.00);
+        $debit = $this->datedMovement('2015-03-15', 'Remboursement +++123/4567/89012+++', -6.75);
+
+        $this->service->reconcileAccount($this->accountId);
+
+        $this->assertNull($this->allocations->findPair($debit, $id));
+        $this->assertSame(675, $this->settlement($id)->amountOverpaidCents);
+    }
+
+    /**
+     * The purge freezes what arrived on a movement naming a receivable and
+     * was not absorbed, and the frozen surplus is absorbed later: an earlier
+     * credit must therefore not be frozen at all.
+     */
+    public function testAnEarlierCreditIsNotFrozenAsSurplusByThePurge(): void
+    {
+        $id = $this->receivable(4500, '+++123/4567/89012+++');
+        $this->datedMovement('2024-08-31', 'Virement +++123/4567/89012+++', 45.00);
+
+        $shares = $this->service->sharesToFreeze($this->accountId, $this->fiscalYearId, [$id]);
+
+        $this->assertSame([], $shares);
+    }
+
+    public function testASurplusIsNeverMovedFromAnEarlierCredit(): void
+    {
+        $from = $this->receivable(5000, '+++123/4567/89012+++');
+        $to = $this->receivable(3000, '+++123/4567/89013+++');
+        $earlier = $this->datedMovement('2015-03-15', 'Virement +++123/4567/89012+++', 50.00);
+        $recent = $this->credit('Virement +++123/4567/89012+++', 60.00);
+        $this->service->reconcileAccount($this->accountId);
+
+        $this->service->transferOverpayment($from, $to, 1000, Role::ADMIN, 1);
+
+        $this->assertNull($this->allocations->findPair($earlier, $to));
+        $this->assertSame(1000, $this->allocations->findPair($recent, $to)?->amountCents);
+    }
+
+    private function datedMovement(string $date, string $label, float $amount): int
+    {
+        return $this->transactions->create(
+            $this->accountId,
+            $this->fiscalYearId,
+            null,
+            $date,
+            $label,
+            $amount,
+            null,
+            null,
+            'import',
+            null
+        );
+    }
+
     private function receivable(int $amountCents, string $communication, ?int $accountId = null): int
     {
         return $this->receivables->create(

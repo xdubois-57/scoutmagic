@@ -260,6 +260,11 @@ class ReceivableAllocationService
                     if ($existing !== null && $existing->isManual()) {
                         continue;
                     }
+                    // Nor does a movement dated long before the receivable
+                    // settle it on its own (issue #2019): a treasurer may.
+                    if ($existing === null && $receivable->isTooRecentFor($transaction->transactionDate)) {
+                        continue;
+                    }
 
                     $ownShare = $existing !== null ? max(0, $existing->amountCents) : 0;
                     $remainingDue = $receivable->amountDueCents - ($allocatedByReceivable[$receivable->id] - $ownShare);
@@ -449,6 +454,10 @@ class ReceivableAllocationService
                     if ($pair !== null && $pair->isManual() && $pair->amountCents <= 0) {
                         continue;
                     }
+                    // Too old to name it (issue #2019): no surplus of its own.
+                    if ($pair === null && $receivable->isTooRecentFor($transaction->transactionDate)) {
+                        continue;
+                    }
                     $designated[$receivable->id] += $left;
                 }
             }
@@ -460,6 +469,9 @@ class ReceivableAllocationService
                 foreach ($byCommunication[$communication] ?? [] as $receivable) {
                     $existing = $existingByPair[$debit->id][$receivable->id] ?? null;
                     if ($existing !== null && $existing->isManual()) {
+                        continue;
+                    }
+                    if ($existing === null && $receivable->isTooRecentFor($debit->transactionDate)) {
                         continue;
                     }
 
@@ -1785,6 +1797,13 @@ class ReceivableAllocationService
             if (!$this->transactionRepository->lockForUpdate($transaction->id)) {
                 continue; // purged meanwhile: nothing left on it to draw
             }
+            // A movement too old to name the source carries none of its
+            // surplus (issue #2019), so none is drawn from it.
+            if ($from->isTooRecentFor($transaction->transactionDate)
+                && $this->allocationRepository->findPair($transaction->id, $from->id, $this->currentReads()) === null
+            ) {
+                continue;
+            }
             $available = $this->unallocatedCentsOf($transaction, $this->currentReads());
             if ($available <= 0) {
                 continue;
@@ -2066,8 +2085,10 @@ class ReceivableAllocationService
         // The account's communications as the lock found them: a receivable
         // created since is not a second claimant on a credit either.
         $accountCommunications = [];
+        $lockedById = [];
         foreach ($this->receivableRepository->findByAccountId($accountId) as $receivable) {
             if (isset($locked[$receivable->id])) {
+                $lockedById[$receivable->id] = $receivable;
                 $digits = self::digitsOnly($receivable->communication);
                 $receivablesByDigits[$digits][] = $receivable->id;
                 $accountCommunications[$digits] = true;
@@ -2098,6 +2119,12 @@ class ReceivableAllocationService
                 foreach ($receivablesByDigits[$communication] ?? [] as $receivableId) {
                     $pair = $pairs[$receivableId] ?? null;
                     if ($pair !== null && $pair->isManual() && $pair->amountCents <= 0) {
+                        continue;
+                    }
+                    // Never frozen as surplus for a receivable it was too
+                    // old to name (issue #2019): the absorption of frozen
+                    // surplus would settle that receivable after all.
+                    if ($pair === null && $lockedById[$receivableId]->isTooRecentFor($credit->transactionDate)) {
                         continue;
                     }
                     $shares[$receivableId] ??= [
@@ -2318,6 +2345,10 @@ class ReceivableAllocationService
                 // lowered to 0 after a payment keeps it all as surplus.
                 $pair = $byTransaction[$transaction->id] ?? null;
                 if ($pair !== null && $pair->isManual() && $pair->amountCents <= 0) {
+                    continue;
+                }
+                // Too old to name it (issue #2019): not arrived for it.
+                if ($pair === null && $receivable->isTooRecentFor($transaction->transactionDate)) {
                     continue;
                 }
                 // The rest of a movement naming several receivables of its account is
