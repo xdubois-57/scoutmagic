@@ -243,10 +243,8 @@ class ReconciliationService
             // it is nobody's trop-perçu (settlementsFor()) and nothing to
             // split: it waits here too (issue #2060). One that reached a
             // receivable has already left the loop above (issue #837).
-            $namesSeveral = count(array_unique(array_map(
-                static fn(ExpectedReceivable $receivable): int => $receivable->id,
-                $namedHere
-            ))) > 1;
+            $namedIds = array_map(static fn(ExpectedReceivable $receivable): int => $receivable->id, $namedHere);
+            $namesSeveral = count(array_unique($namedIds)) > 1;
 
             $namesNothing = $carriesAValidOne && !$namesOneHere;
             if ($credit->notAReceivableAt !== null || !($tooOld || $namesSeveral || $namesNothing)) {
