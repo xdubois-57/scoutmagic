@@ -106,11 +106,12 @@ final class MovementNoteImportServiceTest extends TestCase
         $this->assertSame($category, $movement?->categoryId);
         $this->assertSame(Transaction::CATEGORY_SOURCE_MANUAL, $movement?->categorySource);
         $this->assertSame('Cotisations Alix Exemple', $movement?->comment);
-        $stored = $this->pdo->query("SELECT comment FROM finance_transactions WHERE id = {$id}")->fetchColumn();
+        $stored = $this->column('SELECT comment FROM finance_transactions WHERE id = ?', $id);
         $this->assertStringNotContainsString('Alix', (string) $stored, 'the comment is stored encrypted');
 
-        $journal = $this->pdo->query("SELECT event_type, context, user_account_id FROM event_log WHERE category = 'finance'")
-            ->fetchAll(\PDO::FETCH_ASSOC);
+        $stmt = $this->pdo->prepare('SELECT event_type, context, user_account_id FROM event_log WHERE category = ?');
+        $stmt->execute(['finance']);
+        $journal = $stmt->fetchAll(\PDO::FETCH_ASSOC);
         $this->assertCount(1, $journal);
         $this->assertSame('movement_updated', $journal[0]['event_type']);
         $this->assertSame(9, (int) $journal[0]['user_account_id']);
@@ -122,37 +123,49 @@ final class MovementNoteImportServiceTest extends TestCase
     public function testWhatIsNullIsKeptAndNothingChangedWritesNothing(): void
     {
         $category = FinanceTestHelper::createCategory($this->pdo, 'Chocolats');
-        $id = $this->movement('2026-12-05', 50.0, 'VIREMENT', null, 'gardé', Transaction::CATEGORY_SOURCE_AUTO, $category);
+        $id = $this->movement('2026-12-05', 50.0, 'VIREMENT', null, 'gardé', Transaction::CATEGORY_SOURCE_MANUAL, $category);
 
-        $this->service->applyNotes($id, null, 'nouveau', 9);
+        $this->assertTrue($this->service->applyNotes($id, null, 'nouveau', 9));
         $movement = $this->transactions->findById($id);
         $this->assertSame($category, $movement?->categoryId);
-        $this->assertSame(Transaction::CATEGORY_SOURCE_AUTO, $movement?->categorySource, 'the category was not touched');
         $this->assertSame('nouveau', $movement?->comment);
 
-        $this->service->applyNotes($id, $category, 'nouveau', 9);
-        $this->assertSame(
-            1,
-            (int) $this->pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'movement_updated'")->fetchColumn(),
-            'the second call changed nothing and journaled nothing'
-        );
+        $this->assertTrue($this->service->applyNotes($id, $category, 'nouveau', 9));
+        $this->assertSame(1, $this->journalLines(), 'the second call changed nothing and journaled nothing');
+    }
+
+    /**
+     * The same category set by a rule, the AI or a receivable is written
+     * again, so that it becomes the manual choice nothing changes afterwards
+     * — with a comment that changes, and with one that does not.
+     */
+    public function testTheSameAutomaticCategoryBecomesAManualChoice(): void
+    {
+        $category = FinanceTestHelper::createCategory($this->pdo, 'Chocolats');
+        $withComment = $this->movement('2026-12-05', 50.0, 'A', null, 'ancien', Transaction::CATEGORY_SOURCE_AUTO, $category);
+        $alone = $this->movement('2026-12-06', 50.0, 'B', null, null, Transaction::CATEGORY_SOURCE_RECEIVABLE, $category);
+
+        $this->service->applyNotes($withComment, $category, 'nouveau', 9);
+        $this->service->applyNotes($alone, $category, null, 9);
+
+        $this->assertSame(Transaction::CATEGORY_SOURCE_MANUAL, $this->transactions->findById($withComment)?->categorySource);
+        $this->assertSame('nouveau', $this->transactions->findById($withComment)?->comment);
+        $this->assertSame(Transaction::CATEGORY_SOURCE_MANUAL, $this->transactions->findById($alone)?->categorySource);
+        $this->assertTrue($this->service->movementsOf([$this->accountId], 5000, '2026-12-05', '2026-12-06')[0]->categoryIsManual);
+        $this->assertSame(2, $this->journalLines());
     }
 
     public function testNothingElseOfTheMovementChanges(): void
     {
         $category = FinanceTestHelper::createCategory($this->pdo, 'Cotisations');
         $id = $this->movement('2026-12-05', 82.0, 'VIREMENT', 'BE20 0000 0000 0202');
-        $before = $this->pdo->query(
-            "SELECT account_id, fiscal_year_id, bank_reference, transaction_date, label, amount, counterparty_account, "
-            . "source FROM finance_transactions WHERE id = {$id}"
-        )->fetch(\PDO::FETCH_ASSOC);
+        $bankData = 'SELECT account_id, fiscal_year_id, bank_reference, transaction_date, label, amount, '
+            . 'counterparty_account, source FROM finance_transactions WHERE id = ?';
+        $before = $this->row($bankData, $id);
 
         $this->service->applyNotes($id, $category, 'Cotisations', 9);
 
-        $this->assertSame($before, $this->pdo->query(
-            "SELECT account_id, fiscal_year_id, bank_reference, transaction_date, label, amount, counterparty_account, "
-            . "source FROM finance_transactions WHERE id = {$id}"
-        )->fetch(\PDO::FETCH_ASSOC));
+        $this->assertSame($before, $this->row($bankData, $id));
         $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM finance_transactions')->fetchColumn());
     }
 
@@ -160,9 +173,35 @@ final class MovementNoteImportServiceTest extends TestCase
     {
         $id = $this->movement('2026-12-05', 82.0, 'VIREMENT');
 
-        $this->service->applyNotes(99999, null, 'personne', 9);
+        $this->assertFalse($this->service->applyNotes(99999, null, 'personne', 9), 'nothing was written');
+        $this->assertSame(0, $this->journalLines());
         $this->expectException(FinanceException::class);
         $this->service->applyNotes($id, 99999, null, 9);
+    }
+
+    private function column(string $sql, int $id): mixed
+    {
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute([$id]);
+
+        return $stmt->fetchColumn();
+    }
+
+    /** @return array<string, mixed>|false */
+    private function row(string $sql, int $id): array|false
+    {
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute([$id]);
+
+        return $stmt->fetch(\PDO::FETCH_ASSOC);
+    }
+
+    private function journalLines(): int
+    {
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM event_log WHERE event_type = ?');
+        $stmt->execute(['movement_updated']);
+
+        return (int) $stmt->fetchColumn();
     }
 
     private function movement(

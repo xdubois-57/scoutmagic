@@ -49,7 +49,13 @@ final class FinanceMovementNotesImporterTest extends TestCase
             [self::ACCOUNT => [1]],
             ['Cotisations' => self::COTISATIONS, 'Chocolats' => self::CHOCOLATS]
         );
-        $this->importer = new FinanceMovementNotesImporter($this->finance);
+        $this->importer = self::importer($this->finance);
+    }
+
+    private static function importer(FakeMovementNoteImport $finance): FinanceMovementNotesImporter
+    {
+        // No real request posts these files: every temporary path is « uploaded ».
+        return new FinanceMovementNotesImporter($finance, isUploadedFile: static fn (): bool => true);
     }
 
     protected function tearDown(): void
@@ -70,7 +76,9 @@ final class FinanceMovementNotesImporterTest extends TestCase
         $this->assertNull($this->importer->archiveFormat());
         $this->assertInstanceOf(FormSourceImporter::class, $this->importer);
         $this->assertSame($this->importer, $registry->find('finances'));
-        $this->assertNull((new ImporterRegistry(static fn (): bool => false))->find('finances'));
+        $disabled = new ImporterRegistry(static fn (): bool => false);
+        $disabled->add($this->importer);
+        $this->assertNull($disabled->find('finances'), 'no import while the finance module is disabled');
     }
 
     public function testItsFormPostsTheWorkbookUnderTheSharedFileField(): void
@@ -115,6 +123,30 @@ final class FinanceMovementNotesImporterTest extends TestCase
         ]], 'classeur Excel (.xlsx)');
     }
 
+    /**
+     * Only a file PHP received with this request is read: a path written
+     * into the form is not (the controller also drops a form field of that
+     * name before the import sees the fields).
+     */
+    public function testAPathThatIsNotAnUploadIsNeverRead(): void
+    {
+        $importer = new FinanceMovementNotesImporter(
+            $this->finance,
+            isUploadedFile: static fn (string $path): bool => false
+        );
+        $workbook = FinanceExportWorkbook::write(FinanceExportWorkbook::export(), $this->workspace . '/ailleurs.xlsx');
+
+        try {
+            $importer->acceptSource([FormSourceImporter::FILE_FIELD => [
+                'name' => 'finances.xlsx', 'tmp_name' => $workbook, 'error' => UPLOAD_ERR_OK, 'size' => 1,
+            ]], $this->workspace, 7);
+            $this->fail('A path that was not uploaded was read.');
+        } catch (SourceRejectedException $e) {
+            $this->assertStringContainsString('Choisissez le fichier Excel', $e->getMessage());
+        }
+        $this->assertFileDoesNotExist($this->workspace . '/' . FinanceMovementNotesImporter::LINES_FILE);
+    }
+
     public function testALineFindsItsMovementAndReplacesCategoryAndComment(): void
     {
         $this->finance->add(30, '2026-12-05', 8200, 'BE20000000000202', 'VIREMENT', null, 'ancien commentaire');
@@ -149,7 +181,7 @@ final class FinanceMovementNotesImporterTest extends TestCase
     {
         $this->finance = new FakeMovementNoteImport([self::ACCOUNT => [1]], ['Infrastructure IT' => 13]);
         $this->finance->add(31, '2026-12-04', -120, null, 'DOMICILIATION', self::CHOCOLATS, 'gardé');
-        $this->importer = new FinanceMovementNotesImporter($this->finance);
+        $this->importer = self::importer($this->finance);
         $item = $this->items(FinanceExportWorkbook::export())[2];
 
         $this->assertSame(ItemVerdict::IMPORT, $this->inspect($item)->outcome);
@@ -253,6 +285,64 @@ final class FinanceMovementNotesImporterTest extends TestCase
         $this->assertSame(ItemVerdict::IMPORT, $verdict->outcome);
         $this->assertContains(FinanceMovementNotesImporter::TAG_DATE_SHIFT, $verdict->tags);
         $this->assertSame('60', $this->importer->write($item, $this->context())->id, '61 is eight days away');
+    }
+
+    /**
+     * Two lines the file tells apart — their communications differ — that
+     * the site cannot: both find the one movement of that day and amount.
+     * The second would write over the first, so neither is applied.
+     */
+    public function testTwoLinesLandingOnTheSameMovementAreBothAmbiguous(): void
+    {
+        $this->finance->add(75, '2026-12-04', 7200, null, 'VIREMENT');
+        $items = $this->items([
+            ['Numéro de compte', 'Date', 'Montant', 'Communication', 'Commentaires'],
+            [self::ACCOUNT, '2026-12-04', 72, '+++100/0000/00505+++', 'Cotisations Lou'],
+            [self::ACCOUNT, '2026-12-05', 72, '+++100/0000/00606+++', 'Cotisations Sacha'],
+        ]);
+
+        foreach ($items as $item) {
+            $verdict = $this->inspect($item);
+            $this->assertSame(ItemVerdict::AMBIGUOUS, $verdict->outcome);
+            $this->assertSame(FinanceMovementNotesImporter::REASON_SHARED, $verdict->reason);
+        }
+        $this->assertSame([], $this->finance->applied);
+    }
+
+    /**
+     * The same category, set by a rule, the AI or a receivable, is not yet
+     * what the file says: it is written again, as the manual choice that
+     * keeps it.
+     */
+    public function testAnAutomaticCategoryOfTheSameIdBecomesManual(): void
+    {
+        $this->finance->add(76, '2026-12-05', 8200, null, 'VIREMENT', self::COTISATIONS, null, 1, false);
+        $item = $this->items([
+            ['Numéro de compte', 'Date', 'Montant', 'Catégorie'],
+            [self::ACCOUNT, '2026-12-05', 82, 'Cotisations'],
+        ])[0];
+
+        $verdict = $this->inspect($item);
+        $this->assertSame(ItemVerdict::IMPORT, $verdict->outcome);
+        $this->assertSame([FinanceMovementNotesImporter::TAG_CATEGORY], $verdict->tags);
+        $this->importer->write($item, $this->context());
+        $this->assertSame(ItemVerdict::PRESENT, $this->inspect($item)->outcome, 'now a manual choice');
+    }
+
+    public function testAMovementGoneBeforeTheWriteIsAnErrorNotAnImport(): void
+    {
+        $this->finance->add(77, '2026-12-05', 8200, null, 'VIREMENT');
+        $item = $this->items([
+            ['Numéro de compte', 'Date', 'Montant', 'Commentaires'],
+            [self::ACCOUNT, '2026-12-05', 82, 'Cotisations'],
+        ])[0];
+        $this->assertSame(ItemVerdict::IMPORT, $this->inspect($item)->outcome);
+
+        // Purged by the finance module between the match and the write.
+        $this->finance->forgetOnApply(77);
+
+        $this->expectException(\RuntimeException::class);
+        $this->importer->write($item, $this->context());
     }
 
     public function testTwoIndistinguishableLinesOfTheFileAreBothAmbiguous(): void

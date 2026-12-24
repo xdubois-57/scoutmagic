@@ -36,10 +36,13 @@ exacte que `manifest.json` doit porter.
 
 ## Exemples
 
-Chaque format a une archive exemple valide, et des cas invalides, sous
-[`tests/fixtures/data-migration/`](../../../tests/fixtures/data-migration/),
+Chaque format a une archive exemple valide, et la plupart des cas invalides,
+sous [`tests/fixtures/data-migration/`](../../../tests/fixtures/data-migration/),
 dans un dossier qui ne porte pas toujours le nom du `format` ; les autres
-fichiers du dossier sont les cas invalides :
+fichiers du dossier sont les cas invalides. Le dossier
+`finance-movement-notes/` n'a que son exemple : ses cas invalides sont
+construits par les tests (`FinanceExportReaderTest`), parce qu'un classeur
+se décrit mieux en code qu'en fichier binaire :
 
 | Import | Dossier | Exemple valide |
 |---|---|---|

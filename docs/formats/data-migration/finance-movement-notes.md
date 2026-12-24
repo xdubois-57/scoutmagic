@@ -75,7 +75,9 @@ Exemple de lignes (les colonnes du milieu sont omises) :
 - **La catégorie** est cherchée par son nom parmi les catégories **actives**
   de ScoutMagic, sans tenir compte de la casse, des accents ni des espaces.
   Elle devient un **choix manuel** : ni les règles automatiques, ni l'IA, ni
-  le paiement d'une créance ne la changent ensuite.
+  le paiement d'une créance ne la changent ensuite. La même catégorie,
+  posée par une règle, l'IA ou une créance, est donc reprise elle aussi :
+  elle devient ce choix manuel.
 - **Une catégorie inconnue n'est jamais créée.** Le commentaire de la ligne
   est repris quand même ; la catégorie du mouvement ne change pas. L'aperçu
   nomme chaque catégorie inconnue avec son nombre de lignes : créez-la dans
@@ -107,6 +109,7 @@ Une ligne désigne le mouvement de ScoutMagic :
 | Aucun mouvement | Ignorée : « Aucun mouvement correspondant dans ScoutMagic » |
 | Plusieurs mouvements, que rien ne départage | Ambiguë : « Plusieurs mouvements correspondent ». Rien n'est écrit |
 | Une autre ligne du fichier a le même compte, la même date, le même montant, la même contrepartie et la même communication | Ambiguës toutes les deux : « Ligne identique à une autre ligne du fichier ». Rien n'est écrit |
+| Deux lignes du fichier, même différentes, retrouvent le même mouvement | Ambiguës toutes les deux : « Une autre ligne du fichier désigne le même mouvement ». Rien n'est écrit |
 | `Séquence` vaut `0` | Ignorée : « Mouvement non finalisé sur l'ancien site » |
 | Ni catégorie ni commentaire | Ignorée : « Rien à reprendre sur cette ligne » |
 | Numéro de compte absent, date ou montant illisibles, commentaire trop long | Ignorée : « Ligne illisible : … » |

@@ -16,6 +16,7 @@ use Modules\Finance\Api\MovementNoteImportInterface;
 use Modules\Finance\Api\NotedMovement;
 use Modules\Finance\Repository\AccountRepository;
 use Modules\Finance\Repository\CategoryRepository;
+use Modules\Finance\Repository\Transaction;
 use Modules\Finance\Repository\TransactionRepository;
 
 /**
@@ -66,7 +67,8 @@ final class MovementNoteImportService implements MovementNoteImportInterface
                 $counterparty !== '' ? $counterparty : null,
                 trim($movement->label . ' ' . ($movement->structuredCommunication ?? '')),
                 $movement->categoryId,
-                $movement->comment
+                $movement->comment,
+                $movement->categorySource === Transaction::CATEGORY_SOURCE_MANUAL
             );
         }
 
@@ -90,20 +92,26 @@ final class MovementNoteImportService implements MovementNoteImportInterface
         return count($found) === 1 ? $found[0] : null;
     }
 
-    public function applyNotes(int $movementId, ?int $categoryId, ?string $comment, ?int $actorUserAccountId): void
+    public function applyNotes(int $movementId, ?int $categoryId, ?string $comment, ?int $actorUserAccountId): bool
     {
         $movement = $this->transactions->findById($movementId);
         if ($movement === null) {
-            return;
+            return false;
         }
         if ($categoryId !== null && $this->categories->findById($categoryId) === null) {
             throw new FinanceException('Catégorie introuvable.');
         }
 
-        $category = $categoryId !== null && $categoryId !== $movement->categoryId ? $categoryId : null;
+        // The same category set by a rule, the AI or a receivable is written
+        // again, to become the manual choice the import promises.
+        $category = $categoryId !== null
+            && ($categoryId !== $movement->categoryId
+                || $movement->categorySource !== Transaction::CATEGORY_SOURCE_MANUAL)
+            ? $categoryId
+            : null;
         $text = $comment !== null && $comment !== $movement->comment ? $comment : null;
         if ($category === null && $text === null) {
-            return;
+            return true;
         }
 
         $this->transactions->applyImportedNotes($movementId, $category, $text);
@@ -120,5 +128,7 @@ final class MovementNoteImportService implements MovementNoteImportInterface
             ],
             $actorUserAccountId
         );
+
+        return true;
     }
 }

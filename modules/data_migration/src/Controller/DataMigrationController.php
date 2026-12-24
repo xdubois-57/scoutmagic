@@ -192,6 +192,10 @@ class DataMigrationController extends AbstractController
             $fields = $request->getBodyAll();
             // A form source may carry a file (the finance export, #2074): it
             // rides the same POST, under the one name every such form uses.
+            // That name is the upload's alone — an ordinary field posted
+            // under it (`source_file[tmp_name]=/some/path`) never reaches the
+            // import, which would otherwise read a path the caller chose.
+            unset($fields[FormSourceImporter::FILE_FIELD]);
             $file = $request->getFile(FormSourceImporter::FILE_FIELD);
             if ($file !== null) {
                 $fields[FormSourceImporter::FILE_FIELD] = $file;

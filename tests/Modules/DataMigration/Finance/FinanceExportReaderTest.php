@@ -135,6 +135,28 @@ final class FinanceExportReaderTest extends TestCase
         $this->convert($rows);
     }
 
+    /**
+     * One cell far down a small file must not make the reader build the
+     * whole rectangle up to it: the file is refused for its length, and a
+     * cell far to the right is simply not read.
+     */
+    public function testAFarAwayCellIsBoundedWhileReading(): void
+    {
+        $rows = [['Numéro de compte', 'Date', 'Montant', 'Commentaires'], ['BE10000000000101', '2026-11-30', 5, 'x']];
+        $path = FinanceExportWorkbook::write($rows, $this->directory . '/loin.xlsx');
+        $spreadsheet = (new \PhpOffice\PhpSpreadsheet\Reader\Xlsx())->load($path);
+        $spreadsheet->getActiveSheet()->setCellValue('XFD2', 'à droite');
+        (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet))->save($path);
+        (new FinanceExportReader())->convert($path, $this->directory . '/loin.jsonl');
+        $this->assertStringContainsString('"comment":"x"', (string) file_get_contents($this->directory . '/loin.jsonl'));
+
+        $spreadsheet->getActiveSheet()->setCellValue('A' . (FinanceExportReader::MAX_ROWS + 2), 'trop bas');
+        (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet))->save($path);
+        $this->expectException(SourceRejectedException::class);
+        $this->expectExceptionMessage('plus de 20');
+        (new FinanceExportReader())->convert($path, $this->directory . '/loin.jsonl');
+    }
+
     public function testAFileThatIsNotAWorkbookIsRefused(): void
     {
         $path = $this->directory . '/faux.xlsx';

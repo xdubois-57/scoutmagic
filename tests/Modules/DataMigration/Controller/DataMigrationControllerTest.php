@@ -383,6 +383,31 @@ final class DataMigrationControllerTest extends TestCase
         $this->assertStringContainsString('Importer 4 événements', $this->page($page));
     }
 
+    /**
+     * The file field is the upload's alone: an ordinary form field posted
+     * under its name — a path the caller chose — never reaches the import.
+     */
+    public function testAFormFieldNamedLikeTheUploadNeverReachesTheImport(): void
+    {
+        AuthSession::login(1, 'superadmin@test.be', 'superadmin');
+        $page = '/config/migration-donnees/formulaire';
+        $elsewhere = sys_get_temp_dir() . '/dm_ctrl_elsewhere_' . bin2hex(random_bytes(6));
+        file_put_contents($elsewhere, "a\nb\nc\nd\ne\nf\n");
+
+        try {
+            $this->handle('POST', $page . '/source', [
+                '_csrf_token' => CsrfGuard::generateToken(),
+                'adresse' => 'https://exemple.test/agenda.ics',
+                'nombre' => '2',
+                FormSourceImporter::FILE_FIELD => ['tmp_name' => $elsewhere, 'error' => '0', 'name' => 'x.xlsx'],
+            ]);
+        } finally {
+            @unlink($elsewhere);
+        }
+        $this->slicesUntil($page, 'analysed');
+        $this->assertStringContainsString('Importer 2 événements', $this->page($page), 'the posted path was not read');
+    }
+
     // --- harness --------------------------------------------------------
 
     private function page(string $path): string

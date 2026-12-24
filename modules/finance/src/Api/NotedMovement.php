@@ -29,7 +29,14 @@ final class NotedMovement
          */
         public readonly string $bankText,
         public readonly ?int $categoryId,
-        public readonly ?string $comment
+        public readonly ?string $comment,
+        /**
+         * Whether that category is a person's choice (`category_source =
+         * manual`) — an import makes it one, so a category set by a rule,
+         * the AI or a receivable is not yet « what the file says » even when
+         * its id is the same.
+         */
+        public readonly bool $categoryIsManual = false
     ) {
     }
 }

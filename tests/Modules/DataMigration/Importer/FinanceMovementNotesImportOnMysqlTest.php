@@ -56,23 +56,25 @@ final class FinanceMovementNotesImportOnMysqlTest extends TestCase
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
         $accounts = new AccountRepository($this->pdo, $encryption);
         $this->transactions = new TransactionRepository($this->pdo, $encryption);
-        $this->pdo->exec(
-            "INSERT INTO scout_years (label, start_date, end_date) VALUES ('2026-2027', '2026-09-01', '2027-08-31')"
-        );
+        $this->pdo->prepare('INSERT INTO scout_years (label, start_date, end_date) VALUES (?, ?, ?)')
+            ->execute(['2026-2027', '2026-09-01', '2027-08-31']);
         $this->yearId = (int) $this->pdo->lastInsertId();
         $this->accountId = $accounts->create('Compte unité', 'bank', null, FinanceExportWorkbook::ACCOUNT, null, 'intendant');
-        $this->pdo->exec("INSERT INTO finance_categories (name, description) VALUES ('Cotisations', 'Cotisations')");
-        $this->pdo->exec(
-            "INSERT INTO finance_categories (name, description) VALUES ('Infrastructure IT', 'Hébergement')"
-        );
+        $category = $this->pdo->prepare('INSERT INTO finance_categories (name, description) VALUES (?, ?)');
+        $category->execute(['Cotisations', 'Cotisations']);
+        $category->execute(['Infrastructure IT', 'Hébergement']);
 
-        $this->importer = new FinanceMovementNotesImporter(new MovementNoteImportService(
-            $accounts,
-            $this->transactions,
-            new CategoryRepository($this->pdo),
-            $encryption,
-            new JournalService(new JournalRepository($this->pdo))
-        ));
+        $this->importer = new FinanceMovementNotesImporter(
+            new MovementNoteImportService(
+                $accounts,
+                $this->transactions,
+                new CategoryRepository($this->pdo),
+                $encryption,
+                new JournalService(new JournalRepository($this->pdo))
+            ),
+            // No real request posts this file.
+            isUploadedFile: static fn (): bool => true
+        );
     }
 
     protected function tearDown(): void

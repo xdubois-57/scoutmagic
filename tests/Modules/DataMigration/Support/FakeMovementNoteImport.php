@@ -27,6 +27,9 @@ final class FakeMovementNoteImport implements MovementNoteImportInterface
     /** @var array<int, int> movement id => signed cents */
     private array $cents = [];
 
+    /** @var array<int, true> */
+    private array $forgottenOnApply = [];
+
     /**
      * @param array<string, list<int>> $accountsByIban
      * @param array<string, int> $categories name => id
@@ -43,7 +46,8 @@ final class FakeMovementNoteImport implements MovementNoteImportInterface
         string $bankText = '',
         ?int $categoryId = null,
         ?string $comment = null,
-        int $accountId = 1
+        int $accountId = 1,
+        bool $categoryIsManual = true
     ): void {
         $this->movements[$id] = new NotedMovement(
             $id,
@@ -52,7 +56,8 @@ final class FakeMovementNoteImport implements MovementNoteImportInterface
             $counterpartyIban,
             $bankText,
             $categoryId,
-            $comment
+            $comment,
+            $categoryIsManual
         );
         $this->cents[$id] = $cents;
     }
@@ -83,10 +88,13 @@ final class FakeMovementNoteImport implements MovementNoteImportInterface
         return $this->categories[$name] ?? null;
     }
 
-    public function applyNotes(int $movementId, ?int $categoryId, ?string $comment, ?int $actorUserAccountId): void
+    public function applyNotes(int $movementId, ?int $categoryId, ?string $comment, ?int $actorUserAccountId): bool
     {
+        $movement = $this->movements[$movementId] ?? null;
+        if ($movement === null || isset($this->forgottenOnApply[$movementId])) {
+            return false;
+        }
         $this->applied[] = [$movementId, $categoryId, $comment, $actorUserAccountId];
-        $movement = $this->movements[$movementId];
         $this->movements[$movementId] = new NotedMovement(
             $movement->id,
             $movement->accountId,
@@ -94,7 +102,19 @@ final class FakeMovementNoteImport implements MovementNoteImportInterface
             $movement->counterpartyIban,
             $movement->bankText,
             $categoryId ?? $movement->categoryId,
-            $comment ?? $movement->comment
+            $comment ?? $movement->comment,
+            $categoryId !== null || $movement->categoryIsManual
         );
+
+        return true;
+    }
+
+    /**
+     * The finance module loses this movement at the moment it is written: it
+     * was found, then purged before the write.
+     */
+    public function forgetOnApply(int $id): void
+    {
+        $this->forgottenOnApply[$id] = true;
     }
 }

@@ -53,9 +53,10 @@ interface MovementNoteImportInterface
     /**
      * Writes what is given, keeps what is null: `$categoryId` becomes the
      * movement's category as a manual choice, `$comment` replaces its comment
-     * whole. Does nothing for a movement that no longer exists.
+     * whole. False when the movement no longer exists — nothing was written,
+     * and the caller must not count it as done.
      *
      * @throws FinanceException when the category no longer exists
      */
-    public function applyNotes(int $movementId, ?int $categoryId, ?string $comment, ?int $actorUserAccountId): void;
+    public function applyNotes(int $movementId, ?int $categoryId, ?string $comment, ?int $actorUserAccountId): bool;
 }

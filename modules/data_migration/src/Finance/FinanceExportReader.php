@@ -35,6 +35,8 @@ final class FinanceExportReader
     public const MAX_ROWS = 20000;
     public const MAX_COMMENT_LENGTH = 5000;
     public const MAX_CATEGORY_LENGTH = 100;
+    /** Columns read from the left; an export has about fifteen. */
+    public const MAX_COLUMNS = 60;
 
     public const COLUMN_SEQUENCE = 'sequence';
     public const COLUMN_DATE = 'date';
@@ -101,7 +103,12 @@ final class FinanceExportReader
         }
         try {
             foreach ($lines as $line) {
-                fwrite($out, json_encode($line, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n");
+                // A short write — a full disk — must fail the deposit, never
+                // leave a truncated file the import would then read as whole.
+                $text = json_encode($line, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
+                if (fwrite($out, $text) !== strlen($text)) {
+                    throw new \RuntimeException('Cannot write the converted finance export completely.');
+                }
             }
         } finally {
             fclose($out);
@@ -199,10 +206,15 @@ final class FinanceExportReader
      */
     private function readFirstSheet(string $path): array
     {
+        // Bounded while reading, not after: a small file with one cell far
+        // away (`XFD100000`) would otherwise make the whole rectangle up to
+        // it, in memory, before any limit was checked.
+        $filter = new BoundedSheetFilter(self::MAX_ROWS + 1, self::MAX_COLUMNS);
         try {
             $reader = new XlsxReader();
             $reader->setReadDataOnly(true);
             $reader->setReadEmptyCells(false);
+            $reader->setReadFilter($filter);
             $sheet = $reader->load($path)->getSheet(0);
         } catch (\Throwable) {
             throw new SourceRejectedException(
@@ -211,8 +223,16 @@ final class FinanceExportReader
             );
         }
 
+        if ($filter->rowsCutOff()) {
+            throw new SourceRejectedException(sprintf(
+                'Le fichier contient plus de %s lignes de mouvements : découpez-le, par exemple par exercice.',
+                number_format(self::MAX_ROWS, 0, ',', "\u{202F}")
+            ));
+        }
+
         $rows = [];
-        foreach ($sheet->toArray(null, false, false, true) as $number => $cells) {
+        $range = 'A1:' . $sheet->getHighestDataColumn() . $sheet->getHighestDataRow();
+        foreach ($sheet->rangeToArray($range, null, false, false, true) as $number => $cells) {
             $rows[(int) $number] = array_values($cells);
         }
 

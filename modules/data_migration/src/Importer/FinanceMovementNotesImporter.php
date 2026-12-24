@@ -52,6 +52,7 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
     public const REASON_NO_MATCH = 'Aucun mouvement correspondant dans ScoutMagic';
     public const REASON_SEVERAL = 'Plusieurs mouvements correspondent';
     public const REASON_TWIN = 'Ligne identique à une autre ligne du fichier';
+    public const REASON_SHARED = 'Une autre ligne du fichier désigne le même mouvement';
     public const REASON_UNKNOWN_CATEGORY_ONLY = 'Catégorie inconnue dans ScoutMagic, pas de commentaire';
     public const UNREADABLE_PREFIX = 'Ligne illisible : ';
 
@@ -60,10 +61,28 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
     public const TAG_DATE_SHIFT = 'date-shift';
     public const TAG_UNKNOWN_CATEGORY = 'unknown-category:';
 
+    /** @var \Closure(string): bool */
+    private \Closure $isUploadedFile;
+
+    /**
+     * The lines matched in this request, by what a match reads — a line and
+     * the lines next to it ask about the same movements.
+     *
+     * @var array<string, array{0: NotedMovement, 1: bool}|string>
+     */
+    private array $matches = [];
+
+    /**
+     * @param (\Closure(string): bool)|null $isUploadedFile whether a path is a
+     *        file PHP received with this request — `is_uploaded_file()`, which
+     *        a test, posting no real request, replaces
+     */
     public function __construct(
         private ?MovementNoteImportInterface $finance,
-        private FinanceExportReader $reader = new FinanceExportReader()
+        private FinanceExportReader $reader = new FinanceExportReader(),
+        ?\Closure $isUploadedFile = null
     ) {
+        $this->isUploadedFile = $isUploadedFile ?? static fn (string $path): bool => is_uploaded_file($path);
     }
 
     public function key(): string
@@ -122,6 +141,13 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
             throw new SourceRejectedException('Le fichier doit être un classeur Excel (.xlsx).');
         }
         $temporary = (string) ($file['tmp_name'] ?? '');
+        if ($temporary === '' || !($this->isUploadedFile)($temporary)) {
+            // Only a file PHP received with this very request is read, never
+            // a path somebody wrote into the form (SECURITY.md checklist §2).
+            throw new SourceRejectedException(
+                'Choisissez le fichier Excel exporté de la page Finances de l\'ancien site.'
+            );
+        }
         $size = is_file($temporary) ? filesize($temporary) : false;
         if ($size === false || $size === 0) {
             throw new SourceRejectedException('Le fichier est vide.');
@@ -160,10 +186,13 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
     {
         $lines = $this->lines($source);
         $twins = [];
-        foreach ($lines as $line) {
+        /** @var array<string, list<int>> $byAmount account|cents => positions */
+        $byAmount = [];
+        foreach ($lines as $position => $line) {
             if (is_array($line) && self::wouldWrite($line)) {
                 $key = self::twinKey($line);
                 $twins[$key] = ($twins[$key] ?? 0) + 1;
+                $byAmount[$line['account'] . '|' . $line['cents']][] = $position;
             }
         }
 
@@ -171,7 +200,7 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
             if ($position < $from) {
                 continue;
             }
-            yield $position => self::item($position, $line, $twins);
+            yield $position => self::item($position, $line, $twins, self::siblings($position, $lines, $byAmount));
         }
     }
 
@@ -200,6 +229,14 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
                 : ItemVerdict::ignored($match);
         }
         [$movement, $shifted] = $match;
+        foreach ((array) ($line['siblings'] ?? []) as $sibling) {
+            $other = is_array($sibling) ? $this->match($sibling) : null;
+            if (is_array($other) && $other[0]->id === $movement->id) {
+                // Two lines of the file would each write this movement, the
+                // second over the first: neither is applied.
+                return ItemVerdict::ambiguous(self::REASON_SHARED);
+            }
+        }
 
         $tags = $shifted ? [self::TAG_DATE_SHIFT] : [];
         $categoryId = null;
@@ -213,7 +250,8 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
             }
         }
 
-        $changesCategory = $categoryId !== null && $categoryId !== $movement->categoryId;
+        $changesCategory = $categoryId !== null
+            && ($categoryId !== $movement->categoryId || !$movement->categoryIsManual);
         $changesComment = $comment !== '' && $comment !== $movement->comment;
         if (!$changesCategory && !$changesComment) {
             return ItemVerdict::present()->tagged(...$tags);
@@ -238,12 +276,20 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
         $categoryName = (string) ($item->data['category'] ?? '');
         $comment = (string) ($item->data['comment'] ?? '');
 
-        $this->finance()->applyNotes(
+        $applied = $this->finance()->applyNotes(
             $movement->id,
             $categoryName !== '' ? $this->finance()->categoryIdByName($categoryName) : null,
             $comment !== '' ? $comment : null,
             $context->userAccountId
         );
+        // What was matched before this write still names the same movements,
+        // but no longer their category or comment.
+        $this->matches = [];
+        if (!$applied) {
+            // The movement went between the match and the write (a purge):
+            // a technical error, retried on the next run, never « imported ».
+            throw new \RuntimeException('The movement of this line no longer exists.');
+        }
 
         return new WrittenTarget(self::TARGET_TYPE, (string) $movement->id);
     }
@@ -264,7 +310,8 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
         $shifted = $summary->tag(self::TAG_DATE_SHIFT);
         if ($shifted > 0) {
             $notes[] = PreviewNote::info(sprintf(
-                '%s rapproché%s d\'un mouvement daté à %d jours d\'écart au plus, faute de mouvement à la même date.',
+                '%s rapproché%s d\'un mouvement daté à %d jours d\'écart au plus, '
+                . 'faute de mouvement à la même date.',
                 self::counted($shifted, 'ligne', 'lignes'),
                 $shifted > 1 ? 'es' : 'e',
                 self::DATE_TOLERANCE_DAYS
@@ -313,6 +360,20 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
      * @return array{0: NotedMovement, 1: bool}|string
      */
     private function match(array $line): array|string
+    {
+        $key = self::twinKey($line) . '|' . (string) ($line['date'] ?? '');
+        if (!array_key_exists($key, $this->matches)) {
+            $this->matches[$key] = $this->resolve($line);
+        }
+
+        return $this->matches[$key];
+    }
+
+    /**
+     * @param array<string, mixed> $line
+     * @return array{0: NotedMovement, 1: bool}|string
+     */
+    private function resolve(array $line): array|string
     {
         $accounts = $this->finance()->accountIdsForIban((string) ($line['account'] ?? ''));
         if ($accounts === []) {
@@ -402,6 +463,40 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
             && ((string) ($line['category'] ?? '') !== '' || (string) ($line['comment'] ?? '') !== '');
     }
 
+    /**
+     * The other lines of the file that could land on the same movement as
+     * the line at `$position`: something to write, the same account and
+     * amount, a date close enough that both date windows can meet.
+     *
+     * @param array<int, array<string, mixed>|null> $lines
+     * @param array<string, list<int>> $byAmount
+     * @return list<array<string, mixed>>
+     */
+    private static function siblings(int $position, array $lines, array $byAmount): array
+    {
+        $line = $lines[$position] ?? null;
+        if (!is_array($line) || !self::wouldWrite($line)) {
+            return [];
+        }
+        $day = strtotime((string) $line['date']);
+        $siblings = [];
+        foreach ($byAmount[$line['account'] . '|' . $line['cents']] ?? [] as $other) {
+            $candidate = $lines[$other];
+            if ($other === $position || !is_array($candidate)) {
+                continue;
+            }
+            $apart = abs((int) (strtotime((string) $candidate['date']) - $day)) / 86400;
+            if ($apart <= 2 * self::DATE_TOLERANCE_DAYS) {
+                $siblings[] = array_intersect_key(
+                    $candidate,
+                    array_flip(['account', 'date', 'cents', 'counterparty', 'communication'])
+                );
+            }
+        }
+
+        return $siblings;
+    }
+
     /** @param array<string, mixed> $line */
     private static function twinKey(array $line): string
     {
@@ -417,8 +512,9 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
     /**
      * @param array<string, mixed>|null $line
      * @param array<string, int> $twins
+     * @param list<array<string, mixed>> $siblings
      */
-    private static function item(int $position, ?array $line, array $twins): SourceItem
+    private static function item(int $position, ?array $line, array $twins, array $siblings): SourceItem
     {
         if ($line === null) {
             return SourceItem::unreadable(
@@ -435,14 +531,11 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
                 self::UNREADABLE_PREFIX . (string) $line['unreadable']
             );
         }
+        $sourceId = 'row:' . (int) ($line['row'] ?? 0) . ':' . hash('sha256', (string) json_encode($line));
         $line['twin'] = self::wouldWrite($line) && ($twins[self::twinKey($line)] ?? 0) > 1;
+        $line['siblings'] = $siblings;
 
-        return new SourceItem(
-            self::KIND,
-            'row:' . (int) ($line['row'] ?? 0) . ':' . hash('sha256', (string) json_encode($line)),
-            $line,
-            $reference
-        );
+        return new SourceItem(self::KIND, $sourceId, $line, $reference);
     }
 
     /**
