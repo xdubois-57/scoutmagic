@@ -18,8 +18,8 @@ chmod +x "$tmp/gh"
 export PATH="$tmp:$PATH" GITHUB_REPOSITORY=owner/repo GH_TEST_DIR="$tmp/pages"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-event() { jq -nc --arg e "$1" --arg a "$2" '{event:$e,actor:{login:$a}}'; }
-filler() { for _ in $(seq 1 "$1"); do event commented someone; done; }
+event() { local name="$1" actor="$2"; jq -nc --arg e "${name}" --arg a "${actor}" '{event:$e,actor:{login:$a}}'; }
+filler() { local count="$1"; for _ in $(seq 1 "${count}"); do event commented someone; done; }
 pages() { # pages <page 1 events…> [-- <page 2 events…>] — one JSON array per page
   rm -rf "$GH_TEST_DIR"; mkdir -p "$GH_TEST_DIR"
   local n=1 items=()
@@ -33,9 +33,9 @@ pages() { # pages <page 1 events…> [-- <page 2 events…>] — one JSON array 
   if [[ "${#items[@]}" -gt 0 ]]; then printf '%s\n' "${items[@]}" | jq -sc '.' > "$GH_TEST_DIR/page${n}.json"; fi
 }
 expect() {
-  local got
-  got="$(bash "${root}/scripts/triage-project-gate.sh" 42)" || fail "exit $? where [$1] was expected"
-  [[ "${got}" == "$1" ]] || fail "expected [$1], got [${got}]"
+  local want="$1" got
+  got="$(bash "${root}/scripts/triage-project-gate.sh" 42)" || fail "exit $? where [${want}] was expected"
+  [[ "${got}" == "${want}" ]] || fail "expected [${want}], got [${got}]"
 }
 
 # Filed by the Project's automation only: never moved by the maintainer.
