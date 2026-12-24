@@ -495,6 +495,7 @@ class RentalTestHelper
             message_id TEXT NOT NULL,
             status TEXT NOT NULL,
             sent_at TEXT NOT NULL,
+            recorded_at TEXT NULL,
             author_member_id INTEGER NULL,
             author_account_id INTEGER NULL,
             written_text_encrypted BLOB NULL,

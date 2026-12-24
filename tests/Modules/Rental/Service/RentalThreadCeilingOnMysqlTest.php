@@ -184,15 +184,17 @@ final class RentalThreadCeilingOnMysqlTest extends TestCase
             $this->asset($this->pdo),
             function () use ($other, &$otherMinted): string {
                 // Under the first manager's lock.
-                $this->otherRequest = $this->outcomeOf(fn() => $this->mail($other)->replaceTrackingLink(
-                    $this->booking,
-                    $this->asset($other),
-                    static function () use (&$otherMinted): string {
-                        $otherMinted = true;
+                $this->otherRequest = $this->outcomeOf(function () use ($other, &$otherMinted): void {
+                    $this->mail($other)->replaceTrackingLink(
+                        $this->booking,
+                        $this->asset($other),
+                        static function () use (&$otherMinted): string {
+                            $otherMinted = true;
 
-                        return str_repeat('b', 64);
-                    }
-                ));
+                            return str_repeat('b', 64);
+                        }
+                    );
+                });
 
                 return str_repeat('a', 64);
             }
@@ -201,7 +203,7 @@ final class RentalThreadCeilingOnMysqlTest extends TestCase
         $this->assertTrue($sent);
         $this->assertLockWaitTimeout($this->otherRequest);
         $this->assertFalse($otherMinted);
-        $this->assertSame($limit, $log->countSince(
+        $this->assertSame($limit, $log->countRecordedSince(
             $this->booking->id,
             SentEmail::KIND_TRACKING_LINK,
             new \DateTimeImmutable('-1 hour')

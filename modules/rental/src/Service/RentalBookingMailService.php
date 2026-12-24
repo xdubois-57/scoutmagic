@@ -1070,19 +1070,32 @@ class RentalBookingMailService
      * The manager never sees the token (§8.52): the only way it reaches
      * anybody is this message, addressed to the renter.
      *
-     * @param int|null $reserved the row `replaceTrackingLink()` kept for it
-     *         in the booking's log, updated instead of a new one
      * @return bool whether it went out — a manager who is told it did not
      *         still knows the old link is dead.
      */
     public function sendTrackingLink(
         RentalBooking $booking,
         RentalAsset $asset,
-        string $trackingToken,
-        ?int $reserved = null
+        string $trackingToken
     ): bool {
-        $email = $this->trackingLinkEmail($booking, $asset, $trackingToken);
+        return $this->deliverTrackingLink(
+            $booking,
+            $this->trackingLinkEmail($booking, $asset, $trackingToken),
+            $trackingToken,
+            null
+        );
+    }
 
+    /**
+     * @param int|null $reserved the row `replaceTrackingLink()` kept for this
+     *         very rendering in the booking's log, updated instead of a new one
+     */
+    private function deliverTrackingLink(
+        RentalBooking $booking,
+        RenderedEmail $email,
+        string $trackingToken,
+        ?int $reserved
+    ): bool {
         try {
             $this->deliver(
                 $booking,
@@ -1140,11 +1153,11 @@ class RentalBookingMailService
             // Nothing to count with: refused rather than unbounded.
             ?? throw new RentalException('Le lien de suivi ne peut pas être régénéré ici.');
 
-        [$token, $reserved] = $sentEmails->withBookingLocked(
+        [$token, $email, $reserved] = $sentEmails->withBookingLocked(
             $booking->id,
             function () use ($sentEmails, $booking, $asset, $mintToken): array {
                 $now = new \DateTimeImmutable();
-                $lastHour = $sentEmails->countSince(
+                $lastHour = $sentEmails->countRecordedSince(
                     $booking->id,
                     SentEmail::KIND_TRACKING_LINK,
                     $now->modify('-1 hour')
@@ -1159,7 +1172,7 @@ class RentalBookingMailService
                 $token = $mintToken();
                 $email = $this->trackingLinkEmail($booking, $asset, $token);
 
-                return [$token, $sentEmails->record(
+                return [$token, $email, $sentEmails->record(
                     $booking->id,
                     SentEmail::KIND_TRACKING_LINK,
                     $booking->renterEmail,
@@ -1175,7 +1188,7 @@ class RentalBookingMailService
             }
         );
 
-        return $this->sendTrackingLink($booking, $asset, $token, $reserved);
+        return $this->deliverTrackingLink($booking, $email, $token, $reserved);
     }
 
     private function trackingLinkEmail(RentalBooking $booking, RentalAsset $asset, string $token): RenderedEmail

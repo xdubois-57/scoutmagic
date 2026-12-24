@@ -51,9 +51,9 @@ class RentalSentEmailRepository
         $stmt = $this->pdo->prepare(
             'INSERT INTO rental_booking_sent_emails
                 (booking_id, kind, recipient_encrypted, subject_encrypted, body_text_encrypted,
-                 body_html_encrypted, document_ids, message_id, status, sent_at,
+                 body_html_encrypted, document_ids, message_id, status, sent_at, recorded_at,
                  author_member_id, author_account_id, written_text_encrypted)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $bookingId,
@@ -65,6 +65,7 @@ class RentalSentEmailRepository
             implode(',', array_map('intval', $documentIds)),
             $messageId,
             $status,
+            $sentAt->format('Y-m-d H:i:s'),
             $sentAt->format('Y-m-d H:i:s'),
             $writtenBy?->memberId,
             $writtenBy?->accountId,
@@ -112,6 +113,21 @@ class RentalSentEmailRepository
     {
         $stmt = $this->pdo->prepare(
             'SELECT COUNT(*) FROM rental_booking_sent_emails WHERE booking_id = ? AND kind = ? AND sent_at > ?'
+        );
+        $stmt->execute([$bookingId, $kind, $since->format('Y-m-d H:i:s')]);
+
+        return (int) $stmt->fetchColumn();
+    }
+
+    /**
+     * How many e-mails of this kind ENTERED the log since `$since`. Unlike
+     * countSince(), « Renvoyer » does not move one into the present: it
+     * writes `sent_at` again, never `recorded_at` (issue #2037).
+     */
+    public function countRecordedSince(int $bookingId, string $kind, \DateTimeImmutable $since): int
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT COUNT(*) FROM rental_booking_sent_emails WHERE booking_id = ? AND kind = ? AND recorded_at > ?'
         );
         $stmt->execute([$bookingId, $kind, $since->format('Y-m-d H:i:s')]);
 

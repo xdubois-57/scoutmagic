@@ -1185,9 +1185,11 @@ class RentalPaymentService
      * what bounds a manager's « Rapprocher un virement »: the booking's own
      * price is theirs to change, a document that reached the renter is not.
      *
-     * Read from what the document printed when it was generated: the amount
-     * its settlement keeps when it bills one, else its price and its security
-     * deposit. A document whose price cannot be read announces nothing.
+     * Read from what the document printed when it was generated, in its frame
+     * and not only in the text a manager edits
+     * (`RentalDocumentService::amountLines()`): the amount its settlement
+     * keeps when it bills one, else its price and its security deposit. A
+     * document whose price cannot be read announces nothing.
      */
     public function announcedCents(RentalBooking $booking): ?int
     {

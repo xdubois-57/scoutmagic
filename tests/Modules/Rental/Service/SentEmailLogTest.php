@@ -594,8 +594,12 @@ final class SentEmailLogTest extends TestCase
         $this->assertSame(RentalBookingMailService::MAX_TRACKING_LINKS_PER_HOUR, $minted);
         $this->assertCount(RentalBookingMailService::MAX_TRACKING_LINKS_PER_HOUR - 1, $this->outbox);
 
-        // An hour later, there is room again.
-        $this->pdo->exec("UPDATE rental_booking_sent_emails SET sent_at = '2020-01-01 00:00:00'");
+        // An hour later, there is room again — even when « Renvoyer » has just
+        // tried them all once more, which regenerates nothing.
+        $this->pdo->exec("UPDATE rental_booking_sent_emails SET recorded_at = '2020-01-01 00:00:00', status = 'failed'");
+        foreach ($this->log->findForBooking($this->booking()->id) as $failed) {
+            $this->assertTrue($this->log->claimForRetry($failed->id, new \DateTimeImmutable()));
+        }
         $this->assertTrue($this->service->replaceTrackingLink($this->booking(), $this->asset(), $mint));
     }
 }

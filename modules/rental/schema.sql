@@ -874,7 +874,12 @@ CREATE TABLE IF NOT EXISTS rental_booking_sent_emails (
     message_id VARCHAR(255) NOT NULL,
     -- 'sent', 'failed', or 'sending' while one « Renvoyer » retries it.
     status VARCHAR(10) NOT NULL,
+    -- The last attempt: « Renvoyer » writes it again.
     sent_at DATETIME NOT NULL,
+    -- When the e-mail entered this log, never written again: what the hourly
+    -- ceiling of « Régénérer le lien de suivi » counts (#2037). NULL for a row
+    -- older than the column.
+    recorded_at DATETIME NULL,
     -- « Écrire au locataire » only (#1966): who wrote it, and what.
     author_member_id INT UNSIGNED NULL,
     author_account_id INT UNSIGNED NULL,
