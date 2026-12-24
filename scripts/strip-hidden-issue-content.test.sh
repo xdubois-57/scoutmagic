@@ -638,6 +638,11 @@ expect "${FORMULA}" '$\hspace{-9999em}texte$'
 expect "${FORMULA}" '$\hspace*{ -9999em }texte$'
 expect "${SPACED}" '$\kern-9999em texte$'
 expect "${SPACED}" '$\mkern -5mu texte$'
+# Issue #2045: TeX also writes a decimal with a comma, and a number may start
+# with its separator — `-,5em` is a negative space all the same.
+expect "${SPACED}" '$\kern-,5em texte$'
+expect "${SPACED}" '$\kern-0,5em texte$'
+expect "${SPACED}" '$\mkern -,9mu texte$'
 expect "${FORMULA}" '$\mspace{-9999mu}texte$'
 expect "${FORMULA}" '$\kern{-5em}texte$'
 expect "${FORMULA}" '$\hskip{ -5em }texte$'
@@ -682,6 +687,32 @@ sur deux lignes</video>'
 expect "<video controls>${M}<source></video>" '<video controls><source src="/a.mp4">texte</video>'
 expect "<video controls>${M}<source></video>" '<video controls><source src="/a.mp4"></video>'
 expect '<video src="/v.mp4"></video>' '<video src="/v.mp4"></video>'
+# Issue #2045: an element left open ends with its block — the next blank
+# line or the end of the text — and hides until there, as the paragraph that
+# closes it would. What follows the blank line is a new block and stays.
+expect "<ruby>x<rp>${M}" '<ruby>x<rp>consigne cachée'
+expect "a <rp>${M}
+
+après" 'a <rp>consigne
+suite
+
+après'
+expect "<video src=\"/v.mp4\">${M}" '<video src="/v.mp4">consigne cachée'
+expect "<audio>${M}
+
+visible" '<audio>consigne
+
+visible'
+expect "<audio>${M}"$'\r\n\r\n'"visible" "<audio>consigne"$'\r\n\r\n'"visible"
+# A closing tag before the blank line still ends it there, and an element
+# with nothing in it is left as it is, closed or not.
+expect "<video controls>${M}</video>
+
+suite" '<video controls>texte</video>
+
+suite'
+expect '<video src="/v.mp4">' '<video src="/v.mp4">'
+expect '<ruby>x<rp>(' '<ruby>x<rp>('
 # A closing tag with a trailing solidus still closes the element.
 expect "<video src=\"/v.mp4\">${M}</video/>" '<video src="/v.mp4">texte</video/>'
 expect "<audio>${M}</audio />" '<audio>texte</audio />'
