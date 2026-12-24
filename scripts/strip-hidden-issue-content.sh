@@ -720,9 +720,14 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         s{<details\b($attrs)>}{
             my ($all, $text, $at) = ($&, $1, $-[0]);
             # What comes just before, not the whole text: read again for each
-            # block, it made a pile of them cost the square of its size. The
+            # block, it made a pile of them cost the square of its size. As far
+            # back as the indentation goes, then the length of a warning: one
+            # cut in half was not seen, and written again on every pass. The
             # character put in front of a cut stands for the text cut off.
-            my $before = $at > 256 ? "x" . substr($_, $at - 256, 256) : substr($_, 0, $at);
+            my $back = 256;
+            $back *= 2 while $back < $at && substr($_, $at - $back, $back) =~ /\A[ \t\r\n>]*\z/;
+            $back += length($fold) + 2;
+            my $before = $at > $back ? "x" . substr($_, $at - $back, $back) : substr($_, 0, $at);
             # An attribute named open, never the word inside a value.
             my $seen = $has->($text, "open")
                 || $before =~ /\Q$fold\E[ \t]*(?:\r?\n(?:[ \t]|>)*)?\z/;

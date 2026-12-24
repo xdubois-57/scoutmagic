@@ -855,6 +855,16 @@ for piece in '[](' '[](x' '<' '<!'; do
 done
 timeout 30 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"$(repeat '<details>' 7000)" >/dev/null \
   || fail "a pile of folded blocks took too long (or failed)"
+# The warning is written once, however far the block is indented: one already
+# there is seen past the whole indentation, so a second pass changes nothing.
+for count in 0 200 221 240 255 256 257 300 600; do
+  for lead in ' ' '>'; do
+    folded="a"$'\n'"$(repeat "${lead}" "${count}")<details>x</details>"
+    once="$(timeout 10 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"${folded}")" || fail "an indented block failed"
+    [[ "$(grep -o 'bloc replié' <<<"${once}" | wc -l)" == 1 ]] || fail "a block behind ${count} [${lead}] must be warned about once"
+    quick "${once}" "${once}"
+  done
+done
 # Ten times the tags, ten times the time at most (the start of the program is
 # taken off neither, which only makes the test more lenient on the first).
 millis() { # millis <number of tags>
