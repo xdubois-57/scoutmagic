@@ -97,6 +97,7 @@ final class BoundedDnsClientTest extends TestCase
         yield 'an answer with another id' => ['spoofed.example.be', DNS_A, false];
         yield 'an answer to another question' => ['other.example.be', DNS_A, false];
         yield 'a name pointing at itself' => ['pointer.example.be', DNS_CNAME, false];
+        yield 'names that go through thousands of pointers' => ['chained.example.be', DNS_A, false];
         yield 'a record cut short' => ['short.example.be', DNS_A, false];
         yield 'an authority without its timers' => ['halfauthority.example.be', DNS_SOA, false];
         yield 'an answer still cut short over TCP' => ['cut.example.be', DNS_TXT, false];
@@ -122,6 +123,12 @@ final class BoundedDnsClientTest extends TestCase
     {
         yield 'no datagram back' => ['silent.example.be'];
         yield 'a TCP answer that stops after one byte' => ['stalled.example.be'];
+    }
+
+    /** The answer came in time; it is the reading of it that is long. */
+    public function testTheDeadlineHoldsWhileTheAnswerIsRead(): void
+    {
+        $this->assertFalse($this->ask('labelled.example.be', DNS_A, 0.15));
     }
 
     public function testTheNextServerIsAskedWhenOneFails(): void

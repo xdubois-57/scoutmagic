@@ -24,8 +24,29 @@ $text = static fn(string $value): string => implode('', array_map(
     str_split($value, 255)
 ));
 
+/**
+ * As many addresses as a message can hold, each owned by a name that goes
+ * through $length pointers (kept in a first record of another type), with a
+ * label before each of them or not.
+ *
+ * @return list<string>
+ */
+$chain = static function (int $length, string $label, int $start) use ($record): array {
+    $data = '';
+    $previous = 12;
+    for ($i = 0; $i < $length; $i++) {
+        $at = $start + 12 + strlen($data);
+        $data .= $label . pack('n', 0xC000 | $previous);
+        $previous = $at;
+    }
+    $address = pack('nnnNn', 0xC000 | $previous, 1, 1, 300, 4) . "\xC0\x00\x02\x0A";
+    $first = $record(16, $data);
+
+    return [$first, ...array_fill(0, intdiv(65535 - $start - strlen($first), strlen($address)), $address)];
+};
+
 /** @return string|null the reply, null to stay silent */
-$reply = static function (string $query, bool $overTcp) use ($record, $text): ?string {
+$reply = static function (string $query, bool $overTcp) use ($record, $text, $chain): ?string {
     $end = (int) strpos($query, "\0", 12) + 5;
     $question = substr($query, 12, $end - 12);
     $label = substr($question, 1, ord($question[0]));
@@ -46,6 +67,8 @@ $reply = static function (string $query, bool $overTcp) use ($record, $text): ?s
         'pointer' => [$record(5, "\xC0" . chr($end + 12))],
         'short' => [substr($record(1, "\xC0\x00\x02\x0A"), 0, -2)],
         'overrun' => [$record(16, "\x40short")],
+        'chained' => $overTcp ? $chain(8000, '', $end) : [],
+        'labelled' => $overTcp ? $chain(100, "\x01\xFF", $end) : [],
         default => [],
     };
     switch ($label) {
@@ -64,7 +87,7 @@ $reply = static function (string $query, bool $overTcp) use ($record, $text): ?s
             $question = "\x05wrong" . substr($question, 6);
             break;
     }
-    if ($label === 'cut' || (!$overTcp && in_array($label, ['big', 'stalled'], true))) {
+    if ($label === 'cut' || (!$overTcp && in_array($label, ['big', 'stalled', 'chained', 'labelled'], true))) {
         $flags |= 0x0200;
     }
 

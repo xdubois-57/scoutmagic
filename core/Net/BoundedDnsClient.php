@@ -25,7 +25,8 @@ namespace Core\Net;
  *
  * **The answer is a stranger's bytes.** The zone's owner writes them, so
  * every length is checked before it is read, a compression pointer may only
- * go backwards, and a byte that is not printable ASCII comes out escaped as
+ * go backwards and a name through few of them, the deadline also holds while
+ * the records are read, and a byte that is not printable ASCII comes out escaped as
  * `\DDD`, the way `dig` shows it: a TXT record cannot forge a line of the
  * file it is written into.
  *
@@ -47,6 +48,9 @@ class BoundedDnsClient
 
     /** What a datagram may weigh without fragmenting; larger answers use TCP. */
     private const MAX_DATAGRAM_BYTES = 1232;
+
+    /** A name has no more labels than this, so no use for more pointers. */
+    private const MAX_POINTERS = 127;
 
     private const HEADER_BYTES = 12;
     private const CLASS_IN = 1;
@@ -166,7 +170,7 @@ class BoundedDnsClient
             return [];
         }
 
-        return $code === 0 ? self::recordsIn($answer, $wireType) : null;
+        return $code === 0 ? self::recordsIn($answer, $wireType, $deadline) : null;
     }
 
     private function overUdp(string $server, string $packet, float $deadline): ?string
@@ -278,11 +282,12 @@ class BoundedDnsClient
 
     /**
      * The records of $wireType in the answer section, or null when the
-     * message is malformed.
+     * message is malformed or $deadline passes: thousands of records may
+     * each have a long name to follow.
      *
      * @return array<int, array<string, mixed>>|null
      */
-    private static function recordsIn(string $message, int $wireType): ?array
+    private static function recordsIn(string $message, int $wireType, float $deadline): ?array
     {
         $offset = self::HEADER_BYTES;
         if (self::readName($message, $offset) === null) {
@@ -292,6 +297,9 @@ class BoundedDnsClient
 
         $records = [];
         for ($left = self::uint16($message, 6); $left > 0; $left--) {
+            if (microtime(true) >= $deadline) {
+                return null;
+            }
             if (self::readName($message, $offset) === null || strlen($message) < $offset + 10) {
                 return null;
             }
@@ -396,6 +404,7 @@ class BoundedDnsClient
         $size = 0;
         $position = $offset;
         $limit = $offset;
+        $pointers = 0;
         $after = null;
 
         while (true) {
@@ -409,7 +418,7 @@ class BoundedDnsClient
                     return null;
                 }
                 $target = self::uint16($message, $position) & 0x3FFF;
-                if ($target >= $limit) {
+                if ($target >= $limit || ++$pointers > self::MAX_POINTERS) {
                     return null;
                 }
                 $after ??= $position + 2;

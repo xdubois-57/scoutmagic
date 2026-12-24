@@ -135,6 +135,8 @@ class RetentionAndQuotaTest extends TestCase
         $path = fn(int $fileId): string => $this->storagePath . '/' . $files->findById($fileId)?->relativePath;
         $alonePath = $path($alone);
         $sharedPath = $path($shared);
+        // A standing proposition changes nothing to it (#2040).
+        $this->messages->addCandidate($id, 'finance', new MessageCandidate('account-1', 'C', 'iban', 'x'));
         $this->messages->addAttachment($id, $alone, 'a.pdf', 'application/pdf', 10, 'hash');
         $this->messages->addAttachment($id, $shared, 'b.pdf', 'application/pdf', 10, 'hash2');
         $recent = $this->storeMessage('recent@example.be', '-1 day');
