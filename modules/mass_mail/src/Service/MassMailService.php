@@ -2315,6 +2315,14 @@ class MassMailService
     private function assertScoutYearsSelectable(array $scoutYearIds, string $listType): void
     {
         if (in_array($listType, self::LIST_TYPES_IGNORING_YEARS, true)) {
+            // The year is not used, but it is still stored: an id that names
+            // no year would break on the foreign key, half-way through a save.
+            foreach ($scoutYearIds as $scoutYearId) {
+                if ($this->scoutYearService->findById($scoutYearId) === null) {
+                    throw new MassMailException('Année scoute inconnue.');
+                }
+            }
+
             return;
         }
 

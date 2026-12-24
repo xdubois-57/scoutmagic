@@ -1329,6 +1329,18 @@ class MassMailServiceTest extends TestCase
         $this->assertSame('Sujet corrigé', $saved->subject);
     }
 
+    /** Issue #2035: ignoring the years is not accepting an id that names none. */
+    public function testAListThatIgnoresTheYearsStillRefusesAYearThatDoesNotExist(): void
+    {
+        $this->expectException(MassMailException::class);
+        $this->expectExceptionMessage('Année scoute inconnue.');
+
+        $this->service->createDraft(
+            'Sujet', '<p>Corps</p>', $this->sectionId, Email::LIST_TYPE_DEFAULT_FORMER_MEMBERS, null, null,
+            [99999], null, $this->unrestricted
+        );
+    }
+
     /** Issue #2035: the rows of somebody else's file are not read through the preview or a test send. */
     public function testMergePreviewAndTestSendAreRefusedToAnotherAccount(): void
     {
