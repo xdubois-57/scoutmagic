@@ -1134,10 +1134,11 @@ class InstallUpdateHandler implements TaskHandlerInterface
      */
     private static function recordIntegrityRefusal(UpdateHistory $history, TaskContext $context): void
     {
-        self::writeIntegrityFact($context, (string) json_encode([
+        $fact = (string) json_encode([
             'version' => $history->versionTo,
             'at' => (new \DateTimeImmutable())->format('Y-m-d H:i:s'),
-        ]));
+        ]);
+        self::writeIntegrityFact($context, $fact);
     }
 
     /**
