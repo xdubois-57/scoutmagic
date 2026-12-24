@@ -72,20 +72,6 @@ class RetentionAndQuotaTest extends TestCase
         $this->assertNotNull($this->messages->findAnyForAnalysis($id));
     }
 
-    public function testAPropositionStillStandingProtectsTheMessage(): void
-    {
-        $id = $this->storeMessage('old@example.be', '-5 years');
-        $this->messages->addCandidate($id, 'camps', new MessageCandidate(
-            'camp-3',
-            'Un séjour',
-            'sender_window',
-            'Parce que.'
-        ));
-
-        $this->assertSame(0, $this->runPurge());
-        $this->assertNotNull($this->messages->findAnyForAnalysis($id));
-    }
-
     public function testAPropositionSomebodySetAsideProtectsNothing(): void
     {
         // A3: `dismissed_at` records a decision that this message is not
@@ -192,16 +178,36 @@ class RetentionAndQuotaTest extends TestCase
         $this->assertSame(2, $this->runPurge());
     }
 
-    public function testAVerifiedSendersFilingAndPropositionStillProtect(): void
+    public function testAVerifiedSendersFilingStillProtects(): void
     {
         $linked = $this->storeMessage('linked@example.be', '-100 days');
         $this->messages->addLink($linked, 'finance', 'account-1', LinkOrigin::SENDER);
-        $proposed = $this->storeMessage('proposed@example.be', '-100 days');
-        $this->messages->addCandidate($proposed, 'finance', new MessageCandidate('account-1', 'C', 'iban', 'x'));
         $this->judge($linked, verified: true);
-        $this->judge($proposed, verified: true);
 
         $this->assertSame(0, $this->runPurge());
+    }
+
+    /**
+     * Issue #2040: « verified » is what any free mailbox gets, and a module
+     * proposes on what the sender wrote. Only its confirmation protects.
+     */
+    public function testAPropositionNobodyConfirmedProtectsNothingWhoeverSentIt(): void
+    {
+        $waiting = $this->storeMessage('waiting@example.be', '-100 days');
+        $confirmed = $this->storeMessage('confirmed@example.be', '-100 days');
+        $legacy = $this->storeMessage('legacy@example.be', '-100 days');
+        foreach ([$waiting, $confirmed, $legacy] as $id) {
+            $this->messages->addCandidate($id, 'finance', new MessageCandidate('account-1', 'C', 'iban', 'x'));
+        }
+        $this->judge($waiting, verified: true);
+        $this->judge($confirmed, verified: true);
+        // What confirming a proposition writes: a link, made by a person.
+        $this->messages->addLink($confirmed, 'finance', 'account-1', LinkOrigin::MANUAL, 0, 7);
+
+        $this->assertSame(2, $this->runPurge());
+        $this->assertNull($this->messages->findAnyForAnalysis($waiting));
+        $this->assertNull($this->messages->findAnyForAnalysis($legacy));
+        $this->assertNotNull($this->messages->findAnyForAnalysis($confirmed));
     }
 
     /** A person's decision, and the site's own signed reply address, hold. */
@@ -267,6 +273,25 @@ class RetentionAndQuotaTest extends TestCase
             $id = $this->storeHeavy('flood' . $fileId . '@example.be', '-10 days', 0.6, $fileId);
             $this->messages->addLink($id, 'finance', 'account-1', LinkOrigin::SENDER);
             $this->judge($id, verified: false);
+            $flood[] = $id;
+        }
+
+        $deleted = $this->emergencyPurge($this->quotaWith('1'));
+
+        $this->assertNotContains($legitimate, $deleted);
+        $this->assertNotSame([], $deleted);
+        $this->assertSame([], array_diff($deleted, $flood));
+    }
+
+    /** Issue #2040: the same flood from a verified sender, proposed by Finance. */
+    public function testTheEmergencyPurgeTakesAVerifiedProposedFloodBeforeTheUnitsOwnMail(): void
+    {
+        $legitimate = $this->storeHeavy('unit@example.be', '-20 days', 0.3, 1);
+        $flood = [];
+        foreach ([2, 3, 4] as $fileId) {
+            $id = $this->storeHeavy('flood' . $fileId . '@example.be', '-10 days', 0.6, $fileId);
+            $this->messages->addCandidate($id, 'finance', new MessageCandidate('account-1', 'C', 'iban', 'x'));
+            $this->judge($id, verified: true);
             $flood[] = $id;
         }
 

@@ -129,9 +129,9 @@ final class TicketDossierBuilder
             // corrected it by the time anybody opens this file.
             $dns = is_array($ticket['dns_snapshot'] ?? null) ? $ticket['dns_snapshot'] : [];
             if ($dns === []) {
-                $missing[] = 'Le relevé DNS au moment du ticket : ce ticket est antérieur à ce '
-                    . 'relevé, l\'installation n\'avait pas d\'URL exploitable, ou le résolveur '
-                    . 'n\'a pas répondu.';
+                $missing[] = 'Le relevé DNS au moment du ticket (DNS non lu) : ce ticket est '
+                    . 'antérieur à ce relevé, l\'installation n\'avait pas d\'URL exploitable, ou '
+                    . 'le relevé attend encore son tour.';
             } else {
                 $zip->addFromString(self::DNS_ENTRY, DnsRecordReader::asText($dns));
             }

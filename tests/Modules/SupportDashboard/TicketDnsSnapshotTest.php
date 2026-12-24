@@ -22,6 +22,7 @@ use Modules\SupportDashboard\Repository\SupportTicketRepository;
 use Modules\SupportDashboard\Service\StatisticsIntakeService;
 use Modules\SupportDashboard\Service\TicketIntakeService;
 use Modules\SupportDashboard\Task\SnapshotTicketDnsHandler;
+use Modules\SupportDashboard\TicketCategory;
 use PHPUnit\Framework\TestCase;
 use Tests\Core\Net\ScriptedDnsReader;
 use Tests\DatabaseTestHelper;
@@ -43,8 +44,7 @@ use Tests\DatabaseTestHelper;
  *
  * **Nor may it cost the REQUEST.** Since issue #198 the intake only
  * queues the read, and `SnapshotTicketDnsHandler` does it on the next
- * scheduler pass: `dns_get_record()` takes no timeout and cannot be
- * interrupted once in flight, so one unreachable authoritative server
+ * scheduler pass: an unreachable authoritative server
  * used to hold the intake worker on every ticket that installation sent.
  * Each test below therefore files the ticket, then runs the queued pass.
  */
@@ -192,8 +192,7 @@ final class TicketDnsSnapshotTest extends TestCase
      * The point of issue #198: the request that files the ticket does not
      * talk to a resolver at all.
      *
-     * `dns_get_record()` takes no timeout and cannot be interrupted once
-     * it is in flight, so an installation whose `instance_url` names a
+     * The zone's servers are the sender's to choose, so an installation whose `instance_url` names a
      * host with unresponsive authoritative servers held the intake worker
      * on every ticket it sent — past the eight-second budget, which bounds
      * the walk between types and nothing else. Answer first, read after.
@@ -245,6 +244,75 @@ final class TicketDnsSnapshotTest extends TestCase
 
         $this->assertSame(["300\t192.0.2.10"], $this->storedSnapshot()['records']['A']['values']);
         $this->assertSame([], $second->asked(), 'a ticket that already has its zone must not be re-read');
+    }
+
+    /**
+     * Issue #2040: a ticket needs no account and names the zone to read, so
+     * the number read is limited for every sender together. The one over
+     * the limit is left for a later pass, neither read nor lost.
+     */
+    public function testAReadingOverTheMinuteLimitWaitsForALaterPass(): void
+    {
+        $this->registerInstallation('https://unite.example.be');
+        $dns = new ScriptedDnsReader([DNS_A => [['type' => 'A', 'ip' => '192.0.2.10', 'ttl' => 300]]]);
+        $this->file(withScheduler: true);
+        $this->ticketsReadAt('-10 seconds', SnapshotTicketDnsHandler::MAX_READS_PER_MINUTE);
+        $reference = $this->storedReference();
+
+        $this->runQueuedSnapshot($dns);
+
+        $this->assertSame([], $dns->asked());
+        $this->assertNull($this->column('dns_read_at'));
+        $this->assertNull($this->column('dns_snapshot_encrypted'));
+        $this->assertSame([['reference' => $reference], ['reference' => $reference]], $this->queuedSnapshots());
+        $stmt = $this->pdo->query('SELECT run_at FROM scheduled_actions ORDER BY id DESC LIMIT 1');
+        $this->assertNotFalse($stmt);
+        $this->assertGreaterThan(
+            (new \DateTimeImmutable('+4 minutes'))->format('Y-m-d H:i:s'),
+            (string) $stmt->fetchColumn()
+        );
+
+        // The minute has passed: the same reading goes through.
+        $this->pdo->exec("UPDATE support_tickets SET dns_read_at = '2026-01-01 00:00:00' WHERE dns_read_at IS NOT NULL");
+        $this->runQueuedSnapshot($dns);
+        $this->assertSame(["300\t192.0.2.10"], $this->storedSnapshot()['records']['A']['values']);
+    }
+
+    public function testTheHourHasItsOwnLimit(): void
+    {
+        $this->registerInstallation('https://unite.example.be');
+        $this->ticketsReadAt('-30 minutes', SnapshotTicketDnsHandler::MAX_READS_PER_HOUR - 1);
+        $dns = new ScriptedDnsReader([]);
+        $this->file(withScheduler: true);
+        $this->runQueuedSnapshot($dns);
+        $this->assertNotSame([], $dns->asked(), 'the last reading of the hour is still made');
+
+        $this->ticketsReadAt('-30 minutes', 1);
+        $late = new ScriptedDnsReader([]);
+        $this->file(withScheduler: true);
+        $this->runQueuedSnapshot($late);
+        $this->assertSame([], $late->asked());
+    }
+
+    /** Given up after three hours, and the ticket says so and stays usable. */
+    public function testAReadingThatWaitedTooLongIsGivenUpAndSaidSo(): void
+    {
+        $this->registerInstallation('https://unite.example.be');
+        $this->file(withScheduler: true);
+        $this->ticketsReadAt('-10 seconds', SnapshotTicketDnsHandler::MAX_READS_PER_MINUTE);
+        $this->pdo->prepare('UPDATE support_tickets SET created_at = ? WHERE dns_read_at IS NULL')
+            ->execute([(new \DateTimeImmutable('-4 hours'))->format('Y-m-d H:i:s')]);
+        $dns = new ScriptedDnsReader([]);
+
+        $this->runQueuedSnapshot($dns);
+
+        $this->assertSame([], $dns->asked());
+        $this->assertCount(1, $this->queuedSnapshots(), 'nothing more is queued');
+        $this->assertNull($this->column('dns_read_at'), 'a reading never made does not count as one');
+        $snapshot = $this->storedSnapshot();
+        $this->assertSame('unite.example.be', $snapshot['host']);
+        $this->assertStringContainsString('DNS non lu', DnsRecordReader::asText($snapshot));
+        $this->assertContains('support_ticket_dns_skipped', $this->journalTypes());
     }
 
     /**
@@ -311,6 +379,24 @@ final class TicketDnsSnapshotTest extends TestCase
         }
 
         return $accepted;
+    }
+
+    /** $count tickets of other installations whose zone was read at $when. */
+    private function ticketsReadAt(string $when, int $count): void
+    {
+        $this->installations->register('other' . $count, 'hash', '{}', []);
+        $id = $this->installations->findByInstallationId('other' . $count)['id'] ?? null;
+        $this->assertNotNull($id);
+        $category = TicketCategory::tryFromValue(TicketCategory::OTHER);
+        $this->assertNotNull($category);
+        for ($i = 0; $i < $count; $i++) {
+            $reference = $this->tickets->create((int) $id, $category, 'x', 'a@example.be', null, null);
+            $this->tickets->recordDnsSnapshot(
+                $reference,
+                DnsRecordReader::notRead('autre.example.be', new \DateTimeImmutable()),
+                new \DateTimeImmutable($when)
+            );
+        }
     }
 
     /** The request half: store the ticket, queue the read, answer. */
@@ -429,7 +515,7 @@ final class TicketDnsSnapshotTest extends TestCase
      */
     private function storedSnapshot(): array
     {
-        $ticket = $this->tickets->find((int) $this->pdo->query('SELECT id FROM support_tickets')->fetchColumn());
+        $ticket = $this->tickets->find((int) $this->pdo->query('SELECT id FROM support_tickets ORDER BY id LIMIT 1')->fetchColumn());
         $snapshot = $ticket['dns_snapshot'] ?? null;
         $this->assertIsArray($snapshot, 'the ticket must carry the zone it arrived with');
 
@@ -448,8 +534,8 @@ final class TicketDnsSnapshotTest extends TestCase
     private function column(string $name): mixed
     {
         $statements = [
-            'dns_read_at' => 'SELECT dns_read_at FROM support_tickets LIMIT 1',
-            'dns_snapshot_encrypted' => 'SELECT dns_snapshot_encrypted FROM support_tickets LIMIT 1',
+            'dns_read_at' => 'SELECT dns_read_at FROM support_tickets ORDER BY id LIMIT 1',
+            'dns_snapshot_encrypted' => 'SELECT dns_snapshot_encrypted FROM support_tickets ORDER BY id LIMIT 1',
         ];
 
         $statement = $statements[$name] ?? null;
@@ -488,7 +574,7 @@ final class TicketDnsSnapshotTest extends TestCase
  */
 final class BrokenTicketRepository extends SupportTicketRepository
 {
-    public function recordDnsSnapshot(string $reference, array $snapshot, \DateTimeImmutable $readAt): void
+    public function recordDnsSnapshot(string $reference, array $snapshot, ?\DateTimeImmutable $readAt): void
     {
         throw new \RuntimeException('the database went away');
     }

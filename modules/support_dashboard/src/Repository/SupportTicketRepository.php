@@ -301,8 +301,11 @@ class SupportTicketRepository
      *
      * @param array<string, mixed> $snapshot as Core\Net\DnsRecordReader
      *   returns it
+     * @param ?\DateTimeImmutable $readAt null when the reading was given up
+     *   without asking anything, so that it does not count as one
+     *   ({@see self::countDnsReadsSince()})
      */
-    public function recordDnsSnapshot(string $reference, array $snapshot, \DateTimeImmutable $readAt): void
+    public function recordDnsSnapshot(string $reference, array $snapshot, ?\DateTimeImmutable $readAt): void
     {
         $stmt = $this->pdo->prepare(
             'UPDATE support_tickets
@@ -314,9 +317,18 @@ class SupportTicketRepository
                 self::encodeSnapshot($snapshot),
                 'support_tickets.dns_snapshot'
             ),
-            $readAt->format('Y-m-d H:i:s'),
+            $readAt?->format('Y-m-d H:i:s'),
             $reference,
         ]);
+    }
+
+    /** How many zones were read since $since, for every installation together. */
+    public function countDnsReadsSince(\DateTimeImmutable $since): int
+    {
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM support_tickets WHERE dns_read_at >= ?');
+        $stmt->execute([$since->format('Y-m-d H:i:s')]);
+
+        return (int) $stmt->fetchColumn();
     }
 
     /**
@@ -420,12 +432,12 @@ class SupportTicketRepository
      * problem (SECURITY.md §5 keeps decryption in the repository; the way
      * not to decrypt at all is not to ask).
      *
-     * @return array{installation_id: int, dns_read_at: ?string}|null
+     * @return array{installation_id: int, dns_read_at: ?string, created_at: string}|null
      */
     public function findDnsTarget(string $reference): ?array
     {
         $stmt = $this->pdo->prepare(
-            'SELECT installation_id, dns_read_at FROM support_tickets WHERE reference = ?'
+            'SELECT installation_id, dns_read_at, created_at FROM support_tickets WHERE reference = ?'
         );
         $stmt->execute([$reference]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
@@ -437,6 +449,7 @@ class SupportTicketRepository
         return [
             'installation_id' => (int) $row['installation_id'],
             'dns_read_at' => ($row['dns_read_at'] ?? null) !== null ? (string) $row['dns_read_at'] : null,
+            'created_at' => (string) $row['created_at'],
         ];
     }
 

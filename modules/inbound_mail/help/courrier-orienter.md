@@ -42,8 +42,8 @@ lieu et un mois, le nom d'un locataire, une référence) et choisissez la
 cible. Un même message peut appartenir à un séjour et à une facture à la
 fois.
 
-Écarter une proposition **ne conserve pas** le message : « Écarter »
-veut dire « ce message ne concerne pas ce module ».
+Une proposition **ne conserve pas** le message : confirmez-la pour le
+garder. « Écarter » dit qu'il ne concerne pas ce module.
 
 ## Un message sans texte
 

@@ -26,13 +26,12 @@ namespace Core\Net;
  * and no explanation reads as « ce domaine n'a rien », which is a
  * diagnosis, and the wrong one.
  *
- * **Bounded by a wall clock, not by a per-call timeout.** `dns_get_record()`
- * takes no timeout: it obeys the system resolver, which on an unreachable
- * network can sit for ten seconds per type. Seven types would be over a
- * minute, on a request a sender gives twenty seconds. So the budget is
- * checked between types and the rest are marked as skipped — a partial
- * snapshot that says which parts are missing, rather than a request that
- * dies.
+ * **Bounded by a wall clock that holds even when nobody answers** (issue
+ * #2040). The name is chosen by whoever sent the ticket, so they choose
+ * whether its servers answer. The deadline goes into each question
+ * ({@see BoundedDnsClient}), which `dns_get_record()` does not allow, and
+ * the types it leaves no time for are marked as skipped — a partial
+ * snapshot that says which parts are missing.
  */
 class DnsRecordReader
 {
@@ -59,12 +58,17 @@ class DnsRecordReader
     /**
      * How long the whole snapshot may take.
      *
-     * Eight seconds against the twenty a sender allows the entire request
-     * (`Core\Statistics\StreamStatisticsTransport`), leaving the ticket's
-     * own work the rest. A healthy resolver answers all seven types in
-     * well under a second; this bound exists for the unhealthy one.
+     * A healthy resolver answers all seven types in well under a second;
+     * this bound exists for the unhealthy one, which holds the scheduler's
+     * pass for as long as it lasts.
      */
-    public const BUDGET_SECONDS = 8.0;
+    public const BUDGET_SECONDS = 5.0;
+
+    /**
+     * How long one type may take, so that one that never answers leaves
+     * time for the others.
+     */
+    public const TYPE_SECONDS = 2.0;
 
     /**
      * How many records of one type are kept.
@@ -84,10 +88,11 @@ class DnsRecordReader
         /**
          * Overridable so a test can prove the budget without spending it:
          * the interesting case is « le résolveur ne répond pas », and a
-         * test that waited eight real seconds to show it would be a test
+         * test that waited five real seconds to show it would be a test
          * nobody runs.
          */
-        private float $budgetSeconds = self::BUDGET_SECONDS
+        private float $budgetSeconds = self::BUDGET_SECONDS,
+        private BoundedDnsClient $client = new BoundedDnsClient()
     ) {
     }
 
@@ -113,7 +118,11 @@ class DnsRecordReader
                 continue;
             }
 
-            $records[$name] = $this->readType($host, $type);
+            $records[$name] = $this->readType(
+                $host,
+                $type,
+                min($deadline, microtime(true) + self::TYPE_SECONDS)
+            );
         }
 
         return [
@@ -124,15 +133,36 @@ class DnsRecordReader
     }
 
     /**
+     * The snapshot of a zone nobody asked about: every type marked as
+     * skipped, so the reader of the ticket sees that the reading was given
+     * up rather than that the domain is empty.
+     *
+     * @return array{
+     *     host: string,
+     *     read_at: string,
+     *     records: array<string, array{status: string, values: string[]}>
+     * }
+     */
+    public static function notRead(string $host, \DateTimeImmutable $now): array
+    {
+        return [
+            'host' => $host,
+            'read_at' => $now->format(\DateTimeInterface::ATOM),
+            'records' => array_map(
+                static fn(): array => ['status' => self::STATUS_SKIPPED, 'values' => []],
+                self::TYPES
+            ),
+        ];
+    }
+
+    /**
      * @return array{status: string, values: string[]}
      */
-    private function readType(string $host, int $type): array
+    private function readType(string $host, int $type, float $deadline): array
     {
-        // Silenced on purpose: PHP emits a warning for NXDOMAIN and for a
-        // resolver that did not answer, and neither is a fault of this
-        // installation. The distinction that matters — nothing there
-        // versus could not ask — is `false` against `[]`, below.
-        $answer = @$this->query($host, $type);
+        // The distinction that matters — nothing there versus could not
+        // ask — is `false` against `[]`.
+        $answer = $this->query($host, $type, $deadline);
         if ($answer === false) {
             return ['status' => self::STATUS_FAILED, 'values' => []];
         }
@@ -155,20 +185,20 @@ class DnsRecordReader
      * The one call to the resolver, alone in its own method so a test can
      * replace it without a network and without a stub of this whole class.
      *
+     * @param float $deadline as `microtime(true)` counts
      * @return array<int, array<string, mixed>>|false
      */
-    protected function query(string $host, int $type): array|false
+    protected function query(string $host, int $type, float $deadline): array|false
     {
-        return dns_get_record($host, $type);
+        return $this->client->query($host, $type, $deadline);
     }
 
     /**
      * One record as the line a `dig` user would recognise.
      *
-     * Kept as text rather than as the associative array PHP returns: this
-     * snapshot is written into a support archive a human reads, and the
-     * shape of `dns_get_record()`'s output is a PHP detail that would make
-     * the file harder to read than the zone it describes.
+     * Kept as text rather than as an associative array: this snapshot is
+     * written into a support archive a human reads, and the shape of the
+     * array would make the file harder to read than the zone it describes.
      *
      * @param array<string, mixed> $record
      */
@@ -199,6 +229,23 @@ class DnsRecordReader
     }
 
     /**
+     * Whether no type at all got an answer: the zone was not read.
+     *
+     * @param array<string, mixed> $snapshot
+     */
+    private static function wasNotRead(array $snapshot): bool
+    {
+        foreach ((array) ($snapshot['records'] ?? []) as $result) {
+            $status = is_array($result) ? ($result['status'] ?? null) : null;
+            if ($status === self::STATUS_FOUND || $status === self::STATUS_NONE) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * The snapshot as the plain text a support archive carries.
      *
      * Typed loosely on purpose: this reads a snapshot that has been
@@ -222,6 +269,11 @@ class DnsRecordReader
             '',
         ];
 
+        if (self::wasNotRead($snapshot)) {
+            $lines[] = 'DNS non lu : aucune question n\'a abouti. Cela ne dit rien du domaine.';
+            $lines[] = '';
+        }
+
         foreach ((array) ($snapshot['records'] ?? []) as $type => $result) {
             $result = is_array($result) ? $result : [];
             $status = (string) ($result['status'] ?? self::STATUS_FAILED);
@@ -234,8 +286,8 @@ class DnsRecordReader
             $lines[] = match ($status) {
                 self::STATUS_FOUND => implode("\n", $values),
                 self::STATUS_NONE => '(aucun enregistrement de ce type)',
-                self::STATUS_SKIPPED => '(non demandé : le temps imparti à la lecture était écoulé)',
-                default => '(la résolution a échoué — résolveur injoignable, ou domaine inexistant)',
+                self::STATUS_SKIPPED => '(non demandé : le temps ou le nombre de lectures imparti était écoulé)',
+                default => '(la résolution a échoué — résolveur injoignable, ou serveurs du domaine sans réponse)',
             };
             $lines[] = '';
         }

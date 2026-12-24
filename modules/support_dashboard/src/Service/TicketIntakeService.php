@@ -315,11 +315,9 @@ class TicketIntakeService
         $this->announce($reference, $category);
 
         // The zone read is QUEUED here, not done here (issue #198). It
-        // talks to a resolver — somebody else's machine, on somebody
-        // else's network — through `dns_get_record()`, which takes no
-        // timeout and cannot be interrupted once it is in flight. Inline,
-        // one unreachable authoritative server held this worker on every
-        // ticket that installation sent.
+        // waits for a server the sender named, so inline, one that never
+        // answers held this worker on every ticket that installation sent.
+        // How many the queue reads is the task's own limit (issue #2040).
         $this->queueDnsSnapshot($reference, $installationId);
 
         return TicketIntakeResult::accepted($reference);

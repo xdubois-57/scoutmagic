@@ -29,13 +29,13 @@ use Modules\InboundMail\Service\PurgeGuard;
  *
  * **What protects a message, exactly**
  * (`InboundMessageRepository::UNPROTECTED_SQL`, issue #1912): an
- * association, or a proposition still standing — except that for a received
- * message whose sender nobody vouched for, only an association a person or a
- * signed reply address made counts, and a message one of whose files a
- * module still uses is kept (`Service\PurgeGuard`). A proposition somebody set aside protects
- * nothing (A3) — `dismissed_at` records a decision that this message is not
- * that module's business, and treating it as a reason to keep the message
- * would make « écarter » mean the opposite of what it says.
+ * association — except that for a received message whose sender nobody
+ * vouched for, only an association a person or a signed reply address made
+ * counts, and a message one of whose files a module still uses is kept
+ * (`Service\PurgeGuard`). A proposition protects nothing, whoever sent the
+ * message and whether it still waits or was set aside (issue #2040): a
+ * module makes one on its own, from what the sender wrote. Confirming it
+ * makes an association, and that is what keeps the message.
  *
  * **The clock runs from the message's own date, not from when it was
  * detached.** A message from 2024 that somebody detaches today does not
