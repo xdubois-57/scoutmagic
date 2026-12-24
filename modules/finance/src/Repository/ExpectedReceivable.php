@@ -65,7 +65,7 @@ final class ExpectedReceivable
      * weeks or months early stays well inside; a statement line dated years
      * back settles nothing until a treasurer attaches it by hand.
      */
-    public function isTooRecentFor(string $movementDate): bool
+    public function findsTooOld(string $movementDate): bool
     {
         return $movementDate < ScoutYearService::previousYearStart(
             DateInput::requireFromStorage($this->createdAt, 'receivable creation date')

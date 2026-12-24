@@ -262,7 +262,7 @@ class ReceivableAllocationService
                     }
                     // Nor does a movement dated long before the receivable
                     // settle it on its own (issue #2019): a treasurer may.
-                    if ($existing === null && $receivable->isTooRecentFor($transaction->transactionDate)) {
+                    if ($existing === null && $receivable->findsTooOld($transaction->transactionDate)) {
                         continue;
                     }
 
@@ -455,7 +455,7 @@ class ReceivableAllocationService
                         continue;
                     }
                     // Too old to name it (issue #2019): no surplus of its own.
-                    if ($pair === null && $receivable->isTooRecentFor($transaction->transactionDate)) {
+                    if ($pair === null && $receivable->findsTooOld($transaction->transactionDate)) {
                         continue;
                     }
                     $designated[$receivable->id] += $left;
@@ -471,7 +471,7 @@ class ReceivableAllocationService
                     if ($existing !== null && $existing->isManual()) {
                         continue;
                     }
-                    if ($existing === null && $receivable->isTooRecentFor($debit->transactionDate)) {
+                    if ($existing === null && $receivable->findsTooOld($debit->transactionDate)) {
                         continue;
                     }
 
@@ -1799,7 +1799,7 @@ class ReceivableAllocationService
             }
             // A movement too old to name the source carries none of its
             // surplus (issue #2019), so none is drawn from it.
-            if ($from->isTooRecentFor($transaction->transactionDate)
+            if ($from->findsTooOld($transaction->transactionDate)
                 && $this->allocationRepository->findPair($transaction->id, $from->id, $this->currentReads()) === null
             ) {
                 continue;
@@ -2124,7 +2124,7 @@ class ReceivableAllocationService
                     // Never frozen as surplus for a receivable it was too
                     // old to name (issue #2019): the absorption of frozen
                     // surplus would settle that receivable after all.
-                    if ($pair === null && $lockedById[$receivableId]->isTooRecentFor($credit->transactionDate)) {
+                    if ($pair === null && $lockedById[$receivableId]->findsTooOld($credit->transactionDate)) {
                         continue;
                     }
                     $shares[$receivableId] ??= [
@@ -2348,7 +2348,7 @@ class ReceivableAllocationService
                     continue;
                 }
                 // Too old to name it (issue #2019): not arrived for it.
-                if ($pair === null && $receivable->isTooRecentFor($transaction->transactionDate)) {
+                if ($pair === null && $receivable->findsTooOld($transaction->transactionDate)) {
                     continue;
                 }
                 // The rest of a movement naming several receivables of its account is

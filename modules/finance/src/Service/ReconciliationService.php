@@ -505,7 +505,7 @@ class ReconciliationService
         );
         foreach ($namedHere as $receivable) {
             if (in_array($receivable->id, $spokenAbout, true)
-                || !$receivable->isTooRecentFor($credit->transactionDate)
+                || !$receivable->findsTooOld($credit->transactionDate)
             ) {
                 return false;
             }

@@ -64,6 +64,19 @@ final class ReceivableRefundTest extends TestCase
 
     // ── the automatic pass ──────────────────────────────────────────────
 
+    public function testAnEarlierCreditIsNotHandedBackByAnAutomaticRefund(): void
+    {
+        $id = $this->receivable(3825, '0909337554');
+        $this->movement('2027-03-08', 38.25, 'Virement ' . $this->comm('0909337554'));
+        // Much older than the receivable (issue #2019): nobody's surplus.
+        $this->movement('2015-03-15', 6.75, 'Virement ' . $this->comm('0909337554'));
+        $debit = $this->movement('2027-03-20', -6.75, 'Remboursement ' . $this->comm('0909337554'));
+
+        $this->allocationService->reconcileAccount($this->accountId);
+
+        $this->assertNull($this->allocations->findPair($debit, $id));
+    }
+
     public function testADebitCarryingTheCommunicationRefundsTheSurplus(): void
     {
         $id = $this->receivable(62200, '0909337554');

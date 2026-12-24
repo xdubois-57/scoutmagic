@@ -670,6 +670,23 @@ class ImportServiceTest extends TestCase
     }
 
     /**
+     * The purge deletes whole scout years, so the line's year counts and not
+     * its date: the first day of the oldest year still kept is imported.
+     */
+    public function testALineOlderThanTheRetentionInAYearStillKeptIsImported(): void
+    {
+        $this->settingService->set('finance_retention_years', '5', 'finance');
+        $label = ScoutYearService::labelForDate(new \DateTimeImmutable('-5 years'));
+        $start = substr($label, 0, 4) . '-09-01';
+        FinanceTestHelper::createScoutYear($this->pdo, $label, $start, substr($label, -4) . '-08-31');
+        $this->checkpointRepository->create($this->account->id, $start, 1000.0, 'manual');
+        $this->parserFactory->ibans = ['BE00000000000001'];
+        $this->parserFactory->lines = [$this->line('K1', $start, 12.0, 'Cotisation')];
+
+        $this->assertSame(1, $this->import(null)->linesNew());
+    }
+
+    /**
      * History still within the retention imports as before, but a line
      * dated more than one scout year before a receivable does not settle it:
      * a treasurer may, by hand. A payment made the year before still does.
