@@ -150,11 +150,33 @@ final class FinanceExportReaderTest extends TestCase
         (new FinanceExportReader())->convert($path, $this->directory . '/loin.jsonl');
         $this->assertStringContainsString('"comment":"x"', (string) file_get_contents($this->directory . '/loin.jsonl'));
 
-        $spreadsheet->getActiveSheet()->setCellValue('A' . (FinanceExportReader::MAX_ROWS + 2), 'trop bas');
+        $spreadsheet->getActiveSheet()->setCellValue('A' . (FinanceExportReader::MAX_SHEET_ROWS + 1), 'trop bas');
         (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet))->save($path);
         $this->expectException(SourceRejectedException::class);
-        $this->expectExceptionMessage('plus de 20');
+        $this->expectExceptionMessage('vides comprises');
         (new FinanceExportReader())->convert($path, $this->directory . '/loin.jsonl');
+    }
+
+    /**
+     * The movement limit counts movements, not the row a cell sits on:
+     * blank separator rows past row 20 000 refuse nothing, and a far cell
+     * on another tab is not read at all.
+     */
+    public function testBlankRowsAndOtherTabsDoNotCountAgainstTheLimit(): void
+    {
+        $rows = [['Numéro de compte', 'Date', 'Montant', 'Commentaires'], ['BE10000000000101', '2026-11-30', 5, 'x']];
+        $path = FinanceExportWorkbook::write($rows, $this->directory . '/espaces.xlsx');
+        $spreadsheet = (new \PhpOffice\PhpSpreadsheet\Reader\Xlsx())->load($path);
+        $far = FinanceExportReader::MAX_ROWS + 10;
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->fromArray(['BE10000000000101', '2026-12-01', 7, 'y'], null, 'A' . $far);
+        $spreadsheet->createSheet()->setTitle('Référence')->setCellValue('A' . (2 * FinanceExportReader::MAX_SHEET_ROWS), 'loin');
+        (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet))->save($path);
+
+        $count = (new FinanceExportReader())->convert($path, $this->directory . '/espaces.jsonl');
+
+        $this->assertSame(2, $count);
+        $this->assertStringContainsString('"row":' . $far, (string) file_get_contents($this->directory . '/espaces.jsonl'));
     }
 
     public function testAFileThatIsNotAWorkbookIsRefused(): void

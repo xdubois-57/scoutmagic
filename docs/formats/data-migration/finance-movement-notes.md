@@ -41,7 +41,7 @@ ce fichier.
   ni de l'ordre des colonnes. Toute autre colonne est ignorée, de sorte que
   le fichier exporté peut être déposé tel quel.
 - Chaque ligne suivante est un mouvement. Les lignes entièrement vides sont
-  ignorées. 20 000 lignes au plus.
+  ignorées. 20 000 lignes de mouvements au plus, et 40 000 lignes, vides comprises, sur la première feuille ; les autres feuilles ne sont pas lues.
 
 | Intitulé | Obligatoire | Contenu |
 |---|---|---|

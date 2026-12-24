@@ -38,6 +38,14 @@ final class FinanceExportReader
     /** Columns read from the left; an export has about fifteen. */
     public const MAX_COLUMNS = 60;
 
+    /**
+     * How far down the first sheet is read at all, blank rows included: a
+     * bound on memory, generous enough that blank separator rows never
+     * make a file of fewer than MAX_ROWS movements refused. MAX_ROWS,
+     * counted on the rows that are not blank, stays the movement limit.
+     */
+    public const MAX_SHEET_ROWS = 2 * self::MAX_ROWS + 1;
+
     public const COLUMN_SEQUENCE = 'sequence';
     public const COLUMN_DATE = 'date';
     public const COLUMN_ACCOUNT = 'account';
@@ -209,11 +217,13 @@ final class FinanceExportReader
         // Bounded while reading, not after: a small file with one cell far
         // away (`XFD100000`) would otherwise make the whole rectangle up to
         // it, in memory, before any limit was checked.
-        $filter = new BoundedSheetFilter(self::MAX_ROWS + 1, self::MAX_COLUMNS);
+        $filter = new BoundedSheetFilter(self::MAX_SHEET_ROWS, self::MAX_COLUMNS);
         try {
             $reader = new XlsxReader();
             $reader->setReadDataOnly(true);
             $reader->setReadEmptyCells(false);
+            // The first sheet only: another tab is neither read nor bounded.
+            $reader->setLoadSheetsOnly([$reader->listWorksheetNames($path)[0] ?? '']);
             $reader->setReadFilter($filter);
             $sheet = $reader->load($path)->getSheet(0);
         } catch (\Throwable) {
@@ -225,8 +235,9 @@ final class FinanceExportReader
 
         if ($filter->rowsCutOff()) {
             throw new SourceRejectedException(sprintf(
-                'Le fichier contient plus de %s lignes de mouvements : découpez-le, par exemple par exercice.',
-                number_format(self::MAX_ROWS, 0, ',', "\u{202F}")
+                'La première feuille du fichier compte plus de %s lignes, vides comprises : '
+                . 'découpez-le, par exemple par exercice.',
+                number_format(self::MAX_SHEET_ROWS - 1, 0, ',', "\u{202F}")
             ));
         }
 
