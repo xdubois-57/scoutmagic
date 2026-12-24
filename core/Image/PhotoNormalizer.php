@@ -275,10 +275,14 @@ final class PhotoNormalizer
         }
         $imagick->clear();
 
+        // `clear()` drops the forced format with the rest of the wand.
+        $imagick->setFormat('heic');
         $imagick->readImageBlob($bytes);
         $imagick->setIteratorIndex(0);
         $imagick->autoOrient();
         $imagick->stripImage();
+        // The wand's format still says HEIC, and would win over the image's.
+        $imagick->setFormat('jpeg');
         $imagick->setImageFormat('jpeg');
         $imagick->setImageCompressionQuality(95);
         $jpeg = $imagick->getImageBlob();

@@ -125,10 +125,12 @@ final class ExternalCommandsAreBoundedTest extends TestCase
 
         // `finfo` saying HEIC says nothing of what ImageMagick will read (#2017).
         $this->assertCount(2, $this->imagickReads($source), 'two reads, both after the format is forced');
-        $forced = strpos($source, "->setFormat('heic')");
-        $this->assertNotFalse($forced, 'the format is forced, no delegate');
-        $this->assertLessThan(strpos($source, '->pingImageBlob('), $forced);
-        $this->assertLessThan(strpos($source, '->readImageBlob('), $forced);
+        // Forced again before each read: `clear()` drops the format with the wand.
+        preg_match_all("/->(setFormat\\('heic'\\)|clear\\(|pingImageBlob\\(|readImageBlob\\()/", $source, $steps);
+        $this->assertSame(
+            ["setFormat('heic')", 'pingImageBlob(', 'clear(', "setFormat('heic')", 'readImageBlob(', 'clear('],
+            $steps[1]
+        );
     }
 
     public function testTheImagickScanSeesAReadAndIgnoresAnEmptyConstructor(): void
