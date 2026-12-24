@@ -277,4 +277,20 @@ final class PrivacyContractValuesTest extends TestCase
 
         return $column[0] ?? '';
     }
+
+    public function testASettingBelowTheMinimumIsAnnouncedAsTheMinimum(): void
+    {
+        $rule = RetentionRule::fromSetting(
+            'x_retention_years',
+            5,
+            RetentionUnit::Years,
+            'Conservés {duration}.',
+            minimumAmount: 2
+        );
+
+        $this->assertSame(2, $rule->amount('1'));
+        $this->assertSame(3, $rule->amount('3'));
+        $this->assertSame(5, $rule->amount('0'));
+    }
+
 }

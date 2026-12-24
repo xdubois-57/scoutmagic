@@ -664,9 +664,9 @@ class PurgeOldMovementsHandlerTest extends TestCase
 
     public function testAValidRetentionIsAppliedWithoutAWarning(): void
     {
-        $this->configureRetention('1');
-        $recent = $this->closedYearEndingTwoYearsAgo();
-        $this->createTransaction($recent, date('Y-m-d', strtotime('-2 years -2 months')), -20.0);
+        $this->configureRetention('2');
+        $old = FinanceTestHelper::createScoutYear($this->pdo, '2014-2015', '2014-09-01', '2015-08-31');
+        $this->createTransaction($old, '2015-01-01', -10.0);
 
         (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
 
@@ -685,7 +685,28 @@ class PurgeOldMovementsHandlerTest extends TestCase
         )->execute([$value]);
     }
 
-    /** A fiscal year closed about two years ago: within five years, beyond one. */
+    /**
+     * Two years at least (issue #2019): a « 1 » saved before the minimum
+     * existed keeps a year closed eighteen months ago.
+     */
+    public function testARetentionOfOneYearIsReadAsTwo(): void
+    {
+        $this->configureRetention('1');
+        $end = date('Y-m-d', strtotime('-18 months'));
+        $year = FinanceTestHelper::createScoutYear(
+            $this->pdo,
+            'dix-huit mois',
+            date('Y-m-d', strtotime('-30 months')),
+            $end
+        );
+        $this->createTransaction($year, date('Y-m-d', strtotime('-20 months')), -20.0);
+
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+
+        $this->assertCount(1, $this->transactionRepository->findByAccountId($this->accountId));
+    }
+
+    /** A fiscal year closed about two years ago: within five years. */
     private function closedYearEndingTwoYearsAgo(): int
     {
         $endYear = (int) date('Y', strtotime('-2 years'));

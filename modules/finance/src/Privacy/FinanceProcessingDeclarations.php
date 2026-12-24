@@ -14,6 +14,7 @@ use Core\Privacy\ProcessingDeclaration;
 use Core\Privacy\ProcessingDeclarationProvider;
 use Core\Privacy\RetentionRule;
 use Core\Privacy\RetentionUnit;
+use Modules\Finance\Service\MovementRetention;
 use Modules\Finance\Task\PurgeOldMovementsHandler;
 
 /**
@@ -58,7 +59,8 @@ final class FinanceProcessingDeclarations implements ProcessingDeclarationProvid
                     PurgeOldMovementsHandler::DEFAULT_RETENTION_YEARS,
                     RetentionUnit::Years,
                     'Conservés {duration} après la fin de l\'exercice (l\'année scoute), puis supprimés avec leurs '
-                        . 'justificatifs.'
+                        . 'justificatifs.',
+                    minimumAmount: MovementRetention::MIN_YEARS
                 ),
                 'Une obligation légale si l\'unité est tenue de garder une comptabilité ; à défaut, son intérêt '
                     . 'légitime à justifier ses comptes. Une demande d\'effacement n\'efface pas une pièce comptable '

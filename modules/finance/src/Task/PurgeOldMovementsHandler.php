@@ -162,7 +162,8 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
      * year already closed, one a month, the receipts with them. Whatever
      * is not a whole number of at least one year is discarded for the
      * default, and the journal says so: the purge that follows deletes
-     * what five years allows, and somebody should fix the field.
+     * what five years allows, and somebody should fix the field. One year
+     * is read as the minimum of two (MovementRetention::MIN_YEARS).
      */
     private function retentionYears(TaskContext $context): int
     {
@@ -176,7 +177,7 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
             'movements_purge_setting_invalid',
             'warning',
             'Purge automatique des mouvements : la durée de conservation réglée n\'est pas un nombre entier '
-            . 'd\'années supérieur ou égal à 1. La purge applique ' . self::DEFAULT_RETENTION_YEARS
+            . 'd\'années. La purge applique ' . self::DEFAULT_RETENTION_YEARS
             . ' ans. Corrigez le réglage « Durée de conservation » du module Finances.',
             ['fallback_years' => self::DEFAULT_RETENTION_YEARS],
             null
