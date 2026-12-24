@@ -680,7 +680,7 @@ class MassMailService
     }
 
     /**
-     * Only re-validates the sender section / list / scout years against
+     * Only re-validates the sender section and list against
      * $authorization when the submitted value actually differs from what's
      * already stored — editing a draft's subject/body must never be
      * blocked just because it targets a section/list/year(s) outside the
@@ -688,8 +688,8 @@ class MassMailService
      * a plain section chief).
      *
      * @param int[] $scoutYearIds At least one (ignored for mail-merge, as in createDraft()).
-     * @throws MassMailException when the email doesn't exist, isn't a draft, input is invalid, or a changed
-     *                            sender section/list/scout year/audience isn't authorized
+     * @throws MassMailException when the email doesn't exist, isn't a draft, input is invalid, a changed
+     *                            sender section/list/audience isn't authorized, or a scout year is not offered
      */
     public function updateDraft(
         int $id,
@@ -742,13 +742,9 @@ class MassMailService
             $scoutYearIds = [];
         } else {
             $audienceId = null;
-            $normalizedNew = $scoutYearIds;
-            sort($normalizedNew);
-            $normalizedOld = $email->scoutYearIds;
-            sort($normalizedOld);
-            if ($normalizedNew !== $normalizedOld) {
-                $this->assertScoutYearsSelectable($scoutYearIds);
-            }
+            // Changed or not: a draft carrying a year no longer offered
+            // has to be corrected (issue #2035).
+            $this->assertScoutYearsSelectable($scoutYearIds);
         }
 
         $this->emailRepository->update(
@@ -886,12 +882,17 @@ class MassMailService
         string $toAddress,
         int $actorId,
         ?string $ownAddress,
+        SenderAuthorization $authorization,
         int $mergeOffset = 0
     ): void {
         $email = $this->requireEmail($id);
         self::refuseImported($email, 'envoyé');
         if ($email->status !== Email::STATUS_TEST) {
             throw new MassMailException('L\'envoi de test n\'est disponible qu\'en mode test.');
+        }
+        // The test carries a row of the file: the file's own rule applies.
+        if ($email->listType === Email::LIST_TYPE_MAIL_MERGE && $email->audienceId !== null) {
+            $this->assertAudienceUsable($email->audienceId, $actorId, $authorization);
         }
         if (filter_var($toAddress, FILTER_VALIDATE_EMAIL) === false) {
             throw new MassMailException('Adresse email invalide.');
@@ -1012,8 +1013,12 @@ class MassMailService
      *                          « somebody at random » — see below.
      * @throws MassMailException when the email doesn't exist, isn't a mail-merge, or the offset is out of range
      */
-    public function getMergePreview(int $emailId, ?int $offset): array
-    {
+    public function getMergePreview(
+        int $emailId,
+        ?int $offset,
+        ?int $actorId,
+        SenderAuthorization $authorization
+    ): array {
         $email = $this->requireEmail($emailId);
         if ($email->listType !== Email::LIST_TYPE_MAIL_MERGE) {
             throw new MassMailException('Cet email n\'est pas un publipostage.');
@@ -1022,6 +1027,7 @@ class MassMailService
         if ($audience === null) {
             throw new MassMailException('L\'audience de publipostage a été purgée — réimportez le fichier Excel.');
         }
+        $this->assertAudienceUsable($audience->id, $actorId, $authorization);
 
         // A null offset means « pick somebody ». The first line of the
         // file is the one line that proves nothing: it is the row whose
@@ -1323,6 +1329,9 @@ class MassMailService
         self::refuseImported($email, 'envoyé');
         if ($email->status !== Email::STATUS_TEST) {
             throw new MassMailException('Seul un email en mode test peut être envoyé.');
+        }
+        if ($email->listType !== Email::LIST_TYPE_MAIL_MERGE) {
+            $this->assertScoutYearsSelectable($email->scoutYearIds);
         }
 
         // One transaction (issue #755): the claim — a compare-and-set, so an
@@ -2286,11 +2295,10 @@ class MassMailService
     }
 
     /**
-     * At least one year must be selected; a scout year later than the
-     * current one may only be selected once Desk has actually been
-     * imported for it — module addendum: "il n'est possible de
-     * sélectionner l'année suivante que si Desk a déjà été importé pour
-     * cette année".
+     * At least one year must be selected, and only among those the email's
+     * page offers (SendableScoutYears): the previous one, the current one,
+     * and the next one once there is somebody to send to. Any other year
+     * would write to families of a past year (issue #2035).
      *
      * @param int[] $scoutYearIds
      * @throws MassMailException
@@ -2301,18 +2309,14 @@ class MassMailService
             throw new MassMailException('Au moins une année scoute doit être sélectionnée.');
         }
 
-        $current = $this->scoutYearService->getCurrentYear();
-        foreach (array_unique($scoutYearIds) as $scoutYearId) {
-            $year = $this->scoutYearService->findById($scoutYearId);
-            if ($year === null) {
-                throw new MassMailException('Année scoute inconnue.');
-            }
-            if (
-                $year['start_date'] > $current['start_date']
-                && $this->importJournalRepository->findByYear($scoutYearId) === []
-            ) {
-                throw new MassMailException("Desk n'a pas encore été importé pour cette année scoute.");
-            }
+        $offered = array_column((new SendableScoutYears(
+            $this->scoutYearService,
+            $this->importJournalRepository,
+            $this->mailingListService
+        ))->available(), 'id');
+        if (array_diff($scoutYearIds, $offered) !== []) {
+            throw new MassMailException("Un email ne peut être envoyé que pour les années scoutes proposées sur "
+                . "sa page : choisissez-en une dans « Année(s) scoute(s) ».");
         }
     }
 

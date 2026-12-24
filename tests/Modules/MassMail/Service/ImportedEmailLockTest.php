@@ -203,7 +203,13 @@ final class ImportedEmailLockTest extends TestCase
         $this->assertRefused(fn() => $this->service->moveToTest($this->emailId, null), 'envoyé');
         $this->assertRefused(fn() => $this->service->backToDraft($this->emailId, null), 'modifié');
         $this->assertRefused(fn() => $this->service->startSending($this->emailId, null), 'envoyé');
-        $this->assertRefused(fn() => $this->service->sendTestEmail($this->emailId, 'chef@exemple.test', 1, 'chef@exemple.test'), 'envoyé');
+        $this->assertRefused(fn() => $this->service->sendTestEmail(
+            $this->emailId,
+            'chef@exemple.test',
+            1,
+            'chef@exemple.test',
+            new \Modules\MassMail\Service\SenderAuthorization(true, [], null)
+        ), 'envoyé');
     }
 
     /**
