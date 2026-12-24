@@ -441,12 +441,14 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
             $shifted = true;
         }
 
-        $candidates = self::narrowed($candidates, static fn (NotedMovement $movement): bool =>
-            (string) ($line['counterparty'] ?? '') !== ''
-            && $movement->counterpartyIban === (string) $line['counterparty']);
+        $counterparty = (string) ($line['counterparty'] ?? '');
+        $sameCounterparty = static fn (NotedMovement $movement): bool =>
+            $counterparty !== '' && $movement->counterpartyIban === $counterparty;
+        $candidates = self::narrowed($candidates, $sameCounterparty);
         $communication = self::comparable((string) ($line['communication'] ?? ''));
-        $candidates = self::narrowed($candidates, static fn (NotedMovement $movement): bool =>
-            $communication !== '' && str_contains(self::comparable($movement->bankText), $communication));
+        $sameCommunication = static fn (NotedMovement $movement): bool =>
+            $communication !== '' && str_contains(self::comparable($movement->bankText), $communication);
+        $candidates = self::narrowed($candidates, $sameCommunication);
 
         if ($candidates === []) {
             return self::REASON_NO_MATCH;
