@@ -292,6 +292,57 @@ describe('calendar-config.js: visibility', () => {
 
         expect(window.ScoutMagicToast.show).toHaveBeenCalledWith('Visibilité inconnue.', { variant: 'error' });
     });
+
+    it('puts the select back when the server refuses the change', async () => {
+        global.fetch = vi.fn(() => jsonResponse({ success: false, error: 'Visibilité inconnue.' }));
+        await boot();
+        const select = document.querySelector('.visibility-select');
+        select.value = 'chief';
+
+        select.dispatchEvent(new Event('change'));
+        await settle();
+
+        expect(select.value).toBe('public');
+    });
+});
+
+// A section calendar set to « Les chefs d'unité » before issue #2034 shows
+// the option disabled: leaving it cannot be undone, so the page asks first.
+describe('calendar-config.js: leaving a reservation that cannot be chosen again', () => {
+    async function bootReserved(confirmed) {
+        buildDom();
+        document.querySelector('.visibility-select').innerHTML = `
+            <option value="public">Tous</option>
+            <option value="chief">Les animateurs</option>
+            <option value="admin" selected disabled>Les chefs d'unité</option>`;
+        window.ScoutMagicConfirm.ask = vi.fn(() => Promise.resolve(confirmed));
+        vi.resetModules();
+        await import('../../public/assets/js/api.js');
+        await import('../../public/assets/js/calendar-config.js');
+        const select = document.querySelector('.visibility-select');
+        select.value = 'chief';
+        select.dispatchEvent(new Event('change'));
+        await settle();
+        return select;
+    }
+
+    it('posts nothing and keeps the setting when the question is refused', async () => {
+        const select = await bootReserved(false);
+
+        expect(window.ScoutMagicConfirm.ask).toHaveBeenCalledTimes(1);
+        expect(postsTo('/config/calendar/visibility')).toEqual([]);
+        expect(select.value).toBe('admin');
+    });
+
+    it('posts the new visibility once confirmed, and does not ask again', async () => {
+        const select = await bootReserved(true);
+        select.value = 'public';
+        select.dispatchEvent(new Event('change'));
+        await settle();
+
+        expect(window.ScoutMagicConfirm.ask).toHaveBeenCalledTimes(1);
+        expect(postsTo('/config/calendar/visibility').map((body) => body.visibility)).toEqual(['chief', 'public']);
+    });
 });
 
 // The second select on the same row. It is NOT a copy of the first: the

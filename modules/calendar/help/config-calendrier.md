@@ -23,9 +23,9 @@ pour l'écriture.
 
 « Vu par » dit qui consulte le calendrier : **tous** (y compris les
 familles et les visiteurs), **les animateurs** (l'encadrement) ou,
-pour un calendrier supplémentaire seulement, **les chefs d'unité**.
-Un calendrier de section ne peut pas leur être réservé : ses
-animateurs voient ses évènements dans les présences. Les calendriers
+pour un calendrier supplémentaire ou celui du Staff d'U, **les chefs
+d'unité**. Un autre calendrier de section ne peut pas leur être
+réservé : ses animateurs voient ses évènements dans les présences. Les calendriers
 des sections d'animés naissent vus par tous ; ceux du Staff d'U et des
 branches aînées, réservés à l'encadrement.
 

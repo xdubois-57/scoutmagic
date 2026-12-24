@@ -70,6 +70,7 @@ class CalendarConfigController extends AbstractController
                     ? ($section['name'] ?? $section['desk_code'])
                     : $calendar->sectionId,
                 'color' => $section !== null ? SectionService::colorForSection($section) : null,
+                'admin_offered' => $this->calendarService->mayBeReservedToTheChefsDUnite($calendar),
             ];
         }
 

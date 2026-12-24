@@ -19,7 +19,7 @@
 // success.
 //
 // The nine native dialogs this page used to open are gone (design.md §7.5):
-// the three confirmations go through window.ScoutMagicConfirm and the six
+// the confirmations go through window.ScoutMagicConfirm and the six
 // alert() failures through window.ScoutMagicToast. The three saves that stay
 // on the page (defaults, notifications, visibility) now say so instead of
 // succeeding in complete silence.
@@ -123,15 +123,35 @@
 
     // --- Visibility ---
 
+    // A section calendar still set to « Les chefs d'unité » from before issue
+    // #2034 shows that option disabled: once left, it cannot be chosen again,
+    // and the events become visible at once. So ask first.
+    var LEAVE_RESERVED_MESSAGE = "Ce calendrier ne pourra plus être réservé aux chefs d'unité, et ses évènements deviendront visibles des personnes choisies. Continuer ?";
+
     /** @type {NodeListOf<HTMLSelectElement>} */ (document.querySelectorAll('.visibility-select')).forEach(function (select) {
+        var lastAccepted = select.value;
         select.addEventListener('change', async function () {
+            var chosen = select.value;
+            var reserved = select.querySelector('option[value="admin"]:disabled');
+            if (lastAccepted === 'admin' && reserved) {
+                var confirmed = await window.ScoutMagicConfirm.ask({
+                    message: LEAVE_RESERVED_MESSAGE,
+                    confirmLabel: 'Changer la visibilité'
+                });
+                if (!confirmed) {
+                    select.value = lastAccepted;
+                    return;
+                }
+            }
             var res = await api.postJson('/config/calendar/visibility', {
                 calendar_id: Number.parseInt(select.dataset.calendarId, 10),
-                visibility: select.value
+                visibility: chosen
             });
             if (succeeded(res)) {
+                lastAccepted = chosen;
                 toastSuccess('Visibilité mise à jour.');
             } else {
+                select.value = lastAccepted;
                 toastFailure(res);
             }
         });
