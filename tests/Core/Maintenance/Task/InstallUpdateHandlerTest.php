@@ -774,10 +774,11 @@ class InstallUpdateHandlerTest extends TestCase
 
     /**
      * Issue #2044: the downloaded archive is compared with the digest GitHub
-     * publishes for it, before the safety copy. A different digest, or
-     * none, refuses the install: a `security` line, the row failed, no
-     * backup taken, and the fact the maintenance page shows as an
-     * attention point — for a release as for a development build.
+     * publishes for it, before the safety copy. A different digest refuses
+     * the install: a `security` line, the row failed, no backup taken, and
+     * the fact the maintenance page shows as an attention point — for a
+     * release as for a development build. No digest at all fails too, as
+     * an ordinary error (the next test).
      *
      * @return array<string, array{string, string, ?string}>
      */
@@ -785,7 +786,6 @@ class InstallUpdateHandlerTest extends TestCase
     {
         return [
             'release, another digest' => ['1.1.0', self::ARTIFACT_URL, str_repeat('0', 64)],
-            'release, no digest published' => ['1.1.0', self::ARTIFACT_URL, null],
             'development build, another digest' => ['dev-a1b2c3d', self::DEV_ARTIFACT_URL, str_repeat('f', 64)],
         ];
     }
@@ -851,6 +851,69 @@ class InstallUpdateHandlerTest extends TestCase
         $this->assertSame(1, $this->securityRefusalLines());
         $fact = json_decode((string) $this->context->settings->get('update_integrity_refusal'), true);
         $this->assertSame($versionTo, $fact['version'] ?? null);
+    }
+
+    /**
+     * A release whose asset upload failed resolves to the zipball, which
+     * GitHub never hashes (review of #2058): nothing is installed, but the
+     * row fails as an ordinary error — no `security` line, no attention
+     * point saying the archive was replaced, which nothing here shows.
+     */
+    public function testAnArchiveWithNoPublishedDigestFailsWithoutAnIntegrityAlert(): void
+    {
+        $this->context->settings->register('update_integrity_refusal', '', 'text', 'R', 'R', null, null, null, false);
+        $dir = $this->storagePath . '/maintenance';
+        $id = $this->updateHistoryRepository->create('1.0.0', '1.1.0', false, null);
+        $handler = new class ($dir) extends InstallUpdateHandler {
+            public bool $backedUp = false;
+
+            public function __construct(private string $dir)
+            {
+            }
+
+            protected function probeArtifactStatus(string $url): ?int
+            {
+                return 200;
+            }
+
+            protected function newBackupService(TaskContext $context): \Core\Maintenance\BackupServiceInterface
+            {
+                return new DumpWritingBackupService($this->dir, false);
+            }
+
+            protected function claimForBackup(UpdateHistoryRepository $updateHistory, int $historyId): bool
+            {
+                $this->backedUp = true;
+
+                return parent::claimForBackup($updateHistory, $historyId);
+            }
+
+            protected function attemptDownload(string $url, string $destPath): array
+            {
+                file_put_contents($destPath, 'a zipball GitHub never hashed');
+
+                return [true, 200, ''];
+            }
+
+            protected function publishedDigest(string $downloadUrl, string $artifactPath, TaskContext $context): ?string
+            {
+                return null;
+            }
+        };
+
+        $handler->handle([
+            'history_id' => $id,
+            'download_url' => self::ARTIFACT_URL,
+            'source_type' => 'release',
+        ], $this->context);
+
+        $history = $this->updateHistoryRepository->findById($id);
+        $this->assertSame('failed', $history->status);
+        $this->assertStringContainsString('aucune empreinte', (string) $history->errorMessage);
+        $this->assertNull($history->backupId);
+        $this->assertFalse($handler->backedUp, 'nothing unverifiable reaches the safety copy');
+        $this->assertSame(0, $this->securityRefusalLines());
+        $this->assertSame('', (string) $this->context->settings->get('update_integrity_refusal'));
     }
 
     /**

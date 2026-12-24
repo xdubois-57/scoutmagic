@@ -1030,15 +1030,16 @@ class InstallUpdateHandler implements TaskHandlerInterface
      * read from the API instead, for the release and asset the address
      * names — an address already bound to the configured repository. An
      * archive with no published digest (GitHub's zipball, an asset GitHub
-     * never hashed) is refused rather than installed unchecked.
+     * never hashed) is not installed either, but fails as an ordinary
+     * error: having nothing to compare with says nothing of a substitution.
      *
      * A release or asset GitHub no longer lists is not a refusal: it is
      * the 404 the download itself can meet, and goes the same way (a
      * development install waits for its archive, then gives up).
      *
-     * @throws \Core\Maintenance\UpdateRefusedException on no digest or a different one
+     * @throws \Core\Maintenance\UpdateRefusedException on a different digest
+     * @throws UpdateException when no digest is published, or the API cannot be read
      * @throws \Core\Maintenance\ArtifactNotAvailableException when the release or asset is no longer listed
-     * @throws UpdateException when the API cannot be read (nothing is refused for that)
      */
     private function assertMatchesItsPublishedDigest(
         string $downloadUrl,
@@ -1047,8 +1048,19 @@ class InstallUpdateHandler implements TaskHandlerInterface
         TaskContext $context
     ): void {
         $expected = $this->publishedDigest($downloadUrl, $artifactPath, $context);
+        if ($expected === null) {
+            // Nothing to compare with is not evidence of a substitution: a
+            // release whose asset upload failed falls back to the zipball,
+            // which GitHub never hashes. Still not installed, but an
+            // ordinary failure, with no security line and no attention
+            // point telling the operator the archive was replaced.
+            throw new UpdateException(
+                'GitHub ne publie aucune empreinte pour l\'archive de cette version, qui ne peut donc pas être '
+                . 'vérifiée : aucune mise à jour n\'a été installée.'
+            );
+        }
         $actual = @hash_file('sha256', $artifactPath);
-        if ($expected !== null && $actual !== false && hash_equals($expected, $actual)) {
+        if ($actual !== false && hash_equals($expected, $actual)) {
             return;
         }
 
@@ -1056,10 +1068,7 @@ class InstallUpdateHandler implements TaskHandlerInterface
             'core',
             'update_failed',
             'security',
-            $expected === null
-                ? 'Installation de mise à jour refusée : GitHub ne publie aucune empreinte pour cette archive'
-                : 'Installation de mise à jour refusée : l\'archive ne correspond pas à l\'empreinte '
-                    . 'publiée par GitHub',
+            'Installation de mise à jour refusée : l\'archive ne correspond pas à l\'empreinte publiée par GitHub',
             [
                 'history_id' => $history->id,
                 'version_to' => $history->versionTo,
@@ -1070,11 +1079,8 @@ class InstallUpdateHandler implements TaskHandlerInterface
         );
 
         throw new \Core\Maintenance\UpdateRefusedException(
-            $expected === null
-                ? 'GitHub ne publie aucune empreinte pour l\'archive de cette version, qui ne peut donc pas être '
-                    . 'vérifiée : aucune mise à jour n\'a été installée.'
-                : 'L\'archive téléchargée ne correspond pas à l\'empreinte que GitHub publie pour cette version : '
-                    . 'aucune mise à jour n\'a été installée.'
+            'L\'archive téléchargée ne correspond pas à l\'empreinte que GitHub publie pour cette version : '
+            . 'aucune mise à jour n\'a été installée.'
         );
     }
 
