@@ -2,7 +2,7 @@
   "id": "rental",
   "name": "Locations",
   "description": "Location des biens de l'unité : locaux, terrains, tentes, remorques.",
-  "version": "1.64.1",
+  "version": "1.64.2",
   "privacy": {
     "declarations": "Modules\\Rental\\Privacy\\RentalProcessingDeclarations",
     "data_provider": "Modules\\Rental\\Privacy\\RentalPersonalDataProvider"

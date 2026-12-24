@@ -8892,6 +8892,10 @@ class RentalManagementControllerTest extends TestCase
 
         $this->assertStringContainsString('À rembourser au locataire : 100,00', $body);
         $this->assertStringContainsString('À vérifier par un trésorier avant tout virement : 150,00', $body);
+        // Issue #2063: the summary splits the surplus as the banner does.
+        $this->assertStringContainsString('100,00 € à rembourser', $body);
+        $this->assertStringNotContainsString('250,00 € à rembourser', $body);
+        $this->assertMatchesRegularExpression('/150,00 €<\/strong> à vérifier par un trésorier/u', $body);
 
         $this->loginAsUnitStaff();
         \Core\Security\AuthSession::login(2, 'chef@test.be', 'admin');
@@ -8900,6 +8904,8 @@ class RentalManagementControllerTest extends TestCase
         $this->assertStringContainsString('À rembourser au locataire : 250,00', $body);
         $this->assertStringContainsString('data-finance-refund-check', $body);
         $this->assertStringContainsString('<strong>150,00', $body);
+        $this->assertStringContainsString('250,00 € à rembourser', $body);
+        $this->assertMatchesRegularExpression('/dont 150,00 € à vérifier avant de virer/u', $body);
     }
 
     /** Issue #2018: a transfer attached by hand, then a cancellation, opens none of the account's expenses. */
@@ -8943,6 +8949,8 @@ class RentalManagementControllerTest extends TestCase
         $this->assertStringContainsString('À vérifier par un trésorier avant tout virement', $body);
         // Nothing of it is announced as money to transfer to the renter.
         $this->assertStringNotContainsString('À rembourser au locataire', $body);
+        $this->assertStringNotContainsString('250,00 € à rembourser', $body);
+        $this->assertStringContainsString('250,00 € à vérifier', $body);
         $this->assertStringNotContainsString('value="' . $debit . '"', $body);
         $this->assertStringNotContainsString('Rapprocher le remboursement', $body);
 
