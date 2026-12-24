@@ -26,7 +26,8 @@ formulaire demande :
 L'autre bout du trajet — la destination à l'aller, le départ au retour —
 est le lieu du covoiturage, et ne se choisit pas. Si la sortie a un retour,
 cochez « Je propose aussi des places au retour » pour créer une seconde
-voiture, avec ses propres places et ses propres demandes.
+voiture, avec ses propres places et ses propres demandes. Un compte peut
+proposer jusqu'à 3 voitures par sens ; les organisateurs ne sont pas limités.
 
 ## Répondre aux demandes
 

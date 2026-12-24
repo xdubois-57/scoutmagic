@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Modules\Covoiturage\Service;
 
 use Core\Member\MemberProfile;
+use Core\Security\Role;
 use Modules\Covoiturage\Repository\CarpoolRepository;
 use Modules\Covoiturage\Repository\Offer;
 use Modules\Covoiturage\Repository\OfferRepository;
@@ -150,6 +151,75 @@ final class OfferServiceTest extends TestCase
         }
 
         $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM carpool_offers')->fetchColumn());
+    }
+
+    /** Issue #2042: a family's few cars, not a list that buries the others'. */
+    public function testAnAccountOffersOnlyAFewCarsEachWay(): void
+    {
+        $carpool = $this->carpools->findById(H::carpool($this->pdo, 10, 11));
+        $this->assertNotNull($carpool);
+        $ids = [];
+        for ($i = 0; $i < OfferService::MAX_CARS_PER_DIRECTION; $i++) {
+            $ids[] = $this->service->propose($carpool, $this->offerInput(), H::viewer(1))[0];
+        }
+
+        try {
+            $this->service->propose($carpool, $this->offerInput(), H::viewer(1));
+            $this->fail('One car too many was accepted.');
+        } catch (CarpoolException $e) {
+            $this->assertStringContainsString('à l\'aller', $e->getMessage());
+        }
+        $this->assertSame(OfferService::MAX_CARS_PER_DIRECTION, $this->offerCount());
+
+        // The other way and another account have their own.
+        $this->service->propose($carpool, $this->offerInput(['direction' => 'return']), H::viewer(1));
+        $this->service->propose($carpool, $this->offerInput(), H::viewer(2));
+
+        // A car taken off frees its place.
+        $first = $this->offers->findById($ids[0]);
+        $this->assertNotNull($first);
+        $this->service->cancel($first, H::viewer(1), $carpool);
+        $this->assertCount(1, $this->service->propose($carpool, $this->offerInput(), H::viewer(1)));
+    }
+
+    public function testAFullReturnRefusesTheOutboundCarToo(): void
+    {
+        $carpool = $this->carpools->findById(H::carpool($this->pdo, 10, 11));
+        $this->assertNotNull($carpool);
+        for ($i = 0; $i < OfferService::MAX_CARS_PER_DIRECTION; $i++) {
+            $this->service->propose($carpool, $this->offerInput(['direction' => 'return']), H::viewer(1));
+        }
+
+        try {
+            $this->service->propose($carpool, $this->offerInput([
+                'also_return' => '1',
+                'return_departure_time' => '16:00',
+            ]), H::viewer(1));
+            $this->fail('One return car too many was accepted.');
+        } catch (CarpoolException $e) {
+            $this->assertStringContainsString('au retour', $e->getMessage());
+        }
+
+        $this->assertSame(OfferService::MAX_CARS_PER_DIRECTION, $this->offerCount());
+    }
+
+    public function testWhoeverOrganizesTheCarpoolTypesAsManyCarsAsNeeded(): void
+    {
+        $carpool = $this->carpools->findById(H::carpool($this->pdo, sectionId: 3));
+        $this->assertNotNull($carpool);
+        $staff = H::viewer(1, Role::CHIEF, [3]);
+        $this->assertTrue($staff->mayOrganize($carpool));
+
+        for ($i = 0; $i <= OfferService::MAX_CARS_PER_DIRECTION; $i++) {
+            $this->service->propose($carpool, $this->offerInput(), $staff);
+        }
+
+        $this->assertSame(OfferService::MAX_CARS_PER_DIRECTION + 1, $this->offerCount());
+    }
+
+    private function offerCount(): int
+    {
+        return (int) $this->pdo->query('SELECT COUNT(*) FROM carpool_offers')->fetchColumn();
     }
 
     public function testAFullCarSaysSoInAWholeSentence(): void

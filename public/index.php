@@ -3106,7 +3106,8 @@ $memberEmailService = new \Core\Member\MemberEmailService(
         $journalService
     ),
     $emailAddressReactivation,
-    $scoutYearResolver
+    $scoutYearResolver,
+    new \Core\Security\AccountActionLog($pdo)
 );
 
 $scoutYearAdminService = new ScoutYearAdminService($settingService, $importJournalRepo);

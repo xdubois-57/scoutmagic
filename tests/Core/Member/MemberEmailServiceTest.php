@@ -121,6 +121,7 @@ class MemberEmailServiceTest extends TestCase
             // before touching anything, and a test asserting « l'adresse
             // bloquée est exclue » would pass whatever the code does.
             new BounceService($this->bounceStates = new BounceStateRepository($this->pdo, $this->encryption)),
+            actions: new \Core\Security\AccountActionLog($this->pdo),
             scoutYearResolver: new \Core\ScoutYear\ScoutYearResolver(
                 new ScoutYearService($this->pdo),
                 $this->settingService,
@@ -231,6 +232,76 @@ class MemberEmailServiceTest extends TestCase
         }
 
         $this->assertCount(5, $this->repository->findByMember($this->memberId));
+    }
+
+    /**
+     * Issue #2042: removing an address takes its row, the cap above and the
+     * resend cooldown with it, so add-and-remove in a loop mailed any
+     * address without bound.
+     */
+    public function testAddingAndRemovingInALoopStopsSendingAfterTheBudget(): void
+    {
+        $recipients = [];
+        $this->recordRecipients($this->exactly(MemberEmailService::CONFIRMATIONS_PER_WINDOW), $recipients);
+
+        for ($i = 1; $i <= MemberEmailService::CONFIRMATIONS_PER_WINDOW; $i++) {
+            $row = $this->service->addEmail($this->memberId, 'stranger@example.com', 7);
+            $this->service->deleteEmail($this->memberId, $row->id, 7);
+        }
+
+        foreach (['stranger@example.com', 'another@example.com'] as $address) {
+            try {
+                $this->service->addEmail($this->memberId, $address, 7);
+                $this->fail('Expected a MemberEmailException once the budget is spent.');
+            } catch (MemberEmailException $e) {
+                $this->assertStringContainsString('24 heures', $e->getMessage());
+            }
+        }
+        $this->assertSame([], $this->repository->findByMember($this->memberId), 'a refusal writes no row');
+    }
+
+    public function testAResendSpendsTheSameBudget(): void
+    {
+        $recipients = [];
+        $this->recordRecipients($this->once(), $recipients);
+        $actions = new \Core\Security\AccountActionLog($this->pdo);
+        for ($i = 1; $i < MemberEmailService::CONFIRMATIONS_PER_WINDOW; $i++) {
+            $actions->record('member_email.confirmation:' . $this->memberId, 7);
+        }
+        $row = $this->service->addEmail($this->memberId, 'last@example.com', 7);
+        // Past the resend cooldown.
+        $this->pdo->exec("UPDATE member_emails SET last_confirmation_sent_at = '2026-01-01 00:00:00'");
+
+        foreach (
+            [
+                fn () => $this->service->resendConfirmation($this->memberId, $row->id, 7),
+                fn () => $this->service->addEmail($this->memberId, 'last@example.com', 7),
+            ] as $again
+        ) {
+            try {
+                $again();
+                $this->fail('Expected a MemberEmailException once the budget is spent.');
+            } catch (MemberEmailException $e) {
+                $this->assertStringContainsString('24 heures', $e->getMessage());
+            }
+        }
+    }
+
+    public function testTheConfirmationBudgetIsPerAccountAndPerMember(): void
+    {
+        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('DESK2')");
+        $sibling = (int) $this->pdo->lastInsertId();
+        $actions = new \Core\Security\AccountActionLog($this->pdo);
+        for ($i = 0; $i < MemberEmailService::CONFIRMATIONS_PER_WINDOW; $i++) {
+            $actions->record('member_email.confirmation:' . $this->memberId, 7);
+        }
+        $recipients = [];
+        $this->recordRecipients($this->exactly(2), $recipients);
+
+        $this->service->addEmail($sibling, 'sibling@example.com', 7);
+        $this->service->addEmail($this->memberId, 'other-parent@example.com', 8);
+
+        $this->assertSame(['sibling@example.com', 'other-parent@example.com'], $recipients);
     }
 
     public function testAddingTheSameAddressTwiceReusesTheExistingRow(): void

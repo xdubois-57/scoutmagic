@@ -209,6 +209,29 @@ final class FamilyAbsenceServiceTest extends TestCase
         self::assertSame('too_late_to_excuse', $this->journal('presences_family_change_refused')['reason'] ?? null);
     }
 
+    /**
+     * Issue #2042: a late excuse tried over and over wrote a line each time.
+     * The first ones are kept, the refusal is always given.
+     */
+    public function testLateRefusalsStopBeingJournaledPastTheirBound(): void
+    {
+        for ($i = 0; $i < 60; $i++) {
+            self::assertSame(
+                FamilyChangeResult::TOO_LATE_TO_EXCUSE,
+                $this->excuse($this->basile, true, '2026-03-13 15:00')->outcome
+            );
+        }
+
+        self::assertSame(FamilyAbsenceService::REFUSALS_JOURNALED_PER_HOUR, $this->journalLines());
+        self::assertTrue(
+            $this->service->saveComment(
+                self::PARENT, $this->year, 42, $this->meeting, $this->basile, 'Il sera absent',
+                $this->at('2026-03-13 15:00')
+            )->accepted(),
+            'late attempts spend nothing of the changes still allowed'
+        );
+    }
+
     public function testAnExcuseIsWithdrawnPastTheDeadlineButNotOnceStarted(): void
     {
         $this->excuse($this->basile, true, '2026-03-12 10:00');
