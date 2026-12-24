@@ -251,13 +251,15 @@ class ReconciliationService
                 continue;
             }
 
-            $orphans[] = $this->orphanRow($credit, $remainder, match (true) {
+            $reason = match (true) {
                 $tooOld => 'Ce virement est daté de plus d\'un an scout avant la créance que sa communication '
                     . 'désigne : il n\'est pas rapproché tout seul. Rattachez-le si c\'est bien son paiement.',
                 $namesSeveral => 'Ce virement porte les communications de plusieurs créances et n\'a été rapproché '
                     . 'd\'aucune. Rattachez-le à la bonne, ou indiquez qu\'il n\'en paie aucune.',
                 default => 'La communication structurée de ce virement ne correspond à aucune créance.',
-            });
+            };
+
+            $orphans[] = $this->orphanRow($credit, $remainder, $reason);
         }
 
         $overpaid = [];
