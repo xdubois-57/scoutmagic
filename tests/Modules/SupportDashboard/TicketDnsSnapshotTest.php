@@ -264,7 +264,10 @@ final class TicketDnsSnapshotTest extends TestCase
         $this->assertSame([], $dns->asked());
         $this->assertNull($this->column('dns_read_at'));
         $this->assertNull($this->column('dns_snapshot_encrypted'));
-        $this->assertSame([['reference' => $reference], ['reference' => $reference]], $this->queuedSnapshots());
+        $this->assertSame(
+            [['reference' => $reference], ['reference' => $reference, 'host' => 'unite.example.be']],
+            $this->queuedSnapshots()
+        );
         $stmt = $this->pdo->query('SELECT run_at FROM scheduled_actions ORDER BY id DESC LIMIT 1');
         $this->assertNotFalse($stmt);
         $this->assertGreaterThan(
@@ -274,8 +277,21 @@ final class TicketDnsSnapshotTest extends TestCase
 
         // The minute has passed: the same reading goes through.
         $this->pdo->exec("UPDATE support_tickets SET dns_read_at = '2026-01-01 00:00:00' WHERE dns_read_at IS NOT NULL");
-        $this->runQueuedSnapshot($dns);
+        // On the zone the ticket came with, whatever was reported since.
+        $this->pdo->exec("UPDATE support_installations SET instance_url = 'https://autre.example.be'");
+        $this->runHandler(['reference' => $reference, 'host' => 'unite.example.be'], $dns);
         $this->assertSame(["300\t192.0.2.10"], $this->storedSnapshot()['records']['A']['values']);
+        $this->assertSame('unite.example.be', $this->storedSnapshot()['host']);
+    }
+
+    /** What is limited is the time spent reading, stored or not. */
+    public function testAReadingThatCouldNotBeStoredStillCounts(): void
+    {
+        $this->registerInstallation('https://unite.example.be');
+        $this->receive(new ScriptedDnsReader([]), failing: true);
+
+        $this->assertNull($this->column('dns_snapshot_encrypted'));
+        $this->assertSame(1, $this->tickets->countDnsReadsSince(new \DateTimeImmutable('-1 minute')));
     }
 
     public function testTheHourHasItsOwnLimit(): void
@@ -429,6 +445,12 @@ final class TicketDnsSnapshotTest extends TestCase
             '203.0.113.1',
             true
         )->accepted;
+    }
+
+    /** @param array<string, mixed> $payload */
+    private function runHandler(array $payload, DnsRecordReader $dns): void
+    {
+        (new SnapshotTicketDnsHandler($dns))->handle($payload, $this->taskContext());
     }
 
     /**

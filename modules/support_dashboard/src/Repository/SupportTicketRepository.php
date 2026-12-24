@@ -322,6 +322,17 @@ class SupportTicketRepository
         ]);
     }
 
+    /**
+     * Note that this ticket's zone is about to be read. Before the reading
+     * and not with its result: one whose result cannot be stored has held
+     * the pass all the same, and counts.
+     */
+    public function markDnsReadStarted(string $reference, \DateTimeImmutable $at): void
+    {
+        $stmt = $this->pdo->prepare('UPDATE support_tickets SET dns_read_at = ? WHERE reference = ?');
+        $stmt->execute([$at->format('Y-m-d H:i:s'), $reference]);
+    }
+
     /** How many zones were read since $since, for every installation together. */
     public function countDnsReadsSince(\DateTimeImmutable $since): int
     {

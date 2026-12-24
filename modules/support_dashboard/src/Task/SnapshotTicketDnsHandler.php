@@ -107,7 +107,8 @@ class SnapshotTicketDnsHandler implements TaskHandlerInterface
      * @param array<string, mixed> $payload {reference: the ticket's own
      *   `SUP-` reference — the ticket is looked up again rather than
      *   carried, because between the queueing and the pass it may have
-     *   been purged}
+     *   been purged; host: on a reading that was put off, the zone it was
+     *   to read, so that a later report cannot change it}
      */
     public function handle(array $payload, TaskContext $context): void
     {
@@ -130,7 +131,7 @@ class SnapshotTicketDnsHandler implements TaskHandlerInterface
             }
 
             $installation = $installations->findById($target['installation_id']);
-            $host = DomainName::hostOf((string) ($installation['instance_url'] ?? ''));
+            $host = DomainName::hostOf((string) ($payload['host'] ?? $installation['instance_url'] ?? ''));
 
             if ($host === null) {
                 $context->journal->log(
@@ -152,11 +153,12 @@ class SnapshotTicketDnsHandler implements TaskHandlerInterface
                 return;
             }
             if (!self::mayRead($tickets, $now)) {
-                self::defer($reference, $context);
+                self::defer($reference, $host, $context);
 
                 return;
             }
 
+            $tickets->markDnsReadStarted($reference, $now);
             $tickets->recordDnsSnapshot(
                 $reference,
                 ($this->dns ?? new DnsRecordReader())->read($host, new \DateTimeImmutable()),
@@ -183,13 +185,13 @@ class SnapshotTicketDnsHandler implements TaskHandlerInterface
             && $tickets->countDnsReadsSince($now->modify('-1 hour')) < self::MAX_READS_PER_HOUR;
     }
 
-    private static function defer(string $reference, TaskContext $context): void
+    private static function defer(string $reference, string $host, TaskContext $context): void
     {
         (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))->scheduleAfter(
             'support_dashboard',
             self::TASK_KEY,
             self::DEFER_SECONDS,
-            ['reference' => $reference],
+            ['reference' => $reference, 'host' => $host],
             $reference
         );
     }
