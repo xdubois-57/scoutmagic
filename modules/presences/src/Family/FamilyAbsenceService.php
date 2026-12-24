@@ -43,9 +43,10 @@ use Modules\Presences\Repository\FamilyNoteRepository;
  * cause, so a caller cannot map out which ids exist.
  *
  * **Journal (D16)**: one `info` line per excuse, withdrawal, word saved or
- * deleted, and per refusal for a deadline — ids, action and reason, never
- * a name nor the text — so « j'avais pourtant excusé ma fille » has an
- * answer.
+ * deleted, and per refusal for a deadline — the first
+ * REFUSALS_JOURNALED_PER_HOUR of them an hour for one child and meeting,
+ * issue #2042 — with ids, action and reason, never a name nor the text, so
+ * « j'avais pourtant excusé ma fille » has an answer.
  *
  * **Late changes (D14)**: a change saved less than
  * `family_late_change_notify_hours` before the start is told to the

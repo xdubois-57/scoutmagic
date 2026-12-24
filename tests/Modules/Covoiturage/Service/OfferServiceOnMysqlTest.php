@@ -128,6 +128,68 @@ final class OfferServiceOnMysqlTest extends TestCase
         $this->assertFalse($other->inTransaction(), 'the request that gave up left its transaction open');
     }
 
+    /**
+     * The cap on an account's cars (issue #2042) is a count then an insert:
+     * while one submission is between the two, another on a second
+     * connection cannot count. Without the lock both would read « two cars »
+     * and each add a third.
+     */
+    public function testASecondProposalCannotCountWhileTheFirstHoldsTheCarpool(): void
+    {
+        // One car already, from setUp(): one short of the cap after this.
+        for ($i = 1; $i < OfferService::MAX_CARS_PER_DIRECTION - 1; $i++) {
+            H::offer($this->pdo, $this->carpoolId, $this->driver);
+        }
+        $hooked = new class ($this->pdo, H::encryption()) extends OfferRepository {
+            public ?\Closure $afterCount = null;
+
+            public function countForDriverLocking(int $carpoolId, string $direction, int $accountId): int
+            {
+                $count = parent::countForDriverLocking($carpoolId, $direction, $accountId);
+                if ($this->afterCount !== null) {
+                    ($this->afterCount)();
+                }
+
+                return $count;
+            }
+        };
+        $mine = new OfferService($hooked, new SeatRequestRepository($this->pdo, H::encryption()), $this->pdo);
+        $other = $this->secondConnection();
+        $theirs = new OfferService(
+            new OfferRepository($other, H::encryption()),
+            new SeatRequestRepository($other, H::encryption()),
+            $other
+        );
+        [$carpool] = $this->carpoolAndOffer();
+
+        $blocked = null;
+        $hooked->afterCount = function () use ($theirs, $carpool, &$blocked): void {
+            try {
+                $theirs->propose($carpool, $this->offerInput(), H::viewer($this->driver));
+            } catch (\PDOException $e) {
+                $blocked = $e;
+            }
+        };
+
+        $mine->propose($carpool, $this->offerInput(), H::viewer($this->driver));
+
+        $this->assertNotNull($blocked, 'the second proposal counted while the first held the carpool');
+        $this->assertStringContainsString('Lock wait timeout', $blocked->getMessage());
+        $this->assertFalse($other->inTransaction(), 'the proposal that gave up left its transaction open');
+
+        // Served after the first one, it reads its car and is refused.
+        try {
+            $theirs->propose($carpool, $this->offerInput(), H::viewer($this->driver));
+            $this->fail('One car too many was accepted.');
+        } catch (CarpoolException $e) {
+            $this->assertStringContainsString('Vous proposez déjà', $e->getMessage());
+        }
+        $this->assertSame(
+            OfferService::MAX_CARS_PER_DIRECTION,
+            (int) $this->pdo->query('SELECT COUNT(*) FROM carpool_offers')->fetchColumn()
+        );
+    }
+
     /** One request alone is created, as before. */
     public function testALoneRequestIsCreated(): void
     {
@@ -158,6 +220,20 @@ final class OfferServiceOnMysqlTest extends TestCase
     private function input(): array
     {
         return ['passengers' => ['11'], 'phone' => '0495 88 77 66'];
+    }
+
+    /** @return array<string, string> */
+    private function offerInput(): array
+    {
+        return [
+            'direction' => 'outbound',
+            'departure_time' => '08:30',
+            'endpoint' => 'Parking des locaux',
+            'seats' => '4',
+            'driver_name' => 'Camille Leroy',
+            'phone' => '0495 88 77 66',
+            'note' => '',
+        ];
     }
 
     /** @return list<MemberProfile> */
