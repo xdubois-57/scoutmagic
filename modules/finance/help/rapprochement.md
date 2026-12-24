@@ -33,16 +33,17 @@ plutôt » : le surplus passe en trop-perçu à rembourser.
 
 Un crédit dont la **communication structurée valide** ne désigne aucune
 créance, ou une créance créée bien après lui (plus d'un an scout) : il
-n'est alors pas rattaché tout seul. Deux issues :
+n'est alors pas rattaché tout seul. De même pour un virement citant
+plusieurs créances sans en payer aucune. Deux issues :
 
 - le **rattacher** à une créance, en tapant le nom du membre ;
 - indiquer que **ce paiement ne correspond pas à une créance
-  ScoutMagic**. Cette décision est conservée : le crédit ne reviendra
+  ScoutMagic**. La décision est conservée : le crédit ne revient
   pas au prochain import, et il reste visible dans « Mouvements ».
 
 ## Trop-perçus
 
-Une créance qui a reçu plus que son montant, quand ce surplus n'est pas
+Une créance ayant reçu plus que son montant, sans que ce surplus soit
 déjà proposé à la répartition. Deux réponses : le déclarer à rembourser,
 ou l'imputer sur une autre créance du même foyer, souvent la bonne
 réponse : un parent qui arrondit veut payer, pas se faire rembourser
@@ -71,8 +72,8 @@ comme un **mouvement interne**, faute de quoi l'unité compte deux fois
 la même recette.
 
 > Les deux signalements restent affichés tant que le virement n'est pas
-> fait **et** que les deux comptes n'ont pas été réimportés. Entre les
-> deux, ce n'est pas un défaut.
+> fait **et** les deux comptes réimportés. Entre-temps, ce n'est pas un
+> défaut.
 
 ## Montrer le QR à un parent
 

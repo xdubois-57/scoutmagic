@@ -609,6 +609,38 @@ class ReconciliationServiceTest extends TestCase
         $this->assertSame([], $view['overpaid']);
     }
 
+    /**
+     * Issue #2060: two communications on one credit that can settle neither
+     * receivable — nothing to split, nobody's trop-perçu, so it waits under
+     * « Non imputés » instead of showing nowhere.
+     */
+    public function testACreditNamingTwoReceivablesAtZeroWaitsForATreasurer(): void
+    {
+        $this->receivable('Lucie', 0, '+++100/0000/00197+++');
+        $this->receivable('Solo', 0, '+++100/0000/00288+++');
+        $movement = $this->credit('Virement +++100/0000/00197+++ +++100/0000/00288+++', 45.00);
+
+        $view = $this->build();
+
+        $this->assertSame([$movement], array_column($view['orphans'], 'transaction_id'));
+        $this->assertStringContainsString('plusieurs créances', $view['orphans'][0]['reason']);
+        $this->assertSame([], $view['overpaid']);
+        $this->assertSame([], $view['split']);
+    }
+
+    public function testACreditNamingTwoReceivablesAlreadySettledWaitsOnceAndSettledCreditsStayOut(): void
+    {
+        $this->receivable('Lucie', 4500, '+++100/0000/00197+++');
+        $this->receivable('Solo', 4500, '+++100/0000/00288+++');
+        $this->credit('Virement +++100/0000/00197+++', 45.00);
+        $this->credit('Virement +++100/0000/00288+++', 45.00);
+        $this->assertSame([], $this->build()['orphans']);
+
+        $again = $this->credit('Virement +++100/0000/00197+++ +++100/0000/00288+++', 45.00);
+
+        $this->assertSame([$again], array_column($this->build()['orphans'], 'transaction_id'));
+    }
+
     private function build(): array
     {
         return $this->service->build($this->accountId, $this->scoutYearId, Role::INTENDANT);
