@@ -641,6 +641,55 @@ class HtmlSanitizerTest extends TestCase
         }
     }
 
+    /**
+     * The parser compares each attribute of a tag with the ones before it and
+     * keeps them all: one tag with tens of thousands took many seconds, and
+     * a few megabytes of them the whole memory.
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    public function testTooManyAttributesAreNotParsed(): void
+    {
+        ini_set('memory_limit', '128M');
+        $attributes = static fn(int $count): string => implode(
+            ' ',
+            array_map(static fn(int $i): string => "a{$i}", range(1, $count))
+        );
+
+        // One tag, then many tags that only break the bound together.
+        $oneTag = '<p ' . $attributes(60_000) . '>texte</p>';
+        $inTotal = str_repeat('<p ' . $attributes(1_000) . '>a</p>', 400);
+
+        $this->assertSame('<p>texte</p>', $this->sanitizer->sanitize($oneTag));
+        $this->assertSame('<p>' . trim(str_repeat('a ', 400)) . '</p>', $this->sanitizer->sanitize($inTotal));
+    }
+
+    public function testAttributesUpToTheBoundAreParsed(): void
+    {
+        $tag = static fn(int $count, string $between): string => '<p '
+            . implode($between, array_map(static fn(int $i): string => "a{$i}=\"x\"", range(1, $count))) . '><b>x</b></p>';
+
+        foreach ([' ', '/', ''] as $between) {
+            $this->assertSame('<p><b>x</b></p>', $this->sanitizer->sanitize($tag(1_000, $between)));
+            $this->assertSame('<p>x</p>', $this->sanitizer->sanitize($tag(1_001, $between)));
+        }
+    }
+
+    /**
+     * Every `<` is read as a possible tag: a tag cannot be hidden behind a
+     * quote opened in a comment, nor the reading be made to cost its square.
+     */
+    public function testTheAttributeBoundCannotBeSteppedAround(): void
+    {
+        $many = implode(' ', array_map(static fn(int $i): string => "a{$i}", range(1, 1_001)));
+
+        $this->assertTrue($this->sanitizer->exceedsParsingBounds('<!-- <a href=" --><p ' . $many . '>x</p>'));
+        $this->assertTrue($this->sanitizer->exceedsParsingBounds('<p ' . $many));
+        $this->assertTrue($this->sanitizer->exceedsParsingBounds(str_repeat('<a', 20_000)));
+        $this->assertFalse($this->sanitizer->exceedsParsingBounds(
+            str_repeat('<div data-html="<p>a</p><p>b</p>">x</div>', 500)
+        ));
+    }
+
     /** The names are changed for the parser only. */
     public function testWellFormedFormattingComesOutUnchanged(): void
     {

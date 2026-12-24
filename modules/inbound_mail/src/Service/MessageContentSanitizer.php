@@ -35,9 +35,9 @@ use Core\Security\HtmlSanitizer;
  *   nothing else; once the image is gone there is nothing to show, and the
  *   screen has to be able to say so instead of rendering a blank card the
  *   reader cannot tell from a failure.
- * - **A body with more tags than `HtmlSanitizer` parses keeps its text
- *   only**, and says so (issue #2065): parsing it could stop the whole
- *   collection pass.
+ * - **A body with more tags or attributes than `HtmlSanitizer` parses keeps
+ *   its text only**, and says so (issue #2065): parsing it could stop the
+ *   whole collection pass.
  */
 class MessageContentSanitizer
 {

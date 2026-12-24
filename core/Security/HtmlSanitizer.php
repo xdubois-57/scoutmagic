@@ -89,6 +89,19 @@ class HtmlSanitizer
     private const MAX_PARSED_TAGS = 30_000;
 
     /**
+     * The most attributes one tag, then the whole input, may carry (issue
+     * #2065). The parser compares each attribute of a tag with the ones
+     * before it, and keeps every one in memory, about 300 bytes each.
+     */
+    private const MAX_TAG_ATTRIBUTES = 1_000;
+    private const MAX_PARSED_ATTRIBUTES = 100_000;
+
+    /** A tag's name, then one attribute, as the HTML5 tokenizer reads them. */
+    private const TAG_NAME = '</?[a-z][^\t\n\f\r />]*+';
+    private const ATTRIBUTE = '[\t\n\f\r /]*+[^\t\n\f\r />][^\t\n\f\r />=]*+'
+        . '(?:[\t\n\f\r ]*+=[\t\n\f\r ]*+(?:"[^"]*+"?|\'[^\']*+\'?|[^\t\n\f\r >"\'][^\t\n\f\r >]*+)?+)?+';
+
+    /**
      * The formatting elements the HTML5 parser opens again, attributes
      * included, in every block they were left open across. A few kilobytes
      * of them exhaust the memory (issue #2065), so none reaches the parser
@@ -129,14 +142,48 @@ class HtmlSanitizer
     }
 
     /**
-     * Whether this input holds too many tags to be parsed, and so comes out
-     * of sanitize() as plain escaped text. A caller that owes its reader an
-     * explanation asks here.
+     * Whether this input holds too many tags or attributes to be parsed, and
+     * so comes out of sanitize() as plain escaped text. A caller that owes
+     * its reader an explanation asks here.
      */
     public function exceedsParsingBounds(string $html): bool
     {
         // `<!` and `<?` open comments, and so does `</` before anything else.
-        return (int) preg_match_all('~<[a-z/!?]~i', $html) > self::MAX_PARSED_TAGS;
+        return (int) preg_match_all('~<[a-z/!?]~i', $html) > self::MAX_PARSED_TAGS
+            || self::exceedsAttributeBounds($html);
+    }
+
+    /**
+     * Read from every `<` that could open a tag: from there on, what a tag
+     * holds depends on nothing before it, so no tag the parser reads is
+     * missed. A `<` standing in a value or a comment is read too, and an
+     * input that makes the same bytes be read over and over is refused.
+     */
+    private static function exceedsAttributeBounds(string $html): bool
+    {
+        preg_match_all('~</?[a-z]~i', $html, $starts, PREG_OFFSET_CAPTURE);
+        $pattern = '~\G' . self::TAG_NAME . '((?:' . self::ATTRIBUTE . ')*+)~i';
+        $allowedReading = 4 * strlen($html) + 100_000;
+        $read = 0;
+        $total = 0;
+        foreach ($starts[0] as [, $at]) {
+            // A pattern that gives up refuses the input rather than pass it.
+            if (preg_match($pattern, $html, $tag, 0, $at) !== 1) {
+                return true;
+            }
+            $read += strlen($tag[0]);
+            $count = (int) preg_match_all('~' . self::ATTRIBUTE . '~', $tag[1]);
+            $total += $count;
+            if (
+                $count > self::MAX_TAG_ATTRIBUTES
+                || $total > self::MAX_PARSED_ATTRIBUTES
+                || $read > $allowedReading
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
