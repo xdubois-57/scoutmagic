@@ -121,11 +121,7 @@ class RentalClosureService
             // twice, a deposit fully withheld beside an overpaid rental: a
             // closed booking is never chased again, so it would stay owed.
             if ($status['overpaid_cents'] > 0) {
-                return new ClosureCheck(
-                    Support::euros($status['overpaid_cents']) . ' sont à rembourser au locataire : faites le '
-                        . 'virement avec la communication de la réservation et rapprochez-le sur la page Finances '
-                        . 'avant de clôturer la location.'
-                );
+                return new ClosureCheck($this->surplusRefusal($booking, $status['overpaid_cents']));
             }
 
             return new ClosureCheck();
@@ -410,6 +406,30 @@ class RentalClosureService
         }
 
         return null;
+    }
+
+    /**
+     * Why a surplus still refuses the closure. It asks for a transfer of
+     * the part nobody has to check only, as « Informations de paiement »
+     * does (issue #2063): the refusal has no known reader, so the held part
+     * is everyone's, whatever their role.
+     */
+    private function surplusRefusal(RentalBooking $booking, int $overpaidCents): string
+    {
+        $held = min($overpaidCents, $this->paymentService?->treasurerOnlyRefundCents($booking) ?? 0);
+        $refund = ' à rembourser au locataire : faites le virement avec la communication de la réservation et '
+            . 'rapprochez-le sur la page Finances';
+        if ($held <= 0) {
+            return Support::euros($overpaidCents) . ' sont' . $refund . ' avant de clôturer la location.';
+        }
+
+        $check = ' de trop-perçu reposent sur un virement rattaché à la main : un trésorier doit le vérifier '
+            . 'avant tout virement. La location se clôture une fois le trop-perçu réglé.';
+        $free = $overpaidCents - $held;
+
+        return $free > 0
+            ? Support::euros($free) . ' sont' . $refund . '. Par ailleurs, ' . Support::euros($held) . $check
+            : Support::euros($held) . $check;
     }
 
     /**

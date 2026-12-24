@@ -12,12 +12,19 @@
   amount once the final settlement is validated — and what came in
   beyond it, less what already went back, reads « Trop-perçu ».
 
+  The surplus is split as « Informations de paiement » splits it (issue
+  #2063): only the part nobody has to check reads « à rembourser ».
+
   Requires `booking`, `payment` and `settlement` (the validated one, or
-  null). Optional: `damage_under_assessment`, whether an incident is still
+  null), `treasurer_only_refund_cents` and `unchecked_refund_cents` (see
+  _finance_instructions.html.twig). Optional: `damage_under_assessment`, whether an incident is still
   assessed (#980).
 #}
 {% set security = payment.security_deposit %}
 {% set overpaid = payment.overpaid_cents|default(0) %}
+{% set treasurer_only = treasurer_only_refund_cents|default(0) %}
+{% set unchecked = unchecked_refund_cents|default(0) %}
+{% set refundable = overpaid - treasurer_only %}
 <div class="card mb-3">
     <div class="card-body">
         <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
@@ -25,7 +32,10 @@
             <span data-booking-panel="payment-figure">
                 {% if overpaid > 0 %}
                     {% include 'partials/status_badge.html.twig' with {
-                        status: 'pending', label: overpaid|money_cents ~ ' à rembourser',
+                        status: 'pending',
+                        label: refundable > 0
+                            ? refundable|money_cents ~ ' à rembourser'
+                            : treasurer_only|money_cents ~ ' à vérifier',
                     } only %}
                 {% elseif payment.remaining_cents > 0 %}
                     {% include 'partials/status_badge.html.twig' with {
@@ -87,7 +97,18 @@
                 {% endif %}
                 {% if overpaid > 0 %}
                     <dt class="col-sm-5">Trop-perçu</dt>
-                    <dd class="col-sm-7"><strong>{{ overpaid|money_cents }}</strong> à rembourser</dd>
+                    <dd class="col-sm-7" data-finance-surplus>
+                        {% if refundable > 0 %}
+                            <strong>{{ refundable|money_cents }}</strong> à rembourser
+                        {% endif %}
+                        {% if treasurer_only > 0 %}
+                            <span class="d-block">
+                                <strong>{{ treasurer_only|money_cents }}</strong> à vérifier par un trésorier
+                            </span>
+                        {% elseif unchecked > 0 %}
+                            <span class="d-block">dont {{ unchecked|money_cents }} à vérifier avant de virer</span>
+                        {% endif %}
+                    </dd>
                 {% else %}
                     <dt class="col-sm-5">Restant dû</dt>
                     <dd class="col-sm-7"><strong>{{ payment.remaining_cents|money_cents }}</strong></dd>

@@ -363,6 +363,78 @@ final class RentalClosureServiceTest extends TestCase
     }
 
     /**
+     * Issue #2063: the refusal asks for a transfer of the part nobody has to
+     * check only — the rest rests on a transfer attached by hand.
+     *
+     * @return iterable<string, array{int, string, ?string}>
+     */
+    public static function handAttachedSurpluses(): iterable
+    {
+        yield 'a part to check' => [
+            46800,
+            '100,00 € sont à rembourser au locataire : faites le virement avec la communication',
+            'Par ailleurs, 100,00 € de trop-perçu reposent sur un virement rattaché à la main',
+        ];
+        yield 'all of it to check' => [
+            61800,
+            '50,00 € de trop-perçu reposent sur un virement rattaché à la main : un trésorier',
+            null,
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('handAttachedSurpluses')]
+    public function testASurplusRestingOnAHandAttachmentIsNotAllAskedForAsATransfer(
+        int $keptCents,
+        string $expected,
+        ?string $alsoExpected
+    ): void {
+        $this->payments->saveSettings($this->assetId, new PaymentSettings(
+            enabled: true,
+            financeAccountId: $this->accountId,
+            depositMode: DepositMode::FIXED,
+            depositAmountCents: 25000,
+            depositDueDays: 15,
+            balanceDueDays: 14,
+            securityDepositEnabled: false,
+            securityDepositAmountCents: null,
+            financeCategoryId: $this->settings()->financeCategoryId
+        ));
+        $booking = $this->confirmedBooking();
+        RentalTestHelper::sendToTheRenter($this->pdo, $booking->id, 66800, 25000);
+        $this->pay($booking, 568.00);
+        $credit = $this->transactionRepository->create(
+            $this->accountId,
+            $this->fiscalYearId,
+            null,
+            '2027-03-06',
+            'Camp',
+            100.00,
+            null,
+            null,
+            'import',
+            null
+        );
+        $this->payments->reconcilePayment(
+            $this->reload($booking->id),
+            $credit,
+            10000,
+            new \DateTimeImmutable('2027-01-01'),
+            1
+        );
+        $this->payments->settleAmount($this->reload($booking->id), $keptCents);
+
+        $refusal = (string) $this->closure->check($this->reload($booking->id))->refusal;
+
+        $this->assertStringContainsString($expected, $refusal);
+        if ($alsoExpected === null) {
+            $this->assertStringNotContainsString('faites le virement', $refusal);
+        } else {
+            $this->assertStringContainsString($alsoExpected, $refusal);
+        }
+        $this->assertClosingIsRefused($booking, $expected);
+    }
+
+    /**
      * The figure written off is the validated settlement's, the sentence
      * the receivable's: when the receivable was moved since, they part,
      * and nothing is offered — on the page or under the lock.
