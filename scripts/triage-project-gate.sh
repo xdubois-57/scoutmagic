@@ -40,12 +40,14 @@ number="${1:-}"
 : "${GITHUB_REPOSITORY:?}"
 
 moved=0
+seen=0
 page=1
 while :; do
   events="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${number}/timeline?per_page=100&page=${page}")" \
     || { echo "ERROR: cannot read the timeline of issue #${number}." >&2; exit 1; }
   jq -e 'type == "array"' >/dev/null 2>&1 <<<"${events}" \
     || { echo "ERROR: the timeline of issue #${number} is not a list." >&2; exit 1; }
+  jq -e 'any(.[]; (.event // "") | startswith("added_to_project"))' >/dev/null <<<"${events}" && seen=1
   if jq -e 'any(.[]; .event == "project_v2_item_status_changed"
       and ((.actor.login // "") != "github-project-automation[bot]"))' >/dev/null <<<"${events}"; then
     moved=1
@@ -61,5 +63,13 @@ done
 if [[ "${moved}" -eq 1 ]]; then
   echo skip
 else
+  # Every issue is added to Project #1 by its automation when it is opened,
+  # so a timeline with no trace of the Project means this token may not
+  # see the Project's events at all (CodeRabbit on #2070): the gate then
+  # proves nothing. Said on the run, not guessed at — the triage still runs,
+  # as it did before the gate existed.
+  [[ "${seen}" -eq 1 ]] \
+    || echo "::warning title=Project not visible::The timeline of issue #${number} shows no Project #1 event;" \
+      "this gate cannot tell whether the maintainer moved it." >&2
   echo run
 fi

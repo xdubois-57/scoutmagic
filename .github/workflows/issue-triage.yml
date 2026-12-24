@@ -1041,6 +1041,25 @@ jobs:
               ;;
           esac
 
+          # THE PROJECT GATE AGAIN, AT PUBLICATION (issue #2045, CodeRabbit
+          # on #2070). The check at the start of the job admits the run; a
+          # move on the Project while the agent works must stop it too, or
+          # a verdict written after the maintainer accepted the ticket
+          # reaches the backlog agent as the bot's own text. Nothing is
+          # posted, `triage:pending` goes (the nightly scan would only
+          # withhold it again), and the run stays green: the maintainer
+          # holds the ticket. A timeline that cannot be read fails here.
+          late="$(bash "${RUNNER_TEMP}/triage-scripts/triage-project-gate.sh" "${ISSUE_NUMBER}")"
+          if [ "${late}" != run ]; then
+            echo "::notice title=Verdict withheld::Issue #${ISSUE_NUMBER} was moved on the Project \
+            while it was being triaged; the verdict was not posted."
+            gh api "repos/${GITHUB_REPOSITORY}/issues/${ISSUE_NUMBER}/labels/triage%3Apending" \
+              -X DELETE --silent || true
+            echo "published=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          echo "published=true" >> "${GITHUB_OUTPUT}"
+
           # THE GATE, before anything is posted: a comment carrying an IP
           # address, an e-mail address or anything shaped like a
           # credential is withheld and the run goes red — see the header,
@@ -1132,7 +1151,7 @@ jobs:
       # success while the issue ends up in the wrong state, so the labels
       # are read back and they decide.
       - name: Fail if the issue is still untriaged
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.run == 'true' && steps.apply.outputs.published != 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
@@ -1190,7 +1209,7 @@ jobs:
       # visible, and costs the reporter nothing: their answer is already on
       # the issue.
       - name: Normalise the title and record the prerequisites
-        if: always() && steps.apply.outcome == 'success'
+        if: always() && steps.apply.outcome == 'success' && steps.apply.outputs.published == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
@@ -1210,7 +1229,7 @@ jobs:
       # The agent never sees it, and the script writes the `Effort` field of
       # the one issue this run is about, only if that field is empty.
       - name: Set Effort on ScoutMagic Project
-        if: always() && steps.apply.outcome == 'success'
+        if: always() && steps.apply.outcome == 'success' && steps.apply.outputs.published == 'true'
         env:
           GH_TOKEN: ${{ secrets.PROJECTS_TOKEN }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}

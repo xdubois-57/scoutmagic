@@ -2821,6 +2821,44 @@ class IssueTriageWorkflowPermissionsTest extends TestCase
         }
     }
 
+    /**
+     * Issue #2045, CodeRabbit on #2070: the check at the start admits the
+     * run, and a move on the Project while the agent works must stop the
+     * verdict too. So both workflows ask the gate again, per issue, before
+     * the comment is posted — the nightly scan included, which retries
+     * what the per-issue triage left pending — and what follows the
+     * publication waits for it.
+     */
+    public function testTheGateIsAskedAgainBeforeAVerdictIsPosted(): void
+    {
+        $applies = [self::TRIAGE => 'Apply the verdict', self::BACKLOG_SCAN => 'Apply the verdicts'];
+        foreach ($applies as $workflow => $name) {
+            $apply = '';
+            foreach ($this->stepBlocks($workflow) as $step) {
+                if (str_contains($step, '- name: ' . $name . "\n")) {
+                    $apply = $step;
+                }
+            }
+            self::assertNotSame('', $apply, $workflow . ' lost its "' . $name . '" step.');
+            $gate = strpos($apply, 'triage-scripts/triage-project-gate.sh');
+            self::assertIsInt($gate, $workflow . ' posts a verdict without asking whether the ticket was moved.');
+            self::assertLessThan(
+                (int) strpos($apply, '/comments'),
+                $gate,
+                $workflow . ' asks the gate after the comment is posted.',
+            );
+        }
+
+        foreach ($this->stepBlocks(self::TRIAGE) as $step) {
+            if (
+                str_contains($step, 'triage-scripts/triage-title.sh')
+                || str_contains($step, 'triage-scripts/project-effort.sh')
+            ) {
+                self::assertStringContainsString("steps.apply.outputs.published == 'true'", $step);
+            }
+        }
+    }
+
     #[DataProvider('issueWorkflows')]
     public function testTheProjectsTokenIsInExactlyOneStepAndNeverTheAgents(string $workflow): void
     {

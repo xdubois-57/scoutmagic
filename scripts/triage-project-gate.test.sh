@@ -43,9 +43,16 @@ pages "$(event added_to_project_v2 github-project-automation[bot])" \
   "$(event project_v2_item_status_changed github-project-automation[bot])" \
   "$(event commented reporter)" "$(event labeled github-actions[bot])"
 expect run
-# No Project event at all.
+# No Project event at all: the gate cannot tell, says so on the run, and
+# lets the triage run as it did before it existed.
 pages "$(event commented reporter)"
 expect run
+err="$(bash "${root}/scripts/triage-project-gate.sh" 42 2>&1 >/dev/null)"
+[[ "${err}" == *"::warning title=Project not visible::"* ]] \
+  || fail "an invisible Project must be warned about, got [${err}]"
+pages "$(event added_to_project_v2 github-project-automation[bot])" "$(event commented reporter)"
+err="$(bash "${root}/scripts/triage-project-gate.sh" 42 2>&1 >/dev/null)"
+[[ -z "${err}" ]] || fail "a visible Project must not be warned about, got [${err}]"
 # The scenario of the audit: the maintainer moved it to Ready, then the
 # reporter commented, closed and reopened. No new verdict.
 pages "$(event project_v2_item_status_changed github-project-automation[bot])" \

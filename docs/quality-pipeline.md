@@ -479,7 +479,15 @@ reads the issue's timeline with the repository token, and a Status change
 by anyone but the Project's own automation stops the job before any label
 changes. Otherwise a reporter could comment, close and reopen, and the
 verdict that rephrased their comment, posted as `github-actions[bot]`, would
-reach the backlog agent as trusted text. The skill also takes only the
+reach the backlog agent as trusted text. The gate is asked again just before
+a verdict is posted, in `issue-triage.yml` and in the nightly
+`issue-backlog-scan.yml`, which retries what a triage left pending: a move
+made while the agent works withholds the verdict too, and the ticket loses
+`triage:pending`. Two limits remain. A move in the seconds between that last
+check and the post is not seen. And the gate reads what the job's token
+shows of the timeline: when it shows no Project event at all, the gate
+cannot tell, says so as a warning on the run, and lets the triage run as
+before. The skill also takes only the
 reporter's and the maintainer's words as evidence; any other comment is
 named, never rephrased.
 

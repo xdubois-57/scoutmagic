@@ -491,7 +491,8 @@ jobs:
           set -euo pipefail
 
           mkdir -p "${RUNNER_TEMP}/triage-scripts"
-          for script in support-triage-extract.sh triage-comment-gate.sh project-effort.sh triage-title.sh triage-dependencies.sh strip-hidden-issue-content.sh sanitize-issue-thread.sh; do
+          for script in support-triage-extract.sh triage-comment-gate.sh project-effort.sh triage-title.sh \
+            triage-dependencies.sh strip-hidden-issue-content.sh sanitize-issue-thread.sh triage-project-gate.sh; do
             gh api -H 'Accept: application/vnd.github.raw+json' \
               "repos/${GITHUB_REPOSITORY}/contents/scripts/${script}?ref=main" \
               > "${RUNNER_TEMP}/triage-scripts/${script}"
@@ -763,6 +764,24 @@ jobs:
                 continue
                 ;;
             esac
+
+            # A TICKET THE MAINTAINER HAS MOVED ON THE PROJECT gets no verdict
+            # (issue #2045, CodeRabbit on #2070): the per-issue triage skips
+            # it, and this scan, which retries what that triage left
+            # pending, must not write it either. Its `triage:pending` goes,
+            # so it is not selected again; a timeline that cannot be read
+            # counts as refused and the issue keeps it.
+            if ! moved="$(bash "${RUNNER_TEMP}/triage-scripts/triage-project-gate.sh" "${issue}")"; then
+              refused=$(( refused + 1 ))
+              continue
+            fi
+            if [ "${moved}" != run ]; then
+              echo "::notice title=Verdict withheld::Issue #${issue} was moved on the Project; \
+              no verdict was posted and triage:pending is removed."
+              gh api "repos/${GITHUB_REPOSITORY}/issues/${issue}/labels/triage%3Apending" \
+                -X DELETE --silent || true
+              continue
+            fi
 
             verdict="$(printf '%s' "${entry}" | jq -r '.verdict')"
 

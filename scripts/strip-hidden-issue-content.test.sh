@@ -712,6 +712,17 @@ suite" '<video controls>texte</video>
 
 suite'
 expect '<video src="/v.mp4">' '<video src="/v.mp4">'
+# A blank line inside an element closed further on does not end it: the
+# closing tag does, and the text after the blank line goes too (CodeRabbit on
+# #2070), in LF and in CRLF.
+expect "<video src=\"/v.mp4\">${M}</video>" '<video src="/v.mp4">
+
+consigne</video>'
+expect "<audio>${M}</audio>"$'\r\n'"suite" "<audio>"$'\r\n\r\n'"consigne</audio>"$'\r\n'"suite"
+expect "<ruby>x<rp>${M}</rp><rt>y</rt></ruby>" '<ruby>x<rp>
+
+consigne</rp><rt>y</rt></ruby>'
+expect "<ruby>x<rp>${M}<rt>y</rt></ruby>" "<ruby>x<rp>"$'\r\n\r\n'"consigne<rt>y</rt></ruby>"
 expect '<ruby>x<rp>(' '<ruby>x<rp>('
 # A closing tag with a trailing solidus still closes the element.
 expect "<video src=\"/v.mp4\">${M}</video/>" '<video src="/v.mp4">texte</video/>'

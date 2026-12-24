@@ -528,13 +528,19 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # `<rp>` or a `<video>` left open is hidden to there, not kept whole.
             my $block_end = qr/(?=\r?\n[ \t]*\r?\n|\z)/;
             my $stop = qr/<rt[\s\/>]|<rp[\s\/>]|<\/ruby[\s\/]*>/i;
-            s{(<rp(?=[\s\/>])$attrs>)((?:(?!$stop)(?:<\/?[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>|.))*?)(<\/rp[\s\/]*>|(?=$stop)|$block_end)}{
-                my ($all, $open, $inner, $close) = ($&, $1, $2, $3);
-                $inner =~ /\A\s*[()\[\]\x{FF08}\x{FF09}]\s*\z/ ? $all : $hidden->($open, $inner, $close)
-            }gise;
+            # Two passes, so that an element closed further on is hidden to its
+            # real end, a blank line inside it included: the closing tag or
+            # the stop first, then the end of the block for what is still open.
+            for my $end (qr/<\/rp[\s\/]*>|(?=$stop)/i, qr/<\/rp[\s\/]*>|(?=$stop)|$block_end/i) {
+                s{(<rp(?=[\s\/>])$attrs>)((?:(?!$stop)(?:<\/?[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>|.))*?)($end)}{
+                    my ($all, $open, $inner, $close) = ($&, $1, $2, $3);
+                    $inner =~ /\A\s*[()\[\]\x{FF08}\x{FF09}]\s*\z/ ? $all : $hidden->($open, $inner, $close)
+                }gise;
+            }
             # The closing tag has the name of the opening tag: another end tag is
             # ignored by the parser, and the text goes on to the real one. As for
             # `<rp>`, a nested tag is read whole, so a quoted `</video>` is no boundary.
+            s{(<(video|audio)(?=[\s\/>])$attrs>)((?:<\/?[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>|.)*?)(<\/\2[\s\/]*>)}{$hidden->($1, $3, $4)}gise;
             s{(<(video|audio)(?=[\s\/>])$attrs>)((?:<\/?[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>|.)*?)(<\/\2[\s\/]*>|$block_end)}{$hidden->($1, $3, $4)}gise;
         }
         # Text nested in <sub>, <sup> or <small> shrinks at every level until
