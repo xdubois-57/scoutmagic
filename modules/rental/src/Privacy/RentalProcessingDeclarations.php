@@ -48,10 +48,12 @@ final class RentalProcessingDeclarations implements ProcessingDeclarationProvide
                     'Documents du dossier (contrat, factures, copie signée, pièces reçues), chiffrés ; photos en clair',
                     'Courrier échangé à propos de la location, y compris les messages écrits depuis la page de '
                         . 'suivi et ceux écrits au locataire, avec le nom du gestionnaire qui les a écrits',
+                    'Empreinte d\'une adresse e-mail remplacée par un gestionnaire, calculée avec la clé du site, '
+                        . 'pour qu\'elle ne rattache plus de courrier au dossier',
                 ],
                 'Le locataire, par le formulaire de réservation, sa page de suivi et par e-mail',
                 ['Les gestionnaires du bien loué', 'Le Staff d\'unité', 'Les trésoriers, pour le paiement'],
-                [LegalBasis::Contract, LegalBasis::LegalObligation],
+                [LegalBasis::Contract, LegalBasis::LegalObligation, LegalBasis::LegitimateInterest],
                 RetentionRule::fromSetting(
                     RentalRetentionService::SETTING_RETENTION_YEARS,
                     RentalRetentionService::DEFAULT_RETENTION_YEARS,
@@ -59,7 +61,9 @@ final class RentalProcessingDeclarations implements ProcessingDeclarationProvide
                     'Supprimées {duration} après la fin de l\'année scoute de leur dernier mouvement (séjour, '
                         . 'demande, clôture, modification ou paiement), demandes refusées et annulées comprises.'
                 ),
-                'Le contrat de location ; la facturation relève des obligations comptables de l\'unité.'
+                'Le contrat de location ; la facturation relève des obligations comptables de l\'unité ; '
+                    . 'l\'empreinte d\'une adresse remplacée, de l\'intérêt légitime de ne pas montrer à un '
+                    . 'inconnu ni recevoir de lui le courrier du dossier.'
             ),
             new ProcessingDeclaration(
                 'ai_assistance',

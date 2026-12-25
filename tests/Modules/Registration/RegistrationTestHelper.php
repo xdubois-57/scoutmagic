@@ -142,6 +142,7 @@ class RegistrationTestHelper
             remarks_encrypted BLOB,
             name_dob_blind_index TEXT NOT NULL,
             name_dob_spelling_blind_index TEXT,
+            name_dob_spelling_version INTEGER,
             desired_section_id INTEGER,
             status TEXT NOT NULL DEFAULT "pending",
             received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -719,7 +720,11 @@ class RegistrationTestHelper
             $decisions,
             $requests,
             $scoutYears,
-            $journal
+            $journal,
+            new \Modules\Registration\Service\ResemblingMemberFinder(
+                new \Modules\Registration\Repository\ImportedMemberRepository($pdo, $encryption),
+                $resolver
+            )
         );
     }
 

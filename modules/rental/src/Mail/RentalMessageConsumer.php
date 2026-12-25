@@ -260,8 +260,13 @@ class RentalMessageConsumer implements
         // (`LOC-K7Q2M4`) and the mail layer lowercases recipients.
         $addressed = $message->addressedReferenceFor(self::CONSUMER_ID);
         $addressed = $addressed === null ? null : strtoupper($addressed);
-        if ($addressed !== null && $this->bookingRepository->findByReference($addressed) !== null) {
-            return AnalysisResult::linkedTo(self::CONSUMER_ID, $addressed, LinkOrigin::REPLY_ADDRESS);
+        $byReplyAddress = $addressed !== null ? $this->bookingRepository->findByReference($addressed) : null;
+        if ($byReplyAddress !== null) {
+            // An address a manager replaced (issue #2076) received the
+            // acknowledgement and its reply address: it may be a stranger's.
+            return $this->isRetiredFrom($byReplyAddress, $message)
+                ? AnalysisResult::nothing()
+                : AnalysisResult::linkedTo(self::CONSUMER_ID, $byReplyAddress->reference, LinkOrigin::REPLY_ADDRESS);
         }
 
         // Level 1: a reference quoted in the subject or the body. The
@@ -294,7 +299,12 @@ class RentalMessageConsumer implements
             $message->threadMessageIds()
         );
         if ($threaded !== null) {
-            return AnalysisResult::linkedTo(self::CONSUMER_ID, $threaded, LinkOrigin::THREAD);
+            // Nor does it reach the booking by answering what was sent there.
+            $byThread = $this->bookingRepository->findByReference($threaded);
+
+            return $byThread !== null && $this->isRetiredFrom($byThread, $message)
+                ? AnalysisResult::nothing()
+                : AnalysisResult::linkedTo(self::CONSUMER_ID, $threaded, LinkOrigin::THREAD);
         }
 
         // The address alone files nothing on the unit's general box
@@ -474,6 +484,18 @@ class RentalMessageConsumer implements
      * and trimmed — and never a substring: an address is equal to the
      * renter's or it is not.
      */
+    /**
+     * Whether the message comes from an address a manager replaced on this
+     * booking (issue #2076) — and not one of its addresses again since.
+     * Read at levels 0 and 2, the two that do not ask who the sender is;
+     * the others already file nothing from an address that is not the
+     * booking's.
+     */
+    private function isRetiredFrom(RentalBooking $booking, CandidateMessage $message): bool
+    {
+        return $this->bookingRepository->isRetiredAddressOf($booking, $message->fromEmail);
+    }
+
     private function isRenterOf(RentalBooking $booking, string $email): bool
     {
         // The renter's own address or one of the booking's other ones
@@ -536,6 +558,8 @@ class RentalMessageConsumer implements
             $standing,
             fn(RentalBooking $booking): bool =>
                 !$this->inboundMail->isExcluded(self::CONSUMER_ID, $message->id, $booking->reference)
+                // Never a booking that replaced this sender's address (#2076).
+                && !$this->bookingRepository->isRetiredAddressOf($booking, $message->fromEmail)
         ));
         // A choice needs two options. The one exception is a random
         // reference the message quoted (`standingBookings()`); on the
@@ -557,9 +581,27 @@ class RentalMessageConsumer implements
                 : AnalysisResult::readingFailed();
         }
 
-        return $choice === null
-            ? AnalysisResult::nothing()
-            : AnalysisResult::linkedTo(self::CONSUMER_ID, $choice, LinkOrigin::AI);
+        // Asked again once the model answered (issue #2076): a manager may
+        // have replaced the sender's address on that booking meanwhile.
+        if ($choice === null || $this->replacedMeanwhile($candidates, $choice, $message->fromEmail)) {
+            return AnalysisResult::nothing();
+        }
+
+        return AnalysisResult::linkedTo(self::CONSUMER_ID, $choice, LinkOrigin::AI);
+    }
+
+    /** @param list<RentalBooking> $candidates */
+    private function replacedMeanwhile(array $candidates, string $choice, string $sender): bool
+    {
+        foreach ($candidates as $candidate) {
+            if (strcasecmp($candidate->reference, $choice) === 0) {
+                $current = $this->bookingRepository->findById($candidate->id);
+
+                return $current === null || $this->bookingRepository->isRetiredAddressOf($current, $sender);
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -603,6 +645,13 @@ class RentalMessageConsumer implements
             // correspondence, exactly as `analyzeSent()` rules: nothing for
             // the model to confirm, and no address for it to teach.
             if ($message->isSent()) {
+                return [[], false];
+            }
+
+            // An address a manager replaced on that booking received its
+            // reference in the acknowledgement (issue #2076): nothing for
+            // the model to weigh, the replacement already decided.
+            if ($this->bookingRepository->isRetiredAddressOf($referenced, $message->fromEmail)) {
                 return [[], false];
             }
 
@@ -742,7 +791,7 @@ class RentalMessageConsumer implements
         // address the rules matched on their own is already known, and
         // the thread rule's may be anybody in the conversation.
         if ($link->attachmentId === 0 && in_array($link->origin, [LinkOrigin::MANUAL, LinkOrigin::AI], true)) {
-            $this->learnFrom($message, $booking);
+            $this->learnFrom($message, $booking, $link->origin === LinkOrigin::MANUAL);
         }
 
         // What the unit sent is no news to its managers.
@@ -954,7 +1003,7 @@ class RentalMessageConsumer implements
      * rules, never the AI — the deferred pass keeps its marker and its
      * attempts — so a decision cannot set off another.
      */
-    private function learnFrom(InboundMessage $message, RentalBooking $booking): void
+    private function learnFrom(InboundMessage $message, RentalBooking $booking, bool $byAPerson): void
     {
         // Never from a sender nobody vouched for (issue #1121): `From:` is
         // declarative, and an address learned here files every later
@@ -963,9 +1012,21 @@ class RentalMessageConsumer implements
         $address = $message->senderUnverified() ? '' : self::taughtAddress($message);
         if ($address !== '') {
             try {
-                if (!$this->bookingRepository->isAddressOfBooking($booking, $address)) {
-                    $this->bookingRepository->addRenterEmail($booking->id, $address, $message->id);
-                }
+                // Nor, on the model's choice, an address a manager replaced
+                // on the booking (issue #2076): only a person makes it the
+                // booking's again.
+                // Under the booking's lock, the booking read again: a
+                // replacement cannot slip between the check and the write.
+                $this->bookingRepository->withBookingLocked(
+                    $booking->id,
+                    function () use ($booking, $address, $byAPerson, $message): void {
+                        $current = $this->bookingRepository->findById($booking->id) ?? $booking;
+                        $retired = !$byAPerson && $this->bookingRepository->isRetiredAddressOf($current, $address);
+                        if (!$retired && !$this->bookingRepository->isAddressOfBooking($current, $address)) {
+                            $this->bookingRepository->addRenterEmail($current->id, $address, $message->id);
+                        }
+                    }
+                );
             } catch (\Throwable $e) {
                 // Learning an address is a convenience: it runs at the start
                 // of `onLinked()`, before the manager is told and before the

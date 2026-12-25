@@ -682,6 +682,15 @@
       "label": ""
     },
     {
+      "path": "/mes-locations/adresse-locataire",
+      "method": "POST",
+      "controller": "Modules\\Rental\\Controller\\RentalManagementController",
+      "action": "replaceRenterEmail",
+      "menu": "espace_animes",
+      "role_min": "identified",
+      "label": ""
+    },
+    {
       "path": "/mes-locations/{slug}/conformite/supprimer",
       "method": "POST",
       "controller": "Modules\\Rental\\Controller\\RentalManagementController",

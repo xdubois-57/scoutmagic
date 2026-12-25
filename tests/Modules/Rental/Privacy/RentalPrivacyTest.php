@@ -103,6 +103,32 @@ final class RentalPrivacyTest extends ModulePrivacyTestCase
         $this->assertCount(4, $result->filesToDelete, 'Every file of the booking goes with it.');
     }
 
+    /**
+     * The fingerprint of an address replaced on somebody else's booking is
+     * kept, and said in the preview (issue #2076, review of #2083): it is
+     * what keeps that address from filing mail there again.
+     */
+    public function testTheFingerprintOfAReplacedAddressIsKeptAndSaid(): void
+    {
+        $foreign = $this->booking('LOC-3', 'other@example.org', 'Tom Martin', 'received');
+        $this->pdo->prepare(
+            'INSERT INTO rental_booking_retired_emails (booking_id, email_blind_index, retired_at) VALUES (?, ?, ?)'
+        )->execute([
+            $foreign,
+            $this->encryption->blindIndex('renter@example.org', 'rental_renter_email'),
+            '2026-12-01 10:00:00',
+        ]);
+        $subject = new PrivacySubject([], [], ['renter@example.org']);
+        $provider = new RentalPersonalDataProvider($this->context);
+
+        $line = self::previewLine($provider->erasurePreview($subject, self::erasureContext()), 'retired_addresses');
+        $this->assertSame(1, $line->count);
+        $this->assertSame(\Core\Privacy\ErasureAction::Keep, $line->action);
+
+        $this->eraseAsPreviewed($provider, $subject);
+        $this->assertSame(1, $this->countWhere('rental_booking_retired_emails', 'booking_id = ?', [$foreign]));
+    }
+
     public function testARequestIsDeletedWithItsFilesAndReferenceWhileAContractIsKeptUntilThePurge(): void
     {
         $request = $this->booking('LOC-1', 'renter@example.org', 'Léa Dupont', 'received');

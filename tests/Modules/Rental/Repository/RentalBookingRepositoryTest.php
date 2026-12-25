@@ -83,6 +83,57 @@ class RentalBookingRepositoryTest extends TestCase
     }
 
     /**
+     * Issue #2076: the renter's address replaced, the old one keeps nothing
+     * on the booking — not its index, not its place among « Autres
+     * adresses », not the hold cap's index — and is remembered as retired,
+     * by its blind index only. The new one leaves « Autres adresses »,
+     * being the renter's own.
+     */
+    public function testReplacingTheRenterAddressLeavesTheOldOneNothing(): void
+    {
+        $this->repository->addRenterEmail($this->bookingId, 'jeanne@example.be');
+        $this->repository->addRenterEmail($this->bookingId, 'nouvelle@example.be');
+        $this->repository->addRenterEmail($this->bookingId, 'tresorier@groupe.example');
+        $booking = $this->repository->findById($this->bookingId);
+        $this->assertNotNull($booking);
+
+        $this->repository->replaceRenterEmail($booking, 'Nouvelle@Example.be');
+
+        $after = $this->repository->findById($this->bookingId);
+        $this->assertNotNull($after);
+        $this->assertSame('Nouvelle@Example.be', $after->renterEmail);
+        $this->assertSame([], $this->repository->findByRenterEmail('jeanne@example.be'));
+        $this->assertCount(1, $this->repository->findByRenterEmail('nouvelle@example.be'));
+        $others = array_map(static fn($o): string => $o->email, $this->repository->otherRenterEmails($this->bookingId));
+        $this->assertSame(['tresorier@groupe.example'], $others);
+        $this->assertTrue($this->repository->isRetiredAddressOf($after, 'JEANNE@example.be'));
+        $this->assertFalse($this->repository->isRetiredAddressOf($after, 'nouvelle@example.be'));
+        $this->assertFalse($this->repository->isRetiredAddressOf($after, 'inconnu@example.be'));
+        $base = $this->pdo->query('SELECT renter_email_base_blind_index FROM rental_bookings')->fetchColumn();
+        $this->assertNull($base);
+        $stored = (string) json_encode($this->pdo->query('SELECT * FROM rental_booking_retired_emails')->fetchAll());
+        $this->assertStringNotContainsString('jeanne', $stored, 'a blind index, never the address');
+    }
+
+    /** The hold cap's index, when the booking still carries one, follows the new address. */
+    public function testTheHoldCapIndexFollowsTheNewAddressWhenThereIsOne(): void
+    {
+        $this->pdo->exec("UPDATE rental_bookings SET renter_email_base_blind_index = 'ancien'");
+        $booking = $this->repository->findById($this->bookingId);
+        $this->assertNotNull($booking);
+
+        $this->repository->replaceRenterEmail($booking, 'nouvelle+tag@example.be');
+
+        $index = (string) $this->pdo->query('SELECT renter_email_base_blind_index FROM rental_bookings')->fetchColumn();
+        $this->assertNotSame('ancien', $index);
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $this->assertSame(
+            $encryption->blindIndex('nouvelle@example.be', RentalBookingRepository::EMAIL_BASE_BLIND_INDEX_PURPOSE),
+            $index
+        );
+    }
+
+    /**
      * An address the booking already has is not added twice, however it
      * is written — and the first one keeps the message that taught it, so
      * « Détacher » that message still takes back the right address.

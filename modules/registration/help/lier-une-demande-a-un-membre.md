@@ -20,8 +20,13 @@ autres : un accent oublié, des homonymes, un membre qui existait déjà.
 Le formulaire refuse un enfant déjà membre, même écrit sans accent ou
 sans trait d'union. Une demande un peu plus éloignée est acceptée : un
 prénom ou un nom en plus, une date de naissance décalée d'un jour, le
-nom et le prénom inversés. Sa page affiche alors le membre auquel
-l'enfant ressemble.
+nom et le prénom inversés. Les lettres sans accent séparable comptent
+comme leur lettre simple : Michał comme Michal, Þór comme Thor. Sa page affiche alors le membre auquel l'enfant ressemble, la
+liste des demandes la marque « Ressemble à un membre existant », et
+l'acceptation automatique la laisse à une personne.
+
+Si la fiche d'un membre ne peut pas être lue, la page le dit : ce
+membre n'a pas été comparé, les autres l'ont été.
 
 Vérifiez qui a déposé la demande avant de l'accepter ou de la lier : ce
 peut être un autre enfant, une famille distraite, ou quelqu'un qui

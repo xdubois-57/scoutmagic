@@ -1486,6 +1486,9 @@ class RentalManagementController extends AbstractController
             // A receivable Finance has not confirmed (#1966, D12 a), on
             // every page of the file.
             'pending_receivable' => $this->paymentService?->pendingReceivable($booking),
+            // The tracking link never reached the renter (issue #2076): said
+            // on every page of the file until one does.
+            'acknowledgement_undelivered' => $this->sentEmails?->acknowledgementUndelivered($booking->id) ?? false,
             // « Modifications (1) » in the rail, on every page of the file,
             // while a modification is in progress (#927, chantier §2.4).
             'booking_page_counts' => [
@@ -1646,13 +1649,22 @@ class RentalManagementController extends AbstractController
                 throw new RentalException(ResendRelevance::refusalMessage($pointless));
             }
 
+            // The token, then the address read again (issue #2076): a
+            // replacement in between would pair the new link with the
+            // address it replaced. One after the check mints yet another
+            // token, and the one read here no longer opens anything.
+            $trackingToken = $this->bookingService?->trackingTokenFor($booking->id);
+            if ($this->bookingRepository->findById($booking->id)?->renterEmail !== $booking->renterEmail) {
+                throw new RentalException("L'adresse du locataire vient de changer : rechargez la page.");
+            }
+
             /** @var list<\Modules\Rental\Document\RentalDocument> $documents */
             $documents = [];
             try {
                 $this->mailService->resend(
                     $sent,
                     $booking,
-                    $this->bookingService?->trackingTokenFor($booking->id),
+                    $trackingToken,
                     function (int $documentId) use ($booking, $asset, &$documents): ?array {
                         $document = $this->documentService?->find($documentId);
                         if ($document === null || $document->bookingId !== $booking->id) {
@@ -2341,7 +2353,8 @@ class RentalManagementController extends AbstractController
                 static fn(): string => $bookingService->regenerateTrackingToken(
                     $booking->id,
                     AuthSession::getUserAccountId()
-                )
+                ),
+                fn(): ?RentalBooking => $this->bookingRepository->findById($booking->id)
             );
 
             // The old link is dead either way — a failed email must not be
@@ -2355,6 +2368,56 @@ class RentalManagementController extends AbstractController
                     : "L'ancien lien ne fonctionne plus, mais l'email portant le nouveau n'a pas pu partir : "
                         . 'utilisez « Renvoyer » sur cet email, dans l\'onglet « Messages », '
                         . 'sans régénérer le lien.'
+            );
+        });
+    }
+
+    /**
+     * POST /mes-locations/adresse-locataire — replaces the renter's address
+     * (issue #2076). The confirmation page tells a visitor who typed it
+     * wrong to contact the unit; since the link goes only by e-mail
+     * (#2024), this is the one way back to their file.
+     *
+     * **The old address is told nothing and keeps nothing**: the link it
+     * received dies, the new one goes to the new address only, and mail
+     * from the old one no longer reaches the booking. Through
+     * `replaceTrackingLink()`, so the hour's ceiling of #2037 counts it and
+     * a refusal changes nothing — neither the address nor the link.
+     *
+     * @param array<string, string> $params
+     */
+    public function replaceRenterEmail(Request $request, array $params): Response
+    {
+        return $this->bookingAction($request, function (RentalBooking $booking, RentalAsset $asset) use (
+            $request
+        ): void {
+            if ($this->bookingService === null || $this->mailService === null) {
+                throw new RentalException("L'adresse du locataire ne peut pas être changée ici.");
+            }
+
+            $bookingService = $this->bookingService;
+            $email = $bookingService->checkReplacementRenterEmail(
+                $booking,
+                (string) $request->getBody('renter_email', '')
+            );
+            $sent = $this->mailService->replaceTrackingLink(
+                $booking->withRenterEmail($email),
+                $asset,
+                static fn(): string => $bookingService->replaceRenterEmail(
+                    $booking,
+                    $email,
+                    AuthSession::getUserAccountId()
+                ),
+                fn(): ?RentalBooking => $this->bookingRepository->findById($booking->id)
+            );
+
+            FlashMessage::set(
+                $sent ? 'success' : 'warning',
+                $sent
+                    ? 'Adresse du locataire remplacée. Un nouveau lien de suivi lui a été envoyé à cette '
+                        . "adresse ; l'ancien ne fonctionne plus, et rien n'a été envoyé à l'ancienne adresse."
+                    : "Adresse du locataire remplacée et ancien lien désactivé, mais l'email portant le nouveau "
+                        . "n'a pas pu partir : utilisez « Renvoyer » sur cet email, dans l'onglet « Messages »."
             );
         });
     }

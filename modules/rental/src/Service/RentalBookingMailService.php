@@ -522,13 +522,21 @@ class RentalBookingMailService
         // entry carrying one is a permanent, readable copy of a credential
         // (§13 of the conventions), and journals are read by more people
         // and kept for longer than the row it came from.
-        $this->journal->log(
-            'rental',
-            'rental_acknowledgement_sent',
-            'info',
-            'Accusé de réception envoyé pour ' . $booking->reference,
-            ['booking_id' => $booking->id]
-        );
+        // The e-mail has left and its row says so: a journal line that
+        // fails now is not a failed delivery, and must not be taken for one
+        // by the caller, who would tell the renter and the managers so
+        // (issue #2076).
+        try {
+            $this->journal->log(
+                'rental',
+                'rental_acknowledgement_sent',
+                'info',
+                'Accusé de réception envoyé pour ' . $booking->reference,
+                ['booking_id' => $booking->id]
+            );
+        } catch (\Throwable) {
+            // Nothing to undo: the delivery is recorded in the booking's log.
+        }
 
         return $messageId;
     }
@@ -1142,20 +1150,29 @@ class RentalBookingMailService
      * outside it. **A refusal changes nothing**: the current link still works
      * and nothing is sent. One that failed to leave counts too.
      *
+     * The recipient is the booking as $current reads it under that same
+     * lock, after the minting (issue #2076): an address a manager replaced
+     * meanwhile never receives the link minted after the replacement.
+     *
      * @param \Closure(): string $mintToken replaces the booking's token and
      *     returns the new one (`RentalBookingService::regenerateTrackingToken()`)
+     * @param (\Closure(): ?RentalBooking)|null $current the booking read again
      * @return bool whether the e-mail went out
      * @throws RentalException in French: the hour's ceiling is reached
      */
-    public function replaceTrackingLink(RentalBooking $booking, RentalAsset $asset, \Closure $mintToken): bool
-    {
+    public function replaceTrackingLink(
+        RentalBooking $booking,
+        RentalAsset $asset,
+        \Closure $mintToken,
+        ?\Closure $current = null
+    ): bool {
         $sentEmails = $this->sentEmails
             // Nothing to count with: refused rather than unbounded.
             ?? throw new RentalException('Le lien de suivi ne peut pas être régénéré ici.');
 
-        [$token, $email, $reserved] = $sentEmails->withBookingLocked(
+        [$token, $email, $reserved, $booking] = $sentEmails->withBookingLocked(
             $booking->id,
-            function () use ($sentEmails, $booking, $asset, $mintToken): array {
+            function () use ($sentEmails, $booking, $asset, $mintToken, $current): array {
                 $now = new \DateTimeImmutable();
                 $lastHour = $sentEmails->countRecordedSince(
                     $booking->id,
@@ -1170,6 +1187,7 @@ class RentalBookingMailService
                 }
 
                 $token = $mintToken();
+                $booking = ($current !== null ? $current() : null) ?? $booking;
                 $email = $this->trackingLinkEmail($booking, $asset, $token);
 
                 return [$token, $email, $sentEmails->record(
@@ -1184,7 +1202,7 @@ class RentalBookingMailService
                     '',
                     SentEmail::STATUS_SENDING,
                     $now
-                )];
+                ), $booking];
             }
         );
 

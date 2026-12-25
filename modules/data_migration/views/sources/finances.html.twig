@@ -1,0 +1,35 @@
+{#
+ ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+#}
+{#
+  Step 1 of « Catégories et commentaires des mouvements »
+  (Importer\FinanceMovementNotesImporter, issue #2074): the Excel file and
+  the button. The shared step_source partial draws the multipart form
+  around them, with its CSRF token, and posts it to …/finances/source; the
+  file rides under FormSourceImporter::FILE_FIELD.
+#}
+<div class="alert alert-info" role="note">
+    <p class="fw-semibold mb-1">Importez d'abord les extraits bancaires.</p>
+    <p class="mb-0">Cet import ne crée aucun mouvement : il reprend la catégorie et le commentaire de l'ancien site sur les mouvements que ScoutMagic connaît déjà.</p>
+</div>
+
+<div class="mb-3">
+    {% include 'partials/drop_zone.html.twig' with {
+        id: 'finances-drop-zone',
+        input_id: 'finances-file',
+        input_name: 'source_file',
+        input_label: 'Fichier Excel des finances de l\'ancien site',
+        accept: '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        message: 'Déposez le fichier Excel ici, ou cliquez pour le choisir',
+        icon: 'bi-file-earmark-spreadsheet',
+        data: { 'drop-zone-for': 'finances-file' },
+    } only %}
+    <output class="form-text d-block" id="finances-drop-zone-selection"></output>
+    <div class="form-text">
+        Le fichier exporté de la page Finances de l'ancien site, tel quel (.xlsx, {{ finances_max_megabytes }} Mo maximum).
+        Il doit garder ses colonnes « Numéro de compte », « Date », « Montant », « Catégorie » et « Commentaires ».
+    </div>
+</div>
+
+<button type="submit" class="btn btn-primary w-100-below-sm">Lire le fichier</button>

@@ -20,6 +20,13 @@ namespace Modules\DataMigration\Importer;
 interface FormSourceImporter extends Importer
 {
     /**
+     * The name of the one file input a source form may carry (the finance
+     * export, issue #2074): the module adds the uploaded file's `$_FILES`
+     * entry to the fields {@see acceptSource()} receives, under this key.
+     */
+    public const FILE_FIELD = 'source_file';
+
+    /**
      * A namespaced template (`@data_migration/…` or the importer's own
      * module) rendering the fields of step 1 and its submit button (« Lire
      * le calendrier »): the shared page draws the `<form>` around it, posts

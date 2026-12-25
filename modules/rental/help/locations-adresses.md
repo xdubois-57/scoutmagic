@@ -8,6 +8,7 @@ discovery: off
 question: Le trésorier écrit depuis son adresse : comment rattacher ses e-mails ?
 question: Que veut dire « ajoutée automatiquement » à côté d'une adresse ?
 question: Que se passe-t-il quand je retire une adresse ?
+question: Le locataire s'est trompé d'adresse e-mail : comment la corriger ?
 paths: /mes-locations/*/reservations/*/messages
 related: locations-messages, courrier-unite
 ---
@@ -44,3 +45,14 @@ avec la mention « ajoutée automatiquement ».
 
 « Détacher » ce message de la réservation retire aussi l'adresse qu'il
 avait apprise. Une adresse que vous avez ajoutée vous-même reste.
+
+## L'adresse de la demande était fausse
+
+Ne l'ajoutez pas ici : remplacez-la depuis le tableau de bord, avec
+« Corriger l'adresse e-mail du locataire ». Le nouveau lien de suivi
+part à la bonne adresse, et l'ancienne ne rattache plus rien à la
+réservation.
+
+Un accusé de réception qui n'a pas pu partir est signalé sur chaque page
+de la réservation, jusqu'à ce que « Renvoyer », dans « Messages », le
+fasse repartir.

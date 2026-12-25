@@ -463,6 +463,30 @@ class RentalPrivacyRepository
         return $found;
     }
 
+    /**
+     * The bookings of somebody else that keep the fingerprint of one of
+     * $renterIndexes, an address a manager replaced on them (issue #2076):
+     * what an erasure keeps, so that address files nothing there again.
+     *
+     * @param list<string> $renterIndexes
+     * @param list<int> $ownBookingIds the subject's own, which go with their bookings
+     */
+    public function countRetiredAddressesOf(array $renterIndexes, array $ownBookingIds): int
+    {
+        $own = array_fill_keys($ownBookingIds, true);
+        $bookings = [];
+        foreach ($this->rows->fetchAll(
+            'SELECT booking_id FROM rental_booking_retired_emails WHERE email_blind_index IN ({in})',
+            $renterIndexes
+        ) as $row) {
+            if (!isset($own[(int) $row['booking_id']])) {
+                $bookings[(int) $row['booking_id']] = true;
+            }
+        }
+
+        return count($bookings);
+    }
+
     /** @param list<int> $ids */
     public function deleteLearnedAddresses(array $ids): int
     {

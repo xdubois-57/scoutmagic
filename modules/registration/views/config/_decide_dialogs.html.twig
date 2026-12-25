@@ -64,7 +64,9 @@
                            request — `auto_accept_ids` is the pass's own
                            rule (AutomaticAcceptancePolicy). #}
                         {% if decision.auto_accept %}
-                            {% if recommendation and not recommendation.isQueued() and not recommendation.duplicateOfRequestId %}
+                            {% if row.resembles_member ?? false %}
+                                <p class="small text-body-secondary mb-3" data-decide-auto-accept="resembles">Cet enfant ressemble à un membre existant : le traitement automatique laisse cette demande à votre décision.</p>
+                            {% elseif recommendation and not recommendation.isQueued() and not recommendation.duplicateOfRequestId %}
                                 <p class="small text-body-secondary mb-3" data-decide-auto-accept="never">Le traitement automatique ne prendra pas cette demande.</p>
                             {% elseif r.id in decision.auto_accept_ids %}
                                 <p class="small text-body-secondary mb-3" data-decide-auto-accept="next">Sans décision de votre part, cette demande sera acceptée automatiquement à la prochaine vérification du site, dans l'heure.</p>

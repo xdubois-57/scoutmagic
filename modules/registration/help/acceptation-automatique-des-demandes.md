@@ -52,6 +52,9 @@ Ne sont jamais acceptées automatiquement :
   année : elle reste en attente, et sa fiche le dit (« Une demande
   précédente pour cet enfant a été refusée le … ») ; la famille a pu
   redéposer pour une bonne raison, c'est à vous d'en décider ;
+- une demande dont l'enfant **ressemble à un membre existant** : elle
+  reste en attente, marquée dans la liste, les suivantes passent quand
+  même, et le journal de la passe en donne le nombre ;
 - une demande hors des tranches d'âge, ou d'une année passée.
 
 Quand l'acceptation automatique prendra une demande, son dialogue de

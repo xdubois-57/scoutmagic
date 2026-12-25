@@ -67,6 +67,7 @@ final class RentalPersonalDataProvider implements PersonalDataProvider, CitesPol
     private const BOOKINGS = 'bookings';
     private const KEPT_BOOKINGS = 'kept_bookings';
     private const LEARNED_ADDRESSES = 'learned_addresses';
+    private const RETIRED_ADDRESSES = 'retired_addresses';
     private const MANAGERS = 'asset_managers';
     private const ACTIONS = 'recorded_actions';
 
@@ -198,6 +199,14 @@ final class RentalPersonalDataProvider implements PersonalDataProvider, CitesPol
                 'Votre adresse ajoutée à la réservation d\'une autre personne (la réservation reste)',
                 ErasureAction::Delete,
                 count($this->repository->learnedAddressesOf($this->renterIndexes($subject), $bookingIds))
+            ),
+            new ErasurePreviewLine(
+                self::RETIRED_ADDRESSES,
+                'L\'empreinte de votre adresse, remplacée sur la réservation d\'une autre personne',
+                ErasureAction::Keep,
+                $this->repository->countRetiredAddressesOf($this->renterIndexes($subject), $bookingIds),
+                'Une empreinte, jamais l\'adresse : elle empêche votre adresse de rattacher du courrier à cette '
+                    . 'réservation, et disparaît avec elle.'
             ),
             new ErasurePreviewLine(
                 self::MANAGERS,

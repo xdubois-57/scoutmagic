@@ -29,7 +29,9 @@ final class ScriptedLlm implements LlmConnectorInterface
     public function __construct(
         private ?string $choice,
         private bool $available = true,
-        private ?LlmException $throw = null
+        private ?LlmException $throw = null,
+        /** Run while the model « thinks »: what changes during the call. */
+        private ?\Closure $whileAsked = null
     ) {
     }
 
@@ -47,6 +49,9 @@ final class ScriptedLlm implements LlmConnectorInterface
     {
         $this->calls++;
         $this->lastRequest = $request;
+        if ($this->whileAsked !== null) {
+            ($this->whileAsked)();
+        }
         if ($this->throw !== null) {
             throw $this->throw;
         }
