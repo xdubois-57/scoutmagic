@@ -41,6 +41,12 @@ interface BankStatementParserInterface
     public function parse(string $filePath): array;
 
     /**
+     * Whether this format gives the balance of each account it covers. When
+     * it does not, one is typed at an account's first import.
+     */
+    public function statesBalances(): bool;
+
+    /**
      * The lines parse() leaves out although they are in the file, with the
      * reason, in the file's order — an EMPTY array for a format that
      * identifies every line it holds (CODA).

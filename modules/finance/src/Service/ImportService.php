@@ -21,6 +21,8 @@ use Modules\Finance\Repository\Account;
 use Modules\Finance\Repository\AccountRepository;
 use Modules\Finance\Repository\BalanceCheckpoint;
 use Modules\Finance\Repository\BalanceCheckpointRepository;
+use Modules\Finance\Repository\FiscalYear;
+use Modules\Finance\Repository\KnownMovement;
 use Modules\Finance\Repository\FiscalYearRepository;
 use Modules\Finance\Repository\StatementImport;
 use Modules\Finance\Repository\StatementImportRepository;
@@ -200,10 +202,17 @@ class ImportService
             }
 
             $outcomes = [];
-            foreach ($written as [$account, $statementImportId, $balanceDiscrepancy, $unimported]) {
+            foreach ($written as [$account, $statementImportId, $discrepancy, $unimported, $redated, $adjustment]) {
                 $statementImport = $this->statementImportRepository->findById($statementImportId);
                 \assert($statementImport !== null);
-                $outcomes[] = new AccountImportOutcome($account, $statementImport, $balanceDiscrepancy, $unimported);
+                $outcomes[] = new AccountImportOutcome(
+                    $account,
+                    $statementImport,
+                    $discrepancy,
+                    $unimported,
+                    $redated,
+                    $adjustment
+                );
             }
 
             $importId = $written !== [] ? $uploadId : null;
@@ -307,9 +316,10 @@ class ImportService
      *
      * @param StatementLine[] $lines
      * @param list<UnimportedLine> $unimported
-     * @return array{0: Account, 1: int, 2: ?float, 3: list<UnimportedLine>}
-     *         the account, its statement import id, its balance discrepancy
-     *         and its lines left out
+     * @return array{0: Account, 1: int, 2: ?float, 3: list<UnimportedLine>, 4: int, 5: ?float}
+     *         the account, its statement import id, its balance discrepancy,
+     *         its lines left out, how many known ones changed date and what
+     *         that moved in the typed opening balance
      */
     private function importAccountLines(
         Account $account,
@@ -325,6 +335,9 @@ class ImportService
         $linesNew = 0;
         $linesDuplicate = 0;
         $latestDate = null;
+        /** @var list<array{from: string, to: string, amount: float}> $redated */
+        $redated = [];
+        $seen = [];
 
         // A line without a reference is not written, but it happened: a
         // typed balance includes it, and the day of the statement's last
@@ -344,7 +357,7 @@ class ImportService
             $fiscalYear = $this->fiscalYearRepository->findForDate($dateStr);
             \assert($fiscalYear !== null);
 
-            $inserted = $this->transactionRepository->insertOrSkip(
+            $known = $this->transactionRepository->insertOrSkip(
                 $account->id,
                 $fiscalYear->id,
                 $line->bankReference,
@@ -358,12 +371,22 @@ class ImportService
                 $line->structuredCommunication
             );
 
-            if ($inserted) {
+            if ($known === null) {
                 $linesNew++;
             } else {
                 $linesDuplicate++;
+                // The bank corrected its day (issue #2073). One reference
+                // twice in a file answers with its first line only, or each
+                // import would swing the date between the two.
+                if ($known->transactionDate !== $dateStr && !isset($seen[$line->bankReference])) {
+                    $this->changeDate($known, $dateStr, $fiscalYear);
+                    $redated[] = ['from' => $known->transactionDate, 'to' => $dateStr, 'amount' => $known->amount];
+                }
             }
+            $seen[$line->bankReference] = true;
         }
+
+        $openingAdjustment = $this->adjustTypedOpening($account->id, $bankCode, $redated);
 
         // A balance the file states holds on its own date; a typed one, on
         // the day of the statement's last line.
@@ -413,7 +436,66 @@ class ImportService
             uploadId: $uploadId
         );
 
-        return [$account, $statementImportId, $balanceDiscrepancy, $unimported];
+        return [
+            $account,
+            $statementImportId,
+            $balanceDiscrepancy,
+            $unimported,
+            count($redated),
+            $openingAdjustment,
+        ];
+    }
+
+    /**
+     * The fiscal year follows the new date as it was drawn from the old one
+     * — unless somebody moved the movement to another exercise by hand on
+     * the movements page, which stays their decision.
+     */
+    private function changeDate(KnownMovement $known, string $date, FiscalYear $fiscalYear): void
+    {
+        $previous = $this->fiscalYearRepository->findForDate($known->transactionDate);
+        $follows = $previous === null || $previous->id === $known->fiscalYearId;
+
+        $this->transactionRepository->changeDate(
+            $known->id,
+            $date,
+            $follows ? $fiscalYear->id : $known->fiscalYearId
+        );
+    }
+
+    /**
+     * A balance is the closest checkpoint plus what is dated after it, so a
+     * movement whose date crosses the balance typed at the first import
+     * would leave today's balance, or enter it twice. The typed balance
+     * takes the difference: only the days between the two dates change
+     * (issue #2073, the maintainer's decision). A balance a file states is
+     * the bank's own and never moves.
+     *
+     * @param list<array{from: string, to: string, amount: float}> $redated
+     * @return ?float what was added to it, null when nothing crossed it
+     */
+    private function adjustTypedOpening(int $accountId, string $bankCode, array $redated): ?float
+    {
+        $opening = $redated === [] ? null : $this->checkpointRepository->findTypedOpening($accountId, $bankCode);
+        if ($opening === null || $this->parserFactory->create($bankCode)->statesBalances()) {
+            return null;
+        }
+
+        $adjustment = 0.0;
+        foreach ($redated as ['from' => $from, 'to' => $to, 'amount' => $amount]) {
+            $wasIncluded = $from <= $opening->checkpointDate;
+            $isIncluded = $to <= $opening->checkpointDate;
+            if ($wasIncluded !== $isIncluded) {
+                $adjustment += $isIncluded ? $amount : -$amount;
+            }
+        }
+        $adjustment = round($adjustment, 2);
+        if (abs($adjustment) < 0.005) {
+            return null;
+        }
+        $this->checkpointRepository->adjust($opening->id, $adjustment);
+
+        return $adjustment;
     }
 
     /**

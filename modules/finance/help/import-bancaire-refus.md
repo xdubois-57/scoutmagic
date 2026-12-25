@@ -1,45 +1,15 @@
 ---
 id: import-bancaire-refus
-title: "Import bancaire : lignes écartées et refus"
-summary: Pourquoi des lignes d'un relevé n'ont pas été importées, ou pourquoi tout le fichier a été refusé.
+title: "Import bancaire : fichier refusé"
+summary: Pourquoi un relevé a été refusé en entier, et quoi corriger.
 category: Espace animateurs
 role_min: intendant
 discovery: off
-question: Pourquoi certaines lignes de mon relevé n'ont-elles pas été importées ?
 question: Pourquoi mon import bancaire a-t-il été refusé ?
+question: Que corriger dans un relevé que le site refuse ?
 paths: /finance/import
-related: importer-extraits, finances
+related: importer-extraits, import-bancaire-lignes
 ---
-
-## Les lignes mises de côté
-
-La page de résultat nomme chaque IBAN du fichier dont les lignes n'ont
-pas été importées, et dit pourquoi :
-
-- **aucun compte du site ne porte cet IBAN** : le compte n'existe pas
-  encore sur le site. Le superadmin l'ajoute, avec son IBAN, dans
-  Configuration › Comptes ; réimportez ensuite le même fichier, les
-  lignes déjà entrées seront ignorées. Aucun compte n'est jamais créé
-  à partir d'un relevé ;
-- **le compte n'est pas actif**, ou **plusieurs comptes actifs portent
-  le même IBAN** : c'est à régler dans Configuration › Comptes ;
-- **vous n'avez pas accès au compte** : il est réservé à un rôle plus
-  élevé ou au trésorier d'une autre section.
-
-## Les lignes ignorées d'un compte
-
-Le reste du relevé est importé normalement.
-
-- **Une ligne sans « REFERENCE BANQUE »** : c'est la référence que la banque
-  écrit dans la colonne « Détails » d'un CSV BNP, et la seule chose qui
-  identifie un mouvement. Sans elle, le site ne pourrait pas reconnaître la
-  ligne au prochain import. La page la nomme : son numéro dans le fichier, sa
-  date, son montant. Exportez à nouveau le fichier depuis votre banque, puis
-  importez-le ; les lignes déjà présentes seront ignorées. Une référence tapée
-  par le payeur dans sa communication ne compte pas.
-- **Une ligne au statut autre que « Accepté »**, par exemple « Refusé » : la
-  banque ne l'a pas exécutée. La page en donne seulement le nombre ; il n'y a
-  rien à faire.
 
 ## Les refus
 

@@ -538,8 +538,9 @@ class TransactionRepository
      * Inserts a transaction unless (account_id, bank_reference) already
      * exists — the import deduplication key (module spec follow-up
      * "itération 3": re-importing an overlapping statement range must
-     * silently skip already-known lines). Returns true when a new row was
-     * actually inserted, false when it was a duplicate no-op.
+     * skip already-known lines). Returns null when a new row was inserted,
+     * and the row already there otherwise, untouched: the caller compares
+     * its date with the file's (issue #2073) without a second read.
      * counterpartyName/counterpartyAccount/extraDetails come straight
      * from Parser\StatementLine — whatever the bank export provides. A
      * $categoryId here only ever comes from Service\CategoryRuleEngine::
@@ -557,11 +558,20 @@ class TransactionRepository
         ?string $counterpartyAccount = null,
         ?string $extraDetails = null,
         ?string $structuredCommunication = null
-    ): bool {
-        $stmt = $this->pdo->prepare('SELECT 1 FROM finance_transactions WHERE account_id = ? AND bank_reference = ?');
+    ): ?KnownMovement {
+        $stmt = $this->pdo->prepare(
+            'SELECT id, transaction_date, amount, fiscal_year_id FROM finance_transactions'
+            . ' WHERE account_id = ? AND bank_reference = ?'
+        );
         $stmt->execute([$accountId, $bankReference]);
-        if ($stmt->fetchColumn() !== false) {
-            return false;
+        $known = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if ($known !== false) {
+            return new KnownMovement(
+                (int) $known['id'],
+                (string) $known['transaction_date'],
+                (float) $known['amount'],
+                (int) $known['fiscal_year_id']
+            );
         }
 
         $this->create(
@@ -581,7 +591,17 @@ class TransactionRepository
             Transaction::CATEGORY_SOURCE_AUTO,
             $structuredCommunication
         );
-        return true;
+        return null;
+    }
+
+    /**
+     * The bank corrected the day of a line already imported (issue #2073):
+     * its date and its fiscal year, nothing else of the row.
+     */
+    public function changeDate(int $id, string $transactionDate, int $fiscalYearId): void
+    {
+        $this->pdo->prepare('UPDATE finance_transactions SET transaction_date = ?, fiscal_year_id = ? WHERE id = ?')
+            ->execute([$transactionDate, $fiscalYearId, $id]);
     }
 
     /**

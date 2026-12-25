@@ -87,12 +87,19 @@ class FinanceJournal
 
         $withoutReference = [];
         $refusedStatus = [];
+        $redated = [];
+        $openingsAdjusted = [];
         foreach ($result->accounts as $outcome) {
             $withoutReference[$outcome->account->id] = count($outcome->linesWithoutReference());
             $refusedStatus[$outcome->account->id] =
                 count($outcome->unimported) - $withoutReference[$outcome->account->id];
+            $redated[$outcome->account->id] = $outcome->linesRedated;
+            if ($outcome->openingAdjustment !== null) {
+                $openingsAdjusted[] = $outcome->account->id;
+            }
         }
         $withoutReference = array_filter($withoutReference);
+        $redated = array_filter($redated);
         $refusedStatus = array_filter($refusedStatus);
 
         $this->write(
@@ -104,13 +111,14 @@ class FinanceJournal
                 sprintf(
                     'Extrait bancaire importé : %d compte(s) alimenté(s), %d ligne(s) nouvelle(s), '
                     . '%d déjà présente(s), %d compte(s) écarté(s), %d ligne(s) ignorée(s) sans référence, '
-                    . '%d au statut autre que « Accepté »',
+                    . '%d au statut autre que « Accepté », %d ligne(s) déjà présente(s) dont la date a changé',
                     count($result->accounts),
                     $result->linesNew(),
                     $result->linesDuplicate(),
                     count($result->skipped),
                     array_sum($withoutReference),
-                    array_sum($refusedStatus)
+                    array_sum($refusedStatus),
+                    array_sum($redated)
                 ),
                 [
                     'import_id' => $importId,
@@ -123,6 +131,8 @@ class FinanceJournal
                     'skipped_accounts' => $skipped,
                     'lines_without_reference' => $withoutReference,
                     'lines_refused_status' => $refusedStatus,
+                    'lines_redated' => $redated,
+                    'opening_balance_adjusted' => $openingsAdjusted,
                 ],
                 $actorUserAccountId
             )

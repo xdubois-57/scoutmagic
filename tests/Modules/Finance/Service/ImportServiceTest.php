@@ -70,6 +70,7 @@ class ImportServiceTest extends TestCase
     private BulkCategorizationService $bulkCategorizationService;
     private SettingService $settingService;
     private Account $account;
+    private string $bankCode = 'bnp';
     /** @var \Closure(ReceivableAllocationService, ?ReceiptMatchingService=): ImportService */
     private \Closure $makeService;
 
@@ -151,7 +152,7 @@ class ImportServiceTest extends TestCase
     private function import(?float $balance, string $file = 'a.csv', ?\Closure $mayImportInto = null, ?string $path = null): ImportResult
     {
         return $this->service->import(
-            'bnp',
+            $this->bankCode,
             $path ?? $this->tmpCsvFile(),
             $file,
             $balance,
@@ -248,6 +249,8 @@ class ImportServiceTest extends TestCase
             'skipped_accounts' => ['unknown' => 1, 'inactive' => 0, 'forbidden' => 1, 'ambiguous' => 0],
             'lines_without_reference' => [],
             'lines_refused_status' => [],
+            'lines_redated' => [],
+            'opening_balance_adjusted' => [],
         ], $line['context']);
         $this->assertSame(1, $lines[0]['context']['new_lines']);
         foreach ($lines as $each) {
@@ -1492,6 +1495,130 @@ class ImportServiceTest extends TestCase
         $this->import(1000.0);
     }
 
+    /**
+     * The bank corrects the day of a line already imported (issue #2073):
+     * the row takes the file's date and keeps everything else; the same
+     * file again changes nothing.
+     */
+    #[DataProvider('retentionFormats')]
+    public function testAKnownLineTakesTheFilesDateAndNothingElse(string $format): void
+    {
+        $this->bankCode = $format;
+        $opening = $format === 'bnp' ? 1000.0 : null;
+        if ($opening === null) {
+            $closing = new ClosingBalance(new \DateTimeImmutable('2026-10-02'), 1000.0);
+            $this->parserFactory->balances = [$this->account->iban => $closing];
+        }
+        $this->parserFactory->ibans = [$this->account->iban];
+        $this->parserFactory->lines = [
+            $this->line('R1', '2026-10-02', -10.0, 'Achat'),
+            $this->line('R2', '2026-10-01', -3.0, 'Timbres'),
+        ];
+        $this->import($opening);
+        $row = fn (string $reference): array => $this->pdo->query(
+            "SELECT * FROM finance_transactions WHERE bank_reference = '{$reference}'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $before = $row('R1');
+        $untouched = $row('R2');
+
+        $this->parserFactory->lines[0] = $this->line('R1', '2026-10-01', -99.0, 'Autre texte');
+        $first = $this->import(null)->accounts[0];
+        $second = $this->import(null)->accounts[0];
+
+        $this->assertSame(1, $first->linesRedated);
+        $this->assertNull($first->openingAdjustment, 'both dates are within the typed balance');
+        $this->assertSame(0, $second->linesRedated);
+        $this->assertSame(array_replace($before, ['transaction_date' => '2026-10-01']), $row('R1'));
+        $this->assertSame($untouched, $row('R2'));
+        $contexts = array_column($this->journalLines('statement_imported'), 'context');
+        $this->assertSame([[], [$this->account->id => 1], []], array_column($contexts, 'lines_redated'));
+    }
+
+    #[DataProvider('retentionFormats')]
+    public function testTheScoutYearFollowsTheNewDateUnlessSetByHand(string $format): void
+    {
+        $this->bankCode = $format;
+        $opening = $format === 'bnp' ? 1000.0 : null;
+        if ($opening === null) {
+            $closing = new ClosingBalance(new \DateTimeImmutable('2026-10-02'), 1000.0);
+            $this->parserFactory->balances = [$this->account->iban => $closing];
+        }
+        $previousYear = FinanceTestHelper::createScoutYear($this->pdo, '2025-2026', '2025-09-01', '2026-08-31');
+        $this->parserFactory->ibans = [$this->account->iban];
+        $this->parserFactory->lines = [
+            $this->line('R1', '2026-09-01', -10.0, 'Achat'),
+            $this->line('R2', '2025-10-01', -5.0, 'Camp'),
+        ];
+        $this->import($opening);
+        $byHand = (int) $this->pdo->query("SELECT id FROM finance_transactions WHERE bank_reference = 'R2'")->fetchColumn();
+        $currentYear = $this->fiscalYearRepository->findForDate('2026-09-01')->id;
+        $this->transactionRepository->updateEditableFields($byHand, null, null, $currentYear);
+
+        $this->parserFactory->lines = [
+            $this->line('R1', '2026-08-31', -10.0, 'Achat'),
+            $this->line('R2', '2025-09-30', -5.0, 'Camp'),
+        ];
+        $this->assertSame(2, $this->import(null)->accounts[0]->linesRedated);
+
+        $years = $this->pdo->query(
+            'SELECT bank_reference, fiscal_year_id FROM finance_transactions ORDER BY bank_reference'
+        )->fetchAll(\PDO::FETCH_KEY_PAIR);
+        $this->assertSame(['R1' => $previousYear, 'R2' => $currentYear], array_map('intval', $years));
+    }
+
+    /**
+     * Friday's typed balance, Saturday's payment, corrected to Friday: the
+     * payment moves into the typed balance and today's balance holds. And
+     * back out of it the other way.
+     */
+    public function testADateCrossingTheTypedBalanceMovesTheAmountIntoIt(): void
+    {
+        $this->parserFactory->ibans = [$this->account->iban];
+        $this->parserFactory->lines = [$this->line('R1', '2026-10-02', -10.0, 'Achat')];
+        $this->import(1000.0);
+        $this->parserFactory->lines[] = $this->line('R2', '2026-10-03', 95.0, 'Cotisation');
+        $this->import(null);
+        $this->assertSame(1095.0, $this->balanceAt('2026-10-31'), 'the premise');
+
+        $this->parserFactory->lines[1] = $this->line('R2', '2026-10-02', 95.0, 'Cotisation');
+        $this->assertSame(95.0, $this->import(null)->accounts[0]->openingAdjustment);
+        $this->assertSame(1095.0, $this->balanceAt('2026-10-31'));
+        $this->assertSame(1095.0, $this->balanceAt('2026-10-02'));
+        $last = $this->journalLines('statement_imported')[2];
+        $this->assertSame([$this->account->id], $last['context']['opening_balance_adjusted']);
+        $this->assertStringNotContainsString('95', $last['raw']);
+
+        $this->assertNull($this->import(null)->accounts[0]->openingAdjustment, 'the same file again');
+
+        $this->parserFactory->lines[1] = $this->line('R2', '2026-10-04', 95.0, 'Cotisation');
+        $this->assertSame(-95.0, $this->import(null)->accounts[0]->openingAdjustment);
+        $this->assertSame(1000.0, $this->balanceAt('2026-10-03'));
+        $this->assertSame(1095.0, $this->balanceAt('2026-10-31'));
+    }
+
+    /** What the bank states is the bank's word: it never moves. */
+    public function testABalanceAFileStatesIsNeverAdjusted(): void
+    {
+        $iban = $this->account->iban;
+        $this->parserFactory->ibans = [$iban];
+        $this->parserFactory->lines = [$this->line('R1', '2026-10-03', 95.0, 'Cotisation')];
+        $this->parserFactory->balances = [$iban => new ClosingBalance(new \DateTimeImmutable('2026-10-02'), 1000.0)];
+        $this->import(null);
+
+        $this->parserFactory->lines = [$this->line('R1', '2026-10-02', 95.0, 'Cotisation')];
+        $outcome = $this->import(null)->accounts[0];
+
+        $this->assertSame(1, $outcome->linesRedated);
+        $this->assertNull($outcome->openingAdjustment);
+        $this->assertSame(1000.0, $this->checkpointRepository->findByAccountId($this->account->id)[0]->balance);
+    }
+
+    private function balanceAt(string $date): ?float
+    {
+        return (new BalanceService($this->checkpointRepository, $this->transactionRepository))
+            ->getBalanceAt($this->account, new \DateTimeImmutable($date));
+    }
+
     private function lineWithoutReference(int $line, string $date, float $amount): UnimportedLine
     {
         return UnimportedLine::withoutReference($this->account->iban, $line, new \DateTimeImmutable($date), $amount);
@@ -1532,6 +1659,11 @@ final class FakeStatementParser implements BankStatementParserInterface
     public function unimportedLines(string $filePath): array
     {
         return $this->unimported;
+    }
+
+    public function statesBalances(): bool
+    {
+        return $this->balances !== [];
     }
 
     public function recognizes(string $filePath): bool

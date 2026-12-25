@@ -65,7 +65,7 @@
                         </p>
                         <ul class="mb-2">
                             {% for line in without_reference %}
-                                <li>ligne {{ line.line }} du fichier — {{ line.date|date('d/m/Y') }} — {{ line.amount|money }}</li>
+                                <li>ligne {{ line.line }} du fichier — {{ line.date|date_fr }} — {{ line.amount|money }}</li>
                             {% endfor %}
                         </ul>
                         Cette référence est la seule chose qui identifie un mouvement. Exportez à nouveau le fichier depuis
@@ -81,6 +81,19 @@
                         {% endif %}
                     </p>
                 {% endfor %}
+                {% if outcome.linesRedated > 0 %}
+                    <p class="small text-body-secondary mb-2">
+                        {% if outcome.linesRedated == 1 %}
+                            1 ligne déjà présente a changé de date : elle porte maintenant celle du fichier.
+                        {% else %}
+                            {{ outcome.linesRedated }} lignes déjà présentes ont changé de date : elles portent maintenant celle du fichier.
+                        {% endif %}
+                        {% if outcome.openingAdjustment is not null %}
+                            Le solde saisi au premier import a été ajusté de
+                            {{ outcome.openingAdjustment > 0 ? '+' : '' }}{{ outcome.openingAdjustment|money }} en conséquence ; le solde actuel ne change pas.
+                        {% endif %}
+                    </p>
+                {% endif %}
                 {% if outcome.balanceDiscrepancy is not null %}
                     <div class="alert alert-warning mb-2">
                         Écart détecté entre le solde fourni et le solde calculé à partir du dernier solde de référence et des mouvements :

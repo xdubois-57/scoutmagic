@@ -65,6 +65,40 @@ class BalanceCheckpointRepository
         return $stmt->fetchColumn() !== false;
     }
 
+    /**
+     * The balance typed at the account's first import, null when it is gone
+     * or was never typed. $bankCode is a format that states no balance: the
+     * checkpoint is a typed one when the account's first import, the one
+     * that wrote it, was in that format. Whatever a file states is the
+     * bank's own word and is never returned; nor is anything once the
+     * retention purge consolidated the account (its checkpoint is the only
+     * 'manual' one), since it deleted the typed balance.
+     */
+    public function findTypedOpening(int $accountId, string $bankCode): ?BalanceCheckpoint
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT c.* FROM finance_balance_checkpoints c
+             WHERE c.id = (SELECT MIN(f.id) FROM finance_balance_checkpoints f WHERE f.account_id = ?)
+               AND c.source = 'import'
+               AND NOT EXISTS (SELECT 1 FROM finance_balance_checkpoints m
+                               WHERE m.account_id = c.account_id AND m.source = 'manual')
+               AND (SELECT i.bank_code FROM finance_statement_imports i
+                    WHERE i.account_id = c.account_id AND i.imported_at >= c.created_at
+                    ORDER BY i.id LIMIT 1) = ?"
+        );
+        $stmt->execute([$accountId, $bankCode]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        return $row !== false ? $this->hydrate($row) : null;
+    }
+
+    /** Adds $amount, negative included, to a typed balance ({@see findTypedOpening()}). */
+    public function adjust(int $id, float $amount): void
+    {
+        $this->pdo->prepare('UPDATE finance_balance_checkpoints SET balance = balance + ? WHERE id = ?')
+            ->execute([$amount, $id]);
+    }
+
     public function create(int $accountId, string $checkpointDate, float $balance, string $source): int
     {
         $stmt = $this->pdo->prepare(

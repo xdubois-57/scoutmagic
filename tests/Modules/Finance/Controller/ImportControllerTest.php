@@ -262,6 +262,20 @@ class ImportControllerTest extends TestCase
         $this->assertSame(1, $this->countTransactions());
     }
 
+    public function testTheResultSaysHowManyKnownLinesChangedDate(): void
+    {
+        $line = static fn (string $date): array => [$date, '95,00', 'REFERENCE BANQUE : 2', 'Accepté'];
+        $first = ['02/10/2026', '-10,00', 'REFERENCE BANQUE : 1', 'Accepté'];
+        $this->controller->upload($this->uploadRequest(1000.0, $this->csv([$first])), []);
+        $this->controller->upload($this->uploadRequest(null, $this->csv([$line('03/10/2026')])), []);
+
+        $body = $this->controller->upload($this->uploadRequest(null, $this->csv([$line('02/10/2026')])), [])->getBody();
+        $text = (string) preg_replace('/\s+/u', ' ', $body);
+
+        $this->assertStringContainsString('1 ligne déjà présente a changé de date', $text);
+        $this->assertStringContainsString('ajusté de +95,00 € en conséquence', $text);
+    }
+
     public function testAStatementWithoutAnyReferenceIsSaidToBe(): void
     {
         $body = $this->controller->upload($this->uploadRequest(1000.0, $this->csv([

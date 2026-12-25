@@ -125,6 +125,11 @@ final class BnpParser implements BankStatementParserInterface
         return $this->read($filePath)[0];
     }
 
+    public function statesBalances(): bool
+    {
+        return false;
+    }
+
     public function unimportedLines(string $filePath): array
     {
         return $this->read($filePath)[1];

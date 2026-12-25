@@ -23,6 +23,10 @@ use Modules\Finance\Repository\StatementImport;
  *
  * $unimported holds the account's lines the file carries and the import did
  * not write (issue #2073), in the file's order.
+ *
+ * $linesRedated counts the lines already known whose date the file changed,
+ * and $openingAdjustment what that moved into (or out of) the balance typed
+ * at the first import — null when nothing crossed its date.
  */
 final class AccountImportOutcome
 {
@@ -33,7 +37,9 @@ final class AccountImportOutcome
         public readonly Account $account,
         public readonly StatementImport $statementImport,
         public readonly ?float $balanceDiscrepancy = null,
-        public readonly array $unimported = []
+        public readonly array $unimported = [],
+        public readonly int $linesRedated = 0,
+        public readonly ?float $openingAdjustment = null
     ) {
     }
 
