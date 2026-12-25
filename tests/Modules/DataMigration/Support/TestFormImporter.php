@@ -76,7 +76,14 @@ final class TestFormImporter implements FormSourceImporter
             throw new SourceRejectedException('L\'adresse doit commencer par https://.');
         }
         $file = $workspace . '/source.txt';
-        file_put_contents($file, str_repeat("x\n", max(0, (int) ($fields['nombre'] ?? 0))));
+        $count = (int) ($fields['nombre'] ?? 0);
+        // A file posted with the form (FormSourceImporter::FILE_FIELD) gives
+        // the count instead: one event per line of it.
+        $upload = $fields[self::FILE_FIELD] ?? null;
+        if (is_array($upload) && is_file((string) ($upload['tmp_name'] ?? ''))) {
+            $count = substr_count((string) file_get_contents((string) $upload['tmp_name']), "\n");
+        }
+        file_put_contents($file, str_repeat("x\n", max(0, $count)));
 
         return new AcceptedSource(hash('sha256', $address), 'test-form', ['address' => $address], $file, 'agenda.ics');
     }
