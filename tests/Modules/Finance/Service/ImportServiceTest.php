@@ -15,6 +15,7 @@ use Modules\Finance\Parser\BankStatementParserFactory;
 use Modules\Finance\Parser\BankStatementParserInterface;
 use Modules\Finance\Parser\ClosingBalance;
 use Modules\Finance\Parser\StatementLine;
+use Modules\Finance\Parser\UnimportedLine;
 use Modules\Finance\Repository\Account;
 use Modules\Finance\Repository\AccountRepository;
 use Modules\Finance\Repository\AiCategorySuggestionRepository;
@@ -245,6 +246,8 @@ class ImportServiceTest extends TestCase
             'new_lines' => 0,
             'duplicate_lines' => 1,
             'skipped_accounts' => ['unknown' => 1, 'inactive' => 0, 'forbidden' => 1, 'ambiguous' => 0],
+            'lines_without_reference' => [],
+            'lines_refused_status' => [],
         ], $line['context']);
         $this->assertSame(1, $lines[0]['context']['new_lines']);
         foreach ($lines as $each) {
@@ -1405,6 +1408,95 @@ class ImportServiceTest extends TestCase
         $this->assertSame('Type : Virement en euros', $transaction->extraDetails);
     }
 
+    /**
+     * Issue #2073: a line the bank gave no reference is not written, the rest
+     * of the file is, and the report names it — again on a re-import.
+     */
+    public function testALineWithoutReferenceIsNamedAndTheRestIsImported(): void
+    {
+        $this->parserFactory->ibans = [$this->account->iban];
+        $this->parserFactory->lines = [$this->line('R1', '2026-10-02', -10.0, 'Achat')];
+        $this->parserFactory->unimported = [
+            $this->lineWithoutReference(3, '2026-10-05', 95.0),
+            $this->lineWithoutReference(4, '2026-10-05', 95.0),
+            UnimportedLine::withStatus($this->account->iban, 5, 'Refusé'),
+            UnimportedLine::withStatus($this->account->iban, 6, 'En attente'),
+            UnimportedLine::withStatus($this->account->iban, 7, 'Refusé'),
+        ];
+
+        foreach ([[1000.0, 1, 0], [null, 0, 1]] as [$balance, $new, $duplicate]) {
+            $outcome = $this->import($balance)->accounts[0];
+
+            $this->assertSame([3, 4], array_column($outcome->linesWithoutReference(), 'line'));
+            $this->assertSame(
+                [['status' => 'Refusé', 'lines' => 2], ['status' => 'En attente', 'lines' => 1]],
+                $outcome->linesByRefusedStatus()
+            );
+            $this->assertFalse($outcome->isEntirelyWithoutReference());
+            $this->assertSame(6, $outcome->statementImport->linesTotal);
+            $this->assertSame($new, $outcome->statementImport->linesNew);
+            $this->assertSame($duplicate, $outcome->statementImport->linesDuplicate);
+        }
+        $this->assertCount(1, $this->transactionRepository->findByAccountId($this->account->id));
+
+        $journal = $this->journalLines('statement_imported');
+        $this->assertCount(2, $journal);
+        foreach ($journal as $line) {
+            $this->assertSame([$this->account->id => 2], $line['context']['lines_without_reference']);
+            $this->assertSame([$this->account->id => 3], $line['context']['lines_refused_status']);
+            $this->assertStringNotContainsString('2026-10-05', $line['raw']);
+            $this->assertStringNotContainsString('95', $line['raw']);
+            $this->assertStringNotContainsString('Refus', $line['raw']);
+        }
+    }
+
+    public function testAStatementEntirelyWithoutReferenceIsSaidToBe(): void
+    {
+        $this->parserFactory->ibans = [$this->account->iban];
+        $this->parserFactory->unimported = [$this->lineWithoutReference(2, '2026-10-05', 95.0)];
+
+        $outcome = $this->import(1000.0)->accounts[0];
+
+        $this->assertTrue($outcome->isEntirelyWithoutReference());
+        $this->assertSame([], $this->transactionRepository->findByAccountId($this->account->id));
+    }
+
+    /**
+     * The typed balance includes the line left out. Its day is the day the
+     * balance holds, or the line would be counted twice once it comes back
+     * with its reference.
+     */
+    public function testTheTypedBalanceIsAnchoredOnALineLeftOut(): void
+    {
+        $this->parserFactory->ibans = [$this->account->iban];
+        $this->parserFactory->lines = [$this->line('R1', '2026-10-02', -10.0, 'Achat')];
+        $this->parserFactory->unimported = [$this->lineWithoutReference(3, '2026-10-05', 95.0)];
+        $this->import(1000.0);
+
+        $this->parserFactory->lines[] = $this->line('R2', '2026-10-05', 95.0, 'Cotisation');
+        $this->parserFactory->unimported = [];
+        $this->assertSame(1, $this->import(null)->linesNew());
+
+        $balance = new BalanceService($this->checkpointRepository, $this->transactionRepository);
+        $this->assertSame(1000.0, $balance->getBalanceAt($this->account, new \DateTimeImmutable('2026-10-31')));
+    }
+
+    /** Its date may be the one the balance is anchored to: it is checked too. */
+    public function testALineLeftOutOutsideEveryScoutYearRefusesTheFile(): void
+    {
+        $this->parserFactory->ibans = [$this->account->iban];
+        $this->parserFactory->unimported = [$this->lineWithoutReference(2, '2062-10-05', 95.0)];
+
+        $this->expectException(StatementImportRefused::class);
+        $this->expectExceptionMessage('Aucune année scoute du site ne couvre la date du 05/10/2062');
+        $this->import(1000.0);
+    }
+
+    private function lineWithoutReference(int $line, string $date, float $amount): UnimportedLine
+    {
+        return UnimportedLine::withoutReference($this->account->iban, $line, new \DateTimeImmutable($date), $amount);
+    }
+
     public function testImportNeverAutoMatchesAReceiptWithNoKnownAmount(): void
     {
         $attachmentId = $this->createPendingReceipt(null, null, '2026-10-01 12:00:00');
@@ -1427,9 +1519,19 @@ final class FakeStatementParser implements BankStatementParserInterface
      * @param list<string> $ibans
      * @param StatementLine[] $lines
      * @param array<string, ClosingBalance> $balances
+     * @param list<UnimportedLine> $unimported
      */
-    public function __construct(private array $ibans, private array $lines, private array $balances)
+    public function __construct(
+        private array $ibans,
+        private array $lines,
+        private array $balances,
+        private array $unimported = []
+    ) {
+    }
+
+    public function unimportedLines(string $filePath): array
     {
+        return $this->unimported;
     }
 
     public function recognizes(string $filePath): bool
@@ -1471,12 +1573,15 @@ final class FakeBankStatementParserFactory extends BankStatementParserFactory
     /** @var array<string, ClosingBalance> */
     public array $balances = [];
 
+    /** @var list<UnimportedLine> */
+    public array $unimported = [];
+
     /** What detect() answers — the format name, or null for "not recognized". */
     public ?string $detected = 'bnp';
 
     public function create(string $bankCode): BankStatementParserInterface
     {
-        return new FakeStatementParser($this->ibans, $this->lines, $this->balances);
+        return new FakeStatementParser($this->ibans, $this->lines, $this->balances, $this->unimported);
     }
 
     public function detect(string $filePath): ?string

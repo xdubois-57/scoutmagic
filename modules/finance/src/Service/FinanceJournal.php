@@ -74,7 +74,9 @@ class FinanceJournal
      * when every account of the file was set aside and nothing was written.
      *
      * The set-aside accounts are counted per reason code, every code
-     * present: their IBANs are exactly what this line may not carry.
+     * present: their IBANs are exactly what this line may not carry. The
+     * lines left out are counted per account id (issue #2073), only the
+     * accounts that have some: no date, amount or status of the bank's.
      */
     public function statementImported(?string $importId, ImportResult $result, ?int $actorUserAccountId): void
     {
@@ -82,6 +84,16 @@ class FinanceJournal
         foreach ($result->skipped as $account) {
             $skipped[$account->reason] = ($skipped[$account->reason] ?? 0) + 1;
         }
+
+        $withoutReference = [];
+        $refusedStatus = [];
+        foreach ($result->accounts as $outcome) {
+            $withoutReference[$outcome->account->id] = count($outcome->linesWithoutReference());
+            $refusedStatus[$outcome->account->id] =
+                count($outcome->unimported) - $withoutReference[$outcome->account->id];
+        }
+        $withoutReference = array_filter($withoutReference);
+        $refusedStatus = array_filter($refusedStatus);
 
         $this->write(
             self::STATEMENT_IMPORTED,
@@ -91,11 +103,14 @@ class FinanceJournal
                 'info',
                 sprintf(
                     'Extrait bancaire importé : %d compte(s) alimenté(s), %d ligne(s) nouvelle(s), '
-                    . '%d déjà présente(s), %d compte(s) écarté(s)',
+                    . '%d déjà présente(s), %d compte(s) écarté(s), %d ligne(s) ignorée(s) sans référence, '
+                    . '%d au statut autre que « Accepté »',
                     count($result->accounts),
                     $result->linesNew(),
                     $result->linesDuplicate(),
-                    count($result->skipped)
+                    count($result->skipped),
+                    array_sum($withoutReference),
+                    array_sum($refusedStatus)
                 ),
                 [
                     'import_id' => $importId,
@@ -106,6 +121,8 @@ class FinanceJournal
                     'new_lines' => $result->linesNew(),
                     'duplicate_lines' => $result->linesDuplicate(),
                     'skipped_accounts' => $skipped,
+                    'lines_without_reference' => $withoutReference,
+                    'lines_refused_status' => $refusedStatus,
                 ],
                 $actorUserAccountId
             )

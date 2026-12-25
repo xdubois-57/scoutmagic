@@ -694,6 +694,53 @@ class TransactionRepository
     }
 
     /**
+     * The accounts still holding movements imported under a key made up
+     * from the line's text (`bnp-…`), which no import writes any more
+     * (issue #2073) — Task\RemoveFallbackKeyMovementsHandler.
+     *
+     * @return list<int>
+     */
+    public function accountIdsWithFallbackKeys(): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT DISTINCT account_id FROM finance_transactions'
+            . " WHERE source = ? AND bank_reference LIKE 'bnp-%' ORDER BY account_id"
+        );
+        $stmt->execute([Transaction::SOURCE_IMPORT]);
+
+        return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    /**
+     * Those movements of one account, locked in ascending id order — the
+     * same order as lockAccountFiscalYear(), and after the account's
+     * receivables like every other path. SQLite has one writer at a time.
+     *
+     * @return list<int>
+     */
+    public function lockFallbackKeyIds(int $accountId): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT id FROM finance_transactions'
+            . " WHERE account_id = ? AND source = ? AND bank_reference LIKE 'bnp-%' ORDER BY id ASC"
+            . ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE')
+        );
+        $stmt->execute([$accountId, Transaction::SOURCE_IMPORT]);
+
+        return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    /**
+     * Deletes one movement. What points at it — its receipts' joins, their
+     * proposals, its allocations — goes with it by foreign key: a receipt
+     * held by nothing else is a pending one again, its file untouched.
+     */
+    public function delete(int $id): void
+    {
+        $this->pdo->prepare('DELETE FROM finance_transactions WHERE id = ?')->execute([$id]);
+    }
+
+    /**
      * @param array<string, mixed> $row
      */
     private function hydrate(array $row): Transaction

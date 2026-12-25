@@ -242,6 +242,53 @@ class ImportControllerTest extends TestCase
         $this->assertFileDoesNotExist($tmp);
     }
 
+    /** Issue #2073: each line without a reference is named, in French. */
+    public function testTheResultNamesTheLinesLeftOut(): void
+    {
+        $body = $this->controller->upload($this->uploadRequest(1000.0, $this->csv([
+            ['01/10/2026', '10,00', 'REFERENCE BANQUE : 1', 'Accepté'],
+            ['02/10/2026', '1.095,50', 'VIREMENT', 'Accepté'],
+            ['03/10/2026', '5,00', 'VIREMENT', 'Refusé'],
+            ['03/10/2026', '6,00', 'VIREMENT', 'Refusé'],
+            ['03/10/2026', '7,00', 'VIREMENT', '<b>Annulé</b>'],
+        ])), [])->getBody();
+        $text = (string) preg_replace('/\s+/u', ' ', $body);
+
+        $this->assertStringContainsString('1 ligne(s) sans « REFERENCE BANQUE » n\'ont pas été importées', $text);
+        $this->assertMatchesRegularExpression('/ligne 3 du fichier — 02\/10\/2026 — 1.095,50/u', $text);
+        $this->assertStringContainsString('Exportez à nouveau le fichier', $text);
+        $this->assertStringContainsString('2 lignes au statut « Refusé » n\'ont pas été importées', $text);
+        $this->assertStringContainsString('&lt;b&gt;Annulé&lt;/b&gt; » n\'a pas été importée', $text);
+        $this->assertSame(1, $this->countTransactions());
+    }
+
+    public function testAStatementWithoutAnyReferenceIsSaidToBe(): void
+    {
+        $body = $this->controller->upload($this->uploadRequest(1000.0, $this->csv([
+            ['02/10/2026', '95,00', 'VIREMENT', 'Accepté'],
+        ])), [])->getBody();
+
+        $this->assertStringContainsString('Aucune ligne de ce relevé ne porte de « REFERENCE BANQUE »', $body);
+        $this->assertStringContainsString('ligne 2 du fichier', $body);
+        $this->assertSame(0, $this->countTransactions());
+    }
+
+    /**
+     * @param list<array{0: string, 1: string, 2: string, 3: string}> $rows date, amount, « Détails », « Statut »
+     */
+    private function csv(array $rows): string
+    {
+        $path = (string) tempnam(sys_get_temp_dir(), 'finance_upload_');
+        $lines = [strtok((string) file_get_contents($this->fixturePath), "\r\n")];
+        foreach ($rows as [$date, $amount, $details, $status]) {
+            $lines[] = implode(';', ['2026-', $date, $date, $amount, 'EUR', 'BE00000000000001', 'Virement', '', '',
+                'Test', $details, $status, '']);
+        }
+        file_put_contents($path, implode("\r\n", $lines) . "\r\n");
+
+        return $path;
+    }
+
     /**
      * The file's IBAN (the fixture's BE00000000000001) belongs to no site
      * account: its lines are set aside and named, nothing is written.

@@ -44,7 +44,9 @@ alors, la liste des formats : choisissez-le et déposez le fichier à nouveau.
 
 La page de résultat détaille, compte par compte, les lignes lues, les
 nouvelles et celles déjà présentes : réimporter un fichier qui recouvre une
-période déjà chargée ne crée **aucun doublon**. Si le solde du fichier ne
+période déjà chargée ne crée **aucun doublon**. Une ligne que la banque a
+laissée sans référence n'est pas importée : la page la nomme, avec sa date et
+son montant. Si le solde du fichier ne
 correspond pas à celui que le site calcule, la page le signale : vérifiez
 qu'aucune période ne manque.
 

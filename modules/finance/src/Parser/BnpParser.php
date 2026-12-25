@@ -24,7 +24,11 @@ use Modules\Finance\Service\IbanNormalizer;
  *
  * "Nº de séquence" is not usable as a dedup key — BNP Fortis exports it
  * identically ("2026-") on every row. The bank's true unique per-line
- * reference is embedded inside "Détails" as "REFERENCE BANQUE : <digits>".
+ * reference is embedded inside "Détails" as "REFERENCE BANQUE : <digits>",
+ * and it is the only identifier of a line (#2073): a line without one is not
+ * imported but handed back by unimportedLines(), so the report names it. A
+ * key made up from the row's text gave two payments of the same payer with
+ * the same communication one key, and the second vanished as a duplicate.
  *
  * It refuses rather than guesses (#2038): a file naming more than one
  * account, an amount that is not a plain decimal and a date that does not
@@ -36,8 +40,8 @@ use Modules\Finance\Service\IbanNormalizer;
  * `tests/fixtures/reference-dataset/` holds six committed statements built to
  * this exact shape, deliberately containing the cases this parser exists to
  * survive: a `Refusé` line, a thousands separator, a dot-decimal, a line with
- * no communication, a transfer between two of the unit's own accounts, and the
- * tail of each year repeated at the head of the next so the REFERENCE BANQUE
+ * no communication, a line with no bank reference, a transfer between two of
+ * the unit's own accounts, and the tail of each year repeated at the head of the next so the REFERENCE BANQUE
  * deduplication is exercised. Its README is the manual, AGENTS.md § Reference
  * dataset says what to check, and `Tests\Integration\ReferenceDatasetFormatTest`
  * fails on the pull request that breaks it.
@@ -118,6 +122,20 @@ final class BnpParser implements BankStatementParserInterface
 
     public function parse(string $filePath): array
     {
+        return $this->read($filePath)[0];
+    }
+
+    public function unimportedLines(string $filePath): array
+    {
+        return $this->read($filePath)[1];
+    }
+
+    /**
+     * @return array{0: list<StatementLine>, 1: list<UnimportedLine>} what is
+     *         imported, and what is not
+     */
+    private function read(string $filePath): array
+    {
         $rows = $this->readRows($filePath);
         $accountIban = $this->findAccountIban($rows);
         if ($accountIban === null) {
@@ -125,11 +143,13 @@ final class BnpParser implements BankStatementParserInterface
         }
 
         $lines = [];
+        $unimported = [];
 
         foreach ($rows as $line => $row) {
             $status = trim($row[self::COL_STATUS] ?? '');
             if ($status !== '' && $status !== 'Accepté') {
-                // Refused/pending lines never happened on the account — skip them.
+                // Refused/pending lines never happened on the account.
+                $unimported[] = UnimportedLine::withStatus($accountIban, $line, $status);
                 continue;
             }
 
@@ -137,6 +157,12 @@ final class BnpParser implements BankStatementParserInterface
             $amount = $this->parseAmount((string) ($row[self::COL_AMOUNT] ?? ''), $line);
 
             $communication = trim($row[self::COL_COMMUNICATION] ?? '');
+            $bankReference = $this->extractBankReference((string) ($row[self::COL_DETAILS] ?? ''), $communication);
+            if ($bankReference === null) {
+                $unimported[] = UnimportedLine::withoutReference($accountIban, $line, $date, $amount);
+                continue;
+            }
+
             $label = $communication !== '' ? $communication : trim($row[self::COL_DETAILS] ?? '');
 
             $counterpartyAccount = trim($row[self::COL_COUNTERPARTY_ACCOUNT] ?? '');
@@ -144,7 +170,7 @@ final class BnpParser implements BankStatementParserInterface
 
             $lines[] = new StatementLine(
                 accountIban: $accountIban,
-                bankReference: $this->extractBankReference((string) ($row[self::COL_DETAILS] ?? ''), $communication),
+                bankReference: $bankReference,
                 transactionDate: $date,
                 amount: $amount,
                 label: $label,
@@ -154,7 +180,7 @@ final class BnpParser implements BankStatementParserInterface
             );
         }
 
-        return $lines;
+        return [$lines, $unimported];
     }
 
     /**
@@ -299,10 +325,10 @@ final class BnpParser implements BankStatementParserInterface
      *
      * The bank wrote a reference only if « Détails » holds more of these
      * labels than the payer's own « Communication » does: on a row where
-     * the bank wrote none, the last one is the payer's, and the row falls
-     * back to its hash instead.
+     * the bank wrote none, the last one is the payer's, and the row has no
+     * reference: null, and it is not imported (#2073).
      */
-    private function extractBankReference(string $details, string $communication): string
+    private function extractBankReference(string $details, string $communication): ?string
     {
         $labels = '/REFERENCE\s*BANQUE/iu';
         $writtenByBank = preg_match_all($labels, $details) > preg_match_all($labels, $communication);
@@ -310,9 +336,7 @@ final class BnpParser implements BankStatementParserInterface
             return $matches[1][array_key_last($matches[1])];
         }
 
-        // Not observed in real exports, but the format doesn't guarantee
-        // it — a stable hash of the row keeps deduplication working.
-        return 'bnp-' . substr(sha1($details), 0, 24);
+        return null;
     }
 
     /**

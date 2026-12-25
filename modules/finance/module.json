@@ -2,7 +2,7 @@
   "id": "finance",
   "name": "Finances",
   "description": "Comptes, mouvements et justificatifs.",
-  "version": "1.35.1",
+  "version": "1.36.0",
   "privacy": {
     "declarations": "Modules\\Finance\\Privacy\\FinanceProcessingDeclarations",
     "data_provider": "Modules\\Finance\\Privacy\\FinancePersonalDataProvider"
@@ -765,6 +765,14 @@
       "label": "Reprise des reçus du courrier terminée",
       "description": "Horodatage interne : le courrier déjà rattaché à un compte a été parcouru une fois pour classer les reçus qui ne l'avaient jamais été. Non modifiable.",
       "editable": false
+    },
+    {
+      "key": "finance_fallback_key_movements_removed_at",
+      "default_value": "",
+      "type": "text",
+      "label": "Retrait des mouvements sans référence terminé",
+      "description": "Horodatage interne : les mouvements importés autrefois sans référence de la banque ont été supprimés une fois pour toutes. Non modifiable.",
+      "editable": false
     }
   ],
   "cookies": [],
@@ -784,6 +792,10 @@
     {
       "key": "catch_up_mail_receipts",
       "handler": "Modules\\Finance\\Task\\CatchUpMailReceiptsHandler"
+    },
+    {
+      "key": "remove_fallback_key_movements",
+      "handler": "Modules\\Finance\\Task\\RemoveFallbackKeyMovementsHandler"
     },
     {
       "key": "run_categorization_rules",

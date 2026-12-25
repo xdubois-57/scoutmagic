@@ -9,6 +9,7 @@ use Core\Import\DeskImportError;
 use Core\Import\DeskImportValidator;
 use Modules\Finance\Parser\BankStatementParserFactory;
 use Modules\Finance\Parser\BnpParser;
+use Modules\Finance\Parser\UnimportedLine;
 use Modules\Finance\Parser\CodaParser;
 use Modules\Finance\Service\StructuredCommunicationService;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -476,6 +477,23 @@ final class ReferenceDatasetFormatTest extends TestCase
         foreach ((new BnpParser())->parse($path) as $line) {
             self::assertNotSame(-142.60, $line->amount, 'the rejected line was imported');
         }
+    }
+
+    public function testTheLineWithoutReferenceIsReportedNotImported(): void
+    {
+        $unimported = [];
+        foreach (UnitBlueprint::YEARS as $year) {
+            $path = self::datasetRoot() . '/' . BankBlueprint::fileFor($year, 'unite');
+            foreach ((new BnpParser())->unimportedLines($path) as $line) {
+                $unimported[$line->reason][] = $line;
+            }
+        }
+
+        self::assertCount(1, $unimported[UnimportedLine::REASON_NO_REFERENCE]);
+        $line = $unimported[UnimportedLine::REASON_NO_REFERENCE][0];
+        self::assertSame('2025-04-10', $line->date?->format('Y-m-d'));
+        self::assertSame(45.0, $line->amount);
+        self::assertCount(count(UnitBlueprint::YEARS), $unimported[UnimportedLine::REASON_STATUS]);
     }
 
     public function testTheInternalTransferHasBothSides(): void

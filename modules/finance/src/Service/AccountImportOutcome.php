@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Finance\Service;
 
+use Modules\Finance\Parser\UnimportedLine;
 use Modules\Finance\Repository\Account;
 use Modules\Finance\Repository\StatementImport;
 
@@ -19,13 +20,67 @@ use Modules\Finance\Repository\StatementImport;
  * this import's new checkpoint was created) — null when no balance was
  * provided, or when this was the account's first import (there is nothing
  * to compare against yet).
+ *
+ * $unimported holds the account's lines the file carries and the import did
+ * not write (issue #2073), in the file's order.
  */
 final class AccountImportOutcome
 {
+    /**
+     * @param list<UnimportedLine> $unimported
+     */
     public function __construct(
         public readonly Account $account,
         public readonly StatementImport $statementImport,
-        public readonly ?float $balanceDiscrepancy = null
+        public readonly ?float $balanceDiscrepancy = null,
+        public readonly array $unimported = []
     ) {
+    }
+
+    /**
+     * The lines the bank gave no « REFERENCE BANQUE »: nothing identifies
+     * them, so each is named to the treasurer.
+     *
+     * @return list<UnimportedLine>
+     */
+    public function linesWithoutReference(): array
+    {
+        return array_values(array_filter(
+            $this->unimported,
+            static fn (UnimportedLine $line): bool => $line->reason === UnimportedLine::REASON_NO_REFERENCE
+        ));
+    }
+
+    /**
+     * How many lines each status other than « Accepté » left out.
+     *
+     * @return list<array{status: string, lines: int}> in the file's order
+     */
+    public function linesByRefusedStatus(): array
+    {
+        $byStatus = [];
+        foreach ($this->unimported as $line) {
+            if ($line->status !== null) {
+                $byStatus[$line->status] = ($byStatus[$line->status] ?? 0) + 1;
+            }
+        }
+
+        $counts = [];
+        foreach ($byStatus as $status => $lines) {
+            $counts[] = ['status' => (string) $status, 'lines' => $lines];
+        }
+
+        return $counts;
+    }
+
+    /**
+     * Not one line of the statement could be identified — which is not the
+     * same news as « tout était déjà importé ».
+     */
+    public function isEntirelyWithoutReference(): bool
+    {
+        $withoutReference = count($this->linesWithoutReference());
+
+        return $withoutReference > 0 && $withoutReference === $this->statementImport->linesTotal;
     }
 }

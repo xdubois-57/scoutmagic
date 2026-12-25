@@ -451,6 +451,10 @@ class SchedulerBootstrapTest extends TestCase
         // And the walk over the mail already associated, until it is done.
         $this->assertSame(1, self::pendingOf($with, \Modules\Finance\Task\CatchUpMailReceiptsHandler::TASK_KEY));
         $this->assertSame(0, self::pendingOf($without, \Modules\Finance\Task\CatchUpMailReceiptsHandler::TASK_KEY));
+        // And the one-off removal of issue #2073, until it is done.
+        $removal = \Modules\Finance\Task\RemoveFallbackKeyMovementsHandler::TASK_KEY;
+        $this->assertSame(1, self::pendingOf($with, $removal));
+        $this->assertSame(0, self::pendingOf($without, $removal));
     }
 
     /**

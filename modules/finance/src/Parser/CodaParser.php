@@ -93,6 +93,14 @@ final class CodaParser implements BankStatementParserInterface
         return $this->read($filePath)['lines'];
     }
 
+    /**
+     * None: every movement of a CODA file gets a key ({@see dedupKey()}).
+     */
+    public function unimportedLines(string $filePath): array
+    {
+        return [];
+    }
+
     public function closingBalances(string $filePath): array
     {
         return $this->read($filePath)['balances'];

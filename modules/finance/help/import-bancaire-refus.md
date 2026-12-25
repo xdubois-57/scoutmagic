@@ -26,6 +26,21 @@ pas été importées, et dit pourquoi :
 - **vous n'avez pas accès au compte** : il est réservé à un rôle plus
   élevé ou au trésorier d'une autre section.
 
+## Les lignes ignorées d'un compte
+
+Le reste du relevé est importé normalement.
+
+- **Une ligne sans « REFERENCE BANQUE »** : c'est la référence que la banque
+  écrit dans la colonne « Détails » d'un CSV BNP, et la seule chose qui
+  identifie un mouvement. Sans elle, le site ne pourrait pas reconnaître la
+  ligne au prochain import. La page la nomme : son numéro dans le fichier, sa
+  date, son montant. Exportez à nouveau le fichier depuis votre banque, puis
+  importez-le ; les lignes déjà présentes seront ignorées. Une référence tapée
+  par le payeur dans sa communication ne compte pas.
+- **Une ligne au statut autre que « Accepté »**, par exemple « Refusé » : la
+  banque ne l'a pas exécutée. La page en donne seulement le nombre ; il n'y a
+  rien à faire.
+
 ## Les refus
 
 - **Aucune année scoute ne couvre une date du fichier** : l'exercice

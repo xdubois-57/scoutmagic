@@ -23,6 +23,8 @@ namespace Tests\Fixtures\ReferenceDataset;
  *     silently import as 3598,00 €;
  *   - a line with no communication at all, where the label falls back to the
  *     Détails column;
+ *   - a line the bank gave no REFERENCE BANQUE, one per dataset, which is not
+ *     imported but named in the import's report;
  *   - labels that trip the default categorisation rules;
  *   - a transfer between the unit's two own accounts, appearing as a debit on
  *     one and a credit on the other;
@@ -91,6 +93,9 @@ final class BankStatementBuilder
             $lines[] = $this->dotDecimalLine($year);
             $lines[] = $this->lineWithoutCommunication($year);
             $lines[] = $this->transferOut($year);
+            if ($year === UnitBlueprint::YEARS[0]) {
+                $lines[] = $this->lineWithoutReference($year);
+            }
         } else {
             $lines[] = $this->transferIn($year);
         }
@@ -208,6 +213,28 @@ final class BankStatementBuilder
             counterpartyName: 'Imprimerie du Sart',
             communication: '',
             reference: $this->reference($date, 7040),
+        );
+    }
+
+    /**
+     * No REFERENCE BANQUE: nothing identifies the line, so it is not imported
+     * and the report names it. Its date is fixed rather than drawn: a draw
+     * here would shift every value generated after it.
+     */
+    private function lineWithoutReference(string $year): StatementDraft
+    {
+        $date = (new \DateTimeImmutable(sprintf('%04d-04-10', UnitBlueprint::referenceYear($year) + 1)))
+            ->format('d/m/Y');
+
+        return new StatementDraft(
+            date: $date,
+            valueDate: $date,
+            amount: $this->money(45.00),
+            transactionType: 'Virement en euros',
+            counterpartyIban: $this->fakeCounterpartyIban(708),
+            counterpartyName: 'Les Scouts ASBL',
+            communication: 'Remboursement formation',
+            reference: '',
         );
     }
 
