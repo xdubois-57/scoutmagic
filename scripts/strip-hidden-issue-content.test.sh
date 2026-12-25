@@ -960,6 +960,33 @@ expect "a <rp>${M}" "a <rp>x</ruby ${NBSP}><video>y</rp>SECRET</video>"
 expect "a <video>${M}" 'a <video>x<audio>y</audio></video>SECRET'
 expect "a <video>${M}" 'a <video>x<video>y</video>SECRET'
 expect "a <audio>${M}" 'a <audio>x<audio>y</audio>SECRET'
+# A name that goes on with a non-breaking space or a vertical tab is another
+# element, which GitHub removes: what carries the title stays empty.
+for blank in "$NBSP" "$VT"; do
+    for name in source br img a x; do
+        expect "a ${M} b" "a <span title=\"SECRET\"><${name}${blank}></span> b"
+    done
+done
+expect "a ${M} b" "a [<source${NBSP}>](https://example.test \"SECRET\") b"
+expect '<span title="survol">été</span>' '<span title="survol">été</span>'
+# `</rp>` is left out only where HTML closes the element by itself: in a ruby,
+# with nothing opened inside still open.
+expect "a <rp>${M}</rp>" 'a <rp>x<rt>SECRET</rp>'
+expect "a <rp>${M}</rp>" 'a <rp>x</ruby>SECRET</rp>'
+expect "a <ruby><rp>${M}" 'a <ruby><rp><b>x<rt>SECRET</ruby>'
+expect "a <ruby><rp>${M}" 'a <ruby><rp><b>x</b><rp>SECRET</ruby>'
+expect "<div><ruby></div><rp>${M}</rp>" '<div><ruby></div><rp>x<rt>SECRET</rp>'
+expect "<ruby>x"$'\n\n'"<rp>${M}</rp>" '<ruby>x'$'\n\n''<rp>y<rt>SECRET</rp>'
+expect "<ruby>漢<rp>${M}<rt>kan</rt></ruby>" '<ruby>漢<rp>texte<br><rt>kan</rt></ruby>'
+expect "<ruby><rb>漢</rb><rp>${M}<rt>kan</rt><rp>)</rp></ruby>" '<ruby><rb>漢</rb><rp>texte<rt>kan</rt><rp>)</rp></ruby>'
+# A quoted value nobody closes: in an HTML block, the browser shows nothing
+# after its tag.
+for quoted in '<span title="x>SECRET' "<span title='x>SECRET" '<a href = "x>SECRET' '</p title="x>SECRET' '<x y="1" z="SECRET'; do
+    expect "a ${M}" "a ${quoted}"
+done
+for shown in 'a <span title=a"b>shown' 'a <span title="x">shown' 'a <b "shown' 'a x<y and "shown' 'a `<a href="` shown'; do
+    expect "$shown" "$shown"
+done
 # `</sub` with a non-breaking space closes nothing: it cannot reset the count
 # of the nested levels, which stay reduced to the outermost one.
 expect "a <sub></sub${NBSP}></sub${NBSP}>tiny" "a <sub></sub${NBSP}><sub></sub${NBSP}><sub><sub>tiny"

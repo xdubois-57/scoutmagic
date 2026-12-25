@@ -478,6 +478,28 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # reached from: they are remembered, and a later walk that comes to
             # one stops there. So each place is read once, not once for every
             # element left open before it.
+            # HTML closes an `<rp>` at `<rt>`, `<rp>` or `</ruby>` only when a
+            # ruby is open and nothing opened inside the `<rp>` still is: outside
+            # a ruby, or behind a `<b>`, what follows stays inside. Where each
+            # `<rp>` stands in a ruby directly, read once, tag by tag: anything
+            # but text and the tags of a ruby is taken to leave it.
+            my $in_ruby = sub {
+                my ($flat) = @_;
+                my (%at, $ruby);
+                pos($flat) = 0;
+                while (pos($flat) < length $flat) {
+                    my $from = pos($flat);
+                    if ($flat =~ /\G\n(?=[ \t\r]*+\n)/gc) { $ruby = 0; next; }
+                    next if $flat =~ /\G(?:[^<\n]++|\n)/gc;
+                    if ($flat =~ /\G<ruby$named$exact>/gci) { $ruby = 1; next; }
+                    if ($flat =~ /\G<rp$named$exact>/gci) { $at{$from} = 1 if $ruby; next; }
+                    next if $flat =~ /\G<(?:\/rp|\/?rt|\/?rb|\/?rtc|br|wbr)$named$exact>/gci;
+                    $ruby = 0;
+                    # A tag nobody closes holds the rest: no ruby after it.
+                    last unless $flat =~ /\G(?:$tag|<(?![A-Za-z\/]))/gc || $flat =~ /\G<(?=\/[^A-Za-z])/gc;
+                }
+                return \%at;
+            };
             my $hide = sub {
                 my ($opening, $end_of, $unsure_of, $to_text_end) = @_;
                 my (@lengths, %no_end);
@@ -491,21 +513,34 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                 utf8::downgrade($flat);
                 # Past the last `>` no tag can be whole: not looked for there.
                 my $last = rindex($flat, ">");
+                my $ruby_at;
                 while ($flat =~ /$opening/g) {
                     my ($name, $start, $after) = (lc $1, $-[0], $+[0]);
+                    # Whether the walk may still take an omitted `</rp>`.
+                    my $omits = $name eq "rp" && ($ruby_at //= $in_ruby->($flat))->{$start} ? 1 : 0;
                     my $end = $end_of->{$name};
                     my $unsure = $unsure_of->{$name};
                     my ($at, $next, @walked) = ($after);
-                    while (!$no_end{$name}{$at}) {
+                    while (!$no_end{$name}{"$at:$omits"}) {
                         pos($flat) = $at;
                         if ($flat =~ /\G$end/gc) { $next = $+[0]; last; }
+                        pos($flat) = $at;
+                        if ($omits && $flat =~ /\G(?=$stop)/gc) { $next = $at; last; }
                         pos($flat) = $at;
                         if ($flat =~ /\G$unsure/gc) { ($at, $next) = (length $flat) x 2; last; }
                         pos($flat) = $at;
                         if ($flat =~ /\G<(?:video|audio|rp)$named/gci) { ($at, $next) = (length $flat) x 2; last; }
                         pos($flat) = $at;
-                        push @walked, $at;
-                        if ($at > $last ? $flat =~ /\G(?>[^<]++|<)/gc : $flat =~ /\G$step/gc) { $at = $+[0]; next; }
+                        push @walked, "$at:$omits";
+                        if ($at > $last ? $flat =~ /\G(?>[^<]++|<)/gc : $flat =~ /\G$step/gc) {
+                            my $to = $+[0];
+                            # A tag other than a line or word break opens
+                            # something, or may.
+                            pos($flat) = $at;
+                            $omits = 0 if $omits && $flat =~ /\G<(?!(?:br|wbr)$named)[\/A-Za-z]/i;
+                            $at = $to;
+                            next;
+                        }
                         # The end of the text.
                         $next = $at if $to_text_end;
                         last;
@@ -530,7 +565,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                 $_ = $out . $parts[0];
             };
             my %ends = (
-                rp    => qr/<\/rp[ \t\n\f\r\/]*>|(?=$stop)/i,
+                rp    => qr/<\/rp[ \t\n\f\r\/]*>/i,
                 video => qr/<\/video[ \t\n\f\r\/]*>/i,
                 audio => qr/<\/audio[ \t\n\f\r\/]*>/i,
             );
@@ -544,11 +579,15 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                 video => qr/<\/video[ \t\n\f\r\/](?![ \t\n\f\r\/]*>)/i,
                 audio => qr/<\/audio[ \t\n\f\r\/](?![ \t\n\f\r\/]*>)/i,
             );
+            # A tag read up to a quoted value that is never closed.
+            my $open_quote = qr/<\/?[A-Za-z][^ \t\n\f\r\/>]*+$exact[^ \t\n\f\r\/>][^ \t\n\f\r\/>=]*+$sp*+=$sp*+["\x27]/;
             # What the first call cuts, to the end of the text: from a tag
             # nobody closes, which holds the rest, or from a tag that carries
             # the opening of a hidden element inside it (a quoted value), read
             # as an opening by the walk, which would then cut through the quote.
-            # Only where one of these elements is named: before it, or after.
+            # Only where one of these elements is named, before it or after; a
+            # quoted value nobody closes is cut in any tag, since in an HTML
+            # block the browser shows nothing after it.
             my $cut = sub {
                 my $flat = $_;
                 $flat =~ s/[^\x00-\x7F]/\x7F/g;
@@ -569,7 +608,8 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                     }
                     pos($flat) = $at;
                     if ($flat =~ /\G<\/?[A-Za-z]/gc) {
-                        $from = $at if $seen || substr($flat, $at) =~ $opening;
+                        pos($flat) = $at;
+                        $from = $at if $seen || substr($flat, $at) =~ $opening || $flat =~ /\G$open_quote/gc;
                         last;
                     }
                     $at++;
@@ -657,7 +697,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                     }
                     # A video that has a source or a poster shows: not empty.
                     my $video_shows = /\G<video$named($attrs)>/i && ($has->($1, "src") || $has->($1, "poster"));
-                    if (!$video_shows && /\G<(?!(?:br|hr|wbr|img|input|source)[\s\/>])($known)$named$attrs>/gci) {
+                    if (!$video_shows && /\G<(?!(?:br|hr|wbr|img|input|source)[ \t\n\f\r\/>])($known)$named$attrs>/gci) {
                         push @stack, lc $1;
                         $q = pos($_);
                         next;
@@ -681,8 +721,11 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                     # `<sometag>`) shows nothing either, closing ones too; an
                     # image, a rule and a checkbox show, but their closing tags
                     # (`</img>`, which HTML drops) show nothing. Letters, digits
-                    # and hyphens only: `<https://…>` is an autolink, text.
-                    if (/\G<(?:\/|(?!(?:hr|img|input|video)[\s\/>]))[A-Za-z][A-Za-z0-9-]*$named$attrs>/gci) { $q = pos($_); next; }
+                    # and hyphens only: `<https://…>` is an autolink, text. A name
+                    # that goes on with a non-ASCII character or a vertical tab
+                    # (`<source` and a non-breaking space) is one too, and no
+                    # element GitHub keeps.
+                    if (/\G<(?:\/|(?!(?:hr|img|input|video)[ \t\n\f\r\/>]))[A-Za-z][A-Za-z0-9-]*+(?:(?:[^\x00-\x7F]|\x0B)[^ \t\n\f\r\/>]*+)?+$named$attrs>/gci) { $q = pos($_); next; }
                     # The text ends inside the element: nothing shown so far, and
                     # HTML closes it there. Never trusted.
                     last if $q >= length($_);
@@ -710,7 +753,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # holding nothing — `[<wbr>](…)`, `[<span></span>](…)` — shows no text
         # either, whatever its destination. Every alternative starts with its
         # own character, so the run is read one way only.
-        my $nothing = qr/(?>(?:$blank|\Q$m\E|$own|<(?:br|wbr|source)$named$attrs>|<(?:\/|(?!(?i:hr|input)[\s\/>]))[A-Za-z][A-Za-z0-9-]*$named$attrs>)*)/;
+        my $nothing = qr/(?>(?:$blank|\Q$m\E|$own|<(?:br|wbr|source)$named$attrs>|<(?:\/|(?!(?i:hr|input)[ \t\n\f\r\/>]))[A-Za-z][A-Za-z0-9-]*+(?:(?:[^\x00-\x7F]|\x0B)[^ \t\n\f\r\/>]*+)?+$named$attrs>)*)/;
         # A video with a source or a poster, or an image with an address, in the
         # text shows: the link is kept.
         s{(?<!!)\[($nothing)\]\($anydest\)}{
