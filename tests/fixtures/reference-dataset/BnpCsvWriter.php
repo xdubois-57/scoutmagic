@@ -84,7 +84,9 @@ final class BnpCsvWriter
             $parts[] = 'COMMUNICATION : ' . strtoupper($line->communication);
         }
 
-        $parts[] = 'REFERENCE BANQUE : ' . $line->reference;
+        if ($line->reference !== '') {
+            $parts[] = 'REFERENCE BANQUE : ' . $line->reference;
+        }
         $parts[] = 'DATE VALEUR : ' . $line->valueDate;
 
         // Trailing space included: the real export has one, and a parser that

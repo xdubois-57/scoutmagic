@@ -1,30 +1,15 @@
 ---
 id: import-bancaire-refus
-title: "Import bancaire : lignes écartées et refus"
-summary: Pourquoi des lignes d'un relevé n'ont pas été importées, ou pourquoi tout le fichier a été refusé.
+title: "Import bancaire : fichier refusé"
+summary: Pourquoi un relevé a été refusé en entier, et quoi corriger.
 category: Espace animateurs
 role_min: intendant
 discovery: off
-question: Pourquoi certaines lignes de mon relevé n'ont-elles pas été importées ?
 question: Pourquoi mon import bancaire a-t-il été refusé ?
+question: Que corriger dans un relevé que le site refuse ?
 paths: /finance/import
-related: importer-extraits, finances
+related: importer-extraits, import-bancaire-lignes
 ---
-
-## Les lignes mises de côté
-
-La page de résultat nomme chaque IBAN du fichier dont les lignes n'ont
-pas été importées, et dit pourquoi :
-
-- **aucun compte du site ne porte cet IBAN** : le compte n'existe pas
-  encore sur le site. Le superadmin l'ajoute, avec son IBAN, dans
-  Configuration › Comptes ; réimportez ensuite le même fichier, les
-  lignes déjà entrées seront ignorées. Aucun compte n'est jamais créé
-  à partir d'un relevé ;
-- **le compte n'est pas actif**, ou **plusieurs comptes actifs portent
-  le même IBAN** : c'est à régler dans Configuration › Comptes ;
-- **vous n'avez pas accès au compte** : il est réservé à un rôle plus
-  élevé ou au trésorier d'une autre section.
 
 ## Les refus
 

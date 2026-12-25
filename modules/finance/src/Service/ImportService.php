@@ -16,10 +16,12 @@ use Modules\Finance\Api\FinanceException;
 use Modules\Finance\Parser\BankStatementParserFactory;
 use Modules\Finance\Parser\ClosingBalance;
 use Modules\Finance\Parser\StatementLine;
+use Modules\Finance\Parser\UnimportedLine;
 use Modules\Finance\Repository\Account;
 use Modules\Finance\Repository\AccountRepository;
 use Modules\Finance\Repository\BalanceCheckpoint;
 use Modules\Finance\Repository\BalanceCheckpointRepository;
+use Modules\Finance\Repository\FiscalYear;
 use Modules\Finance\Repository\FiscalYearRepository;
 use Modules\Finance\Repository\StatementImport;
 use Modules\Finance\Repository\StatementImportRepository;
@@ -131,19 +133,21 @@ class ImportService
 
             $fileIbans = $parser->extractAccountIbans($filePath);
             $lines = $parser->parse($filePath);
+            $unimportedLines = $parser->unimportedLines($filePath);
             $fileBalances = $parser->closingBalances($filePath);
 
             /** @var array<string, StatementLine[]> $linesByIban */
             $linesByIban = array_fill_keys($fileIbans, []);
             foreach ($lines as $line) {
-                if (!array_key_exists($line->accountIban, $linesByIban)) {
-                    // A parser contract violation, not a user error: the
-                    // line claims an account the file never announced.
-                    throw new FinanceException(
-                        'Le fichier de relevé est incohérent : une ligne appartient à un compte non déclaré.'
-                    );
-                }
+                self::assertDeclared($line->accountIban, $linesByIban);
                 $linesByIban[$line->accountIban][] = $line;
+            }
+
+            /** @var array<string, list<UnimportedLine>> $unimportedByIban */
+            $unimportedByIban = array_fill_keys($fileIbans, []);
+            foreach ($unimportedLines as $line) {
+                self::assertDeclared($line->accountIban, $unimportedByIban);
+                $unimportedByIban[$line->accountIban][] = $line;
             }
 
             /** @var array<string, Account> $targets */
@@ -152,14 +156,15 @@ class ImportService
             foreach ($linesByIban as $iban => $accountLines) {
                 [$account, $reason] = $this->resolveAccount((string) $iban, $mayImportInto);
                 if ($account === null) {
-                    $skipped[] = new SkippedAccount((string) $iban, $reason, count($accountLines));
+                    $lineCount = count($accountLines) + count($unimportedByIban[$iban]);
+                    $skipped[] = new SkippedAccount((string) $iban, $reason, $lineCount);
                     continue;
                 }
                 $targets[(string) $iban] = $account;
             }
 
-            $this->assertEveryDateHasAScoutYear($targets, $linesByIban);
-            $this->assertEveryDateIsWithinRetention($targets, $linesByIban);
+            $this->assertEveryDateHasAScoutYear($targets, $linesByIban, $unimportedByIban);
+            $this->assertEveryDateIsWithinRetention($targets, $linesByIban, $unimportedByIban);
 
             /** @var array<string, bool> $firstImports */
             $firstImports = [];
@@ -179,6 +184,7 @@ class ImportService
                     $written[] = $this->importAccountLines(
                         $account,
                         $linesByIban[$iban],
+                        $unimportedByIban[$iban],
                         $firstImports[$iban],
                         $balances[$iban] ?? null,
                         $bankCode,
@@ -195,10 +201,17 @@ class ImportService
             }
 
             $outcomes = [];
-            foreach ($written as [$account, $statementImportId, $balanceDiscrepancy]) {
+            foreach ($written as [$account, $statementImportId, $discrepancy, $unimported, $redated, $adjustment]) {
                 $statementImport = $this->statementImportRepository->findById($statementImportId);
                 \assert($statementImport !== null);
-                $outcomes[] = new AccountImportOutcome($account, $statementImport, $balanceDiscrepancy);
+                $outcomes[] = new AccountImportOutcome(
+                    $account,
+                    $statementImport,
+                    $discrepancy,
+                    $unimported,
+                    $redated,
+                    $adjustment
+                );
             }
 
             $importId = $written !== [] ? $uploadId : null;
@@ -282,16 +295,35 @@ class ImportService
     }
 
     /**
+     * @param array<string, mixed> $byIban keyed by the IBANs the file announces
+     * @throws FinanceException
+     */
+    private static function assertDeclared(string $iban, array $byIban): void
+    {
+        if (!array_key_exists($iban, $byIban)) {
+            // A parser contract violation, not a user error: the line
+            // claims an account the file never announced.
+            throw new FinanceException(
+                'Le fichier de relevé est incohérent : une ligne appartient à un compte non déclaré.'
+            );
+        }
+    }
+
+    /**
      * Writes one account's lines, its checkpoint and its bookkeeping row.
      * Runs inside import()'s transaction.
      *
      * @param StatementLine[] $lines
-     * @return array{0: Account, 1: int, 2: ?float} the account, its statement
-     *         import id and its balance discrepancy
+     * @param list<UnimportedLine> $unimported
+     * @return array{0: Account, 1: int, 2: ?float, 3: list<UnimportedLine>, 4: int, 5: ?float}
+     *         the account, its statement import id, its balance discrepancy,
+     *         its lines left out, how many known ones changed date and what
+     *         that moved in the typed opening balance
      */
     private function importAccountLines(
         Account $account,
         array $lines,
+        array $unimported,
         bool $isFirstImport,
         ?ImportBalance $balance,
         string $bankCode,
@@ -302,6 +334,17 @@ class ImportService
         $linesNew = 0;
         $linesDuplicate = 0;
         $latestDate = null;
+        /** @var list<array{from: string, to: string, amount: float}> $redated */
+        $redated = [];
+        $seen = [];
+
+        // A line without a reference is not written, but it happened: a
+        // typed balance includes it, and the day of the statement's last
+        // line may be its own. Anchored earlier, that balance would count
+        // the line a second time once it comes back with its reference.
+        foreach ($unimported as $line) {
+            $latestDate = max($latestDate, $line->date?->format('Y-m-d'));
+        }
 
         foreach ($lines as $line) {
             $dateStr = $line->transactionDate->format('Y-m-d');
@@ -313,7 +356,7 @@ class ImportService
             $fiscalYear = $this->fiscalYearRepository->findForDate($dateStr);
             \assert($fiscalYear !== null);
 
-            $inserted = $this->transactionRepository->insertOrSkip(
+            $known = $this->transactionRepository->insertOrSkip(
                 $account->id,
                 $fiscalYear->id,
                 $line->bankReference,
@@ -327,12 +370,30 @@ class ImportService
                 $line->structuredCommunication
             );
 
-            if ($inserted) {
+            if ($known === null) {
                 $linesNew++;
             } else {
                 $linesDuplicate++;
+                // The bank corrected its day (issue #2073). One reference
+                // twice in a file answers with its first line only, or each
+                // import would swing the date between the two. A different
+                // amount is a different payment: older imports took for the
+                // bank's a reference the payer had typed.
+                if (
+                    $known->transactionDate !== $dateStr
+                    && !isset($seen[$line->bankReference])
+                    && abs($known->amount - $line->amount) < 0.005
+                ) {
+                    $from = $this->changeDate($known->id, $dateStr, $fiscalYear);
+                    if ($from !== null) {
+                        $redated[] = ['from' => $from, 'to' => $dateStr, 'amount' => $known->amount];
+                    }
+                }
             }
+            $seen[$line->bankReference] = true;
         }
+
+        $openingAdjustment = $this->adjustTypedOpening($account->id, $bankCode, $redated);
 
         // A balance the file states holds on its own date; a typed one, on
         // the day of the statement's last line.
@@ -375,14 +436,89 @@ class ImportService
             $account->id,
             $bankCode,
             $originalFilename,
-            count($lines),
+            count($lines) + count($unimported),
             $linesNew,
             $linesDuplicate,
             $importedBy,
             uploadId: $uploadId
         );
 
-        return [$account, $statementImportId, $balanceDiscrepancy];
+        return [
+            $account,
+            $statementImportId,
+            $balanceDiscrepancy,
+            $unimported,
+            count($redated),
+            $openingAdjustment,
+        ];
+    }
+
+    /**
+     * The fiscal year follows the new date as it was drawn from the old one
+     * — unless somebody moved the movement to another exercise by hand on
+     * the movements page, which stays their decision, however many times the
+     * date changes. A choice made before the ledger kept track of them shows
+     * by a year that is not the date's, and is kept track of from here on.
+     *
+     * Decided from the row under its lock: two imports of one corrected
+     * file at once would otherwise both move its amount into the balance.
+     *
+     * @return ?string the date it had, null when there was nothing to change
+     */
+    private function changeDate(int $id, string $date, FiscalYear $fiscalYear): ?string
+    {
+        $known = $this->transactionRepository->lockKnown($id);
+        if ($known === null || $known->transactionDate === $date) {
+            return null;
+        }
+
+        $previous = $this->fiscalYearRepository->findForDate($known->transactionDate);
+        $byHand = $known->fiscalYearByHand || ($previous !== null && $previous->id !== $known->fiscalYearId);
+
+        $this->transactionRepository->changeDate(
+            $known->id,
+            $date,
+            $byHand ? $known->fiscalYearId : $fiscalYear->id,
+            $byHand
+        );
+
+        return $known->transactionDate;
+    }
+
+    /**
+     * A balance is the closest checkpoint plus what is dated after it, so a
+     * movement whose date crosses the balance typed at the first import
+     * would leave today's balance, or enter it twice. The typed balance
+     * takes the difference: only the days between the two dates change
+     * (issue #2073, the maintainer's decision). A balance a file states is
+     * the bank's own and never moves: a date crossing one changes today's
+     * balance, which was wrong by that amount.
+     *
+     * @param list<array{from: string, to: string, amount: float}> $redated
+     * @return ?float what was added to it, null when nothing crossed it
+     */
+    private function adjustTypedOpening(int $accountId, string $bankCode, array $redated): ?float
+    {
+        $opening = $redated === [] ? null : $this->checkpointRepository->findTypedOpening($accountId, $bankCode);
+        if ($opening === null || $this->parserFactory->create($bankCode)->statesBalances()) {
+            return null;
+        }
+
+        $adjustment = 0.0;
+        foreach ($redated as ['from' => $from, 'to' => $to, 'amount' => $amount]) {
+            $wasIncluded = $from <= $opening->checkpointDate;
+            $isIncluded = $to <= $opening->checkpointDate;
+            if ($wasIncluded !== $isIncluded) {
+                $adjustment += $isIncluded ? $amount : -$amount;
+            }
+        }
+        $adjustment = round($adjustment, 2);
+        if (abs($adjustment) < 0.005) {
+            return null;
+        }
+        $this->checkpointRepository->adjust($opening->id, $adjustment);
+
+        return $adjustment;
     }
 
     /**
@@ -507,21 +643,27 @@ class ImportService
      * scoute » page, and a one-byte shift in a file produces plausible, wrong
      * dates that would invent a year for the whole site. So a single date
      * outside every scout year refuses the whole file, before any write,
-     * naming the dates found and the year that is missing.
+     * naming the dates found and the year that is missing. A line left out
+     * for want of a reference counts too: its date may be the one a typed
+     * balance is anchored to.
      *
      * @param array<string, Account> $targets
      * @param array<string, StatementLine[]> $linesByIban
+     * @param array<string, list<UnimportedLine>> $unimportedByIban
      * @throws FinanceException
      */
-    private function assertEveryDateHasAScoutYear(array $targets, array $linesByIban): void
-    {
+    private function assertEveryDateHasAScoutYear(
+        array $targets,
+        array $linesByIban,
+        array $unimportedByIban
+    ): void {
         /** @var array<string, array<string, true>> $uncoveredByYear label => Y-m-d set */
         $uncoveredByYear = [];
         foreach (array_keys($targets) as $iban) {
-            foreach ($linesByIban[$iban] as $line) {
-                $date = $line->transactionDate->format('Y-m-d');
+            foreach (self::datesOf($linesByIban[$iban], $unimportedByIban[$iban]) as $transactionDate) {
+                $date = $transactionDate->format('Y-m-d');
                 if ($this->fiscalYearRepository->findForDate($date) === null) {
-                    $uncoveredByYear[ScoutYearService::labelForDate($line->transactionDate)][$date] = true;
+                    $uncoveredByYear[ScoutYearService::labelForDate($transactionDate)][$date] = true;
                 }
             }
         }
@@ -547,6 +689,21 @@ class ImportService
     }
 
     /**
+     * The days an account's lines happened on, those left out included.
+     *
+     * @param StatementLine[] $lines
+     * @param list<UnimportedLine> $unimported
+     * @return list<\DateTimeImmutable>
+     */
+    private static function datesOf(array $lines, array $unimported): array
+    {
+        return array_values(array_filter([
+            ...array_map(static fn (StatementLine $line) => $line->transactionDate, $lines),
+            ...array_map(static fn (UnimportedLine $line) => $line->date, $unimported),
+        ]));
+    }
+
+    /**
      * A line dated in a scout year already out of retention would be
      * deleted by the next monthly purge, after the automatic pass had let
      * it settle whatever it names (issue #2019): the file is refused whole,
@@ -554,12 +711,19 @@ class ImportService
      * as Task\PurgeOldMovementsHandler. Runs after
      * assertEveryDateHasAScoutYear(), so every date has its year.
      *
+     * A line left out counts too: a typed balance may be anchored on its
+     * day, and one that old would shut the account to the next balance.
+     *
      * @param array<string, Account> $targets
      * @param array<string, StatementLine[]> $linesByIban
+     * @param array<string, list<UnimportedLine>> $unimportedByIban
      * @throws FinanceException
      */
-    private function assertEveryDateIsWithinRetention(array $targets, array $linesByIban): void
-    {
+    private function assertEveryDateIsWithinRetention(
+        array $targets,
+        array $linesByIban,
+        array $unimportedByIban
+    ): void {
         // An invalid setting reads as the default, as the purge reads it
         // (which is also the one that says so in the journal).
         $years = MovementRetention::configuredYears(
@@ -569,8 +733,8 @@ class ImportService
 
         $expired = [];
         foreach (array_keys($targets) as $iban) {
-            foreach ($linesByIban[$iban] as $line) {
-                $date = $line->transactionDate->format('Y-m-d');
+            foreach (self::datesOf($linesByIban[$iban], $unimportedByIban[$iban]) as $transactionDate) {
+                $date = $transactionDate->format('Y-m-d');
                 $fiscalYear = $this->fiscalYearRepository->findForDate($date);
                 \assert($fiscalYear !== null);
                 if ($fiscalYear->endDate < $cutoffDate) {

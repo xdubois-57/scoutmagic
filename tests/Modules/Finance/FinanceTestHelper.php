@@ -62,6 +62,7 @@ class FinanceTestHelper
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             account_id INTEGER NOT NULL,
             fiscal_year_id INTEGER NOT NULL,
+            fiscal_year_by_hand INTEGER NOT NULL DEFAULT 0,
             bank_reference TEXT,
             transaction_date TEXT NOT NULL,
             label BLOB NOT NULL,

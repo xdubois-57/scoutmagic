@@ -10,7 +10,7 @@ question: Qu'est-ce qu'un fichier CODA ?
 question: Pourquoi mon solde ne correspond-il pas à celui de la banque ?
 question: Quels relevés ont déjà été importés, et quand ?
 paths: /finance/import, /finance/import/history
-related: finances, recus, import-bancaire-refus
+related: finances, recus, import-bancaire-lignes, import-bancaire-refus
 ---
 
 Les mouvements n'arrivent jamais à la main : ils viennent du fichier
@@ -43,15 +43,15 @@ Si le format n'est pas reconnu, la page le dit et propose alors, seulement
 alors, la liste des formats : choisissez-le et déposez le fichier à nouveau.
 
 La page de résultat détaille, compte par compte, les lignes lues, les
-nouvelles et celles déjà présentes : réimporter un fichier qui recouvre une
-période déjà chargée ne crée **aucun doublon**. Si le solde du fichier ne
+nouvelles et celles déjà présentes : réimporter une période déjà chargée ne
+crée **aucun doublon**. Si le solde du fichier ne
 correspond pas à celui que le site calcule, la page le signale : vérifiez
 qu'aucune période ne manque.
 
 ## Si quelque chose est écarté ou refusé
 
-La page de résultat nomme chaque IBAN mis de côté et chaque refus ; le sujet
-d'aide consacré aux lignes écartées et aux refus explique chacun.
+La page de résultat nomme ce qui est écarté ou refusé ; deux sujets d'aide
+l'expliquent.
 
 ## Après l'import
 

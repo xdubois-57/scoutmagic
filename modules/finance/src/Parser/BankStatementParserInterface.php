@@ -41,6 +41,22 @@ interface BankStatementParserInterface
     public function parse(string $filePath): array;
 
     /**
+     * Whether this format gives the balance of each account it covers. When
+     * it does not, one is typed at an account's first import.
+     */
+    public function statesBalances(): bool;
+
+    /**
+     * The lines parse() leaves out although they are in the file, with the
+     * reason, in the file's order — an EMPTY array for a format that
+     * identifies every line it holds (CODA).
+     *
+     * @return list<UnimportedLine>
+     * @throws FinanceException if the file is unreadable or malformed
+     */
+    public function unimportedLines(string $filePath): array;
+
+    /**
      * The balance each account stands at after the file, keyed by its
      * normalized IBAN, when the format states it — an EMPTY array for a
      * format that does not (the BNP CSV), and then a first import needs one

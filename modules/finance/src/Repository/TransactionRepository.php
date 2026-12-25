@@ -538,8 +538,9 @@ class TransactionRepository
      * Inserts a transaction unless (account_id, bank_reference) already
      * exists — the import deduplication key (module spec follow-up
      * "itération 3": re-importing an overlapping statement range must
-     * silently skip already-known lines). Returns true when a new row was
-     * actually inserted, false when it was a duplicate no-op.
+     * skip already-known lines). Returns null when a new row was inserted,
+     * and the row already there otherwise, untouched: the caller compares
+     * its date with the file's (issue #2073) without a second read.
      * counterpartyName/counterpartyAccount/extraDetails come straight
      * from Parser\StatementLine — whatever the bank export provides. A
      * $categoryId here only ever comes from Service\CategoryRuleEngine::
@@ -557,11 +558,16 @@ class TransactionRepository
         ?string $counterpartyAccount = null,
         ?string $extraDetails = null,
         ?string $structuredCommunication = null
-    ): bool {
-        $stmt = $this->pdo->prepare('SELECT 1 FROM finance_transactions WHERE account_id = ? AND bank_reference = ?');
+    ): ?KnownMovement {
+        $stmt = $this->pdo->prepare(
+            'SELECT id, transaction_date, amount, fiscal_year_id, fiscal_year_by_hand'
+            . ' FROM finance_transactions'
+            . ' WHERE account_id = ? AND bank_reference = ?'
+        );
         $stmt->execute([$accountId, $bankReference]);
-        if ($stmt->fetchColumn() !== false) {
-            return false;
+        $known = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if ($known !== false) {
+            return self::knownMovement($known);
         }
 
         $this->create(
@@ -581,7 +587,53 @@ class TransactionRepository
             Transaction::CATEGORY_SOURCE_AUTO,
             $structuredCommunication
         );
-        return true;
+        return null;
+    }
+
+    /**
+     * The movement insertOrSkip() found, read again under its row lock:
+     * two imports of one corrected file, or a hand changing its fiscal year
+     * meanwhile, each decide from what the other left. Null when it is gone.
+     * Call it inside a transaction.
+     */
+    public function lockKnown(int $id): ?KnownMovement
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT id, transaction_date, amount, fiscal_year_id, fiscal_year_by_hand'
+            . ' FROM finance_transactions WHERE id = ?'
+            . ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE')
+        );
+        $stmt->execute([$id]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        return $row !== false ? self::knownMovement($row) : null;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    private static function knownMovement(array $row): KnownMovement
+    {
+        return new KnownMovement(
+            (int) $row['id'],
+            (string) $row['transaction_date'],
+            (float) $row['amount'],
+            (int) $row['fiscal_year_id'],
+            (bool) $row['fiscal_year_by_hand']
+        );
+    }
+
+    /**
+     * The bank corrected the day of a line already imported (issue #2073):
+     * its date and its fiscal year, nothing else of the row. $byHand
+     * remembers that the year is somebody's choice.
+     */
+    public function changeDate(int $id, string $transactionDate, int $fiscalYearId, bool $byHand): void
+    {
+        $this->pdo->prepare(
+            'UPDATE finance_transactions SET transaction_date = ?, fiscal_year_id = ?, fiscal_year_by_hand = ?'
+            . ' WHERE id = ?'
+        )->execute([$transactionDate, $fiscalYearId, (int) $byHand, $id]);
     }
 
     /**
@@ -590,18 +642,22 @@ class TransactionRepository
      * bank data (module spec follow-up "itération 3"). Always the
      * "manual" path (an admin editing the movement by hand), so
      * category_source follows $categoryId: 'manual' when a category is
-     * being set, NULL alongside a cleared one.
+     * being set, NULL alongside a cleared one. A year that changes is
+     * marked as chosen by hand — before it is written: MySQL reads the
+     * columns already assigned in the same UPDATE.
      */
     public function updateEditableFields(int $id, ?int $categoryId, ?string $comment, int $fiscalYearId): void
     {
         $stmt = $this->pdo->prepare(
-            'UPDATE finance_transactions SET category_id = ?, category_source = ?, comment = ?, fiscal_year_id = ? '
-                . 'WHERE id = ?'
+            'UPDATE finance_transactions SET category_id = ?, category_source = ?, comment = ?, '
+                . 'fiscal_year_by_hand = CASE WHEN fiscal_year_id <> ? THEN 1 ELSE fiscal_year_by_hand END, '
+                . 'fiscal_year_id = ? WHERE id = ?'
         );
         $stmt->execute([
             $categoryId,
             $categoryId !== null ? Transaction::CATEGORY_SOURCE_MANUAL : null,
             $comment !== null ? $this->encryption->encrypt($comment, 'finance_transactions.comment') : null,
+            $fiscalYearId,
             $fiscalYearId,
             $id,
         ]);
@@ -749,6 +805,53 @@ class TransactionRepository
         $stmt = $this->pdo->prepare('DELETE FROM finance_transactions WHERE account_id = ? AND fiscal_year_id = ?');
         $stmt->execute([$accountId, $fiscalYearId]);
         return $stmt->rowCount();
+    }
+
+    /**
+     * The accounts still holding movements imported under a key made up
+     * from the line's text (`bnp-…`), which no import writes any more
+     * (issue #2073) — Task\RemoveFallbackKeyMovementsHandler.
+     *
+     * @return list<int>
+     */
+    public function accountIdsWithFallbackKeys(): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT DISTINCT account_id FROM finance_transactions'
+            . " WHERE source = ? AND bank_reference LIKE 'bnp-%' ORDER BY account_id"
+        );
+        $stmt->execute([Transaction::SOURCE_IMPORT]);
+
+        return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    /**
+     * Those movements of one account, locked in ascending id order — the
+     * same order as lockAccountFiscalYear(), and after the account's
+     * receivables like every other path. SQLite has one writer at a time.
+     *
+     * @return list<int>
+     */
+    public function lockFallbackKeyIds(int $accountId): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT id FROM finance_transactions'
+            . " WHERE account_id = ? AND source = ? AND bank_reference LIKE 'bnp-%' ORDER BY id ASC"
+            . ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE')
+        );
+        $stmt->execute([$accountId, Transaction::SOURCE_IMPORT]);
+
+        return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    /**
+     * Deletes one movement. What points at it — its receipts' joins, their
+     * proposals, its allocations — goes with it by foreign key: a receipt
+     * held by nothing else is a pending one again, its file untouched.
+     */
+    public function delete(int $id): void
+    {
+        $this->pdo->prepare('DELETE FROM finance_transactions WHERE id = ?')->execute([$id]);
     }
 
     /**

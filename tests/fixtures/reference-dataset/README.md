@@ -863,8 +863,12 @@ Cas placés délibérément, un par méthode de `BankStatementBuilder` :
   `StructuredCommunicationService::format()` — la même liste sert à créer les
   créances attendues en IT-06, sinon la page « Contrôle des créances » ne
   réconcilie rien ;
-- une ligne **`Refusé`**, que `BnpParser` ignore : elle n'a jamais eu lieu sur
-  le compte ;
+- une ligne **`Refusé`**, que `BnpParser` n'importe pas : elle n'a jamais eu
+  lieu sur le compte. Le rapport d'import dit combien de lignes portent ce
+  statut ;
+- une ligne **sans `REFERENCE BANQUE`** (45,00 € le 10 avril 2025, dans
+  `2024-2025_unite.csv` seulement), qui n'est pas importée : le rapport la
+  nomme par sa ligne dans le fichier, sa date et son montant ;
 - un montant à **séparateur de milliers** (`1.284,50`) ;
 - un montant en **décimale pointée** (`-35.98`) — lu comme un séparateur de
   milliers, il s'importerait en −3 598,00 € sans la moindre erreur ;
@@ -880,7 +884,8 @@ Cas placés délibérément, un par méthode de `BankStatementBuilder` :
 
 La clé de déduplication est `REFERENCE BANQUE : <chiffres>` dans la colonne
 `Détails`, jamais le `Nº de séquence` — BNP Fortis écrit la même chaîne sur
-toutes les lignes d'un export.
+toutes les lignes d'un export. Il n'y a pas de clé de repli : une ligne sans
+cette référence n'est pas importée.
 
 #### Le fichier CODA
 

@@ -1308,6 +1308,9 @@ function scoutmagicBootstrapScheduler(
         // And the mail already associated whose receipt was never filed,
         // walked once, until a run finds nothing left.
         \Modules\Finance\Task\CatchUpMailReceiptsHandler::bootstrap($schedulerService, $settingService);
+        // Once, then never again: the movements imported under a key no
+        // import writes any more (issue #2073).
+        \Modules\Finance\Task\RemoveFallbackKeyMovementsHandler::bootstrap($schedulerService, $settingService);
         // The three chains that used to be armed by « Configuration >
         // Finances » alone (issue #1445), a superadmin page a unit may
         // never open: the nightly reconciliation FamilyPaymentService

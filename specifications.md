@@ -4343,6 +4343,12 @@ Les lignes d'un IBAN sont écartées — rien n'est écrit pour elles — quand 
 - plusieurs comptes actifs portent cet IBAN (aucun n'est choisi au hasard) — un compte actif l'emporte en revanche sur un compte archivé de même IBAN ;
 - le compte est hors de portée de celui qui importe (rôle minimum du compte, règle du trésorier de section, §28). Le rapport le dit sans en dire davantage sur ce compte.
 
+**Une ligne BNP n'a qu'un identifiant : la « REFERENCE BANQUE » que la banque écrit dans « Détails »** (issue #2073). Celle qu'un payeur tape dans sa communication n'en est pas une. Une ligne qui n'en a pas n'est **pas importée** : aucune clé n'est fabriquée à partir de son texte, qui confondrait deux paiements au même libellé. Les autres lignes du fichier entrent normalement et le rapport nomme chaque ligne ignorée (§48.5). Une ligne dont le « Statut » n'est ni vide ni « Accepté » n'a pas eu lieu sur le compte : elle n'est pas importée non plus, et le rapport en donne le nombre par statut. Le CODA n'est pas concerné.
+
+**Une ligne déjà connue prend la date du fichier** quand elle diffère de la date enregistrée, et l'année scoute correspondante — sauf si quelqu'un a déplacé ce mouvement à la main vers un autre exercice. Rien d'autre ne change : ni le libellé, ni le montant, ni la catégorie, ni les reçus, ni les rapprochements. Si la nouvelle date passe de l'autre côté du solde saisi au premier import, ce solde est ajusté du montant de la ligne : le solde actuel ne bouge pas, seuls changent ceux entre les deux dates. Un solde donné par la banque (CODA) n'est jamais ajusté : une date qui passe de l'autre côté d'un tel solde change donc le solde actuel, qui était faux de ce montant. Une ligne de même référence mais d'un autre montant est un autre paiement : elle est ignorée, sans changer la date. En pratique la règle vaut pour le CSV BNP : la clé d'une ligne CODA contient sa date comptable, donc une date corrigée y donne une ligne nouvelle, à côté de l'ancienne.
+
+À la mise à jour qui a introduit cette règle, les mouvements importés auparavant sous une clé fabriquée sont supprimés une fois, par une tâche planifiée : leurs reçus retournent parmi les reçus en attente, fichier intact, et les soldes se recalculent.
+
 ### 48.3 Tout ou rien
 
 Une seule transaction couvre le fichier entier, sur tous ses comptes. Le fichier est refusé en entier, avant toute écriture, quand :
@@ -4362,7 +4368,7 @@ Aucun message d'erreur ne contient de montant, d'IBAN de contrepartie ni de nom 
 
 ### 48.5 Le rapport de fin
 
-Pas de récapitulatif à valider avant écriture : un rapport après coup. Par compte, les lignes lues, nouvelles et déjà présentes (réimporter une période déjà chargée ne crée aucun doublon), et l'écart de solde s'il y en a un. Puis chaque IBAN écarté, son nombre de lignes et la raison — avec, pour un compte inconnu, la marche à suivre : l'ajouter avec son IBAN dans Configuration › Comptes, puis réimporter le même fichier.
+Pas de récapitulatif à valider avant écriture : un rapport après coup. Par compte, les lignes lues, nouvelles et déjà présentes (réimporter une période déjà chargée ne crée aucun doublon), et l'écart de solde s'il y en a un. Une ligne sans « REFERENCE BANQUE » y est nommée par son numéro dans le fichier, sa date et son montant, avec le conseil de réexporter le fichier ; un relevé dont aucune ligne n'en porte est annoncé comme tel, pas comme déjà importé. Réimporter le même fichier redonne le même avertissement et n'écrit rien. Le rapport dit aussi combien de lignes déjà présentes ont changé de date, et l'ajustement du solde saisi s'il y en a un. Puis chaque IBAN écarté, son nombre de lignes et la raison — avec, pour un compte inconnu, la marche à suivre : l'ajouter avec son IBAN dans Configuration › Comptes, puis réimporter le même fichier.
 
 Les lignes d'un même fichier gardent le lien entre elles : une ligne de suivi par compte, reliées par un identifiant de dépôt commun.
 
@@ -4376,7 +4382,7 @@ Les lignes d'un même fichier gardent le lien entre elles : une ligne de suivi p
 
 Un parent dit « j'ai payé le 3 » : le support doit pouvoir lire si un relevé couvrant le 3 a été importé, par qui, ce qu'il a écarté, et qui a touché aux imputations depuis. Le journal (module `finance`, chaque ligne au nom du compte qui agit) écrit :
 
-- **un import réussi** (`statement_imported`, info) : l'identifiant de dépôt, les comptes alimentés, le nombre de lignes nouvelles et déjà présentes, et les comptes écartés **comptés par raison** ;
+- **un import réussi** (`statement_imported`, info) : l'identifiant de dépôt, les comptes alimentés, le nombre de lignes nouvelles et déjà présentes, les comptes écartés **comptés par raison**, et par compte le nombre de lignes ignorées sans référence et de lignes au statut autre que « Accepté », et de lignes déjà présentes dont la date a changé ;
 - **un import refusé** (`statement_import_refused`, avertissement) : la raison seule, parmi un ensemble fermé — format non reconnu, fichier invalide, date hors année scoute, solde après relevé manquant, solde saisi à tort ;
 - **une étape après l'import qui a échoué** (`statement_import_followup_failed`, erreur) : l'import, le compte, l'étape et la classe de l'erreur ;
 - **chaque geste sur une imputation** (`allocation_changed`, info) : rattacher, répartir, détacher, abandonner, marquer à rembourser, imputer un trop-perçu ailleurs, déclarer sans créance — le mouvement, la créance et le montant en centimes. Un geste refusé n'écrit rien ;

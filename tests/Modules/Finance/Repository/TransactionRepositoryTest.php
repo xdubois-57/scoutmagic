@@ -74,10 +74,11 @@ class TransactionRepositoryTest extends TestCase
     public function testInsertOrSkipInsertsNewAndSkipsDuplicate(): void
     {
         $inserted = $this->repository->insertOrSkip($this->accountId, $this->fiscalYearId, 'REF002', '2026-10-01', 'A', -5.0, null);
-        $this->assertTrue($inserted);
+        $this->assertNull($inserted);
 
         $insertedAgain = $this->repository->insertOrSkip($this->accountId, $this->fiscalYearId, 'REF002', '2026-10-01', 'A', -5.0, null);
-        $this->assertFalse($insertedAgain);
+        $this->assertSame('2026-10-01', $insertedAgain?->transactionDate);
+        $this->assertSame(-5.0, $insertedAgain->amount);
 
         $this->assertCount(1, $this->repository->findByAccountId($this->accountId));
     }

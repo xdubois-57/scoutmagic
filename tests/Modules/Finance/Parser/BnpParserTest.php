@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Modules\Finance\Parser;
 
 use Modules\Finance\Parser\BnpParser;
+use Modules\Finance\Parser\UnimportedLine;
 use Modules\Finance\Api\FinanceException;
 use PHPUnit\Framework\TestCase;
 
@@ -288,9 +289,9 @@ class BnpParserTest extends TestCase
      * On a row where the bank wrote no reference, the only one in
      * « Détails » is the payer's: it must not become the key, or a payer
      * repeating a reference already on the account is set aside as a
-     * duplicate. The row falls back to its own hash.
+     * duplicate. The row has no reference, and is handed back unimported.
      */
-    public function testAReferenceOnlyThePayerWroteFallsBackToTheRowsHash(): void
+    public function testAReferenceOnlyThePayerWroteLeavesTheLineOut(): void
     {
         $path = $this->writeCsv([
             ['2026-', '02/12/2026', '02/12/2026', '150,00', 'EUR', 'BE00000000000001', 'Virement', '', 'Payeur',
@@ -299,10 +300,71 @@ class BnpParserTest extends TestCase
              'Accepté', ''],
         ]);
 
-        $reference = (new BnpParser())->parse($path)[0]->bankReference;
+        $this->assertSame([], (new BnpParser())->parse($path));
+        $this->assertCount(1, (new BnpParser())->unimportedLines($path));
 
-        $this->assertNotSame('2612010000001', $reference);
-        $this->assertStringStartsWith('bnp-', $reference);
+        unlink($path);
+    }
+
+    /**
+     * Two payments the bank gave no reference, with the same text: neither is
+     * imported under a key made up from it, and both are named (#2073).
+     */
+    public function testLinesWithoutReferenceAreHandedBackWithTheirLineDateAndAmount(): void
+    {
+        $noReference = ['2026-', '02/12/2026', '02/12/2026', '95,00', 'EUR', 'BE00 0000 0000 0001', 'Virement', '',
+            'Payeur', 'COTISATION', 'VIREMENT COMMUNICATION : COTISATION', 'Accepté', ''];
+        $path = $this->writeCsv([
+            $noReference,
+            ['2026-', '03/12/2026', '03/12/2026', '10,00', 'EUR', 'BE00000000000001', 'Virement', '', '', 'A',
+             'REFERENCE BANQUE : 1', 'Accepté', ''],
+            $noReference,
+        ]);
+        $parser = new BnpParser();
+
+        $this->assertSame(['1'], array_column($parser->parse($path), 'bankReference'));
+        $unimported = $parser->unimportedLines($path);
+        $this->assertSame([2, 4], array_column($unimported, 'line'));
+        foreach ($unimported as $line) {
+            $this->assertSame(UnimportedLine::REASON_NO_REFERENCE, $line->reason);
+            $this->assertSame('BE00000000000001', $line->accountIban);
+            $this->assertSame('2026-12-02', $line->date?->format('Y-m-d'));
+            $this->assertSame(95.0, $line->amount);
+            $this->assertNull($line->status);
+        }
+
+        unlink($path);
+    }
+
+    /** What the bank refused is counted by its status, and never read. */
+    public function testALineTheBankRefusedIsHandedBackWithItsStatusOnly(): void
+    {
+        $path = $this->writeCsv([
+            ['2026-', 'illisible', '', 'illisible', 'EUR', 'BE00000000000001', 'Virement', '', '', 'A',
+             'sans référence', 'Refusé', 'Fonds insuffisants'],
+        ]);
+
+        $this->assertSame([], (new BnpParser())->parse($path));
+        $unimported = (new BnpParser())->unimportedLines($path);
+        $this->assertCount(1, $unimported);
+        $this->assertSame(UnimportedLine::REASON_STATUS, $unimported[0]->reason);
+        $this->assertSame('Refusé', $unimported[0]->status);
+        $this->assertNull($unimported[0]->date);
+        $this->assertNull($unimported[0]->amount);
+
+        unlink($path);
+    }
+
+    /** A line of the day: no sequence number, but its reference (#2073). */
+    public function testALineWithoutSequenceNumberKeepsTheBanksReference(): void
+    {
+        $path = $this->writeCsv([
+            ['2026-', '02/12/2026', '01/12/2026', '95,00', 'EUR', 'BE00000000000001', 'Virement', '', 'Payeur', 'A',
+             'VIREMENT EXECUTE LE 01/12 REFERENCE BANQUE : 2612010000000042 DATE VALEUR : 01/12/2026', 'Accepté', ''],
+        ]);
+
+        $this->assertSame('2612010000000042', (new BnpParser())->parse($path)[0]->bankReference);
+        $this->assertSame([], (new BnpParser())->unimportedLines($path));
 
         unlink($path);
     }
@@ -411,6 +473,23 @@ class BnpParserTest extends TestCase
             $this->fail($executionDate . ' / ' . $valueDate . ' must refuse the file.');
         } catch (FinanceException $e) {
             $this->assertSame('Date invalide dans le relevé BNP (ligne 3).', $e->getMessage());
+        } finally {
+            unlink($path);
+        }
+    }
+
+    public function testAnImpossibleValueDateRefusesTheFileEvenWithoutAReference(): void
+    {
+        $path = $this->writeCsv([
+            ['2026-', '01/09/2026', '31/09/2026', '10,00', 'EUR', 'BE00000000000001', 'Virement', '', '', 'Bon',
+             'VIREMENT', 'Accepté', ''],
+        ]);
+
+        try {
+            (new BnpParser())->unimportedLines($path);
+            $this->fail('An impossible value date must refuse the file.');
+        } catch (FinanceException $e) {
+            $this->assertSame('Date invalide dans le relevé BNP (ligne 2).', $e->getMessage());
         } finally {
             unlink($path);
         }
