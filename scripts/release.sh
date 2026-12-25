@@ -368,7 +368,7 @@ PRODUCTION_URL="https://www.scoutmagic.be"
 # RELEASE_VERDICT_SECONDS apart (default 60 x 30 s = 30 min). Sized to the
 # cut job's headroom, not to the worst outage imaginable: the job is capped
 # at 180 minutes by release-cut.yml, the gates and the wait for release.yml
-# take up to ~100 of them, and a budget that outlasts the cap would see the
+# take up to ~130 of them, and a budget that outlasts the cap would see the
 # job killed mid-loop, before the refusal below could say anything.
 # ---------------------------------------------------------------
 release_run_conclusion() {
