@@ -955,6 +955,11 @@ expect "a <video${VT}>x<audio>${M}</audio> b" "a <video${VT}>x<audio>y</video>SE
 expect "a <video>${M}" "a <video>x</video ${NBSP}><audio>z</video>SECRET</audio>"
 expect "a <video>${M}" 'a <video>x</video y><audio>z</video>SECRET</audio>'
 expect "a <rp>${M}" "a <rp>x</ruby ${NBSP}><video>y</rp>SECRET</video>"
+# A hidden element opened inside another: the browser keeps what follows inside
+# one of them, whichever end comes first.
+expect "a <video>${M}" 'a <video>x<audio>y</audio></video>SECRET'
+expect "a <video>${M}" 'a <video>x<video>y</video>SECRET'
+expect "a <audio>${M}" 'a <audio>x<audio>y</audio>SECRET'
 # `</sub` with a non-breaking space closes nothing: it cannot reset the count
 # of the nested levels, which stay reduced to the outermost one.
 expect "a <sub></sub${NBSP}></sub${NBSP}>tiny" "a <sub></sub${NBSP}><sub></sub${NBSP}><sub><sub>tiny"
