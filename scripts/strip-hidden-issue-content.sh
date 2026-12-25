@@ -291,6 +291,8 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # the rest of the sentence for attributes.
         my $autolink = qr/[A-Za-z][A-Za-z0-9+.\-]{1,31}:[^ \t\r\n<>]*+>|[^ \t\r\n<>@:\/="\x27]++@[A-Za-z0-9.\-]++>/;
         my $anyname  = qr/(?!$autolink)(?:(?<=\x60<)[A-Za-z][^ \t\n\f\r\/><\x60]*+|(?<!\x60<)[A-Za-z][^ \t\n\f\r\/><]*+)/;
+        # The name of a closing tag, read the same way after `</`.
+        my $endname  = qr/(?:(?<=\x60<\/)[A-Za-z][^ \t\n\f\r\/><\x60]*+|(?<!\x60<\/)[A-Za-z][^ \t\n\f\r\/><]*+)/;
         # attributes_of <the text between the tag name and its `>`> →
         # a list of [name, value or undef], names as written.
         my $attributes_of = sub {
@@ -842,11 +844,11 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             }
             return 0;
         };
-        # A tag of another name is matched too and left as it is, for the rule
-        # that removes all its attributes further down: read whole, so that
-        # nothing written in one of its quoted values is rewritten, which could
-        # take the closing quote with it.
-        s{<(?:($known)$named($attrs)|$anyname$named$attrs)>}{
+        # A tag of another name, and a closing tag, are matched too and left as
+        # they are, for the rule that removes all their attributes further down:
+        # read whole, so that nothing written in one of their quoted values is
+        # rewritten, which could take the closing quote with it.
+        s{<(?:($known)$named($attrs)|(?:$anyname|\/$endname)$named$attrs)>}{
             my ($all, $tag, $text) = ($&, $1, $2);
             my @found = defined $tag ? $attributes_of->($text) : ();
             # Only the first of a repeated name is read by HTML: the others are
@@ -949,16 +951,15 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # brackets (`[x]: <a b c>`) is read as one first. A tag GitHub does
         # not render is removed by its sanitizer, whatever it
         # carries: its attributes show nowhere, so none survives, whatever its
-        # name; `<https://…>` and `<me@example.org>` are autolinks.
-        s{<(?!(?:$known)$named)($anyname)$named($attrs)>}{
-            my ($all, $tag, $text) = ($&, $1, $2);
+        # name; `<https://…>` and `<me@example.org>` are autolinks. A closing
+        # tag shows nothing either and HTML discards whatever it carries
+        # (`</div title="x">`). One pass for both: read apart, a tag written in
+        # a quoted value of a closing tag was rewritten first, and its closing
+        # quote went with it (the reviewer of #2089).
+        s{<(?:(?!(?:$known)$named)($anyname)$named($attrs)|(\/$endname)$named($attrs))>}{
+            my $all = $&;
+            my ($tag, $text) = defined $1 ? ($1, $2) : ($3, $4);
             $attributes_of->($text) ? $m . "<$tag>" : $all
-        }gie;
-        # A closing tag shows nothing and HTML discards whatever it carries
-        # (`</div title="x">`), so no attribute on one is worth keeping.
-        s{</((?:(?<=\x60<\/)[A-Za-z][^ \t\n\f\r\/><\x60]*+|(?<!\x60<\/)[A-Za-z][^ \t\n\f\r\/><]*+))$named($attrs)>}{
-            my ($all, $tag, $text) = ($&, $1, $2);
-            $attributes_of->($text) ? $m . "</$tag>" : $all
         }gie;
     }
     # The marker ends in `]`: right before a `(` it would be the text of a

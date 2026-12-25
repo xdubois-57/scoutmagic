@@ -1003,6 +1003,13 @@ for inside in '**a<rt>SECRET**</rp>' '`<rt>` SECRET</rp>' '[a<rt>SECRET](u)</rp>
     expect "a <ruby><rp>${M}</rp>" "a <ruby><rp>${inside}"
 done
 expect "<ruby>漢 ji (a)<rp>${M}<rt>kan</rt></ruby>" '<ruby>漢 ji (a)<rp>texte, ici.<rt>kan</rt></ruby>'
+# A tag written in a quoted value of a closing tag is part of that value: it
+# is not rewritten on its own, which took the closing quote with it (the
+# reviewer of #2089).
+for inner in a_b b zz; do
+    expect $'<div>\n'"${M}</span>x"$'\n</div>' $'<div>\n</span t="<b>SECRET>k<'"$inner"$' t="k">x\n</div>'
+    expect $'<div>\n'"${M}</span>x"$'\n</div>' $'<div>\n</span t=\x27<b>SECRET>k<'"$inner"$' t=\x27k\x27>x\n</div>'
+done
 # A quoted value nobody closes: in an HTML block, the browser shows nothing
 # after its tag.
 for quoted in '<span title="x>SECRET' "<span title='x>SECRET" '<a href = "x>SECRET' '</p title="x>SECRET' '<x y="1" z="SECRET'; do
