@@ -1448,7 +1448,7 @@ class ImportServiceTest extends TestCase
             $this->assertSame([$this->account->id => 2], $line['context']['lines_without_reference']);
             $this->assertSame([$this->account->id => 3], $line['context']['lines_refused_status']);
             $this->assertStringNotContainsString('2026-10-05', $line['raw']);
-            $this->assertStringNotContainsString('95', $line['raw']);
+            $this->assertStringNotContainsString('95', self::rawWithoutImportId($line));
             $this->assertStringNotContainsString('Refus', $line['raw']);
         }
     }
@@ -1586,7 +1586,7 @@ class ImportServiceTest extends TestCase
         $this->assertSame(1095.0, $this->balanceAt('2026-10-02'));
         $last = $this->journalLines('statement_imported')[2];
         $this->assertSame([$this->account->id], $last['context']['opening_balance_adjusted']);
-        $this->assertStringNotContainsString('95', $last['raw']);
+        $this->assertStringNotContainsString('95', self::rawWithoutImportId($last));
 
         $this->assertNull($this->import(null)->accounts[0]->openingAdjustment, 'the same file again');
 
@@ -1611,6 +1611,16 @@ class ImportServiceTest extends TestCase
         $this->assertSame(1, $outcome->linesRedated);
         $this->assertNull($outcome->openingAdjustment);
         $this->assertSame(1000.0, $this->checkpointRepository->findByAccountId($this->account->id)[0]->balance);
+    }
+
+    /**
+     * The import id is random hexadecimal: it holds any two digits one day.
+     *
+     * @param array<string, mixed> $line of journalLines()
+     */
+    private static function rawWithoutImportId(array $line): string
+    {
+        return str_replace((string) $line['context']['import_id'], '', (string) $line['raw']);
     }
 
     private function balanceAt(string $date): ?float
