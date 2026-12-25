@@ -121,6 +121,64 @@ class TransactionRepository
     }
 
     /**
+     * The movements of these accounts of exactly this SIGNED amount, in
+     * cents, dated from $fromDate to $toDate inclusive (`Y-m-d`), oldest
+     * first — what a line of a former site's export is looked for among
+     * (Service\MovementNoteImportService, issue #2074). Filtered in SQL on
+     * the columns kept in the clear, so only movements of that very amount
+     * are decrypted.
+     *
+     * @param list<int> $accountIds
+     * @return Transaction[]
+     */
+    public function findByAccountsAmountBetween(
+        array $accountIds,
+        int $amountCents,
+        string $fromDate,
+        string $toDate
+    ): array {
+        if ($accountIds === []) {
+            return [];
+        }
+
+        $placeholders = implode(',', array_fill(0, count($accountIds), '?'));
+        $stmt = $this->pdo->prepare(
+            "SELECT * FROM finance_transactions WHERE account_id IN ({$placeholders}) AND amount = ? "
+                . 'AND transaction_date >= ? AND transaction_date <= ? ORDER BY transaction_date ASC, id ASC'
+        );
+        $absolute = abs($amountCents);
+        $stmt->execute([
+            ...$accountIds,
+            // The DECIMAL column compared with the decimal spelling of the
+            // cents, never with a float PHP computed.
+            sprintf('%s%d.%02d', $amountCents < 0 ? '-' : '', intdiv($absolute, 100), $absolute % 100),
+            $fromDate,
+            $toDate,
+        ]);
+        return array_map([$this, 'hydrate'], $stmt->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    /**
+     * A former site's category and comment on one movement (issue #2074):
+     * what is given is written, what is null is kept. The category counts as
+     * a manual choice, like one picked on the movements page, so neither a
+     * rule, the AI nor a receivable changes it afterwards.
+     */
+    public function applyImportedNotes(int $id, ?int $categoryId, ?string $comment): void
+    {
+        if ($categoryId !== null) {
+            $stmt = $this->pdo->prepare(
+                'UPDATE finance_transactions SET category_id = ?, category_source = ? WHERE id = ?'
+            );
+            $stmt->execute([$categoryId, Transaction::CATEGORY_SOURCE_MANUAL, $id]);
+        }
+        if ($comment !== null) {
+            $stmt = $this->pdo->prepare('UPDATE finance_transactions SET comment = ? WHERE id = ?');
+            $stmt->execute([$this->encryption->encrypt($comment, 'finance_transactions.comment'), $id]);
+        }
+    }
+
+    /**
      * Holds one movement's row until the transaction open on this
      * connection ends (`SELECT … FOR UPDATE`), so two decisions about the
      * same movement — a refund for two different receivables, one credit

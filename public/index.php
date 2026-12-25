@@ -9850,6 +9850,7 @@ $financeExpectedReceivableForOthers = null;
 $financeSepaQrCodeForOthers = null;
 $financeStatementStatusForOthers = null;
 $financeAccountForOthers = null;
+$financeMovementNoteImportForOthers = null;
 
 // One-time stamp of the campaign workbooks stored before they had an owner
 // (issue #1111) — OUTSIDE the finance block on purpose: see
@@ -10361,6 +10362,13 @@ if ($isEnabled('finance')) {
         new \Modules\Finance\Service\ReceivableQrTokenService($encryptionService)
     );
     $financeSepaQrCodeForOthers = new \Modules\Finance\Service\SepaQrCodeService();
+    $financeMovementNoteImportForOthers = new \Modules\Finance\Service\MovementNoteImportService(
+        $financeAccountRepo,
+        $financeTransactionRepo,
+        $financeCategoryRepo,
+        $encryptionService,
+        $journalService
+    );
     $financeAccountForOthers = new \Modules\Finance\Service\FinanceAccountService(
         $financeAccountRepo,
         $financeCategoryRepo,
@@ -15205,6 +15213,9 @@ if ($isEnabled('data_migration')) {
         $massMailHistoryImportForOthers ?? null,
         $memberRepo,
         new \Core\Security\HtmlSanitizer()
+    ));
+    $dataMigrationImporters->add(new \Modules\DataMigration\Importer\FinanceMovementNotesImporter(
+        $financeMovementNoteImportForOthers ?? null
     ));
     $dataMigrationImporters->add(new \Modules\DataMigration\Importer\MemberPhotosImporter(
         $memberRepo,

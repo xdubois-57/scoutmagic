@@ -16,7 +16,7 @@
 {% endif %}
 
 {% if importer.is_form %}
-    <form method="post" action="{{ urls.source }}" class="card mb-3" data-submit-lock>
+    <form method="post" action="{{ urls.source }}" class="card mb-3" enctype="multipart/form-data" data-submit-lock>
         {{ csrf_field()|raw }}
         <div class="card-body">
             {% include source_form.template with source_form.context %}
