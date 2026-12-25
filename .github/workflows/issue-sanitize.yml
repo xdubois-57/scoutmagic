@@ -14,6 +14,9 @@
 # bidirectional controls — and every hidden run is replaced with a VISIBLE
 # « ⚠️ [contenu caché retiré automatiquement] », so the removal is seen.
 #
+# TIME. The filter has 30 seconds per text (issue #2075). A text it cannot
+# finish is left as it is, named in a red run: a person has to look at it.
+#
 # WHAT A BOT'S TEXT KEEPS: this repository's own markers. Its workflows
 # write HTML comments on purpose and search for them later (external-source
 # markers and fingerprints, the « fixed » notice); a bot's text keeps

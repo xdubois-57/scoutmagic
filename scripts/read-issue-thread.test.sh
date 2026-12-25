@@ -346,6 +346,30 @@ code="$(GH_FAIL_PATH="${repo}/issues/10/comments" run 10)"
 [[ "${code}" != 0 && "${code}" != 3 ]] || fail "a failed comment listing must fail the read, got ${code}"
 [[ ! -s "${tmp}/out" ]] || fail "nothing may be printed when the listing fails: $(cat "${tmp}/out")"
 
+# Issue #2075: a filter that never returns, then one that crashes: nothing
+# is printed, not even the texts already filtered, and stderr names the text.
+# The fake one does so on a text holding PIEGE only.
+stuck="${tmp}/stuck"
+mkdir -p "${stuck}"
+cp "${root}/scripts/read-issue-thread.sh" "${stuck}/"
+for how in 'sleep 60' 'exit 7'; do
+  printf 'text="$(cat)"\nprintf "%%s" "${text}"\nif [[ "${text}" == *PIEGE* ]]; then %s; fi\n' "${how}" >"${stuck}/strip-hidden-issue-content.sh"
+  for label in 'title of issue #24' 'issue #24' 'comment 240'; do
+    reset
+    title=t body=b comment=c
+    case "${label}" in title*) title=PIEGE ;; issue*) body=PIEGE ;; *) comment=PIEGE ;; esac
+    fixture "${repo}/issues/24" "$(jq -n --arg t "${title}" --arg b "${body}" '{title:$t,state:"open",user:{login:"chef",type:"User"},created_at:"",body:$b}')"
+    fixture "${repo}/issues/24/comments" "$(jq -n --arg c "${comment}" '[{id:240,user:{login:"chef",type:"User"},author_association:"OWNER",created_at:"",body:$c}]')"
+    code=0
+    PATH="${tmp}:${PATH}" GH_TOKEN=x GITHUB_REPOSITORY=xdubois-57/scoutmagic GH_FIXTURES="${tmp}/fixtures" FILTER_SECONDS=1 \
+      timeout 30 bash "${stuck}/read-issue-thread.sh" 24 >"${tmp}/out" 2>"${tmp}/err" || code=$?
+    [[ "${code}" == 1 ]] || fail "a filter that does not finish (${how}) must fail the read with 1, got ${code}"
+    [[ ! -s "${tmp}/out" ]] || fail "nothing may be printed when the filter does not finish: $(cat "${tmp}/out")"
+    grep -qF "FILTER-FAILED: ${label}: " "${tmp}/err" || fail "stderr must name ${label}: $(cat "${tmp}/err")"
+    if grep -q PIEGE "${tmp}/err"; then fail "the text reached stderr: $(cat "${tmp}/err")"; fi
+  done
+done
+
 # Not a number: refused before any call.
 [[ "$(run '7; rm -rf /')" == 2 ]] || fail "a non-numeric issue must be refused"
 

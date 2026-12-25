@@ -135,6 +135,10 @@ jobs:
             # skipped. Red, so it cannot pass unseen; the thread above is
             # the filtered one.
             echo "::error title=Hidden content removed::$(tr '\n' ' ' < "${err}")"
+          elif grep -q '^FILTER-FAILED: ' "${err}"; then
+            # Nothing was printed (issue #2075): the annotation names the text
+            # for a session that cannot open the log. Labels only, no text.
+            echo "::error title=Issue thread not readable::$(grep '^FILTER-FAILED: ' "${err}" | tr '\n' ' ')"
           fi
           exit "${status}"
 

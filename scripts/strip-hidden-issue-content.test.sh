@@ -824,6 +824,91 @@ expect '$a \kern 1em b$' '$a \kern 1em b$'
 expect '$a\hspace{1em}b$' '$a\hspace{1em}b$'
 expect '$\mathbb{R}$ et $\hbar$' '$\mathbb{R}$ et $\hbar$'
 
+# Issue #2075: a hundred bytes held the filter for minutes. A tag was read
+# whole or character by character, so n of them with no end to find were read
+# 2^n ways. Each case below runs under a limit an exponential one cannot meet.
+repeat() { python3 -c 'import sys; sys.stdout.write(sys.argv[1] * int(sys.argv[2]))' "$@"; }
+quick() { # quick <wanted> <input>
+  local wanted="$1" input="$2" got
+  got="$(timeout 10 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"${input}")" \
+    || fail "took too long (or failed): $(printf '%.60s' "${input}")…"
+  [[ "${got}" == "${wanted}" ]] || fail "wanted [${wanted}], got [$(printf '%.200s' "${got}")]"
+}
+for count in 28 2000; do
+  for name in video audio; do
+    for tag in '</b>' '</rp>' '</img>' '<b>' '<b title="</video>">' "<b title='</audio>'>"; do
+      quick "<${name}>${M}" "<${name}>$(repeat "${tag}" "${count}")x"
+    done
+  done
+  quick "<rp>${M}" "<rp>$(repeat '</b>' "${count}")x"
+done
+# An end that does exist is still the one found, past other closing tags and
+# a quoted imitation of it.
+quick "<video>${M}</video> visible" '<video></b></rp><i title="</video>">x</i></video> visible'
+quick "<audio>${M}</audio> visible" '<audio></video>x</audio> visible'
+# The piles that cost the square of their size, at GitHub's limit: empty links
+# never closed, bare `<`, folded blocks.
+for piece in '[](' '[](x' '<' '<!'; do
+  pile="$(repeat "${piece}" $(( 65536 / ${#piece} )))"
+  timeout 10 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"${pile}" >/dev/null \
+    || fail "a pile of [${piece}] took too long (or failed)"
+done
+timeout 30 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"$(repeat '<details>' 7000)" >/dev/null \
+  || fail "a pile of folded blocks took too long (or failed)"
+# The warning is written once, however far the block is indented: one already
+# there is seen past the whole indentation, so a second pass changes nothing.
+for count in 0 200 221 240 255 256 257 300 600; do
+  for lead in ' ' '>'; do
+    folded="a"$'\n'"$(repeat "${lead}" "${count}")<details>x</details>"
+    once="$(timeout 10 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"${folded}")" || fail "an indented block failed"
+    [[ "$(grep -o 'bloc replié' <<<"${once}" | wc -l)" == 1 ]] || fail "a block behind ${count} [${lead}] must be warned about once"
+    quick "${once}" "${once}"
+  done
+done
+# Ten times the tags, ten times the time at most (the start of the program is
+# taken off neither, which only makes the test more lenient on the first).
+millis() { # millis <number of tags>
+  local tags="$1" from
+  repeat '</b>' "${tags}" >"${pile_file}"
+  from="$(date +%s%N)"
+  { printf '<video>'; cat "${pile_file}"; } | timeout 30 bash "${root}/scripts/strip-hidden-issue-content.sh" >"${out_file}" || return 1
+  # Fast because a rule was given up is no success: the text must be hidden.
+  [[ "$(cat "${out_file}")" == "<video>${M}" ]] || return 1
+  echo $(( ($(date +%s%N) - from) / 1000000 + 1 ))
+}
+pile_file="$(mktemp)"
+out_file="$(mktemp)"
+previous=""
+for count in 1000 10000 100000; do
+  took="$(millis "${count}")" || fail "${count} closing tags after <video> took too long, or were not hidden"
+  [[ -z "${previous}" ]] || (( took <= previous * 10 + 500 )) || fail "${count} tags took ${took} ms, a tenth of them ${previous} ms"
+  previous="${took}"
+done
+rm -f "${pile_file}" "${out_file}"
+# A destination nests 32 parentheses deep, GitHub's own limit: deeper, the
+# text is no link, and shows.
+deep_open="$(repeat '(' 31)"; deep_close="$(repeat ')' 31)"
+quick "a ${M} b" "a [](x${deep_open}y${deep_close}) b"
+deeper_open="$(repeat '(' 33)"; deeper_close="$(repeat ')' 33)"
+quick "a [](x${deeper_open}y${deeper_close}) b" "a [](x${deeper_open}y${deeper_close}) b"
+# In angle brackets or in a title a parenthesis is a character like any other:
+# still a link at any depth, and nobody sees what it carries.
+quick "a ${M} b" "a [](<x${deeper_open} secret ${deeper_close}>) b"
+quick "a ${M} b" "a [](<x${deeper_open} secret> 'title') b"
+quick "a ${M} b" "a [<wbr>](<x${deeper_open} secret ${deeper_close}>) b"
+quick "a ${M} b" "a [<wbr>](x \"${deeper_open} secret\") b"
+# A blank line ends the paragraph, so this is no link, and it shows.
+quick $'a [](b(c)\n\n) d' $'a [](b(c)\n\n) d'
+# What cost the cube of its size in <rp> (six thousand bytes held the filter
+# for thirty seconds), the square in a repeated video, and a pile of spaces.
+quick "<rp>${M}" "$(repeat "<rp><x a='" 2000)>$(repeat '<x ' 13000)"
+quick "$(repeat "<video>${M}</video>" 4096)" "$(repeat '<video>x</video>' 4096)"
+quick "[]($(repeat ' ' 65000)x" "[]($(repeat ' ' 65000)x"
+# The text is read on an ASCII copy and cut in the original: accents and
+# Unicode spaces before, in and after an element change nothing.
+quick "é🙂 <video>${M}</video> é <rp>（</rp> ü <audio>${M}</audio> ñ" \
+  "é🙂 <video>é</video> é <rp>（</rp> ü <audio>ü é</audio> ñ"
+
 # Legitimate text is left exactly as it is.
 expect 'Le bouton <b>Envoyer</b> ne répond pas' 'Le bouton <b>Envoyer</b> ne répond pas'
 expect 'Quand `a < b` et `b > c`' 'Quand `a < b` et `b > c`'

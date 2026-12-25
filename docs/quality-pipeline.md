@@ -447,7 +447,10 @@ nothing when nothing was hidden, which is also what keeps its own `edited`
 event from looping. It holds `issues: write` alone and runs two scripts read
 from `main` (`scripts/strip-hidden-issue-content.sh`, the filter, and
 `scripts/sanitize-issue-thread.sh`), each tested offline by its `.test.sh`
-through `tests/Security/BacklogProjectScriptsTest.php`. The two triage
+through `tests/Security/BacklogProjectScriptsTest.php`. Each call to the
+filter has 30 seconds (issue #2075): past them, or when it fails, the text is
+neither printed nor written, the run is red and names it, and the nightly scan
+sets that issue aside and triages the others. The two triage
 workflows run the same script on the whole thread themselves, before their
 agent starts, since nothing makes this workflow finish first, and so does
 « fixe le backlog » where it reads a ticket: `scripts/read-issue-thread.sh`
