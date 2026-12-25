@@ -90,7 +90,7 @@
                         {% endif %}
                         {% if outcome.openingAdjustment is not null %}
                             Le solde saisi au premier import a été ajusté de
-                            {{ outcome.openingAdjustment > 0 ? '+' : '' }}{{ outcome.openingAdjustment|money }} en conséquence ; le solde actuel ne change pas.
+                            {{ outcome.openingAdjustment > 0 ? '+' : '' }}{{ outcome.openingAdjustment|money }} en conséquence.
                         {% endif %}
                     </p>
                 {% endif %}

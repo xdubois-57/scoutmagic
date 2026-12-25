@@ -126,6 +126,29 @@ final class RemoveFallbackKeyMovementsHandlerTest extends TestCase
         $this->assertDone();
     }
 
+    /** The count exists nowhere else: without its line, nothing goes. */
+    public function testAJournalFailureKeepsTheMovementsForTheNextRun(): void
+    {
+        $camps = $this->account('Camps', 'BE00000000000001');
+        $this->movement($camps, 'bnp-0123456789abcdef01234567', 95.0);
+        $broken = $this->createStub(JournalService::class);
+        $broken->method('log')->willThrowException(new \RuntimeException('journal indisponible'));
+
+        try {
+            $this->handle($broken);
+        } catch (\RuntimeException) {
+            // The run's own error, reported by the scheduler.
+        }
+
+        $this->assertCount(1, $this->transactions->findByAccountId($camps));
+        $this->assertSame(1, $this->pending(), 'it comes back');
+
+        $this->handle();
+
+        $this->assertCount(0, $this->transactions->findByAccountId($camps));
+        $this->assertSame([['account_id' => $camps, 'movements' => 1]], $this->journaled());
+    }
+
     /** The marker cannot be written yet: the chain goes on until it can. */
     public function testItComesBackWhileItsMarkerIsNotDeclared(): void
     {
@@ -208,13 +231,13 @@ final class RemoveFallbackKeyMovementsHandlerTest extends TestCase
         return new SettingService(new SettingRepository($this->pdo));
     }
 
-    private function handle(): void
+    private function handle(?JournalService $journal = null): void
     {
         (new RemoveFallbackKeyMovementsHandler())->handle([], new TaskContext(
             Connection::withPdo($this->pdo),
             $this->encryption,
             $this->createStub(MailService::class),
-            new JournalService(new JournalRepository($this->pdo)),
+            $journal ?? new JournalService(new JournalRepository($this->pdo)),
             $this->settings(),
             $this->createStub(UserAccountRepository::class),
             sys_get_temp_dir()

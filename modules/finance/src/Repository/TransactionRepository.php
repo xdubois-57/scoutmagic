@@ -566,12 +566,7 @@ class TransactionRepository
         $stmt->execute([$accountId, $bankReference]);
         $known = $stmt->fetch(\PDO::FETCH_ASSOC);
         if ($known !== false) {
-            return new KnownMovement(
-                (int) $known['id'],
-                (string) $known['transaction_date'],
-                (float) $known['amount'],
-                (int) $known['fiscal_year_id']
-            );
+            return self::knownMovement($known);
         }
 
         $this->create(
@@ -592,6 +587,37 @@ class TransactionRepository
             $structuredCommunication
         );
         return null;
+    }
+
+    /**
+     * The movement insertOrSkip() found, read again under its row lock:
+     * two imports of one corrected file, or a hand changing its fiscal year
+     * meanwhile, each decide from what the other left. Null when it is gone.
+     * Call it inside a transaction.
+     */
+    public function lockKnown(int $id): ?KnownMovement
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT id, transaction_date, amount, fiscal_year_id FROM finance_transactions WHERE id = ?'
+            . ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE')
+        );
+        $stmt->execute([$id]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        return $row !== false ? self::knownMovement($row) : null;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    private static function knownMovement(array $row): KnownMovement
+    {
+        return new KnownMovement(
+            (int) $row['id'],
+            (string) $row['transaction_date'],
+            (float) $row['amount'],
+            (int) $row['fiscal_year_id']
+        );
     }
 
     /**

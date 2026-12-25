@@ -22,7 +22,6 @@ use Modules\Finance\Repository\AccountRepository;
 use Modules\Finance\Repository\BalanceCheckpoint;
 use Modules\Finance\Repository\BalanceCheckpointRepository;
 use Modules\Finance\Repository\FiscalYear;
-use Modules\Finance\Repository\KnownMovement;
 use Modules\Finance\Repository\FiscalYearRepository;
 use Modules\Finance\Repository\StatementImport;
 use Modules\Finance\Repository\StatementImportRepository;
@@ -377,10 +376,18 @@ class ImportService
                 $linesDuplicate++;
                 // The bank corrected its day (issue #2073). One reference
                 // twice in a file answers with its first line only, or each
-                // import would swing the date between the two.
-                if ($known->transactionDate !== $dateStr && !isset($seen[$line->bankReference])) {
-                    $this->changeDate($known, $dateStr, $fiscalYear);
-                    $redated[] = ['from' => $known->transactionDate, 'to' => $dateStr, 'amount' => $known->amount];
+                // import would swing the date between the two. A different
+                // amount is a different payment: older imports took for the
+                // bank's a reference the payer had typed.
+                if (
+                    $known->transactionDate !== $dateStr
+                    && !isset($seen[$line->bankReference])
+                    && abs($known->amount - $line->amount) < 0.005
+                ) {
+                    $from = $this->changeDate($known->id, $dateStr, $fiscalYear);
+                    if ($from !== null) {
+                        $redated[] = ['from' => $from, 'to' => $dateStr, 'amount' => $known->amount];
+                    }
                 }
             }
             $seen[$line->bankReference] = true;
@@ -450,9 +457,19 @@ class ImportService
      * The fiscal year follows the new date as it was drawn from the old one
      * — unless somebody moved the movement to another exercise by hand on
      * the movements page, which stays their decision.
+     *
+     * Decided from the row under its lock: two imports of one corrected
+     * file at once would otherwise both move its amount into the balance.
+     *
+     * @return ?string the date it had, null when there was nothing to change
      */
-    private function changeDate(KnownMovement $known, string $date, FiscalYear $fiscalYear): void
+    private function changeDate(int $id, string $date, FiscalYear $fiscalYear): ?string
     {
+        $known = $this->transactionRepository->lockKnown($id);
+        if ($known === null || $known->transactionDate === $date) {
+            return null;
+        }
+
         $previous = $this->fiscalYearRepository->findForDate($known->transactionDate);
         $follows = $previous === null || $previous->id === $known->fiscalYearId;
 
@@ -461,6 +478,8 @@ class ImportService
             $date,
             $follows ? $fiscalYear->id : $known->fiscalYearId
         );
+
+        return $known->transactionDate;
     }
 
     /**
@@ -469,7 +488,8 @@ class ImportService
      * would leave today's balance, or enter it twice. The typed balance
      * takes the difference: only the days between the two dates change
      * (issue #2073, the maintainer's decision). A balance a file states is
-     * the bank's own and never moves.
+     * the bank's own and never moves: a date crossing one changes today's
+     * balance, which was wrong by that amount.
      *
      * @param list<array{from: string, to: string, amount: float}> $redated
      * @return ?float what was added to it, null when nothing crossed it

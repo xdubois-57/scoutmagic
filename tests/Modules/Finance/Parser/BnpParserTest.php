@@ -478,6 +478,23 @@ class BnpParserTest extends TestCase
         }
     }
 
+    public function testAnImpossibleValueDateRefusesTheFileEvenWithoutAReference(): void
+    {
+        $path = $this->writeCsv([
+            ['2026-', '01/09/2026', '31/09/2026', '10,00', 'EUR', 'BE00000000000001', 'Virement', '', '', 'Bon',
+             'VIREMENT', 'Accepté', ''],
+        ]);
+
+        try {
+            (new BnpParser())->unimportedLines($path);
+            $this->fail('An impossible value date must refuse the file.');
+        } catch (FinanceException $e) {
+            $this->assertSame('Date invalide dans le relevé BNP (ligne 2).', $e->getMessage());
+        } finally {
+            unlink($path);
+        }
+    }
+
     /**
      * @return array<string, array{string, string}>
      */

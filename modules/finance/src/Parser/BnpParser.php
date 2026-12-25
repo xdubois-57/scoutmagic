@@ -161,6 +161,10 @@ final class BnpParser implements BankStatementParserInterface
             $date = $this->parseDate(trim($row[self::COL_EXECUTION_DATE] ?? ''), $line);
             $amount = $this->parseAmount((string) ($row[self::COL_AMOUNT] ?? ''), $line);
 
+            // Before the reference is looked for: an impossible value date
+            // refuses the file, with or without one.
+            $extraDetails = $this->buildExtraDetails($row, $date->format('Y-m-d'), $line);
+
             $communication = trim($row[self::COL_COMMUNICATION] ?? '');
             $bankReference = $this->extractBankReference((string) ($row[self::COL_DETAILS] ?? ''), $communication);
             if ($bankReference === null) {
@@ -181,7 +185,7 @@ final class BnpParser implements BankStatementParserInterface
                 label: $label,
                 counterpartyAccount: $counterpartyAccount !== '' ? $counterpartyAccount : null,
                 counterpartyName: $counterpartyName !== '' ? $counterpartyName : null,
-                extraDetails: $this->buildExtraDetails($row, $date->format('Y-m-d'), $line)
+                extraDetails: $extraDetails
             );
         }
 

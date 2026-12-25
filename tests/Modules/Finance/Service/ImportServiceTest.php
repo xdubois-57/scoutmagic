@@ -1515,13 +1515,16 @@ class ImportServiceTest extends TestCase
             $this->line('R2', '2026-10-01', -3.0, 'Timbres'),
         ];
         $this->import($opening);
-        $row = fn (string $reference): array => $this->pdo->query(
-            "SELECT * FROM finance_transactions WHERE bank_reference = '{$reference}'"
-        )->fetch(\PDO::FETCH_ASSOC);
+        $row = function (string $reference): array {
+            $stmt = $this->pdo->prepare('SELECT * FROM finance_transactions WHERE bank_reference = ?');
+            $stmt->execute([$reference]);
+
+            return $stmt->fetch(\PDO::FETCH_ASSOC);
+        };
         $before = $row('R1');
         $untouched = $row('R2');
 
-        $this->parserFactory->lines[0] = $this->line('R1', '2026-10-01', -99.0, 'Autre texte');
+        $this->parserFactory->lines[0] = $this->line('R1', '2026-10-01', -10.0, 'Autre texte');
         $first = $this->import(null)->accounts[0];
         $second = $this->import(null)->accounts[0];
 
@@ -1532,6 +1535,25 @@ class ImportServiceTest extends TestCase
         $this->assertSame($untouched, $row('R2'));
         $contexts = array_column($this->journalLines('statement_imported'), 'context');
         $this->assertSame([[], [$this->account->id => 1], []], array_column($contexts, 'lines_redated'));
+    }
+
+    /**
+     * Older imports took for the bank's a reference the payer had typed:
+     * the bank's own line, met later, is another payment.
+     */
+    public function testAKnownReferenceWithAnotherAmountKeepsItsDate(): void
+    {
+        $this->parserFactory->ibans = [$this->account->iban];
+        $this->parserFactory->lines = [$this->line('R1', '2026-10-02', -10.0, 'Achat')];
+        $this->import(1000.0);
+
+        $this->parserFactory->lines = [$this->line('R1', '2026-10-05', -99.0, 'Autre paiement')];
+        $outcome = $this->import(null)->accounts[0];
+
+        $this->assertSame(0, $outcome->linesRedated);
+        $this->assertNull($outcome->openingAdjustment);
+        $movements = $this->transactionRepository->findByAccountId($this->account->id);
+        $this->assertSame(['2026-10-02'], array_column($movements, 'transactionDate'));
     }
 
     #[DataProvider('retentionFormats')]

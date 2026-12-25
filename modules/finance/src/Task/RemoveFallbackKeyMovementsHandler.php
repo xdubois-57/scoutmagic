@@ -86,24 +86,32 @@ class RemoveFallbackKeyMovementsHandler implements TaskHandlerInterface
         $receivables = new ExpectedReceivableRepository($pdo, $context->encryption);
 
         foreach ($transactions->accountIdsWithFallbackKeys() as $accountId) {
-            $deleted = $receivables->withAccountReceivablesLocked(
+            $receivables->withAccountReceivablesLocked(
                 $accountId,
-                static function () use ($transactions, $accountId): int {
+                static function () use ($context, $transactions, $accountId): void {
                     $ids = $transactions->lockFallbackKeyIds($accountId);
                     array_walk($ids, $transactions->delete(...));
 
-                    return count($ids);
-                }
-            );
+                    // Emptied by hand since the accounts were listed.
+                    $deleted = count($ids);
+                    if ($deleted === 0) {
+                        return;
+                    }
 
-            $context->journal->log(
-                'finance',
-                'fallback_key_movements_removed',
-                'info',
-                "Mouvements importés sans référence de la banque : {$deleted} supprimé(s) sur un compte. "
-                . 'Leurs reçus sont de nouveau en attente.',
-                ['account_id' => $accountId, 'movements' => $deleted],
-                null
+                    // Before the commit, unlike a gesture's line: nothing
+                    // would say afterwards how many there were, so a line
+                    // that cannot be written keeps the movements for the
+                    // next run.
+                    $context->journal->log(
+                        'finance',
+                        'fallback_key_movements_removed',
+                        'info',
+                        "Mouvements importés sans référence de la banque : {$deleted} supprimé(s) sur un compte. "
+                        . 'Leurs reçus sont de nouveau en attente.',
+                        ['account_id' => $accountId, 'movements' => $deleted],
+                        null
+                    );
+                }
             );
         }
     }

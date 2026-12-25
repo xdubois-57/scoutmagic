@@ -47,4 +47,9 @@ La banque corrige parfois la date d'un paiement du jour. Au prochain import,
 la ligne prend la date du fichier, sans rien perdre de sa catégorie, de son
 commentaire ni de ses reçus. La page dit combien de lignes ont changé et, si
 le solde saisi au premier import devait suivre, de combien il a été ajusté.
-Votre solde actuel ne change pas.
+Votre solde actuel ne change pas, sauf si la nouvelle date passe de l'autre
+côté d'un solde donné par la banque dans un fichier CODA : c'est alors le solde
+de la banque qui compte.
+
+Dans un fichier CODA, une date corrigée donne une **nouvelle** ligne : l'ancienne
+reste, avec sa catégorie et ses reçus.
