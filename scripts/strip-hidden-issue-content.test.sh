@@ -979,6 +979,20 @@ expect "<div><ruby></div><rp>${M}</rp>" '<div><ruby></div><rp>x<rt>SECRET</rp>'
 expect "<ruby>x"$'\n\n'"<rp>${M}</rp>" '<ruby>x'$'\n\n''<rp>y<rt>SECRET</rp>'
 expect "<ruby>漢<rp>${M}<rt>kan</rt></ruby>" '<ruby>漢<rp>texte<br><rt>kan</rt></ruby>'
 expect "<ruby><rb>漢</rb><rp>${M}<rt>kan</rt><rp>)</rp></ruby>" '<ruby><rb>漢</rb><rp>texte<rt>kan</rt><rp>)</rp></ruby>'
+# A tag of any name GitHub does not render loses its attributes, `_`, `.` or a
+# non-breaking space included, and nothing written in one of its quoted values
+# is rewritten first (the reviewer of #2089).
+for name in a_b a.b "xy${NBSP}" 'a!' x:y; do
+    expect "${M}<${name}>x" "<${name} t=\"SECRET\">x"
+    expect "x${M}</${name}>" "x</${name} t=\"SECRET\">"
+    expect "a ${M} b" "a <span title=\"SECRET\"><${name}></${name}></span> b"
+done
+expect "${M}<x>" '<x t=">SECRET<div ">'
+expect "a ${M}<n> b" 'a <n t=">SECRET<div "> b'
+expect 'a <https://example.test/a_b?c=1> b' 'a <https://example.test/a_b?c=1> b'
+expect 'a <me@example.org> b' 'a <me@example.org> b'
+expect 'a `<b` puis une phrase, x > 0' 'a `<b` puis une phrase, x > 0'
+expect 'a `</sub`, `</sup` puis une phrase > 0' 'a `</sub`, `</sup` puis une phrase > 0'
 # A quoted value nobody closes: in an HTML block, the browser shows nothing
 # after its tag.
 for quoted in '<span title="x>SECRET' "<span title='x>SECRET" '<a href = "x>SECRET' '</p title="x>SECRET' '<x y="1" z="SECRET'; do

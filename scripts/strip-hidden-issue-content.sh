@@ -282,6 +282,15 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # then rewrites or drops it takes this one: with a wider class it would
         # turn text into a tag, `</video` and a non-breaking space into an end.
         my $named  = qr/(?=[ \t\n\f\r\/>])/;
+        # The name of any tag, as HTML reads it: it runs to a blank, `/` or
+        # `>`, whatever else it holds (`<a_b`, `<a.b`, `<source` and a
+        # non-breaking space). An address between angle brackets is a link and
+        # no tag. A `<` ends the run here, so that a pile of them is read once:
+        # the tag it starts is then read on its own. Right after a backtick the
+        # name stops at the next one: `<b` in inline code is no element with
+        # the rest of the sentence for attributes.
+        my $autolink = qr/[A-Za-z][A-Za-z0-9+.\-]{1,31}:[^ \t\r\n<>]*+>|[^ \t\r\n<>@:\/="\x27]++@[A-Za-z0-9.\-]++>/;
+        my $anyname  = qr/(?!$autolink)(?:(?<=\x60<)[A-Za-z][^ \t\n\f\r\/><\x60]*+|(?<!\x60<)[A-Za-z][^ \t\n\f\r\/><]*+)/;
         # attributes_of <the text between the tag name and its `>`> →
         # a list of [name, value or undef], names as written.
         my $attributes_of = sub {
@@ -721,11 +730,8 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                     # `<sometag>`) shows nothing either, closing ones too; an
                     # image, a rule and a checkbox show, but their closing tags
                     # (`</img>`, which HTML drops) show nothing. Letters, digits
-                    # and hyphens only: `<https://…>` is an autolink, text. A name
-                    # that goes on with a non-ASCII character or a vertical tab
-                    # (`<source` and a non-breaking space) is one too, and no
-                    # element GitHub keeps.
-                    if (/\G<(?:\/|(?!(?:hr|img|input|video)[ \t\n\f\r\/>]))[A-Za-z][A-Za-z0-9-]*+(?:(?:[^\x00-\x7F]|\x0B)[^ \t\n\f\r\/>]*+)?+$named$attrs>/gci) { $q = pos($_); next; }
+                    # `<https://…>` is an autolink, text.
+                    if (/\G<(?:\/|(?!(?:hr|img|input|video)[ \t\n\f\r\/>]))$anyname$named$attrs>/gci) { $q = pos($_); next; }
                     # The text ends inside the element: nothing shown so far, and
                     # HTML closes it there. Never trusted.
                     last if $q >= length($_);
@@ -753,7 +759,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # holding nothing — `[<wbr>](…)`, `[<span></span>](…)` — shows no text
         # either, whatever its destination. Every alternative starts with its
         # own character, so the run is read one way only.
-        my $nothing = qr/(?>(?:$blank|\Q$m\E|$own|<(?:br|wbr|source)$named$attrs>|<(?:\/|(?!(?i:hr|input)[ \t\n\f\r\/>]))[A-Za-z][A-Za-z0-9-]*+(?:(?:[^\x00-\x7F]|\x0B)[^ \t\n\f\r\/>]*+)?+$named$attrs>)*)/;
+        my $nothing = qr/(?>(?:$blank|\Q$m\E|$own|<(?:br|wbr|source)$named$attrs>|<(?:\/|(?!(?i:hr|input)[ \t\n\f\r\/>]))$anyname$named$attrs>)*)/;
         # A video with a source or a poster, or an image with an address, in the
         # text shows: the link is kept.
         s{(?<!!)\[($nothing)\]\($anydest\)}{
@@ -820,9 +826,13 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             }
             return 0;
         };
-        s{<($known)$named($attrs)>}{
+        # A tag of another name is matched too and left as it is, for the rule
+        # that removes all its attributes further down: read whole, so that
+        # nothing written in one of its quoted values is rewritten, which could
+        # take the closing quote with it.
+        s{<(?:($known)$named($attrs)|$anyname$named$attrs)>}{
             my ($all, $tag, $text) = ($&, $1, $2);
-            my @found = $attributes_of->($text);
+            my @found = defined $tag ? $attributes_of->($text) : ();
             # Only the first of a repeated name is read by HTML: the others are
             # free text nobody sees (`<span title="a" title="b">`).
             my %seen;
@@ -922,16 +932,15 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # Last, so a link reference definition with an address in angle
         # brackets (`[x]: <a b c>`) is read as one first. A tag GitHub does
         # not render is removed by its sanitizer, whatever it
-        # carries: its attributes show nowhere, so none survives. The name is
-        # letters, digits and hyphens followed by a space, a slash or the
-        # end of the tag: `<https://…>` and `<me@example.org>` are autolinks.
-        s{<(?!(?:$known)$named)([A-Za-z][A-Za-z0-9-]*)$named($attrs)>}{
+        # carries: its attributes show nowhere, so none survives, whatever its
+        # name; `<https://…>` and `<me@example.org>` are autolinks.
+        s{<(?!(?:$known)$named)($anyname)$named($attrs)>}{
             my ($all, $tag, $text) = ($&, $1, $2);
             $attributes_of->($text) ? $m . "<$tag>" : $all
         }gie;
         # A closing tag shows nothing and HTML discards whatever it carries
         # (`</div title="x">`), so no attribute on one is worth keeping.
-        s{</([A-Za-z][A-Za-z0-9-]*)$named($attrs)>}{
+        s{</((?:(?<=\x60<\/)[A-Za-z][^ \t\n\f\r\/><\x60]*+|(?<!\x60<\/)[A-Za-z][^ \t\n\f\r\/><]*+))$named($attrs)>}{
             my ($all, $tag, $text) = ($&, $1, $2);
             $attributes_of->($text) ? $m . "</$tag>" : $all
         }gie;
