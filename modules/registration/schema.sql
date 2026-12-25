@@ -57,6 +57,11 @@ CREATE TABLE registration_requests (
     -- column: Repository\RegistrationRequestRepository computes it the
     -- next time it compares. Comparison only, never displayed.
     name_dob_spelling_blind_index CHAR(64) NULL,
+    -- The NameDobKey::SPELLING_VERSION the index above was computed with
+    -- (issue #2076): an older or NULL one is computed again, by the same
+    -- repository, before it is compared — so that a rule added later
+    -- applies to the requests already stored, not only to new ones.
+    name_dob_spelling_version SMALLINT NULL,
     -- NULL = "pas de préférence". Deliberately no ON DELETE behavior
     -- beyond the FK default (RESTRICT) — a section actually referenced by
     -- a pending request should not silently disappear from under it.

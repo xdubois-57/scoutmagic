@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Modules\Registration\Repository;
 
+use Core\Member\NameDobKey;
 use Core\Member\Household\HouseholdKey;
 use Core\Member\Household\HouseholdRepository;
 use Core\Security\CapabilityToken;
@@ -1102,6 +1103,45 @@ class RegistrationRequestRepositoryTest extends TestCase
 
         $written[$unreadable] = null;
         $this->assertSame($written, $this->spellingIndexes());
+    }
+
+    /**
+     * Issue #2076: an index an older NameDobKey::SPELLING_VERSION computed
+     * is computed again before it is compared, so that « Michał » refused
+     * before the change is still recognised in « Michal » filed after it.
+     */
+    public function testAnIndexOfAnOlderSpellingVersionIsComputedAgain(): void
+    {
+        $create = fn(string $firstName): int => $this->repository->create(
+            $this->scoutYearId,
+            $this->sampleFields(['child_last_name' => 'Nowak', 'child_first_name' => $firstName]),
+            null,
+            []
+        )['id'];
+        $refused = $create('Michał');
+        $this->repository->updateStatus($refused, 'refused', new \DateTimeImmutable());
+        $this->pdo->prepare('UPDATE registration_requests SET received_at = ? WHERE id = ?')
+            ->execute(['2026-10-01 10:00:00', $refused]);
+        $again = $create('Michal');
+        $this->assertSame(
+            [NameDobKey::SPELLING_VERSION],
+            array_values(array_unique($this->pdo->query(
+                'SELECT name_dob_spelling_version FROM registration_requests'
+            )->fetchAll(\PDO::FETCH_COLUMN)))
+        );
+        // As the previous version left them: each its own index.
+        $this->pdo->exec(
+            "UPDATE registration_requests SET name_dob_spelling_version = 1,
+                    name_dob_spelling_blind_index = 'older-' || id"
+        );
+
+        $this->assertEarlierRefusal(true, $again);
+        $this->assertSame(
+            [NameDobKey::SPELLING_VERSION],
+            array_values(array_unique(array_map('intval', $this->pdo->query(
+                'SELECT name_dob_spelling_version FROM registration_requests'
+            )->fetchAll(\PDO::FETCH_COLUMN))))
+        );
     }
 
     /** An identical child is still recognised on a row whose index cannot be computed. */

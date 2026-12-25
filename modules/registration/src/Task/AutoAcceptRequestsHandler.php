@@ -21,6 +21,7 @@ use Core\Scheduler\TaskHandlerInterface;
 use Core\ScoutYear\ScoutYearResolver;
 use Modules\Registration\Repository\AgeBracketRepository;
 use Modules\Registration\Repository\DecisionEmailRepository;
+use Modules\Registration\Repository\ImportedMemberRepository;
 use Modules\Registration\Repository\PassageRosterRepository;
 use Modules\Registration\Repository\ReenrollmentRepository;
 use Modules\Registration\Repository\RegistrationRequestRepository;
@@ -36,6 +37,7 @@ use Modules\Registration\Service\PriorityOrderService;
 use Modules\Registration\Service\RecommendationService;
 use Modules\Registration\Service\RequestDecisionService;
 use Modules\Registration\Service\RequestStatusService;
+use Modules\Registration\Service\ResemblingMemberFinder;
 use Modules\Registration\Service\SlotService;
 
 /**
@@ -172,7 +174,9 @@ class AutoAcceptRequestsHandler implements TaskHandlerInterface
             $decisions,
             $requests,
             $scoutYears,
-            $journal
+            $journal,
+            // A request that resembles a member is left to a person (#2076).
+            new ResemblingMemberFinder(new ImportedMemberRepository($pdo, $encryption), $scoutYearResolver)
         );
     }
 }

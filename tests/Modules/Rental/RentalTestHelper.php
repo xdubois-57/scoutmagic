@@ -541,6 +541,14 @@ class RentalTestHelper
             FOREIGN KEY (booking_id) REFERENCES rental_bookings(id) ON DELETE CASCADE
         )');
 
+        $pdo->exec('CREATE TABLE rental_booking_retired_emails (
+            booking_id INTEGER NOT NULL,
+            email_blind_index TEXT NOT NULL,
+            retired_at TEXT NOT NULL,
+            PRIMARY KEY (booking_id, email_blind_index),
+            FOREIGN KEY (booking_id) REFERENCES rental_bookings(id) ON DELETE CASCADE
+        )');
+
         $pdo->exec('CREATE TABLE rental_conditions_versions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             asset_id INTEGER NOT NULL,

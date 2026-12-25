@@ -200,7 +200,10 @@ class RentalRequestControllerTest extends TestCase
             $journalService,
             // « Et maintenant ? », in the e-mails and on the tracking page
             // alike (#708, IT-15).
-            journey: new \Modules\Rental\Service\RentalJourneyService($this->bookingRepository)
+            journey: new \Modules\Rental\Service\RentalJourneyService($this->bookingRepository),
+            // The booking's log of e-mails, sent or failed, as in production
+            // — what says an acknowledgement did not leave (issue #2076).
+            sentEmails: new \Modules\Rental\Repository\RentalSentEmailRepository($this->pdo, $this->encryption)
         );
 
         // The contract's two signatures (#708, IT-16): real files, under a
@@ -1721,6 +1724,34 @@ class RentalRequestControllerTest extends TestCase
         $this->assertStringNotContainsString('lien de cette page', $text);
         $this->assertStringNotContainsString('/locations/suivi/', $text);
         $this->assertSame([$manager], array_column($this->notifications[0]['recipients'] ?? [], 'userAccountId'));
+        // Issue #2076: the unit learns it has to send the link — in the
+        // managers' notification, the journal, and on the file.
+        $this->assertStringContainsString(
+            "L'accusé de réception n'a pas pu partir",
+            (string) ($this->notifications[0]['payload']['body'] ?? '')
+        );
+        $logged = $this->pdo->query("SELECT context FROM event_log WHERE event_type = 'rental_acknowledgement_failed'")
+            ->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertCount(1, $logged);
+        $this->assertStringNotContainsString('jeanne.martin', (string) $logged[0]);
+        $bookingId = (int) $this->pdo->query('SELECT id FROM rental_bookings')->fetchColumn();
+        $sentEmails = new \Modules\Rental\Repository\RentalSentEmailRepository($this->pdo, $this->encryption);
+        $this->assertTrue($sentEmails->acknowledgementUndelivered($bookingId));
+    }
+
+    /** An acknowledgement that left says nothing more to the managers (issue #2076). */
+    public function testAnAcknowledgementThatLeftAddsNothingToTheManagersNotification(): void
+    {
+        $assetId = $this->createAsset();
+        $this->addAccount('gestionnaire@test.be');
+        $this->addManager($assetId, 'gestionnaire@test.be');
+
+        $this->submit($this->validBody());
+
+        $this->assertStringNotContainsString('accusé', (string) ($this->notifications[0]['payload']['body'] ?? ''));
+        $bookingId = (int) $this->pdo->query('SELECT id FROM rental_bookings')->fetchColumn();
+        $sentEmails = new \Modules\Rental\Repository\RentalSentEmailRepository($this->pdo, $this->encryption);
+        $this->assertFalse($sentEmails->acknowledgementUndelivered($bookingId));
     }
 
     // ── The link goes to the mailbox, never to the browser (#2024) ──────

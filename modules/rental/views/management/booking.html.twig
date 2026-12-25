@@ -149,6 +149,30 @@
                         qui ne devait pas le recevoir. Le nouveau lien lui est envoyé par email.
                     </div>
                 </form>
+
+                {# Issue #2076: a visitor who typed their address wrong can
+                   reach their file only through this. The old address is
+                   told nothing: it may be a stranger's. #}
+                <details class="mt-3" data-replace-renter-email>
+                    <summary class="small">Corriger l'adresse e-mail du locataire</summary>
+                    <form method="post" action="/mes-locations/adresse-locataire" class="mt-2"
+                          data-confirm="Remplacer l'adresse ? L'ancien lien de suivi cessera de fonctionner, et le nouveau sera envoyé à la nouvelle adresse seulement.">
+                        {{ csrf_field()|raw }}
+                        <input type="hidden" name="asset_id" value="{{ asset.id }}">
+                        <input type="hidden" name="booking_id" value="{{ booking.id }}">
+                        <label for="renter-email-{{ booking.id }}" class="form-label small">Nouvelle adresse</label>
+                        <div class="input-group input-group-sm">
+                            <input type="email" class="form-control" id="renter-email-{{ booking.id }}"
+                                   name="renter_email" required maxlength="254" autocomplete="off">
+                            <button type="submit" class="btn btn-outline-secondary">Remplacer l'adresse</button>
+                        </div>
+                        <div class="form-text">
+                            Le locataire reçoit un nouveau lien de suivi à cette adresse ; l'ancien cesse de fonctionner.
+                            Rien n'est envoyé à l'ancienne, et les messages qui en viennent ne sont plus rattachés
+                            à cette réservation.
+                        </div>
+                    </form>
+                </details>
             </div>
         </div>
         </div>

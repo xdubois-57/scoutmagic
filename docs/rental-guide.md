@@ -154,6 +154,21 @@ le perd — ou l'a transmis à quelqu'un qui ne devait pas le recevoir —
 nouveau et l'envoie au locataire par email. L'ancien cesse de fonctionner
 immédiatement.
 
+Si l'accusé n'est pas parti, l'unité le sait : la notification de la
+nouvelle demande le dit aux gestionnaires, le journal le note, et chaque
+page de la réservation l'affiche, avec un lien vers « Messages », tant
+qu'aucun accusé ni nouveau lien n'est parti.
+
+Si le locataire s'est trompé d'adresse, « Corriger l'adresse e-mail du
+locataire », sur la même fiche, la remplace. Le nouveau lien part à la
+nouvelle adresse, l'ancien cesse de fonctionner, et **rien n'est envoyé à
+l'ancienne adresse** : elle était peut-être celle d'un inconnu. Elle ne
+rattache plus rien à la réservation, même une réponse à un e-mail que le
+site lui avait envoyé ; les messages déjà rattachés avant le changement
+restent, à détacher si besoin. Ce remplacement compte dans les cinq liens
+par heure. Les documents déjà envoyés restent comptés comme envoyés : le
+locataire les retrouve sur sa page de suivi, avec son nouveau lien.
+
 Cet accusé part tout de suite, sans que personne ait lu la demande, vers
 l'adresse saisie et au nom de l'unité. Pour une demande envoyée **sans être
 connecté**, il ne reprend donc rien de ce que le visiteur a tapé : il

@@ -137,7 +137,11 @@ class RequestDecisionService
      * year's requests it would take at its next pass if nobody decides
      * first — the same rule as the pass itself
      * (AutomaticAcceptancePolicy::acceptableRequestIds()), so the dialog
-     * never announces an acceptance the pass would not make.
+     * never announces an acceptance the pass would not make — given
+     * $leftToAPerson, the requests whose child resembles a member, which
+     * the pass leaves to a person (issue #2076).
+     *
+     * @param list<int> $leftToAPerson
      *
      * $anyPendingShown false — the list, filtered, shows no pending request,
      * hence no dialog — spares the whole year's queue, which decrypts every
@@ -153,7 +157,7 @@ class RequestDecisionService
      *   auto_accept_ids: array<int, int>
      * }
      */
-    public function dialogContext(int $scoutYearId, bool $anyPendingShown = true): array
+    public function dialogContext(int $scoutYearId, bool $anyPendingShown = true, array $leftToAPerson = []): array
     {
         $decidable = $this->isDecidableYear($scoutYearId);
         $showRecommendation = $decidable && $this->recommendationService->isAvailableForYear($scoutYearId);
@@ -171,7 +175,7 @@ class RequestDecisionService
             'refused_auto_send_at' => $this->automaticEmails->plannedDueAtIfDecidedNow(),
             'auto_accept' => $autoAccept,
             'auto_accept_ids' => $from !== null
-                ? AutomaticAcceptancePolicy::acceptableRequestIds($recommendations, $from)
+                ? AutomaticAcceptancePolicy::acceptableRequestIds($recommendations, $from, $leftToAPerson)
                 : [],
         ];
     }

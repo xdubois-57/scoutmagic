@@ -13512,7 +13512,12 @@ if ($isEnabled('registration')) {
             $journalService,
             $settingService,
             new \Modules\Registration\Service\RequestExportService(),
-            new \Modules\Registration\Service\PriorityOrderService($settingService)
+            new \Modules\Registration\Service\PriorityOrderService($settingService),
+            // The list marks the requests that resemble a member (#2076).
+            new \Modules\Registration\Service\ResemblingMemberFinder(
+                $registrationImportedMemberRepo,
+                $scoutYearResolver
+            )
         )
     );
     // « Gabarits » (issue #905): Configuration > E-mails narrowed to the four

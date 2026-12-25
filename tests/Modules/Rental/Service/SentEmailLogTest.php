@@ -569,6 +569,46 @@ final class SentEmailLogTest extends TestCase
         $this->assertStringContainsString(self::TOKEN, $this->outbox[0]['text']);
     }
 
+    /**
+     * The link goes to the booking as read under the lock, after the
+     * minting: an address replaced meanwhile by another manager never
+     * receives it, nor is it the one logged (issue #2076, review of #2083).
+     */
+    public function testTheLinkGoesToTheAddressReadUnderTheLock(): void
+    {
+        $stale = $this->booking();
+        $current = $stale->withRenterEmail('nouvelle@example.be');
+
+        $this->assertTrue($this->service->replaceTrackingLink(
+            $stale,
+            $this->asset(),
+            static fn(): string => self::TOKEN,
+            static fn(): RentalBooking => $current
+        ));
+
+        $this->assertSame('nouvelle@example.be', $this->outbox[0]['to']);
+        $this->assertSame('nouvelle@example.be', $this->log->findForBooking($stale->id)[0]->recipient);
+    }
+
+    /** A journal that fails after the acknowledgement left is no failed delivery (review of #2083). */
+    public function testAJournalFailureAfterTheAcknowledgementLeftIsNotAFailure(): void
+    {
+        $journal = $this->createStub(JournalService::class);
+        $journal->method('log')->willThrowException(new \PDOException('server has gone away'));
+        $service = new RentalBookingMailService(
+            $this->mailService,
+            $this->renderer,
+            $this->settings,
+            $journal,
+            sentEmails: $this->log
+        );
+
+        $service->sendAcknowledgement($this->booking(), $this->asset(), self::TOKEN);
+
+        $this->assertCount(1, $this->outbox);
+        $this->assertSame(SentEmail::STATUS_SENT, $this->log->findForBooking($this->booking()->id)[0]->status);
+    }
+
     /** An e-mail that failed counts too, and past the ceiling no link is minted. */
     public function testPastTheCeilingNoLinkIsMintedAndNothingIsSent(): void
     {

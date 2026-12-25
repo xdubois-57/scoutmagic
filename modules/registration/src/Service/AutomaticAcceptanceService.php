@@ -64,6 +64,17 @@ class AutomaticAcceptanceService
     private const NOT_PENDING = 'not_pending';
     private const FAILED = 'failed';
     private const UNPLANNED = 'unplanned';
+    private const HELD = 'held';
+
+    /**
+     * Members a comparison of this pass could not read (issue #2076), by
+     * compared scout year: the highest count a request met in that year,
+     * since every request comparing it meets the same ones — so the pass's
+     * report adds up the years, each once.
+     *
+     * @var array<int, int>
+     */
+    private array $unreadable = [];
 
     public function __construct(
         private AutomaticAcceptancePolicy $policy,
@@ -71,20 +82,25 @@ class AutomaticAcceptanceService
         private RequestDecisionService $decisionService,
         private RegistrationRequestRepository $requestRepository,
         private ScoutYearService $scoutYearService,
-        private JournalService $journalService
+        private JournalService $journalService,
+        private ResemblingMemberFinder $resemblingMembers
     ) {
     }
 
     /**
      * One pass. `accepted`: the requests accepted; `busy`: the slots left
      * to another pass holding their lock; `more`: the pass stopped at
-     * MAX_ACCEPTANCES_PER_RUN with possibly more to take.
+     * MAX_ACCEPTANCES_PER_RUN with possibly more to take; `held`: the
+     * requests left to a person because their child resembles an existing
+     * member; `unreadable`: members they could not be compared with, their
+     * record unreadable (issue #2076).
      *
-     * @return array{accepted: int, busy: int, more: bool}
+     * @return array{accepted: int, busy: int, more: bool, held: int, unreadable: int}
      */
     public function run(): array
     {
-        $outcome = ['accepted' => 0, 'busy' => 0, 'more' => false];
+        $outcome = ['accepted' => 0, 'busy' => 0, 'more' => false, 'held' => 0, 'unreadable' => 0];
+        $this->unreadable = [];
         $this->switchOffWithoutWaitlists();
         $from = $this->policy->effectiveFrom();
         if ($from === null || !$this->policy->isActive()) {
@@ -106,6 +122,7 @@ class AutomaticAcceptanceService
                 $budget = self::MAX_ACCEPTANCES_PER_RUN - $outcome['accepted'];
                 $result = $this->processSlot($yearId, $slotKey, $from, $budget);
                 $outcome['accepted'] += $result['accepted'];
+                $outcome['held'] += $result['held'];
                 $outcome['busy'] += $result['busy'] ? 1 : 0;
                 if ($result['stop'] || $outcome['accepted'] >= self::MAX_ACCEPTANCES_PER_RUN) {
                     $outcome['more'] = !$result['stop'];
@@ -119,12 +136,23 @@ class AutomaticAcceptanceService
             }
         }
 
-        if ($outcome['accepted'] > 0) {
+        $outcome['unreadable'] = array_sum($this->unreadable);
+        // The pass's report (issue #2076): also when it took nothing but
+        // left a request to a person, or could not read a member — the
+        // reason a « Oui » request is still waiting.
+        if ($outcome['accepted'] > 0 || $outcome['held'] > 0 || $outcome['unreadable'] > 0) {
             $this->journalService->log(
                 'registration',
                 'registration_requests_auto_accept_run',
-                'info',
-                'Acceptation automatique des demandes « Oui »',
+                $outcome['unreadable'] > 0 ? 'warning' : 'info',
+                'Acceptation automatique des demandes « Oui »'
+                    . ($outcome['held'] > 0
+                        ? ' : ' . $outcome['held'] . ' demande(s) laissée(s) à une personne, l\'enfant ressemblant '
+                            . 'à un membre existant'
+                        : '')
+                    . ($outcome['unreadable'] > 0
+                        ? ' ; ' . $outcome['unreadable'] . ' fiche(s) de membre illisible(s), non comparée(s)'
+                        : ''),
                 $outcome
             );
         }
@@ -139,26 +167,42 @@ class AutomaticAcceptanceService
      * pass — an acceptance whose e-mail could not be planned; `skip_year`
      * the rest of the year — a recomputation that failed.
      *
-     * @return array{accepted: int, busy: bool, stop: bool, skip_year: bool}
+     * A request whose child resembles an existing member is left to a
+     * person and passed over, as one whose child was already refused is:
+     * the requests behind it are still taken (the maintainer's decision on
+     * #2076).
+     *
+     * @return array{accepted: int, busy: bool, stop: bool, skip_year: bool, held: int}
      */
     private function processSlot(int $yearId, string $slotKey, \DateTimeImmutable $from, int $budget): array
     {
         [$ageBranchId, $yearInBranch] = array_map('intval', explode(':', $slotKey));
         if (!$this->requestRepository->acquireAutoAcceptLock($yearId, $ageBranchId, $yearInBranch)) {
-            return ['accepted' => 0, 'busy' => true, 'stop' => false, 'skip_year' => false];
+            return ['accepted' => 0, 'busy' => true, 'stop' => false, 'skip_year' => false, 'held' => 0];
         }
 
         $accepted = 0;
         $tried = [];
+        $held = [];
+        $queues = null;
+        $result = null;
         try {
             while ($accepted < $budget) {
-                // Recomputed under the lock, after every acceptance: the
-                // queue moves with each decision, by hand or not.
-                $queues = $this->queuesFor($yearId);
+                // Recomputed under the lock, after every decision: the queue
+                // moves with each one, by hand or not. Not after a request
+                // left to a person, which changes nothing (review of #2083).
+                $queues = $queues !== null && $result === self::HELD ? $queues : $this->queuesFor($yearId);
                 if ($queues === null) {
-                    return ['accepted' => $accepted, 'busy' => false, 'stop' => false, 'skip_year' => true];
+                    return [
+                        'accepted' => $accepted, 'busy' => false, 'stop' => false, 'skip_year' => true,
+                        'held' => count($held),
+                    ];
                 }
-                $next = AutomaticAcceptancePolicy::nextAcceptable($queues[$slotKey] ?? [], $from);
+                $next = AutomaticAcceptancePolicy::nextAcceptable(
+                    $queues[$slotKey] ?? [],
+                    $from,
+                    array_keys($held)
+                );
                 // A request already tried is never tried twice in a pass.
                 if ($next === null || isset($tried[$next->requestId])) {
                     break;
@@ -166,7 +210,14 @@ class AutomaticAcceptanceService
                 $tried[$next->requestId] = true;
                 $result = $this->acceptOne($next, $yearId);
                 if ($result === self::UNPLANNED) {
-                    return ['accepted' => $accepted, 'busy' => false, 'stop' => true, 'skip_year' => false];
+                    return [
+                        'accepted' => $accepted, 'busy' => false, 'stop' => true, 'skip_year' => false,
+                        'held' => count($held),
+                    ];
+                }
+                // HELD: left to a person, passed over for the rest of the pass.
+                if ($result === self::HELD) {
+                    $held[$next->requestId] = true;
                 }
                 // FAILED: this request needs a person — the slot waits for
                 // it, the other slots go on.
@@ -183,7 +234,9 @@ class AutomaticAcceptanceService
             $this->requestRepository->releaseAutoAcceptLock($yearId, $ageBranchId, $yearInBranch);
         }
 
-        return ['accepted' => $accepted, 'busy' => false, 'stop' => false, 'skip_year' => false];
+        return [
+            'accepted' => $accepted, 'busy' => false, 'stop' => false, 'skip_year' => false, 'held' => count($held),
+        ];
     }
 
     /**
@@ -223,7 +276,7 @@ class AutomaticAcceptanceService
      * other slots (FAILED), as one e-mail never stops the automatic
      * sending's batch (IT-09).
      *
-     * @return string self::ACCEPTED, NOT_PENDING, FAILED or UNPLANNED
+     * @return string self::ACCEPTED, NOT_PENDING, FAILED, UNPLANNED or HELD
      */
     private function acceptOne(Recommendation $entry, int $yearId): string
     {
@@ -242,6 +295,21 @@ class AutomaticAcceptanceService
                 // computed: a person decides this one (issue #1936).
                 if ($this->requestRepository->findEarlierRefusal($request) !== null) {
                     return self::NOT_PENDING;
+                }
+                // Its child resembles an existing member (issue #2076): a
+                // person decides whether it is the same child. A member whose
+                // record cannot be read is left out of the comparison and
+                // counted in the pass's report, never a reason to stop.
+                // The members read afresh for each request: one imported
+                // during the pass is compared too (review of #2083).
+                $this->resemblingMembers->forget();
+                $resemblance = $this->resemblingMembers->check($request);
+                // Each compared year counted once over the whole pass.
+                foreach ($resemblance->unreadableByYear as $comparedYearId => $count) {
+                    $this->unreadable[$comparedYearId] = max($this->unreadable[$comparedYearId] ?? 0, $count);
+                }
+                if ($resemblance->resembles()) {
+                    return self::HELD;
                 }
 
                 // Taken by the site: no account (#1456).

@@ -770,6 +770,21 @@ CREATE TABLE IF NOT EXISTS rental_booking_emails (
     CONSTRAINT fk_rental_booking_emails_booking FOREIGN KEY (booking_id) REFERENCES rental_bookings(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- The renter's addresses a manager replaced (issue #2076), as a blind index
+-- only: the address was perhaps a stranger's, who received the
+-- acknowledgement and its signed reply address. A message from one of them
+-- is filed on the booking by no rule — not by the reply address, not by the
+-- thread headers — unless it has become one of the booking's addresses again.
+-- Deleted with the booking.
+CREATE TABLE IF NOT EXISTS rental_booking_retired_emails (
+    booking_id INT UNSIGNED NOT NULL,
+    email_blind_index VARCHAR(64) NOT NULL,
+    retired_at DATETIME NOT NULL,
+    PRIMARY KEY (booking_id, email_blind_index),
+    CONSTRAINT fk_rental_booking_retired_emails_booking FOREIGN KEY (booking_id)
+        REFERENCES rental_bookings(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- What a renter wrote from their tracking page (#1966, D4): « Envoyer un
 -- message », plain text, 2 000 characters at most, while the tracking link
 -- is valid — after a cancellation or a closure too.

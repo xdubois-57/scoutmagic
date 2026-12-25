@@ -47,6 +47,78 @@ class NameDobKeyTest extends TestCase
         ];
     }
 
+    /**
+     * Latin letters with no decomposition (issue #2076): neither the maps
+     * nor `Normalizer` reached them, so « Michał » passed for another child
+     * than « Michal ». Read through the map alone as well, which is all a
+     * host without ext-intl has.
+     */
+    #[DataProvider('lettersWithoutDecomposition')]
+    public function testLettersWithoutADecompositionMeetTheirPlainForm(string $typed, string $plain): void
+    {
+        $this->assertSame(
+            NameDobKey::spelling('Nom', $plain, self::DOB),
+            NameDobKey::spelling('Nom', $typed, self::DOB)
+        );
+        $this->assertSame(
+            NameDobKey::spelling($plain, 'Prénom', self::DOB),
+            NameDobKey::spelling(mb_strtoupper($typed, 'UTF-8'), 'Prénom', self::DOB)
+        );
+        $map = (new \ReflectionClassConstant(NameDobKey::class, 'NO_DECOMPOSITION'))->getValue();
+        $this->assertIsArray($map);
+        $folded = strtr(mb_strtolower($typed, 'UTF-8'), $map);
+        $this->assertSame([], array_intersect(mb_str_split($folded, 1, 'UTF-8'), array_keys($map)));
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function lettersWithoutDecomposition(): array
+    {
+        return [
+            'ł' => ['Michał', 'Michal'],
+            'Ł' => ['Łukasz', 'Lukasz'],
+            'ı' => ['Yıldız', 'Yildiz'],
+            'đ' => ['Đorđević', 'Dordevic'],
+            'þ' => ['Þór', 'Thor'],
+            'ð' => ['Guðrún', 'Gudrun'],
+            // Each letter of the map has its pair, so none can leave it
+            // unnoticed (audit review of #2083).
+            'ħ' => ['Ħamrun', 'Hamrun'],
+            'ŧ' => ['Ŧomas', 'Tomas'],
+            'ŀ' => ['Paŀlarès', 'Pallarès'],
+        ];
+    }
+
+    /** The map holds only letters `Normalizer` cannot reach: none decomposes. */
+    public function testTheLettersWithoutDecompositionHaveNone(): void
+    {
+        if (!class_exists(\Normalizer::class)) {
+            $this->markTestSkipped('ext-intl gives the reference to compare with.');
+        }
+        $map = (new \ReflectionClassConstant(NameDobKey::class, 'NO_DECOMPOSITION'))->getValue();
+        $this->assertIsArray($map);
+        foreach (array_keys($map) as $letter) {
+            $this->assertSame($letter, \Normalizer::normalize((string) $letter, \Normalizer::FORM_D));
+        }
+    }
+
+    /** What #2029 already brought together still is (issue #2076). */
+    public function testThePairsAlreadyBroughtTogetherStillAre(): void
+    {
+        $pairs = [['Léa', 'Lea'], ['Müller', 'Muller'], ['Søren', 'Soren'], ['Straße', 'Strasse'], ['Æsa', 'Aesa']];
+        foreach ($pairs as [$typed, $plain]) {
+            $this->assertSame(
+                NameDobKey::spelling('Nom', $plain, self::DOB),
+                NameDobKey::spelling('Nom', $typed, self::DOB),
+                $typed
+            );
+        }
+        // The exact key keeps every letter, these included.
+        $this->assertNotSame(
+            NameDobKey::normalize('Nom', 'Michal', self::DOB),
+            NameDobKey::normalize('Nom', 'Michał', self::DOB)
+        );
+    }
+
     public function testAnotherPersonHasAnotherSpellingKey(): void
     {
         $key = NameDobKey::spelling('Dupont', 'Léa', self::DOB);

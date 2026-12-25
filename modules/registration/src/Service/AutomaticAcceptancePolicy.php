@@ -240,11 +240,17 @@ class AutomaticAcceptancePolicy
      * (see the class comment for the rules).
      *
      * @param array<int, Recommendation> $queue
+     * @param list<int> $leftToAPerson requests passed over like those of an
+     *        already refused child: a pass found the child resembles an
+     *        existing member (issue #2076)
      */
-    public static function nextAcceptable(array $queue, \DateTimeImmutable $effectiveFrom): ?Recommendation
-    {
+    public static function nextAcceptable(
+        array $queue,
+        \DateTimeImmutable $effectiveFrom,
+        array $leftToAPerson = []
+    ): ?Recommendation {
         foreach ($queue as $entry) {
-            if (!$entry->isQueued()) {
+            if (!$entry->isQueued() || in_array($entry->requestId, $leftToAPerson, true)) {
                 continue;
             }
             // Filed before the date of effect: left aside, never a stop.
@@ -280,13 +286,18 @@ class AutomaticAcceptancePolicy
      * judged on: successive passes take exactly these.
      *
      * @param array<int, Recommendation> $recommendations
+     * @param list<int> $leftToAPerson requests the pass would leave to a
+     *        person, their child resembling a member (issue #2076)
      * @return array<int, int> request ids
      */
-    public static function acceptableRequestIds(array $recommendations, \DateTimeImmutable $effectiveFrom): array
-    {
+    public static function acceptableRequestIds(
+        array $recommendations,
+        \DateTimeImmutable $effectiveFrom,
+        array $leftToAPerson = []
+    ): array {
         $ids = [];
         foreach (self::queuesBySlot($recommendations) as $queue) {
-            while (($next = self::nextAcceptable($queue, $effectiveFrom)) !== null) {
+            while (($next = self::nextAcceptable($queue, $effectiveFrom, $leftToAPerson)) !== null) {
                 $ids[] = $next->requestId;
                 $taken = $next->requestId;
                 $isNotTaken = static fn(Recommendation $entry): bool => $entry->requestId !== $taken;

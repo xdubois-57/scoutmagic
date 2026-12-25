@@ -143,6 +143,49 @@ final class RentalBooking
     }
 
     /**
+     * This booking with the renter's address a manager replaced (issue
+     * #2076), everything else its own: what the e-mail carrying the new
+     * tracking link is addressed and recorded with, while the row itself is
+     * written under the same lock.
+     */
+    public function withRenterEmail(string $renterEmail): self
+    {
+        return new self(
+            id: $this->id,
+            assetId: $this->assetId,
+            reference: $this->reference,
+            arrivalDate: $this->arrivalDate,
+            departureDate: $this->departureDate,
+            units: $this->units,
+            estimatedPersons: $this->estimatedPersons,
+            renterCategoryId: $this->renterCategoryId,
+            renterName: $this->renterName,
+            renterEmail: $renterEmail,
+            renterPhone: $this->renterPhone,
+            renterOrganisation: $this->renterOrganisation,
+            purpose: $this->purpose,
+            renterComment: $this->renterComment,
+            status: $this->status,
+            receivedAt: $this->receivedAt,
+            finalAt: $this->finalAt,
+            holdUntil: $this->holdUntil,
+            holdOrigin: $this->holdOrigin,
+            estimatedPrice: $this->estimatedPrice,
+            estimatedTotalCents: $this->estimatedTotalCents,
+            agreedPrice: $this->agreedPrice,
+            agreedTotalCents: $this->agreedTotalCents,
+            conditionsVersion: $this->conditionsVersion,
+            conditionsHash: $this->conditionsHash,
+            conditionsAcceptedAt: $this->conditionsAcceptedAt,
+            privacyVersion: $this->privacyVersion,
+            privacyHash: $this->privacyHash,
+            privacyAcknowledgedAt: $this->privacyAcknowledgedAt,
+            holdLapsedAt: $this->holdLapsedAt,
+            signedCopyReceivedAt: $this->signedCopyReceivedAt
+        );
+    }
+
+    /**
      * Whether a temporary hold is still running at $now.
      *
      * A lapsed hold is simply one whose deadline has passed — the expiry

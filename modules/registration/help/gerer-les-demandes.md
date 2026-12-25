@@ -31,6 +31,9 @@ filtres et sa recherche. « Exporter » télécharge un tableur des
 demandes **telles que l'écran les affiche** ; les notes internes n'y
 figurent jamais.
 
+Une demande marquée « Ressemble à un membre existant » attend votre
+vérification.
+
 En attente → Acceptée ou Refusée/Retirée, puis, pour une acceptée,
 **Encodée dans Desk** une fois reliée à un vrai membre. « Revenir en
 attente » rattrape une décision, sauf une demande déjà encodée.

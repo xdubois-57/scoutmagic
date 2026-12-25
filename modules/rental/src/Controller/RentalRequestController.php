@@ -1242,13 +1242,38 @@ class RentalRequestController extends AbstractController
                 $trackingToken,
                 AuthSession::isAuthenticated()
             );
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
             $acknowledged = false;
+            $this->noteAcknowledgementFailure($e, $booking);
         }
 
-        $this->notifyManagers($booking, $asset);
+        $this->notifyManagers($booking, $asset, $acknowledged);
 
         return $acknowledged;
+    }
+
+    /**
+     * The journal line of an acknowledgement that did not leave (issue
+     * #2076): the renter was told « L'unité vous le renverra », and this is
+     * one of the three places the unit learns it has to — with the managers'
+     * notification and the mention on the booking's file. The kind of
+     * failure and the booking, never an address.
+     */
+    private function noteAcknowledgementFailure(\Throwable $e, RentalBooking $booking): void
+    {
+        try {
+            $this->journalService?->log(
+                'rental',
+                'rental_acknowledgement_failed',
+                'warning',
+                'L\'accusé de réception d\'une demande n\'a pas pu partir ('
+                    . (new \ReflectionClass($e))->getShortName() . ') : le locataire n\'a pas son lien de suivi.',
+                ['booking_id' => $booking->id]
+            );
+        } catch (\Throwable) {
+            // The request is stored and the file says it; an error here
+            // must not become the renter's error page.
+        }
     }
 
     /**
@@ -1262,7 +1287,7 @@ class RentalRequestController extends AbstractController
      * dates say what it is, and the link opens the booking behind a real
      * permission check.
      */
-    private function notifyManagers(RentalBooking $booking, RentalAsset $asset): void
+    private function notifyManagers(RentalBooking $booking, RentalAsset $asset, bool $acknowledged = true): void
     {
         if ($this->notificationService === null || $this->recipientResolver === null) {
             return;
@@ -1277,7 +1302,10 @@ class RentalRequestController extends AbstractController
             $this->notificationService->dispatch(self::NEW_REQUEST_NOTIFICATION, $recipients, [
                 'title' => 'Nouvelle demande de location — ' . $asset->name,
                 'body' => 'Du ' . self::frenchDate($booking->arrivalDate) . ' au '
-                    . self::frenchDate($booking->departureDate) . ' (' . $booking->reference . ').',
+                    . self::frenchDate($booking->departureDate) . ' (' . $booking->reference . ').'
+                    // Issue #2076: the renter has no tracking link yet.
+                    . ($acknowledged ? '' : ' L\'accusé de réception n\'a pas pu partir : renvoyez-le au locataire '
+                        . 'depuis l\'onglet « Messages » de la réservation.'),
                 'url' => '/mes-locations/' . rawurlencode($asset->slug) . '/reservations/' . $booking->id,
             ]);
         } catch (\Throwable $e) {

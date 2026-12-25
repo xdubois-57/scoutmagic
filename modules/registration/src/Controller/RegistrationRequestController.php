@@ -538,10 +538,11 @@ class RegistrationRequestController extends AbstractController
             'earlier_refusal' => $earlierRefusal,
             'decidable' => $decidable,
             // Members this child looks like (issue #2029), as long as the
-            // request can still be accepted or linked.
-            'resembling_members' => $decidable && $registrationRequest->status !== RegistrationRequest::STATUS_ENCODED
-                ? $this->resemblingMembers($registrationRequest)
-                : [],
+            // request can still be accepted or linked — and how many could
+            // not be compared, their record unreadable (issue #2076).
+            'resemblance' => $decidable && $registrationRequest->status !== RegistrationRequest::STATUS_ENCODED
+                ? $this->resemblingMembers->check($registrationRequest)
+                : null,
             // « E-mail de décision » (issue #843, IT-08): null while the
             // request holds no decision, and the block is then absent.
             'email_panel' => $this->emailService->panel($registrationRequest),
@@ -553,21 +554,6 @@ class RegistrationRequestController extends AbstractController
             'last_decision' => $this->lastDecision($registrationRequest),
             'csrf_token' => CsrfGuard::generateToken(),
         ];
-    }
-
-    /**
-     * Null when a member's row cannot be read: the page stays usable, and
-     * says that nothing was compared rather than showing no warning.
-     *
-     * @return list<ImportedMember>|null
-     */
-    private function resemblingMembers(RegistrationRequest $registrationRequest): ?array
-    {
-        try {
-            return $this->resemblingMembers->find($registrationRequest);
-        } catch (DecryptionException) {
-            return null;
-        }
     }
 
     /**
