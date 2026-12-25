@@ -8,12 +8,13 @@ declare(strict_types=1);
  * It ends when its standard input closes, so it never outlives the test.
  */
 
-$udp = stream_socket_server('udp://127.0.0.1:0', $code, $message, STREAM_SERVER_BIND);
-$port = $udp === false ? '' : substr((string) strrchr((string) stream_socket_get_name($udp, false), ':'), 1);
-$tcp = stream_socket_server('tcp://127.0.0.1:' . $port, $code, $message);
-if ($udp === false || $tcp === false) {
+require __DIR__ . '/dns-server-sockets.php';
+
+$sockets = dnsServerSockets();
+if ($sockets === null) {
     exit(1);
 }
+[$udp, $tcp, $port] = $sockets;
 echo $port, "\n";
 
 /** One record whose owner is the name of the question (a pointer to it). */
