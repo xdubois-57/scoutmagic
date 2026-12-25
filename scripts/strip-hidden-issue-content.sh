@@ -313,10 +313,6 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # substitution around it, and GitHub renders `<SPAN>` like `<span>`.
         my $void  = qr/br|hr|wbr|img|input|source/i;
         my $known = qr/$void|a|abbr|b|bdo|blockquote|caption|cite|code|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|h[1-6]|i|ins|kbd|li|mark|ol|p|picture|pre|q|rp|rt|ruby|s|samp|small|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|ul|var|video/i;
-        # Before any rule that rewrites a tag (the reviewer of #2089): an
-        # attribute removed with its open quote turned an end written inside it
-        # into a real one.
-        #
         # Issue #1916: what a browser never shows of an element it renders. The
         # text between `<rp>` and `</rp>` (the parentheses a browser that
         # draws ruby annotations leaves out) and the fallback text of a
@@ -325,17 +321,21 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # behind the marker. A `<source>` stays where it is; a `<track>`, which GitHub does not render,
         # is read by the rule for such tags, as anywhere else. A
         # marker already there is not content, so a second pass changes nothing.
-        {
+        # Called twice. First before any rule that rewrites a tag, to cut off
+        # what a tag nobody closes swallows (the reviewer of #2089): removing an
+        # attribute with its open quote turned an end written inside it into a
+        # real one. That call only ever removes the end of the text, so it adds
+        # to what the second one removes, in its place among the rules.
+        my $elements = sub {
+            my ($tail_only) = @_;
             my $media = qr/<(?:source|track)$named$attrs>/i;
             my $hidden = sub {
                 my ($open, $inner, $close) = @_;
                 return $open . $inner . $close
                     if $open =~ /\A<rp/i && $inner =~ /\A\s*[()\[\]\x{FF08}\x{FF09}]\s*\z/;
                 (my $text = $inner) =~ s/$media//g;
-                # A marker already there stands for what was removed: two, left
-                # by the rules that follow this one, are read back as one.
-                my $marked = $text =~ s/\Q$m\E//g;
-                return $open . $inner . $close unless $text =~ /\S/ || $marked;
+                $text =~ s/\Q$m\E//g;
+                return $open . $inner . $close unless $text =~ /\S/;
                 my $kept = join "", $inner =~ /($media)/g;
                 return $open . $m . $kept . $close;
             };
@@ -479,7 +479,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # one stops there. So each place is read once, not once for every
             # element left open before it.
             my $hide = sub {
-                my ($opening, $end_of, $to_text_end) = @_;
+                my ($opening, $end_of, $unsure_of, $to_text_end) = @_;
                 my (@lengths, %no_end);
                 my $copied = 0;
                 # Read on a copy of the same length in ASCII: Perl counts the
@@ -494,10 +494,16 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                 while ($flat =~ /$opening/g) {
                     my ($name, $start, $after) = (lc $1, $-[0], $+[0]);
                     my $end = $end_of->{$name};
+                    my $unsure = $unsure_of->{$name};
                     my ($at, $next, @walked) = ($after);
                     while (!$no_end{$name}{$at}) {
                         pos($flat) = $at;
                         if ($flat =~ /\G$end/gc) { $next = $+[0]; last; }
+                        pos($flat) = $at;
+                        if ($flat =~ /\G$unsure/gc) { ($at, $next) = (length $flat) x 2; last; }
+                        pos($flat) = $at;
+                        if ($flat =~ /\G<(?:video|audio|rp)$named/gci) { ($at, $next) = (length $flat) x 2; last; }
+                        pos($flat) = $at;
                         push @walked, $at;
                         if ($at > $last ? $flat =~ /\G(?>[^<]++|<)/gc : $flat =~ /\G$step/gc) { $at = $+[0]; next; }
                         # The end of the text.
@@ -528,15 +534,59 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                 video => qr/<\/video[ \t\n\f\r\/]*>/i,
                 audio => qr/<\/audio[ \t\n\f\r\/]*>/i,
             );
-            for my $names (qr/rp/i, qr/video|audio/i) {
+            # An end carrying anything else (`</video y>`, or a blank and then a
+            # non-breaking space) closes the element in an HTML block and is
+            # text in a paragraph. Whichever way it is read, the other one can
+            # show what the filter keeps: nothing after it is trusted (the
+            # reviewer of #2089).
+            my %unsure = (
+                rp    => qr/<\/(?:rp|ruby)[ \t\n\f\r\/](?![ \t\n\f\r\/]*>)/i,
+                video => qr/<\/video[ \t\n\f\r\/](?![ \t\n\f\r\/]*>)/i,
+                audio => qr/<\/audio[ \t\n\f\r\/](?![ \t\n\f\r\/]*>)/i,
+            );
+            # What the first call cuts, to the end of the text: from a tag
+            # nobody closes, which holds the rest, or from a tag that carries
+            # the opening of a hidden element inside it (a quoted value), read
+            # as an opening by the walk, which would then cut through the quote.
+            # Only where one of these elements is named: before it, or after.
+            my $cut = sub {
+                my $flat = $_;
+                $flat =~ s/[^\x00-\x7F]/\x7F/g;
+                utf8::downgrade($flat);
+                my $last = rindex($flat, ">");
+                my $opening = qr/<(?:video|audio|rp)$named/i;
+                my ($at, $seen) = (0, 0);
+                my $from;
+                while ($at < length $flat) {
+                    pos($flat) = $at;
+                    if ($flat =~ /\G[^<]++/gc) { $at = pos($flat); next; }
+                    if ($at < $last && $flat =~ /\G$tag/gc) {
+                        my $read = substr($flat, $at, pos($flat) - $at);
+                        if (substr($read, 1) =~ $opening) { $from = $at; last; }
+                        $seen ||= $read =~ /\A$opening/;
+                        $at = pos($flat);
+                        next;
+                    }
+                    pos($flat) = $at;
+                    if ($flat =~ /\G<\/?[A-Za-z]/gc) {
+                        $from = $at if $seen || substr($flat, $at) =~ $opening;
+                        last;
+                    }
+                    $at++;
+                }
+                $_ = substr($_, 0, $from) . $m if defined $from;
+            };
+            for my $names ($tail_only ? () : (qr/rp/i, qr/video|audio/i)) {
                 for my $to_text_end (0, 1) {
-                    $hide->(qr/<($names)(?=[\s\/>])$attrs>/, \%ends, $to_text_end);
+                    $hide->(qr/<($names)$named$attrs>/, \%ends, \%unsure, $to_text_end);
                 }
             }
+            $cut->() if $tail_only;
             # The code set aside above goes back; what an open element hid
             # went with it, behind the marker.
             s{\x{E000}(\d+)\x{E001}}{$code[$1]}g;
-        }
+        };
+        $elements->(1);
         # The alternative text of an image and title show only when it fails to
         # load, or on hover: a transparent pixel can carry a whole
         # instruction there. Both are emptied, for every image — the image
@@ -761,6 +811,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             s{\\(?:[gex]?def|let|futurelet|newcommand|renewcommand|providecommand|DeclareMathOperator|newenvironment|renewenvironment)\*?(?![A-Za-z])}{$m}g;
             s{\\(?:(?:hspace\*?|kern|mkern|hskip|mskip|mspace)\s*\{\s*-[^{}]*\}|(?:kern|mkern|hskip|mskip)\s*-\s*[0-9.,]+(?:\s*(?:true\s*)?(?:em|ex|pt|mu|cm|mm|in|pc|bp|dd|cc|sp)(?![A-Za-z]))?|(?:negthinspace|negmedspace|negthickspace)(?![A-Za-z]))}{}g;
         } while ($_ ne $was);
+        $elements->(0);
         # Text nested in <sub>, <sup> or <small> shrinks at every level until
         # nobody can read it: only the outermost level is kept.
         # Tracked as HTML parses them: a stack of the open names, a close

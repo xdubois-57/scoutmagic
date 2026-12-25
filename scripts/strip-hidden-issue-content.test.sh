@@ -800,7 +800,7 @@ expect "<audio>${M}</audio>" '<audio></video>texte</audio>'
 # A quoted <rt  inside a nested tag of an <rp> is not the end of the <rp>.
 expect "<ruby>x<rp>${M}</rp><rt>y</rt></ruby>" '<ruby>x<rp>a<span title="<rt x">b</span>texte</rp><rt>y</rt></ruby>'
 # A <track> is not a tag GitHub renders: its attributes go like any other's.
-expect "<video controls>${M}<track></video>" '<video controls><track src="/a.vtt">texte</video>'
+expect "<video controls>${M}${M}<track></video>" '<video controls><track src="/a.vtt">texte</video>'
 expect "${M}<audio>${M}</audio>" '<audio src="/a.mp3">texte</audio>'
 # An omitted </rp> ends at the <rt>, the next <rp> or </ruby>: the annotation stays.
 expect '<ruby>漢<rp>(<rt>kan</rt><rp>)</rp></ruby>' '<ruby>漢<rp>(<rt>kan</rt><rp>)</rp></ruby>'
@@ -947,6 +947,14 @@ expect "a <rp>${M}" 'a <rp>x<rt t="a>SECRET</rp>'
 expect "a <video>${M}</video>shown" 'a <video>x<span t="</video>">y</video>shown'
 expect "a <video>${M}</video>shown" 'a <video>x<span t=a"b></video>shown'
 expect "a <video>${M}</video>shown" 'a <video>x<span "></video>shown'
+# An opening tag followed by a vertical tab is an element of another name: read
+# as `video`, it took the next opening tag with it and stopped hiding too soon.
+# An end carrying anything else is read one way in a block and another in a
+# paragraph: nothing after it is trusted (the reviewer of #2089).
+expect "a <video${VT}>x<audio>${M}</audio> b" "a <video${VT}>x<audio>y</video>SECRET</audio> b"
+expect "a <video>${M}" "a <video>x</video ${NBSP}><audio>z</video>SECRET</audio>"
+expect "a <video>${M}" 'a <video>x</video y><audio>z</video>SECRET</audio>'
+expect "a <rp>${M}" "a <rp>x</ruby ${NBSP}><video>y</rp>SECRET</video>"
 # `</sub` with a non-breaking space closes nothing: it cannot reset the count
 # of the nested levels, which stay reduced to the outermost one.
 expect "a <sub></sub${NBSP}></sub${NBSP}>tiny" "a <sub></sub${NBSP}><sub></sub${NBSP}><sub><sub>tiny"
