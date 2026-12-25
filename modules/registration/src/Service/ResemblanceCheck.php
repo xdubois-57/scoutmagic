@@ -27,10 +27,14 @@ final class ResemblanceCheck
      * @param list<ImportedMember> $members each member once
      * @param int $unreadable active members of the compared years whose
      *        record could not be read, so not compared
+     * @param array<int, int> $unreadableByYear the same, by scout year id:
+     *        what a pass over several years adds up without counting a
+     *        year twice
      */
     public function __construct(
         public readonly array $members,
-        public readonly int $unreadable
+        public readonly int $unreadable,
+        public readonly array $unreadableByYear = []
     ) {
     }
 

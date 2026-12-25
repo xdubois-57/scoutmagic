@@ -600,7 +600,8 @@ class RentalBookingService implements OccupancyProvider
         // The address read again under the lock: another manager's
         // replacement in between is the one to retire, not the address
         // this page was opened with.
-        $this->bookingRepository->replaceRenterEmail($this->bookingRepository->findById($booking->id) ?? $booking, $email);
+        $current = $this->bookingRepository->findById($booking->id) ?? $booking;
+        $this->bookingRepository->replaceRenterEmail($current, $email);
         $this->journal->log(
             'rental',
             'rental_renter_email_replaced',
@@ -615,7 +616,7 @@ class RentalBookingService implements OccupancyProvider
             BookingAudit::RENTER_EMAIL_REPLACED,
             null,
             RentalBookingRepository::normalizeEmail($email),
-            'Adresse remplacée ; nouveau lien de suivi envoyé',
+            'Adresse remplacée ; nouveau lien de suivi créé',
             null,
             $actorUserAccountId
         );

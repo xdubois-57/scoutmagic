@@ -2434,6 +2434,28 @@ class RentalMessageConsumerTest extends TestCase
         $this->assertNull($llm->lastRequest, 'the model is not asked');
     }
 
+    /** An address replaced while the model was being asked files nothing either. */
+    public function testAnAddressReplacedWhileTheModelThinksFilesNothing(): void
+    {
+        $booking = $this->createBooking('LOC-K7Q2MX', 'tresorier+loc@groupe.example');
+        $this->deliver(10, 'Re: [LOC-K7Q2MX]', from: 'tresorier@groupe.example', body: 'Bonjour.');
+        $this->sync();
+        $llm = new ScriptedLlm('LOC-K7Q2MX', whileAsked: fn() =>
+            $this->bookingRepository->replaceRenterEmail($booking, 'jeanne@example.be'));
+        $consumer = new RentalMessageConsumer(
+            $this->bookingRepository,
+            $this->inboundMail,
+            $this->documentService,
+            assetRepository: $this->assetRepository,
+            modelChoice: new BookingChoiceByModel($llm)
+        );
+
+        $result = $consumer->analyzeStored($this->storedMessage());
+
+        $this->assertSame(1, $llm->calls, 'the model was asked');
+        $this->assertSame([], $result->links);
+    }
+
     /** Nor does the model's choice teach it back; a person's does. */
     public function testOnlyAPersonTeachesAReplacedAddressBackToTheBooking(): void
     {
@@ -2452,6 +2474,28 @@ class RentalMessageConsumerTest extends TestCase
         $consumer->onLinked($this->decisionAbout($booking), $link(LinkOrigin::MANUAL));
         $this->assertCount(1, $this->bookingRepository->otherRenterEmails($booking->id));
         $this->assertFalse($this->bookingRepository->isRetiredAddressOf($replaced, 'tresorier@groupe.example'));
+    }
+
+    /**
+     * A variant of the old mailbox the booking had already learned goes
+     * with the replacement; another address of the booking stays (review
+     * of #2083).
+     */
+    public function testALearnedVariantOfTheReplacedAddressIsForgottenWithIt(): void
+    {
+        $booking = $this->createBooking(email: 'mauvaise@example.be');
+        $this->bookingRepository->addRenterEmail($booking->id, 'mauvaise+x@example.be');
+        $this->bookingRepository->addRenterEmail($booking->id, 'tresorier@groupe.example');
+
+        $this->bookingRepository->replaceRenterEmail($booking, 'jeanne@example.be');
+
+        $this->assertSame(
+            ['tresorier@groupe.example'],
+            array_map(static fn($o) => $o->email, $this->bookingRepository->otherRenterEmails($booking->id))
+        );
+        $replaced = $this->bookingRepository->findById($booking->id);
+        $this->assertNotNull($replaced);
+        $this->assertTrue($this->bookingRepository->isRetiredAddressOf($replaced, 'mauvaise+x@example.be'));
     }
 
     /** A « +tag » variant of the replaced address is that mailbox still. */

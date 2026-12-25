@@ -728,6 +728,52 @@ class AutomaticAcceptanceServiceTest extends TestCase
     }
 
     /**
+     * A request left to a person changes no queue: the pass does not
+     * recompute the year for it (review of #2083).
+     */
+    public function testARequestLeftToAPersonCostsNoRecomputation(): void
+    {
+        $this->member('Emma', 'Vidal', self::LOU1_BIRTH);
+        $this->member('Lou', 'Peeters', self::LOU1_BIRTH);
+        $this->file('Emma', 'Vidal', self::LOU1_BIRTH, '2026-10-01 10:00:00');
+        $this->file('Lou', 'Peeters', self::LOU1_BIRTH, '2026-10-02 10:00:00');
+        $calls = 0;
+        $this->afterRecommendation = function (int $call, int $scoutYearId) use (&$calls): void {
+            if ($scoutYearId === $this->targetYearId) {
+                $calls++;
+            }
+        };
+
+        $outcome = $this->service()->run();
+
+        $this->assertSame(2, $outcome['held']);
+        $this->assertSame(2, $calls, 'the year listed once, its queue computed once under the lock');
+    }
+
+    /**
+     * A member imported while the pass runs is compared with the requests
+     * after it: the members are read afresh for each one (review of #2083).
+     */
+    public function testAMemberImportedDuringThePassHoldsTheRequestsAfterIt(): void
+    {
+        $first = $this->file('Sofia', 'Claes', self::LOU1_BIRTH, '2026-10-01 10:00:00');
+        $second = $this->file('Arthur', 'Noël', self::LOU1_BIRTH, '2026-10-02 10:00:00');
+        // Right after the acceptance of $first, before $second is taken.
+        $this->afterRecommendation = function (int $call, int $scoutYearId): void {
+            if ($scoutYearId === $this->targetYearId && $call === 3) {
+                $this->member('Arthur', 'Noël', self::LOU1_BIRTH);
+            }
+        };
+
+        $outcome = $this->service()->run();
+
+        $this->assertSame(1, $outcome['accepted']);
+        $this->assertSame(1, $outcome['held']);
+        $this->assertSame(RegistrationRequest::STATUS_ACCEPTED, $this->statusOf($first));
+        $this->assertSame(RegistrationRequest::STATUS_PENDING, $this->statusOf($second));
+    }
+
+    /**
      * A member whose record cannot be read is left out of the comparison and
      * counted (the maintainer's decision on #2076): it neither stops the
      * pass nor goes unsaid, and a resembling request is still held.

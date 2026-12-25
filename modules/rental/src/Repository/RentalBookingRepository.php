@@ -495,6 +495,14 @@ class RentalBookingRepository
         // other. The new address, in either form, is the renter's.
         $newIndexes = array_unique([$newIndex, $this->untaggedIndex($newEmail)]);
         $retired = array_diff(array_unique([$oldIndex, $this->untaggedIndex($booking->renterEmail)]), $newIndexes);
+        // A variant of the old mailbox the booking already knew — learned
+        // from a filing, say `a+x@` — goes with it: kept, it would still
+        // count as the booking's and file that mailbox's mail.
+        foreach ($this->otherRenterEmails($booking->id) as $other) {
+            if (in_array($this->untaggedIndex($other->email), $retired, true)) {
+                $this->removeRenterEmail($booking->id, $other->id);
+            }
+        }
         $forget = $this->pdo->prepare(
             'DELETE FROM rental_booking_retired_emails WHERE booking_id = ? AND email_blind_index = ?'
         );

@@ -53,7 +53,7 @@
                                 <li><a href="/members/{{ member.memberYearId }}">{{ member.firstName|normalize_name }} {{ member.lastName|normalize_name }}</a>, né·e le {{ member.birthDate|french_date }}</li>
                             {% endfor %}
                         </ul>
-                        S'il s'agit du même enfant, une nouvelle demande n'est pas nécessaire. Vérifiez qui l'a déposée avant de l'accepter ou de la lier. Le site ne l'accepte pas automatiquement : elle attend votre décision.
+                        S'il s'agit du même enfant, une nouvelle demande n'est pas nécessaire. Vérifiez qui l'a déposée avant de l'accepter ou de la lier.{% if r.status == 'pending' %} Le site ne l'accepte pas automatiquement : elle attend votre décision.{% endif %}
                     </div>
                 {% endif %}
                 {% if not decidable %}

@@ -581,9 +581,27 @@ class RentalMessageConsumer implements
                 : AnalysisResult::readingFailed();
         }
 
-        return $choice === null
-            ? AnalysisResult::nothing()
-            : AnalysisResult::linkedTo(self::CONSUMER_ID, $choice, LinkOrigin::AI);
+        // Asked again once the model answered (issue #2076): a manager may
+        // have replaced the sender's address on that booking meanwhile.
+        if ($choice === null || $this->replacedMeanwhile($candidates, $choice, $message->fromEmail)) {
+            return AnalysisResult::nothing();
+        }
+
+        return AnalysisResult::linkedTo(self::CONSUMER_ID, $choice, LinkOrigin::AI);
+    }
+
+    /** @param list<RentalBooking> $candidates */
+    private function replacedMeanwhile(array $candidates, string $choice, string $sender): bool
+    {
+        foreach ($candidates as $candidate) {
+            if (strcasecmp($candidate->reference, $choice) === 0) {
+                $current = $this->bookingRepository->findById($candidate->id);
+
+                return $current === null || $this->bookingRepository->isRetiredAddressOf($current, $sender);
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -997,10 +1015,18 @@ class RentalMessageConsumer implements
                 // Nor, on the model's choice, an address a manager replaced
                 // on the booking (issue #2076): only a person makes it the
                 // booking's again.
-                $retired = !$byAPerson && $this->bookingRepository->isRetiredAddressOf($booking, $address);
-                if (!$retired && !$this->bookingRepository->isAddressOfBooking($booking, $address)) {
-                    $this->bookingRepository->addRenterEmail($booking->id, $address, $message->id);
-                }
+                // Under the booking's lock, the booking read again: a
+                // replacement cannot slip between the check and the write.
+                $this->bookingRepository->withBookingLocked(
+                    $booking->id,
+                    function () use ($booking, $address, $byAPerson, $message): void {
+                        $current = $this->bookingRepository->findById($booking->id) ?? $booking;
+                        $retired = !$byAPerson && $this->bookingRepository->isRetiredAddressOf($current, $address);
+                        if (!$retired && !$this->bookingRepository->isAddressOfBooking($current, $address)) {
+                            $this->bookingRepository->addRenterEmail($current->id, $address, $message->id);
+                        }
+                    }
+                );
             } catch (\Throwable $e) {
                 // Learning an address is a convenience: it runs at the start
                 // of `onLinked()`, before the manager is told and before the

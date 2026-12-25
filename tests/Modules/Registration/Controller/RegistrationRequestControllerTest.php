@@ -1830,6 +1830,27 @@ class RegistrationRequestControllerTest extends TestCase
         ];
     }
 
+    /**
+     * The warning stays on a decided request, for the linking; the word
+     * that it waits for a decision only on a pending one (review of #2083).
+     */
+    public function testOnlyAPendingRequestIsSaidToWaitForADecision(): void
+    {
+        $id = $this->createRequest();
+        $this->oldMember('DESK2', 'Dupont', 'Léa', '2020-06-01');
+        $show = fn(): string => (string) $this->controller->show(
+            new Request('GET', "/config/inscriptions/demandes/{$id}", [], [], [], []),
+            ['id' => (string) $id]
+        )->getBody();
+
+        $this->assertStringContainsString('elle attend votre décision', $show());
+
+        $this->pdo->prepare("UPDATE registration_requests SET status = 'accepted' WHERE id = ?")->execute([$id]);
+        $accepted = $show();
+        $this->assertStringContainsString('data-resembling-members', $accepted);
+        $this->assertStringNotContainsString('elle attend votre décision', $accepted);
+    }
+
     /** One unreadable member must not close the page, nor pass for « nobody resembles ». */
     public function testAnUnreadableMemberLeavesThePageOpenAndSaysSo(): void
     {

@@ -40,7 +40,11 @@
         {% include '@rental/management/_booking_nav.html.twig' %}
 
         {% include '@rental/management/_receivable_pending.html.twig' %}
-        {% include '@rental/management/_acknowledgement_undelivered.html.twig' %}
+        {# A panel, always there, so « Renvoyer » refreshes it in place
+           (rental-booking.js) whether the warning shows or not. #}
+        <div data-booking-panel="acknowledgement-undelivered">
+            {% include '@rental/management/_acknowledgement_undelivered.html.twig' %}
+        </div>
         {% block booking_content %}{% endblock %}
 
         {% if rental_ai|default(false) %}

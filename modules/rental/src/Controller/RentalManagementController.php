@@ -1649,13 +1649,22 @@ class RentalManagementController extends AbstractController
                 throw new RentalException(ResendRelevance::refusalMessage($pointless));
             }
 
+            // The token, then the address read again (issue #2076): a
+            // replacement in between would pair the new link with the
+            // address it replaced. One after the check mints yet another
+            // token, and the one read here no longer opens anything.
+            $trackingToken = $this->bookingService?->trackingTokenFor($booking->id);
+            if ($this->bookingRepository->findById($booking->id)?->renterEmail !== $booking->renterEmail) {
+                throw new RentalException("L'adresse du locataire vient de changer : rechargez la page.");
+            }
+
             /** @var list<\Modules\Rental\Document\RentalDocument> $documents */
             $documents = [];
             try {
                 $this->mailService->resend(
                     $sent,
                     $booking,
-                    $this->bookingService?->trackingTokenFor($booking->id),
+                    $trackingToken,
                     function (int $documentId) use ($booking, $asset, &$documents): ?array {
                         $document = $this->documentService?->find($documentId);
                         if ($document === null || $document->bookingId !== $booking->id) {
@@ -2344,7 +2353,8 @@ class RentalManagementController extends AbstractController
                 static fn(): string => $bookingService->regenerateTrackingToken(
                     $booking->id,
                     AuthSession::getUserAccountId()
-                )
+                ),
+                fn(): ?RentalBooking => $this->bookingRepository->findById($booking->id)
             );
 
             // The old link is dead either way — a failed email must not be
@@ -2397,7 +2407,8 @@ class RentalManagementController extends AbstractController
                     $booking,
                     $email,
                     AuthSession::getUserAccountId()
-                )
+                ),
+                fn(): ?RentalBooking => $this->bookingRepository->findById($booking->id)
             );
 
             FlashMessage::set(

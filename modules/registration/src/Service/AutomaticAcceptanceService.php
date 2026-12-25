@@ -67,11 +67,14 @@ class AutomaticAcceptanceService
     private const HELD = 'held';
 
     /**
-     * Members a comparison of this pass could not read (issue #2076): the
-     * highest count one request met, since every request of a year meets
-     * the same ones.
+     * Members a comparison of this pass could not read (issue #2076), by
+     * compared scout year: the highest count a request met in that year,
+     * since every request comparing it meets the same ones — so the pass's
+     * report adds up the years, each once.
+     *
+     * @var array<int, int>
      */
-    private int $unreadable = 0;
+    private array $unreadable = [];
 
     public function __construct(
         private AutomaticAcceptancePolicy $policy,
@@ -97,7 +100,7 @@ class AutomaticAcceptanceService
     public function run(): array
     {
         $outcome = ['accepted' => 0, 'busy' => 0, 'more' => false, 'held' => 0, 'unreadable' => 0];
-        $this->unreadable = 0;
+        $this->unreadable = [];
         $this->switchOffWithoutWaitlists();
         $from = $this->policy->effectiveFrom();
         if ($from === null || !$this->policy->isActive()) {
@@ -133,7 +136,7 @@ class AutomaticAcceptanceService
             }
         }
 
-        $outcome['unreadable'] = $this->unreadable;
+        $outcome['unreadable'] = array_sum($this->unreadable);
         // The pass's report (issue #2076): also when it took nothing but
         // left a request to a person, or could not read a member — the
         // reason a « Oui » request is still waiting.
@@ -181,11 +184,14 @@ class AutomaticAcceptanceService
         $accepted = 0;
         $tried = [];
         $held = [];
+        $queues = null;
+        $result = null;
         try {
             while ($accepted < $budget) {
-                // Recomputed under the lock, after every acceptance: the
-                // queue moves with each decision, by hand or not.
-                $queues = $this->queuesFor($yearId);
+                // Recomputed under the lock, after every decision: the queue
+                // moves with each one, by hand or not. Not after a request
+                // left to a person, which changes nothing (review of #2083).
+                $queues = $queues !== null && $result === self::HELD ? $queues : $this->queuesFor($yearId);
                 if ($queues === null) {
                     return [
                         'accepted' => $accepted, 'busy' => false, 'stop' => false, 'skip_year' => true,
@@ -294,8 +300,14 @@ class AutomaticAcceptanceService
                 // person decides whether it is the same child. A member whose
                 // record cannot be read is left out of the comparison and
                 // counted in the pass's report, never a reason to stop.
+                // The members read afresh for each request: one imported
+                // during the pass is compared too (review of #2083).
+                $this->resemblingMembers->forget();
                 $resemblance = $this->resemblingMembers->check($request);
-                $this->unreadable = max($this->unreadable, $resemblance->unreadable);
+                // Each compared year counted once over the whole pass.
+                foreach ($resemblance->unreadableByYear as $comparedYearId => $count) {
+                    $this->unreadable[$comparedYearId] = max($this->unreadable[$comparedYearId] ?? 0, $count);
+                }
                 if ($resemblance->resembles()) {
                     return self::HELD;
                 }

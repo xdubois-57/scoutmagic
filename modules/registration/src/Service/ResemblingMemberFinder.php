@@ -68,10 +68,10 @@ class ResemblingMemberFinder
     {
         $publicYearId = (int) $this->scoutYearResolver->getCurrentPublicYear()['id'];
         $found = [];
-        $unreadable = 0;
+        $unreadable = [];
         foreach (array_unique([$publicYearId, $request->scoutYearId]) as $scoutYearId) {
             $year = $this->byYear[$scoutYearId] ??= $this->members->findReadableActiveForYear($scoutYearId);
-            $unreadable += $year['unreadable'];
+            $unreadable[$scoutYearId] = $year['unreadable'];
             foreach ($year['members'] as $member) {
                 if (!isset($found[$member->memberId]) && $this->resembles($request, $member)) {
                     $found[$member->memberId] = $member;
@@ -79,7 +79,17 @@ class ResemblingMemberFinder
             }
         }
 
-        return new ResemblanceCheck(array_values($found), $unreadable);
+        return new ResemblanceCheck(array_values($found), array_sum($unreadable), $unreadable);
+    }
+
+    /**
+     * Forgets the members read so far: the automatic acceptance calls it
+     * before each request, so a member imported during its pass is seen
+     * by the requests after it (review of #2083).
+     */
+    public function forget(): void
+    {
+        $this->byYear = [];
     }
 
     private function resembles(RegistrationRequest $request, ImportedMember $member): bool

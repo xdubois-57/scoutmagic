@@ -10248,6 +10248,53 @@ class RentalManagementControllerTest extends TestCase
         $this->assertSame([], $this->trackingLinkEmails);
     }
 
+    /**
+     * The RBAC boundary of the route (review of #2083): an anonymous
+     * visitor — one level below the `identified` module.json declares — is
+     * refused through the router, and nothing changes nor leaves.
+     */
+    public function testAnAnonymousVisitorCannotReplaceTheAddress(): void
+    {
+        $booking = $this->createBooking();
+        $token = $this->bookingRepository->trackingTokenOf($booking->id);
+        AuthSession::logout();
+        $_SESSION = [];
+        $manifest = json_decode(
+            (string) file_get_contents(dirname(__DIR__, 4) . '/modules/rental/module.json'),
+            true
+        );
+        $declared = array_values(array_filter(
+            $manifest['routes'],
+            static fn(array $route): bool =>
+                $route['method'] === 'POST' && $route['path'] === '/mes-locations/adresse-locataire'
+        ));
+        $this->assertCount(1, $declared);
+        $this->assertSame('identified', $declared[0]['role_min']);
+        $router = new Router();
+        $router->addRoute(
+            'POST',
+            '/mes-locations/adresse-locataire',
+            RentalManagementController::class,
+            (string) $declared[0]['action'],
+            (string) $declared[0]['role_min']
+        );
+        $body = [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'renter_email' => 'intrus@example.be',
+            '_csrf_token' => CsrfGuard::generateToken(),
+        ];
+        $_POST = $body;
+
+        $request = new Request('POST', '/mes-locations/adresse-locataire', [], $body, [], []);
+        $response = $this->dispatch($router, $request);
+
+        $this->assertContains($response->getStatusCode(), [302, 401, 403]);
+        $this->assertSame($booking->renterEmail, $this->bookingRepository->findById($booking->id)?->renterEmail);
+        $this->assertSame($token, $this->bookingRepository->trackingTokenOf($booking->id));
+        $this->assertSame([], $this->trackingLinkEmails);
+    }
+
     public function testAnIdentifiedVisitorWhoManagesNothingCannotReplaceTheAddress(): void
     {
         $this->addManager($this->assetId, 'manager@test.be');
