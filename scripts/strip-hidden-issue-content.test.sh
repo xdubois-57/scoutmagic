@@ -800,7 +800,7 @@ expect "<audio>${M}</audio>" '<audio></video>texte</audio>'
 # A quoted <rt  inside a nested tag of an <rp> is not the end of the <rp>.
 expect "<ruby>x<rp>${M}</rp><rt>y</rt></ruby>" '<ruby>x<rp>a<span title="<rt x">b</span>texte</rp><rt>y</rt></ruby>'
 # A <track> is not a tag GitHub renders: its attributes go like any other's.
-expect "<video controls>${M}${M}<track></video>" '<video controls><track src="/a.vtt">texte</video>'
+expect "<video controls>${M}<track></video>" '<video controls><track src="/a.vtt">texte</video>'
 expect "${M}<audio>${M}</audio>" '<audio src="/a.mp3">texte</audio>'
 # An omitted </rp> ends at the <rt>, the next <rp> or </ruby>: the annotation stays.
 expect '<ruby>漢<rp>(<rt>kan</rt><rp>)</rp></ruby>' '<ruby>漢<rp>(<rt>kan</rt><rp>)</rp></ruby>'
@@ -936,6 +936,17 @@ done
 # A tag is read whole whatever its name, so an end quoted in it is none.
 expect "a <video>${M}</video> b" 'a <video>x<span_x t="</video>">SECRET</video> b'
 expect "a <video>${M}</video> b" "a <video>x<span${NBSP} t=\"</video>\">SECRET</video> b"
+# A quoted value nobody closes keeps its tag open to the end of the text: an
+# end written inside it is none (the reviewer of #2089).
+for unclosed in '<span t="b></video>SECRET' '<span t="b></video>SECRET"x' "<span t = 'b></video>SECRET" \
+  '</span t= "b></video>SECRET' '<x t="b></video>SECRET' '<img alt="b></video>SECRET' '<a t="b></a></video>SECRET'; do
+  expect "a <video>${M}" "a <video>x${unclosed}"
+done
+expect "a <rp>${M}" 'a <rp>x<rt t="a>SECRET</rp>'
+# A quote that opens no value changes nothing, and a closed one hides nothing.
+expect "a <video>${M}</video>shown" 'a <video>x<span t="</video>">y</video>shown'
+expect "a <video>${M}</video>shown" 'a <video>x<span t=a"b></video>shown'
+expect "a <video>${M}</video>shown" 'a <video>x<span "></video>shown'
 # `</sub` with a non-breaking space closes nothing: it cannot reset the count
 # of the nested levels, which stay reduced to the outermost one.
 expect "a <sub></sub${NBSP}></sub${NBSP}>tiny" "a <sub></sub${NBSP}><sub></sub${NBSP}><sub><sub>tiny"
