@@ -185,7 +185,13 @@ final class RemoveFallbackKeyMovementsHandlerTest extends TestCase
             . " AND event_type = 'fallback_key_movements_removed' ORDER BY id"
         )->fetchAll(\PDO::FETCH_COLUMN);
 
-        return array_map(static fn ($context): array => json_decode((string) $context, true), $contexts);
+        // MySQL's JSON type orders the keys its own way, MariaDB's keeps them.
+        return array_map(static function ($context): array {
+            $decoded = json_decode((string) $context, true);
+            ksort($decoded);
+
+            return $decoded;
+        }, $contexts);
     }
 
     private function balanceOf(int $accountId): ?float
