@@ -410,7 +410,12 @@ jobs:
     # 65 for the pull-request bound, raised from 50, on 2026-12-23: #2030 was
     # cancelled at 50 twice running with all 128 tests green in 42 minutes,
     # the teardown and the coverage merge still to come.
-    timeout-minutes: ${{ inputs.evidence && 80 || 65 }}
+    #
+    # 110 for the evidence run, raised from 80, on 2026-12-25: the v1.4.0 tag
+    # run was cancelled at 80 minutes with nothing red (v1.3.0 had passed with
+    # one minute to spare). The suite keeps growing: splitting it over several
+    # jobs is the next step, not another raise.
+    timeout-minutes: ${{ inputs.evidence && 110 || 65 }}
     services:
       mysql:
         image: mysql:8.0
