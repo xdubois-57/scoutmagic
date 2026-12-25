@@ -993,6 +993,16 @@ expect 'a <https://example.test/a_b?c=1> b' 'a <https://example.test/a_b?c=1> b'
 expect 'a <me@example.org> b' 'a <me@example.org> b'
 expect 'a `<b` puis une phrase, x > 0' 'a `<b` puis une phrase, x > 0'
 expect 'a `</sub`, `</sup` puis une phrase > 0' 'a `</sub`, `</sup` puis une phrase > 0'
+# A paragraph break in a quote, or a mark Markdown makes an element of, may
+# close the ruby or open something inside the `<rp>`: `</rp>` is then not
+# left out (the reviewer of #2089).
+expect $'> <ruby>a\n>\n> '"<rp>${M}</rp>" $'> <ruby>a\n>\n> <rp>y<rt>SECRET</rp>'
+expect "| <ruby>a | <rp>${M}</rp> |" '| <ruby>a | <rp>y<rt>SECRET</rp> |'
+expect "*<ruby>a* <rp>${M}</rp>" '*<ruby>a* <rp>y<rt>SECRET</rp>'
+for inside in '**a<rt>SECRET**</rp>' '`<rt>` SECRET</rp>' '[a<rt>SECRET](u)</rp>' '_a<rt>SECRET_</rp>' '~~a<rt>SECRET~~</rp>'; do
+    expect "a <ruby><rp>${M}</rp>" "a <ruby><rp>${inside}"
+done
+expect "<ruby>漢 ji (a)<rp>${M}<rt>kan</rt></ruby>" '<ruby>漢 ji (a)<rp>texte, ici.<rt>kan</rt></ruby>'
 # A quoted value nobody closes: in an HTML block, the browser shows nothing
 # after its tag.
 for quoted in '<span title="x>SECRET' "<span title='x>SECRET" '<a href = "x>SECRET' '</p title="x>SECRET' '<x y="1" z="SECRET'; do

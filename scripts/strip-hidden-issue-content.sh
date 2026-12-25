@@ -491,15 +491,25 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # ruby is open and nothing opened inside the `<rp>` still is: outside
             # a ruby, or behind a `<b>`, what follows stays inside. Where each
             # `<rp>` stands in a ruby directly, read once, tag by tag: anything
-            # but text and the tags of a ruby is taken to leave it.
+            # but text and the tags of a ruby is taken to leave it, and so is a
+            # line ending or a mark Markdown builds an element from. No attempt
+            # is made to tell where its blocks end: a `>` alone ends a paragraph
+            # in a quote, and the ruby with it (the reviewer of #2089).
+            # The marker has brackets of its own: it is not one of them.
+            my $mark = qr/[*_~\[\]\x60\$\\|]/;
+            (my $marker = $m) =~ s/[^\x00-\x7F]/\x7F/g;
+            utf8::downgrade($marker);
             my $in_ruby = sub {
                 my ($flat) = @_;
                 my (%at, $ruby);
                 pos($flat) = 0;
                 while (pos($flat) < length $flat) {
                     my $from = pos($flat);
-                    if ($flat =~ /\G\n(?=[ \t\r]*+\n)/gc) { $ruby = 0; next; }
-                    next if $flat =~ /\G(?:[^<\n]++|\n)/gc;
+                    if ($flat =~ /\G([^<]++)/gc) {
+                        (my $run = $1) =~ s/\Q$marker\E//g;
+                        $ruby = 0 if $ruby && ($run =~ /\n/ || $run =~ $mark);
+                        next;
+                    }
                     if ($flat =~ /\G<ruby$named$exact>/gci) { $ruby = 1; next; }
                     if ($flat =~ /\G<rp$named$exact>/gci) { $at{$from} = 1 if $ruby; next; }
                     next if $flat =~ /\G<(?:\/rp|\/?rt|\/?rb|\/?rtc|br|wbr)$named$exact>/gci;
@@ -547,6 +557,12 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                             # something, or may.
                             pos($flat) = $at;
                             $omits = 0 if $omits && $flat =~ /\G<(?!(?:br|wbr)$named)[\/A-Za-z]/i;
+                            # A mark of Markdown may open an element around
+                            # what follows (`**a<rt>b**`), or make code of it.
+                            if ($omits && substr($flat, $at, 1) ne "<") {
+                                (my $run = substr($flat, $at, $to - $at)) =~ s/\Q$marker\E//g;
+                                $omits = 0 if $run =~ $mark;
+                            }
                             $at = $to;
                             next;
                         }
