@@ -270,15 +270,24 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # it after a quoted value; a quoted value may hold a `>`; a quote
         # inside an unquoted value (`width=10\x27`) is just a character of it.
         # Atomic, so a tag that never closes cannot make the match backtrack.
-        my $aname  = qr/[^\s\/>][^\s\/>=]*/;
-        my $avalue = qr/"[^"]*"|\x27[^\x27]*\x27|[^\s>]*/;
-        my $attrs  = qr/(?>(?:[ \t\r\n\/]+|$aname(?:[ \t\r\n]*=[ \t\r\n]*(?:$avalue))?)*)/;
+        # Issue #2087: the blanks of HTML are these five, and no other. The
+        # `\s` of Perl also takes the vertical tab and every Unicode space,
+        # which a browser reads as ordinary characters of a name or a value: a
+        # tag read with `\s` is not the tag the reader is shown.
+        my $sp     = qr/[ \t\n\f\r]/;
+        my $aname  = qr/[^ \t\n\f\r\/>][^ \t\n\f\r\/>=]*/;
+        my $avalue = qr/"[^"]*"|\x27[^\x27]*\x27|[^ \t\n\f\r>]*/;
+        my $attrs  = qr/(?>(?:[ \t\n\f\r\/]+|$aname(?:$sp*=$sp*(?:$avalue))?)*)/;
+        # What may follow the name of a tag. Every rule that reads a tag and
+        # then rewrites or drops it takes this one: with a wider class it would
+        # turn text into a tag, `</video` and a non-breaking space into an end.
+        my $named  = qr/(?=[ \t\n\f\r\/>])/;
         # attributes_of <the text between the tag name and its `>`> →
         # a list of [name, value or undef], names as written.
         my $attributes_of = sub {
             my ($text) = @_;
             my @found;
-            while ($text =~ /\G(?:[ \t\r\n\/]+|($aname)(?:[ \t\r\n]*=[ \t\r\n]*($avalue))?)/gc) {
+            while ($text =~ /\G(?:[ \t\n\f\r\/]+|($aname)(?:$sp*=$sp*($avalue))?)/gc) {
                 push @found, [$1, $2] if defined $1;
             }
             return @found;
@@ -342,7 +351,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # its end is treated as empty (its title goes), never trusted.
             my $budget = 100000;
             pos($_) = 0;
-            while (/<($known)(?=[\s\/>])($attrs)>/gi) {
+            while (/<($known)$named($attrs)>/gi) {
                 my ($tag, $text, $start, $after) = ($1, $2, $-[0], $+[0]);
                 next if $tag =~ /\A(?:br|hr|wbr|img|input|source)\z/i;
                 # A video paints something only with a source or a poster: one
@@ -364,22 +373,22 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                     # A comment the bot keeps (its own markers) shows nothing too.
                     if (/\G$own/gc) { $q = pos($_); next; }
                     # A line break, a word break or a <source> shows nothing.
-                    if (/\G<(?:br|wbr|source)(?=[\s\/>])$attrs>/gci) { $q = pos($_); next; }
+                    if (/\G<(?:br|wbr|source)$named$attrs>/gci) { $q = pos($_); next; }
                     # An image with no address shows nothing; one with an address
                     # shows, and falls through to the end of the walk.
-                    if (/\G<img(?=[\s\/>])($attrs)>/gci) {
+                    if (/\G<img$named($attrs)>/gci) {
                         my $image_attrs = $1;
                         if (!$img_shows->($image_attrs)) { $q = pos($_); next; }
                         pos($_) = $q;
                     }
                     # A video that has a source or a poster shows: not empty.
-                    my $video_shows = /\G<video(?=[\s\/>])($attrs)>/i && ($has->($1, "src") || $has->($1, "poster"));
-                    if (!$video_shows && /\G<(?!(?:br|hr|wbr|img|input|source)[\s\/>])($known)(?=[\s\/>])$attrs>/gci) {
+                    my $video_shows = /\G<video$named($attrs)>/i && ($has->($1, "src") || $has->($1, "poster"));
+                    if (!$video_shows && /\G<(?!(?:br|hr|wbr|img|input|source)[\s\/>])($known)$named$attrs>/gci) {
                         push @stack, lc $1;
                         $q = pos($_);
                         next;
                     }
-                    if (/\G<\/($known)[ \t\r\n]*>/gci) {
+                    if (/\G<\/($known)$sp*>/gci) {
                         my $name = lc $1;
                         # The innermost open element of that name, and what it
                         # held, closes (a tag left open inside is closed with it,
@@ -399,7 +408,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                     # image, a rule and a checkbox show, but their closing tags
                     # (`</img>`, which HTML drops) show nothing. Letters, digits
                     # and hyphens only: `<https://…>` is an autolink, text.
-                    if (/\G<(?:\/|(?!(?:hr|img|input|video)[\s\/>]))[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>/gci) { $q = pos($_); next; }
+                    if (/\G<(?:\/|(?!(?:hr|img|input|video)[\s\/>]))[A-Za-z][A-Za-z0-9-]*$named$attrs>/gci) { $q = pos($_); next; }
                     # The text ends inside the element: nothing shown so far, and
                     # HTML closes it there. Never trusted.
                     last if $q >= length($_);
@@ -427,16 +436,16 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # holding nothing — `[<wbr>](…)`, `[<span></span>](…)` — shows no text
         # either, whatever its destination. Every alternative starts with its
         # own character, so the run is read one way only.
-        my $nothing = qr/(?>(?:$blank|\Q$m\E|$own|<(?:br|wbr|source)(?=[\s\/>])$attrs>|<(?:\/|(?!(?i:hr|input)[\s\/>]))[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>)*)/;
+        my $nothing = qr/(?>(?:$blank|\Q$m\E|$own|<(?:br|wbr|source)$named$attrs>|<(?:\/|(?!(?i:hr|input)[\s\/>]))[A-Za-z][A-Za-z0-9-]*$named$attrs>)*)/;
         # A video with a source or a poster, or an image with an address, in the
         # text shows: the link is kept.
         s{(?<!!)\[($nothing)\]\($anydest\)}{
             my ($all, $text, $keep) = ($&, $1, 0);
-            while ($text =~ /<video(?=[\s\/>])($attrs)>/gi) {
+            while ($text =~ /<video$named($attrs)>/gi) {
                 my $text_attrs = $1;
                 $keep = 1 if $has->($text_attrs, "src") || $has->($text_attrs, "poster");
             }
-            while ($text =~ /<img(?=[\s\/>])($attrs)>/gi) {
+            while ($text =~ /<img$named($attrs)>/gi) {
                 my $image_attrs = $1;
                 $keep = 1 if $img_shows->($image_attrs);
             }
@@ -494,7 +503,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             }
             return 0;
         };
-        s{<($known)(?=[\s\/>])($attrs)>}{
+        s{<($known)$named($attrs)>}{
             my ($all, $tag, $text) = ($&, $1, $2);
             my @found = $attributes_of->($text);
             # Only the first of a repeated name is read by HTML: the others are
@@ -537,7 +546,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # is read by the rule for such tags, as anywhere else. A
         # marker already there is not content, so a second pass changes nothing.
         {
-            my $media = qr/<(?:source|track)(?=[\s\/>])$attrs>/i;
+            my $media = qr/<(?:source|track)$named$attrs>/i;
             my $hidden = sub {
                 my ($open, $inner, $close) = @_;
                 return $open . $inner . $close
@@ -655,13 +664,16 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # it, across blank lines and to the end of the text (an ancestor
             # closing it first is not looked for: the end is the safe reading).
             # So a `<rp>` or a `<video>` left open is hidden to there.
-            my $stop = qr/<rt[\s\/>]|<rp[\s\/>]|<\/ruby[\s\/]*>/i;
+            my $stop = qr/<rt$named|<rp$named|<\/ruby[ \t\n\f\r\/]*>/i;
             # One step of the text of an element, read one way only (issue #2075):
             # a run without a `<`, a whole tag, or one character. Atomic, because
             # a tag that could also be read character by character gave 2^n
             # readings of n tags to a text with no end to find: a hundred bytes
             # held the filter for minutes.
-            my $tag  = qr/<\/?[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>/;
+            # The name runs to a blank, `/` or `>`, as HTML reads it: a tag
+            # named with a letter outside that list (`<span_x`) was read one
+            # character at a time, and an end quoted in it closed the element.
+            my $tag  = qr/<\/?[A-Za-z][^ \t\n\f\r\/>]*$attrs>/;
             my $step = qr/(?>[^<]++|$tag|.)/s;
             # Two passes, so that an element closed further on is hidden to its
             # real end and no further: the closing tag or the stop first, then
@@ -681,10 +693,9 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                 my $copied = 0;
                 # Read on a copy of the same length in ASCII: Perl counts the
                 # characters of any other text from its start at every place,
-                # the square again. A space stays a space, and nothing else
-                # outside ASCII means anything to these expressions.
+                # the square again. Nothing outside ASCII means anything to
+                # these expressions, a Unicode space included (issue #2087).
                 my $flat = $_;
-                $flat =~ s/(?![\x00-\x7F])\s/\x0B/g;
                 $flat =~ s/[^\x00-\x7F]/\x7F/g;
                 utf8::downgrade($flat);
                 # Past the last `>` no tag can be whole: not looked for there.
@@ -722,9 +733,9 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                 $_ = $out . $parts[0];
             };
             my %ends = (
-                rp    => qr/<\/rp[\s\/]*>|(?=$stop)/i,
-                video => qr/<\/video[\s\/]*>/i,
-                audio => qr/<\/audio[\s\/]*>/i,
+                rp    => qr/<\/rp[ \t\n\f\r\/]*>|(?=$stop)/i,
+                video => qr/<\/video[ \t\n\f\r\/]*>/i,
+                audio => qr/<\/audio[ \t\n\f\r\/]*>/i,
             );
             for my $names (qr/rp/i, qr/video|audio/i) {
                 for my $to_text_end (0, 1) {
@@ -742,7 +753,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # matching none ignored — and removed, so a stray `</sup>` cannot
         # reset the count while the browser keeps the levels open.
         my @open;
-        s{<(/?)(sub|sup|small)\b[^>]*>}{
+        s{<(/?)(sub|sup|small)(?![^ \t\n\f\r\/>])[^>]*>}{
             my ($close, $name, $all) = ($1, lc $2, $&);
             if (!$close) {
                 push @open, $name;
@@ -805,13 +816,13 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # carries: its attributes show nowhere, so none survives. The name is
         # letters, digits and hyphens followed by a space, a slash or the
         # end of the tag: `<https://…>` and `<me@example.org>` are autolinks.
-        s{<(?!(?:$known)(?=[\s\/>]))([A-Za-z][A-Za-z0-9-]*)(?=[\s\/>])($attrs)>}{
+        s{<(?!(?:$known)$named)([A-Za-z][A-Za-z0-9-]*)$named($attrs)>}{
             my ($all, $tag, $text) = ($&, $1, $2);
             $attributes_of->($text) ? $m . "<$tag>" : $all
         }gie;
         # A closing tag shows nothing and HTML discards whatever it carries
         # (`</div title="x">`), so no attribute on one is worth keeping.
-        s{</([A-Za-z][A-Za-z0-9-]*)(?=[\s\/>])($attrs)>}{
+        s{</([A-Za-z][A-Za-z0-9-]*)$named($attrs)>}{
             my ($all, $tag, $text) = ($&, $1, $2);
             $attributes_of->($text) ? $m . "</$tag>" : $all
         }gie;

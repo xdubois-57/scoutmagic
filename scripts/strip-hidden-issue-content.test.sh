@@ -909,6 +909,40 @@ quick "[]($(repeat ' ' 65000)x" "[]($(repeat ' ' 65000)x"
 quick "é🙂 <video>${M}</video> é <rp>（</rp> ü <audio>${M}</audio> ñ" \
   "é🙂 <video>é</video> é <rp>（</rp> ü <audio>ü é</audio> ñ"
 
+# Issue #2087: HTML takes five blanks and no other before the `>` of a tag.
+# A closing tag written with a Unicode space or a vertical tab is text to a
+# browser: the element stays open, and what follows stays hidden.
+NBSP="$(codepoints a0)"; VT="$(codepoints b)"; EMSP="$(codepoints 2003)"; NNBSP="$(codepoints 202f)"
+IDSP="$(codepoints 3000)"; NEL="$(codepoints 85)"; FF="$(codepoints c)"
+for blank in "${NBSP}" "${VT}" "${EMSP}" "${NNBSP}" "${IDSP}" "${NEL}"; do
+  expect "a <video>${M}</video> b" "a <video>x</video${blank}>SECRET</video> b"
+done
+expect "a <video>${M}" "a <video>x</video${NBSP}>SECRET"
+expect "a <audio>${M}</audio> b" "a <audio>x</audio${NBSP}>SECRET</audio> b"
+expect "a <rp>${M}</rp> b" "a <rp>x</rp${NBSP}>SECRET</rp> b"
+# What stops an <rp> is read the same way.
+expect "a <rp>${M}</rp> b" "a <rp>x<rt${NBSP}>SECRET</rp> b"
+expect "a <rp>${M}</rp> b" "a <rp>x</ruby${NBSP}>SECRET</rp> b"
+# The real ends still end: what follows them shows, and stays.
+expect "a <video>${M}</video>shown b" 'a <video>x</video>shown b'
+expect "a <video>${M}</video >shown b" 'a <video>x</video >shown b'
+expect "a <video>${M}</video${FF}>shown b" "a <video>x</video${FF}>shown b"
+# An opening tag with a form feed, a vertical tab or a Unicode space is one
+# too: it was not seen at all, and what it hides stayed.
+expect "a <video${FF}>${M}</video> b" "a <video${FF}>SECRET</video> b"
+for attribute in "a${VT}b" "x=a${NBSP}b" "a${NBSP}b"; do
+  expect "a ${M}<video>${M}</video> b" "a <video ${attribute}>SECRET</video> b"
+done
+# A tag is read whole whatever its name, so an end quoted in it is none.
+expect "a <video>${M}</video> b" 'a <video>x<span_x t="</video>">SECRET</video> b'
+expect "a <video>${M}</video> b" "a <video>x<span${NBSP} t=\"</video>\">SECRET</video> b"
+# `</sub` with a non-breaking space closes nothing: it cannot reset the count
+# of the nested levels, which stay reduced to the outermost one.
+expect "a <sub></sub${NBSP}></sub${NBSP}>tiny" "a <sub></sub${NBSP}><sub></sub${NBSP}><sub><sub>tiny"
+# A closing tag that is none is left as written, never turned into one.
+expect "a </video${NBSP}> b" "a </video${NBSP}> b"
+expect "a <video${NBSP}x> b" "a <video${NBSP}x> b"
+
 # Legitimate text is left exactly as it is.
 expect 'Le bouton <b>Envoyer</b> ne répond pas' 'Le bouton <b>Envoyer</b> ne répond pas'
 expect 'Quand `a < b` et `b > c`' 'Quand `a < b` et `b > c`'
