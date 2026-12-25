@@ -303,6 +303,41 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             }
             return @found;
         };
+        # Rewrites `$_` as s/<open><attributes>>/…/g would, for what `$open`
+        # matches up to the end of a tag name; `$each` takes the whole tag, the
+        # text of its attributes and the captures of `$open`. By hand: a read
+        # of attributes that reaches the end of the text is remembered step by
+        # step, and the next one stops where it joins it. A pile of tags that
+        # never close is then read once, not once per tag, which went past the
+        # time limit of the filter (the reviewer of #2089).
+        my $each_tag = sub {
+            my ($open, $each) = @_;
+            my ($out, $copied, %dead) = ("", 0);
+            pos($_) = 0;
+            while (/$open/gc) {
+                # Not `$-[0]`, slow to count on a long decoded text.
+                my ($from, @captures) = (pos($_), $1, $2);
+                my $start = $from - length($&);
+                my (@seen, $closed);
+                while (1) {
+                    if (/\G>/gc) { $closed = 1; last; }
+                    my $at = pos($_);
+                    last if $dead{$at} || !/\G(?:[ \t\n\f\r\/]++|$aname(?:$sp*+=$sp*+(?:$avalue))?+)/gc;
+                    push @seen, $at;
+                }
+                if (!$closed) {
+                    @dead{@seen} = (1) x @seen;
+                    pos($_) = $start + 1;
+                    next;
+                }
+                my $end = pos($_);
+                $out .= substr($_, $copied, $start - $copied)
+                    . $each->(substr($_, $start, $end - $start), substr($_, $from, $end - 1 - $from), @captures);
+                $copied = $end;
+                pos($_) = $end;
+            }
+            $_ = $out . substr($_, $copied) if $copied;
+        };
         my $has = sub {
             my ($text, $wanted) = @_;
             return scalar grep { lc($_->[0]) eq $wanted } $attributes_of->($text);
@@ -848,8 +883,8 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # they are, for the rule that removes all their attributes further down:
         # read whole, so that nothing written in one of their quoted values is
         # rewritten, which could take the closing quote with it.
-        s{<(?:($known)$named($attrs)|(?:$anyname|\/$endname)$named$attrs)>}{
-            my ($all, $tag, $text) = ($&, $1, $2);
+        $each_tag->(qr/<(?:($known)$named|(?:$anyname|\/$endname)$named)/i, sub {
+            my ($all, $text, $tag) = @_;
             my @found = defined $tag ? $attributes_of->($text) : ();
             # Only the first of a repeated name is read by HTML: the others are
             # free text nobody sees (`<span title="a" title="b">`).
@@ -857,8 +892,8 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             my @kept = grep { !$seen{lc $_->[0]}++ && $attribute_ok->($tag, $_->[0], $_->[1]) } @found;
             @kept == @found
                 ? $all
-                : $m . join(" ", "<$tag", map { defined $_->[1] ? "$_->[0]=$_->[1]" : $_->[0] } @kept) . ">"
-        }gie;
+                : $m . join(" ", "<$tag", map { defined $_->[1] ? "$_->[0]=$_->[1]" : $_->[0] } @kept) . ">";
+        });
         # Mathematics GitHub renders with MathJax: a colour (white on the
         # light theme, the background on the dark one), a phantom, a CSS
         # style or class, a tiny size can each hide text in plain sight.
@@ -956,11 +991,11 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # (`</div title="x">`). One pass for both: read apart, a tag written in
         # a quoted value of a closing tag was rewritten first, and its closing
         # quote went with it (the reviewer of #2089).
-        s{<(?:(?!(?:$known)$named)($anyname)$named($attrs)|(\/$endname)$named($attrs))>}{
-            my $all = $&;
-            my ($tag, $text) = defined $1 ? ($1, $2) : ($3, $4);
-            $attributes_of->($text) ? $m . "<$tag>" : $all
-        }gie;
+        $each_tag->(qr/<(?:(?!(?:$known)$named)($anyname)$named|(\/$endname)$named)/i, sub {
+            my ($all, $text, $name, $closing) = @_;
+            my $tag = defined $name ? $name : $closing;
+            return $attributes_of->($text) ? $m . "<$tag>" : $all;
+        });
     }
     # The marker ends in `]`: right before a `(` it would be the text of a
     # link whose destination is what was visible (`\!(…)`). A space keeps

@@ -885,6 +885,12 @@ for count in 1000 10000 100000; do
   previous="${took}"
 done
 rm -f "${pile_file}" "${out_file}"
+# Tags that never close are read once, not once per tag (the reviewer of #2089):
+# quadratic, a text of these went past the time limit of the filter.
+for unclosed in '</x t="<y>" ' $'<x t="<y u=\'<z>\'>" '; do
+  perl -e 'print $ARGV[0] x 4000' "${unclosed}" | timeout 10 bash "${root}/scripts/strip-hidden-issue-content.sh" >/dev/null \
+    || fail "a pile of unclosed tags took too long: ${unclosed}"
+done
 # A destination nests 32 parentheses deep, GitHub's own limit: deeper, the
 # text is no link, and shows.
 deep_open="$(repeat '(' 31)"; deep_close="$(repeat ')' 31)"
