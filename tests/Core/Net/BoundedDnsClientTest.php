@@ -31,7 +31,11 @@ final class BoundedDnsClientTest extends TestCase
         );
         self::assertIsResource($process);
         self::$server = $process;
-        self::$address = '127.0.0.1:' . trim((string) fgets(self::$pipes[1]));
+        $port = trim((string) fgets(self::$pipes[1]));
+        // Without a port every question fails, and the cases expecting
+        // « no answer » would pass for the wrong reason.
+        self::assertTrue(ctype_digit($port), 'The fake DNS server gave no port: it could not open its sockets.');
+        self::$address = '127.0.0.1:' . $port;
     }
 
     public static function tearDownAfterClass(): void
@@ -162,5 +166,36 @@ final class BoundedDnsClientTest extends TestCase
     private function ask(string $host, int $type, float $seconds = 5.0): array|false
     {
         return (new BoundedDnsClient([self::$address]))->query($host, $type, microtime(true) + $seconds);
+    }
+
+    /** Issue #2080: the number picked for UDP is sometimes taken in TCP. */
+    public function testTheFakeServerDrawsAnotherPortWhenTcpHasTheNumber(): void
+    {
+        require_once dirname(__DIR__, 2) . '/fixtures/dns-server-sockets.php';
+        $taken = [];
+        $asked = [];
+
+        $sockets = dnsServerSockets(static function (string $address) use (&$taken, &$asked) {
+            $asked[] = $address;
+            if (count($asked) < 3) {
+                // Somebody else listens there first: the real refusal.
+                $taken[] = stream_socket_server($address);
+            }
+
+            return @stream_socket_server($address);
+        });
+
+        $this->assertNotNull($sockets);
+        $this->assertCount(3, array_unique($asked));
+        $this->assertSame('tcp://127.0.0.1:' . $sockets[2], $asked[2]);
+        $this->assertSame('127.0.0.1:' . $sockets[2], stream_socket_get_name($sockets[0], false));
+        $this->assertSame('127.0.0.1:' . $sockets[2], stream_socket_get_name($sockets[1], false));
+    }
+
+    public function testTheFakeServerGivesUpWhenNoPortOpens(): void
+    {
+        require_once dirname(__DIR__, 2) . '/fixtures/dns-server-sockets.php';
+
+        $this->assertNull(dnsServerSockets(static fn(string $address): bool => false, 3));
     }
 }
