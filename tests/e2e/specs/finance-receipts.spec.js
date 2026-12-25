@@ -97,8 +97,8 @@ function bnpStatement() {
 
     return [
         "﻿Nº de séquence;Date d'exécution;Date valeur;Montant;Devise du compte;Numéro de compte;Type de transaction;Contrepartie;Nom de la contrepartie;Communication;Détails;Statut;Motif du refus",
-        `2026-;${spent};${spent};-45,90;EUR;${iban};Virement en euros;BE00000000000002;Colruyt Namur;Courses camp;VIREMENT EN EUROS COLRUYT NAMUR COMMUNICATION : COURSES CAMP ;Accepté;`,
-        `2026-;${received};${received};120,00;EUR;${iban};Virement en euros;BE00000000000003;Parent Dupont;Participation camp;VIREMENT EN EUROS PARENT DUPONT COMMUNICATION : PARTICIPATION CAMP ;Accepté;`,
+        `2026-;${spent};${spent};-45,90;EUR;${iban};Virement en euros;BE00000000000002;Colruyt Namur;Courses camp;VIREMENT EN EUROS COLRUYT NAMUR COMMUNICATION : COURSES CAMP REFERENCE BANQUE : 2610010000000001 ;Accepté;`,
+        `2026-;${received};${received};120,00;EUR;${iban};Virement en euros;BE00000000000003;Parent Dupont;Participation camp;VIREMENT EN EUROS PARENT DUPONT COMMUNICATION : PARTICIPATION CAMP REFERENCE BANQUE : 2610010000000002 ;Accepté;`,
     ].join('\n');
 }
 
