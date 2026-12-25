@@ -102,9 +102,12 @@ class BalanceCheckpointRepository
     public function create(int $accountId, string $checkpointDate, float $balance, string $source): int
     {
         $stmt = $this->pdo->prepare(
-            'INSERT INTO finance_balance_checkpoints (account_id, checkpoint_date, balance, source) VALUES (?, ?, ?, ?)'
+            'INSERT INTO finance_balance_checkpoints (account_id, checkpoint_date, balance, source, created_at)'
+            . ' VALUES (?, ?, ?, ?, ?)'
         );
-        $stmt->execute([$accountId, $checkpointDate, $balance, $source]);
+        // PHP's clock, like the import's own row: findTypedOpening() compares
+        // the two, and the database server's may run a second ahead.
+        $stmt->execute([$accountId, $checkpointDate, $balance, $source, date('Y-m-d H:i:s')]);
         return (int) $this->pdo->lastInsertId();
     }
 

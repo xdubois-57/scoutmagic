@@ -164,7 +164,7 @@ class ImportService
             }
 
             $this->assertEveryDateHasAScoutYear($targets, $linesByIban, $unimportedByIban);
-            $this->assertEveryDateIsWithinRetention($targets, $linesByIban);
+            $this->assertEveryDateIsWithinRetention($targets, $linesByIban, $unimportedByIban);
 
             /** @var array<string, bool> $firstImports */
             $firstImports = [];
@@ -660,11 +660,7 @@ class ImportService
         /** @var array<string, array<string, true>> $uncoveredByYear label => Y-m-d set */
         $uncoveredByYear = [];
         foreach (array_keys($targets) as $iban) {
-            $dates = [
-                ...array_map(static fn (StatementLine $line) => $line->transactionDate, $linesByIban[$iban]),
-                ...array_filter(array_map(static fn (UnimportedLine $line) => $line->date, $unimportedByIban[$iban])),
-            ];
-            foreach ($dates as $transactionDate) {
+            foreach (self::datesOf($linesByIban[$iban], $unimportedByIban[$iban]) as $transactionDate) {
                 $date = $transactionDate->format('Y-m-d');
                 if ($this->fiscalYearRepository->findForDate($date) === null) {
                     $uncoveredByYear[ScoutYearService::labelForDate($transactionDate)][$date] = true;
@@ -693,6 +689,21 @@ class ImportService
     }
 
     /**
+     * The days an account's lines happened on, those left out included.
+     *
+     * @param StatementLine[] $lines
+     * @param list<UnimportedLine> $unimported
+     * @return list<\DateTimeImmutable>
+     */
+    private static function datesOf(array $lines, array $unimported): array
+    {
+        return array_values(array_filter([
+            ...array_map(static fn (StatementLine $line) => $line->transactionDate, $lines),
+            ...array_map(static fn (UnimportedLine $line) => $line->date, $unimported),
+        ]));
+    }
+
+    /**
      * A line dated in a scout year already out of retention would be
      * deleted by the next monthly purge, after the automatic pass had let
      * it settle whatever it names (issue #2019): the file is refused whole,
@@ -700,12 +711,19 @@ class ImportService
      * as Task\PurgeOldMovementsHandler. Runs after
      * assertEveryDateHasAScoutYear(), so every date has its year.
      *
+     * A line left out counts too: a typed balance may be anchored on its
+     * day, and one that old would shut the account to the next balance.
+     *
      * @param array<string, Account> $targets
      * @param array<string, StatementLine[]> $linesByIban
+     * @param array<string, list<UnimportedLine>> $unimportedByIban
      * @throws FinanceException
      */
-    private function assertEveryDateIsWithinRetention(array $targets, array $linesByIban): void
-    {
+    private function assertEveryDateIsWithinRetention(
+        array $targets,
+        array $linesByIban,
+        array $unimportedByIban
+    ): void {
         // An invalid setting reads as the default, as the purge reads it
         // (which is also the one that says so in the journal).
         $years = MovementRetention::configuredYears(
@@ -715,8 +733,8 @@ class ImportService
 
         $expired = [];
         foreach (array_keys($targets) as $iban) {
-            foreach ($linesByIban[$iban] as $line) {
-                $date = $line->transactionDate->format('Y-m-d');
+            foreach (self::datesOf($linesByIban[$iban], $unimportedByIban[$iban]) as $transactionDate) {
+                $date = $transactionDate->format('Y-m-d');
                 $fiscalYear = $this->fiscalYearRepository->findForDate($date);
                 \assert($fiscalYear !== null);
                 if ($fiscalYear->endDate < $cutoffDate) {

@@ -52,16 +52,20 @@ final class RemoveFallbackKeyMovementsHandlerTest extends TestCase
         $this->encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
         $this->transactions = new TransactionRepository($this->pdo, $this->encryption);
         $this->yearId = FinanceTestHelper::createScoutYear($this->pdo, '2026-2027', '2026-09-01', '2027-08-31');
+        // As the manifest declares it: undeclared, the marker is never
+        // written and the task comes back every hour for ever.
+        $manifest = json_decode((string) file_get_contents(dirname(__DIR__, 4) . '/modules/finance/module.json'), true);
+        $declared = array_column($manifest['settings'], null, 'key')[RemoveFallbackKeyMovementsHandler::DONE_SETTING];
         $this->settings()->register(
-            RemoveFallbackKeyMovementsHandler::DONE_SETTING,
-            '',
-            'text',
-            'x',
-            'x',
+            $declared['key'],
+            $declared['default_value'],
+            $declared['type'],
+            $declared['label'],
+            $declared['description'],
             'finance',
             null,
             null,
-            false
+            $declared['editable']
         );
     }
 

@@ -80,13 +80,16 @@ final class AccountImportOutcome
     }
 
     /**
-     * Not one line of the statement could be identified — which is not the
-     * same news as « tout était déjà importé ».
+     * Not one line the bank accepted could be identified — which is not the
+     * same news as « tout était déjà importé ». A line it refused could not
+     * have been imported anyway.
      */
     public function isEntirelyWithoutReference(): bool
     {
         $withoutReference = count($this->linesWithoutReference());
 
-        return $withoutReference > 0 && $withoutReference === $this->statementImport->linesTotal;
+        return $withoutReference > 0
+            && $withoutReference + array_sum(array_column($this->linesByRefusedStatus(), 'lines'))
+                === $this->statementImport->linesTotal;
     }
 }

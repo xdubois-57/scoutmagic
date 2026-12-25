@@ -1462,6 +1462,10 @@ class ImportServiceTest extends TestCase
 
         $this->assertTrue($outcome->isEntirelyWithoutReference());
         $this->assertSame([], $this->transactionRepository->findByAccountId($this->account->id));
+
+        $this->parserFactory->unimported[] = UnimportedLine::withStatus($this->account->iban, 3, 'Refusé');
+        $outcome = $this->import(null)->accounts[0];
+        $this->assertTrue($outcome->isEntirelyWithoutReference(), 'a refused line was not to be imported anyway');
     }
 
     /**
@@ -1493,6 +1497,29 @@ class ImportServiceTest extends TestCase
         $this->expectException(StatementImportRefused::class);
         $this->expectExceptionMessage('Aucune année scoute du site ne couvre la date du 05/10/2062');
         $this->import(1000.0);
+    }
+
+    /**
+     * Its typed balance would be anchored on that day, and the account would
+     * then refuse the balance of the next, legitimate file.
+     */
+    public function testALineLeftOutBeyondTheRetentionRefusesTheFile(): void
+    {
+        $this->settingService->set('finance_retention_years', '5', 'finance');
+        $year = (int) date('Y') - 9;
+        $next = $year + 1;
+        FinanceTestHelper::createScoutYear($this->pdo, "{$year}-{$next}", "{$year}-09-01", "{$next}-08-31");
+        $this->parserFactory->ibans = [$this->account->iban];
+        $this->parserFactory->unimported = [$this->lineWithoutReference(2, $year . '-10-05', 95.0)];
+
+        try {
+            $this->import(1000.0);
+            $this->fail('A line left out beyond the retention must refuse the file.');
+        } catch (StatementImportRefused $e) {
+            $this->assertStringContainsString("la date du 05/10/{$year}", $e->getMessage());
+        }
+
+        $this->assertFalse($this->checkpointRepository->hasAnyForAccount($this->account->id));
     }
 
     /**
@@ -1535,6 +1562,52 @@ class ImportServiceTest extends TestCase
         $this->assertSame($untouched, $row('R2'));
         $contexts = array_column($this->journalLines('statement_imported'), 'context');
         $this->assertSame([[], [$this->account->id => 1], []], array_column($contexts, 'lines_redated'));
+    }
+
+    /** Its first line answers for it, or each import would swing the date. */
+    public function testAReferenceRepeatedInTheFileKeepsItsFirstDate(): void
+    {
+        $this->parserFactory->ibans = [$this->account->iban];
+        $this->parserFactory->lines = [
+            $this->line('R1', '2026-10-01', -10.0, 'Achat'),
+            $this->line('R1', '2026-10-02', -10.0, 'Achat'),
+        ];
+
+        foreach ([1000.0, null] as $balance) {
+            $this->assertSame(0, $this->import($balance)->accounts[0]->linesRedated);
+            $movements = $this->transactionRepository->findByAccountId($this->account->id);
+            $this->assertSame(['2026-10-01'], array_column($movements, 'transactionDate'));
+        }
+    }
+
+    /**
+     * The real reader: a CODA key contains the entry date, so a corrected
+     * one is a new line beside the old one. The rule above is out of its
+     * reach, as the help says.
+     */
+    public function testACorrectedDateInARealCodaFileIsANewLine(): void
+    {
+        $iban = 'BE71096123456769';
+        $account = $this->activeAccount('CODA', $iban);
+        $outcomes = [];
+        foreach (['021026', '031026'] as $day) {
+            $records = [
+                CodaRecords::header(),
+                CodaRecords::oldBalance($iban, '012', 1_000_000, '011026'),
+                CodaRecords::movement('0001', '0000', 'REF-1', 95_000, $day, $day, 'Cotisation'),
+                CodaRecords::newBalance($iban, '012', 1_095_000, $day),
+                CodaRecords::trailer(),
+            ];
+            $path = tempnam(sys_get_temp_dir(), 'finance_coda_') . '.cod';
+            file_put_contents($path, implode("\r\n", $records) . "\r\n");
+            $outcomes[] = $this->serviceWithRealParsers()
+                ->import('coda', $path, 'releve.cod', null, 1, fn (Account $account): bool => true)
+                ->accounts[0];
+        }
+
+        $this->assertSame([1, 1], array_map(static fn ($outcome) => $outcome->statementImport->linesNew, $outcomes));
+        $this->assertSame([0, 0], array_column($outcomes, 'linesRedated'));
+        $this->assertCount(2, $this->transactionRepository->findByAccountId($account->id));
     }
 
     /**
