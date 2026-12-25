@@ -178,16 +178,19 @@ final class BoundedDnsClientTest extends TestCase
         $sockets = dnsServerSockets(static function (string $address) use (&$taken, &$asked) {
             $asked[] = $address;
             if (count($asked) < 3) {
-                // Somebody else listens there first: the real refusal.
-                $taken[] = stream_socket_server($address);
+                // Somebody else listens there first: the real refusal. It
+                // may fail, the number being already taken: same refusal.
+                $taken[] = @stream_socket_server($address);
             }
 
             return @stream_socket_server($address);
         });
 
         $this->assertNotNull($sockets);
-        $this->assertCount(3, array_unique($asked));
-        $this->assertSame('tcp://127.0.0.1:' . $sockets[2], $asked[2]);
+        // More than three when a number was really taken meanwhile.
+        $this->assertGreaterThanOrEqual(3, count($asked));
+        $this->assertSame($asked, array_unique($asked), 'a refused number was drawn again');
+        $this->assertSame('tcp://127.0.0.1:' . $sockets[2], $asked[count($asked) - 1]);
         $this->assertSame('127.0.0.1:' . $sockets[2], stream_socket_get_name($sockets[0], false));
         $this->assertSame('127.0.0.1:' . $sockets[2], stream_socket_get_name($sockets[1], false));
     }
@@ -196,6 +199,15 @@ final class BoundedDnsClientTest extends TestCase
     {
         require_once dirname(__DIR__, 2) . '/fixtures/dns-server-sockets.php';
 
-        $this->assertNull(dnsServerSockets(static fn(string $address): bool => false, 3));
+        $asked = 0;
+
+        $sockets = dnsServerSockets(static function () use (&$asked): bool {
+            $asked++;
+
+            return false;
+        }, 3);
+
+        $this->assertNull($sockets);
+        $this->assertSame(3, $asked);
     }
 }
