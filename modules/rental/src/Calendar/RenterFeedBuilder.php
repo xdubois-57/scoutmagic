@@ -36,7 +36,7 @@ use Modules\Rental\Repository\RentalAsset;
  */
 class RenterFeedBuilder
 {
-    public function __construct(private string $baseUrl = '')
+    public function __construct(private string $baseUrl = '', private string $unitShortName = '')
     {
     }
 
@@ -59,7 +59,7 @@ class RenterFeedBuilder
             // rather than a made-up id, so nothing can mistake it for a
             // real one.
             calendarId: 0,
-            title: $asset->name,
+            title: $this->title($asset),
             startDate: $booking->arrivalDate,
             endDate: $booking->departureDate,
             startTime: self::timeOrNull($asset->arrivalTime),
@@ -87,6 +87,18 @@ class RenterFeedBuilder
     public function calendarName(RentalBooking $booking): string
     {
         return 'Location ' . $booking->reference;
+    }
+
+    /**
+     * The renter's own calendar holds more than this unit: the entry says
+     * whose hall it is and that it is a rental (issue #1943). No short name,
+     * no prefix — never empty brackets.
+     */
+    private function title(RentalAsset $asset): string
+    {
+        $shortName = trim($this->unitShortName);
+
+        return ($shortName === '' ? '' : '[' . $shortName . '] ') . 'Location de ' . $asset->name;
     }
 
     /**

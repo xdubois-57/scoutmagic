@@ -14877,7 +14877,10 @@ if ($isEnabled('rental')) {
             // module the link simply is not offered.
             $calendarIcsBuilderForOthers,
             $calendarIcsBuilderForOthers !== null
-                ? new \Modules\Rental\Calendar\RenterFeedBuilder((string) ($settingService->get('base_url') ?: ''))
+                ? new \Modules\Rental\Calendar\RenterFeedBuilder(
+                    (string) ($settingService->get('base_url') ?: ''),
+                    (string) ($settingService->get('short_name') ?: '')
+                )
                 : null,
             // « Nouvelle demande de location » (#708, IT-05): a notification
             // to the asset's reachable managers, the Staff d'U when none.

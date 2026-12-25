@@ -967,11 +967,54 @@ class RentalVirtualEventProviderTest extends TestCase
             true
         );
 
-        $this->assertSame('Local Saint-Georges', $event->title);
+        $this->assertSame('Location de Local Saint-Georges', $event->title);
         $this->assertStringContainsString('LOC-A2B3C4', (string) $event->description);
         $this->assertStringContainsString('Marc', (string) $event->description);
         $this->assertStringContainsString('+32 470 00 00 00', (string) $event->description);
         $this->assertStringContainsString('/locations/suivi/', (string) $event->url);
+    }
+
+    /**
+     * Issue #1943: the unit's short name leads the title, and only the title.
+     *
+     * @return iterable<string, array{string, string}>
+     */
+    public static function shortNames(): iterable
+    {
+        yield 'a short name' => ['PETRY', '[PETRY] Location de Local Saint-Georges'];
+        yield 'none' => ['', 'Location de Local Saint-Georges'];
+        yield 'only blanks, no empty brackets' => ['  ', 'Location de Local Saint-Georges'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('shortNames')]
+    public function testTheRenterFeedTitleSaysWhoseRentalItIs(string $shortName, string $expected): void
+    {
+        $booking = $this->createBooking();
+        $asset = $this->assetRepository->findById($this->assetId);
+        $this->assertNotNull($asset);
+
+        $event = (new RenterFeedBuilder('', $shortName))->build($booking, $asset, 'the-token');
+
+        $this->assertSame($expected, $event->title);
+        $this->assertSame($asset->name, $event->location);
+        $this->assertStringContainsString('SUMMARY:' . $expected, (new IcsBuilder())->build('Location', [], [$event]));
+    }
+
+    public function testTheRenterFeedTitleIsEscapedInTheIcs(): void
+    {
+        $this->pdo->prepare('UPDATE rental_assets SET name = ? WHERE id = ?')
+            ->execute(['Chalet été, prairie', $this->assetId]);
+        $booking = $this->createBooking();
+        $asset = $this->assetRepository->findById($this->assetId);
+        $this->assertNotNull($asset);
+        $this->assertSame('Chalet été, prairie', $asset->name);
+
+        $event = (new RenterFeedBuilder('', 'ÉCL'))->build($booking, $asset, 'the-token');
+
+        $this->assertStringContainsString(
+            'SUMMARY:[ÉCL] Location de Chalet été\\, prairie',
+            (new IcsBuilder())->build('Location', [], [$event])
+        );
     }
 
     /** #1538: the caller decides, and by default the emergency number stays out. */
