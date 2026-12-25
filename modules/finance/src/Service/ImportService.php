@@ -456,7 +456,9 @@ class ImportService
     /**
      * The fiscal year follows the new date as it was drawn from the old one
      * — unless somebody moved the movement to another exercise by hand on
-     * the movements page, which stays their decision.
+     * the movements page, which stays their decision, however many times the
+     * date changes. A choice made before the ledger kept track of them shows
+     * by a year that is not the date's, and is kept track of from here on.
      *
      * Decided from the row under its lock: two imports of one corrected
      * file at once would otherwise both move its amount into the balance.
@@ -471,12 +473,13 @@ class ImportService
         }
 
         $previous = $this->fiscalYearRepository->findForDate($known->transactionDate);
-        $follows = $previous === null || $previous->id === $known->fiscalYearId;
+        $byHand = $known->fiscalYearByHand || ($previous !== null && $previous->id !== $known->fiscalYearId);
 
         $this->transactionRepository->changeDate(
             $known->id,
             $date,
-            $follows ? $fiscalYear->id : $known->fiscalYearId
+            $byHand ? $known->fiscalYearId : $fiscalYear->id,
+            $byHand
         );
 
         return $known->transactionDate;

@@ -100,12 +100,31 @@ final class CorrectedDateOnMysqlTest extends TestCase
         $this->pdo->beginTransaction();
         try {
             $this->assertSame('2026-10-03', $transactions->findById($id)?->transactionDate);
-            $other->changeDate($id, '2026-10-02', $yearId);
+            $other->changeDate($id, '2026-10-02', $yearId, false);
 
             $this->assertSame('2026-10-02', $transactions->lockKnown($id)?->transactionDate);
         } finally {
             $this->pdo->rollBack();
         }
+    }
+
+    /** MySQL assigns left to right: the mark compares with the year before. */
+    public function testOnlyAYearThatChangesIsMarkedAsChosenByHand(): void
+    {
+        $year = FinanceTestHelper::createScoutYear($this->pdo, '2026-2027', '2026-09-01', '2027-08-31');
+        $other = FinanceTestHelper::createScoutYear($this->pdo, '2025-2026', '2025-09-01', '2026-08-31');
+        $transactions = new TransactionRepository($this->pdo, $this->encryption);
+        $source = Transaction::SOURCE_IMPORT;
+        $id = $transactions->create($this->accountId, $year, '1', '2026-10-03', 'x', 9.0, null, null, $source, null);
+
+        $transactions->updateEditableFields($id, null, 'un commentaire', $year);
+        $this->assertFalse($transactions->lockKnown($id)?->fiscalYearByHand);
+
+        $transactions->updateEditableFields($id, null, 'un commentaire', $other);
+        $this->assertTrue($transactions->lockKnown($id)?->fiscalYearByHand);
+
+        $transactions->updateEditableFields($id, null, 'un autre', $other);
+        $this->assertTrue($transactions->lockKnown($id)?->fiscalYearByHand, 'a later edit keeps it');
     }
 
     private function checkpoint(string $date, float $balance): int

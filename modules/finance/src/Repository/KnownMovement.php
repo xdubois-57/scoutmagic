@@ -19,7 +19,8 @@ final class KnownMovement
         public readonly int $id,
         public readonly string $transactionDate,
         public readonly float $amount,
-        public readonly int $fiscalYearId
+        public readonly int $fiscalYearId,
+        public readonly bool $fiscalYearByHand
     ) {
     }
 }

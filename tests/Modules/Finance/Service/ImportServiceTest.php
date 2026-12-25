@@ -1589,6 +1589,39 @@ class ImportServiceTest extends TestCase
     }
 
     /**
+     * After the first correction the date falls in the very year chosen by
+     * hand; the second one must not take the choice for an automatic year.
+     * $tracked: false for a choice older than the column recording it.
+     */
+    #[DataProvider('handSetYears')]
+    public function testAYearSetByHandSurvivesASecondCorrection(bool $tracked): void
+    {
+        $previousYear = FinanceTestHelper::createScoutYear($this->pdo, '2025-2026', '2025-09-01', '2026-08-31');
+        $this->parserFactory->ibans = [$this->account->iban];
+        $this->parserFactory->lines = [$this->line('R1', '2026-09-01', -10.0, 'Camp')];
+        $this->import(1000.0);
+        $id = $this->transactionRepository->findByAccountId($this->account->id)[0]->id;
+        $this->transactionRepository->updateEditableFields($id, null, null, $previousYear);
+        if (!$tracked) {
+            $this->pdo->exec('UPDATE finance_transactions SET fiscal_year_by_hand = 0');
+        }
+
+        foreach (['2026-08-31', '2026-09-01', '2026-08-30', '2026-09-02'] as $date) {
+            $this->parserFactory->lines = [$this->line('R1', $date, -10.0, 'Camp')];
+            $this->assertSame(1, $this->import(null)->accounts[0]->linesRedated);
+
+            $movement = $this->transactionRepository->findById($id);
+            $this->assertSame([$date, $previousYear], [$movement?->transactionDate, $movement?->fiscalYearId]);
+        }
+    }
+
+    /** @return array<string, array{bool}> */
+    public static function handSetYears(): array
+    {
+        return ['recorded' => [true], 'older than the record' => [false]];
+    }
+
+    /**
      * Friday's typed balance, Saturday's payment, corrected to Friday: the
      * payment moves into the typed balance and today's balance holds. And
      * back out of it the other way.

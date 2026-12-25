@@ -560,7 +560,8 @@ class TransactionRepository
         ?string $structuredCommunication = null
     ): ?KnownMovement {
         $stmt = $this->pdo->prepare(
-            'SELECT id, transaction_date, amount, fiscal_year_id FROM finance_transactions'
+            'SELECT id, transaction_date, amount, fiscal_year_id, fiscal_year_by_hand'
+            . ' FROM finance_transactions'
             . ' WHERE account_id = ? AND bank_reference = ?'
         );
         $stmt->execute([$accountId, $bankReference]);
@@ -598,7 +599,8 @@ class TransactionRepository
     public function lockKnown(int $id): ?KnownMovement
     {
         $stmt = $this->pdo->prepare(
-            'SELECT id, transaction_date, amount, fiscal_year_id FROM finance_transactions WHERE id = ?'
+            'SELECT id, transaction_date, amount, fiscal_year_id, fiscal_year_by_hand'
+            . ' FROM finance_transactions WHERE id = ?'
             . ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE')
         );
         $stmt->execute([$id]);
@@ -616,18 +618,22 @@ class TransactionRepository
             (int) $row['id'],
             (string) $row['transaction_date'],
             (float) $row['amount'],
-            (int) $row['fiscal_year_id']
+            (int) $row['fiscal_year_id'],
+            (bool) $row['fiscal_year_by_hand']
         );
     }
 
     /**
      * The bank corrected the day of a line already imported (issue #2073):
-     * its date and its fiscal year, nothing else of the row.
+     * its date and its fiscal year, nothing else of the row. $byHand
+     * remembers that the year is somebody's choice.
      */
-    public function changeDate(int $id, string $transactionDate, int $fiscalYearId): void
+    public function changeDate(int $id, string $transactionDate, int $fiscalYearId, bool $byHand): void
     {
-        $this->pdo->prepare('UPDATE finance_transactions SET transaction_date = ?, fiscal_year_id = ? WHERE id = ?')
-            ->execute([$transactionDate, $fiscalYearId, $id]);
+        $this->pdo->prepare(
+            'UPDATE finance_transactions SET transaction_date = ?, fiscal_year_id = ?, fiscal_year_by_hand = ?'
+            . ' WHERE id = ?'
+        )->execute([$transactionDate, $fiscalYearId, (int) $byHand, $id]);
     }
 
     /**
@@ -636,18 +642,22 @@ class TransactionRepository
      * bank data (module spec follow-up "itération 3"). Always the
      * "manual" path (an admin editing the movement by hand), so
      * category_source follows $categoryId: 'manual' when a category is
-     * being set, NULL alongside a cleared one.
+     * being set, NULL alongside a cleared one. A year that changes is
+     * marked as chosen by hand — before it is written: MySQL reads the
+     * columns already assigned in the same UPDATE.
      */
     public function updateEditableFields(int $id, ?int $categoryId, ?string $comment, int $fiscalYearId): void
     {
         $stmt = $this->pdo->prepare(
-            'UPDATE finance_transactions SET category_id = ?, category_source = ?, comment = ?, fiscal_year_id = ? '
-                . 'WHERE id = ?'
+            'UPDATE finance_transactions SET category_id = ?, category_source = ?, comment = ?, '
+                . 'fiscal_year_by_hand = CASE WHEN fiscal_year_id <> ? THEN 1 ELSE fiscal_year_by_hand END, '
+                . 'fiscal_year_id = ? WHERE id = ?'
         );
         $stmt->execute([
             $categoryId,
             $categoryId !== null ? Transaction::CATEGORY_SOURCE_MANUAL : null,
             $comment !== null ? $this->encryption->encrypt($comment, 'finance_transactions.comment') : null,
+            $fiscalYearId,
             $fiscalYearId,
             $id,
         ]);

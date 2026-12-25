@@ -153,6 +153,9 @@ CREATE TABLE IF NOT EXISTS finance_transactions (
     account_id INT UNSIGNED NOT NULL,
     fiscal_year_id INT UNSIGNED NOT NULL,
     bank_reference VARCHAR(100) NULL,
+    -- Somebody moved the movement to this year on the movements page: a
+    -- date the bank corrects later leaves it there (issue #2073).
+    fiscal_year_by_hand TINYINT(1) NOT NULL DEFAULT 0,
     transaction_date DATE NOT NULL,
     label BLOB NOT NULL,
     amount DECIMAL(12, 2) NOT NULL,
