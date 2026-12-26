@@ -103,17 +103,16 @@ final class FirewallController extends AbstractController
         }
         $previous = $this->overview->mode();
         if ($mode !== $previous) {
-            $this->modeSwitch->to($mode, fn() => $this->log(
-                FirewallOverview::MODE_CHANGED,
-                'Pare-feu : mode changé (' . self::modeLabel($mode) . ')',
-                ['mode' => $mode->value, 'previous' => $previous->value]
-            ));
+            $message = 'Pare-feu : mode changé (' . self::modeLabel($mode) . ')';
+            $values = ['mode' => $mode->value, 'previous' => $previous->value];
+            $this->modeSwitch->to($mode, fn() => $this->log(FirewallOverview::MODE_CHANGED, $message, $values));
         }
-        FlashMessage::set('success', match ($mode) {
+        $done = match ($mode) {
             FirewallMode::Off => 'Le pare-feu est désactivé.',
-            FirewallMode::Observe => "Le pare-feu est en observation : il compte, sans rien bloquer.",
+            FirewallMode::Observe => 'Le pare-feu est en observation : il compte, sans rien bloquer.',
             FirewallMode::Active => 'Le pare-feu est actif.',
-        });
+        };
+        FlashMessage::set('success', $done);
 
         return $this->redirect(self::PAGE);
     }
