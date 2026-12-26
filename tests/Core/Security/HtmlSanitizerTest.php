@@ -542,14 +542,71 @@ class HtmlSanitizerTest extends TestCase
         $this->assertSame('<p>Prix &lt;5 €, &lt;= 10 enfants à &lt; 2 ans fin</p>', $result);
     }
 
+    /**
+     * Issue #2102: the parser keeps a record of each error, two hundred
+     * bytes for one of input. None of these holds many tags.
+     */
+    #[\PHPUnit\Framework\Attributes\TestWith(['<'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(["\0"])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['&amp'])]
+    public function testARunOfErrorsIsNeverHandedToTheParser(string $error): void
+    {
+        $this->assertTrue($this->sanitizer->exceedsParsingBounds(str_repeat($error, 1_000_000)));
+        $this->assertFalse($this->sanitizer->exceedsParsingBounds('<p>' . str_repeat($error, 1_000) . '</p>'));
+    }
+
+    public function testARunOfQuotesInATagIsNeverHandedToTheParser(): void
+    {
+        $this->assertTrue($this->sanitizer->exceedsParsingBounds('<a ' . str_repeat('"', 1_000_000) . '>x</a>'));
+        $this->assertTrue($this->sanitizer->exceedsParsingBounds('<a b=c' . str_repeat("'", 1_000_000) . '>x</a>'));
+        $this->assertTrue($this->sanitizer->exceedsParsingBounds('<a ' . str_repeat('/', 1_000_000) . '>x</a>'));
+        $this->assertTrue($this->sanitizer->exceedsParsingBounds('<a b=c' . str_repeat('`', 1_000_000) . '>x</a>'));
+        $this->assertFalse($this->sanitizer->exceedsParsingBounds(
+            '<a href="' . str_repeat('/', 1_000_000) . '">x</a>'
+        ));
+    }
+
+    /** What grows on its way through is held several times over. */
+    #[\PHPUnit\Framework\Attributes\TestWith(['>'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(["\u{A0}"])]
+    #[\PHPUnit\Framework\Attributes\TestWith(["\xff"])]
+    public function testWhatGrowsIsCountedForWhatItBecomes(string $character): void
+    {
+        $this->assertTrue($this->sanitizer->exceedsParsingBounds(str_repeat($character, 5_000_000)));
+        $this->assertFalse($this->sanitizer->exceedsParsingBounds(str_repeat($character, 500_000)));
+    }
+
+    /**
+     * The estimate against the parser itself: every character, repeated
+     * where an attribute, a value or a text stands, stays under it.
+     */
+    #[\PHPUnit\Framework\Attributes\TestWith(['', ''])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['<a ', '>x</a>'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['<a href=x', '>x</a>'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['<a title="', '">x</a>'])]
+    public function testNoCharacterCostsMoreThanItIsCountedFor(string $before, string $after): void
+    {
+        for ($code = 0; $code < 128; $code++) {
+            $html = $before . str_repeat(chr($code), 400_000) . $after;
+            if ($this->sanitizer->exceedsParsingBounds($html)) {
+                continue;
+            }
+            memory_reset_peak_usage();
+            $held = memory_get_usage();
+            $this->sanitizer->sanitize($html);
+            $this->assertLessThan(64 * 1024 * 1024, memory_get_peak_usage() - $held, 'character ' . $code);
+        }
+    }
+
     public function testAVeryLongValueIsEscapedWhole(): void
     {
         // `<1>`, not a tag name: the parsing bound counts every `<b` in the
         // input, quoted or not.
-        $result = $this->sanitizer->sanitize('<p><a href="/x" title="' . str_repeat('<1>', 700_000) . '">x</a></p>');
+        $result = $this->sanitizer->sanitize('<p><a href="/x" title="' . str_repeat('<1>12345678', 200_000)
+            . '">x</a></p>');
 
         $this->assertStringNotContainsString('<1>', $result);
-        $this->assertSame(700_000, substr_count($result, '&lt;1&gt;'));
+        $this->assertSame(200_000, substr_count($result, '&lt;1&gt;'));
     }
 
     /**

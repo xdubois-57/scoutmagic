@@ -26,8 +26,10 @@ use Modules\InboundMail\Api\MessagePayload;
 use Modules\InboundMail\Api\PruningConsumerInterface;
 use Modules\InboundMail\Api\MessageLink;
 use Modules\InboundMail\Api\MessageRetentionPreference;
+use Modules\InboundMail\Api\UnreadReason;
 use Modules\InboundMail\Client\FetchedAttachment;
 use Modules\InboundMail\Client\FetchedMessage;
+use Modules\InboundMail\Client\MessageShapeGuard;
 use Modules\InboundMail\Client\IncomingMailboxClientInterface;
 use Modules\InboundMail\Client\MailboxConnectionException;
 use Modules\InboundMail\Client\PruningMailboxClientInterface;
@@ -125,7 +127,25 @@ class MailboxSyncService
      * named in the journal: one message, whoever sent it, must not be able
      * to exhaust the host's memory on every pass.
      */
-    public const DEFAULT_MAX_MESSAGE_MB = 25;
+    public const DEFAULT_MAX_MESSAGE_MB = 8;
+
+    /**
+     * How long a pass goes on starting messages, in seconds (issue #2102).
+     * The scheduler runs one pass at a time, and everything the unit is
+     * waiting for waits behind it. What is left is read by the next pass,
+     * each message having moved the cursor.
+     */
+    public const PASS_BUDGET_SECONDS = 10;
+
+    /**
+     * How many images of one message are converted, and for how long: each
+     * is re-encoded, and a file of two kilobytes can hold fifty megapixels
+     * (issue #2102). The rest is noted as not kept. With the pass's own
+     * budget and one conversion's deadline, a pass stays around thirty
+     * seconds.
+     */
+    public const MAX_CONVERTED_IMAGES = 20;
+    public const IMAGE_BUDGET_SECONDS = 10;
 
     /** A write was refused for the quota during this pass (issue #1534). */
     private bool $overQuota = false;
@@ -141,6 +161,11 @@ class MailboxSyncService
      * over while it is still being written.
      */
     private ?int $passStartedNs = null;
+
+    /** The running pass left messages or boxes for the next one (issue #2102). */
+    private bool $stoppedOnBudget = false;
+
+    private int $readInPass = 0;
 
     /** @var array<int, int> attachments omitted for the intake budget, per box, this pass */
     private array $intakeBudgetRefusals = [];
@@ -187,7 +212,10 @@ class MailboxSyncService
          * The largest message a pass fetches, in megabytes
          * (`inbound_mail_max_message_mb`, #1542). Null is the default.
          */
-        private ?int $maxMessageMb = null
+        private ?int $maxMessageMb = null,
+        /** Shorter only in tests. */
+        private int $passBudgetSeconds = self::PASS_BUDGET_SECONDS,
+        private int $imageBudgetSeconds = self::IMAGE_BUDGET_SECONDS
     ) {
         $this->consumerRegistry->setAnalysisJournal($analysisJournal);
     }
@@ -204,20 +232,52 @@ class MailboxSyncService
     ): SyncReport {
         $report = new SyncReport();
         $this->passStartedNs = hrtime(true);
+        $this->stoppedOnBudget = false;
+        $this->readInPass = 0;
 
         // One emergency purge for the whole pass, whatever number of boxes
         // and refusals it held (issue #1534).
         $this->inPass = true;
         try {
-            foreach ($this->mailboxRepository->findEnabled() as $mailbox) {
+            foreach ($this->leastRecentlyPolledFirst() as $index => $mailbox) {
+                // The first box is always polled, so a pass always gets
+                // somewhere; the others wait for the next one.
+                if ($index > 0 && $this->outOfTime()) {
+                    $this->stoppedOnBudget = true;
+                    break;
+                }
                 $report->add($mailbox->id, $this->syncMailbox($mailbox, $now, $origin, $userId));
             }
         } finally {
             $this->inPass = false;
             $this->handleOverQuota($now);
         }
+        $report->stoppedOnBudget = $this->stoppedOnBudget;
 
         return $report;
+    }
+
+    /**
+     * The boxes this pass owes the most, a box that failed counting as
+     * polled: a pass out of time leaves the others, and must not leave the
+     * same ones each time.
+     *
+     * @return list<Mailbox>
+     */
+    private function leastRecentlyPolledFirst(): array
+    {
+        $mailboxes = array_values($this->mailboxRepository->findEnabled());
+        $polled = static fn(Mailbox $box): array => [max($box->lastSyncedAt, $box->lastErrorAt), $box->id];
+        usort($mailboxes, static fn(Mailbox $a, Mailbox $b): int => $polled($a) <=> $polled($b));
+
+        return $mailboxes;
+    }
+
+    /** Whether the running pass has had its time (issue #2102). */
+    private function outOfTime(): bool
+    {
+        return $this->passStartedNs !== null
+            && hrtime(true) - $this->passStartedNs >= $this->passBudgetSeconds * 1_000_000_000;
     }
 
     /**
@@ -235,6 +295,7 @@ class MailboxSyncService
     ): SyncOutcome {
         if (!$this->inPass) {
             $this->passStartedNs = hrtime(true);
+            $this->readInPass = 0;
         }
         try {
             return $this->readMailbox($mailbox, $now, $origin, $userId);
@@ -552,7 +613,15 @@ class MailboxSyncService
         bool $firstReadHistory,
         array &$tally
     ): bool {
+        // One message at least per pass, so a slow server still advances.
+        if ($this->readInPass > 0 && $this->outOfTime()) {
+            $this->stoppedOnBudget = true;
+            $tally['stopped'] = true;
+
+            return false;
+        }
         $tally['read']++;
+        $this->readInPass++;
         $mailboxId = $pass->mailbox->id;
 
         if ($cursor->keepsDyingOn($uid)) {
@@ -567,6 +636,7 @@ class MailboxSyncService
                     'attempts' => $cursor->readAttempts,
                 ]
             );
+            $this->keepUnread($pass, $uid, $size, UnreadReason::INTERRUPTED);
 
             return true;
         }
@@ -581,18 +651,26 @@ class MailboxSyncService
                     . ' ; il n\'est pas relevé et reste sur le serveur.',
                 ['mailbox_id' => $mailboxId, 'folder' => $pass->folder, 'uid' => $uid]
             );
+            $this->keepUnread($pass, $uid, null, UnreadReason::SIZE_UNKNOWN);
 
             return true;
         }
 
         $ceiling = $this->maxMessageBytes();
-        if ($size > $ceiling) {
+        // Whatever the setting says, not more than this process can parse
+        // (issue #2102): past that the message would end the pass.
+        $readable = MessageShapeGuard::largestReadableBytes();
+        if ($size > min($ceiling, $readable)) {
             $this->journalMessageWarning(
                 'inbound_message_too_large',
-                'Un message de la boîte n° ' . $mailboxId . ' dépasse la taille maximale relevée ('
-                    . self::megabytes($ceiling) . ' Mo) ; il n\'est pas relevé et reste sur le serveur.',
+                $size > $ceiling
+                    ? 'Un message de la boîte n° ' . $mailboxId . ' dépasse la taille maximale relevée ('
+                        . self::megabytes($ceiling) . ' Mo) ; il n\'est pas relevé et reste sur le serveur.'
+                    : 'Un message de la boîte n° ' . $mailboxId . ' est trop volumineux pour la mémoire de ce '
+                        . 'serveur ; il n\'est pas relevé et reste sur le serveur.',
                 ['mailbox_id' => $mailboxId, 'folder' => $pass->folder, 'uid' => $uid, 'size_bytes' => $size]
             );
+            $this->keepUnread($pass, $uid, $size, UnreadReason::TOO_LARGE);
 
             return true;
         }
@@ -601,6 +679,16 @@ class MailboxSyncService
         try {
             foreach ($pass->client->fetchUids($pass->folder, [$uid]) as $message) {
                 $tally['seen']++;
+                if ($message->unreadReason !== null) {
+                    $this->journalMessageWarning(
+                        'inbound_message_too_complex',
+                        'Un message de la boîte n° ' . $mailboxId . ' est trop complexe pour être lu sans risque ; '
+                            . 'il n\'est pas relevé et reste sur le serveur.',
+                        ['mailbox_id' => $mailboxId, 'folder' => $pass->folder, 'uid' => $uid, 'size_bytes' => $size]
+                    );
+                    $this->storeUnread($pass, $message, $size);
+                    continue;
+                }
                 if ($this->storeAlone(
                     $pass->mailbox,
                     $pass->folder,
@@ -632,6 +720,76 @@ class MailboxSyncService
         }
 
         return true;
+    }
+
+    /**
+     * A line in the box for a message this pass steps over (issue #2102).
+     * Its header is read again on its own, bounded; when even that fails,
+     * the journal line written before is what remains.
+     */
+    private function keepUnread(FolderPass $pass, int $uid, ?int $size, UnreadReason $reason): void
+    {
+        if ($pass->direction !== MessageDirection::RECEIVED) {
+            return;
+        }
+        try {
+            $message = $pass->client->fetchUnread($pass->folder, $uid, $reason);
+        } catch (\Throwable $e) {
+            error_log('ScoutMagic: inbound unread message header failed (' . $e::class . ').');
+
+            return;
+        }
+        if ($message !== null) {
+            $this->storeUnread($pass, $message, $size);
+        }
+    }
+
+    /**
+     * Sender, subject, date and size, and why the rest is not there. No
+     * module is asked about it, and it is never kept under the Message-ID
+     * its sender wrote: that would let it stand in the way of the message
+     * that really carries it. Never stops the pass.
+     */
+    private function storeUnread(FolderPass $pass, FetchedMessage $message, ?int $size): void
+    {
+        // Sent mail is stored only when a module files it (#720).
+        if ($pass->direction !== MessageDirection::RECEIVED) {
+            return;
+        }
+        $key = '<unread-message.' . hash('sha256', $message->rawHeaders) . '@scoutmagic.invalid>';
+        try {
+            if ($this->messageRepository->findIdByMessageId($pass->mailbox->id, $key) !== null) {
+                return;
+            }
+            $authentication = MailAuthenticationResults::senderAuthentication(
+                $message->rawHeaders,
+                $message->fromEmail
+            );
+            $this->messageRepository->create(
+                mailboxId: $pass->mailbox->id,
+                folder: $message->folder,
+                uidValidity: 0,
+                imapUid: $message->uid,
+                messageId: $key,
+                inReplyTo: null,
+                subject: $message->subject,
+                fromEmail: $message->fromEmail,
+                fromName: $message->fromName,
+                bodyText: '',
+                bodyHtml: '',
+                sentAt: $message->sentAt,
+                senderVerified: $authentication === SenderAuthentication::Verified,
+                receivedAt: self::receivedAt($message, $pass->now),
+                senderAuthentication: $authentication,
+                unreadReason: $message->unreadReason,
+                sizeBytes: $size
+            );
+        } catch (\Throwable $e) {
+            if (self::isTransientDatabaseFailure($e)) {
+                throw $e;
+            }
+            error_log('ScoutMagic: inbound unread message not kept (' . $e::class . ').');
+        }
     }
 
     /** Put back the cursor as it was before a read that failed, if the database lets us. */
@@ -862,6 +1020,8 @@ class MailboxSyncService
             ? SenderAuthentication::Verified
             : MailAuthenticationResults::senderAuthentication($message->rawHeaders, $message->fromEmail);
         $senderVerified = $senderAuthentication === SenderAuthentication::Verified;
+        // Once per message: it is parsed each time (issue #2102).
+        $sanitizedHtml = $this->sanitizer->sanitizeHtml($message->bodyHtml);
         $candidate = new CandidateMessage(
             mailboxId: $mailbox->id,
             subject: $message->subject,
@@ -876,8 +1036,8 @@ class MailboxSyncService
             // reference in a body must not be where raw attacker HTML is
             // first handled (§8.58).
             bodyText: $this->sanitizer->sanitizeText($message->bodyText),
-            bodyHtml: $this->sanitizer->sanitizeHtml($message->bodyHtml),
-            attachments: $this->candidateAttachments($message),
+            bodyHtml: $sanitizedHtml,
+            attachments: $this->candidateAttachments($message, $sanitizedHtml),
             rawHeaders: $message->rawHeaders,
             // What the operator said the box is for. A consumer
             // may read a signal more strongly on a box the unit declared
@@ -934,7 +1094,7 @@ class MailboxSyncService
             !$isSent && $this->consumerRegistry->wantsPayloads($consumers)
                 ? $this->consumerRegistry->analyzeAllPayloads(
                     $candidate,
-                    $this->payloadsOf($message),
+                    $this->payloadsOf($message, $sanitizedHtml),
                     $consumers
                 )
                 : []
@@ -1570,6 +1730,8 @@ class MailboxSyncService
         array $alreadyRecorded = []
     ): array {
         $counts = ['stored' => 0, 'omitted' => 0];
+        $converted = 0;
+        $imagesUntil = null;
         if ($this->uploadHandler === null || $message->attachments === []) {
             return $counts;
         }
@@ -1615,6 +1777,21 @@ class MailboxSyncService
                 );
                 $counts['stored']++;
                 continue;
+            }
+
+            if (str_starts_with($mimeType, 'image/')) {
+                $imagesUntil ??= hrtime(true) + $this->imageBudgetSeconds * 1_000_000_000;
+                if ($converted++ >= self::MAX_CONVERTED_IMAGES || hrtime(true) >= $imagesUntil) {
+                    $counts['omitted']++;
+                    $this->recordOmission(
+                        $messageId,
+                        $attachment,
+                        $mimeType,
+                        $hash,
+                        AttachmentOmission::TOO_MANY_IMAGES
+                    );
+                    continue;
+                }
             }
 
             try {
@@ -1728,10 +1905,8 @@ class MailboxSyncService
      *
      * @return CandidateAttachment[]
      */
-    private function candidateAttachments(FetchedMessage $message): array
+    private function candidateAttachments(FetchedMessage $message, string $sanitizedHtml): array
     {
-        $sanitizedHtml = $this->sanitizer->sanitizeHtml($message->bodyHtml);
-
         $attachments = [];
         foreach ($message->attachments as $attachment) {
             if ($this->attachmentPolicy->isDecoration($attachment, $sanitizedHtml)) {
@@ -1821,13 +1996,11 @@ class MailboxSyncService
      *
      * @return list<MessagePayload>
      */
-    private function payloadsOf(FetchedMessage $message): array
+    private function payloadsOf(FetchedMessage $message, string $sanitizedHtml): array
     {
         if ($message->attachments === []) {
             return [];
         }
-
-        $sanitizedHtml = $this->sanitizer->sanitizeHtml($message->bodyHtml);
 
         $payloads = [];
         foreach ($message->attachments as $attachment) {

@@ -76,10 +76,14 @@ class ModuleManifestTest extends TestCase
      * saved after each message, and a message that killed three attempts
      * (`inbound_mailbox_cursors.read_attempt_uid`/`read_attempts`) stepped
      * over.
+     *
+     * 1.20.0 leaves a line for a message the site does not read, with why
+     * (`inbound_messages.unread_reason`/`size_bytes`, #2102), and lowers the
+     * size ceiling to 8 MB.
      */
     public function testTheVersionIsBumpedWheneverTheSchemaChanges(): void
     {
-        $this->assertSame('1.19.0', $this->manifest->version);
+        $this->assertSame('1.20.0', $this->manifest->version);
     }
 
     /**

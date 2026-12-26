@@ -10,6 +10,7 @@ namespace Modules\InboundMail\Client;
 
 use Core\Service\DateInput;
 use Illuminate\Support\Collection;
+use Modules\InboundMail\Api\UnreadReason;
 use Modules\InboundMail\Mailbox\Mailbox;
 use Modules\InboundMail\Mailbox\MailboxCredentials;
 use Modules\InboundMail\Mime\MimeMessageParser;
@@ -306,7 +307,7 @@ class ImapMailboxClient implements IncomingMailboxClientInterface, PruningMailbo
 
     /**
      * The messages carrying these UIDs, by name — the passive fetch
-     * (EXAMINE, `RFC822.HEADER`, `BODY.PEEK[TEXT]`, one body per command).
+     * (EXAMINE, `BODY.PEEK[HEADER]`, `BODY.PEEK[TEXT]`, one body at a time).
      * The synchronisation asks for one UID at a time (#1542); a few at
      * most, so the command line stays short.
      *
@@ -455,7 +456,60 @@ class ImapMailboxClient implements IncomingMailboxClientInterface, PruningMailbo
             }
         }
 
+        foreach ($query->refusedHeaders() as $uid => $header) {
+            if ($keep($uid)) {
+                $fetched[] = self::unread(
+                    $folder,
+                    $uid,
+                    $header,
+                    self::receivedAt($query->internalDateOf($uid)),
+                    UnreadReason::TOO_COMPLEX
+                );
+            }
+        }
+
         return $fetched;
+    }
+
+    public function fetchUnread(string $folder, int $uid, UnreadReason $reason): ?FetchedMessage
+    {
+        $imapFolder = $this->requireFolder($folder);
+
+        try {
+            ImapFolderReader::examine($imapFolder, $this->credentials);
+            $imapFolder->getClient()->setActiveFolder($imapFolder->path);
+            $connection = $imapFolder->getClient()->getConnection();
+            if (!$connection instanceof ImapProtocol) {
+                // The PHP-extension protocol, which connect() never asks for.
+                throw new \RuntimeException('Reading a header alone needs the IMAP protocol.');
+            }
+            $header = TolerantMessageQuery::headerOnly($connection, $uid);
+            $dates = $connection->fetch(['INTERNALDATE'], [$uid], null, IMAP::ST_UID)->validatedData();
+        } catch (\Throwable $e) {
+            throw MailboxConnectionException::at(MailboxConnectionException::STEP_FETCH, $e);
+        }
+        $date = is_array($dates) ? ($dates[$uid] ?? null) : null;
+
+        return $header === null
+            ? null
+            : self::unread($folder, $uid, $header, self::receivedAt(is_string($date) ? $date : null), $reason);
+    }
+
+    /**
+     * A message from its header block alone, through this module's own
+     * parser: the library's is what the message was kept away from.
+     */
+    private static function unread(
+        string $folder,
+        int $uid,
+        string $header,
+        ?\DateTimeImmutable $receivedAt,
+        UnreadReason $reason
+    ): FetchedMessage {
+        return (new MimeMessageParser())
+            ->parse(rtrim($header) . "\r\n\r\n", $uid, $folder)
+            ->withReceivedAt($receivedAt)
+            ->unread($reason);
     }
 
     /**

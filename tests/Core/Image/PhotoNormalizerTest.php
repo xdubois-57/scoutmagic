@@ -461,6 +461,23 @@ PHP;
     }
 
     /**
+     * #2102: what a tile holds is known to the decoder alone, so HEIC is
+     * decoded in a bounded child or not at all.
+     */
+    public function testHeicIsRefusedWhereNothingBoundsItsDecoding(): void
+    {
+        $photo = (string) base64_decode(self::TINY_HEIC, true);
+        foreach ([PhotoNormalizer::forThisServer(''), PhotoNormalizer::inThisProcess(false)] as $normalizer) {
+            try {
+                $normalizer->normalize($photo);
+                $this->fail('The photo must be refused.');
+            } catch (PhotoNormalizationException $e) {
+                $this->assertSame(PhotoNormalizer::HEIC_UNREADABLE, $e->getMessage());
+            }
+        }
+    }
+
+    /**
      * #2017: these bytes are HEIC to `finfo` and PostScript to ImageMagick,
      * which would run them in Ghostscript with no time limit.
      *
@@ -490,6 +507,34 @@ PHP;
             $this->assertSame(PhotoNormalizer::UNREADABLE, $e->getMessage());
         }
         $this->assertLessThan(1.0, microtime(true) - $started);
+    }
+
+    /**
+     * #2102: an image that would exhaust this process's memory is decoded in
+     * a child, which has its own; without a child it is refused in words.
+     * Either way nothing dies. In a process of its own: the limit is lowered.
+     */
+    #[RunInSeparateProcess]
+    public function testAnImageTooLargeForTheMemoryLeftIsDecodedElsewhereOrRefused(): void
+    {
+        $source = imagecreate(7000, 7000);
+        $this->assertInstanceOf(\GdImage::class, $source);
+        imagecolorallocate($source, 200, 30, 30);
+        ob_start();
+        imagepng($source);
+        $png = (string) ob_get_clean();
+        unset($source);
+        $this->assertNotFalse(ini_set('memory_limit', (string) (memory_get_usage(true) + 96 * 1024 * 1024)));
+
+        [$width, $height] = (array) getimagesizefromstring(PhotoNormalizer::forThisServer()->normalize($png));
+        $this->assertSame([2400, 2400], [$width, $height]);
+
+        try {
+            PhotoNormalizer::forThisServer('')->normalize($png);
+            $this->fail('Without a child, the photo must be refused.');
+        } catch (PhotoNormalizationException $e) {
+            $this->assertSame(PhotoNormalizer::TOO_LARGE_HERE, $e->getMessage());
+        }
     }
 
     public function testAnUploadIsNormalisedIntoATemporaryJpeg(): void

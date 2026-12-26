@@ -32,6 +32,16 @@ class ManualRefreshSummaryTest extends TestCase
         $this->assertSame('Relève réussie pour 2 boîte(s) : 5 message(s) lu(s), 3 conservé(s).', $summary['message']);
     }
 
+    /** A pass out of time (#2102) does not pass for a box read to its end. */
+    public function testMailLeftForTheNextPassIsSaid(): void
+    {
+        $report = $this->report(SyncOutcome::succeeded(4, 2));
+        $report->stoppedOnBudget = true;
+
+        $summary = ManualRefreshService::summarise($report);
+        $this->assertStringContainsString('Il reste du courrier à lire', $summary['message']);
+    }
+
     public function testTheOneBoxFailingIsAFailureAndNotAGreenZero(): void
     {
         $summary = ManualRefreshService::summarise($this->report(SyncOutcome::failed('Le serveur…')));

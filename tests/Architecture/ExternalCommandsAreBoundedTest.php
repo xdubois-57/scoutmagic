@@ -45,7 +45,7 @@ final class ExternalCommandsAreBoundedTest extends TestCase
         // The one bounded executor.
         'core/System/ShellExecutor.php',
         // proc_open() with their own deadline and their own kill.
-        'core/File/PdfTextExtractor.php',
+        'core/File/ChildPhp.php',
         'core/Pdf/PdfCompressor.php',
     ];
 

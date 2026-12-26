@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Core\Image;
 
+use Core\File\ChildPhp;
+
 /**
  * Turns a photograph, as a phone sends it, into the one form the site
  * keeps: a JPEG at most 2 400 px on its longest side, quality 85, with its
@@ -31,6 +33,17 @@ namespace Core\Image;
  * before sending (Safari does, and iOS transcodes when the file input asks
  * for JPEG) never reaches that branch.
  *
+ * **What could end this process is decoded in another one** (issue #2102):
+ * every HEIC photo, since libheif allocates what the file tells it to and
+ * PHP's `memory_limit` does not see it, and an image GD would need more
+ * memory for than this process has left. The child
+ * (`photo_worker.php`) has its own memory, its own address space and a
+ * deadline; whatever it dies of refuses the photo. Where no child can be
+ * started — `proc_open` disabled, or no PHP command line to run — an HEIC
+ * photo is refused as on a server that cannot read it, and so is an image
+ * too large for the memory left. The child refuses HEIC too when the kernel
+ * does not hold it to a size (`posix_setrlimit()` missing or disabled).
+ *
  * Used before `UploadHandler::handle()`, on the model of
  * `Core\Photo\PhotoIngestionService` (process, then store). A caller that
  * budgets these final bytes stores them with image re-encoding disabled.
@@ -42,6 +55,24 @@ final class PhotoNormalizer
 
     /** JPEG quality of a stored photo. */
     public const JPEG_QUALITY = 85;
+
+    /** The child's own `memory_limit`: a 50-megapixel PNG, decoded then turned. */
+    public const CHILD_MEMORY_LIMIT = '640M';
+
+    /** What the child may map in all, libheif and ImageMagick included. */
+    public const CHILD_ADDRESS_SPACE = 1536 * 1024 * 1024;
+
+    /** How long a child may take over one photo before it is killed. */
+    public const CHILD_TIMEOUT_SECONDS = 8;
+
+    /** The child's answers: a marker, then the JPEG or the French sentence. */
+    public const ANSWER_JPEG = 'J';
+    public const ANSWER_REFUSED = 'R';
+
+    private const CHILD_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
+
+    /** The stored copy's canvas, the compressed bytes, and room to work in. */
+    private const DECODE_OVERHEAD_BYTES = 12 * 1024 * 1024;
 
     /** What GD decodes directly. */
     private const GD_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
@@ -68,22 +99,53 @@ final class PhotoNormalizer
     public const UNREADABLE = "Cette photo n'a pas pu être lue : elle est peut-être abîmée. Choisissez-en "
         . 'une autre.';
 
+    public const TOO_LARGE_HERE = "Cette photo est trop grande pour la mémoire de ce serveur : choisissez-en une "
+        . 'plus petite.';
+
     /**
      * @param (\Closure(string): string)|null $heicToJpeg Turns HEIC bytes
      *        into upright JPEG bytes. Null on a server that cannot read
      *        HEIC: such a photo is then refused, never kept as it came.
      */
-    public function __construct(private ?\Closure $heicToJpeg = null)
-    {
+    public function __construct(
+        private ?\Closure $heicToJpeg = null,
+        /** Decodes what could end this process; null decodes everything here. */
+        private ?ChildPhp $child = null,
+        /** The PHP a child runs under; null finds it, '' never starts one. */
+        private ?string $phpBinary = null
+    ) {
     }
 
     /**
      * The normaliser this server can offer: HEIC through Imagick when its
-     * ImageMagick reads that format, refused otherwise.
+     * ImageMagick reads that format, refused otherwise; and in a child
+     * process whatever could end this one.
+     *
+     * @param string|null $phpBinary null finds it, '' never starts a child
      */
-    public static function forThisServer(): self
+    public static function forThisServer(?string $phpBinary = null): self
     {
-        return new self(self::serverReadsHeic() ? self::imagickToJpeg(...) : null);
+        return new self(
+            self::serverReadsHeic() ? self::imagickToJpeg(...) : null,
+            new ChildPhp(
+                __DIR__ . '/photo_worker.php',
+                self::CHILD_MEMORY_LIMIT,
+                self::CHILD_TIMEOUT_SECONDS,
+                self::CHILD_MAX_OUTPUT_BYTES
+            ),
+            $phpBinary
+        );
+    }
+
+    /**
+     * What the child itself runs: the same reading, with no child of its own.
+     *
+     * @param bool $isBounded whether the kernel holds this process to a size;
+     *        without that, HEIC is refused as on a server that cannot read it
+     */
+    public static function inThisProcess(bool $isBounded): self
+    {
+        return new self($isBounded && self::serverReadsHeic() ? self::imagickToJpeg(...) : null);
     }
 
     public static function serverReadsHeic(): bool
@@ -127,6 +189,19 @@ final class PhotoNormalizer
             if ($this->heicToJpeg === null) {
                 throw new PhotoNormalizationException(self::HEIC_UNREADABLE);
             }
+            if ($this->child !== null) {
+                // Never decoded here: what a tile really holds is known to
+                // the decoder alone, and nothing bounds it in this process.
+                // A server that starts no child does not read HEIC.
+                $php = $this->child->binary($this->phpBinary);
+                if ($php === null) {
+                    throw new PhotoNormalizationException(self::HEIC_UNREADABLE);
+                }
+                // Refused here when the file says enough: no child started.
+                HeifStructure::assertDecodable($bytes);
+
+                return $this->normalizeInChild($this->child, $php, $bytes, $maxLongSide, $quality);
+            }
             try {
                 $bytes = ($this->heicToJpeg)($bytes);
             } catch (PhotoNormalizationException $e) {
@@ -151,6 +226,14 @@ final class PhotoNormalizer
         }
 
         $orientation = self::orientationOf($bytes, $mimeType);
+        if ($this->child !== null && !self::fitsInMemory($bytes, $mimeType, $orientation)) {
+            $php = $this->child->binary($this->phpBinary);
+            if ($php === null) {
+                throw new PhotoNormalizationException(self::TOO_LARGE_HERE);
+            }
+
+            return $this->normalizeInChild($this->child, $php, $bytes, $maxLongSide, $quality);
+        }
         $image = @imagecreatefromstring($bytes);
         if ($image === false) {
             throw new PhotoNormalizationException(self::UNREADABLE);
@@ -182,6 +265,49 @@ final class PhotoNormalizer
         }
 
         return $jpeg;
+    }
+
+    /**
+     * The same reading, in a child that dies in this process's place.
+     *
+     * @throws PhotoNormalizationException
+     */
+    private function normalizeInChild(
+        ChildPhp $child,
+        string $php,
+        string $bytes,
+        int $maxLongSide,
+        int $quality
+    ): string {
+        $run = $child->run($php, pack('NN', max(1, $maxLongSide), max(1, min(100, $quality))) . $bytes);
+        $answer = $run !== null && $run[1] === null ? $run[0] : '';
+        if (str_starts_with($answer, self::ANSWER_JPEG)) {
+            return substr($answer, 1);
+        }
+
+        throw new PhotoNormalizationException(
+            str_starts_with($answer, self::ANSWER_REFUSED) ? substr($answer, 1) : self::UNREADABLE
+        );
+    }
+
+    /**
+     * Whether GD can decode this image in what `memory_limit` leaves this
+     * process. Running out of it is a fatal error no caller can catch.
+     */
+    private static function fitsInMemory(string $bytes, string $mimeType, int $orientation): bool
+    {
+        $limit = ini_parse_quantity((string) ini_get('memory_limit'));
+        $size = @getimagesizefromstring($bytes);
+        if ($limit <= 0 || $size === false) {
+            return true;
+        }
+        // Four bytes a pixel; a PNG is first read whole beside it, and a
+        // quarter turn holds both images at once.
+        $copies = $mimeType === 'image/png' || $orientation >= 5 ? 2 : 1;
+        $canvas = 4 * min($size[0] * $size[1], self::MAX_LONG_SIDE ** 2);
+
+        return $size[0] * $size[1] * 4 * $copies + $canvas + self::DECODE_OVERHEAD_BYTES
+            <= $limit - memory_get_usage();
     }
 
     /**
@@ -256,6 +382,10 @@ final class PhotoNormalizer
      */
     public static function imagickToJpeg(string $bytes): string
     {
+        // What each image of the file really assembles, not only what the
+        // first one announces (#2102).
+        HeifStructure::assertDecodable($bytes);
+
         $imagick = new \Imagick();
         $imagick->setResourceLimit(\Imagick::RESOURCETYPE_MEMORY, 256 * 1024 * 1024);
         $imagick->setResourceLimit(\Imagick::RESOURCETYPE_MAP, 512 * 1024 * 1024);
@@ -264,14 +394,17 @@ final class PhotoNormalizer
         // Before the first read, the header-only one included.
         $imagick->setFormat('heic');
         $imagick->pingImageBlob($bytes);
-        $pixels = $imagick->getImageWidth() * $imagick->getImageHeight();
-        if ($pixels > ImageDimensionGuard::MAX_PIXELS) {
-            throw new PhotoNormalizationException(sprintf(
-                'Image trop grande (%d×%d pixels) : la limite est de %d mégapixels.',
-                $imagick->getImageWidth(),
-                $imagick->getImageHeight(),
-                intdiv(ImageDimensionGuard::MAX_PIXELS, 1_000_000)
-            ));
+        // Every image, not the wand's current one: reading decodes them all,
+        // and the first is the one kept (#2102).
+        foreach ($imagick as $image) {
+            if ($image->getImageWidth() * $image->getImageHeight() > ImageDimensionGuard::MAX_PIXELS) {
+                throw new PhotoNormalizationException(sprintf(
+                    'Image trop grande (%d×%d pixels) : la limite est de %d mégapixels.',
+                    $image->getImageWidth(),
+                    $image->getImageHeight(),
+                    intdiv(ImageDimensionGuard::MAX_PIXELS, 1_000_000)
+                ));
+            }
         }
         $imagick->clear();
 

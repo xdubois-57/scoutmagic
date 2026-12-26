@@ -97,6 +97,9 @@ class ManualRefreshService
         $attempted = $report->attemptedCount();
         $failed = $report->failureCount();
         $counts = sprintf('%d message(s) lu(s), %d conservé(s).', $report->totalSeen(), $report->totalStored());
+        if ($report->stoppedOnBudget) {
+            $counts .= ' Il reste du courrier à lire : la prochaine relève continue.';
+        }
 
         if ($attempted === 0) {
             return [

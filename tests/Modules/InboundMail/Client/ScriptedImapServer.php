@@ -69,6 +69,9 @@ final class ScriptedImapServer extends ImapProtocol
      */
     public array $commands = [];
 
+    /** A server that answers a slice with the whole section, offset left out. */
+    public bool $ignoresOffsets = false;
+
     private ?string $selected = null;
 
     /** @var list<int> */
@@ -204,9 +207,10 @@ final class ScriptedImapServer extends ImapProtocol
     }
 
     /**
-     * A FETCH of named items. Only `BODY.PEEK[TEXT]` — answered under the
-     * name a real server gives it back, `BODY[TEXT]` —, `INTERNALDATE` and
-     * `RFC822.SIZE` are, since they are the ones the client asks for this way.
+     * A FETCH of named items. Only a slice of `BODY.PEEK[HEADER]` or
+     * `BODY.PEEK[TEXT]` — answered under the name a real server gives it
+     * back, `BODY[TEXT]<0>` —, `INTERNALDATE` and `RFC822.SIZE` are, since
+     * they are the ones the client asks for this way.
      *
      * @param array<int, string>|string $items
      * @param array<int, int>|int $from
@@ -227,8 +231,14 @@ final class ScriptedImapServer extends ImapProtocol
         $answers = [];
         foreach ($this->part((array) $from, 1) as $id => $body) {
             $answer = ['UID' => $id];
-            if (in_array('BODY.PEEK[TEXT]', $items, true)) {
-                $answer['BODY[TEXT]'] = $body;
+            foreach ($items as $item) {
+                if (preg_match('/^BODY\.PEEK\[(HEADER|TEXT)\]<(\d+)\.(\d+)>$/', $item, $slice) !== 1) {
+                    continue;
+                }
+                $section = $slice[1] === 'TEXT' ? $body : $this->part([$id], 0)[$id];
+                $answer += $this->ignoresOffsets
+                    ? ["BODY[{$slice[1]}]" => $section]
+                    : ["BODY[{$slice[1]}]<{$slice[2]}>" => substr($section, (int) $slice[2], (int) $slice[3])];
             }
             if (in_array('INTERNALDATE', $items, true)) {
                 $answer['INTERNALDATE'] = $this->receivedAt($id)->format('d-M-Y H:i:s O');

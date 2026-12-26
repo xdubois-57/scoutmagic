@@ -27,7 +27,12 @@
   it escapes both quotes — and keeps a long message near its own size,
   where `html_attr` would triple it.
 #}
-{% if message.bodyHtml is not empty %}
+{% if message.unreadReason|default(null) %}
+    <p class="mb-0">
+        <strong>{{ message.unreadReason.label }}{% if message.sizeBytes %} ({{ message.sizeBytes|filesize }}){% endif %}.</strong>
+        {{ message.unreadReason.explanation }}
+    </p>
+{% elseif message.bodyHtml is not empty %}
     {%- set frame_document -%}
         <!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Contenu du message</title>
         <meta name="referrer" content="no-referrer"><base target="_blank">

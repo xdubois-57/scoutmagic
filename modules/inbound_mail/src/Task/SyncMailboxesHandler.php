@@ -14,13 +14,15 @@ use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
 use Core\Service\DateInput;
+use Modules\InboundMail\Service\MailboxClientFactory;
+use Modules\InboundMail\Service\MailboxSyncService;
 use Modules\InboundMail\Service\MailboxSyncServiceFactory;
 use Modules\InboundMail\Service\MessageConsumerRegistry;
 
 /**
  * Polls every enabled mailbox (§7.4).
  *
- * Self-reschedules at the end of each run rather than being a first-class
+ * Self-reschedules at the start of each run rather than being a first-class
  * recurring task, the same pattern as
  * `Modules\Rental\Task\ExpireRentalHoldsHandler` — `Core\Scheduler` has no
  * recurring-task concept.
@@ -82,7 +84,10 @@ class SyncMailboxesHandler implements TaskHandlerInterface
     public const MAX_INTERVAL_MINUTES = 1440;
 
     public function __construct(
-        private ?MessageConsumerRegistry $consumerRegistry = null
+        private ?MessageConsumerRegistry $consumerRegistry = null,
+        /** Both only in tests: another mail server, another time to spend. */
+        private ?MailboxClientFactory $clientFactory = null,
+        private int $passBudgetSeconds = MailboxSyncService::PASS_BUDGET_SECONDS
     ) {
     }
 
@@ -93,26 +98,15 @@ class SyncMailboxesHandler implements TaskHandlerInterface
     {
         $pdo = $context->connection->getPdo();
 
-        if ($this->consumerRegistry !== null && $this->consumerRegistry->hasConsumers()) {
-            // The same factory « Relever le courrier maintenant » goes
-            // through (issue #1489): the quota, its alert, the journals and
-            // the reply addresses are decided there, once, for both paths.
-            $service = MailboxSyncServiceFactory::create(
-                $pdo,
-                $context->encryption,
-                $context->storagePath,
-                $context->settings,
-                $context->journal,
-                $this->consumerRegistry,
-                $context->notifications
-            );
-
-            $service->syncAll(new \DateTimeImmutable());
-        }
-
+        // BEFORE the mail is read, not after (issue #2102): a message that
+        // ends the process — memory, a killed worker — runs nothing after
+        // it, and the chain used to stay down until the scheduler reclaimed
+        // the row six hours later. The successor waits a whole interval, so
+        // it never runs in this pass.
+        //
         // Through rearm(), and NOT through bootstrap(): bootstrap() also
         // CANCELS and re-queues to pull a run forward, which is not what
-        // the end of a run wants. rearm()'s own guard is the right one
+        // a run wants. rearm()'s own guard is the right one
         // here — `claimOverdue()` marked this row `processing` before
         // calling us, so it does not find itself and does queue the
         // successor, while a DUPLICATE chain (born when a page view seeds
@@ -132,6 +126,34 @@ class SyncMailboxesHandler implements TaskHandlerInterface
             self::REFERENCE,
             self::intervalSeconds($context->settings)
         );
+
+        if ($this->consumerRegistry !== null && $this->consumerRegistry->hasConsumers()) {
+            // The same factory « Relever le courrier maintenant » goes
+            // through (issue #1489): the quota, its alert, the journals and
+            // the reply addresses are decided there, once, for both paths.
+            $service = MailboxSyncServiceFactory::create(
+                $pdo,
+                $context->encryption,
+                $context->storagePath,
+                $context->settings,
+                $context->journal,
+                $this->consumerRegistry,
+                $context->notifications,
+                $this->clientFactory,
+                $this->passBudgetSeconds
+            );
+
+            $report = $service->syncAll(new \DateTimeImmutable());
+            if ($report->stoppedOnBudget) {
+                // Mail is waiting: the next pass comes sooner than usual.
+                $scheduler->expedite(
+                    'inbound_mail',
+                    self::TASK_KEY,
+                    self::REFERENCE,
+                    self::MIN_INTERVAL_MINUTES * 60
+                );
+            }
+        }
     }
 
     /**
@@ -164,8 +186,8 @@ class SyncMailboxesHandler implements TaskHandlerInterface
      * and re-arms the chain by itself if a run ever failed before
      * scheduling its successor.
      *
-     * **Why it also pulls a run forward.** The chain re-arms itself at the
-     * end of each run, so a shortened interval would otherwise not apply
+     * **Why it also pulls a run forward.** The chain re-arms itself at
+     * each run, so a shortened interval would otherwise not apply
      * until the run already queued at the OLD interval had fired: a unit
      * that went from six hours to fifteen minutes would watch nothing
      * happen for up to six hours, with no way to tell the setting from a

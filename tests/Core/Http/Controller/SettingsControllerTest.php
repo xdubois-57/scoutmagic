@@ -164,6 +164,29 @@ class SettingsControllerTest extends TestCase
         $this->assertStringContainsString('Test Key', $response->getBody());
     }
 
+    /** What a module says about a value in force stands under its setting (#2102). */
+    public function testAValueItsModuleQuestionsCarriesTheWarning(): void
+    {
+        $this->settingService->register('ceiling', '25', 'number', 'Plafond', 'Texte.', 'demo');
+        $this->settingService->clearCache();
+        $controller = new SettingsController(
+            $this->twigForModuleNames,
+            $this->settingService,
+            $this->journalService,
+            $this->unitLogoService,
+            $this->notificationService,
+            $this->userAccountRepository,
+            null,
+            ['demo::ceiling' => static fn(string $value): ?string => $value === '25' ? 'Trop pour ce serveur.' : null]
+        );
+        $request = new Request('GET', '/config/settings', [], [], [], []);
+
+        $this->assertStringContainsString('Trop pour ce serveur.', $controller->index($request, [])->getBody());
+
+        $this->settingService->set('ceiling', '8', 'demo');
+        $this->assertStringNotContainsString('Trop pour ce serveur.', $controller->index($request, [])->getBody());
+    }
+
     /**
      * Issue #1660: a list replaced with one that shares no choice with the
      * stored one is offered beside the old choices on the page, and saving

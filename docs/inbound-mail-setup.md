@@ -297,15 +297,23 @@ l'identifiant propre de chaque message, pas sur sa position.
 **Un message à la fois, et une taille maximale.** ScoutMagic demande d'abord
 la taille de chaque nouveau message, puis les télécharge un par un, en
 enregistrant sa position après chacun. Un message plus lourd que la « Taille
-maximale d'un message relevé (Mo) » (25 Mo par défaut, *Configuration >
-Réglages*) n'est pas téléchargé : il reste dans la boîte, et une ligne du
-journal donne la boîte, le dossier, le numéro du message et sa taille —
-jamais l'expéditeur ni l'objet. Un message dont le serveur ne donne pas la
+maximale d'un message relevé (Mo) » (8 Mo par défaut, *Configuration >
+Réglages*) n'est pas téléchargé : il reste dans la boîte d'origine, et
+« Courrier reçu » en montre l'expéditeur, l'objet, la date et la taille avec
+la mention « Non lu ». Lire un message demande une dizaine de fois sa taille
+en mémoire : si le réglage dépasse ce que la mémoire de l'hébergement permet,
+le site l'indique et s'en tient à ce qu'il peut lire. Une ligne du journal
+donne la boîte, le dossier, le numéro du message et sa taille — jamais
+l'expéditeur ni l'objet. Un message dont le serveur ne donne pas la
 taille est traité de même, puisque rien ne prouve qu'il respecte le plafond.
 Un message dont la lecture interrompt la relève trois fois de suite
 (l'hébergeur arrête le processus, la mémoire manque) est lui aussi laissé de
-côté et signalé au journal, pour que les messages suivants arrivent quand
-même.
+côté et signalé de la même façon, pour que les messages suivants arrivent
+quand même. Il en va de même d'un message construit de façon si complexe que
+le lire épuiserait le serveur.
+
+**Une installation mise à jour garde sa valeur** : là où 25 Mo était
+enregistré, le réglage reste à 25 et la page prévient si c'est trop.
 
 **Sans tâche planifiée réelle sur votre hébergement**, la synchronisation ne
 tourne qu'à l'occasion d'une visite du site : un message peut donc mettre

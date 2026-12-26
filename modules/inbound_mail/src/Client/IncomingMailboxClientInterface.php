@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\InboundMail\Client;
 
+use Modules\InboundMail\Api\UnreadReason;
 use Modules\InboundMail\Mailbox\Mailbox;
 use Modules\InboundMail\Mailbox\MailboxCredentials;
 
@@ -89,8 +90,18 @@ interface IncomingMailboxClientInterface
      * simply not in the answer: the caller moves past every UID it asked
      * for either way, so none is read twice and none blocks the rest.
      *
+     * A message too complex to be parsed safely comes back with its header
+     * only and `FetchedMessage::$unreadReason` set (issue #2102).
+     *
      * @param int[] $uids
      * @return FetchedMessage[]
      */
     public function fetchUids(string $folder, array $uids): array;
+
+    /**
+     * What the header of one message says, and nothing below it — a bounded
+     * read, for a message the site does not read (issue #2102). Null when it
+     * is no longer in the folder.
+     */
+    public function fetchUnread(string $folder, int $uid, UnreadReason $reason): ?FetchedMessage;
 }

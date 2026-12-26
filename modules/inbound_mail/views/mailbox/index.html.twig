@@ -99,6 +99,10 @@
                     <div class="fw-medium text-truncate">{{ message.subject ?: 'Sans objet' }}</div>
                     <div class="small text-body-secondary">
                         {{ mailboxes[message.mailboxId]|default('boîte inconnue') }}
+                        {% if message.unreadReason %}
+                            {% if message.sizeBytes %}· {{ message.sizeBytes|filesize }}{% endif %}
+                            <span class="badge text-bg-warning">{{ message.unreadReason.label }}</span>
+                        {% endif %}
                         {% if message.hasAttachments %}
                             · {{ message.attachments|length }} pièce{{ message.attachments|length > 1 ? 's' : '' }}
                             jointe{{ message.attachments|length > 1 ? 's' : '' }}

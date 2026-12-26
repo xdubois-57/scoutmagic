@@ -66,12 +66,14 @@ class NonIntrusiveReadTest extends TestCase
     {
         // `firstReadSelection`, `uidsSince` and `messageSizes` are reads too:
         // a SEARCH, the reception dates or the sizes (#1542); `fetchUids` the
-        // passive fetch by name — what the server sees of them is pinned in
+        // passive fetch by name, `fetchUnread` the same of a header alone
+        // (#2102) — what the server sees of them is pinned in
         // ImapClientAgainstAServerTest.
         $expected = [
             'connect',
             'disconnect',
             'fetchUids',
+            'fetchUnread',
             'firstReadSelection',
             'folderState',
             'listFolders',
@@ -100,7 +102,7 @@ class NonIntrusiveReadTest extends TestCase
         $query = (string) file_get_contents(
             dirname(__DIR__, 4) . '/modules/inbound_mail/src/Client/TolerantMessageQuery.php'
         );
-        $this->assertStringContainsString("'BODY.PEEK[TEXT]'", $query);
+        $this->assertStringContainsString("\"BODY.PEEK[{\$section}]", $query);
         $this->assertStringContainsString('ImapFolderReader::examine(', $query);
         $this->assertStringNotContainsString('->openFolder(', $query);
     }
