@@ -145,6 +145,10 @@ final class FirewallControllerTest extends FirewallPageTestCase
             ['mode' => 'active', 'previous' => 'observe'],
             json_decode((string) $event['context'], true)
         );
+        // The week still holds what was only counted: spotted, never « arrêté ».
+        $week = $this->text($this->page());
+        $this->assertStringContainsString('Requêtes suspectes repérées. 2 sondes de fichiers connus', $week);
+        $this->assertStringNotContainsString('arrêté', $week);
     }
 
     public function testAnUnknownModeOrTheSameOneChangesNothing(): void
