@@ -457,8 +457,10 @@ class UserAccountRepositoryTest extends TestCase
             $this->pdo->prepare("UPDATE user_accounts SET password_hash = 'x' WHERE id = ?")->execute([$account->id]);
             $before = time();
             $write($this->repo, $account->id);
-        } while (time() !== $before && $attempt < 20);
+            $after = time();
+        } while ($after !== $before && $attempt < 20);
 
+        $this->assertSame($before, $after, 'No write stayed within one second: the distance cannot be read.');
         $this->assertSame(
             $before + $seconds,
             $this->repo->findById($account->id)?->sessionsValidFrom?->getTimestamp()
