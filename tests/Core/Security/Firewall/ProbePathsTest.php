@@ -25,6 +25,7 @@ final class ProbePathsTest extends TestCase
     {
         foreach ([
             '/wp-login.php', '/blog/wp-login.php', '/wp-admin', '/wp-admin/setup-config.php', '/wp-config.php.bak',
+            '/v4/index.php/wp-includes/wlwmanifest.xml',
             '/xmlrpc.php', '//xmlrpc.php', '/.env', '/.env.production', '/api/.env', '/.git/config', '/.git/HEAD',
             '/%2egit/config', '/.aws/credentials', '/.svn/entries', '/phpmyadmin/', '/phpMyAdmin-5.1/index.php',
             '/adminer-4.8.1.php', '/cgi-bin/test', '/phpinfo.php', '/actuator/health', '/server-status',

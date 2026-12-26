@@ -37,6 +37,14 @@ final class AttackSignaturesTest extends TestCase
         yield 'Log4Shell, disguised' => ['jndi_lookup', '${${lower:j}ndi:ldap://example.org}'];
         yield 'null byte' => ['null_byte', "image.php\0.jpg"];
         yield 'SQL' => ['sql_union', '1 UNION ALL SELECT NULL,NULL'];
+        // The shape of what scanners really send.
+        yield 'SQL, by error' => [
+            'sql_function',
+            'a1b2" and extractvalue(1,concat(1,(select concat(0x7e,exp(1)))))-- -',
+        ];
+        yield 'SQL, by time' => ['sql_function', "1' AND SLEEP(5)-- -"];
+        yield 'SQL, by error, otherwise' => ['sql_function', "1 and updatexml(1,concat(0x7e,version()),1)"];
+        yield 'template arithmetic' => ['template_expression', 'a1b2{{1.3591409142295225*2.0}}'];
         yield 'SQL, commented' => ['sql_union', "1/**/uNiOn/**/SeLeCt/**/1"];
     }
 
@@ -66,6 +74,9 @@ final class AttackSignaturesTest extends TestCase
             'purpose' => 'La Western Union, pour un camp select : union des sections, selection des lits.',
         ]));
 
+        $this->assertSame([], self::match([], [
+            'purpose' => 'Bonjour {{ prenom }}, benchmark (3 devis) ; sleep-over du 12/07, extractvalue. 2*3 tentes',
+        ]));
         $this->assertSame([], self::match(['return' => '/locations/chalet?mois=2027-01', 'q' => "l'été & l'hiver"]));
     }
 

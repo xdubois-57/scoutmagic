@@ -60,6 +60,13 @@ final class AttackSignatures
         'jndi_lookup' => '#\$\{\s*(?:jndi|\$\{[^}]*\}?|lower|upper|env)\s*:#i',
         'null_byte' => '#\x00#',
         'sql_union' => '#\bunion(?:\s|/\*.*?\*/|\+)+(?:all(?:\s|/\*.*?\*/|\+)+)?select\b#is',
+        // Error-based and time-based probes: a function nobody names, WITH the
+        // arguments that make it one. `sleep` or `benchmark` alone is a word.
+        'sql_function' => '#\b(?:extractvalue|updatexml)\s*\(\s*[\w.@\'"]+\s*,|\bbenchmark\s*\(\s*\d+\s*,'
+            . '|\b(?:pg_)?sleep\s*\(\s*\d+\s*\)|\bconcat(?:_ws)?\s*\(\s*0x[0-9a-f]{2}|\bwaitfor\s+delay\s+[\'"]#i',
+        // `{{7*7}}`: arithmetic to see whether a template engine answers. The
+        // placeholders of this site's own texts, `{{ prenom }}`, hold a name.
+        'template_expression' => '#(?:\{\{|\$\{|<%=)\s*[\d.]+\s*[*+-]\s*[\d.]+\s*(?:\}\}|\}|%>)#',
     ];
 
     /** Only where nobody writes: in an address. */

@@ -21,6 +21,8 @@ enum FirewallRule: string
     case JndiLookup = 'jndi_lookup';
     case NullByte = 'null_byte';
     case SqlUnion = 'sql_union';
+    case SqlFunction = 'sql_function';
+    case TemplateExpression = 'template_expression';
     case ScriptTag = 'script_tag';
     case NotFoundBurst = 'not_found_burst';
     case CsrfBurst = 'csrf_burst';
@@ -32,7 +34,8 @@ enum FirewallRule: string
         return match ($this) {
             self::ProbePath => FirewallCounterRepository::PROBES,
             self::PathTraversal, self::StreamWrapper, self::JndiLookup,
-            self::NullByte, self::SqlUnion, self::ScriptTag => FirewallCounterRepository::PARAMETERS,
+            self::NullByte, self::SqlUnion, self::SqlFunction,
+            self::TemplateExpression, self::ScriptTag => FirewallCounterRepository::PARAMETERS,
             self::NotFoundBurst, self::CsrfBurst => FirewallCounterRepository::BURSTS,
             self::CheckFailed => FirewallCounterRepository::CHECKS_FAILED,
         };
@@ -44,7 +47,8 @@ enum FirewallRule: string
         return match ($this) {
             self::ProbePath => 'waf_probe',
             self::PathTraversal, self::StreamWrapper, self::JndiLookup,
-            self::NullByte, self::SqlUnion, self::ScriptTag => 'waf_parameter',
+            self::NullByte, self::SqlUnion, self::SqlFunction,
+            self::TemplateExpression, self::ScriptTag => 'waf_parameter',
             self::NotFoundBurst, self::CsrfBurst => 'waf_burst',
             self::CheckFailed => 'waf_check_failed',
         };
@@ -58,7 +62,8 @@ enum FirewallRule: string
             self::StreamWrapper => 'enveloppe de flux',
             self::JndiLookup => 'injection JNDI',
             self::NullByte => 'octet nul',
-            self::SqlUnion => 'injection SQL',
+            self::SqlUnion, self::SqlFunction => 'injection SQL',
+            self::TemplateExpression => 'injection de gabarit',
             self::ScriptTag => 'injection de script',
             self::NotFoundBurst => 'rafale de 404',
             self::CsrfBurst => 'rafale de formulaires refusés',
