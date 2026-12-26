@@ -206,6 +206,9 @@ final class RegistrationPrivacyTest extends ModulePrivacyTestCase
         $familyB = $this->request('Martin', 'Tom', '2016-02-03', 'famille-b@example.org');
         $address = $this->followUp($familyB, 'autre-parent@example.org', RegistrationSecondaryEmail::STATUS_VALID);
         $kept = $this->followUp($familyB, 'grand-pere@example.org', RegistrationSecondaryEmail::STATUS_VALID);
+        $this->pdo
+            ->prepare("UPDATE registration_requests SET status = 'refused', refusal_reason = 'other' WHERE id = ?")
+            ->execute([$familyB]);
         $subject = new PrivacySubject([], [], ['autre-parent@example.org']);
         $provider = new RegistrationPersonalDataProvider($this->context);
 
@@ -213,6 +216,10 @@ final class RegistrationPrivacyTest extends ModulePrivacyTestCase
         $this->assertNotContains('Demandes d\'inscription', self::titles($export), 'Not under the person\'s own.');
         $followed = self::block($export, 'Demandes d\'inscription d\'une autre famille dont vous êtes l\'adresse de suivi');
         $this->assertSame(['Tom Martin'], array_column($followed->records, 'Enfant'));
+        // PR #2107 review: what is the staff's alone stays out — a family
+        // never sees why it was refused, nor whether they wrote a note.
+        $this->assertArrayNotHasKey('Motif du refus', $followed->records[0]);
+        $this->assertArrayNotHasKey('Notes internes du Staff d\'unité', $followed->records[0]);
 
         $preview = $provider->erasurePreview($subject, self::erasureContext());
         $this->assertSame(0, self::lineCount($preview, 'registration_requests'));

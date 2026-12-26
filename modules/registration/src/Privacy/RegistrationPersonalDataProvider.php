@@ -63,6 +63,9 @@ final class RegistrationPersonalDataProvider implements PersonalDataProvider, Re
     private const SHARED_ADDRESS_REQUESTS = 'requests_on_shared_address';
     private const FOLLOW_UP_ADDRESSES = 'follow_up_addresses';
 
+    /** What a follow-up address's copy leaves out of another family's request. */
+    private const STAFF_ONLY_FIELDS = ['Notes internes du Staff d\'unité', 'Motif du refus'];
+
     private const EMAIL_PURPOSE = 'registration_email';
 
     /**
@@ -135,7 +138,7 @@ final class RegistrationPersonalDataProvider implements PersonalDataProvider, Re
             ),
             new PersonalDataBlock(
                 self::FOLLOW_UP_TITLE,
-                array_map(self::requestRecord(...), $confirmed),
+                array_map(self::followUpRecord(...), $confirmed),
                 self::FOLLOW_UP_NOTE
             ),
             new PersonalDataBlock(
@@ -278,6 +281,19 @@ final class RegistrationPersonalDataProvider implements PersonalDataProvider, Re
                 : 'Désactivée',
             'Ajoutée le' => $row['created_at'],
         ];
+    }
+
+    /**
+     * Another family's request, as its confirmed follow-up address sees it
+     * (PR #2107 review): never what is the staff's alone — the refusal
+     * reason, which a family never sees (#843 D6), nor whether the staff
+     * wrote a note.
+     *
+     * @return array<string, ?string>
+     */
+    private static function followUpRecord(RegistrationRequest $r): array
+    {
+        return array_diff_key(self::requestRecord($r), array_flip(self::STAFF_ONLY_FIELDS));
     }
 
     /** @return array<string, ?string> */
