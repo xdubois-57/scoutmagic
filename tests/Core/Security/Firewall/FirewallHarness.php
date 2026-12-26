@@ -21,8 +21,10 @@ use Core\Security\Firewall\FirewallSource;
 use Core\Security\Firewall\FirewallSourceRepository;
 use Core\Security\Firewall\SecondOpinion\Blocklist;
 use Core\Security\Firewall\SecondOpinion\CredentialRepository;
+use Core\Security\Firewall\SecondOpinion\CrowdSecAccess;
 use Core\Security\Firewall\SecondOpinion\OpinionSettings;
 use Core\Security\Firewall\SecondOpinion\ReportedIpService;
+use Core\Security\Firewall\SecondOpinion\SecondOpinion;
 use Core\Security\Firewall\SecondOpinion\SecondOpinionFactory;
 use Tests\TestTwig;
 
@@ -43,7 +45,7 @@ final class FirewallHarness
     public array $server = [];
     /** What the second opinion's services answer. Nothing leaves the machine. */
     public readonly FakeHttpClient $http;
-    public readonly string $storage;
+    public string $storage;
 
     public function __construct(public readonly \PDO $pdo, FirewallMode $mode = FirewallMode::Active)
     {
@@ -90,9 +92,21 @@ final class FirewallHarness
         return new Blocklist($this->storage . '/core/firewall');
     }
 
-    /** @param string ...$entries addresses and blocks */
+    public function saveCrowdSecAccess(): void
+    {
+        $access = CrowdSecAccess::of(
+            'https://admin.api.crowdsec.net/v1/integrations/00000000-test/content',
+            'visiteur',
+            'mot-de-passe'
+        );
+        assert($access !== null);
+        (new CredentialRepository($this->pdo, $this->encryption))->save(SecondOpinion::CROWDSEC, $access->toJson());
+    }
+
+    /** @param string ...$entries addresses and blocks; with the access without which no list is consulted */
     public function putOnTheList(string ...$entries): void
     {
+        $this->saveCrowdSecAccess();
         $this->blocklist()->replace(array_map(static function (string $entry): string {
             $range = AddressRange::parse($entry);
             assert($range !== null);

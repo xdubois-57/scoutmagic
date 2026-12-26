@@ -211,7 +211,7 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                 'security',
                 'Sécurité du site',
                 'Protéger le site et les comptes : garder la trace des actions sensibles et freiner les robots.',
-                [DataSubjectCategory::AccountHolder, DataSubjectCategory::Staff],
+                [DataSubjectCategory::AccountHolder, DataSubjectCategory::Staff, DataSubjectCategory::ThirdParty],
                 ['Adresse IP', 'Journal des actions sensibles, sans nom ni adresse'],
                 'L\'usage du site',
                 [

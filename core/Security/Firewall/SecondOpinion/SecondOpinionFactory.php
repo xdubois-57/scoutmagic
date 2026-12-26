@@ -79,7 +79,7 @@ final class SecondOpinionFactory
     {
         return new SecondOpinionAdministration(
             $this->blocklist,
-            new BlocklistDownload($this->http, $this->blocklist, $this->opinionSettings),
+            new BlocklistDownload($this->http),
             $this->services,
             $this->opinionSettings,
             $this->credentials,

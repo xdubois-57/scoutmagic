@@ -176,8 +176,8 @@ class FirewallSourceRepository
 
     /**
      * Moves the source to a tier, unless another request of the same burst
-     * already did: the row must still carry the offence this one was decided
-     * on. True for the one that wins.
+     * already did: the row must still carry the offence and the tier this one
+     * was decided on. True for the one that wins.
      *
      * @param ?string $confirmedBy who confirmed it, kept while the source is held back
      */
@@ -195,7 +195,7 @@ class FirewallSourceRepository
             'UPDATE firewall_sources SET
                 tier = ?, tier_until = ?, offence_count = ?, last_offence_at = ?, last_hit_at = ?,
                 reason = ?, reason_detail = ?, confirmed_by = ?, expires_at = ?
-             WHERE source_hash = ? AND offence_count = ? AND '
+             WHERE source_hash = ? AND offence_count = ? AND tier = ? AND '
                 . ($previous === null ? 'last_offence_at IS NULL' : 'last_offence_at = ?')
         );
         $stmt->execute([
@@ -210,6 +210,7 @@ class FirewallSourceRepository
             $now->modify('+' . FirewallTier::OFFENCE_MEMORY_DAYS . ' days')->format(self::FORMAT),
             $seen->sourceHash,
             $seen->offenceCount,
+            $seen->tier->value,
             ...($previous === null ? [] : [$previous]),
         ]);
 

@@ -59,14 +59,26 @@ class SecondOpinion
     /** Whether there is anybody to ask: without that, a filled honeypot leaves no trace of its source. */
     public function isConfigured(): bool
     {
-        return $this->blocklist->header() !== null || $this->services->chosen() !== null;
+        return ($this->blocklist->header() !== null && $this->credentials->has(self::CROWDSEC))
+            || $this->services->chosen() !== null;
+    }
+
+    /**
+     * The file alone authorises nothing: without a saved access, a list that
+     * could not be deleted is not consulted.
+     */
+    private function isListed(string $address, \DateTimeImmutable $now): ?bool
+    {
+        $isListed = $this->blocklist->contains($address, $now);
+
+        return $isListed !== null && $this->credentials->has(self::CROWDSEC) ? $isListed : null;
     }
 
     /** @param FirewallSource $source a row that exists: the score is kept on it */
     public function about(string $address, FirewallSource $source, \DateTimeImmutable $now): Opinion
     {
         try {
-            $isListed = $this->blocklist->contains($address, $now);
+            $isListed = $this->isListed($address, $now);
             if ($isListed !== null && $isListed !== $source->isListed) {
                 $this->sources->noteListed($source->sourceHash, $isListed);
             }
@@ -99,7 +111,7 @@ class SecondOpinion
             default => self::CONFIRMED,
         };
 
-        return new Opinion($tier, $service->id(), $score);
+        return new Opinion($tier, $service->id());
     }
 
     private function lookUp(

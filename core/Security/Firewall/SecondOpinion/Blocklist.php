@@ -38,18 +38,16 @@ final class Blocklist
     public function contains(string $address, \DateTimeImmutable $now): ?bool
     {
         $range = AddressRange::parse($address);
-        $header = $this->header();
-        if ($range === null || $header === null
-            || $header['at'] < $now->modify('-' . self::MAX_AGE_DAYS . ' days')
-        ) {
-            return null;
-        }
-        $file = @fopen($this->path(), 'rb');
-        if ($file === false) {
+        $file = $range === null ? false : $this->open();
+        if ($range === null || $file === false) {
             return null;
         }
         try {
-            return self::search($file, $header['ranges'], $range->bounds()[0]);
+            $header = self::readHeader($file);
+
+            return $header === null || $header['at'] < $now->modify('-' . self::MAX_AGE_DAYS . ' days')
+                ? null
+                : self::search($file, $header['ranges'], $range->bounds()[0]);
         } finally {
             fclose($file);
         }
@@ -58,18 +56,39 @@ final class Blocklist
     /** @return array{at: \DateTimeImmutable, entries: int, ranges: int}|null null when absent or damaged */
     public function header(): ?array
     {
-        $path = $this->path();
-        if (!is_file($path)) {
+        $file = $this->open();
+        if ($file === false) {
             return null;
         }
-        $header = @file_get_contents($path, false, null, 0, self::HEADER_BYTES);
-        if (!is_string($header) || strlen($header) !== self::HEADER_BYTES || !str_starts_with($header, self::MAGIC)) {
+        try {
+            return self::readHeader($file);
+        } finally {
+            fclose($file);
+        }
+    }
+
+    /** @return resource|false */
+    private function open()
+    {
+        return is_file($this->path()) ? @fopen($this->path(), 'rb') : false;
+    }
+
+    /**
+     * From the handle the ranges are then read with: a new list may take the
+     * place of this one between the two.
+     *
+     * @param resource $file
+     * @return array{at: \DateTimeImmutable, entries: int, ranges: int}|null
+     */
+    private static function readHeader($file): ?array
+    {
+        $header = (string) fread($file, self::HEADER_BYTES);
+        if (strlen($header) !== self::HEADER_BYTES || !str_starts_with($header, self::MAGIC)) {
             return null;
         }
         /** @var array{at: int, entries: int, ranges: int} $values */
         $values = unpack('Jat/Nentries/Nranges', $header, strlen(self::MAGIC));
-        clearstatcache(true, $path);
-        if (@filesize($path) !== self::HEADER_BYTES + $values['ranges'] * self::RECORD_BYTES) {
+        if ((fstat($file)['size'] ?? null) !== self::HEADER_BYTES + $values['ranges'] * self::RECORD_BYTES) {
             return null;
         }
 
@@ -100,11 +119,12 @@ final class Blocklist
         }
     }
 
-    public function remove(): void
+    /** False when the file is still there. */
+    public function remove(): bool
     {
-        if (is_file($this->path())) {
-            @unlink($this->path());
-        }
+        clearstatcache(true, $this->path());
+
+        return !is_file($this->path()) || @unlink($this->path());
     }
 
     private function path(): string

@@ -12,8 +12,8 @@ use Core\Http\BoundedHttpClient;
 use Core\Security\Firewall\AddressRange;
 
 /**
- * Fetches the CrowdSec « Raw IP List » and puts it in place (#2108, D4 a).
- * Whatever goes wrong, the list already here stays.
+ * Fetches the CrowdSec « Raw IP List » (#2108, D4 a). It puts nothing in
+ * place: SecondOpinionAdministration does, with the access it belongs to.
  *
  * The endpoint answers one address or CIDR block per line, over HTTP Basic,
  * once every 24 hours for a free account and 429 before that.
@@ -33,21 +33,11 @@ final class BlocklistDownload
     private const WIDEST_IPV6_PREFIX = 16;
 
     public function __construct(
-        private BoundedHttpClient $http,
-        private Blocklist $blocklist,
-        private OpinionSettings $settings
+        private BoundedHttpClient $http
     ) {
     }
 
-    public function run(CrowdSecAccess $access, float $timeoutSeconds, \DateTimeImmutable $now): DownloadOutcome
-    {
-        $outcome = $this->fetch($access, $timeoutSeconds, $now);
-        $this->settings->noteDownload($outcome, $now);
-
-        return $outcome;
-    }
-
-    private function fetch(CrowdSecAccess $access, float $timeoutSeconds, \DateTimeImmutable $now): DownloadOutcome
+    public function fetch(CrowdSecAccess $access, float $timeoutSeconds): DownloadedList
     {
         $response = $this->http->request(
             'GET',
@@ -62,25 +52,19 @@ final class BlocklistDownload
         );
         $status = $response->status();
         if ($response->body === null || $status !== 200) {
-            return match ($status) {
+            return new DownloadedList(match ($status) {
                 401, 403, 404 => DownloadOutcome::Refused,
                 429 => DownloadOutcome::AlreadyToday,
                 default => DownloadOutcome::Unavailable,
-            };
-        }
-        if (trim($response->body) === '') {
-            return DownloadOutcome::EmptyList;
+            });
         }
         $entries = self::parse($response->body);
-        if ($entries === null) {
-            return DownloadOutcome::Unavailable;
-        }
-        if ($entries === []) {
-            return DownloadOutcome::EmptyList;
-        }
-        $this->blocklist->replace($entries, $now);
 
-        return DownloadOutcome::Updated;
+        return new DownloadedList(match ($entries) {
+            null => DownloadOutcome::Unavailable,
+            [] => DownloadOutcome::EmptyList,
+            default => DownloadOutcome::Updated,
+        }, $entries ?? []);
     }
 
     /** @return list<string>|null Blocklist records; null when it is not a list of addresses: an error page */

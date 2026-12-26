@@ -29,6 +29,8 @@ use Twig\Environment;
 final class FirewallSecondOpinionController extends AbstractController
 {
     private const BACK = FirewallController::PAGE . '#firewall-second-opinion';
+    private const ANOTHER_SERVICE = "Le service choisi a changé depuis l'affichage de cette page : rien n'a été fait. "
+        . 'Vérifiez-le, puis recommencez.';
 
     public function __construct(
         Environment $twig,
@@ -114,9 +116,11 @@ final class FirewallSecondOpinionController extends AbstractController
         if (($guard = $this->guardCsrf($request, self::BACK)) !== null) {
             return $guard;
         }
-        $this->administration->removeCrowdSec();
 
-        return $this->back('success', "L'accès à CrowdSec et sa liste sont retirés.");
+        return $this->administration->removeCrowdSec()
+            ? $this->back('success', "L'accès à CrowdSec et sa liste sont retirés.")
+            : $this->back('warning', "L'accès à CrowdSec est retiré et sa liste n'est plus consultée, mais le fichier "
+                . "de la liste n'a pas pu être supprimé du serveur.");
     }
 
     /**
@@ -183,9 +187,12 @@ final class FirewallSecondOpinionController extends AbstractController
             return $guard;
         }
 
-        $service = $this->chosenService();
-        $reply = $this->administration->testKey(new \DateTimeImmutable());
-        if ($service === null || $reply === null) {
+        $service = $this->serviceShown($request);
+        if ($service === null) {
+            return $this->back('error', self::ANOTHER_SERVICE);
+        }
+        $reply = $this->administration->testKey($service, new \DateTimeImmutable());
+        if ($reply === null) {
             return $this->back('warning', "Aucune clé utilisable n'est enregistrée. Retirez-la, puis enregistrez-la de "
                 . 'nouveau.');
         }
@@ -211,12 +218,14 @@ final class FirewallSecondOpinionController extends AbstractController
         if (($guard = $this->guardCsrf($request, self::BACK)) !== null) {
             return $guard;
         }
-        $service = $this->chosenService();
-        $this->administration->removeKey();
+        $service = $this->serviceShown($request);
+        if ($service === null) {
+            return $this->back('error', self::ANOTHER_SERVICE);
+        }
+        $this->administration->removeKey($service);
 
-        return $service === null
-            ? $this->back('warning', "Aucun service de réputation n'est choisi.")
-            : $this->back('success', 'La clé ' . $service->label() . " est retirée : le service n'est plus interrogé.");
+        return $this->back('success', 'La clé ' . $service->label() . " est retirée : le service n'est plus "
+            . 'interrogé.');
     }
 
     /**
@@ -257,9 +266,12 @@ final class FirewallSecondOpinionController extends AbstractController
         return null;
     }
 
-    private function chosenService(): ?ReputationService
+    /** The service the button named, if it is still the one chosen: another superadmin may have changed it. */
+    private function serviceShown(Request $request): ?ReputationService
     {
-        return $this->administration->reputationStatus(new \DateTimeImmutable())->service;
+        $chosen = $this->administration->reputationStatus(new \DateTimeImmutable())->service;
+
+        return $chosen?->id() === self::text($request, 'service') ? $chosen : null;
     }
 
     private static function why(ReputationService $service, ReputationReply $reply): string

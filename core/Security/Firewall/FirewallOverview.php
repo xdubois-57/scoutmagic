@@ -99,7 +99,8 @@ final class FirewallOverview
 
         return ($totals[FirewallCounterRepository::PROBES] ?? 0)
             + ($totals[FirewallCounterRepository::PARAMETERS] ?? 0)
-            + ($totals[FirewallCounterRepository::BURSTS] ?? 0);
+            + ($totals[FirewallCounterRepository::BURSTS] ?? 0)
+            + ($totals[FirewallCounterRepository::HONEYPOTS] ?? 0);
     }
 
     public function countHeldBack(\DateTimeImmutable $now): int

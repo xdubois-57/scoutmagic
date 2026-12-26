@@ -290,7 +290,8 @@ final class SourceLedger
             'Pare-feu : source ' . ($mode === FirewallMode::Active ? 'freinée' : 'qui aurait été freinée')
                 . ' (' . $rule->label() . ')',
             ['rule' => $rule->value, 'probe' => $detail, 'tier' => $tier->value, 'mode' => $mode->value]
-                + ($opinion === null ? [] : ['confirmed_by' => $opinion->by, 'score' => $opinion->score])
+                // Who, never the score: a journal line outlives the day a score is kept.
+                + ($opinion === null ? [] : ['confirmed_by' => $opinion->by])
         );
     }
 }

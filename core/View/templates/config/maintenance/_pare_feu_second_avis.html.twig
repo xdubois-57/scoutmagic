@@ -22,7 +22,7 @@
 
         {% if opinion is null %}
             <div class="alert alert-warning small mb-0" id="firewall-second-opinion-unreadable">
-                Le second avis ne peut pas être lu en ce moment. Le pare-feu juge les requêtes suspectes sans lui.
+                L'état du second avis ne peut pas être lu en ce moment. Le pare-feu continue de juger les requêtes suspectes.
             </div>
         {% else %}
             {% set _list = opinion.list %}
@@ -148,12 +148,14 @@
                         <div class="col-12 col-sm-auto d-flex gap-2 flex-wrap">
                             <form method="post" action="{{ _action }}/cle/tester">
                                 {{ csrf_field()|raw }}
+                                <input type="hidden" name="service" value="{{ _reputation.service }}">
                                 <button type="submit" class="btn btn-sm btn-outline-secondary">Tester la clé</button>
                             </form>
                             <form method="post" action="{{ _action }}/cle/retirer"
                                   data-confirm="Retirer la clé {{ _reputation.label }} ? Le service ne sera plus interrogé."
                                   data-confirm-label="Retirer">
                                 {{ csrf_field()|raw }}
+                                <input type="hidden" name="service" value="{{ _reputation.service }}">
                                 <button type="submit" class="btn btn-sm btn-link text-danger">Retirer la clé</button>
                             </form>
                         </div>

@@ -11,6 +11,7 @@ use Core\Security\Firewall\SecondOpinion\CrowdSecAccess;
 use Core\Security\Firewall\SecondOpinion\DownloadOutcome;
 use Core\Security\Firewall\SecondOpinion\ReputationProblem;
 use Core\Security\Firewall\SecondOpinion\ReputationService;
+use Core\Security\Firewall\SecondOpinion\SecondOpinion;
 use Core\Security\Firewall\SecondOpinion\SecondOpinionAdministration;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
@@ -44,7 +45,7 @@ final class SecondOpinionAdministrationTest extends TestCase
         $this->assertFalse($reputation->hasKey);
         $this->assertSame(75, $reputation->threshold);
         $this->assertNull($this->admin->refreshBlocklist($this->site->now));
-        $this->assertNull($this->admin->testKey($this->site->now));
+        $this->assertNull($this->admin->testKey($this->admin->reputationServices()[0], $this->site->now));
         $this->assertFalse($this->site->secondOpinion()->secondOpinion()->isConfigured());
         $this->assertSame([], $this->site->http->requests);
     }
@@ -123,13 +124,62 @@ final class SecondOpinionAdministrationTest extends TestCase
     {
         $this->site->http->answer(200, '192.0.2.1');
         $this->admin->saveCrowdSec($this->access(), $this->site->now);
-        $this->admin->removeCrowdSec();
+        $this->assertTrue($this->admin->removeCrowdSec());
 
         $status = $this->admin->blocklistStatus();
         $this->assertFalse($status->isConfigured);
         $this->assertNull($status->updatedAt);
         $this->assertNull($status->lastOutcome);
         $this->assertNull($this->site->blocklist()->contains('192.0.2.1', $this->site->now));
+    }
+
+    /** @return iterable<string, array{\Closure(self): void, bool}> */
+    public static function changesWhileTheListIsOnItsWay(): iterable
+    {
+        yield 'removed' => [static fn(self $test) => $test->admin->removeCrowdSec(), false];
+        yield 'replaced by another' => [static function (self $test): void {
+            $test->site->http->answer(200, '192.0.2.77');
+            $other = CrowdSecAccess::of(self::URL, 'un-autre', 'mot-de-passe');
+            self::assertNotNull($other);
+            $test->admin->saveCrowdSec($other, $test->site->now);
+        }, true];
+    }
+
+    /** @param \Closure(self): void $change */
+    #[DataProvider('changesWhileTheListIsOnItsWay')]
+    public function testAListThatComesAfterItsAccessWentIsThrownAway(\Closure $change, bool $hasAnother): void
+    {
+        $this->site->http->answer(200, '192.0.2.1');
+        $this->admin->saveCrowdSec($this->access(), $this->site->now);
+        $this->site->http->meanwhile = function () use ($change): void {
+            $this->site->http->meanwhile = null;
+            $change($this);
+            $this->site->http->answer(200, '192.0.2.1');
+        };
+
+        $this->assertNull($this->admin->refreshBlocklist($this->site->now));
+
+        $list = $this->site->blocklist();
+        $this->assertSame($hasAnother, $list->contains('192.0.2.77', $this->site->now) ?? false);
+        $this->assertNotTrue($list->contains('192.0.2.1', $this->site->now));
+        $this->assertSame($hasAnother, $this->admin->blocklistStatus()->lastOutcome !== null);
+    }
+
+    public function testAListWhoseAccessCannotBeSavedIsNotPutInPlace(): void
+    {
+        $this->site->http->answer(200, '192.0.2.1');
+        $this->site->pdo->exec(
+            "CREATE TRIGGER journal_down BEFORE INSERT ON event_log BEGIN SELECT RAISE(ABORT, 'journal down'); END"
+        );
+        try {
+            $this->admin->saveCrowdSec($this->access(), $this->site->now);
+            $this->fail('It went through.');
+        } catch (\PDOException $e) {
+            $this->assertStringContainsString('journal down', $e->getMessage());
+        }
+
+        $this->assertNull($this->site->blocklist()->header());
+        $this->assertFalse($this->admin->blocklistStatus()->isConfigured);
     }
 
     /** The password is sent there: only CrowdSec's own address will do. */
@@ -182,7 +232,7 @@ final class SecondOpinionAdministrationTest extends TestCase
     {
         $this->site->http->answer(200, '{"data":{"abuseConfidenceScore":0}}');
         $this->admin->saveKey($this->admin->reputationServices()[1], 'clef', $this->site->now);
-        $this->admin->testKey($this->site->now);
+        $this->admin->testKey($this->admin->reputationServices()[1], $this->site->now);
 
         $this->assertSame(2, $this->admin->reputationStatus($this->site->now)->lookupsToday);
         $this->assertSame(
@@ -190,6 +240,31 @@ final class SecondOpinionAdministrationTest extends TestCase
             $this->site->http->requests[0]['url']
         );
         $this->assertContains('Key: clef', $this->site->http->requests[0]['headers']);
+    }
+
+    public function testATestThatCostsALookupIsHeldToTheDaysQuota(): void
+    {
+        [$reportedIp, $abuseIpDb] = $this->admin->reputationServices();
+        foreach ([$reportedIp, $abuseIpDb] as $service) {
+            $this->site->pdo->prepare('INSERT INTO firewall_daily_counts (count_date, counter, total) VALUES (?, ?, ?)')
+                ->execute([
+                    SecondOpinion::quotaDay($this->site->now)->format('Y-m-d'),
+                    SecondOpinion::quotaCounter($service->id()),
+                    1000,
+                ]);
+        }
+
+        $reply = $this->admin->saveKey($abuseIpDb, 'clef', $this->site->now);
+        $this->assertSame(ReputationProblem::RateLimited, $reply->problem);
+        $this->assertTrue($this->admin->reputationStatus($this->site->now)->hasKey, 'not refused, only not checked');
+        $this->assertSame(
+            ReputationProblem::RateLimited,
+            $this->admin->testKey($abuseIpDb, $this->site->now)?->problem
+        );
+        $this->assertSame([], $this->site->http->requests);
+
+        $this->site->http->answer(200, '{"data":{"valid":true}}');
+        $this->assertNull($this->admin->saveKey($reportedIp, 'clef', $this->site->now)->problem, 'its test is free');
     }
 
     public function testBothServicesGiveTheirScoreThroughTheSameInterface(): void
@@ -243,7 +318,7 @@ final class SecondOpinionAdministrationTest extends TestCase
         $this->assertSame(1, $this->admin->reputationStatus($this->site->now)->lookupsToday);
 
         $this->site->http->answer(200, '{"data":{"valid":true}}');
-        $this->admin->testKey($this->site->now);
+        $this->admin->testKey($this->admin->reputationServices()[0], $this->site->now);
         $this->assertNull($this->admin->reputationStatus($this->site->now)->problem);
     }
 
@@ -259,7 +334,7 @@ final class SecondOpinionAdministrationTest extends TestCase
         $this->admin->chooseService($reportedIp);
         $this->assertTrue($this->admin->reputationStatus($this->site->now)->hasKey);
 
-        $this->admin->removeKey();
+        $this->admin->removeKey($reportedIp);
         $this->assertFalse($this->admin->reputationStatus($this->site->now)->hasKey);
         $credentials = new CredentialRepository($this->site->pdo, $this->site->encryption);
         $this->assertFalse($credentials->has('reportedip'));

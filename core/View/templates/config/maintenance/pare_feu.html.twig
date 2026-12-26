@@ -237,6 +237,6 @@
     {%- elseif confirmed|length == 1 -%}
         dont {{ _total }} {{ _verb }} par {{ confirmed|keys|first }}
     {%- elseif opinion is not null -%}
-        {{ opinion.is_set_up ? 'aucun confirmé par le second avis' : 'refusés seulement : aucun second avis' }}
+        {{ opinion.is_set_up ? 'aucun confirmé par le second avis' : 'refus du formulaire seulement : aucun second avis' }}
     {%- endif -%}
 {% endmacro %}

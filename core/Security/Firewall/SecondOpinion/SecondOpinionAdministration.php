@@ -57,40 +57,76 @@ final class SecondOpinionAdministration
      */
     public function saveCrowdSec(CrowdSecAccess $access, \DateTimeImmutable $now): DownloadOutcome
     {
-        $outcome = $this->download->run($access, self::PAGE_TIMEOUT_SECONDS, $now);
-        if ($outcome !== DownloadOutcome::Refused) {
-            $this->settings->transactionally(function () use ($access): void {
-                $this->credentials->save(SecondOpinion::CROWDSEC, $access->toJson());
-                $this->journalChange('firewall_crowdsec_saved', 'Pare-feu : accès à la liste CrowdSec enregistré');
-            });
-        }
+        $list = $this->download->fetch($access, self::PAGE_TIMEOUT_SECONDS);
+        if ($list->outcome === DownloadOutcome::Refused) {
+            $this->settings->noteDownload($list->outcome, $now);
 
-        return $outcome;
+            return $list->outcome;
+        }
+        $this->settings->transactionally(function () use ($access, $list, $now): void {
+            $this->credentials->save(SecondOpinion::CROWDSEC, $access->toJson());
+            $this->journalChange('firewall_crowdsec_saved', 'Pare-feu : accès à la liste CrowdSec enregistré');
+            $this->publish($list, $now);
+        });
+
+        return $list->outcome;
     }
 
     /**
      * « Tester l'accès », and the nightly download: the same request. Null
-     * when no usable access is saved.
+     * when no usable access is saved, or no longer the one it was asked with:
+     * an answer that comes after « Retirer » is thrown away.
      */
     public function refreshBlocklist(\DateTimeImmutable $now, bool $isScheduled = false): ?DownloadOutcome
     {
-        $access = CrowdSecAccess::fromJson($this->credentials->read(SecondOpinion::CROWDSEC) ?? '');
+        $saved = $this->credentials->read(SecondOpinion::CROWDSEC) ?? '';
+        $access = CrowdSecAccess::fromJson($saved);
+        if ($access === null) {
+            return null;
+        }
+        $list = $this->download->fetch($access, $isScheduled ? self::TASK_TIMEOUT_SECONDS : self::PAGE_TIMEOUT_SECONDS);
+        $isCurrent = false;
+        $this->settings->transactionally(function () use ($saved, $list, $now, &$isCurrent): void {
+            $isCurrent = $this->credentials->readLocked(SecondOpinion::CROWDSEC) === $saved;
+            if ($isCurrent) {
+                $this->publish($list, $now);
+            }
+        });
 
-        return $access === null
-            ? null
-            : $this->download->run($access, $isScheduled ? self::TASK_TIMEOUT_SECONDS : self::PAGE_TIMEOUT_SECONDS, $now);
+        return $isCurrent ? $list->outcome : null;
     }
 
-    /** « Retirer »: the access goes, and the list with it. */
-    public function removeCrowdSec(): void
+    /**
+     * « Retirer »: the access goes, and the list with it. False when the file
+     * could not be deleted; without an access it is not looked at any more
+     * (SecondOpinion::about()).
+     */
+    public function removeCrowdSec(): bool
     {
-        $this->settings->transactionally(function (): void {
+        $isDeleted = false;
+        $this->settings->transactionally(function () use (&$isDeleted): void {
             $this->credentials->delete(SecondOpinion::CROWDSEC);
             $this->settings->forgetDownload();
             $this->journalChange('firewall_crowdsec_removed', 'Pare-feu : liste CrowdSec retirée');
+            // Last, since no rollback brings a file back; and before the
+            // commit, so that a list saved next is not the one deleted.
+            $isDeleted = $this->blocklist->remove();
         });
-        // A file: no rollback would bring it back.
-        $this->blocklist->remove();
+
+        return $isDeleted;
+    }
+
+    /**
+     * Puts a downloaded list in place, as the last thing of a transaction that
+     * holds the access's row: saving, refreshing and removing wait for each
+     * other there. Whatever else CrowdSec answered, the list here stays.
+     */
+    private function publish(DownloadedList $list, \DateTimeImmutable $now): void
+    {
+        $this->settings->noteDownload($list->outcome, $now);
+        if ($list->records !== []) {
+            $this->blocklist->replace($list->records, $now);
+        }
     }
 
     /** @return non-empty-list<ReputationService> the choices, ReportedIP first */
@@ -155,12 +191,11 @@ final class SecondOpinionAdministration
         return $reply;
     }
 
-    /** « Tester la clé ». Null when no key is saved for the service chosen. */
-    public function testKey(\DateTimeImmutable $now): ?ReputationReply
+    /** « Tester la clé ». Null when no key is saved for this service. */
+    public function testKey(ReputationService $service, \DateTimeImmutable $now): ?ReputationReply
     {
-        $service = $this->services->chosen();
-        $key = $service === null ? null : $this->credentials->read($service->id());
-        if ($service === null || $key === null) {
+        $key = $this->credentials->read($service->id());
+        if ($key === null) {
             return null;
         }
         $reply = $this->test($service, $key, $now);
@@ -171,13 +206,9 @@ final class SecondOpinionAdministration
         return $reply;
     }
 
-    /** « Retirer la clé » of the service chosen. */
-    public function removeKey(): void
+    /** « Retirer la clé » */
+    public function removeKey(ReputationService $service): void
     {
-        $service = $this->services->byId($this->settings->service());
-        if ($service === null) {
-            return;
-        }
         $this->settings->transactionally(function () use ($service): void {
             $this->credentials->delete($service->id());
             $this->settings->clearPause();
@@ -210,12 +241,10 @@ final class SecondOpinionAdministration
         #[\SensitiveParameter] string $key,
         \DateTimeImmutable $now
     ): ReputationReply {
-        // Counted, not refused: the superadmin asked, and the service has its own limit.
-        if ($service->testCostsALookup()) {
-            $this->secondOpinion->spendOneLookup($service, $now);
-        }
-
-        return $service->testKey($key);
+        // A test that costs a lookup is held to the day's quota like any other.
+        return $service->testCostsALookup() && !$this->secondOpinion->spendOneLookup($service, $now)
+            ? ReputationReply::failed(ReputationProblem::RateLimited)
+            : $service->testKey($key);
     }
 
     private function journalChange(string $type, string $description, ?string $service = null): void

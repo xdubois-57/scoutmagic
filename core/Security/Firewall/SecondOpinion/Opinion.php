@@ -16,8 +16,7 @@ final readonly class Opinion
     /** @param string|null $by who confirms it: SecondOpinion::CROWDSEC, or the id of a ReputationService */
     public function __construct(
         public FirewallTier $tier = FirewallTier::None,
-        public ?string $by = null,
-        public ?int $score = null
+        public ?string $by = null
     ) {
     }
 

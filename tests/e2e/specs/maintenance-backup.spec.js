@@ -80,6 +80,8 @@ test('maintenance backups run to completion, the auto-save saves, and the danger
     for (const [service, keys] of [['reportedip', 1], ['none', 0]]) {
         await secondOpinion.getByLabel('Service', { exact: true }).selectOption(service);
         await secondOpinion.getByRole('button', { name: 'Choisir' }).click();
+        // Still there, with the choice kept: an unreadable card has neither field.
+        await expect(secondOpinion.getByLabel('Service', { exact: true })).toHaveValue(service);
         await expect(secondOpinion.getByLabel('Clé API ReportedIP')).toHaveCount(keys);
     }
     await page.goto('/config/maintenance', { waitUntil: 'domcontentloaded' });

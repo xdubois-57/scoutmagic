@@ -14,6 +14,7 @@ use Core\Security\Firewall\Task\DownloadBlocklistHandler;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Core\Security\Firewall\FirewallHarness;
+use Tests\Support\UnremovableFiles;
 
 /**
  * The « Second avis » card and its buttons (#2108): every state it can be
@@ -74,7 +75,7 @@ final class FirewallSecondOpinionControllerTest extends FirewallPageTestCase
                 ['/crowdsec/retirer', []],
                 ['/service', ['service' => 'none']],
                 ['/cle', ['service' => 'abuseipdb', 'key' => 'autre']],
-                ['/cle/retirer', []],
+                ['/cle/retirer', ['service' => 'reportedip']],
                 ['/seuil', ['threshold' => '50']],
             ] as [$path, $body]
         ) {
@@ -291,7 +292,7 @@ final class FirewallSecondOpinionControllerTest extends FirewallPageTestCase
         $this->saveKey('reportedip', 200, self::VALID_KEY);
         $this->harness->http->answer($status, $answer);
 
-        $this->post('/second-avis/cle/tester', []);
+        $this->post('/second-avis/cle/tester', ['service' => 'reportedip']);
 
         $flash = FlashMessage::get();
         $this->assertSame($type, $flash['type'] ?? null);
@@ -305,9 +306,8 @@ final class FirewallSecondOpinionControllerTest extends FirewallPageTestCase
         $this->assertSame('error', FlashMessage::get()['type'] ?? null);
         $this->saveKey('un-autre', 200, self::VALID_KEY);
         $this->assertSame('error', FlashMessage::get()['type'] ?? null);
-        $this->post('/second-avis/cle/tester', []);
-        $this->assertSame('warning', FlashMessage::get()['type'] ?? null);
-        $this->post('/second-avis/cle/retirer', []);
+        $this->post('/second-avis/service', ['service' => 'reportedip']);
+        $this->post('/second-avis/cle/tester', ['service' => 'reportedip']);
         $this->assertSame('warning', FlashMessage::get()['type'] ?? null);
 
         $this->assertSame([], $this->harness->http->requests);
@@ -318,12 +318,45 @@ final class FirewallSecondOpinionControllerTest extends FirewallPageTestCase
     {
         $this->saveKey('reportedip', 200, self::VALID_KEY);
 
-        $this->post('/second-avis/cle/retirer', []);
+        $this->post('/second-avis/cle/retirer', ['service' => 'reportedip']);
 
         $this->assertFalse($this->credentials()->has('reportedip'));
         $event = $this->journal()->findLatestEvent('core', 'firewall_reputation_key_removed');
         $this->assertSame(1, (int) ($event['user_account_id'] ?? 0), 'who did it');
         $this->assertStringContainsString('Clé API ReportedIP', $this->card());
+    }
+
+    /** Another superadmin chose another service since the page was opened. */
+    public function testAButtonActsOnTheServiceItNamedOrOnNone(): void
+    {
+        $this->saveKey('reportedip', 200, self::VALID_KEY);
+        $this->assertSame(2, substr_count($this->card(), 'name="service" value="reportedip"'));
+        $this->saveKey('abuseipdb', 200, '{"data":{"abuseConfidenceScore":0}}');
+        $asked = count($this->harness->http->requests);
+
+        foreach (['/cle/retirer', '/cle/tester'] as $path) {
+            $this->post('/second-avis' . $path, ['service' => 'reportedip']);
+            $flash = FlashMessage::get();
+            $this->assertSame('error', $flash['type'] ?? null);
+            $this->assertStringContainsString("rien n'a été fait", $flash['message'] ?? '');
+        }
+
+        $this->assertTrue($this->credentials()->has('reportedip'));
+        $this->assertTrue($this->credentials()->has('abuseipdb'));
+        $this->assertCount($asked, $this->harness->http->requests);
+    }
+
+    public function testAListWhoseFileCannotBeDeletedIsNoLongerConsultedAndThePageSaysSo(): void
+    {
+        $this->harness->saveCrowdSecAccess();
+        $this->harness->storage = UnremovableFiles::root();
+
+        $this->post('/second-avis/crowdsec/retirer', []);
+
+        $flash = FlashMessage::get();
+        $this->assertSame('warning', $flash['type'] ?? null);
+        $this->assertStringContainsString("n'est plus consultée", $flash['message'] ?? '');
+        $this->assertFalse($this->credentials()->has(SecondOpinion::CROWDSEC));
     }
 
     public function testTheThresholdIsChangedWithinItsRange(): void
@@ -396,7 +429,7 @@ final class FirewallSecondOpinionControllerTest extends FirewallPageTestCase
     {
         $this->fillAHoneypot('203.0.113.1');
         $this->assertStringContainsString(
-            '1 honeypot rempli refusés seulement : aucun second avis',
+            '1 honeypot rempli refus du formulaire seulement : aucun second avis',
             $this->text($this->page())
         );
 

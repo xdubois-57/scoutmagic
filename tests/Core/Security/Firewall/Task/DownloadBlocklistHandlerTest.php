@@ -10,9 +10,6 @@ use Core\Journal\JournalService;
 use Core\Mail\MailService;
 use Core\Scheduler\TaskContext;
 use Core\Security\Firewall\FirewallMode;
-use Core\Security\Firewall\SecondOpinion\CredentialRepository;
-use Core\Security\Firewall\SecondOpinion\CrowdSecAccess;
-use Core\Security\Firewall\SecondOpinion\SecondOpinion;
 use Core\Security\Firewall\Task\DownloadBlocklistHandler;
 use Core\Security\UserAccountRepository;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -33,7 +30,7 @@ final class DownloadBlocklistHandlerTest extends TestCase
 
     public function testItDownloadsOnceAndComesBackTheNextNight(): void
     {
-        $this->saveAccess();
+        $this->site->saveCrowdSecAccess();
         $this->site->http->answer(200, "192.0.2.1\n");
         $this->runTask();
 
@@ -48,7 +45,7 @@ final class DownloadBlocklistHandlerTest extends TestCase
     public function testItSendsNothingWithoutAnAccessOrWithTheFirewallOff(): void
     {
         $this->runTask();
-        $this->saveAccess();
+        $this->site->saveCrowdSecAccess();
         $this->site->firewallSettings->setMode(FirewallMode::Off);
         $this->site->pdo->exec('DELETE FROM scheduled_actions');
         $this->runTask();
@@ -60,7 +57,7 @@ final class DownloadBlocklistHandlerTest extends TestCase
 
     public function testTooSoonIsOrdinaryWhileTheListIsRecent(): void
     {
-        $this->saveAccess();
+        $this->site->saveCrowdSecAccess();
         $this->site->http->answer(429, '');
         $this->site->putOnTheList('192.0.2.1');
         $this->runTask();
@@ -74,7 +71,7 @@ final class DownloadBlocklistHandlerTest extends TestCase
 
     public function testAFailureIsSaidAndTheOldListKept(): void
     {
-        $this->saveAccess();
+        $this->site->saveCrowdSecAccess();
         $this->site->putOnTheList('192.0.2.1');
         $this->site->http->timeOut();
         $this->runTask();
@@ -102,18 +99,6 @@ final class DownloadBlocklistHandlerTest extends TestCase
             $list === null ? null : new \DateTimeImmutable($list),
             20
         )->format('Y-m-d H:i'));
-    }
-
-    private function saveAccess(): void
-    {
-        $access = CrowdSecAccess::of(
-            'https://admin.api.crowdsec.net/v1/integrations/00000000-test/content',
-            'visiteur',
-            'mot-de-passe'
-        );
-        self::assertNotNull($access);
-        (new CredentialRepository($this->site->pdo, $this->site->encryption))
-            ->save(SecondOpinion::CROWDSEC, $access->toJson());
     }
 
     private function runTask(): void

@@ -188,6 +188,15 @@ final class FirewallControllerTest extends FirewallPageTestCase
 
     // ————— The figures and the sources —————
 
+    /** Santé de l'hébergement must not announce « none » when this page shows one. */
+    public function testAHoneypotAloneIsPartOfTheWeeksTotal(): void
+    {
+        (new FirewallCounterRepository($this->harness->pdo))
+            ->increment(FirewallCounterRepository::HONEYPOTS, $this->harness->now);
+
+        $this->assertSame(1, $this->overview()->requestsThisWeek($this->harness->now));
+    }
+
     public function testTheFiguresAndTheSourcesAreThoseOfTheFirewall(): void
     {
         $this->harness->scan();

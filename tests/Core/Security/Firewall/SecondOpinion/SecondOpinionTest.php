@@ -71,6 +71,46 @@ final class SecondOpinionTest extends TestCase
         $this->assertSame('crowdsec', $context['confirmed_by']);
     }
 
+    /** A file that could not be deleted holds nobody back once the access is gone. */
+    public function testAListWithoutASavedAccessIsNotConsulted(): void
+    {
+        $this->site->putOnTheList(FirewallHarness::VISITOR);
+        $this->site->pdo->exec('DELETE FROM firewall_credentials');
+
+        $this->assertFalse($this->site->secondOpinion()->secondOpinion()->isConfigured());
+        $this->assertNull($this->site->send('/.env'));
+        $this->assertSame(FirewallTier::None, $this->site->source()?->tier);
+        $this->assertNull($this->site->source()->isListed);
+    }
+
+    /** The score goes after a day, and a journal line stays for years. */
+    public function testTheJournalNamesWhoConfirmedAndNeverTheScore(): void
+    {
+        $this->site->askReportedIp(97);
+        $this->site->send('/.env');
+
+        $context = json_decode((string) $this->site->events()[0]['context'], true);
+        $this->assertSame('reportedip', $context['confirmed_by']);
+        $this->assertArrayNotHasKey('score', $context);
+        $this->assertStringNotContainsString('97', (string) json_encode($context));
+    }
+
+    /** Same second, same offence, same count: only the tier says the row has moved. */
+    public function testAStaleFailedCheckDoesNotShortenAConfirmedSuspension(): void
+    {
+        $this->site->scan();
+        $seen = $this->site->source();
+        $this->assertSame(FirewallTier::Check, $seen?->tier);
+        $record = fn(FirewallTier $tier, FirewallRule $rule, ?string $by): bool => $this->site->sources
+            ->recordOffence($seen, 1, $tier, $rule, null, $seen->lastOffenceAt ?? $this->site->now, $by);
+
+        $this->assertTrue($record(FirewallTier::OneWeek, FirewallRule::ProbePath, 'reportedip'));
+        $this->assertFalse($record(FirewallTier::OneHour, FirewallRule::CheckFailed, null));
+
+        $this->assertSame(FirewallTier::OneWeek, $this->site->source()?->tier);
+        $this->assertSame('reportedip', $this->site->source()->confirmedBy);
+    }
+
     /** @return iterable<string, array{int, FirewallTier}> */
     public static function scores(): iterable
     {

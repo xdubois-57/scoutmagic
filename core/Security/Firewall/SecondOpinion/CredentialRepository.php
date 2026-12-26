@@ -33,7 +33,25 @@ class CredentialRepository
 
     public function read(string $service): ?string
     {
-        $stmt = $this->pdo->prepare('SELECT secret_encrypted FROM firewall_credentials WHERE service = ?');
+        return $this->select($service, '');
+    }
+
+    /**
+     * Inside a transaction: whoever saves or removes this credential waits
+     * for its end, and a change under way is waited for. SQLite has no such
+     * clause and serialises its writers.
+     */
+    public function readLocked(string $service): ?string
+    {
+        return $this->select(
+            $service,
+            $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE'
+        );
+    }
+
+    private function select(string $service, string $lock): ?string
+    {
+        $stmt = $this->pdo->prepare('SELECT secret_encrypted FROM firewall_credentials WHERE service = ?' . $lock);
         $stmt->execute([$service]);
         $stored = $stmt->fetchColumn();
 

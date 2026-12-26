@@ -92,8 +92,24 @@ final class BlocklistTest extends TestCase
 
         $this->assertFalse($this->list->contains('192.0.2.1', $this->now));
         $this->assertCount(1, glob($this->directory . '/*') ?: []);
-        $this->list->remove();
+        $this->assertTrue($this->list->remove());
         $this->assertNull($this->list->header());
+        $this->assertTrue($this->list->remove(), 'nothing left to delete');
+    }
+
+    /** The count of one list with the ranges of the next would miss an address both hold. */
+    public function testAListReplacedWhileItIsReadIsStillReadWhole(): void
+    {
+        $this->put('203.0.113.1');
+        $open = (new \ReflectionMethod(Blocklist::class, 'open'))->invoke($this->list);
+        $this->put('192.0.2.1', '198.51.100.1', '203.0.113.1');
+
+        $header = (new \ReflectionMethod(Blocklist::class, 'readHeader'))->invoke(null, $open);
+        $this->assertSame(1, $header['ranges']);
+        $address = AddressRange::parse('203.0.113.1')?->bounds()[0];
+        $this->assertTrue((new \ReflectionMethod(Blocklist::class, 'search'))->invoke(null, $open, 1, $address));
+        fclose($open);
+        $this->assertTrue($this->list->contains('203.0.113.1', $this->now));
     }
 
     private function put(string ...$entries): void
