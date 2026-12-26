@@ -63,7 +63,6 @@ final class FirewallController extends AbstractController
         return $this->render('config/maintenance/pare_feu.html.twig', [
             'firewall_mode' => $this->overview->mode()->value,
             'week' => $isOn ? $this->overview->week($now) : null,
-            'active_since' => $this->overview->activeSinceThisWeek($now),
             'first_day' => FirewallOverview::firstDay($now)->format('Y-m-d'),
             'held_back' => $isOn ? $this->overview->heldBack($now) : [],
             'held_back_count' => $isOn ? $this->overview->countHeldBack($now) : 0,

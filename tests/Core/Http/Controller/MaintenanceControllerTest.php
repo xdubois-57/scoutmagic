@@ -1003,8 +1003,8 @@ class MaintenanceControllerTest extends TestCase
         $this->assertStringNotContainsString('id="host-firewall"', $this->page('index'));
 
         $expected = [
-            'observe' => ['En observation', '2 requêtes de robots auraient été freinées ces 7 derniers jours.'],
-            'active' => ['Actif', '2 requêtes de robots freinées ces 7 derniers jours, 1 source en ce moment.'],
+            'observe' => ['En observation', '2 requêtes suspectes repérées ces 7 derniers jours.'],
+            'active' => ['Actif', '2 requêtes suspectes repérées ces 7 derniers jours, 1 source freinée en ce moment.'],
             'off' => ['Désactivé', 'Réglages'],
         ];
         foreach ($expected as $mode => [$label, $sentence]) {

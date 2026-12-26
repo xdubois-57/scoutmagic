@@ -186,8 +186,6 @@ final class FirewallControllerTest extends TestCase
             ['mode' => 'active', 'previous' => 'observe'],
             json_decode((string) $event['context'], true)
         );
-        // The figures hold requests that were only counted: the page says so.
-        $this->assertStringContainsString('id="firewall-active-since"', $this->page());
     }
 
     public function testAnUnknownModeOrTheSameOneChangesNothing(): void
@@ -208,12 +206,12 @@ final class FirewallControllerTest extends TestCase
         $active = $this->page();
         $this->assertStringNotContainsString('id="firewall-state"', $active);
         $this->assertStringContainsString('Sources freinées en ce moment', $active);
-        $this->assertStringContainsString('Ce qui a été arrêté.', $active);
-        $this->assertStringNotContainsString('id="firewall-active-since"', $active);
+        $this->assertStringContainsString('Requêtes suspectes repérées.', $active);
 
         $this->harness->firewallSettings->setMode(FirewallMode::Observe);
         $observe = $this->page();
         $this->assertStringContainsString('<strong>Mode observation.</strong>', $observe);
+        $this->assertStringContainsString('Requêtes suspectes repérées.', $observe);
         $this->assertStringContainsString('Sources qui seraient freinées', $observe);
         $this->assertStringNotContainsString(self::PAGE . '/lever', $observe, 'nothing is held back: nothing to lift');
 

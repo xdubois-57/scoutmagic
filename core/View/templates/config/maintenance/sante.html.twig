@@ -225,10 +225,10 @@
                                 <div class="fw-semibold">Pare-feu <span class="fw-normal text-body-secondary">— {{ _firewall_labels[firewall.mode] }}</span></div>
                                 <div class="small">
                                     {% if firewall.mode == 'observe' %}
-                                        {{ _count|number_format(0, ',', ' ') }} requête{{ _count > 1 ? 's' }} de robots {{ _count > 1 ? 'auraient' : 'aurait' }} été freinée{{ _count > 1 ? 's' }} ces 7 derniers jours.
+                                        {{ _count|number_format(0, ',', ' ') }} requête{{ _count > 1 ? 's' }} suspecte{{ _count > 1 ? 's' }} repérée{{ _count > 1 ? 's' }} ces 7 derniers jours.
                                         <a href="/config/maintenance/pare-feu">Voir et passer en mode actif</a>
                                     {% elseif firewall.mode == 'active' %}
-                                        {{ _count|number_format(0, ',', ' ') }} requête{{ _count > 1 ? 's' }} de robots freinée{{ _count > 1 ? 's' }} ces 7 derniers jours, {{ firewall.held_back }} source{{ firewall.held_back > 1 ? 's' }} en ce moment.
+                                        {{ _count|number_format(0, ',', ' ') }} requête{{ _count > 1 ? 's' }} suspecte{{ _count > 1 ? 's' }} repérée{{ _count > 1 ? 's' }} ces 7 derniers jours, {{ firewall.held_back }} source{{ firewall.held_back > 1 ? 's' }} freinée{{ firewall.held_back > 1 ? 's' }} en ce moment.
                                         <a href="/config/maintenance/pare-feu">Voir</a>
                                     {% else %}
                                         <a href="/config/maintenance/pare-feu">Réglages</a>

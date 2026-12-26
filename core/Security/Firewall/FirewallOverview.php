@@ -11,7 +11,6 @@ namespace Core\Security\Firewall;
 use Core\Journal\JournalRepository;
 use Core\Security\AuthService;
 use Core\Security\EncryptionService;
-use Core\Service\DateInput;
 
 /**
  * What the superadmin's screens show of the firewall (#2108): the figures of
@@ -81,20 +80,6 @@ final class FirewallOverview
         return ($totals[FirewallCounterRepository::PROBES] ?? 0)
             + ($totals[FirewallCounterRepository::PARAMETERS] ?? 0)
             + ($totals[FirewallCounterRepository::BURSTS] ?? 0);
-    }
-
-    /**
-     * When the firewall went Active, if that is recent enough for the week's
-     * figures to hold requests that were only counted. Null otherwise.
-     */
-    public function activeSinceThisWeek(\DateTimeImmutable $now): ?\DateTimeImmutable
-    {
-        $change = $this->mode() === FirewallMode::Active
-            ? $this->journal->findLatestEvent('core', self::MODE_CHANGED)
-            : null;
-        $at = $change === null ? null : DateInput::fromStorage($change['logged_at']);
-
-        return $at !== null && $at >= self::firstDay($now) ? $at : null;
     }
 
     public function countHeldBack(\DateTimeImmutable $now): int

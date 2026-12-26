@@ -54,14 +54,8 @@
             <div class="card-body">
                 {{ m.section_header('Les 7 derniers jours') }}
                 <p class="small text-body-secondary mt-1 mb-3">
-                    {% if _is_active %}
-                        Ce qui a été arrêté.
-                        {% if active_since %}
-                            <span id="firewall-active-since">Le mode actif date du {{ active_since|datetime_fr }} : avant, ces requêtes étaient seulement comptées.</span>
-                        {% endif %}
-                    {% else %}
-                        Ce qui aurait été arrêté en mode actif.
-                    {% endif %}
+                    {# Neutral in both modes: the figures count what was spotted, held back or not. #}
+                    Requêtes suspectes repérées.
                 </p>
                 {# One tile per detector. « Honeypots remplis » is the fourth of
                    the mockup: nothing counts them before the second opinion. #}

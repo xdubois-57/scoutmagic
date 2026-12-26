@@ -121,8 +121,7 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
       <!-- stats -->
       <div class="card" data-mode="observe active"><div class="card-body">
         <h2 class="h5 mb-1">Les 7 derniers jours</h2>
-        <p class="small text-body-secondary mb-3" data-mode="observe">Ce qui aurait été arrêté en mode actif.</p>
-        <p class="small text-body-secondary mb-3" data-mode="active">Ce qui a été arrêté.</p>
+        <p class="small text-body-secondary mb-3">Requêtes suspectes repérées.</p>
         <div class="row g-3">
           <div class="col-6 col-md-3 stat"><div class="n">412</div><div class="small">sondes de fichiers connus</div><div class="small text-body-secondary mono">/wp-login.php, /.env…</div></div>
           <div class="col-6 col-md-3 stat"><div class="n">37</div><div class="small">paramètres d'attaque</div><div class="small text-body-secondary">traversée de chemin, injection…</div></div>
@@ -266,8 +265,8 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
       <ul class="list-group">
         <li class="list-group-item d-flex gap-2"><i class="bi bi-check-circle-fill text-success" aria-hidden="true"></i><div><strong>Base de données</strong> <span class="text-body-secondary small">— En ordre</span></div></li>
         <li class="list-group-item d-flex gap-2"><i class="bi bi-check-circle-fill text-success" aria-hidden="true"></i><div><strong>Tâches planifiées</strong> <span class="text-body-secondary small">— En ordre</span></div></li>
-        <li class="list-group-item d-flex gap-2" data-mode="observe"><i class="bi bi-eye text-info" aria-hidden="true"></i><div><strong>Pare-feu</strong> <span class="text-body-secondary small">— En observation</span><div class="small">458 requêtes de robots auraient été freinées ces 7 derniers jours. <a href="#" data-goto="admin">Voir et passer en mode actif</a></div></div></li>
-        <li class="list-group-item d-flex gap-2" data-mode="active"><i class="bi bi-shield-check text-success" aria-hidden="true"></i><div><strong>Pare-feu</strong> <span class="text-body-secondary small">— Actif</span><div class="small">458 requêtes de robots freinées ces 7 derniers jours, 5 sources en ce moment. <a href="#" data-goto="admin">Voir</a></div></div></li>
+        <li class="list-group-item d-flex gap-2" data-mode="observe"><i class="bi bi-eye text-info" aria-hidden="true"></i><div><strong>Pare-feu</strong> <span class="text-body-secondary small">— En observation</span><div class="small">458 requêtes suspectes repérées ces 7 derniers jours. <a href="#" data-goto="admin">Voir et passer en mode actif</a></div></div></li>
+        <li class="list-group-item d-flex gap-2" data-mode="active"><i class="bi bi-shield-check text-success" aria-hidden="true"></i><div><strong>Pare-feu</strong> <span class="text-body-secondary small">— Actif</span><div class="small">458 requêtes suspectes repérées ces 7 derniers jours, 5 sources freinées en ce moment. <a href="#" data-goto="admin">Voir</a></div></div></li>
         <li class="list-group-item d-flex gap-2" data-mode="off"><i class="bi bi-dash-circle text-body-secondary" aria-hidden="true"></i><div><strong>Pare-feu</strong> <span class="text-body-secondary small">— Désactivé</span><div class="small"><a href="#" data-goto="admin">Réglages</a></div></div></li>
       </ul>
       <div class="mk-note" data-note><b>Santé</b> : une ligne d'information, jamais rouge — un pare-feu en observation n'est pas une panne. Aucune notification n'est envoyée pour une sonde ou un blocage : ce sont des événements ordinaires sur Internet.</div>
