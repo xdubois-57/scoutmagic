@@ -42,7 +42,7 @@ use Core\Service\DateInput;
  *    on the preview page ({@see FormerMemberRetention::isConfirmedFor()}).
  * 4. Then at most {@see BATCH} former members, then at most as many unused
  *    accounts — those a module keeps by an activity of theirs left alone
- *    (a registration request in progress or received since the cutoff,
+ *    (a registration request in progress or encoded since the cutoff,
  *    issue #2103, {@see \Core\Privacy\RetentionActivity}) — each one its own erasure, its own transaction, in which
  *    its eligibility is checked again under the erasure's locks (a sign-in,
  *    a superadmin role, a scout year imported since the selection keeps
@@ -177,7 +177,7 @@ class RetentionPurge
             // counted, and the journal says why each time. One a module
             // keeps is not counted: it is not waiting for this task, and
             // would bring it back every hour for as long as it is kept.
-            $remaining = $this->countErasable($cutoff, $since, $batch + 1);
+            $remaining = $this->countErasable($cutoff, $since, $batch + 1, $memberCursor, $accountCursor);
         }
         $this->retention->saveCursor($memberCursor, $accountCursor, $replayMemberCursor, $replayAccountCursor);
         // The replay's backlog too — a restore from an old backup can bring
@@ -307,7 +307,7 @@ class RetentionPurge
 
     /**
      * Whether a module keeps $subject by an activity the core's tables do
-     * not show — a registration request in progress or received since the
+     * not show — a registration request in progress or encoded since the
      * cutoff (issue #2103, {@see \Core\Privacy\RetentionActivity}).
      */
     private function isActive(PrivacySubject $subject, \DateTimeImmutable $since): bool
@@ -318,16 +318,36 @@ class RetentionPurge
     /**
      * Former members and unused accounts still to erase, at most $limit of
      * each, leaving out those a module keeps: a count to tell the task to
-     * come back soon, not a total.
+     * come back soon, not a total. It looks where the next pass will, from
+     * the cursors on and wrapping round: from the lowest id, a first window
+     * of people a module keeps would hide every erasable person past it,
+     * and the backlog would wait a day per pass instead of an hour.
      */
-    private function countErasable(string $cutoff, \DateTimeImmutable $since, int $limit): int
-    {
+    private function countErasable(
+        string $cutoff,
+        \DateTimeImmutable $since,
+        int $limit,
+        int $memberCursor,
+        int $accountCursor
+    ): int {
+        $members = FormerMemberRetention::fromCursor(
+            fn(int $max, int $after, int $upTo): array
+                => $this->retention->formerMembers($cutoff, $max, $after, $upTo),
+            $limit,
+            $memberCursor
+        );
+        $accounts = FormerMemberRetention::fromCursor(
+            fn(int $max, int $after, int $upTo): array
+                => $this->retention->unusedAccounts($cutoff, $max, $after, $upTo),
+            $limit,
+            $accountCursor
+        );
         $count = 0;
-        foreach ($this->retention->formerMembers($cutoff, $limit) as $memberId) {
+        foreach ($members as $memberId) {
             $subject = $this->resolver->forMember($memberId);
             $count += $subject !== null && $this->isActive($subject, $since) ? 0 : 1;
         }
-        foreach ($this->retention->unusedAccounts($cutoff, $limit) as $accountId) {
+        foreach ($accounts as $accountId) {
             $subject = $this->resolver->forUserAccount($accountId);
             $count += $subject !== null && $this->isActive($subject, $since) ? 0 : 1;
         }

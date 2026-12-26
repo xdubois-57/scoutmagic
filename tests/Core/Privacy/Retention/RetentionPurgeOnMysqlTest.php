@@ -132,14 +132,18 @@ final class RetentionPurgeOnMysqlTest extends ModulePrivacyTestCase
      * back every hour. A request closed and received before the cutoff
      * keeps nobody. Run with the real registration provider.
      */
-    public function testARegistrationRequestInProgressOrRecentKeepsItsAccountAndItsFormerMember(): void
+    public function testARegistrationRequestInProgressOrJustEncodedKeepsItsAccountAndItsFormerMember(): void
     {
         $this->purgeContext = $this->contextOn($this->pdo, [RegistrationPersonalDataProvider::class => 'registration']);
         $requests = new RegistrationRequestRepository($this->pdo, $this->encryption);
         $pendingAccount = $this->oldAccount('cadet@example.org');
         $pending = $this->registration($requests, 'cadet@example.org', '2034-09-01 18:00:00', null);
         $recentAccount = $this->oldAccount('recent@example.org');
-        $recent = $this->registration($requests, 'recent@example.org', '2031-05-01 10:00:00', 'refused');
+        $recent = $this->registration($requests, 'recent@example.org', '2031-05-01 10:00:00', 'encoded');
+        // PR #2107 security review: anybody can file a request, so a
+        // refused one keeps nobody, however recent.
+        $refusedAccount = $this->oldAccount('refusee@example.org');
+        $refused = $this->registration($requests, 'refusee@example.org', '2034-08-01 10:00:00', 'refused');
         $oldAccount = $this->oldAccount('ancienne@example.org');
         $old = $this->registration($requests, 'ancienne@example.org', '2027-05-01 10:00:00', 'encoded');
         $witness = $this->oldAccount('temoin@example.org');
@@ -150,19 +154,46 @@ final class RetentionPurgeOnMysqlTest extends ModulePrivacyTestCase
 
         $result = $this->pass();
 
-        $this->assertSame(['erased' => 2, 'skipped' => 0, 'remaining' => 0], array_intersect_key($result, ['erased' => 0, 'skipped' => 0, 'remaining' => 0]));
+        $this->assertSame(['erased' => 3, 'skipped' => 0, 'remaining' => 0], array_intersect_key($result, ['erased' => 0, 'skipped' => 0, 'remaining' => 0]));
         $this->assertSame(1, $this->countWhere('user_accounts', 'id = ?', [$pendingAccount]), 'A request filed today keeps it.');
         $this->assertSame(1, $this->countWhere('registration_requests', 'id = ?', [$pending]));
-        $this->assertSame(1, $this->countWhere('user_accounts', 'id = ?', [$recentAccount]), 'Received since the cutoff.');
+        $this->assertSame(1, $this->countWhere('user_accounts', 'id = ?', [$recentAccount]), 'Encoded since the cutoff.');
         $this->assertSame(1, $this->countWhere('registration_requests', 'id = ?', [$recent]));
         $this->assertSame(1, $this->countWhere('members', 'id = ?', [$former]), 'A request about them still in progress.');
         $this->assertSame(1, $this->countWhere('registration_requests', 'id = ?', [$reEnrolment]));
         $this->assertSame(0, $this->countWhere('user_accounts', 'id IN (?, ?)', [$oldAccount, $witness]));
         $this->assertSame(0, $this->countWhere('registration_requests', 'id = ?', [$old]), 'Closed and old: it goes with them.');
+        $this->assertSame(0, $this->countWhere('user_accounts', 'id = ?', [$refusedAccount]), 'A refused request holds nothing.');
+        $this->assertSame(0, $this->countWhere('registration_requests', 'id = ?', [$refused]));
 
         $preview = (new RetentionPurge($this->purgeContext))->preview(new \DateTimeImmutable(self::NOW));
         $this->assertSame(3, $preview['kept_by_activity']);
         $this->assertSame(0, $preview['sampled'], 'Nobody else is left to erase.');
+    }
+
+    /**
+     * PR #2107 review: the count that brings the task back within the hour
+     * looks where the next pass will, after the cursor. Counted from the
+     * lowest id, a first window of former members kept by a request in
+     * progress hid the erasable one past it, and the backlog waited a day.
+     */
+    public function testFormerMembersKeptByARequestDoNotHideTheBacklogPastThem(): void
+    {
+        $this->purgeContext = $this->contextOn($this->pdo, [RegistrationPersonalDataProvider::class => 'registration']);
+        $requests = new RegistrationRequestRepository($this->pdo, $this->encryption);
+        foreach ([['DESK-1', 'Dupont', 'Léa'], ['DESK-2', 'Martin', 'Tom']] as $i => [$desk, $last, $first]) {
+            $kept = $this->member($desk, $last, $first);
+            $request = $this->registration($requests, "famille{$i}@example.org", '2020-01-10 10:00:00', null);
+            $this->pdo->prepare('UPDATE registration_requests SET linked_member_id = ? WHERE id = ?')->execute([$kept, $request]);
+        }
+        $waiting = $this->member('DESK-3', 'Leroy', 'Zoé');
+        $this->confirm(5);
+
+        $first = (new RetentionPurge($this->purgeContext))->runPass(new \DateTimeImmutable(self::NOW), 1);
+
+        $this->assertSame(0, $first['erased'], 'The first member of the batch is kept by their request.');
+        $this->assertSame(1, $first['remaining'], 'The one past the kept ones is still waiting: come back soon.');
+        $this->assertSame(1, $this->countWhere('members', 'id = ?', [$waiting]));
     }
 
     public function testAccountsAreKeptWhileARecordOrTheSuperadminRoleCarriesThem(): void

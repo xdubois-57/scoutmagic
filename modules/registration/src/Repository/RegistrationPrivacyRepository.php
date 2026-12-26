@@ -123,19 +123,24 @@ class RegistrationPrivacyRepository
      */
     public function secondaryAddressesOf(array $emailIndexes, array $ownRequestIds): array
     {
-        return array_map(static fn(array $row): array => [
-            'id' => (int) $row['id'],
-            'request_id' => (int) $row['registration_request_id'],
-            'status' => (string) $row['status'],
-            'created_at' => (string) $row['created_at'],
-            'confirmed_at' => $row['confirmed_at'] === null ? null : (string) $row['confirmed_at'],
-        ], $this->rows->fetchAll(
+        $rows = $this->rows->fetchAll(
             'SELECT id, registration_request_id, status, created_at, confirmed_at
              FROM registration_secondary_emails WHERE email_blind_index IN ({in})'
                 . self::notIn('registration_request_id', $ownRequestIds)
                 . ' ORDER BY id',
             $emailIndexes
-        ));
+        );
+
+        return array_map(
+            static fn(array $row): array => [
+                'id' => (int) $row['id'],
+                'request_id' => (int) $row['registration_request_id'],
+                'status' => (string) $row['status'],
+                'created_at' => (string) $row['created_at'],
+                'confirmed_at' => $row['confirmed_at'] === null ? null : (string) $row['confirmed_at'],
+            ],
+            $rows
+        );
     }
 
     /** @param list<int> $secondaryAddressIds */
@@ -148,35 +153,42 @@ class RegistrationPrivacyRepository
     }
 
     /**
-     * Whether the person has a registration request in progress, or one
-     * received since $since (issue #2103): the retention purge leaves them
-     * alone while they do (maintainer's decision of 26 December 2026). A
-     * request is theirs here when it is linked to their record, carries
-     * their name and birth date, was filed from their address, or has their
-     * address as a confirmed follow-up address — a family registering a
-     * younger child from an address an old account still signs in with.
+     * Whether the person has a registration request the staff still holds
+     * or has just encoded (issue #2103): the retention purge leaves them
+     * alone while they do. Held: a status of $holdingStatuses (in progress,
+     * however old). Just encoded: $encodedStatus since $since. A refused or
+     * withdrawn request keeps nobody — the public form checks no address,
+     * and a request anybody can file must not hold an erasure for longer
+     * than it takes the staff to refuse it (maintainer's decisions of
+     * 26 December 2026). A request is theirs here when it is linked to
+     * their record, carries their name and birth date, was filed from their
+     * address, or has their address as a confirmed follow-up address — a
+     * family registering a younger child from an address an old account
+     * still signs in with.
      *
      * @param list<int> $memberIds
      * @param list<string> $emailIndexes under the module's `registration_email` purpose
      * @param list<string> $nameDobKeys
-     * @param list<string> $finalStatuses
+     * @param list<string> $holdingStatuses
      */
     public function hasRequestSince(
         array $memberIds,
         array $emailIndexes,
         array $nameDobKeys,
         \DateTimeImmutable $since,
-        array $finalStatuses
+        array $holdingStatuses,
+        string $encodedStatus
     ): bool {
-        // Bound ahead of the keys: the statuses that close a request, then $since.
-        $placeholders = implode(',', array_fill(0, count($finalStatuses), '?'));
-        $before = [...$finalStatuses, $since->format('Y-m-d H:i:s')];
+        // Bound ahead of the keys: the holding statuses, the encoded one, then $since.
+        $placeholders = implode(',', array_fill(0, count($holdingStatuses), '?'));
+        $before = [...$holdingStatuses, $encodedStatus, $since->format('Y-m-d H:i:s')];
         $nameDobIndexes = array_map(
             fn(string $key): string => $this->encryption->blindIndex($key, NameDobKey::BLIND_INDEX_CONTEXT),
             $nameDobKeys
         );
         $requests = "SELECT r.id FROM registration_requests r
-             WHERE (r.status NOT IN ({$placeholders}) OR r.received_at >= ?) AND ";
+             WHERE (r.status IN ({$placeholders})
+                OR (r.status = ? AND COALESCE(r.final_at, r.received_at) >= ?)) AND ";
         $found = fn(string $sql, array $keys): bool => $this->rows->ids($sql . ' LIMIT 1', $keys, $before) !== [];
 
         return $found($requests . 'r.linked_member_id IN ({in})', $memberIds)
@@ -185,7 +197,8 @@ class RegistrationPrivacyRepository
             || $found(
                 "SELECT r.id FROM registration_requests r JOIN registration_secondary_emails s
                  ON s.registration_request_id = r.id
-                 WHERE (r.status NOT IN ({$placeholders}) OR r.received_at >= ?)
+                 WHERE (r.status IN ({$placeholders})
+                    OR (r.status = ? AND COALESCE(r.final_at, r.received_at) >= ?))
                  AND s.status = 'valid' AND s.email_blind_index IN ({in})",
                 $emailIndexes
             );

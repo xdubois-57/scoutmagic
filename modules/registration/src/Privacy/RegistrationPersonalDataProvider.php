@@ -50,8 +50,9 @@ use Modules\Registration\Repository\RegistrationSecondaryEmail;
  *   nothing of the request; the erasure removes the address alone.
  *
  * And the retention purge ({@see RetentionActivity}) leaves a person alone
- * while a request of theirs is in progress, or was received since its
- * cutoff (maintainer's decision of 26 December 2026).
+ * while a request of theirs is in progress (pending or accepted), or was
+ * encoded since its cutoff. A refused or withdrawn request keeps nobody:
+ * anybody can file one (maintainer's decisions of 26 December 2026).
  */
 final class RegistrationPersonalDataProvider implements PersonalDataProvider, RetentionActivity
 {
@@ -121,6 +122,10 @@ final class RegistrationPersonalDataProvider implements PersonalDataProvider, Re
                 : null,
             $followUps
         )));
+        $unconfirmed = array_values(array_filter(
+            $followUps,
+            static fn(array $row): bool => $row['status'] !== RegistrationSecondaryEmail::STATUS_VALID
+        ));
 
         return new PersonalDataExport([
             new PersonalDataBlock(
@@ -133,15 +138,11 @@ final class RegistrationPersonalDataProvider implements PersonalDataProvider, Re
                 array_map(self::requestRecord(...), $confirmed),
                 self::FOLLOW_UP_NOTE
             ),
-            new PersonalDataBlock(self::UNCONFIRMED_TITLE, array_map(static fn(array $row): array => [
-                'État de l\'adresse' => $row['status'] === RegistrationSecondaryEmail::STATUS_PENDING
-                    ? 'Jamais confirmée'
-                    : 'Désactivée',
-                'Ajoutée le' => $row['created_at'],
-            ], array_values(array_filter(
-                $followUps,
-                static fn(array $row): bool => $row['status'] !== RegistrationSecondaryEmail::STATUS_VALID
-            ))), self::UNCONFIRMED_NOTE),
+            new PersonalDataBlock(
+                self::UNCONFIRMED_TITLE,
+                array_map(self::unconfirmedRecord(...), $unconfirmed),
+                self::UNCONFIRMED_NOTE
+            ),
             new PersonalDataBlock('Réinscriptions', array_map(fn(array $row): array => [
                 'Année scoute' => (string) $row['year_label'],
                 'Réponse' => $row['decision'] === 'leaving' ? 'Ne revient pas' : 'Revient',
@@ -257,8 +258,26 @@ final class RegistrationPersonalDataProvider implements PersonalDataProvider, Re
             $this->emailIndexes($subject),
             $subject->nameDobKeys(),
             $since,
-            RegistrationRequest::FINAL_STATUSES
+            [RegistrationRequest::STATUS_PENDING, RegistrationRequest::STATUS_ACCEPTED],
+            RegistrationRequest::STATUS_ENCODED
         );
+    }
+
+    /**
+     * A follow-up address nobody confirmed, or one deactivated: its own state
+     * and date, nothing of the request it was typed on (issue #2103).
+     *
+     * @param array{status: string, created_at: string} $row
+     * @return array<string, string>
+     */
+    private static function unconfirmedRecord(array $row): array
+    {
+        return [
+            'État de l\'adresse' => $row['status'] === RegistrationSecondaryEmail::STATUS_PENDING
+                ? 'Jamais confirmée'
+                : 'Désactivée',
+            'Ajoutée le' => $row['created_at'],
+        ];
     }
 
     /** @return array<string, ?string> */

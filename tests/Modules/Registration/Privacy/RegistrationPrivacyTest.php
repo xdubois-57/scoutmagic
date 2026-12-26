@@ -277,7 +277,7 @@ final class RegistrationPrivacyTest extends ModulePrivacyTestCase
      * request of theirs in progress, whatever its age, or a closed one
      * received since the cutoff (maintainer's decisions of 26 December 2026).
      */
-    public function testARequestInProgressOrReceivedSinceTheCutoffIsActivity(): void
+    public function testARequestInProgressOrEncodedSinceTheCutoffIsActivity(): void
     {
         $provider = new RegistrationPersonalDataProvider($this->context);
         $since = new \DateTimeImmutable('2026-01-01 00:00:00');
@@ -287,11 +287,21 @@ final class RegistrationPrivacyTest extends ModulePrivacyTestCase
         $this->receivedAndClosed($pending, '2015-05-05 10:00:00', null);
         $this->assertTrue($provider->isActiveSince($subject, $since), 'In progress, however old.');
 
-        $this->receivedAndClosed($pending, '2026-03-01 10:00:00', RegistrationRequest::STATUS_REFUSED);
-        $this->assertTrue($provider->isActiveSince($subject, $since), 'Closed, but received since the cutoff.');
+        $this->receivedAndClosed($pending, '2015-05-05 10:00:00', RegistrationRequest::STATUS_ACCEPTED);
+        $this->assertTrue($provider->isActiveSince($subject, $since), 'Accepted, not yet encoded: still in progress.');
+
+        $this->receivedAndClosed($pending, '2026-03-01 10:00:00', RegistrationRequest::STATUS_ENCODED);
+        $this->assertTrue($provider->isActiveSince($subject, $since), 'Encoded since the cutoff.');
 
         $this->receivedAndClosed($pending, '2025-12-31 23:00:00', RegistrationRequest::STATUS_ENCODED);
-        $this->assertFalse($provider->isActiveSince($subject, $since), 'Closed and received before the cutoff.');
+        $this->assertFalse($provider->isActiveSince($subject, $since), 'Encoded before the cutoff.');
+
+        // PR #2107 security review: the public form checks no address, so
+        // a request anybody can file keeps nobody once the staff closed it.
+        foreach ([RegistrationRequest::STATUS_REFUSED, RegistrationRequest::STATUS_WITHDRAWN] as $closed) {
+            $this->receivedAndClosed($pending, '2026-12-20 10:00:00', $closed);
+            $this->assertFalse($provider->isActiveSince($subject, $since), $closed . ' this week: nobody kept.');
+        }
 
         $familyB = $this->request('Martin', 'Tom', '2016-02-03', 'famille-b@example.org');
         $address = $this->followUp($familyB, 'parent@example.org', RegistrationSecondaryEmail::STATUS_PENDING);
