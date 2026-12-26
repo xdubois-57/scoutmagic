@@ -28,7 +28,7 @@ async function open() {
     document.body.innerHTML = `
         <div id="firewall-check" class="d-none" data-worker-url="/worker.js" data-min-delay="3">
             <span data-check-spinner></span><i class="d-none" data-check-done></i><span data-check-label></span>
-            <div data-check-progress><div data-check-fill></div></div>
+            <progress max="100" value="0" data-check-progress></progress><div data-check-fill></div>
             <form><input type="hidden" data-check-proof><button data-check-button disabled></button></form>
         </div>`;
     document.getElementById('firewall-check').dataset.puzzle = JSON.stringify(PUZZLE);
@@ -55,7 +55,7 @@ describe('firewall-check.js', () => {
         expect(worker.postMessage).toHaveBeenCalledWith({ salt: 's&', challenge: PUZZLE.challenge, maxnumber: 200000 });
         worker.say({ type: 'progress', ratio: 0.42 });
         expect(at('fill').style.width).toBe('42%');
-        expect(at('progress').getAttribute('aria-valuenow')).toBe('42');
+        expect(at('progress').value).toBe(42);
         expect(at('button').disabled).toBe(true);
     });
 

@@ -17,7 +17,10 @@
         <i class="bi bi-check-circle-fill text-success d-none" aria-hidden="true" data-check-done></i>
         <span data-check-label>Vérification en cours…</span>
     </div>
-    <div class="progress firewall-check-progress mb-3" role="progressbar" aria-label="Avancement de la vérification" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-check-progress>
+    {# The native element is what a screen reader reads; the bar below only
+       draws it, since Bootstrap does not style <progress>. #}
+    <progress class="visually-hidden" aria-label="Avancement de la vérification" max="100" value="0" data-check-progress></progress>
+    <div class="progress firewall-check-progress mb-3" aria-hidden="true">
         <div class="progress-bar" data-check-fill></div>
     </div>
     <form method="post" action="{{ form_action }}">

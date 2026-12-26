@@ -85,9 +85,11 @@ final class FirewallSettings
     /** @param list<array{range: AddressRange, note: string}> $entries */
     public function setAllowlist(array $entries): void
     {
-        $this->settings->setInternal(self::ALLOWLIST, (string) json_encode(array_map(
+        $stored = array_map(
             static fn(array $entry): array => ['range' => $entry['range']->toString(), 'note' => $entry['note']],
             $entries
-        ), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        );
+        $json = (string) json_encode($stored, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $this->settings->setInternal(self::ALLOWLIST, $json);
     }
 }

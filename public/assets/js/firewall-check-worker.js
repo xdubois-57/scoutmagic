@@ -31,47 +31,76 @@
     const H = new Int32Array(8);
 
     /**
+     * One byte of the padded message, its closing length left out.
+     *
+     * @param {string} text
+     * @param {number} at
+     * @returns {number}
+     */
+    function byteAt(text, at) {
+        if (at < text.length) {
+            return text.codePointAt(at) & 0xff;
+        }
+
+        return at === text.length ? 0x80 : 0;
+    }
+
+    /**
+     * Fills W for one block. Storing into an Int32Array wraps each sum to
+     * 32 bits.
+     *
+     * @param {string} text
+     * @param {number} block
+     * @param {boolean} isLast
+     */
+    function schedule(text, block, isLast) {
+        for (let i = 0; i < 16; i++) {
+            const at = block * 64 + i * 4;
+            W[i] = (byteAt(text, at) << 24) | (byteAt(text, at + 1) << 16)
+                | (byteAt(text, at + 2) << 8) | byteAt(text, at + 3);
+        }
+        if (isLast) {
+            W[15] = text.length * 8;
+        }
+        for (let i = 16; i < 64; i++) {
+            const x = W[i - 15];
+            const y = W[i - 2];
+            const s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
+            const s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
+            W[i] = W[i - 16] + s0 + W[i - 7] + s1;
+        }
+    }
+
+    /**
+     * Mixes the block in W into H. `>>> 0` wraps a sum to 32 bits, which
+     * Math.trunc() would not do.
+     */
+    function compress() {
+        let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+        for (let i = 0; i < 64; i++) {
+            const s1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+            const t1 = h + s1 + ((e & f) ^ (~e & g)) + K[i] + W[i];
+            const s0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+            const t2 = s0 + ((a & b) ^ (a & c) ^ (b & c));
+            h = g; g = f; f = e; e = (d + t1) >>> 0;
+            d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+        }
+        H[0] += a; H[1] += b; H[2] += c; H[3] += d; H[4] += e; H[5] += f; H[6] += g; H[7] += h;
+    }
+
+    /**
      * SHA-256 of an ASCII string, left in H.
      *
      * @param {string} text
      * @returns {Int32Array}
      */
     function digest(text) {
-        const length = text.length;
-        const blocks = ((length + 8) >> 6) + 1;
+        const blocks = ((text.length + 8) >> 6) + 1;
         H[0] = 0x6a09e667; H[1] = 0xbb67ae85; H[2] = 0x3c6ef372; H[3] = 0xa54ff53a;
         H[4] = 0x510e527f; H[5] = 0x9b05688c; H[6] = 0x1f83d9ab; H[7] = 0x5be0cd19;
-
         for (let block = 0; block < blocks; block++) {
-            for (let i = 0; i < 16; i++) {
-                let word = 0;
-                for (let j = 0; j < 4; j++) {
-                    const at = block * 64 + i * 4 + j;
-                    const byte = at < length ? text.charCodeAt(at) & 0xff : (at === length ? 0x80 : 0);
-                    word = (word << 8) | byte;
-                }
-                W[i] = word;
-            }
-            if (block === blocks - 1) {
-                W[15] = length * 8;
-            }
-            for (let i = 16; i < 64; i++) {
-                const x = W[i - 15];
-                const y = W[i - 2];
-                const s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
-                const s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
-                W[i] = (W[i - 16] + s0 + W[i - 7] + s1) | 0;
-            }
-            let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
-            for (let i = 0; i < 64; i++) {
-                const s1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
-                const t1 = (h + s1 + ((e & f) ^ (~e & g)) + K[i] + W[i]) | 0;
-                const s0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
-                const t2 = (s0 + ((a & b) ^ (a & c) ^ (b & c))) | 0;
-                h = g; g = f; f = e; e = (d + t1) | 0;
-                d = c; c = b; b = a; a = (t1 + t2) | 0;
-            }
-            H[0] += a; H[1] += b; H[2] += c; H[3] += d; H[4] += e; H[5] += f; H[6] += g; H[7] += h;
+            schedule(text, block, block === blocks - 1);
+            compress();
         }
 
         return H;
@@ -103,7 +132,7 @@
     root.FirewallPuzzle = { digest: digest, solve: solve };
 
     // Only inside a real worker: the unit tests load this file in a page.
-    if (typeof root.WorkerGlobalScope !== 'undefined' && root instanceof root.WorkerGlobalScope) {
+    if (root.WorkerGlobalScope !== undefined && root instanceof root.WorkerGlobalScope) {
         root.addEventListener('message', function (/** @type {MessageEvent} */ event) {
             const number = solve(event.data, function (ratio) {
                 root.postMessage({ type: 'progress', ratio: ratio });

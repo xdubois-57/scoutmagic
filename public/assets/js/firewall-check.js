@@ -17,7 +17,7 @@
     const label = root.querySelector('[data-check-label]');
     const spinner = root.querySelector('[data-check-spinner]');
     const done = root.querySelector('[data-check-done]');
-    const progress = root.querySelector('[data-check-progress]');
+    const progress = /** @type {HTMLProgressElement} */ (root.querySelector('[data-check-progress]'));
     const fill = /** @type {HTMLElement} */ (root.querySelector('[data-check-fill]'));
     const proof = /** @type {HTMLInputElement} */ (root.querySelector('[data-check-proof]'));
     const button = /** @type {HTMLButtonElement} */ (root.querySelector('[data-check-button]'));
@@ -30,7 +30,7 @@
     function show(ratio) {
         const percent = Math.round(Math.min(1, Math.max(0, ratio)) * 100);
         fill.style.width = percent + '%';
-        progress.setAttribute('aria-valuenow', String(percent));
+        progress.value = percent;
     }
 
     function fail() {

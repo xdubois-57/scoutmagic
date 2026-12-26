@@ -63,8 +63,8 @@ final class CheckPage
     {
         $response = $this->respond('firewall/suspended.html.twig', ['until' => $until]);
         if ($until !== null) {
-            $response->setHeader('Retry-After', $until->setTimezone(new \DateTimeZone('UTC'))->format('D, d M Y H:i:s')
-                . ' GMT');
+            $end = $until->setTimezone(new \DateTimeZone('UTC'));
+            $response->setHeader('Retry-After', $end->format('D, d M Y H:i:s') . ' GMT');
         }
 
         return $response;

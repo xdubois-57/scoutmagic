@@ -707,10 +707,9 @@ $firewall = \Core\Security\Firewall\FirewallFactory::create(
         $twig = TwigFactory::create(__DIR__ . '/../core/View/templates', $config->isDebug());
         $twig->addGlobal('site_name', (string) ($settingService->get('site_name') ?: 'Unité scoute'));
         $twig->addGlobal('short_name', (string) $settingService->get('short_name', null, ''));
-        $twig->addGlobal('asset_version', \Core\Maintenance\AssetVersion::forProject(
-            dirname(__DIR__),
-            \Core\Maintenance\VersionFile::read(dirname(__DIR__))
-        ));
+        $root = dirname(__DIR__);
+        $version = \Core\Maintenance\VersionFile::read($root);
+        $twig->addGlobal('asset_version', \Core\Maintenance\AssetVersion::forProject($root, $version));
 
         return $twig;
     }
