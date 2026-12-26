@@ -70,7 +70,7 @@ final class PrivacyNotice
             'Mesures prises à votre demande avant l\'inscription'],
         ['finance', 'Percevoir les cotisations et les paiements', 'Identité, montants, références de paiement',
             'Intérêt légitime ; obligations comptables'],
-        ['rental', 'Louer nos locaux', 'Coordonnées, contrat, paiements',
+        ['rental', 'Louer nos locaux', 'Identité, coordonnées, contrat, paiements',
             'Exécution du contrat ; obligations comptables ; Intérêt légitime'],
         ['official_documents', 'Conserver une fiche santé',
             'Allergies, traitements, personnes à prévenir, médecin', 'Votre consentement explicite'],

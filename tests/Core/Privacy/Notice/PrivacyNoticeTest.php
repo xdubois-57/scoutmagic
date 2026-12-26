@@ -58,6 +58,8 @@ final class PrivacyNoticeTest extends TestCase
             'the legal bases (13.1.c)' => ['Base légale'],
             'the legitimate interest pursued (13.1.d)' => ['Intérêt légitime de l\'unité à organiser ses activités'],
             'the categories of data (14.1.d)' => ['Identité, coordonnées, date de naissance, section, fonction'],
+            // Lost once to the word budget below (issue #2094).
+            'the categories of a renter\'s data (14.1.d)' => ['Identité, coordonnées, contrat, paiements'],
             'the recipients (13.1.e)' => ['Qui reçoit vos données'],
             'the transfers (13.1.f)' => ['Hors de l\'Union européenne'],
             'the retention periods (13.2.a)' => ['Combien de temps'],
