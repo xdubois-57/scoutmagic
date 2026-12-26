@@ -22,6 +22,9 @@ related: importer-extraits, import-bancaire-lignes
   défaut) : la purge automatique l'effacerait aussitôt. La page donne la
   date à partir de laquelle les mouvements sont acceptés ; exportez une
   période qui commence à cette date.
+- **Une ligne déjà importée reculerait trop loin** : le fichier lui donne
+  une date antérieure à l'exercice précédent. La page nomme la ligne ;
+  vérifiez sa date dans le fichier ou exportez-le à nouveau.
 - **Le solde après ce relevé manque** au premier import d'un compte, pour un
   fichier qui ne le donne pas (CSV BNP). Saisissez-le dans le champ
   « Solde après ce relevé » : c'est le solde final de l'extrait, celui qui suit

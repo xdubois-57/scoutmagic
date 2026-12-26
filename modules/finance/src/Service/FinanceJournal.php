@@ -88,8 +88,13 @@ class FinanceJournal
         $withoutReference = [];
         $refusedStatus = [];
         $redated = [];
+        $redatedLines = [];
         $openingsAdjusted = [];
         foreach ($result->accounts as $outcome) {
+            // Ids and dates only: a journal line carries no bank data.
+            foreach ($outcome->redatedLines as ['id' => $id, 'from' => $from, 'to' => $to]) {
+                $redatedLines[] = ['transaction_id' => $id, 'from' => $from, 'to' => $to];
+            }
             $withoutReference[$outcome->account->id] = count($outcome->linesWithoutReference());
             $refusedStatus[$outcome->account->id] =
                 count($outcome->unimported) - $withoutReference[$outcome->account->id];
@@ -132,6 +137,7 @@ class FinanceJournal
                     'lines_without_reference' => $withoutReference,
                     'lines_refused_status' => $refusedStatus,
                     'lines_redated' => $redated,
+                    'redated_lines' => $redatedLines,
                     'opening_balance_adjusted' => $openingsAdjusted,
                 ],
                 $actorUserAccountId

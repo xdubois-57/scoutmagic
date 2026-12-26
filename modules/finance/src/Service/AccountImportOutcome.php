@@ -26,12 +26,14 @@ use Modules\Finance\Repository\StatementImport;
  *
  * $linesRedated counts the lines already known whose date the file changed,
  * and $openingAdjustment what that moved into (or out of) the balance typed
- * at the first import — null when nothing crossed its date.
+ * at the first import — null when nothing crossed its date. $redatedLines
+ * names each of those lines, with its date before and after (issue #2101).
  */
 final class AccountImportOutcome
 {
     /**
      * @param list<UnimportedLine> $unimported
+     * @param list<array{id: int, from: string, to: string, amount: float}> $redatedLines
      */
     public function __construct(
         public readonly Account $account,
@@ -39,7 +41,8 @@ final class AccountImportOutcome
         public readonly ?float $balanceDiscrepancy = null,
         public readonly array $unimported = [],
         public readonly int $linesRedated = 0,
-        public readonly ?float $openingAdjustment = null
+        public readonly ?float $openingAdjustment = null,
+        public readonly array $redatedLines = []
     ) {
     }
 
