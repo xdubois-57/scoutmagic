@@ -835,8 +835,8 @@ class FinanceService
 
     /**
      * Per-category income/expense/total for an account's fiscal year,
-     * sorted by income descending — backs the dashboard's "bilan par
-     * catégorie" table. Uncategorized movements group under a null
+     * sorted by net balance descending — backs the dashboard's "bilan par
+     * catégorie" table and its income/expense chart. Uncategorized movements group under a null
      * category_id/category_name (rendered as "Non catégorisé").
      *
      * @return array<int, array{category_id: ?int, category_name: ?string, income: float, expense: float, total: float}>

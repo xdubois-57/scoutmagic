@@ -372,6 +372,9 @@ class TransactionRepository
      * aggregation: category_id and amount are both plain columns, so
      * there's nothing here that needs decrypting.
      *
+     * Ordered by net balance, highest first (issue #2092); name then id
+     * settle equal balances, so the order never depends on the engine.
+     *
      * @return array<int, array{category_id: ?int, category_name: ?string, income: float, expense: float, total: float}>
      */
     public function getCategorySummary(int $accountId, int $fiscalYearId): array
@@ -387,7 +390,7 @@ class TransactionRepository
              LEFT JOIN finance_categories c ON c.id = t.category_id
              WHERE t.account_id = ? AND t.fiscal_year_id = ?
              GROUP BY t.category_id, c.name
-             ORDER BY income DESC'
+             ORDER BY total DESC, category_name ASC, category_id ASC'
         );
         $stmt->execute([$accountId, $fiscalYearId]);
 

@@ -13,7 +13,8 @@ related: controle-des-creances, rapprochement, importer-extraits, recus, config-
 Le module Finances suit les comptes de l'unité à partir des extraits
 bancaires importés. Le tableau de bord tient en deux lignes de quatre
 vignettes, suivies des graphiques et du bilan par catégorie de
-l'exercice choisi.
+l'exercice choisi. Le bilan et le graphique des recettes et
+dépenses classent les catégories du solde le plus élevé au plus bas.
 
 La première ligne dit où en est le compte : solde actuel, solde le
 plus bas des 18 derniers mois, dernier extrait importé, et paiements

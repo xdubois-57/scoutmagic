@@ -769,18 +769,39 @@ class FinanceServiceTest extends TestCase
         $this->assertNull($summary[0]['category_name']);
     }
 
-    public function testGetCategorySummarySortedByIncomeDescending(): void
+    public function testGetCategorySummarySortedByNetBalanceDescending(): void
     {
         [$accountId, $fiscalYearId] = $this->createAccountAndFiscalYear();
-        $low = $this->service->createCategory('Faibles recettes', 'Description de test');
-        $high = $this->service->createCategory('Fortes recettes', 'Description de test');
-        $this->createMovement($accountId, $fiscalYearId, 10.0, $low->id);
-        $this->createMovement($accountId, $fiscalYearId, 500.0, $high->id);
+        // Name => movements. « Gros volume » takes in the most and still
+        // ends up last: the order is the net balance's, not the income's.
+        $movements = [
+            'Gros volume' => [900.0, -1200.0],
+            'Petit déficit' => [-2.0],
+            'Équilibre B' => [40.0, -40.0],
+            'Équilibre A' => [10.0, -10.0],
+            'Camp' => [500.0],
+            'Cotisations' => [100.0],
+            'Moyen déficit' => [-50.0],
+        ];
+        foreach ($movements as $name => $amounts) {
+            $category = $this->service->createCategory($name, 'Description de test');
+            foreach ($amounts as $amount) {
+                $this->createMovement($accountId, $fiscalYearId, $amount, $category->id);
+            }
+        }
+        // Uncategorised is sorted like any other line.
+        $this->createMovement($accountId, $fiscalYearId, 60.0, null);
 
         $summary = $this->service->getCategorySummary($accountId, $fiscalYearId);
 
-        $this->assertSame($high->id, $summary[0]['category_id']);
-        $this->assertSame($low->id, $summary[1]['category_id']);
+        $this->assertSame(
+            [500.0, 100.0, 60.0, 0.0, 0.0, -2.0, -50.0, -300.0],
+            array_column($summary, 'total')
+        );
+        $this->assertSame(
+            ['Camp', 'Cotisations', null, 'Équilibre A', 'Équilibre B', 'Petit déficit', 'Moyen déficit', 'Gros volume'],
+            array_column($summary, 'category_name')
+        );
     }
 
     public function testGetCategorySummaryScopedToAccountAndFiscalYear(): void
