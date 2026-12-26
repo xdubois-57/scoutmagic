@@ -49,7 +49,7 @@ class GroupService
         int $createdByMemberId,
         ?int $createdByUserAccountId = null
     ): ?int {
-        $groupId = $this->groupRepository->createSectionGroupOnce(
+        return $this->groupRepository->createSectionGroupOnce(
             $sectionId,
             $scoutYearId,
             function () use ($name, $sectionId, $scoutYearId, $createdByMemberId, $createdByUserAccountId): int {
@@ -57,22 +57,18 @@ class GroupService
                 $this->sectionRepository->add($groupId, $sectionId);
                 $this->memberRepository->add($groupId, $createdByMemberId, true, null, $createdByUserAccountId);
 
+                // Inside the group's transaction: the lines and the group
+                // are committed together, or not at all (issue #2100).
+                $this->journal('group_section_created', 'Groupe de section créé à la main', [
+                    'group_id' => $groupId,
+                    'section_id' => $sectionId,
+                    'scout_year_id' => $scoutYearId,
+                ], $createdByUserAccountId);
+                $this->journalModeratorGrant($groupId, $createdByMemberId, $createdByUserAccountId);
+
                 return $groupId;
             }
         );
-
-        // Written once the group is committed: a line must not describe a
-        // group the transaction rolled back (issue #2100).
-        if ($groupId !== null) {
-            $this->journal('group_section_created', 'Groupe de section créé à la main', [
-                'group_id' => $groupId,
-                'section_id' => $sectionId,
-                'scout_year_id' => $scoutYearId,
-            ], $createdByUserAccountId);
-            $this->journalModeratorGrant($groupId, $createdByMemberId, $createdByUserAccountId);
-        }
-
-        return $groupId;
     }
 
     /**
@@ -177,17 +173,16 @@ class GroupService
             return $this->memberRepository->demoteUnlessLastModerator($group->id, $memberId);
         }
 
-        $granted = $this->memberRepository->setModerator(
+        // Written while the row is still locked, so the line names the
+        // account the grant was given to, whatever follows.
+        $this->memberRepository->setModerator(
             $group->id,
             $memberId,
             true,
             $grantedByMemberId,
-            $moderatorUserAccountId
+            $moderatorUserAccountId,
+            fn() => $this->journalModeratorGrant($group->id, $memberId, $moderatorUserAccountId, $actorUserAccountId)
         );
-        // Only a grant that stands is written down.
-        if ($granted) {
-            $this->journalModeratorGrant($group->id, $memberId, $moderatorUserAccountId, $actorUserAccountId);
-        }
 
         return true;
     }

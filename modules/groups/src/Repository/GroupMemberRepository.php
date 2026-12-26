@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Groups\Repository;
 
+use Core\Database\TransactionScope;
 use Modules\Groups\Support\Timestamps;
 
 /**
@@ -208,45 +209,57 @@ class GroupMemberRepository
      * Revoking clears both, so re-granting later is always a fresh,
      * deliberate choice of who.
      *
-     * @return bool whether the row now says what was asked — false for a
-     *         grant naming no account, or a row removed meanwhile
+     * The write and $whileLocked run in one transaction, the row locked
+     * until it commits: what the caller writes down about the grant cannot
+     * be overtaken by a removal and a new grant in between (issue #2100).
+     * $whileLocked failing undoes the grant.
+     *
+     * @param (callable(): void)|null $whileLocked
+     * @return bool false for a grant naming no account, which writes nothing
      */
     public function setModerator(
         int $groupId,
         int $memberId,
         bool $isModerator,
         ?int $grantedByMemberId = null,
-        ?int $moderatorUserAccountId = null
+        ?int $moderatorUserAccountId = null,
+        ?callable $whileLocked = null
     ): bool {
         if ($isModerator && $moderatorUserAccountId === null) {
             return false;
         }
 
-        // add() writes nothing when an invitation got there between the two
-        // reads: the UPDATE below then applies the grant to that row.
-        if (
-            $this->find($groupId, $memberId) === null
-            && $this->add($groupId, $memberId, $isModerator, $grantedByMemberId, $moderatorUserAccountId)
-        ) {
-            return true;
-        }
-
-        $stmt = $this->pdo->prepare(
-            'UPDATE discussion_group_members SET is_moderator = ?, moderator_user_account_id = ?
-             WHERE group_id = ? AND member_id = ?'
-        );
-        $stmt->execute([
-            $isModerator ? 1 : 0,
-            $isModerator ? $moderatorUserAccountId : null,
+        $write = function () use (
             $groupId,
             $memberId,
-        ]);
+            $isModerator,
+            $grantedByMemberId,
+            $moderatorUserAccountId,
+            $whileLocked
+        ): bool {
+            if (
+                $this->findLocked($groupId, $memberId) !== null
+                || !$this->add($groupId, $memberId, $isModerator, $grantedByMemberId, $moderatorUserAccountId)
+            ) {
+                $stmt = $this->pdo->prepare(
+                    'UPDATE discussion_group_members SET is_moderator = ?, moderator_user_account_id = ?
+                     WHERE group_id = ? AND member_id = ?'
+                );
+                $stmt->execute([
+                    $isModerator ? 1 : 0,
+                    $isModerator ? $moderatorUserAccountId : null,
+                    $groupId,
+                    $memberId,
+                ]);
+            }
+            if ($whileLocked !== null) {
+                $whileLocked();
+            }
 
-        // Read back rather than rowCount(), which counts changed rows on
-        // MySQL and matched rows on SQLite.
-        $row = $this->find($groupId, $memberId);
+            return true;
+        };
 
-        return $row !== null && $row->isModerator === $isModerator;
+        return TransactionScope::run($this->pdo, $write);
     }
 
     /**
@@ -259,17 +272,35 @@ class GroupMemberRepository
      * Guarded on the column still being NULL so it can never overwrite a
      * deliberate grant, whatever raced with it.
      *
+     * $whileBound runs in the same transaction, only when this call bound
+     * the row, which stays locked until both are committed.
+     *
+     * @param (callable(): void)|null $whileBound
      * @return bool whether this call bound the row
      */
-    public function bindModeratorAccount(int $groupId, int $memberId, int $userAccountId): bool
-    {
-        $stmt = $this->pdo->prepare(
-            'UPDATE discussion_group_members SET moderator_user_account_id = ?
-             WHERE group_id = ? AND member_id = ? AND is_moderator = 1 AND moderator_user_account_id IS NULL'
-        );
-        $stmt->execute([$userAccountId, $groupId, $memberId]);
+    public function bindModeratorAccount(
+        int $groupId,
+        int $memberId,
+        int $userAccountId,
+        ?callable $whileBound = null
+    ): bool {
+        $bind = function () use ($groupId, $memberId, $userAccountId, $whileBound): bool {
+            $stmt = $this->pdo->prepare(
+                'UPDATE discussion_group_members SET moderator_user_account_id = ?
+                 WHERE group_id = ? AND member_id = ? AND is_moderator = 1 AND moderator_user_account_id IS NULL'
+            );
+            $stmt->execute([$userAccountId, $groupId, $memberId]);
+            if ($stmt->rowCount() === 0) {
+                return false;
+            }
+            if ($whileBound !== null) {
+                $whileBound();
+            }
 
-        return $stmt->rowCount() > 0;
+            return true;
+        };
+
+        return TransactionScope::run($this->pdo, $bind);
     }
 
     /**

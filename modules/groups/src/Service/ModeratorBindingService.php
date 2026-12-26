@@ -62,15 +62,24 @@ class ModeratorBindingService
                 continue;
             }
 
-            // Another page load may have bound this row since it was read.
-            if (!$this->memberRepository->bindModeratorAccount($row->groupId, $row->memberId, $accountIds[0])) {
+            // Journaled while the row is locked. False: another page load
+            // bound it since it was read.
+            $journal = function () use ($row, $accountIds): void {
+                $this->journalService->log('groups', 'group_moderator_granted', 'security', 'Modération attribuée', [
+                    'group_id' => $row->groupId,
+                    'member_id' => $row->memberId,
+                    'user_account_id' => $accountIds[0],
+                ], null);
+            };
+            $done = $this->memberRepository->bindModeratorAccount(
+                $row->groupId,
+                $row->memberId,
+                $accountIds[0],
+                $journal
+            );
+            if (!$done) {
                 continue;
             }
-            $this->journalService->log('groups', 'group_moderator_granted', 'security', 'Modération attribuée', [
-                'group_id' => $row->groupId,
-                'member_id' => $row->memberId,
-                'user_account_id' => $accountIds[0],
-            ], null);
             $bound++;
         }
 

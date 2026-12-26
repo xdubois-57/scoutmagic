@@ -184,49 +184,34 @@ class GroupServiceTest extends TestCase
         ], $lines);
     }
 
-    /**
-     * An invitation landing between the grant's read and its insert leaves a
-     * row the insert must not replace: the grant is applied to it, so the
-     * journal line stays true.
-     */
-    public function testAGrantRacedByAnInvitationIsStillApplied(): void
+    /** An invited member named moderator: the existing row takes the grant. */
+    public function testAnInvitedMemberIsGivenTheGrantOnTheirRow(): void
     {
         $this->memberRepo->add($this->groupId, 7);
-        // The grant's own read predates the invitation; every later read is real.
-        $raced = new class ($this->pdo) extends GroupMemberRepository {
-            private bool $first = true;
 
-            public function find(int $groupId, int $memberId): ?\Modules\Groups\Repository\GroupMember
-            {
-                if ($this->first) {
-                    $this->first = false;
-
-                    return null;
-                }
-
-                return parent::find($groupId, $memberId);
-            }
-        };
-
-        $this->assertTrue($raced->setModerator($this->groupId, 7, true, 3, 700));
-
+        $this->assertTrue($this->memberRepo->setModerator($this->groupId, 7, true, 3, 700));
         $this->assertSame(700, $this->memberRepo->find($this->groupId, 7)?->moderatorUserAccountId);
     }
 
-    /** A member removed while being named: nothing was granted, nothing is written. */
-    public function testAGrantOnARowRemovedMeanwhileIsNotJournaled(): void
+    /** The line is written inside the grant's transaction: neither stands alone. */
+    public function testAGrantWhoseJournalLineFailsIsUndone(): void
     {
         $this->memberRepo->add($this->groupId, 8);
-        $row = $this->memberRepo->find($this->groupId, 8);
-        $gone = $this->getMockBuilder(GroupMemberRepository::class)
-            ->setConstructorArgs([$this->pdo])
-            ->onlyMethods(['find'])
-            ->getMock();
-        $gone->expects($this->exactly(2))->method('find')->willReturnOnConsecutiveCalls($row, null);
-        $journal = $this->createMock(\Core\Journal\JournalService::class);
-        $journal->expects($this->never())->method('log');
-        $service = new GroupService($this->groupRepo, new GroupSectionRepository($this->pdo), $gone, $journal);
 
-        $this->assertTrue($service->setModerator($this->group(), 8, true, 3, 800));
+        try {
+            $this->memberRepo->setModerator(
+                $this->groupId,
+                8,
+                true,
+                3,
+                800,
+                static fn() => throw new \RuntimeException('journal down')
+            );
+            $this->fail('the failure must reach the caller');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('journal down', $e->getMessage());
+        }
+
+        $this->assertFalse($this->memberRepo->find($this->groupId, 8)?->isModerator);
     }
 }
