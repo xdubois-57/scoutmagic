@@ -1,9 +1,10 @@
 {% extends 'base.html.twig' %}
 {#
-  The frame of the six Maintenance sub-pages (issue #619,
+  The frame of the Maintenance sub-pages (issue #619,
   docs/chantiers/CHANTIER-maintenance.md): the shared rail, the page's
   title, the migration banner, and the scripts — each sub-page fills
-  `maintenance_title` and `maintenance_content`.
+  `maintenance_title` and `maintenance_content`, and `maintenance_subtitle`
+  where one sentence under the title is needed.
 
   The page used to be one screen of eight folding boxes; it was cut in six
   without rewording any of them. Every box keeps its folding header, and
@@ -14,7 +15,7 @@
 
 {% block content %}
     {% include 'config/maintenance/_nav.html.twig' %}
-    {% include 'partials/page_header.html.twig' with { title: block('maintenance_title') } only %}
+    {% include 'partials/page_header.html.twig' with { title: block('maintenance_title'), subtitle: block('maintenance_subtitle') is defined ? block('maintenance_subtitle') : '' } only %}
 
     {# ————— Schema migration that did not converge —————
        Shown while an abandoned migration is on record. A migration caches

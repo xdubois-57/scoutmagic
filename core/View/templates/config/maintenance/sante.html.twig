@@ -208,6 +208,35 @@
                             </div>
                         </li>
                     {% endfor %}
+                    {# The application firewall (#2108): information, not a dependency.
+                       Never red, never counted in the summary above — a firewall
+                       under observation, or switched off, is not a breakdown. #}
+                    {% if firewall %}
+                        {% set _firewall_icons = {
+                            'observe': 'bi-eye text-info',
+                            'active': 'bi-shield-check text-success',
+                            'off': 'bi-dash-circle text-body-secondary'
+                        } %}
+                        {% set _firewall_labels = {'observe': 'En observation', 'active': 'Actif', 'off': 'Désactivé'} %}
+                        {% set _count = firewall.requests %}
+                        <li class="d-flex gap-3 align-items-start mt-3" id="host-firewall" data-state="{{ firewall.mode }}">
+                            <i class="bi {{ _firewall_icons[firewall.mode] }} fs-5" aria-hidden="true"></i>
+                            <div class="flex-grow-1">
+                                <div class="fw-semibold">Pare-feu <span class="fw-normal text-body-secondary">— {{ _firewall_labels[firewall.mode] }}</span></div>
+                                <div class="small">
+                                    {% if firewall.mode == 'observe' %}
+                                        {{ _count|number_format(0, ',', ' ') }} requête{{ _count > 1 ? 's' }} suspecte{{ _count > 1 ? 's' }} repérée{{ _count > 1 ? 's' }} ces 7 derniers jours.
+                                        <a href="/config/maintenance/pare-feu">Voir et passer en mode actif</a>
+                                    {% elseif firewall.mode == 'active' %}
+                                        {{ _count|number_format(0, ',', ' ') }} requête{{ _count > 1 ? 's' }} suspecte{{ _count > 1 ? 's' }} repérée{{ _count > 1 ? 's' }} ces 7 derniers jours, {{ firewall.held_back }} source{{ firewall.held_back > 1 ? 's' }} freinée{{ firewall.held_back > 1 ? 's' }} en ce moment.
+                                        <a href="/config/maintenance/pare-feu">Voir</a>
+                                    {% else %}
+                                        <a href="/config/maintenance/pare-feu">Réglages</a>
+                                    {% endif %}
+                                </div>
+                            </div>
+                        </li>
+                    {% endif %}
                 </ul>
             </div>
         </div>

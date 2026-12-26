@@ -7,11 +7,10 @@ role_min: superadmin
 question: Comment savoir si la tâche cron du site tourne ?
 question: Que demander à mon hébergeur quand une fonction ne marche pas ?
 paths: /config/maintenance
-related: securite-hebergement, mises-a-jour, actions-planifiees, installation-serveur
+related: securite-hebergement, pare-feu, mises-a-jour, actions-planifiees, installation-serveur
 ---
 
-Première des six pages de maintenance, reliées par les onglets en
-haut de l'écran.
+Première des sept pages de maintenance (onglets en haut).
 
 Au-dessus, une boîte contrôle chaque semaine les versions et les failles
 de sécurité connues : voir l'aide « Mises à jour et sécurité de
@@ -58,6 +57,7 @@ hébergeur.
 - **PHP, base de données, écriture dans `storage/`** — la version de PHP,
   le moteur et la version de la base, et la possibilité d'enregistrer
   des fichiers.
+- **Pare-feu** — son mode, pour information.
 
 ## Ce que la page ne montre pas
 
@@ -68,5 +68,5 @@ jour automatiques, sur la page Mise à jour.
 
 Si une mise à jour a dû abandonner une modification de la base de
 données, un bandeau rouge le signale en haut de chacune des pages de
-maintenance, avec les instructions concernées. Il disparaît de lui-même
+maintenance, avec les instructions concernées. Il disparaît
 dès qu'une migration suivante se termine sans erreur.

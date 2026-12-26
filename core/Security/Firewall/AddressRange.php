@@ -61,6 +61,16 @@ final class AddressRange
             && self::mask($packed, $this->prefix) === $this->network;
     }
 
+    /**
+     * An address of the one source this range lies within — an IPv4 address,
+     * or a part of an IPv6 /64 (Core\Security\RateLimitAddress) — null when
+     * it spans several.
+     */
+    public function singleSourceAddress(): ?string
+    {
+        return $this->prefix >= ($this->isIpv6() ? 64 : 32) ? (string) inet_ntop($this->network) : null;
+    }
+
     public function isIpv6(): bool
     {
         return strlen($this->network) === 16;
