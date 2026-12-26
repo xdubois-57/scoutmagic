@@ -18,7 +18,9 @@ namespace Core\Privacy\Retention;
  * is not a whole number of at least one is never converted: the purge uses
  * its declared default, and the caller says so in the journal (maintainer's
  * decision of 26 December 2026). An absent or empty setting is the default,
- * silently. The setting's own `validation_regex` refuses such a value when
+ * silently. A whole number written another way (`180.0`, `+180`, `18e1`)
+ * is read as that number, as the cast did. The setting's own
+ * `validation_regex` refuses all of these when
  * it is saved; this is for a value saved before that, or written by hand.
  */
 final class RetentionSetting
@@ -48,11 +50,21 @@ final class RetentionSetting
         if ($value === '') {
             return new self($default, false);
         }
-        if (preg_match('/^0*([1-9][0-9]*)$/', $value, $digits) !== 1) {
-            return new self($default, true);
-        }
-        $amount = filter_var($digits[1], FILTER_VALIDATE_INT);
+        if (preg_match('/^\+?0*([1-9][0-9]*)$/', $value, $digits) === 1) {
+            $amount = filter_var($digits[1], FILTER_VALIDATE_INT);
 
-        return new self(is_int($amount) ? min($amount, $maximum) : $maximum, false);
+            return new self(is_int($amount) ? min($amount, $maximum) : $maximum, false);
+        }
+        // A whole number written another way (`180.0`, `18e1`) was read as
+        // that number before (PR #2107 review): kept, so an upgrade never
+        // shortens a duration nobody changed. A fraction is not.
+        if (is_numeric($value)) {
+            $number = (float) $value;
+            if (is_finite($number) && $number >= 1 && floor($number) === $number) {
+                return new self($number >= $maximum ? $maximum : (int) $number, false);
+            }
+        }
+
+        return new self($default, true);
     }
 }

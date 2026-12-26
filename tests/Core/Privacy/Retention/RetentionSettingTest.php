@@ -28,7 +28,8 @@ final class RetentionSettingTest extends TestCase
         yield 'a decimal above one' => ['2.5'];
         yield 'negative' => ['-1'];
         yield 'a word' => ['deux'];
-        yield 'an exponent' => ['1e3'];
+        yield 'a fractional exponent' => ['5e-1'];
+        yield 'not a number' => ['NAN'];
         yield 'an array' => [['3']];
     }
 
@@ -56,6 +57,19 @@ final class RetentionSettingTest extends TestCase
         $this->assertSame(1, RetentionSetting::read(1, 2, 200)->amount);
         $this->assertSame(200, RetentionSetting::read('9999', 2, 200)->amount);
         $this->assertSame(200, RetentionSetting::read(str_repeat('9', 40), 2, 200)->amount, 'Past PHP_INT_MAX too.');
+    }
+
+    /**
+     * PR #2107 review: a cast read these as the whole number they write;
+     * an upgrade must not shorten a duration nobody changed.
+     */
+    public function testAWholeNumberWrittenAnotherWayIsReadAsItWasBefore(): void
+    {
+        foreach (['180.0', '+180', '18e1', '180.000', ' 1.8E2 '] as $value) {
+            $setting = RetentionSetting::read($value, 90, 36500);
+            $this->assertSame([180, false], [$setting->amount, $setting->invalid], $value);
+        }
+        $this->assertSame(36500, RetentionSetting::read('1e30', 90, 36500)->amount, 'Capped, never wrapped.');
     }
 
     public function testADefaultBelowOneIsAProgrammingError(): void
