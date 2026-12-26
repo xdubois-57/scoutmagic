@@ -71,7 +71,8 @@ final class HeifStructure
 
     private function check(): void
     {
-        $tiles = [];
+        // Items counted through a grid: its tiles, and itself.
+        $counted = [];
         $total = 0;
         foreach ($this->types as $id => $type) {
             if (in_array($type, self::NOT_IMAGES, true)) {
@@ -84,22 +85,30 @@ final class HeifStructure
             }
             self::assertPixels($width, $height, ImageDimensionGuard::MAX_PIXELS);
             if ($type === 'grid') {
-                $this->checkGrid($id, $width, $height);
+                // What the grid decodes, never the size it announces: many
+                // small ones could each hide a large tile. A tile two grids
+                // share is decoded for each.
+                $total += $this->checkGrid($id, $width, $height);
+                $counted[$id] = true;
                 foreach ($this->madeOf[$id] as $tile) {
-                    $tiles[$tile] = true;
+                    $counted[$tile] = true;
                 }
             }
         }
         foreach ($this->sizes as $id => [$width, $height]) {
-            $total += isset($tiles[$id]) ? 0 : $width * $height;
+            $total += isset($counted[$id]) ? 0 : $width * $height;
         }
         if ($this->sizes === [] || $total > self::MAX_TOTAL_PIXELS) {
             throw new PhotoNormalizationException(PhotoNormalizer::UNREADABLE);
         }
     }
 
-    /** The grid's own description, against the announced size and its tiles. */
-    private function checkGrid(int $id, int $width, int $height): void
+    /**
+     * The grid's own description, against the announced size and its tiles.
+     *
+     * @return int the pixels its tiles hold together
+     */
+    private function checkGrid(int $id, int $width, int $height): int
     {
         $refused = new PhotoNormalizationException(PhotoNormalizer::UNREADABLE);
         [$offset, $length] = $this->data[$id] ?? [0, 0];
@@ -120,7 +129,8 @@ final class HeifStructure
         if ($outputWidth !== $width || $outputHeight !== $height || count($parts) !== $rows * $columns) {
             throw $refused;
         }
-        foreach (array_unique($parts) as $tile) {
+        $pixels = 0;
+        foreach (array_count_values($parts) as $tile => $times) {
             // A grid of grids multiplies without end; a tile is a picture.
             if (($this->types[$tile] ?? 'grid') === 'grid') {
                 throw $refused;
@@ -130,7 +140,10 @@ final class HeifStructure
                 throw $refused;
             }
             self::assertPixels($tileWidth * $columns, $tileHeight * $rows, self::MAX_TILED_PIXELS);
+            $pixels += $times * $tileWidth * $tileHeight;
         }
+
+        return $pixels;
     }
 
     private static function assertPixels(int $width, int $height, int $most): void

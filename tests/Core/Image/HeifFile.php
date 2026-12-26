@@ -113,6 +113,22 @@ final class HeifFile
         ]);
     }
 
+    /** Grids of 40×40 announced pixels, each over a tile of 49 megapixels of its own. */
+    public static function manyGridsOfLargeTiles(int $grids): string
+    {
+        $items = [];
+        for ($i = 0; $i < $grids; $i++) {
+            $items[] = ['type' => 'grid', 'size' => [40, 40], 'grid' => [
+                'rows' => 1, 'columns' => 1, 'output' => [40, 40], 'tiles' => [$grids + $i + 1],
+            ]];
+        }
+
+        return self::of(array_merge(
+            $items,
+            array_fill(0, $grids, ['type' => 'hvc1', 'size' => [7000, 7000]])
+        ));
+    }
+
     /** An ordinary image first, or last, and one of 90 megapixels beside it. */
     public static function oneImageTooLarge(bool $last): string
     {

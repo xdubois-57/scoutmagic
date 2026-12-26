@@ -62,6 +62,13 @@ final class HeifStructureTest extends TestCase
             'many images that fit one by one' => [
                 HeifFile::of(array_fill(0, 3, ['type' => 'hvc1', 'size' => [7000, 7000]])),
             ],
+            'many small grids over large tiles' => [HeifFile::manyGridsOfLargeTiles(3)],
+            'one tile in many small grids' => [HeifFile::of([
+                $grid([40, 40], 1, 1, [40, 40], [4]),
+                $grid([40, 40], 1, 1, [40, 40], [4]),
+                $grid([40, 40], 1, 1, [40, 40], [4]),
+                ['type' => 'hvc1', 'size' => [7000, 7000]],
+            ])],
             'two descriptions' => [$picture . substr($picture, 24)],
             'cut short' => [substr($picture, 0, 120)],
             'empty' => [''],
