@@ -11,6 +11,7 @@ use Core\Http\Response;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Security\EncryptionService;
+use Core\Security\Firewall\AddressRange;
 use Core\Security\Firewall\FailureNotice;
 use Core\Security\Firewall\Firewall;
 use Core\Security\Firewall\FirewallFactory;
@@ -18,6 +19,11 @@ use Core\Security\Firewall\FirewallMode;
 use Core\Security\Firewall\FirewallSettings;
 use Core\Security\Firewall\FirewallSource;
 use Core\Security\Firewall\FirewallSourceRepository;
+use Core\Security\Firewall\SecondOpinion\Blocklist;
+use Core\Security\Firewall\SecondOpinion\CredentialRepository;
+use Core\Security\Firewall\SecondOpinion\OpinionSettings;
+use Core\Security\Firewall\SecondOpinion\ReportedIpService;
+use Core\Security\Firewall\SecondOpinion\SecondOpinionFactory;
 use Tests\TestTwig;
 
 /**
@@ -35,20 +41,72 @@ final class FirewallHarness
     public \DateTimeImmutable $now;
     /** @var array<string, string> */
     public array $server = [];
+    /** What the second opinion's services answer. Nothing leaves the machine. */
+    public readonly FakeHttpClient $http;
+    public readonly string $storage;
 
     public function __construct(public readonly \PDO $pdo, FirewallMode $mode = FirewallMode::Active)
     {
         $this->settings = new SettingService(new SettingRepository($pdo));
         FirewallSettings::declare($this->settings);
         FailureNotice::declare($this->settings);
+        OpinionSettings::declare($this->settings);
         // The human check has its own tests, and counts in real seconds.
         $this->settings->register('human_check_min_delay_seconds', '0', 'number', 'Délai', 'Délai.');
         $this->firewallSettings = new FirewallSettings($this->settings);
         $this->firewallSettings->setMode($mode);
         $this->encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
         $this->sources = new FirewallSourceRepository($pdo);
+        $this->http = new FakeHttpClient();
+        $this->storage = sys_get_temp_dir() . '/firewall_' . bin2hex(random_bytes(6));
         // The real clock to start from: the human check's own window reads it.
         $this->now = new \DateTimeImmutable('now');
+    }
+
+    public function __destruct()
+    {
+        $this->blocklist()->remove();
+        foreach (['/core/firewall', '/core', ''] as $directory) {
+            if (is_dir($this->storage . $directory)) {
+                rmdir($this->storage . $directory);
+            }
+        }
+    }
+
+    public function secondOpinion(): SecondOpinionFactory
+    {
+        return new SecondOpinionFactory(
+            $this->pdo,
+            $this->settings,
+            new JournalService(new JournalRepository($this->pdo)),
+            $this->encryption,
+            $this->storage,
+            $this->http
+        );
+    }
+
+    public function blocklist(): Blocklist
+    {
+        return new Blocklist($this->storage . '/core/firewall');
+    }
+
+    /** @param string ...$entries addresses and blocks */
+    public function putOnTheList(string ...$entries): void
+    {
+        $this->blocklist()->replace(array_map(static function (string $entry): string {
+            $range = AddressRange::parse($entry);
+            assert($range !== null);
+
+            return Blocklist::record($range);
+        }, array_values($entries)), $this->now);
+    }
+
+    /** ReportedIP chosen with a key, answering this score. */
+    public function askReportedIp(int $score): void
+    {
+        (new CredentialRepository($this->pdo, $this->encryption))->save(ReportedIpService::ID, 'clef-de-test');
+        (new OpinionSettings($this->settings))->setService(ReportedIpService::ID);
+        $this->http->answer(200, (string) json_encode(['data' => ['abuseConfidencePercentage' => $score]]));
     }
 
     public function advance(string $by): void
@@ -71,6 +129,7 @@ final class FirewallHarness
 
                 return $twig;
             },
+            $this->secondOpinion()->secondOpinion(),
             fn(): \DateTimeImmutable => $this->now
         );
     }

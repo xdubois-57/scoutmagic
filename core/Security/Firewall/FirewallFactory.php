@@ -11,6 +11,7 @@ namespace Core\Security\Firewall;
 use Core\Config\SettingService;
 use Core\Journal\JournalService;
 use Core\Security\EncryptionService;
+use Core\Security\Firewall\SecondOpinion\SecondOpinion;
 use Core\Security\HumanCheck\HumanCheckRateLimitRepository;
 use Core\Security\HumanCheck\HumanCheckService;
 use Twig\Environment;
@@ -28,6 +29,7 @@ final class FirewallFactory
         EncryptionService $encryption,
         JournalService $journal,
         \Closure $twig,
+        SecondOpinion $secondOpinion,
         ?\Closure $clock = null
     ): Firewall {
         $firewallSettings = new FirewallSettings($settings);
@@ -37,7 +39,7 @@ final class FirewallFactory
             $firewallSettings,
             new FirewallExemptions($firewallSettings),
             $sources,
-            new SourceLedger($sources, new FirewallCounterRepository($pdo), $journal),
+            new SourceLedger($sources, new FirewallCounterRepository($pdo), $journal, $secondOpinion),
             new CheckPage(
                 $twig,
                 new ProofOfWork($encryption, new UsedPuzzleRepository($pdo)),

@@ -55,12 +55,27 @@ class HumanCheckService
     private const TOKEN_VERSION = 'v1';
     private const TOKEN_FIELD = 'human_check_token';
 
+    /** @var (\Closure(): void)|null */
+    private ?\Closure $honeypotListener = null;
+
     public function __construct(
         private EncryptionService $encryption,
         private HumanCheckRateLimitRepository $rateLimitRepository,
         private SettingService $settings,
         private JournalService $journal
     ) {
+    }
+
+    /**
+     * Who to tell that a honeypot was filled: the application firewall
+     * (Core\Security\Firewall\Firewall::noteFilledHoneypot(), #2108). The
+     * refusal is the same with or without it.
+     *
+     * @param \Closure(): void $listener
+     */
+    public function onHoneypotFilled(\Closure $listener): void
+    {
+        $this->honeypotListener = $listener;
     }
 
     /**
@@ -132,6 +147,10 @@ class HumanCheckService
         // (hidden via CSS class, tabindex="-1", aria-hidden — never
         // type="hidden", which real bots simply skip over).
         if (trim((string) ($formData[$trapField] ?? '')) !== '') {
+            if ($this->honeypotListener !== null) {
+                ($this->honeypotListener)();
+            }
+
             return $this->reject($formKey, 'honeypot_filled');
         }
 

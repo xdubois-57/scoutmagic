@@ -695,6 +695,14 @@ $settingService->register(
 // later, and a revoked session is worth one unexamined request.
 \Core\Security\Firewall\FirewallSettings::declare($settingService);
 \Core\Security\Firewall\FailureNotice::declare($settingService);
+\Core\Security\Firewall\SecondOpinion\OpinionSettings::declare($settingService);
+$firewallSecondOpinion = new \Core\Security\Firewall\SecondOpinion\SecondOpinionFactory(
+    $pdo,
+    $settingService,
+    $migrationJournal,
+    $encryptionService,
+    dirname(__DIR__) . '/storage'
+);
 $firewall = \Core\Security\Firewall\FirewallFactory::create(
     $pdo,
     $settingService,
@@ -712,7 +720,8 @@ $firewall = \Core\Security\Firewall\FirewallFactory::create(
         $twig->addGlobal('asset_version', \Core\Maintenance\AssetVersion::forProject($root, $version));
 
         return $twig;
-    }
+    },
+    $firewallSecondOpinion->secondOpinion()
 );
 $firewallResponse = $firewall->intercept($request, \Core\Security\AuthSession::isAuthenticated());
 if ($firewallResponse !== null) {
@@ -4563,6 +4572,16 @@ $schedulerService->seed(
     new DateTimeImmutable()
 );
 
+// Same bootstrap for the nightly download of the firewall's CrowdSec list
+// (Core\Security\Firewall\Task\DownloadBlocklistHandler, #2108): it sends
+// nothing until a superadmin has saved an access.
+$schedulerService->seed(
+    'core',
+    \Core\Security\Firewall\Task\DownloadBlocklistHandler::TASK_KEY,
+    \Core\Security\Firewall\Task\DownloadBlocklistHandler::REFERENCE,
+    new DateTimeImmutable()
+);
+
 // Same bootstrap for the purge of expired magic links (Core\Security\
 // Task\PurgeExpiredMagicLinksHandler, issue #1099).
 $schedulerService->seed(
@@ -7639,7 +7658,11 @@ $rgpdContentService = new RgpdContentService(
     true
 );
 $rgpdContentService->addSubProcessorProvider(
-    \Core\Privacy\Notice\CoreSubProcessors::fromServices($mailProviderDirectory, $remoteBackupDestination)
+    \Core\Privacy\Notice\CoreSubProcessors::fromServices(
+        $mailProviderDirectory,
+        $remoteBackupDestination,
+        $firewallSecondOpinion
+    )
 );
 if ($llmSubProcessorProvider !== null) {
     $rgpdContentService->addSubProcessorProvider($llmSubProcessorProvider);
@@ -7779,6 +7802,7 @@ $humanCheckService = new \Core\Security\HumanCheck\HumanCheckService(
     $settingService,
     $journalService
 );
+$humanCheckService->onHoneypotFilled($firewall->noteFilledHoneypot(...));
 $webAuthnCredentialRepo = new WebAuthnCredentialRepository($pdo);
 $webAuthnBaseUrl = (string) ($settingService->get('base_url') ?: 'https://localhost');
 $webAuthnService = new WebAuthnService(

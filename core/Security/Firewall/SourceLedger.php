@@ -9,6 +9,8 @@ declare(strict_types=1);
 namespace Core\Security\Firewall;
 
 use Core\Journal\JournalService;
+use Core\Security\Firewall\SecondOpinion\Opinion;
+use Core\Security\Firewall\SecondOpinion\SecondOpinion;
 
 /**
  * What a source did, and the tier that follows (#2108, D2 and D3).
@@ -28,6 +30,10 @@ use Core\Journal\JournalService;
  * minute: that is one offence. Another one needs SERIES_GAP_MINUTES to have
  * passed, otherwise the first scan would end in a week's suspension for
  * everybody behind that address, before anyone saw the check page.
+ *
+ * **A second opinion shortens the way** (D4): a source it confirms goes
+ * straight to a day, or a week, from its first suspicious request. It is
+ * asked where an offence could start, so never again during a series.
  */
 final class SourceLedger
 {
@@ -48,7 +54,8 @@ final class SourceLedger
     public function __construct(
         private FirewallSourceRepository $sources,
         private FirewallCounterRepository $counters,
-        private JournalService $journal
+        private JournalService $journal,
+        private SecondOpinion $secondOpinion
     ) {
     }
 
@@ -64,7 +71,8 @@ final class SourceLedger
         array $rules,
         ?string $detail,
         FirewallMode $mode,
-        \DateTimeImmutable $now
+        \DateTimeImmutable $now,
+        string $address
     ): ?FirewallSource {
         // One request, one count — under its first rule.
         $this->counters->increment($rules[0]->counter(), $now);
@@ -85,11 +93,16 @@ final class SourceLedger
             $now->modify('+' . self::SUSPECT_MEMORY_DAYS . ' days')
         );
         $source = $this->sources->find($sourceHash);
-        if ($source === null || $source->score < self::OFFENCE_SCORE || !$this->startsASeries($source, $now)) {
+        if ($source === null || !$this->startsASeries($source, $now)) {
             return $source;
         }
 
-        $this->offend($source, $rules[0], $detail, $mode, $now);
+        $opinion = $this->secondOpinion->about($address, $source, $now);
+        if ($opinion->confirms()) {
+            $this->offendConfirmed($sourceHash, $rules[0], $detail, $opinion, $mode, $now);
+        } elseif ($source->score >= self::OFFENCE_SCORE) {
+            $this->offend($source, $rules[0], $detail, $mode, $now);
+        }
 
         return $this->sources->find($sourceHash);
     }
@@ -99,7 +112,8 @@ final class SourceLedger
         string $sourceHash,
         FirewallRule $rule,
         FirewallMode $mode,
-        \DateTimeImmutable $now
+        \DateTimeImmutable $now,
+        string $address
     ): void {
         $this->sources->addRefusal(
             $sourceHash,
@@ -115,11 +129,15 @@ final class SourceLedger
         $reached = $rule === FirewallRule::CsrfBurst
             ? $source->csrfCount >= self::CSRF_BURST
             : $source->notFoundCount >= self::NOT_FOUND_BURST;
+        if (!$reached || !$this->startsASeries($source, $now)) {
+            return;
+        }
+        $opinion = $this->secondOpinion->about($address, $source, $now);
         // Of the requests that saw the threshold reached, one makes the offence.
-        if ($reached
-            && $this->startsASeries($source, $now)
-            && $this->offend($source, $rule, null, $mode, $now)
-        ) {
+        $isOffence = $opinion->confirms()
+            ? $this->offendConfirmed($sourceHash, $rule, null, $opinion, $mode, $now)
+            : $this->offend($source, $rule, null, $mode, $now);
+        if ($isOffence) {
             $this->counters->increment($rule->counter(), $now);
         }
     }
@@ -131,6 +149,37 @@ final class SourceLedger
     public function recordForeign(\DateTimeImmutable $now): void
     {
         $this->counters->increment(FirewallCounterRepository::FOREIGN, $now);
+    }
+
+    /**
+     * A form's honeypot was filled. The form was refused; its source is held
+     * back only if a second opinion confirms it (D5) — a password manager
+     * fills a field too.
+     */
+    public function recordHoneypot(
+        string $sourceHash,
+        FirewallMode $mode,
+        \DateTimeImmutable $now,
+        string $address
+    ): void {
+        $this->counters->increment(FirewallCounterRepository::HONEYPOTS, $now);
+        // Nobody to ask: then the source leaves no trace at all.
+        if (!$this->secondOpinion->isConfigured()) {
+            return;
+        }
+        $this->sources->remember($sourceHash, $now->modify('+' . self::REFUSAL_MEMORY_MINUTES . ' minutes'));
+        $source = $this->sources->find($sourceHash);
+        if ($source === null || $source->activeTier($now)->isSuspension()) {
+            return;
+        }
+        $opinion = $this->secondOpinion->about($address, $source, $now);
+        if ($opinion->confirms()) {
+            $this->counters->increment(
+                FirewallCounterRepository::honeypotsConfirmedBy((string) $opinion->by),
+                $now
+            );
+            $this->offendConfirmed($sourceHash, FirewallRule::HoneypotFilled, null, $opinion, $mode, $now);
+        }
     }
 
     /** The check was passed: the tier is lifted, the offence still counts for the next one. */
@@ -185,13 +234,49 @@ final class SourceLedger
         return true;
     }
 
+    /**
+     * Straight to the tier of the opinion, or the next one if it is longer.
+     *
+     * The source is read again: asking took time, and another request of the
+     * same burst may have made the offence without waiting for the answer.
+     * Then it is the same offence, and only its tier goes up.
+     *
+     * @return bool whether it is this request that made the offence
+     */
+    private function offendConfirmed(
+        string $sourceHash,
+        FirewallRule $rule,
+        ?string $detail,
+        Opinion $opinion,
+        FirewallMode $mode,
+        \DateTimeImmutable $now
+    ): bool {
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $source = $this->sources->find($sourceHash);
+            if ($source === null || $source->activeTier($now)->value >= $opinion->tier->value) {
+                return false;
+            }
+            $isNew = $this->startsASeries($source, $now);
+            $number = $source->offencesInMemory($now) + ($isNew ? 1 : 0);
+            $tier = FirewallTier::forOffence($number)->atLeast($opinion->tier);
+            if ($this->sources->recordOffence($source, $number, $tier, $rule, $detail, $now)) {
+                $this->journalOffence($sourceHash, $rule, $detail, $tier, $mode, $now, $opinion);
+
+                return $isNew;
+            }
+        }
+
+        return false;
+    }
+
     private function journalOffence(
         string $sourceHash,
         FirewallRule $rule,
         ?string $detail,
         FirewallTier $tier,
         FirewallMode $mode,
-        \DateTimeImmutable $now
+        \DateTimeImmutable $now,
+        ?Opinion $opinion = null
     ): void {
         $since = $now->modify('-' . self::JOURNAL_INTERVAL_MINUTES . ' minutes');
         if (!$this->sources->claimJournalSlot($sourceHash, $now, $since)) {
@@ -205,6 +290,7 @@ final class SourceLedger
             'Pare-feu : source ' . ($mode === FirewallMode::Active ? 'freinée' : 'qui aurait été freinée')
                 . ' (' . $rule->label() . ')',
             ['rule' => $rule->value, 'probe' => $detail, 'tier' => $tier->value, 'mode' => $mode->value]
+                + ($opinion === null ? [] : ['confirmed_by' => $opinion->by, 'score' => $opinion->score])
         );
     }
 }

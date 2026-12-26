@@ -6,11 +6,15 @@ namespace Tests\Core\Security\Firewall;
 
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
+use Core\Security\EncryptionService;
 use Core\Security\Firewall\FirewallCounterRepository;
 use Core\Security\Firewall\FirewallMode;
 use Core\Security\Firewall\FirewallRule;
 use Core\Security\Firewall\FirewallSourceRepository;
 use Core\Security\Firewall\FirewallTier;
+use Core\Security\Firewall\SecondOpinion\CredentialRepository;
+use Core\Security\Firewall\SecondOpinion\Opinion;
+use Core\Security\Firewall\SecondOpinion\SecondOpinion;
 use Core\Security\Firewall\SourceLedger;
 use Core\Security\Firewall\UsedPuzzleRepository;
 use PHPUnit\Framework\Attributes\Group;
@@ -67,6 +71,69 @@ final class FirewallStorageOnMysqlTest extends TestCase
         }
     }
 
+    public function testOneRequestAsksAboutASourceUntilItsDayHasPassed(): void
+    {
+        $sources = new FirewallSourceRepository($this->productionEngine());
+        $start = new \DateTimeImmutable('2027-01-10 12:00:00');
+        $sources->remember(self::SOURCE, $start->modify('+1 hour'));
+        $claim = static function (string $after, string $service = 'reportedip') use ($sources, $start): bool {
+            $now = $start->modify($after);
+
+            return $sources->claimReputation(
+                self::SOURCE,
+                $service,
+                $now,
+                $now->modify('-24 hours'),
+                $now->modify('-10 minutes'),
+                $now->modify('+24 hours')
+            );
+        };
+
+        $this->assertTrue($claim('+0 seconds'));
+        $this->assertFalse($claim('+0 seconds'), 'a second request at the same instant');
+        $this->assertFalse($claim('+9 minutes'), 'no answer yet');
+        $this->assertTrue($claim('+10 minutes'), 'an unanswered one is tried again');
+        $sources->storeReputation(self::SOURCE, 'reportedip', 0);
+        $this->assertFalse($claim('+24 hours'));
+        $this->assertTrue($claim('+24 hours', 'abuseipdb'), 'another service knows nothing of it');
+        $sources->storeReputation(self::SOURCE, 'reportedip', 90);
+        $this->assertNull($sources->find(self::SOURCE)?->reputationScore, 'an answer that came too late');
+        $sources->storeReputation(self::SOURCE, 'abuseipdb', 90);
+        $this->assertTrue($claim('+48 hours', 'abuseipdb'));
+        $this->assertSame(0, $sources->deleteExpired($start->modify('+71 hours')), 'kept as long as its score');
+    }
+
+    public function testTheDailyQuotaIsNeverPassed(): void
+    {
+        $counters = new FirewallCounterRepository($this->productionEngine());
+        $day = new \DateTimeImmutable('2027-01-10');
+        $asked = array_map(static fn(): bool => $counters->incrementBelow('x', $day, 2), range(1, 4));
+
+        $this->assertSame([true, true, false, false], $asked);
+        $this->assertSame(2, $counters->totalOn('x', $day));
+        $this->assertTrue($counters->incrementBelow('x', $day->modify('+1 day'), 2));
+        $this->assertSame(0, $counters->totalOn('y', $day));
+    }
+
+    public function testACredentialIsReplacedAndStoredEncrypted(): void
+    {
+        $pdo = $this->productionEngine();
+        $credentials = new CredentialRepository(
+            $pdo,
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        );
+        $credentials->save('reportedip', 'premiere-clef');
+        $credentials->save('reportedip', 'seconde-clef');
+
+        $this->assertSame('seconde-clef', $credentials->read('reportedip'));
+        $this->assertNull($credentials->read('abuseipdb'));
+        $stored = $pdo->query('SELECT secret_encrypted FROM firewall_credentials')->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertCount(1, $stored);
+        $this->assertStringNotContainsString('clef', $stored[0]);
+        $credentials->delete('reportedip');
+        $this->assertFalse($credentials->has('reportedip'));
+    }
+
     public function testOneOffenceIsRecordedOnceHoweverManyRequestsSawIt(): void
     {
         $sources = new FirewallSourceRepository($this->productionEngine());
@@ -116,20 +183,44 @@ final class FirewallStorageOnMysqlTest extends TestCase
         $inner = $this->productionEngine();
         $pdo = new CountingPdo($inner);
         $journal = new JournalService(new JournalRepository($inner));
-        $ledger = static fn(\PDO $on): SourceLedger
-            => new SourceLedger(new FirewallSourceRepository($on), new FirewallCounterRepository($on), $journal);
+        $secondOpinion = $this->createStub(SecondOpinion::class);
+        $secondOpinion->method('about')->willReturn(new Opinion());
+        $ledger = static fn(\PDO $on): SourceLedger => new SourceLedger(
+            new FirewallSourceRepository($on),
+            new FirewallCounterRepository($on),
+            $journal,
+            $secondOpinion
+        );
         $now = new \DateTimeImmutable('2027-01-10 12:00:00');
         for ($i = 1; $i < SourceLedger::CSRF_BURST; $i++) {
-            $ledger($inner)->recordRefusal(self::SOURCE, FirewallRule::CsrfBurst, FirewallMode::Active, $now);
+            $ledger($inner)->recordRefusal(
+                self::SOURCE,
+                FirewallRule::CsrfBurst,
+                FirewallMode::Active,
+                $now,
+                '203.0.113.9'
+            );
         }
         $pdo->meanwhile = static function (string $sql) use ($pdo, $ledger, $inner, $now): void {
             if (str_contains($sql, 'SET
                 tier = ?')) {
                 $pdo->meanwhile = null;
-                $ledger($inner)->recordRefusal(self::SOURCE, FirewallRule::CsrfBurst, FirewallMode::Active, $now);
+                $ledger($inner)->recordRefusal(
+                    self::SOURCE,
+                    FirewallRule::CsrfBurst,
+                    FirewallMode::Active,
+                    $now,
+                    '203.0.113.9'
+                );
             }
         };
-        $ledger($pdo)->recordRefusal(self::SOURCE, FirewallRule::CsrfBurst, FirewallMode::Active, $now);
+        $ledger($pdo)->recordRefusal(
+            self::SOURCE,
+            FirewallRule::CsrfBurst,
+            FirewallMode::Active,
+            $now,
+            '203.0.113.9'
+        );
 
         $this->assertNull($pdo->meanwhile);
         $this->assertSame(1, (new FirewallSourceRepository($inner))->find(self::SOURCE)?->offenceCount);

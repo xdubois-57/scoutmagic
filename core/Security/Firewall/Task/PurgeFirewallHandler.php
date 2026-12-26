@@ -15,12 +15,13 @@ use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
 use Core\Security\Firewall\FirewallCounterRepository;
 use Core\Security\Firewall\FirewallSourceRepository;
+use Core\Security\Firewall\SecondOpinion\SecondOpinion;
 use Core\Security\Firewall\UsedPuzzleRepository;
 
 /**
  * Deletes what the firewall no longer needs (#2108): the sources past their
- * term, the spent puzzles past theirs, the daily figures past the retention
- * below. Hourly, because a source that only met a few 404 is kept an hour.
+ * term, the scores past their day, the spent puzzles past theirs, the daily
+ * figures past the retention below. Hourly, because a source that only met a few 404 is kept an hour.
  *
  * It decides nothing: a tier past its term is over whether the row is gone
  * or not (FirewallSource::activeTier()).
@@ -51,7 +52,9 @@ class PurgeFirewallHandler implements TaskHandlerInterface
     private static function purge(\PDO $pdo): void
     {
         $now = new \DateTimeImmutable();
-        (new FirewallSourceRepository($pdo))->deleteExpired($now);
+        $sources = new FirewallSourceRepository($pdo);
+        $sources->deleteExpired($now);
+        $sources->forgetReputations($now->modify('-' . SecondOpinion::SCORE_KEPT_HOURS . ' hours'));
         (new UsedPuzzleRepository($pdo))->deleteExpired($now);
         (new FirewallCounterRepository($pdo))->deleteBefore($now->modify('-' . self::COUNTER_RETENTION_DAYS . ' days'));
     }

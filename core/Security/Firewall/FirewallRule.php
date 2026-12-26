@@ -27,6 +27,8 @@ enum FirewallRule: string
     case NotFoundBurst = 'not_found_burst';
     case CsrfBurst = 'csrf_burst';
     case CheckFailed = 'check_failed';
+    /** Only once a second opinion confirms it (D5). */
+    case HoneypotFilled = 'honeypot_filled';
 
     /** The daily counter this rule adds to — one of FirewallCounterRepository's. */
     public function counter(): string
@@ -38,6 +40,7 @@ enum FirewallRule: string
             self::TemplateExpression, self::ScriptTag => FirewallCounterRepository::PARAMETERS,
             self::NotFoundBurst, self::CsrfBurst => FirewallCounterRepository::BURSTS,
             self::CheckFailed => FirewallCounterRepository::CHECKS_FAILED,
+            self::HoneypotFilled => FirewallCounterRepository::HONEYPOTS,
         };
     }
 
@@ -51,6 +54,7 @@ enum FirewallRule: string
             self::TemplateExpression, self::ScriptTag => 'waf_parameter',
             self::NotFoundBurst, self::CsrfBurst => 'waf_burst',
             self::CheckFailed => 'waf_check_failed',
+            self::HoneypotFilled => 'waf_honeypot',
         };
     }
 
@@ -68,6 +72,7 @@ enum FirewallRule: string
             self::NotFoundBurst => 'rafale de 404',
             self::CsrfBurst => 'rafale de formulaires refusés',
             self::CheckFailed => 'vérification échouée',
+            self::HoneypotFilled => 'honeypot rempli',
         };
     }
 }

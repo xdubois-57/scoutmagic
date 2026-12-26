@@ -24,7 +24,13 @@ final class FirewallSource
         public readonly int $offenceCount,
         public readonly ?\DateTimeImmutable $lastOffenceAt,
         public readonly ?FirewallRule $reason,
-        public readonly ?string $reasonDetail
+        public readonly ?string $reasonDetail,
+        /** On the CrowdSec list when last looked up; null when it never was. */
+        public readonly ?bool $isListed = null,
+        /** The service asked, the score it gave — null when it gave none — and when. */
+        public readonly ?string $reputationService = null,
+        public readonly ?int $reputationScore = null,
+        public readonly ?\DateTimeImmutable $reputationAt = null
     ) {
     }
 

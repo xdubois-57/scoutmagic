@@ -13,13 +13,16 @@ use Core\Mail\Transport\MailProvider;
 use Core\Mail\Transport\MailProviderDirectory;
 use Core\Module\SubProcessorProvider;
 use Core\Module\SubProcessorView;
+use Core\Security\Firewall\SecondOpinion\ReputationService;
+use Core\Security\Firewall\SecondOpinion\SecondOpinionFactory;
 use Core\Storage\Location\Config\LocationConfig;
 use Core\Storage\Location\LocationProcessor;
 
 /**
  * The sub-processors core itself engages, next to those the modules
  * declare (chantier RGPD, IT-05): the server that hosts the site, each
- * mail relay the unit configured, and the remote copy of its backups.
+ * mail relay the unit configured, the remote copy of its backups, and the
+ * reputation service of the application firewall.
  *
  * **The host is named generically.** Nothing in the site records who
  * hosts it; the notice says « l'hébergeur du site » and presumes it in
@@ -54,6 +57,9 @@ final class CoreSubProcessors implements SubProcessorProvider
     /** @var \Closure(): ?LocationConfig */
     private \Closure $backupLocation;
 
+    /** @var \Closure(): ?ReputationService */
+    private \Closure $reputation;
+
     /**
      * Read when the notice is rendered, never at construction: the
      * composition root builds this on every request, and only `/rgpd` and
@@ -63,9 +69,12 @@ final class CoreSubProcessors implements SubProcessorProvider
      *        the unit configured
      * @param callable(): ?LocationConfig $backupLocation where the remote
      *        copy of the backups goes, or null when none does
+     * @param (callable(): ?ReputationService)|null $reputation the service
+     *        the firewall asks, or null when it asks none
      */
-    public function __construct(callable $relayHosts, callable $backupLocation)
+    public function __construct(callable $relayHosts, callable $backupLocation, ?callable $reputation = null)
     {
+        $this->reputation = \Closure::fromCallable($reputation ?? static fn(): ?ReputationService => null);
         $this->relayHosts = \Closure::fromCallable($relayHosts);
         $this->backupLocation = \Closure::fromCallable($backupLocation);
     }
@@ -77,14 +86,16 @@ final class CoreSubProcessors implements SubProcessorProvider
      */
     public static function fromServices(
         ?MailProviderDirectory $mailProviders,
-        ?RemoteBackupDestination $remoteBackup
+        ?RemoteBackupDestination $remoteBackup,
+        SecondOpinionFactory $firewall
     ): self {
         return new self(
             static fn(): array => $mailProviders === null ? [] : array_values(array_map(
                 static fn(MailProvider $relay): string => $relay->host,
                 $mailProviders->relays()
             )),
-            static fn(): ?LocationConfig => $remoteBackup?->location()?->config
+            static fn(): ?LocationConfig => $remoteBackup?->location()?->config,
+            $firewall->chosenReputationService(...)
         );
     }
 
@@ -117,6 +128,17 @@ final class CoreSubProcessors implements SubProcessorProvider
                 'Copie des sauvegardes du site, gardée hors du serveur',
                 null,
                 LocationProcessor::transfersOutsideEea($location)
+            );
+        }
+
+        $reputation = ($this->reputation)();
+        if ($reputation !== null) {
+            $views[] = new SubProcessorView(
+                SubProcessorView::CATEGORY_IP_REPUTATION,
+                $reputation->processorName(),
+                'Réputation de l\'adresse IP d\'une connexion qui s\'est déjà comportée comme un robot',
+                'Seule l\'adresse IP est transmise.',
+                $reputation->transfersOutsideEea()
             );
         }
 

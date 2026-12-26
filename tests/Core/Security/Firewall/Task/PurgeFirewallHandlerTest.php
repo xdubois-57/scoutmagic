@@ -54,6 +54,30 @@ final class PurgeFirewallHandlerTest extends TestCase
         $this->assertGreaterThan(time() + 3000, strtotime((string) $next[0]));
     }
 
+    public function testAScoreIsForgottenAfterADayAndItsSourceKept(): void
+    {
+        $pdo = DatabaseTestHelper::createTestDatabase();
+        $sources = new FirewallSourceRepository($pdo);
+        $now = new \DateTimeImmutable();
+        foreach (['old' => '-25 hours', 'live' => '-23 hours'] as $name => $age) {
+            $at = $now->modify($age);
+            $sources->remember($name, $now->modify('+5 days'));
+            $sources->claimReputation($name, 'reportedip', $at, $at, $at, $at);
+            $sources->storeReputation($name, 'reportedip', 80);
+        }
+
+        self::purge(
+            $pdo,
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32)),
+            $this->createStub(MailService::class)
+        );
+
+        $this->assertNotNull($sources->find('old'));
+        $this->assertNull($sources->find('old')->reputationScore);
+        $this->assertNull($sources->find('old')->reputationService);
+        $this->assertSame(80, $sources->find('live')?->reputationScore);
+    }
+
     public function testItComesBackEvenAfterAFailure(): void
     {
         $pdo = DatabaseTestHelper::createTestDatabase();

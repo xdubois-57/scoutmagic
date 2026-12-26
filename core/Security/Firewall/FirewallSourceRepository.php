@@ -102,6 +102,66 @@ class FirewallSourceRepository
         );
     }
 
+    /** A row to keep a second opinion on, for a source that has none yet. */
+    public function remember(string $sourceHash, \DateTimeImmutable $expiresAt): void
+    {
+        $this->ensureRow($sourceHash, $expiresAt);
+    }
+
+    public function noteListed(string $sourceHash, bool $isListed): void
+    {
+        $this->pdo->prepare('UPDATE firewall_sources SET is_listed = ? WHERE source_hash = ?')
+            ->execute([(int) $isListed, $sourceHash]);
+    }
+
+    /**
+     * True for the one request that may ask $service about this source: no
+     * score of that service since $freshSince, and no unanswered lookup since
+     * $retrySince. The row then lives at least until $expiresAt, or the same
+     * question would be asked again.
+     */
+    public function claimReputation(
+        string $sourceHash,
+        string $service,
+        \DateTimeImmutable $now,
+        \DateTimeImmutable $freshSince,
+        \DateTimeImmutable $retrySince,
+        \DateTimeImmutable $expiresAt
+    ): bool {
+        $stmt = $this->pdo->prepare(
+            'UPDATE firewall_sources SET reputation_service = ?, reputation_score = NULL, reputation_at = ?,
+                expires_at = CASE WHEN expires_at < ? THEN ? ELSE expires_at END
+             WHERE source_hash = ? AND (reputation_at IS NULL OR reputation_service <> ? OR reputation_at <= ?
+                OR (reputation_score IS NULL AND reputation_at <= ?))'
+        );
+        $stmt->execute([
+            $service, $now->format(self::FORMAT),
+            $expiresAt->format(self::FORMAT), $expiresAt->format(self::FORMAT),
+            $sourceHash, $service, $freshSince->format(self::FORMAT), $retrySince->format(self::FORMAT),
+        ]);
+
+        return $stmt->rowCount() === 1;
+    }
+
+    public function storeReputation(string $sourceHash, string $service, int $score): void
+    {
+        $this->pdo->prepare(
+            'UPDATE firewall_sources SET reputation_score = ? WHERE source_hash = ? AND reputation_service = ?'
+        )->execute([$score, $sourceHash, $service]);
+    }
+
+    /** A score is kept a day, however long the source itself is. */
+    public function forgetReputations(\DateTimeImmutable $before): int
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE firewall_sources SET reputation_service = NULL, reputation_score = NULL, reputation_at = NULL
+             WHERE reputation_at <= ?'
+        );
+        $stmt->execute([$before->format(self::FORMAT)]);
+
+        return $stmt->rowCount();
+    }
+
     /**
      * Moves the source to a tier, unless another request of the same burst
      * already did: the row must still carry the offence this one was decided
@@ -299,7 +359,11 @@ class FirewallSourceRepository
             (int) $row['offence_count'],
             DateInput::fromStorage($row['last_offence_at']),
             FirewallRule::tryFrom((string) $row['reason']),
-            $row['reason_detail'] === null ? null : (string) $row['reason_detail']
+            $row['reason_detail'] === null ? null : (string) $row['reason_detail'],
+            $row['is_listed'] === null ? null : (bool) $row['is_listed'],
+            $row['reputation_service'] === null ? null : (string) $row['reputation_service'],
+            $row['reputation_score'] === null ? null : (int) $row['reputation_score'],
+            DateInput::fromStorage($row['reputation_at'])
         );
     }
 }
