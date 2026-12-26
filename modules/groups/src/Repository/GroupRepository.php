@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Groups\Repository;
 
+use Core\Database\TransactionScope;
 use Core\Database\AdvisoryLock;
 use Modules\Groups\Support\Timestamps;
 
@@ -28,6 +29,18 @@ class GroupRepository
         $stmt->execute([$name, $scoutYearId, $sectionId, $now, $createdByMemberId, $now, $now]);
 
         return (int) $this->pdo->lastInsertId();
+    }
+
+    /**
+     * Runs $writes on the repositories' shared connection as one unit.
+     *
+     * @template T
+     * @param callable(): T $writes
+     * @return T
+     */
+    public function transactionally(callable $writes): mixed
+    {
+        return TransactionScope::run($this->pdo, $writes);
     }
 
     /**

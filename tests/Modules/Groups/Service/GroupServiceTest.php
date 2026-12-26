@@ -242,4 +242,27 @@ class GroupServiceTest extends TestCase
 
         $this->assertSame(900, $members->find($this->groupId, 9)?->moderatorUserAccountId);
     }
+
+    /** The creator's grant and its journal line are committed together. */
+    public function testAnInvitationGroupWhoseJournalLineFailsIsNotCreated(): void
+    {
+        $journal = $this->createStub(\Core\Journal\JournalService::class);
+        $journal->method('log')->willThrowException(new \RuntimeException('journal down'));
+        $service = new GroupService(
+            $this->groupRepo,
+            new GroupSectionRepository($this->pdo),
+            $this->memberRepo,
+            $journal
+        );
+        $before = (int) $this->pdo->query('SELECT COUNT(*) FROM discussion_groups')->fetchColumn();
+
+        try {
+            $service->createInvitationGroup('Intendance', null, 4, 400);
+            $this->fail('the failure must reach the caller');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('journal down', $e->getMessage());
+        }
+
+        $this->assertSame($before, (int) $this->pdo->query('SELECT COUNT(*) FROM discussion_groups')->fetchColumn());
+    }
 }

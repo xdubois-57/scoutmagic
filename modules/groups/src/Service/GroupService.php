@@ -82,14 +82,20 @@ class GroupService
         int $createdByMemberId,
         ?int $createdByUserAccountId = null
     ): int {
-        $groupId = $this->groupRepository->create($name, $scoutYearId, null, $createdByMemberId);
-        // The creator is the group's first moderator, and the flag names
-        // the login they created it with — not their membership, which
-        // another address could also reach.
-        $this->memberRepository->add($groupId, $createdByMemberId, true, null, $createdByUserAccountId);
-        $this->journalModeratorGrant($groupId, $createdByMemberId, $createdByUserAccountId);
+        // One transaction: the group, its moderator and the journal line
+        // are committed together, or not at all (issue #2100).
+        $create = function () use ($name, $scoutYearId, $createdByMemberId, $createdByUserAccountId): int {
+            $groupId = $this->groupRepository->create($name, $scoutYearId, null, $createdByMemberId);
+            // The creator is the group's first moderator, and the flag names
+            // the login they created it with — not their membership, which
+            // another address could also reach.
+            $this->memberRepository->add($groupId, $createdByMemberId, true, null, $createdByUserAccountId);
+            $this->journalModeratorGrant($groupId, $createdByMemberId, $createdByUserAccountId);
 
-        return $groupId;
+            return $groupId;
+        };
+
+        return $this->groupRepository->transactionally($create);
     }
 
     /**
