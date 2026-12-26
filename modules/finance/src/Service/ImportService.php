@@ -404,6 +404,19 @@ class ImportService
 
         $typedAdjustments = $this->adjustTypedBalances($account->id, $bankCode, $redated);
 
+        // Nothing dated in the file, only lines the bank refused: today would
+        // be a guess, and could replace a reference already there.
+        if (
+            $balance !== null && $balance->date === null && $latestDate === null
+            && $this->checkpointRepository->hasAnyForAccount($account->id)
+        ) {
+            throw new StatementImportRefused(
+                'Ce relevé ne contient aucune opération acceptée : le solde saisi n\'aurait pas de date.'
+                . ' Laissez le champ « Solde après ce relevé » vide, ou importez un relevé avec des opérations.',
+                StatementImportRefused::REASON_UNEXPECTED_BALANCE
+            );
+        }
+
         // A balance the file states holds on its own date; a typed one, on
         // the day of the statement's last line.
         $checkpointDate = $balance !== null && $balance->date !== null

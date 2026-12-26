@@ -42,7 +42,8 @@ le solde saisi. Indiquez le solde à l'import suivant pour rattraper l'écart.
 
 L'ordre des imports ne compte pas. Un relevé plus ancien complète les soldes de
 sa période et ne change pas le solde d'aujourd'hui, que vous indiquiez son
-solde ou non.
+solde ou non. Seule exception : s'il corrige la date d'une ligne déjà présente et
+la fait passer de l'autre côté d'un solde donné par un fichier CODA.
 
 Avant le plus ancien mouvement importé, le solde reste inconnu : le site ne
 l'invente pas.

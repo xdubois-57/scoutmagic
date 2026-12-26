@@ -54,9 +54,16 @@ final class EuroAmount
         return abs($amount) > self::MAX ? null : $amount;
     }
 
-    /** The same, as a person types it: spaces between the thousands and a « € » are only presentation. */
+    /** The same, as a person types it: spaces between the thousands and a final « € » are presentation. */
     public static function parseTyped(string $raw): ?float
     {
-        return self::parse((string) preg_replace('/[\s\x{00A0}\x{202F}€]+/u', '', $raw));
+        $space = '[\s\x{00A0}\x{202F}]';
+        $raw = (string) preg_replace("/^{$space}+|{$space}*€?{$space}*$/u", '', $raw);
+        // Between groups of three only: « 1,2 3 » is a slip, not 1,23.
+        if (preg_match("/^-?\d{1,3}(?:{$space}\d{3})+(?:[.,]\d{1,2})?$/u", $raw) === 1) {
+            $raw = (string) preg_replace("/{$space}/u", '', $raw);
+        }
+
+        return self::parse($raw);
     }
 }

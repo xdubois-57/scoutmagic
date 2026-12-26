@@ -100,14 +100,29 @@ class BalanceCheckpointRepository
 
     /**
      * A typed balance is the account's one reference on its date (issue
-     * #2113): it takes the place of whatever that date held. Call it inside
-     * a transaction.
+     * #2113): it takes the place of whatever that date held. In the row
+     * already there, so that the account's first checkpoint stays the first:
+     * findTyped() reads an older opening balance from that. Call it inside a
+     * transaction.
      */
     public function replaceWithTyped(int $accountId, string $date, float $balance): void
     {
-        $this->pdo->prepare('DELETE FROM finance_balance_checkpoints WHERE account_id = ? AND checkpoint_date = ?')
-            ->execute([$accountId, $date]);
-        $this->create($accountId, $date, $balance, BalanceCheckpoint::SOURCE_TYPED);
+        $stmt = $this->pdo->prepare(
+            'SELECT MIN(id) FROM finance_balance_checkpoints WHERE account_id = ? AND checkpoint_date = ?'
+        );
+        $stmt->execute([$accountId, $date]);
+        $id = $stmt->fetchColumn();
+        if (!is_numeric($id)) {
+            $this->create($accountId, $date, $balance, BalanceCheckpoint::SOURCE_TYPED);
+
+            return;
+        }
+
+        $this->pdo->prepare(
+            'DELETE FROM finance_balance_checkpoints WHERE account_id = ? AND checkpoint_date = ? AND id <> ?'
+        )->execute([$accountId, $date, (int) $id]);
+        $this->pdo->prepare('UPDATE finance_balance_checkpoints SET balance = ?, source = ? WHERE id = ?')
+            ->execute([$balance, BalanceCheckpoint::SOURCE_TYPED, (int) $id]);
     }
 
     /** Adds $amount, negative included, to a typed balance ({@see findTyped()}). */

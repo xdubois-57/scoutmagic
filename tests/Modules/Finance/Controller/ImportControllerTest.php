@@ -412,10 +412,11 @@ class ImportControllerTest extends TestCase
     /** « 1.234 » was read 1,23 €, and « 3.060,12 » 3,06 €: a reference is never a guess. */
     public function testAnUnreadableBalanceImportsNothing(): void
     {
-        $request = new Request('POST', '/finance/import', [], [
+        $file = $this->tmpCopyOfFixture();
+        $request = new RequestWithInput('POST', '/finance/import', [], [
             '_csrf_token' => $this->csrfToken(), 'balance' => '1.234',
-        ], [], [], [
-            'statement' => ['error' => UPLOAD_ERR_OK, 'tmp_name' => $this->tmpCopyOfFixture(), 'name' => 'a.csv'],
+        ], [], [], file: [
+            'tmp_name' => $file, 'name' => 'releve.csv', 'error' => UPLOAD_ERR_OK, 'size' => filesize($file),
         ]);
 
         $this->assertStringContainsString('n\'est pas lisible', html_entity_decode(

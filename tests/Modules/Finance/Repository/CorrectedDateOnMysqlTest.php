@@ -75,7 +75,20 @@ final class CorrectedDateOnMysqlTest extends TestCase
         $this->assertSame([$opening, 1150.75], [$this->typed()[0][0], $this->typed()[1][1]]);
 
         $this->checkpoints->replaceWithTyped($this->accountId, '2026-10-02', 990.0);
-        $this->assertSame([990.0, 1150.75], array_column($this->typed(), 1));
+        $this->assertSame([[$opening, 990.0], 1150.75], [$this->typed()[0], $this->typed()[1][1]]);
+    }
+
+    /** Correcting the opening balance does not make the next one, the bank's, pass for it. */
+    public function testReplacingTheOpeningLeavesTheBanksBalanceTheBanks(): void
+    {
+        $this->checkpoint('2026-10-02', 1000.0);
+        $this->imported('bnp');
+        $this->checkpoint('2026-10-31', 1200.0);
+        $this->imported('bnp');
+
+        $this->checkpoints->replaceWithTyped($this->accountId, '2026-10-02', 990.0);
+
+        $this->assertSame([990.0], array_column($this->typed(), 1));
     }
 
     /** @return list<array{int, float}> */

@@ -4376,7 +4376,7 @@ Aucun message d'erreur ne contient de montant, d'IBAN de contrepartie ni de nom 
 - **Un solde saisi fait foi** à la date de la dernière ligne du fichier, ou de la dernière ligne ignorée faute de référence si elle est plus récente. Il prend la place du solde de référence que cette date avait déjà : réimporter le même fichier avec un autre solde est la façon de corriger un solde, il n'y a pas d'écran séparé.
 - Le contrôle d'écart compare le grand livre au solde donné, par le fichier ou à la main, et signale la différence au rapport et au journal. Rien n'est demandé à confirmer.
 - Réimporter le même fichier n'écrit pas un second point de solde.
-- **L'ordre des imports ne fausse pas le solde.** Un relevé plus ancien, avec ou sans solde, ne change pas le solde d'aujourd'hui. Avant le premier solde de référence, un solde se calcule à rebours, jusqu'au plus ancien mouvement importé ; avant lui, il reste inconnu.
+- **L'ordre des imports ne fausse pas le solde.** Un relevé plus ancien, avec ou sans solde, ne change pas le solde d'aujourd'hui — sauf s'il change la date d'une ligne déjà présente et lui fait passer un solde donné par la banque (§48.2). Avant le premier solde de référence, un solde se calcule à rebours, jusqu'au plus ancien mouvement importé ; avant lui, il reste inconnu.
 
 ### 48.5 Le rapport de fin
 

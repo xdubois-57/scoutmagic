@@ -301,16 +301,21 @@ class BalanceService
             ) ?? $first->balance;
         }
 
-        // One per date, the last written, as everywhere else.
+        // One per date, the last written, as everywhere else. A file may be
+        // dated ahead: what is after today is not a balance reached.
+        $today = date('Y-m-d');
         $ahead = [];
         foreach ($checkpoints as $checkpoint) {
-            if ($checkpoint->checkpointDate > $anchorDate) {
+            if ($checkpoint->checkpointDate > $anchorDate && $checkpoint->checkpointDate <= $today) {
                 $ahead[$checkpoint->checkpointDate] = $checkpoint->balance;
             }
         }
 
         $lowest = $balance;
         foreach ($this->movementsAfter($account->id, $anchorDate) as $transaction) {
+            if ($transaction->transactionDate > $today) {
+                continue;
+            }
             foreach ($ahead as $date => $stated) {
                 if ($date >= $transaction->transactionDate) {
                     break;

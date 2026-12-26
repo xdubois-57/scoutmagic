@@ -310,6 +310,33 @@ final class BnpStatementBalanceTest extends TestCase
         $this->assertSame(70.0, $lowest(), '90 − 20: from the typed balance, not from 1200 − 100 − 20');
     }
 
+    /** Dated ahead by the bank's file: not a balance the account has reached. */
+    public function testALowerBalanceAfterTodayIsNotTheLowestReached(): void
+    {
+        $tomorrow = new \DateTimeImmutable('tomorrow');
+        $this->import([['1', date('d/m/Y'), '-10,00']], 1000.0);
+        $this->import([['2', $tomorrow->format('d/m/Y'), '-500,00']], 500.0);
+
+        $lowest = (new BalanceService($this->checkpoints, $this->transactions))
+            ->getLowestBalanceSince($this->account, new \DateTimeImmutable('-18 months'));
+
+        $this->assertSame(1000.0, $lowest);
+    }
+
+    /** Only refused lines: the balance would have no date, and today's could be another's. */
+    public function testALaterBalanceNeedsADatedLine(): void
+    {
+        $this->import(self::RECENT, self::BALANCE_AFTER_RECENT);
+
+        try {
+            $this->import([['9', '12/11/2026', '-5,00', 'Refusé']], 5.0);
+            $this->fail('A balance without a date was taken.');
+        } catch (StatementImportRefused $e) {
+            $this->assertSame(StatementImportRefused::REASON_UNEXPECTED_BALANCE, $e->reason);
+        }
+        $this->assertCount(1, $this->checkpointsNow());
+    }
+
     /** @return list<array{string, float, string}> */
     private function checkpointsNow(): array
     {
@@ -320,7 +347,7 @@ final class BnpStatementBalanceTest extends TestCase
     }
 
     /**
-     * @param list<array{0: string, 1: string, 2: string}> $rows reference (empty for none), date, amount
+     * @param list<array{0: string, 1: string, 2: string, 3?: string}> $rows reference (empty for none), date, amount
      */
     private function import(array $rows, ?float $balance): AccountImportOutcome
     {
@@ -332,10 +359,11 @@ final class BnpStatementBalanceTest extends TestCase
             'Type de transaction', 'Contrepartie', 'Nom de la contrepartie', 'Communication', 'Détails', 'Statut',
             'Motif du refus',
         ], ';', '"', '\\');
-        foreach ($rows as [$reference, $date, $amount]) {
+        foreach ($rows as $row) {
+            [$reference, $date, $amount] = $row;
             $details = 'VIREMENT' . ($reference !== '' ? ' REFERENCE BANQUE : ' . $reference : '');
             fputcsv($handle, [
-                '2026-', $date, $date, $amount, 'EUR', self::IBAN, 'Virement', '', '', 'Test', $details, 'Accepté', '',
+                '2026-', $date, $date, $amount, 'EUR', self::IBAN, 'Virement', '', '', 'Test', $details, $row[3] ?? 'Accepté', '',
             ], ';', '"', '\\');
         }
         fclose($handle);

@@ -374,6 +374,7 @@ class PurgeOldMovementsHandlerTest extends TestCase
 
         $dates = array_column($this->checkpointRepository->findByAccountId($this->accountId), 'checkpointDate');
         $this->assertSame(['2015-10-01'], $dates);
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM finance_transactions')->fetchColumn());
     }
 
     public function testHandlePreservesBalanceContinuityAfterPurge(): void
