@@ -75,20 +75,32 @@
         </div>
 
         {% if consumer_key_validated %}
-            <p class="text-success small mb-2"><i class="bi bi-check-circle" aria-hidden="true"></i> Consumer Key validée.</p>
-            <button type="button" class="btn btn-sm btn-outline-danger" id="regenerate-consumer-key-btn" {{ has_application_credentials ? '' : 'disabled' }}>
-                Régénérer la Consumer Key
-            </button>
+            <div id="consumer-key-validated">
+                <p class="text-success small mb-2"><i class="bi bi-check-circle" aria-hidden="true"></i> Consumer Key validée.</p>
+                <button type="button" class="btn btn-sm btn-outline-danger" id="regenerate-consumer-key-btn" {{ has_application_credentials ? '' : 'disabled' }}>
+                    Régénérer la Consumer Key
+                </button>
+            </div>
         {% else %}
             <button type="button" class="btn btn-sm btn-primary" id="generate-consumer-key-btn" {{ has_application_credentials ? '' : 'disabled' }}>
                 Générer une Consumer Key
             </button>
-            <div id="consumer-key-validation" class="mt-2 {{ has_pending_consumer_key ? '' : 'd-none' }}">
+        {% endif %}
+        {# Also under a validated key: « Régénérer » shows its link here
+           (issue #2120). The link is OVH's, given once and not stored, so a
+           pending key found on a later visit has none to offer. #}
+        <div id="consumer-key-validation" class="mt-2 {{ has_pending_consumer_key ? '' : 'd-none' }}">
+            <div id="consumer-key-validation-steps" class="d-none">
                 <p class="small">Ouvrez ce lien pour confirmer les droits sur le site OVH, puis cliquez sur « J'ai validé, vérifier ».</p>
                 <p><a href="#" target="_blank" rel="noopener" id="consumer-key-validation-link">Ouvrir la page de validation OVH</a></p>
-                <button type="button" class="btn btn-sm btn-outline-primary" id="validate-consumer-key-btn">J'ai validé, vérifier</button>
             </div>
-        {% endif %}
+            <p class="small" id="consumer-key-pending">
+                Une autorisation est en attente. Si vous l'avez validée sur le site d'OVH, cliquez sur « J'ai validé,
+                vérifier ». Le lien de validation n'est affiché qu'au moment de la génération : s'il est perdu,
+                générez une nouvelle Consumer Key.
+            </p>
+            <button type="button" class="btn btn-sm btn-outline-primary" id="validate-consumer-key-btn">J'ai validé, vérifier</button>
+        </div>
         <div class="text-danger small mt-2 d-none" id="consumer-key-error" role="alert"></div>
     </div>
 

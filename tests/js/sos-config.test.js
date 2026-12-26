@@ -30,11 +30,16 @@ const PAGE_DOM = `
     <div class="text-danger small mt-2 d-none" id="ovh-credentials-error" role="alert"></div>
 
     <button type="button" id="generate-consumer-key-btn">Générer une Consumer Key</button>
+    <div id="consumer-key-validated">
+        <button type="button" id="regenerate-consumer-key-btn">Régénérer la Consumer Key</button>
+    </div>
     <div id="consumer-key-validation" class="mt-2 d-none">
-        <a href="#" id="consumer-key-validation-link"></a>
+        <div id="consumer-key-validation-steps" class="d-none">
+            <a href="#" id="consumer-key-validation-link"></a>
+        </div>
+        <p id="consumer-key-pending">Une autorisation est en attente.</p>
         <button type="button" id="validate-consumer-key-btn">J'ai validé, vérifier</button>
     </div>
-    <button type="button" id="regenerate-consumer-key-btn">Régénérer la Consumer Key</button>
     <div class="text-danger small mt-2 d-none" id="consumer-key-error" role="alert"></div>
 
     <button type="button" id="list-lines-btn">Récupérer mes lignes OVH</button>
@@ -218,6 +223,8 @@ describe('sos-config.js', () => {
             const link = document.getElementById('consumer-key-validation-link');
             expect(link.getAttribute('href')).toBe('https://eu.api.ovh.com/auth/?credentialToken=abc');
             expect(link.textContent).toBe('https://eu.api.ovh.com/auth/?credentialToken=abc');
+            expect(document.getElementById('consumer-key-validation-steps').classList.contains('d-none')).toBe(false);
+            expect(document.getElementById('consumer-key-pending').classList.contains('d-none')).toBe(true);
         });
 
         it('refuses a validation URL that is not a web link', async () => {
@@ -296,12 +303,42 @@ describe('sos-config.js', () => {
             expect(window.location.reload).not.toHaveBeenCalled();
         });
 
-        it('regenerates and reloads once confirmed', async () => {
+        it('shows the new link without reloading once a regeneration is confirmed', async () => {
+            global.fetch = mockFetch({
+                '/generate-consumer-key': {
+                    success: true,
+                    validation_url: 'https://eu.api.ovh.com/auth/?credentialToken=def',
+                },
+            });
             await boot();
 
             click('regenerate-consumer-key-btn');
-            await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+            await vi.waitFor(() => {
+                expect(document.getElementById('consumer-key-validation').classList.contains('d-none')).toBe(false);
+            });
+
             expect(lastRequest().url).toBe('/config/sos/ovh/generate-consumer-key');
+            expect(document.getElementById('consumer-key-validation-link').getAttribute('href'))
+                .toBe('https://eu.api.ovh.com/auth/?credentialToken=def');
+            expect(document.getElementById('consumer-key-validation-steps').classList.contains('d-none')).toBe(false);
+            expect(document.getElementById('consumer-key-pending').classList.contains('d-none')).toBe(true);
+            expect(document.getElementById('consumer-key-validated').classList.contains('d-none')).toBe(true);
+            expect(window.location.reload).not.toHaveBeenCalled();
+        });
+
+        it('keeps the validated state shown when a regeneration answers no web link', async () => {
+            global.fetch = mockFetch({
+                '/generate-consumer-key': { success: true, validation_url: 'javascript:alert(1)' },
+            });
+            await boot();
+
+            click('regenerate-consumer-key-btn');
+            await vi.waitFor(() => {
+                expect(document.getElementById('consumer-key-error').textContent).not.toBe('');
+            });
+
+            expect(document.getElementById('consumer-key-validated').classList.contains('d-none')).toBe(false);
+            expect(document.getElementById('consumer-key-validation').classList.contains('d-none')).toBe(true);
         });
 
         it('toasts a failed regeneration rather than opening a native alert', async () => {

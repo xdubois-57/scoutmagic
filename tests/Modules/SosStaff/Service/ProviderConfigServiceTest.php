@@ -144,6 +144,29 @@ class ProviderConfigServiceTest extends TestCase
         }
     }
 
+    /** Issue #2120: a failed regeneration leaves the approved key alone. */
+    public function testAFailedGenerationKeepsTheValidatedConsumerKey(): void
+    {
+        $this->repository->save('ovh', [
+            'application_key' => 'AK123',
+            'application_secret' => 'AS456',
+            'consumer_key' => 'APPROVED',
+            'consumer_key_validated' => true,
+        ]);
+        $service = $this->serviceWithTransport(fn() => ['status' => 200, 'body' => '{}']);
+
+        try {
+            $service->generateConsumerKey();
+            self::fail('Expected a ProviderException.');
+        } catch (ProviderException $e) {
+            self::assertStringContainsString("La réponse d'OVH est incomplète", $e->getMessage());
+        }
+
+        $credential = $service->getOvhCredential();
+        self::assertSame('APPROVED', $credential->config['consumer_key']);
+        self::assertTrue($credential->config['consumer_key_validated']);
+    }
+
     public function testValidateConsumerKeyMarksConfigValidatedOnSuccess(): void
     {
         $service = $this->serviceWithTransport(function (string $method, string $url) {

@@ -21,6 +21,7 @@ use Core\Security\CsrfGuard;
 use Core\Service\IntegerInput;
 use Modules\SosStaff\Api\PhoneLine;
 use Modules\SosStaff\Api\ProviderException;
+use Modules\SosStaff\Provider\Ovh\OvhApiException;
 use Modules\SosStaff\Service\PhoneNumber;
 use Modules\SosStaff\Service\ProviderConfigService;
 use Modules\SosStaff\Service\SosSettingsService;
@@ -136,6 +137,8 @@ class SosConfigController extends AbstractController
         try {
             $validationUrl = $this->providerConfigService->generateConsumerKey();
         } catch (ProviderException $e) {
+            $this->journalConsumerKeyFailure($e);
+
             return $this->json(['success' => false, 'error' => $e->getMessage()], 400);
         }
 
@@ -304,6 +307,30 @@ class SosConfigController extends AbstractController
         );
 
         return $this->json(['success' => true]);
+    }
+
+    /**
+     * Why OVH gave no Consumer Key, for whoever has to diagnose it (issue
+     * #2120): the HTTP status and OVH's machine code, never the body it
+     * answered with — which can quote a key, a validation link or an
+     * address. A refusal that never reached OVH (step 1 missing) is not
+     * journaled.
+     */
+    private function journalConsumerKeyFailure(ProviderException $e): void
+    {
+        $cause = $e->getPrevious();
+        if (!$cause instanceof OvhApiException) {
+            return;
+        }
+
+        $this->journalService->log(
+            'sos_staff',
+            'ovh_consumer_key_failed',
+            'warning',
+            "La génération de la Consumer Key OVH a échoué",
+            ['http_status' => $cause->httpStatus, 'ovh_error_code' => $cause->errorCode],
+            AuthSession::getUserAccountId()
+        );
     }
 
     /**
