@@ -38,6 +38,8 @@ class Firewall
     private ?string $sourceHash = null;
     /** Whether its refusal counts towards a burst: not when its signature already did. */
     private bool $isCounted = false;
+    /** Whether another site's page asked for it: then it is only a figure. */
+    private bool $isForeign = false;
 
     /** @param \Closure(): \DateTimeImmutable $clock */
     public function __construct(
@@ -86,6 +88,11 @@ class Firewall
             return;
         }
         try {
+            if ($this->isForeign) {
+                $this->ledger->recordForeign(($this->clock)());
+
+                return;
+            }
             $this->ledger->recordRefusal(
                 $this->sourceHash,
                 $csrfRefused ? FirewallRule::CsrfBurst : FirewallRule::NotFoundBurst,
@@ -116,14 +123,18 @@ class Firewall
         // Asked for by a page of ANOTHER site: whoever sits behind this
         // address did not choose it, and an image tag must not be enough to
         // get a visitor held back. A tier already reached still applies.
-        $isForeign = self::comesFromAnotherSite($request);
-        $this->isCounted = !$isForeign && !ProbePaths::isLeftover($request->getPath());
+        $this->isForeign = self::comesFromAnotherSite($request);
+        $this->isCounted = !ProbePaths::isLeftover($request->getPath());
 
         $probe = ProbePaths::match($request->getPath());
         $rules = [...($probe === null ? [] : [FirewallRule::ProbePath]), ...AttackSignatures::match($request)];
-        if ($rules !== [] && !$isForeign) {
+        if ($rules !== []) {
             $this->isCounted = false;
-            $source = $this->ledger->recordSignatures($sourceHash, $source, $rules, $probe, $mode, $now);
+            if ($this->isForeign) {
+                $this->ledger->recordForeign($now);
+            } else {
+                $source = $this->ledger->recordSignatures($sourceHash, $source, $rules, $probe, $mode, $now);
+            }
         }
 
         $tier = $source?->activeTier($now) ?? FirewallTier::None;

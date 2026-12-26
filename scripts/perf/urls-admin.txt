@@ -30,6 +30,7 @@
 /config/functions
 /config/scheduled
 /config/maintenance
+/config/maintenance/pare-feu
 /config/maintenance/mise-a-jour
 /config/maintenance/sauvegarde-manuelle
 /config/maintenance/sauvegarde-automatique

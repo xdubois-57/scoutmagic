@@ -36,7 +36,7 @@ require_once dirname(__DIR__, 3) . '/scripts/authz-support.php';
  * it is the verb that acts, and a hardened page whose form stays at
  * `admin` protects nothing.
  *
- * The six sub-pages are listed on their own, as the chantier asks: each
+ * The sub-pages are listed on their own, as the chantier asks: each
  * is a page somebody can bookmark, and each is covered by name.
  */
 final class MaintenanceRbacTest extends TestCase
@@ -44,6 +44,7 @@ final class MaintenanceRbacTest extends TestCase
     /** @var array<int, array{string, string}> */
     private const PAGES = [
         ['GET', '/config/maintenance'],
+        ['GET', '/config/maintenance/pare-feu'],
         ['GET', '/config/maintenance/mise-a-jour'],
         ['GET', '/config/maintenance/sauvegarde-manuelle'],
         ['GET', '/config/maintenance/sauvegarde-automatique'],
@@ -109,11 +110,11 @@ final class MaintenanceRbacTest extends TestCase
                 "{$route['method']} {$route['path']} is not behind the super-administrator floor"
             );
         }
-        // 21 routes before the split, plus five sub-pages.
-        $this->assertGreaterThanOrEqual(26, $found, 'The maintenance routes were not found at all.');
+        // 21 routes before the split, plus five sub-pages, plus the firewall's five.
+        $this->assertGreaterThanOrEqual(31, $found, 'The maintenance routes were not found at all.');
     }
 
-    public function testEachOfTheSixSubPagesIsRegistered(): void
+    public function testEachSubPageIsRegistered(): void
     {
         $declared = [];
         foreach (\authzCoreRoutes() as $route) {

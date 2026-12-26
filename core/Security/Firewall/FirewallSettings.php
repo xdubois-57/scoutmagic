@@ -40,7 +40,8 @@ final class FirewallSettings
         $settings->register(
             self::ALLOWLIST,
             '[]',
-            'text',
+            // Not a credential: people's addresses, which the support package must not carry.
+            'secret',
             'Adresses jamais freinées par le pare-feu',
             'Adresses et blocs d\'adresses que le pare-feu n\'examine jamais, avec une note pour mémoire.',
             null,
@@ -61,14 +62,37 @@ final class FirewallSettings
         $this->settings->setInternal(self::MODE, $mode->value);
     }
 
+    /** @param \Closure(): void $writes with those of any other table of the same connection */
+    public function transactionally(\Closure $writes): void
+    {
+        $this->settings->transactionally($writes);
+    }
+
+    /** @return list<array{range: AddressRange, note: string}> */
+    public function allowlist(): array
+    {
+        return self::decode((string) $this->settings->get(self::ALLOWLIST, null, '[]'));
+    }
+
+    /**
+     * The list as it is now, held until the caller's transaction ends: a
+     * second superadmin changing it waits, and reads this change.
+     *
+     * @return list<array{range: AddressRange, note: string}>
+     */
+    public function allowlistForUpdate(): array
+    {
+        return self::decode($this->settings->lockedValue(self::ALLOWLIST));
+    }
+
     /**
      * An entry that is not an address any more is dropped, not guessed.
      *
      * @return list<array{range: AddressRange, note: string}>
      */
-    public function allowlist(): array
+    private static function decode(string $json): array
     {
-        $decoded = json_decode((string) $this->settings->get(self::ALLOWLIST, null, '[]'), true);
+        $decoded = json_decode($json, true);
         $entries = [];
         foreach (is_array($decoded) ? $decoded : [] as $entry) {
             $range = is_array($entry) && is_string($entry['range'] ?? null)
