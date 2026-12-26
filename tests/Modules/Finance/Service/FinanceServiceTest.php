@@ -769,18 +769,39 @@ class FinanceServiceTest extends TestCase
         $this->assertNull($summary[0]['category_name']);
     }
 
-    public function testGetCategorySummarySortedByIncomeDescending(): void
+    public function testGetCategorySummarySortedByNetBalanceDescending(): void
     {
         [$accountId, $fiscalYearId] = $this->createAccountAndFiscalYear();
-        $low = $this->service->createCategory('Faibles recettes', 'Description de test');
-        $high = $this->service->createCategory('Fortes recettes', 'Description de test');
-        $this->createMovement($accountId, $fiscalYearId, 10.0, $low->id);
-        $this->createMovement($accountId, $fiscalYearId, 500.0, $high->id);
+        // Name => movements. « Gros volume » takes in the most and still
+        // ends up last: the order is the net balance's, not the income's.
+        $movements = [
+            'Gros volume' => [900.0, -1200.0],
+            'Petit déficit' => [-2.0],
+            'Équilibre B' => [40.0, -40.0],
+            'Équilibre A' => [10.0, -10.0],
+            'Camp' => [500.0],
+            'Cotisations' => [100.0],
+            'Moyen déficit' => [-50.0],
+        ];
+        foreach ($movements as $name => $amounts) {
+            $category = $this->service->createCategory($name, 'Description de test');
+            foreach ($amounts as $amount) {
+                $this->createMovement($accountId, $fiscalYearId, $amount, $category->id);
+            }
+        }
+        // Uncategorised is sorted like any other line.
+        $this->createMovement($accountId, $fiscalYearId, 60.0, null);
 
         $summary = $this->service->getCategorySummary($accountId, $fiscalYearId);
 
-        $this->assertSame($high->id, $summary[0]['category_id']);
-        $this->assertSame($low->id, $summary[1]['category_id']);
+        $this->assertSame(
+            [500.0, 100.0, 60.0, 0.0, 0.0, -2.0, -50.0, -300.0],
+            array_column($summary, 'total')
+        );
+        $this->assertSame(
+            ['Camp', 'Cotisations', null, 'Équilibre A', 'Équilibre B', 'Petit déficit', 'Moyen déficit', 'Gros volume'],
+            array_column($summary, 'category_name')
+        );
     }
 
     public function testGetCategorySummaryScopedToAccountAndFiscalYear(): void
@@ -859,6 +880,30 @@ class FinanceServiceTest extends TestCase
 
         $this->assertSame([['label' => 'Cotisations', 'net' => 200.0]], $breakdown['positive']);
         $this->assertSame([['label' => 'Matériel', 'net' => -50.0]], $breakdown['negative']);
+    }
+
+    /** Issue #2092 reorders the summary by net; the pie still names the larger incomes on a tie. */
+    public function testBuildNetCategoryBreakdownSettlesEqualNetsByIncome(): void
+    {
+        $summary = [];
+        // Alphabetical, as getCategorySummary() now hands equal nets over.
+        foreach (['Alpha' => 100.0, 'Whiskey' => 200.0, 'Xray' => 300.0, 'Yankee' => 400.0, 'Zulu' => 500.0] as $name => $in) {
+            $summary[] = ['category_id' => null, 'category_name' => $name, 'income' => $in,
+                'expense' => $in - 100.0, 'total' => 100.0];
+            $summary[] = ['category_id' => null, 'category_name' => $name . ' -', 'income' => $in,
+                'expense' => $in + 100.0, 'total' => -100.0];
+        }
+
+        $breakdown = $this->service->buildNetCategoryBreakdown($summary);
+
+        $this->assertSame(
+            ['Zulu', 'Yankee', 'Xray', 'Whiskey', 'Autres (+)'],
+            array_column($breakdown['positive'], 'label')
+        );
+        $this->assertSame(
+            ['Zulu -', 'Yankee -', 'Xray -', 'Whiskey -', 'Autres (-)'],
+            array_column($breakdown['negative'], 'label')
+        );
     }
 
     public function testBuildNetCategoryBreakdownExcludesZeroNetCategories(): void

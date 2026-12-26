@@ -239,6 +239,28 @@ class DashboardControllerTest extends TestCase
         $this->assertStringContainsString('chart-balance-line', $body);
     }
 
+    /** Issue #2092: the table and the income/expense chart share one order, by net balance. */
+    public function testTheChartListsTheCategoriesInTheTablesOrder(): void
+    {
+        $accountId = $this->createAccount();
+        $fiscalYearId = $this->fiscalYearRepository->findCurrent()->id;
+        $deficit = $this->categoryRepository->create('Gros volume');
+        $surplus = $this->categoryRepository->create('Camp');
+        foreach ([[900.0, $deficit], [-1200.0, $deficit], [500.0, $surplus], [-20.0, null]] as $i => [$amount, $id]) {
+            $this->transactionRepository->create($accountId, $fiscalYearId, 'o' . $i, '2026-10-01', 'x', $amount, $id, null, Transaction::SOURCE_MANUAL, null);
+        }
+
+        $body = $this->dashboard($accountId, $fiscalYearId);
+
+        $this->assertSame(1, preg_match('#id="finance-dashboard-data">(.*?)</script>#s', $body, $island));
+        $data = json_decode($island[1], true, 512, JSON_THROW_ON_ERROR);
+        $expected = ['Camp', 'Non catégorisé', 'Gros volume'];
+        $this->assertSame($expected, $data['categoryLabels']);
+
+        preg_match_all('#category_id=(?:\d+|none)">\s*(.*?)\s*</a>#s', $body, $rows);
+        $this->assertSame($expected, array_map('html_entity_decode', $rows[1]));
+    }
+
     public function testCategorySummaryLinksUncategorizedRowToFilteredMovementsPage(): void
     {
         $accountId = $this->createAccount();
