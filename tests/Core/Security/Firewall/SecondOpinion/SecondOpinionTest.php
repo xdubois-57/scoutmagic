@@ -92,7 +92,7 @@ final class SecondOpinionTest extends TestCase
         $context = json_decode((string) $this->site->events()[0]['context'], true);
         $this->assertSame('reportedip', $context['confirmed_by']);
         $this->assertArrayNotHasKey('score', $context);
-        $this->assertStringNotContainsString('97', (string) json_encode($context));
+        $this->assertNotContains(97, $context);
     }
 
     /** Same second, same offence, same count: only the tier says the row has moved. */

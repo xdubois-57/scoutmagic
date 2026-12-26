@@ -33,7 +33,7 @@ class CredentialRepository
 
     public function read(string $service): ?string
     {
-        return $this->select($service, '');
+        return $this->select($service, false);
     }
 
     /**
@@ -43,14 +43,12 @@ class CredentialRepository
      */
     public function readLocked(string $service): ?string
     {
-        return $this->select(
-            $service,
-            $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE'
-        );
+        return $this->select($service, $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) !== 'sqlite');
     }
 
-    private function select(string $service, string $lock): ?string
+    private function select(string $service, bool $isLocked): ?string
     {
+        $lock = $isLocked ? ' FOR UPDATE' : '';
         $stmt = $this->pdo->prepare('SELECT secret_encrypted FROM firewall_credentials WHERE service = ?' . $lock);
         $stmt->execute([$service]);
         $stored = $stmt->fetchColumn();
