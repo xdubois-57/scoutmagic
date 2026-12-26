@@ -1840,6 +1840,69 @@ class ImportServiceTest extends TestCase
         $this->assertSame(['2026-10-02'], array_column($movements, 'transactionDate'));
     }
 
+    public function testAFileSendingAMovementTooFarBackIsRefusedBeforeAnyWrite(): void
+    {
+        FinanceTestHelper::createScoutYear($this->pdo, '2024-2025', '2024-09-01', '2025-08-31');
+        $this->parserFactory->ibans = [$this->account->iban];
+        $this->parserFactory->lines = [$this->line('R1', '2026-10-02', -10.0, 'Achat')];
+        $this->import(1000.0);
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $counting = new class ($this->pdo, $encryption) extends TransactionRepository {
+            public int $inserted = 0;
+
+            public function insertOrSkip(
+                int $accountId,
+                int $fiscalYearId,
+                string $bankReference,
+                string $transactionDate,
+                string $label,
+                float $amount,
+                ?int $categoryId,
+                ?string $counterpartyName = null,
+                ?string $counterpartyAccount = null,
+                ?string $extraDetails = null,
+                ?string $structuredCommunication = null
+            ): ?KnownMovement {
+                $this->inserted++;
+
+                return parent::insertOrSkip(...func_get_args());
+            }
+        };
+        $this->transactionRepository = $counting;
+        $this->service = ($this->makeService)(FinanceTestHelper::allocationService($this->pdo, $encryption));
+
+        $this->parserFactory->lines = [
+            $this->line('R2', '2026-10-03', 5.0, 'Nouvelle'),
+            $this->line('R1', '2025-03-15', -10.0, 'Achat'),
+        ];
+        try {
+            $this->import(null);
+            $this->fail('The file must be refused.');
+        } catch (StatementImportRefused $e) {
+            $this->assertSame(StatementImportRefused::REASON_DATE_MOVED_TOO_FAR_BACK, $e->reason);
+        }
+
+        $this->assertSame(0, $counting->inserted);
+    }
+
+    /** The purge goes by fiscal year, and a year chosen by hand does not follow the date. */
+    public function testALineWhoseYearWasSetByHandTakesAnOldDateAndKeepsItsYear(): void
+    {
+        FinanceTestHelper::createScoutYear($this->pdo, '2024-2025', '2024-09-01', '2025-08-31');
+        $previousYear = FinanceTestHelper::createScoutYear($this->pdo, '2025-2026', '2025-09-01', '2026-08-31');
+        $this->parserFactory->ibans = [$this->account->iban];
+        $this->parserFactory->lines = [$this->line('R1', '2026-10-02', -10.0, 'Camp')];
+        $this->import(1000.0);
+        $id = $this->transactionRepository->findByAccountId($this->account->id)[0]->id;
+        $this->transactionRepository->updateEditableFields($id, null, null, $previousYear);
+
+        $this->parserFactory->lines = [$this->line('R1', '2025-03-15', -10.0, 'Camp')];
+
+        $this->assertSame(1, $this->import(null)->accounts[0]->linesRedated);
+        $movement = $this->transactionRepository->findById($id);
+        $this->assertSame(['2025-03-15', $previousYear], [$movement?->transactionDate, $movement?->fiscalYearId]);
+    }
+
     public function testAKnownLineMovedIntoThePreviousYearIsAcceptedAndJournaledLineByLine(): void
     {
         FinanceTestHelper::createScoutYear($this->pdo, '2025-2026', '2025-09-01', '2026-08-31');
