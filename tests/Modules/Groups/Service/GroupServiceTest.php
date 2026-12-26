@@ -214,4 +214,32 @@ class GroupServiceTest extends TestCase
 
         $this->assertFalse($this->memberRepo->find($this->groupId, 8)?->isModerator);
     }
+
+    /** A row added then removed between the two looks: the grant is still written. */
+    public function testAGrantIsNotLostToARowThatCameAndWent(): void
+    {
+        $members = new class ($this->pdo) extends GroupMemberRepository {
+            private bool $raced = false;
+
+            public function add(
+                int $groupId,
+                int $memberId,
+                bool $isModerator = false,
+                ?int $invitedByMemberId = null,
+                ?int $moderatorUserAccountId = null
+            ): bool {
+                if (!$this->raced) {
+                    $this->raced = true;
+
+                    return false;
+                }
+
+                return parent::add($groupId, $memberId, $isModerator, $invitedByMemberId, $moderatorUserAccountId);
+            }
+        };
+
+        $members->setModerator($this->groupId, 9, true, 3, 900);
+
+        $this->assertSame(900, $members->find($this->groupId, 9)?->moderatorUserAccountId);
+    }
 }

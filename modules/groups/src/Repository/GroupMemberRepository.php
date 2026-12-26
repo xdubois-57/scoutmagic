@@ -237,10 +237,14 @@ class GroupMemberRepository
             $moderatorUserAccountId,
             $whileLocked
         ): bool {
-            if (
-                $this->findLocked($groupId, $memberId) !== null
-                || !$this->add($groupId, $memberId, $isModerator, $grantedByMemberId, $moderatorUserAccountId)
-            ) {
+            $inserted = $this->insertUnlessPresent(
+                $groupId,
+                $memberId,
+                $isModerator,
+                $grantedByMemberId,
+                $moderatorUserAccountId
+            );
+            if (!$inserted) {
                 $stmt = $this->pdo->prepare(
                     'UPDATE discussion_group_members SET is_moderator = ?, moderator_user_account_id = ?
                      WHERE group_id = ? AND member_id = ?'
@@ -260,6 +264,34 @@ class GroupMemberRepository
         };
 
         return TransactionScope::run($this->pdo, $write);
+    }
+
+    /**
+     * Leaves the member's row locked, whether it was there or is written
+     * here. A row another request adds and removes in between is looked for
+     * again: without that, the update would change nothing and the grant
+     * would be written down all the same (possible under READ COMMITTED,
+     * which locks no gap).
+     *
+     * @return bool true when the row was inserted here, as asked
+     */
+    private function insertUnlessPresent(
+        int $groupId,
+        int $memberId,
+        bool $isModerator,
+        ?int $grantedByMemberId,
+        ?int $moderatorUserAccountId
+    ): bool {
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            if ($this->findLocked($groupId, $memberId) !== null) {
+                return false;
+            }
+            if ($this->add($groupId, $memberId, $isModerator, $grantedByMemberId, $moderatorUserAccountId)) {
+                return true;
+            }
+        }
+
+        throw new \RuntimeException('The membership kept changing while the moderator grant was written.');
     }
 
     /**
