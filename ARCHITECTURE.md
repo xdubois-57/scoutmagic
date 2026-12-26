@@ -6543,11 +6543,13 @@ asks for the `xn--` form (finding C6).
 **One resolver, on all three lanes, applied after the filtering** (D1).
 `MailTransportChain::preferred()` calls `DomainPreferences::route()` on
 every lane, once `candidates()` has screened it — enabled, configured,
-quota and reserve, then the breaker with its last-candidate rule (D15).
-An exception therefore reorders a vetted list and nothing else: it never
-brings back a relay any of those dropped, a relay it names that is not a
-candidate changes nothing, and a list of one candidate is never
-reordered, so the last candidate stays the last candidate. The three
+quota and reserve, then the breaker with its one-candidate rule (D15:
+the local send if the lane still has it, wherever it stands, otherwise
+the last entry — issue #2117). An exception therefore reorders a vetted
+list and nothing else: it never brings back a relay any of those
+dropped, a relay it names that is not a candidate changes nothing, and a
+list of one candidate is never reordered, so the candidate D15 kept
+stays the one tried. The three
 states of `candidates()` (`null`, `[]`, a list), the suspension and the
 capture all come first and are untouched. The rules are read at most once
 a minute per process (`DomainPreferences::CACHE_SECONDS`), so a mailing
