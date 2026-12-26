@@ -71,7 +71,7 @@ final class ProofOfWorkTest extends TestCase
             'salt' => rtrim($a['salt'], '&'),
         ] + $a];
         yield 'a puzzle of one\'s own' => [static fn(array $a): array => [
-            'salt' => $a['salt'], 'number' => 1, 'challenge' => hash('sha256', $a['salt'] . 1),
+            'number' => $a['number'] + 1, 'challenge' => hash('sha256', $a['salt'] . ($a['number'] + 1)),
         ] + $a];
         yield 'no signature' => [static function (array $a): array {
             unset($a['signature']);

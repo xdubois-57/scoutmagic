@@ -23,7 +23,11 @@ final class AddressRange
     ) {
     }
 
-    /** Null for anything that is not an address or a block. Host bits are dropped, not refused. */
+    /**
+     * Null for anything that is not an address or a block. Host bits are
+     * dropped, not refused. `::ffff:192.0.2.0/120` is `192.0.2.0/24`; a block
+     * that reaches past the IPv4 addresses written that way is refused.
+     */
     public static function parse(string $text): ?self
     {
         $parts = explode('/', trim($text));
@@ -37,10 +41,12 @@ final class AddressRange
         $bits = strlen($packed) * 8;
         $prefix = $bits;
         if (isset($parts[1])) {
-            if (preg_match('/^\d{1,3}$/D', $parts[1]) !== 1 || (int) $parts[1] > $bits) {
+            // Written for the 128 bits of the IPv6 form it was typed in.
+            $offset = $bits === 32 && str_contains($parts[0], ':') ? 96 : 0;
+            $prefix = (int) $parts[1] - $offset;
+            if (preg_match('/^\d{1,3}$/D', $parts[1]) !== 1 || $prefix < 0 || $prefix > $bits) {
                 return null;
             }
-            $prefix = (int) $parts[1];
         }
 
         return new self(self::mask($packed, $prefix), $prefix);

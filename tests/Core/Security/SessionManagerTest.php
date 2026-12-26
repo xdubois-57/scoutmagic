@@ -42,6 +42,20 @@ class SessionManagerTest extends TestCase
         $this->assertTrue(SessionManager::isActive());
     }
 
+    public function testOnlyACookieThatNamesASessionMayHoldOne(): void
+    {
+        @SessionManager::start();
+        $id = (string) session_id();
+        session_write_close();
+
+        $this->assertTrue(SessionManager::mayHold($id));
+        $this->assertFalse(SessionManager::mayHold(str_repeat('0', 32)));
+        $this->assertFalse(SessionManager::mayHold(''));
+        $this->assertFalse(SessionManager::mayHold('../sessions/sess_' . $id));
+
+        session_start();
+    }
+
     public function testStartDoesNotRestartActiveSession(): void
     {
         @SessionManager::start();

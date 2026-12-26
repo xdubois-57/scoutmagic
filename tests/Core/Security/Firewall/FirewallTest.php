@@ -17,6 +17,7 @@ use Core\Security\Firewall\FirewallTier;
 use Core\Security\Firewall\SourceLedger;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 
@@ -438,9 +439,29 @@ final class FirewallTest extends TestCase
         $this->assertTrue(self::isCheck($this->site->send('/')), 'a tier already reached still applies');
     }
 
-    public function testTheOldWordPressPhotosAreNotABurst(): void
+    /** Over plain http:// a browser sends no Sec-Fetch-Site. */
+    public function testWithoutFetchMetadataThePageItComesFromIsRead(): void
     {
-        $this->refuse(SourceLedger::NOT_FOUND_BURST, '/wp-content/uploads/2014/05/camp.jpg');
+        foreach ([
+            ['HTTP_REFERER' => 'http://ailleurs.example/page'],
+            ['HTTP_ORIGIN' => 'http://ailleurs.example'],
+        ] as $headers) {
+            $this->site->server = ['HTTP_HOST' => 'unite.example:8080'] + $headers;
+            $this->assertNull($this->site->scan());
+            $this->refuse(SourceLedger::NOT_FOUND_BURST, '/absent');
+            $this->assertNull($this->site->source());
+        }
+
+        $this->site->server = ['HTTP_HOST' => 'unite.example:8080', 'HTTP_REFERER' => 'http://Unite.example:8080/'];
+        $this->assertTrue(self::isCheck($this->site->scan()), 'its own pages are not another site');
+    }
+
+    #[TestWith(['/wp-content/uploads/2014/05/camp.jpg'])]
+    #[TestWith(['/%77p-content/uploads/2014/05/camp.jpg'])]
+    #[TestWith(['/blog//wp-content/uploads/2014/05/camp.jpg'])]
+    public function testTheOldWordPressPhotosAreNotABurst(string $path): void
+    {
+        $this->refuse(SourceLedger::NOT_FOUND_BURST, $path);
         $this->assertNull($this->site->source());
     }
 
@@ -545,6 +566,23 @@ final class FirewallTest extends TestCase
                 $this->assertNull($firewall->intercept($this->site->request('/.env'), false));
                 $firewall->recordOutcome(true, false);
             }
+        } finally {
+            ini_set('error_log', (string) $log);
+        }
+
+        $this->assertSame(['waf_failure'], array_column($this->site->events(), 'event_type'));
+    }
+
+    /** The hour is given back when the line could not be written. */
+    public function testAFailureTheJournalMissedIsSaidByTheNextOne(): void
+    {
+        $this->pdo->exec('DROP TABLE firewall_sources');
+        $this->pdo->exec('ALTER TABLE event_log RENAME TO event_log_away');
+        $log = ini_set('error_log', '/dev/null');
+        try {
+            $this->assertNull($this->site->send('/'));
+            $this->pdo->exec('ALTER TABLE event_log_away RENAME TO event_log');
+            $this->assertNull($this->site->send('/'));
         } finally {
             ini_set('error_log', (string) $log);
         }

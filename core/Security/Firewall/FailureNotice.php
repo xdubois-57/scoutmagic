@@ -46,10 +46,24 @@ final class FailureNotice
         error_log('ScoutMagic firewall let a request through: ' . $e::class . ' in '
             . basename($e->getFile()) . ':' . $e->getLine());
         try {
-            if (time() - (int) $this->settings->get(self::LAST_AT, null, 0) < self::INTERVAL_SECONDS) {
+            $last = (string) $this->settings->get(self::LAST_AT, null, '0');
+            $now = (string) time();
+            // Of the requests failing together, the one that moves the date writes the line.
+            if ((int) $now - (int) $last < self::INTERVAL_SECONDS
+                || !$this->settings->replaceIfUnchanged(self::LAST_AT, $last, $now)
+            ) {
                 return;
             }
-            $this->settings->setInternal(self::LAST_AT, (string) time());
+            $this->write($journal, $e, $last, $now);
+        } catch (\Throwable) {
+            // The database itself is down; error_log() above is what is left.
+        }
+    }
+
+    /** A line that could not be written gives its hour back: the next failure tries again. */
+    private function write(JournalService $journal, \Throwable $e, string $last, string $now): void
+    {
+        try {
             $journal->logWithoutClient(
                 'core',
                 'waf_failure',
@@ -57,8 +71,10 @@ final class FailureNotice
                 'Pare-feu en panne : les requêtes passent sans être examinées',
                 ['exception' => $e::class]
             );
-        } catch (\Throwable) {
-            // The database itself is down; error_log() above is what is left.
+        } catch (\Throwable $failure) {
+            $this->settings->replaceIfUnchanged(self::LAST_AT, $now, $last);
+
+            throw $failure;
         }
     }
 }

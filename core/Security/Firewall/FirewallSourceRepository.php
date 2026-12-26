@@ -47,21 +47,23 @@ class FirewallSourceRepository
         \DateTimeImmutable $windowStart,
         \DateTimeImmutable $expiresAt
     ): void {
-        $this->ensureRow($sourceHash, $expiresAt);
-        $this->pdo->prepare(
+        $this->updateRow(
+            $sourceHash,
+            $expiresAt,
             'UPDATE firewall_sources SET
                 score = CASE WHEN score_since IS NULL OR score_since <= ? THEN ? ELSE score + ? END,
                 score_since = CASE WHEN score_since IS NULL OR score_since <= ? THEN ? ELSE score_since END,
                 last_hit_at = ?,
                 expires_at = CASE WHEN expires_at < ? THEN ? ELSE expires_at END
-             WHERE source_hash = ?'
-        )->execute([
-            $windowStart->format(self::FORMAT), $points, $points,
-            $windowStart->format(self::FORMAT), $now->format(self::FORMAT),
-            $now->format(self::FORMAT),
-            $expiresAt->format(self::FORMAT), $expiresAt->format(self::FORMAT),
-            $sourceHash,
-        ]);
+             WHERE source_hash = ?',
+            [
+                $windowStart->format(self::FORMAT), $points, $points,
+                $windowStart->format(self::FORMAT), $now->format(self::FORMAT),
+                $now->format(self::FORMAT),
+                $expiresAt->format(self::FORMAT), $expiresAt->format(self::FORMAT),
+                $sourceHash,
+            ]
+        );
     }
 
     /** Counts one refused answer — a 404, or a CSRF refusal — in the current burst window. */
@@ -72,22 +74,24 @@ class FirewallSourceRepository
         \DateTimeImmutable $windowStart,
         \DateTimeImmutable $expiresAt
     ): void {
-        $this->ensureRow($sourceHash, $expiresAt);
         $start = $windowStart->format(self::FORMAT);
-        $this->pdo->prepare(
+        $this->updateRow(
+            $sourceHash,
+            $expiresAt,
             'UPDATE firewall_sources SET
                 not_found_count = CASE WHEN burst_since IS NULL OR burst_since <= ? THEN ? ELSE not_found_count + ? END,
                 csrf_count = CASE WHEN burst_since IS NULL OR burst_since <= ? THEN ? ELSE csrf_count + ? END,
                 burst_since = CASE WHEN burst_since IS NULL OR burst_since <= ? THEN ? ELSE burst_since END,
                 expires_at = CASE WHEN expires_at < ? THEN ? ELSE expires_at END
-             WHERE source_hash = ?'
-        )->execute([
-            $start, $notFound = $rule === FirewallRule::NotFoundBurst ? 1 : 0, $notFound,
-            $start, $csrf = $rule === FirewallRule::CsrfBurst ? 1 : 0, $csrf,
-            $start, $now->format(self::FORMAT),
-            $expiresAt->format(self::FORMAT), $expiresAt->format(self::FORMAT),
-            $sourceHash,
-        ]);
+             WHERE source_hash = ?',
+            [
+                $start, $notFound = $rule === FirewallRule::NotFoundBurst ? 1 : 0, $notFound,
+                $start, $csrf = $rule === FirewallRule::CsrfBurst ? 1 : 0, $csrf,
+                $start, $now->format(self::FORMAT),
+                $expiresAt->format(self::FORMAT), $expiresAt->format(self::FORMAT),
+                $sourceHash,
+            ]
+        );
     }
 
     /**
@@ -168,10 +172,10 @@ class FirewallSourceRepository
     /** What was only observed is not held against anybody (FirewallModeSwitch). The figures stay. */
     public function forgetOffences(): void
     {
-        $this->pdo->exec(
+        $this->pdo->prepare(
             'UPDATE firewall_sources SET tier = 0, tier_until = NULL, score = 0, not_found_count = 0, csrf_count = 0,
                 offence_count = 0, last_offence_at = NULL'
-        );
+        )->execute();
     }
 
     /** @return list<FirewallSource> the sources held back now, the longest first */
@@ -179,9 +183,11 @@ class FirewallSourceRepository
     {
         $stmt = $this->pdo->prepare(
             'SELECT * FROM firewall_sources WHERE tier_until > ? AND tier <> 0
-             ORDER BY tier DESC, tier_until DESC, source_hash LIMIT ' . max(1, $limit)
+             ORDER BY tier DESC, tier_until DESC, source_hash LIMIT ?'
         );
-        $stmt->execute([$now->format(self::FORMAT)]);
+        $stmt->bindValue(1, $now->format(self::FORMAT));
+        $stmt->bindValue(2, max(1, $limit), \PDO::PARAM_INT);
+        $stmt->execute();
 
         return array_map(self::hydrate(...), array_values($stmt->fetchAll(\PDO::FETCH_ASSOC)));
     }
@@ -209,6 +215,29 @@ class FirewallSourceRepository
         $stmt->execute([$now->format(self::FORMAT)]);
 
         return $stmt->rowCount();
+    }
+
+    /**
+     * Every update that comes here changes its row, so none changed means the
+     * hourly purge took it between the two statements: then once more.
+     *
+     * @param literal-string $sql
+     * @param list<int|string> $parameters
+     */
+    private function updateRow(
+        string $sourceHash,
+        \DateTimeImmutable $expiresAt,
+        string $sql,
+        array $parameters
+    ): void {
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $this->ensureRow($sourceHash, $expiresAt);
+            $stmt = $this->pdo->prepare($sql);
+            $stmt->execute($parameters);
+            if ($stmt->rowCount() > 0) {
+                return;
+            }
+        }
     }
 
     /** Two first requests at once: the second INSERT meets the key, and the row is there. */

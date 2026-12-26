@@ -39,15 +39,7 @@ final class PurgeFirewallHandlerTest extends TestCase
         $counters->increment('old', $now->modify('-63 days'));
         $counters->increment('live', $now->modify('-61 days'));
 
-        (new PurgeFirewallHandler())->handle([], new TaskContext(
-            Connection::withPdo($pdo),
-            $encryption,
-            $this->createStub(MailService::class),
-            new JournalService(new JournalRepository($pdo)),
-            new SettingService(new SettingRepository($pdo)),
-            new UserAccountRepository($pdo, $encryption),
-            sys_get_temp_dir()
-        ));
+        self::purge($pdo, $encryption, $this->createStub(MailService::class));
 
         foreach ([
             'SELECT source_hash FROM firewall_sources',
@@ -60,5 +52,36 @@ final class PurgeFirewallHandlerTest extends TestCase
             ->fetchAll(\PDO::FETCH_COLUMN);
         $this->assertCount(1, $next);
         $this->assertGreaterThan(time() + 3000, strtotime((string) $next[0]));
+    }
+
+    public function testItComesBackEvenAfterAFailure(): void
+    {
+        $pdo = DatabaseTestHelper::createTestDatabase();
+        $pdo->exec('DROP TABLE firewall_used_puzzles');
+        try {
+            self::purge(
+                $pdo,
+                new EncryptionService(str_repeat('a', 32), str_repeat('b', 32)),
+                $this->createStub(MailService::class)
+            );
+            $this->fail('the scheduler must see the failure');
+        } catch (\PDOException) {
+            $stmt = $pdo->prepare("SELECT COUNT(*) FROM scheduled_actions WHERE task_key = 'purge_firewall'");
+            $stmt->execute();
+            $this->assertSame(1, (int) $stmt->fetchColumn());
+        }
+    }
+
+    private static function purge(\PDO $pdo, EncryptionService $encryption, MailService $mail): void
+    {
+        (new PurgeFirewallHandler())->handle([], new TaskContext(
+            Connection::withPdo($pdo),
+            $encryption,
+            $mail,
+            new JournalService(new JournalRepository($pdo)),
+            new SettingService(new SettingRepository($pdo)),
+            new UserAccountRepository($pdo, $encryption),
+            sys_get_temp_dir()
+        ));
     }
 }

@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Security\Firewall\Task;
 
+use Core\Scheduler\RecurringRun;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -33,13 +34,25 @@ class PurgeFirewallHandler implements TaskHandlerInterface
 
     public function handle(array $payload, TaskContext $context): void
     {
-        $pdo = $context->connection->getPdo();
+        RecurringRun::run(
+            $context,
+            'core',
+            self::TASK_KEY,
+            static function () use ($context): void {
+                self::purge($context->connection->getPdo());
+            },
+            static function () use ($context): void {
+                (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))
+                    ->rearmAfter('core', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
+            }
+        );
+    }
+
+    private static function purge(\PDO $pdo): void
+    {
         $now = new \DateTimeImmutable();
         (new FirewallSourceRepository($pdo))->deleteExpired($now);
         (new UsedPuzzleRepository($pdo))->deleteExpired($now);
         (new FirewallCounterRepository($pdo))->deleteBefore($now->modify('-' . self::COUNTER_RETENTION_DAYS . ' days'));
-
-        (new SchedulerService(new SchedulerRepository($pdo)))
-            ->rearmAfter('core', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
     }
 }

@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Core\Security\Firewall;
 
+use Core\Journal\JournalRepository;
+use Core\Journal\JournalService;
 use Core\Security\Firewall\FirewallCounterRepository;
+use Core\Security\Firewall\FirewallMode;
 use Core\Security\Firewall\FirewallRule;
 use Core\Security\Firewall\FirewallSourceRepository;
 use Core\Security\Firewall\FirewallTier;
+use Core\Security\Firewall\SourceLedger;
 use Core\Security\Firewall\UsedPuzzleRepository;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
@@ -85,6 +89,53 @@ final class FirewallStorageOnMysqlTest extends TestCase
         $this->assertNotNull($again);
         $this->assertTrue($record($again, 2, $now->modify('+1 hour')));
         $this->assertSame(FirewallTier::OneHour, $sources->find(self::SOURCE)?->tier);
+    }
+
+    /** The hourly purge between the look and the update: the detection is not lost. */
+    public function testARowPurgedMeanwhileIsWrittenAgain(): void
+    {
+        $pdo = new CountingPdo($this->productionEngine());
+        $purges = 0;
+        $pdo->meanwhile = static function (string $sql, \PDO $inner) use (&$purges): void {
+            if ($purges === 0 && str_starts_with($sql, 'UPDATE')) {
+                $purges++;
+                $inner->prepare('DELETE FROM firewall_sources')->execute();
+            }
+        };
+        $sources = new FirewallSourceRepository($pdo);
+        $now = new \DateTimeImmutable('2027-01-10 12:00:00');
+        $sources->addScore(self::SOURCE, 5, $now, $now->modify('-10 minutes'), $now->modify('+1 day'));
+
+        $this->assertSame(1, $purges);
+        $this->assertSame(5, $sources->find(self::SOURCE)?->score);
+    }
+
+    /** Two answers see the threshold reached: one offence, and one burst in the figures. */
+    public function testABurstSeenByTwoRequestsIsCountedOnce(): void
+    {
+        $inner = $this->productionEngine();
+        $pdo = new CountingPdo($inner);
+        $journal = new JournalService(new JournalRepository($inner));
+        $ledger = static fn(\PDO $on): SourceLedger
+            => new SourceLedger(new FirewallSourceRepository($on), new FirewallCounterRepository($on), $journal);
+        $now = new \DateTimeImmutable('2027-01-10 12:00:00');
+        for ($i = 1; $i < SourceLedger::CSRF_BURST; $i++) {
+            $ledger($inner)->recordRefusal(self::SOURCE, FirewallRule::CsrfBurst, FirewallMode::Active, $now);
+        }
+        $pdo->meanwhile = static function (string $sql) use ($pdo, $ledger, $inner, $now): void {
+            if (str_contains($sql, 'SET
+                tier = ?')) {
+                $pdo->meanwhile = null;
+                $ledger($inner)->recordRefusal(self::SOURCE, FirewallRule::CsrfBurst, FirewallMode::Active, $now);
+            }
+        };
+        $ledger($pdo)->recordRefusal(self::SOURCE, FirewallRule::CsrfBurst, FirewallMode::Active, $now);
+
+        $this->assertNull($pdo->meanwhile);
+        $this->assertSame(1, (new FirewallSourceRepository($inner))->find(self::SOURCE)?->offenceCount);
+        $stmt = $inner->prepare('SELECT SUM(total) FROM firewall_daily_counts WHERE counter = ?');
+        $stmt->execute([FirewallRule::CsrfBurst->counter()]);
+        $this->assertSame(1, (int) $stmt->fetchColumn());
     }
 
     public function testOneRequestAnHourMayWriteTheJournalLine(): void

@@ -9,6 +9,8 @@ final class CountingPdo extends \PDO
 {
     /** @var list<string> */
     public array $statements = [];
+    /** Called before each statement is prepared: what another request does meanwhile. */
+    public ?\Closure $meanwhile = null;
 
     public function __construct(private \PDO $inner)
     {
@@ -17,6 +19,9 @@ final class CountingPdo extends \PDO
     public function prepare(string $query, array $options = []): \PDOStatement|false
     {
         $this->statements[] = $query;
+        if ($this->meanwhile !== null) {
+            ($this->meanwhile)($query, $this->inner);
+        }
 
         return $this->inner->prepare($query, $options);
     }

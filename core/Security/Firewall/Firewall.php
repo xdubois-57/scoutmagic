@@ -116,7 +116,7 @@ class Firewall
         // Asked for by a page of ANOTHER site: whoever sits behind this
         // address did not choose it, and an image tag must not be enough to
         // get a visitor held back. A tier already reached still applies.
-        $isForeign = $request->getServer('HTTP_SEC_FETCH_SITE') === 'cross-site';
+        $isForeign = self::comesFromAnotherSite($request);
         $this->isCounted = !$isForeign && !ProbePaths::isLeftover($request->getPath());
 
         $probe = ProbePaths::match($request->getPath());
@@ -174,6 +174,29 @@ class Firewall
                     $this->ledger->checkFailed($source, $mode, $now)?->tierUntil
                 );
         }
+    }
+
+    /**
+     * A browser says it in `Sec-Fetch-Site`, except over the plain `http://`
+     * some installations tolerate, and before 2023 on an iPhone: there the
+     * page it names in `Origin` or `Referer` is read instead. A page can hide
+     * those too; what is left is a limit (SECURITY.md § 42).
+     */
+    private static function comesFromAnotherSite(Request $request): bool
+    {
+        $site = (string) $request->getServer('HTTP_SEC_FETCH_SITE', '');
+        if ($site !== '') {
+            return $site === 'cross-site';
+        }
+        $host = parse_url('http://' . $request->getServer('HTTP_HOST', ''), PHP_URL_HOST);
+        foreach (['HTTP_ORIGIN', 'HTTP_REFERER'] as $header) {
+            $from = parse_url((string) $request->getServer($header, ''), PHP_URL_HOST);
+            if (is_string($from) && is_string($host) && strcasecmp($from, $host) !== 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function sendBack(Request $request): Response

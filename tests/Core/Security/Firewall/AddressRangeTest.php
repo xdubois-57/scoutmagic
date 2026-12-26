@@ -29,6 +29,8 @@ final class AddressRangeTest extends TestCase
         yield 'an IPv6 block' => ['2001:db8:a::/47', '2001:db8:b:ffff::1', true];
         yield 'past the IPv6 block' => ['2001:db8:a::/47', '2001:db8:c::1', false];
         yield 'IPv4 inside IPv6' => ['192.0.2.0/24', '::ffff:192.0.2.9', true];
+        yield 'an IPv4 block inside IPv6' => ['::ffff:192.0.2.0/120', '192.0.2.200', true];
+        yield 'past it' => ['::ffff:192.0.2.0/120', '192.0.3.1', false];
         yield 'one family against the other' => ['0.0.0.0/0', '2001:db8::1', false];
         yield 'not an address' => ['192.0.2.0/24', 'unknown', false];
     }
@@ -44,6 +46,7 @@ final class AddressRangeTest extends TestCase
         foreach ([
             '', 'exemple', '192.0.2', '192.0.2.0/33', '192.0.2.0/', '192.0.2.0/-1', '192.0.2.0/8/8',
             "192.0.2.0/24\n1", '2001:db8::/129', '192.0.2.1-192.0.2.9', '192.0.2.0/255.255.255.0',
+            '::ffff:192.0.2.0/95', '::ffff:192.0.2.0/129',
         ] as $text) {
             $this->assertNull(AddressRange::parse($text), $text);
         }
@@ -52,6 +55,7 @@ final class AddressRangeTest extends TestCase
     public function testItIsWrittenInOneWay(): void
     {
         $this->assertSame('198.51.100.0/24', AddressRange::parse(' 198.51.100.77/24 ')?->toString());
+        $this->assertSame('192.0.2.0/24', AddressRange::parse('::ffff:192.0.2.0/120')?->toString());
         $this->assertSame('192.0.2.7', AddressRange::parse('192.0.2.7/32')?->toString());
         $this->assertSame('2001:db8::/48', AddressRange::parse('2001:0DB8:0:0::9/48')?->toString());
         $this->assertTrue(AddressRange::parse('2001:db8::')?->isIpv6());

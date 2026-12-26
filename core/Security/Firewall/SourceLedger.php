@@ -86,7 +86,9 @@ final class SourceLedger
             return $source;
         }
 
-        return $this->offend($source, $rules[0], $detail, $mode, $now);
+        $this->offend($source, $rules[0], $detail, $mode, $now);
+
+        return $this->sources->find($sourceHash);
     }
 
     /** A 404 on an address the site does not have, or a refused CSRF token. */
@@ -110,9 +112,12 @@ final class SourceLedger
         $reached = $rule === FirewallRule::CsrfBurst
             ? $source->csrfCount >= self::CSRF_BURST
             : $source->notFoundCount >= self::NOT_FOUND_BURST;
-        if ($reached && $this->startsASeries($source, $now)) {
+        // Of the requests that saw the threshold reached, one makes the offence.
+        if ($reached
+            && $this->startsASeries($source, $now)
+            && $this->offend($source, $rule, null, $mode, $now)
+        ) {
             $this->counters->increment($rule->counter(), $now);
-            $this->offend($source, $rule, null, $mode, $now);
         }
     }
 
@@ -128,7 +133,9 @@ final class SourceLedger
     {
         $this->counters->increment(FirewallCounterRepository::CHECKS_FAILED, $now);
 
-        return $this->offend($source, FirewallRule::CheckFailed, null, $mode, $now);
+        $this->offend($source, FirewallRule::CheckFailed, null, $mode, $now);
+
+        return $this->sources->find($source->sourceHash);
     }
 
     /** « Lever le blocage »: the tier and the offences are forgotten. */
@@ -148,20 +155,22 @@ final class SourceLedger
             || $source->lastOffenceAt <= $now->modify('-' . self::SERIES_GAP_MINUTES . ' minutes');
     }
 
+    /** False when another request of the same burst already recorded it. */
     private function offend(
         FirewallSource $source,
         FirewallRule $rule,
         ?string $detail,
         FirewallMode $mode,
         \DateTimeImmutable $now
-    ): ?FirewallSource {
+    ): bool {
         $number = $source->offencesInMemory($now) + 1;
         $tier = FirewallTier::forOffence($number);
-        if ($this->sources->recordOffence($source, $number, $tier, $rule, $detail, $now)) {
-            $this->journalOffence($source->sourceHash, $rule, $detail, $tier, $mode, $now);
+        if (!$this->sources->recordOffence($source, $number, $tier, $rule, $detail, $now)) {
+            return false;
         }
+        $this->journalOffence($source->sourceHash, $rule, $detail, $tier, $mode, $now);
 
-        return $this->sources->find($source->sourceHash);
+        return true;
     }
 
     private function journalOffence(

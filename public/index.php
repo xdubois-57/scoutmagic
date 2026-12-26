@@ -275,13 +275,15 @@ $isSetupRoute = str_starts_with($request->getPath(), '/setup');
 // machine endpoint called without a session cookie (issue #1537), which
 // would only leave one more empty file in storage/temp/sessions.
 //
-// A request with no session cookie has nothing to read back, so on an
+// A request whose cookie names no session has nothing to read back, so on an
 // initialised site its session waits for the application firewall's verdict
 // (#2108, below): a source held back gets neither a session nor a cookie.
 $opensSession = ($isInitialized || $isSetupRoute)
     && !\Core\Security\SessionlessRequest::applies($request->getPath(), $_COOKIE);
 $sessionAwaitsFirewall = $opensSession && $isInitialized
-    && !isset($_COOKIE[\Core\Security\SessionlessRequest::COOKIE_NAME]);
+    && !SessionManager::mayHold((string) (is_string($_COOKIE[\Core\Security\SessionlessRequest::COOKIE_NAME] ?? null)
+        ? $_COOKIE[\Core\Security\SessionlessRequest::COOKIE_NAME]
+        : ''));
 if ($opensSession && !$sessionAwaitsFirewall) {
     \Core\Debug\RequestTimeline::mark('session_start_begin');
     SessionManager::start();
@@ -715,8 +717,7 @@ $firewall = \Core\Security\Firewall\FirewallFactory::create(
 );
 $firewallResponse = $firewall->intercept($request, \Core\Security\AuthSession::isAuthenticated());
 if ($firewallResponse !== null) {
-    // A made-up session cookie was replaced by a fresh one when the session
-    // opened: it is not sent.
+    // Whatever the session opened above had to send is not.
     header_remove('Set-Cookie');
     $firewallResponse->setCspNonce($cspNonce)->send();
     exit;

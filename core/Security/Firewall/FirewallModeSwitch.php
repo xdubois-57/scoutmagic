@@ -22,9 +22,14 @@ final class FirewallModeSwitch
 
     public function to(FirewallMode $mode): void
     {
-        if ($mode === FirewallMode::Active && $this->settings->mode() !== FirewallMode::Active) {
+        $starts = $mode === FirewallMode::Active && $this->settings->mode() !== FirewallMode::Active;
+        if ($starts) {
             $this->sources->forgetOffences();
         }
         $this->settings->setMode($mode);
+        if ($starts) {
+            // Again, for what a request still observing wrote in between.
+            $this->sources->forgetOffences();
+        }
     }
 }

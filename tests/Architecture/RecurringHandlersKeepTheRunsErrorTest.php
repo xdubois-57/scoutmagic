@@ -50,6 +50,7 @@ final class RecurringHandlersKeepTheRunsErrorTest extends TestCase
             \Core\Security\Task\PurgeExpiredPasswordResetTokensHandler::class,
             \Core\Security\Task\PurgeSessionFilesHandler::class,
             \Core\Security\Task\RetireDetachedCredentialsHandler::class,
+            \Core\Security\Firewall\Task\PurgeFirewallHandler::class,
             \Core\Statistics\Task\SendStatisticsHandler::class,
             \Core\Support\Task\PurgeSupportPackagesHandler::class,
         ];

@@ -55,13 +55,13 @@ final class ProbePaths
      */
     public static function isLeftover(string $path): bool
     {
-        return preg_match('#^/(?:[^/]+/)?wp-content/uploads/#i', $path) === 1;
+        return preg_match('#^/(?:[^/]+/)?wp-content/uploads/#i', self::normalize($path)) === 1;
     }
 
     /** The label of the entry this path matches, or null. */
     public static function match(string $path): ?string
     {
-        $path = (string) preg_replace('#/{2,}#', '/', rawurldecode($path));
+        $path = self::normalize($path);
         foreach (self::PATTERNS as $label => $pattern) {
             if (preg_match($pattern, $path) === 1) {
                 return $label;
@@ -69,5 +69,10 @@ final class ProbePaths
         }
 
         return null;
+    }
+
+    private static function normalize(string $path): string
+    {
+        return (string) preg_replace('#/{2,}#', '/', rawurldecode($path));
     }
 }

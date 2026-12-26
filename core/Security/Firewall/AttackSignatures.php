@@ -47,19 +47,27 @@ final class AttackSignatures
     /** Whole names, too short to be fragments. */
     private const EXCLUDED_NAMES = ['to', 'cc', 'bcc'];
 
-    /** What is read of one value, and how many values of one request: the guard stays cheap. */
+    /**
+     * What is read of one value, and how many values of one request — a long
+     * one counts for one more per kilobyte: the guard stays cheap.
+     */
     private const MAX_VALUE_BYTES = 8192;
     private const MAX_VALUES = 300;
 
+    /**
+     * No expression may take a time that grows faster than the value: a
+     * repetition that could restart at every character is bounded or
+     * possessive. The engine's JIT hides the cost and is not everywhere.
+     */
     private const COMMON = [
         // Climbing out of a directory towards a system file, or the file itself.
-        'path_traversal' => '#(?:\.\.[/\\\\]){2,}|\.\.[/\\\\][^\s]*(?:etc/|win\.ini|boot\.ini)'
+        'path_traversal' => '#(?:\.\.[/\\\\]){2,}|\.\.[/\\\\][^\s]{0,120}(?:etc/|win\.ini|boot\.ini)'
             . '|(?:^|[=:/])/?(?:etc/(?:passwd|shadow)|proc/self/)#i',
         'stream_wrapper' => '#\b(?:php|phar|expect|zip|glob|compress\.(?:zlib|bzip2))://'
             . '|\bdata:text/[a-z]+;base64,#i',
-        'jndi_lookup' => '#\$\{\s*(?:jndi|\$\{[^}]*\}?|lower|upper|env)\s*:#i',
+        'jndi_lookup' => '#\$\{\s*(?:jndi|\$\{[^}]{0,60}\}?|lower|upper|env)\s*:#i',
         'null_byte' => '#\x00#',
-        'sql_union' => '#\bunion(?:\s|/\*.*?\*/|\+)+(?:all(?:\s|/\*.*?\*/|\+)+)?select\b#is',
+        'sql_union' => '#\bunion(?:\s|\+|/\*[^*]{0,60}\*/)++(?:all(?:\s|\+|/\*[^*]{0,60}\*/)++)?select\b#i',
         // Error-based and time-based probes: a function nobody names, WITH the
         // arguments that make it one. `sleep` or `benchmark` alone is a word.
         'sql_function' => '#\b(?:extractvalue|updatexml)\s*\(\s*[\w.@\'"]+\s*,|\bbenchmark\s*\(\s*\d+\s*,'
@@ -119,6 +127,7 @@ final class AttackSignatures
             if (is_array($value)) {
                 self::walk($value, $patterns, $isBody, $found, $budget);
             } elseif (is_string($value) && $value !== '') {
+                $budget -= intdiv(min(strlen($value), self::MAX_VALUE_BYTES), 1024);
                 self::examine($value, $patterns, $found);
             }
         }

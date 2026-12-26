@@ -7,6 +7,7 @@ namespace Tests\Core\Security\Firewall;
 use Core\Http\Request;
 use Core\Security\Firewall\AttackSignatures;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 
 final class AttackSignaturesTest extends TestCase
@@ -126,6 +127,41 @@ final class AttackSignaturesTest extends TestCase
         }
     }
 
+    /**
+     * Without the JIT, which some hosts switch off. The engine's own limit
+     * starts again at each position, so it is the time that tells: the
+     * quickest of three, against a bound several times what is needed.
+     */
+    #[RunInSeparateProcess]
+    public function testNoValueMakesAnExpressionSlow(): void
+    {
+        ini_set('pcre.jit', '0');
+        $patterns = array_merge(...array_values(array_filter(
+            (new \ReflectionClass(AttackSignatures::class))->getConstants(),
+            static fn(mixed $value, string $name): bool => in_array($name, ['COMMON', 'QUERY_ONLY'], true),
+            ARRAY_FILTER_USE_BOTH
+        )));
+        $this->assertArrayHasKey('sql_union', $patterns);
+        foreach ([
+            '../a', '../', '..\\', 'union/**/', 'union/*', '/**/', 'union ', 'union all ', 'union+', '${', '${${', '${ ',
+            'sleep(', 'sleep( ', 'extractvalue(', 'extractvalue(a', 'benchmark(1', '{{', '{{1', '{{1 ', '<', '< ',
+            'data:text/', 'data:text/a', 'waitfor ', ' ', '1', 'a', '=/', '/etc/',
+        ] as $piece) {
+            foreach (['', 'union', '{{', 'sleep(', 'extractvalue(', '${', '../', '<'] as $start) {
+                $value = substr($start . str_repeat($piece, 8192), 0, 8192);
+                foreach ($patterns as $rule => $pattern) {
+                    $quickest = INF;
+                    for ($try = 0; $try < 3 && $quickest > 0.08; $try++) {
+                        $began = hrtime(true);
+                        $this->assertNotFalse(preg_match($pattern, $value), $rule . ' on ' . $start . $piece);
+                        $quickest = min($quickest, (hrtime(true) - $began) / 1e9);
+                    }
+                    $this->assertLessThan(0.08, $quickest, $rule . ' on ' . $start . $piece);
+                }
+            }
+        }
+    }
+
     public function testAHugeFormStaysCheap(): void
     {
         $body = ['last' => '../../etc/passwd'];
@@ -134,5 +170,8 @@ final class AttackSignaturesTest extends TestCase
         }
         $this->assertSame([], self::match([], $body), 'the values past the budget are not read');
         $this->assertSame([], self::match(['q' => str_repeat('../a', 100000)]));
+
+        $long = array_fill(0, 40, str_repeat('a', 9000)) + ['last' => '../../etc/passwd'];
+        $this->assertSame([], self::match([], $long), 'forty long values use the budget up');
     }
 }
