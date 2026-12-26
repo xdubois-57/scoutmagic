@@ -134,6 +134,40 @@ final class FirewallControllerTest extends TestCase
         $this->assertSame(FirewallTier::Check, $this->harness->source()?->tier);
     }
 
+    /** A change nobody could trace is not made. */
+    public function testNothingChangesWhenItsJournalLineCannotBeWritten(): void
+    {
+        $this->post('/adresses/ajouter', ['range' => '192.0.2.15']);
+        $this->harness->scan();
+        $this->harness->firewallSettings->setMode(FirewallMode::Observe);
+        $this->harness->pdo->exec(
+            "CREATE TRIGGER journal_down BEFORE INSERT ON event_log BEGIN SELECT RAISE(ABORT, 'journal down'); END"
+        );
+        $source = $this->harness->source();
+        $this->assertSame(FirewallTier::Check, $source?->tier);
+
+        foreach (
+            [
+                ['/mode', ['mode' => 'active']],
+                ['/lever', ['source' => $this->hash(FirewallHarness::VISITOR)]],
+                ['/adresses/ajouter', ['range' => FirewallHarness::VISITOR]],
+                ['/adresses/retirer', ['range' => '192.0.2.15']],
+            ] as [$path, $body]
+        ) {
+            try {
+                $this->post($path, $body);
+                $this->fail($path . ' went through');
+            } catch (\PDOException $e) {
+                $this->assertStringContainsString('journal down', $e->getMessage());
+            }
+            // Through the same settings, cache included, and what is stored.
+            $this->assertSame(FirewallMode::Observe, $this->harness->firewallSettings->mode(), $path);
+            $this->assertSame(['192.0.2.15'], $this->ranges(), $path);
+            $this->assertEquals($source, $this->harness->source(), $path);
+            $this->assertSame(0, $this->harness->count(FirewallCounterRepository::LIFTED), $path);
+        }
+    }
+
     // ————— The mode —————
 
     public function testGoingActiveForgetsWhatWasOnlyObserved(): void
@@ -229,7 +263,7 @@ final class FirewallControllerTest extends TestCase
     public function testASourceWhoseJournalLineIsGoneIsStillShownAndCanBeLifted(): void
     {
         $this->harness->scan();
-        $this->harness->pdo->exec('DELETE FROM event_log');
+        $this->harness->pdo->prepare('DELETE FROM event_log')->execute();
 
         $page = $this->page();
         $this->assertStringContainsString('plus au journal', $page);
@@ -347,6 +381,28 @@ final class FirewallControllerTest extends TestCase
         $this->assertNull($this->harness->send('/wp-login.php'), 'no longer examined');
     }
 
+    /** @return iterable<string, array{string, string}> */
+    public static function exemptions(): iterable
+    {
+        yield 'an IPv4 address' => ['203.0.113.9', '203.0.113.9'];
+        yield 'an IPv6 address' => ['2001:db8:1:2::7', '2001:db8:1:2::7'];
+        yield 'another address of the same /64' => ['2001:db8:1:2::7', '2001:db8:1:2::8'];
+        yield 'the /64' => ['2001:db8:1:2::7', '2001:db8:1:2::/64'];
+    }
+
+    #[DataProvider('exemptions')]
+    public function testAnExactEntryLiftsItsSourceWithoutTheJournal(string $visitor, string $range): void
+    {
+        $this->harness->scan($visitor);
+        $this->harness->scan('198.51.100.4');
+        $this->harness->pdo->prepare('DELETE FROM event_log')->execute();
+
+        $this->post('/adresses/ajouter', ['range' => $range]);
+
+        $this->assertSame(FirewallTier::None, $this->harness->source($visitor)?->tier);
+        $this->assertSame(FirewallTier::Check, $this->harness->source('198.51.100.4')?->tier);
+    }
+
     public function testAnEntryIsTakenOut(): void
     {
         $this->post('/adresses/ajouter', ['range' => '192.0.2.15']);
@@ -372,9 +428,8 @@ final class FirewallControllerTest extends TestCase
     public function testAnAlreadyInstalledListBecomesSecretToo(): void
     {
         $this->post('/adresses/ajouter', ['range' => '192.0.2.15', 'note' => 'Local']);
-        $this->harness->pdo->exec(
-            "UPDATE settings SET setting_type = 'text' WHERE setting_key = 'firewall_allowlist'"
-        );
+        $this->harness->pdo->prepare('UPDATE settings SET setting_type = ? WHERE setting_key = ?')
+            ->execute(['text', 'firewall_allowlist']);
         $before = $this->allowlistRow();
 
         FirewallSettings::declare(new SettingService(new SettingRepository($this->harness->pdo)));
@@ -389,9 +444,9 @@ final class FirewallControllerTest extends TestCase
     /** @return array{setting_type: string, setting_value: string} */
     private function allowlistRow(): array
     {
-        $row = $this->harness->pdo
-            ->query("SELECT setting_type, setting_value FROM settings WHERE setting_key = 'firewall_allowlist'")
-            ->fetch(\PDO::FETCH_ASSOC);
+        $stmt = $this->harness->pdo->prepare('SELECT setting_type, setting_value FROM settings WHERE setting_key = ?');
+        $stmt->execute(['firewall_allowlist']);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
         $this->assertIsArray($row);
 
         return ['setting_type' => (string) $row['setting_type'], 'setting_value' => (string) $row['setting_value']];

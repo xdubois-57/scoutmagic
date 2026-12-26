@@ -69,8 +69,11 @@ final class SourceLedger
         // One request, one count — under its first rule.
         $this->counters->increment($rules[0]->counter(), $now);
 
-        // Already suspended: its probes are counted, and change nothing.
+        // Already suspended: its probes are counted, and change nothing but
+        // the moment it was last seen, which says whose requests those were.
         if ($source?->activeTier($now)->isSuspension() === true) {
+            $this->sources->markSeen($sourceHash, $now);
+
             return $source;
         }
 

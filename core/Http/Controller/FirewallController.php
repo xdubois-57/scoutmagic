@@ -17,6 +17,7 @@ use Core\Http\Request;
 use Core\Http\Response;
 use Core\Journal\JournalService;
 use Core\Security\AuthSession;
+use Core\Security\Firewall\AddressRange;
 use Core\Security\Firewall\FirewallAllowlist;
 use Core\Security\Firewall\FirewallAllowlistException;
 use Core\Security\Firewall\FirewallMode;
@@ -28,7 +29,8 @@ use Twig\Environment;
 
 /**
  * Configuration › Maintenance › Pare-feu (#2108): the mode, the figures of
- * the week, the sources held back, and the addresses that never are.
+ * the week, the sources held back, and the addresses that never are. Each
+ * change and its journal line are one transaction: neither stands alone.
  */
 final class FirewallController extends AbstractController
 {
@@ -97,12 +99,11 @@ final class FirewallController extends AbstractController
         }
         $previous = $this->overview->mode();
         if ($mode !== $previous) {
-            $this->modeSwitch->to($mode);
-            $this->log(
+            $this->modeSwitch->to($mode, fn() => $this->log(
                 FirewallOverview::MODE_CHANGED,
                 'Pare-feu : mode changé (' . self::modeLabel($mode) . ')',
                 ['mode' => $mode->value, 'previous' => $previous->value]
-            );
+            ));
         }
         FlashMessage::set('success', match ($mode) {
             FirewallMode::Off => 'Le pare-feu est désactivé.',
@@ -125,9 +126,16 @@ final class FirewallController extends AbstractController
             return $guard;
         }
 
-        if ($this->ledger->lift(self::text($request, 'source'), new \DateTimeImmutable())) {
-            // Not whose: the page is where an address is read.
-            $this->log('firewall_source_lifted', 'Pare-feu : blocage levé à la main');
+        $isLifted = $this->settingService->transactionally(function () use ($request): bool {
+            $isLifted = $this->ledger->lift(self::text($request, 'source'), new \DateTimeImmutable());
+            if ($isLifted) {
+                // Not whose: the page is where an address is read.
+                $this->log('firewall_source_lifted', 'Pare-feu : blocage levé à la main');
+            }
+
+            return $isLifted;
+        });
+        if ($isLifted) {
             FlashMessage::set('success', 'Le blocage est levé et ses récidives sont effacées.');
         } else {
             FlashMessage::set('warning', "Cette source n'était déjà plus freinée.");
@@ -149,21 +157,25 @@ final class FirewallController extends AbstractController
         }
 
         try {
-            $range = $this->allowlist->add(
-                self::text($request, 'range'),
-                self::text($request, 'note'),
-                new \DateTimeImmutable()
-            );
+            $range = $this->settingService->transactionally(function () use ($request): AddressRange {
+                $range = $this->allowlist->add(
+                    self::text($request, 'range'),
+                    self::text($request, 'note'),
+                    new \DateTimeImmutable()
+                );
+                $this->log(
+                    'firewall_allowlist_added',
+                    'Pare-feu : adresse ou bloc ajouté à « Jamais freinées »',
+                    ['prefix' => $range->prefix, 'family' => $range->isIpv6() ? 'ipv6' : 'ipv4']
+                );
+
+                return $range;
+            });
         } catch (FirewallAllowlistException $e) {
             FlashMessage::set('error', UserFacingMessage::from($e, "Cette adresse n'a pas pu être ajoutée."));
 
             return $this->redirect($back);
         }
-        $this->log(
-            'firewall_allowlist_added',
-            'Pare-feu : adresse ou bloc ajouté à « Jamais freinées »',
-            ['prefix' => $range->prefix, 'family' => $range->isIpv6() ? 'ipv6' : 'ipv4']
-        );
         FlashMessage::set('success', $range->toString() . ' ne sera plus jamais freinée.');
 
         return $this->redirect($back);
@@ -181,8 +193,15 @@ final class FirewallController extends AbstractController
             return $guard;
         }
 
-        if ($this->allowlist->remove(self::text($request, 'range'))) {
-            $this->log('firewall_allowlist_removed', 'Pare-feu : adresse ou bloc retiré de « Jamais freinées »');
+        $isRemoved = $this->settingService->transactionally(function () use ($request): bool {
+            $isRemoved = $this->allowlist->remove(self::text($request, 'range'));
+            if ($isRemoved) {
+                $this->log('firewall_allowlist_removed', 'Pare-feu : adresse ou bloc retiré de « Jamais freinées »');
+            }
+
+            return $isRemoved;
+        });
+        if ($isRemoved) {
             FlashMessage::set('success', "L'entrée est retirée : le pare-feu l'examine de nouveau.");
         } else {
             FlashMessage::set('warning', "Cette entrée n'était déjà plus dans la liste.");

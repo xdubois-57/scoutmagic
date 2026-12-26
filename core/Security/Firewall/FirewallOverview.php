@@ -122,12 +122,23 @@ final class FirewallOverview
     }
 
     /**
-     * The sources the journal saw offend from an address of this block, held back or not.
+     * The sources of this range, held back or not. The one it lies within
+     * needs no journal: its index is computed. That is the whole /64 even for
+     * a single IPv6 address — nothing finer is held back, so nothing finer
+     * can be lifted, and leaving it would keep the address just exempted
+     * under a line saying it is blocked. For a wider block, the addresses the
+     * journal saw offend: a line already purged leaves its source to the
+     * button.
      *
      * @return list<string>
      */
     public function sourcesWithin(AddressRange $range, \DateTimeImmutable $now): array
     {
+        $single = $range->singleSourceAddress();
+        if ($single !== null) {
+            return [Firewall::sourceHash($this->encryption, $single)];
+        }
+
         // Every address, not one per source: an IPv6 source has several.
         $hashes = [];
         foreach ($this->offenders($now) as $address) {

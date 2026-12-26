@@ -51,7 +51,26 @@ final class FirewallAllowlist
             );
         }
 
-        $entries = $this->settings->allowlist();
+        $note = trim((string) preg_replace('/\s+/u', ' ', mb_scrub($note, 'UTF-8')));
+        $entry = ['range' => $range, 'note' => mb_substr($note, 0, self::NOTE_MAX, 'UTF-8')];
+        $this->settings->transactionally(function () use ($range, $entry, $now): void {
+            $entries = $this->settings->allowlistForUpdate();
+            self::assertHasRoomFor($range, $entries);
+            $this->settings->setAllowlist([...$entries, $entry]);
+            foreach ($this->overview->sourcesWithin($range, $now) as $sourceHash) {
+                $this->ledger->lift($sourceHash, $now);
+            }
+        });
+
+        return $range;
+    }
+
+    /**
+     * @param list<array{range: AddressRange, note: string}> $entries
+     * @throws FirewallAllowlistException
+     */
+    private static function assertHasRoomFor(AddressRange $range, array $entries): void
+    {
         foreach ($entries as $entry) {
             if ($entry['range']->toString() === $range->toString()) {
                 throw new FirewallAllowlistException($range->toString() . ' est déjà dans la liste.');
@@ -63,31 +82,25 @@ final class FirewallAllowlist
                     . 'adresses voisines en un bloc.'
             );
         }
-
-        $note = trim((string) preg_replace('/\s+/u', ' ', mb_scrub($note, 'UTF-8')));
-        $entries[] = ['range' => $range, 'note' => mb_substr($note, 0, self::NOTE_MAX, 'UTF-8')];
-        $this->settings->setAllowlist($entries);
-        foreach ($this->overview->sourcesWithin($range, $now) as $sourceHash) {
-            $this->ledger->lift($sourceHash, $now);
-        }
-
-        return $range;
     }
 
     /** False when the list does not hold it any more. */
     public function remove(string $text): bool
     {
         $range = AddressRange::parse($text)?->toString();
-        $entries = $this->settings->allowlist();
-        $kept = array_values(array_filter(
-            $entries,
-            static fn(array $entry): bool => $entry['range']->toString() !== $range
-        ));
-        if (count($kept) === count($entries)) {
-            return false;
-        }
-        $this->settings->setAllowlist($kept);
+        $isRemoved = false;
+        $this->settings->transactionally(function () use ($range, &$isRemoved): void {
+            $entries = $this->settings->allowlistForUpdate();
+            $kept = array_values(array_filter(
+                $entries,
+                static fn(array $entry): bool => $entry['range']->toString() !== $range
+            ));
+            $isRemoved = count($kept) !== count($entries);
+            if ($isRemoved) {
+                $this->settings->setAllowlist($kept);
+            }
+        });
 
-        return true;
+        return $isRemoved;
     }
 }

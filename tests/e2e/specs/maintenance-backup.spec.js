@@ -73,7 +73,7 @@ test('maintenance backups run to completion, the auto-save saves, and the danger
     // because only a real boot proves it is wired.
     await rail.getByRole('link', { name: 'Pare-feu' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Pare-feu' })).toBeVisible();
-    await expect(page.locator('#firewall-mode-observe')).toBeChecked();
+    await expect(page.getByRole('radio', { name: /^Observation/ })).toBeChecked();
     await page.goto('/config/maintenance', { waitUntil: 'domcontentloaded' });
     // Every box arrives open on its own sub-page: asserted rather than
     // trusted, because every interaction below reaches into one, and a

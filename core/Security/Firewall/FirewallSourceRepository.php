@@ -67,6 +67,13 @@ class FirewallSourceRepository
         );
     }
 
+    /** For « sources concernées » only: neither the score, the tier nor the expiry moves. */
+    public function markSeen(string $sourceHash, \DateTimeImmutable $now): void
+    {
+        $this->pdo->prepare('UPDATE firewall_sources SET last_hit_at = ? WHERE source_hash = ?')
+            ->execute([$now->format(self::FORMAT), $sourceHash]);
+    }
+
     /** Counts one refused answer — a 404, or a CSRF refusal — in the current burst window. */
     public function addRefusal(
         string $sourceHash,

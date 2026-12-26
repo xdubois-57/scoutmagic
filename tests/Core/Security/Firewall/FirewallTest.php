@@ -484,6 +484,25 @@ final class FirewallTest extends TestCase
         $this->assertTrue(self::isCheck($this->site->send('/')));
     }
 
+    /** « sources concernées » counts whose requests the figures hold, suspended or not. */
+    public function testASuspendedSourceThatKeepsProbingIsStillSeen(): void
+    {
+        for ($i = 0; $i < 4; $i++) {
+            $this->site->scan();
+            $this->site->advance('+25 hours');
+        }
+        $this->site->advance('-24 hours');
+        $before = $this->site->source();
+        $this->assertSame(FirewallTier::OneWeek, $before?->activeTier($this->site->now));
+
+        $this->site->advance('+2 days');
+        $this->assertSame(0, $this->site->sources->countSeenSince($this->site->now));
+        $this->site->scan();
+
+        $this->assertSame(1, $this->site->sources->countSeenSince($this->site->now));
+        $this->assertEquals($before, $this->site->source(), 'neither the score, the tier nor the offences moved');
+    }
+
     private function refuse(int $times, string $path): void
     {
         for ($i = 0; $i < $times; $i++) {

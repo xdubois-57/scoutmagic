@@ -20,15 +20,27 @@ final class FirewallModeSwitch
     {
     }
 
-    public function to(FirewallMode $mode): void
+    /**
+     * The mode, what the change forgets and what $alongside writes — the
+     * journal line — are one transaction: all of it stays, or none.
+     *
+     * @param ?\Closure(): void $alongside
+     */
+    public function to(FirewallMode $mode, ?\Closure $alongside = null): void
     {
         $starts = $mode === FirewallMode::Active && $this->settings->mode() !== FirewallMode::Active;
+        $this->settings->transactionally(function () use ($mode, $starts, $alongside): void {
+            $this->settings->setMode($mode);
+            if ($starts) {
+                $this->sources->forgetOffences();
+            }
+            if ($alongside !== null) {
+                $alongside();
+            }
+        });
         if ($starts) {
-            $this->sources->forgetOffences();
-        }
-        $this->settings->setMode($mode);
-        if ($starts) {
-            // Again, for what a request still observing wrote in between.
+            // Again, and only once committed: until then other requests still
+            // observe, and one that waited for the rows above writes after us.
             $this->sources->forgetOffences();
         }
     }
