@@ -63,13 +63,20 @@ class ModeratorBindingService
             }
 
             // Journaled while the row is locked. False: another page load
-            // bound it since it was read.
+            // bound it since it was read. No client on the line: whoever
+            // opened the group list is not the one granting anything.
             $journal = function () use ($row, $accountIds): void {
-                $this->journalService->log('groups', 'group_moderator_granted', 'security', 'Modération attribuée', [
-                    'group_id' => $row->groupId,
-                    'member_id' => $row->memberId,
-                    'user_account_id' => $accountIds[0],
-                ], null);
+                $this->journalService->logWithoutClient(
+                    'groups',
+                    'group_moderator_granted',
+                    'security',
+                    'Modération attribuée',
+                    [
+                        'group_id' => $row->groupId,
+                        'member_id' => $row->memberId,
+                        'user_account_id' => $accountIds[0],
+                    ]
+                );
             };
             $done = $this->memberRepository->bindModeratorAccount(
                 $row->groupId,

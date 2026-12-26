@@ -114,13 +114,13 @@ class ModeratorBindingServiceTest extends TestCase
     {
         $this->memberRepo->add($this->groupId, 42, true);
         $journal = $this->createMock(\Core\Journal\JournalService::class);
-        $journal->expects($this->once())->method('log')->with(
+        $journal->expects($this->never())->method('log');
+        $journal->expects($this->once())->method('logWithoutClient')->with(
             'groups',
             'group_moderator_granted',
             'security',
             $this->anything(),
-            ['group_id' => $this->groupId, 'member_id' => 42, 'user_account_id' => 7],
-            null
+            ['group_id' => $this->groupId, 'member_id' => 42, 'user_account_id' => 7]
         );
 
         $this->service([42 => [7]], $journal)->run();
@@ -138,7 +138,7 @@ class ModeratorBindingServiceTest extends TestCase
             ->getMock();
         $stale->expects($this->once())->method('findUnboundModerators')->willReturn($unbound);
         $journal = $this->createMock(\Core\Journal\JournalService::class);
-        $journal->expects($this->never())->method('log');
+        $journal->expects($this->never())->method('logWithoutClient');
         $resolver = $this->createStub(GroupRecipientResolver::class);
         $resolver->method('accountIdsForMember')->willReturn([7]);
 
