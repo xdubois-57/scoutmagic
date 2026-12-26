@@ -40,7 +40,8 @@ final class FirewallSettings
         $settings->register(
             self::ALLOWLIST,
             '[]',
-            'text',
+            // Not a credential: people's addresses, which the support package must not carry.
+            'secret',
             'Adresses jamais freinées par le pare-feu',
             'Adresses et blocs d\'adresses que le pare-feu n\'examine jamais, avec une note pour mémoire.',
             null,

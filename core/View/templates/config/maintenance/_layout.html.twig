@@ -14,7 +14,7 @@
 
 {% block content %}
     {% include 'config/maintenance/_nav.html.twig' %}
-    {% include 'partials/page_header.html.twig' with { title: block('maintenance_title') } only %}
+    {% include 'partials/page_header.html.twig' with { title: block('maintenance_title'), subtitle: block('maintenance_subtitle') is defined ? block('maintenance_subtitle') : '' } only %}
 
     {# ————— Schema migration that did not converge —————
        Shown while an abandoned migration is on record. A migration caches

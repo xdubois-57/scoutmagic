@@ -1,0 +1,210 @@
+{% extends 'config/maintenance/_layout.html.twig' %}
+{% import 'config/maintenance/_macros.html.twig' as m %}
+
+{% block maintenance_title %}Pare-feu{% endblock %}
+{% block maintenance_subtitle %}Repère les robots qui sondent le site et freine leurs visites. Ne concerne jamais une personne connectée.{% endblock %}
+
+{#
+  The superadmin's screen of the application firewall (#2108), after
+  docs/chantiers/maquettes/pare-feu-applicatif.html. Every figure, address
+  and reason arrives worded by Core\Security\Firewall\FirewallOverview.
+#}
+{% block maintenance_content %}
+    {% set _is_active = firewall_mode == 'active' %}
+
+    {% if firewall_mode == 'observe' %}
+        <div class="alert alert-info" id="firewall-state">
+            <strong>Mode observation.</strong> Rien n'est bloqué : chaque requête qui l'aurait été est seulement
+            comptée et journalisée. Regardez ce qui suit pendant deux à quatre semaines, puis passez en mode actif.
+        </div>
+    {% elseif firewall_mode == 'off' %}
+        <div class="alert alert-secondary" id="firewall-state">
+            <strong>Pare-feu désactivé.</strong> Aucune requête n'est examinée. Les protections habituelles
+            (connexion, formulaires, droits) restent en place.
+        </div>
+    {% endif %}
+
+    <div class="card mb-3" id="firewall-mode">
+        <div class="card-body">
+            {{ m.section_header('Fonctionnement') }}
+            <form method="post" action="/config/maintenance/pare-feu/mode" class="mt-3">
+                {{ csrf_field()|raw }}
+                <fieldset class="d-flex flex-column gap-2">
+                    <legend class="visually-hidden">Mode du pare-feu</legend>
+                    <div class="form-check">
+                        <input class="form-check-input" type="radio" name="mode" id="firewall-mode-off" value="off" {{ firewall_mode == 'off' ? 'checked' }}>
+                        <label class="form-check-label" for="firewall-mode-off"><strong>Désactivé</strong> — aucune requête n'est examinée.</label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="radio" name="mode" id="firewall-mode-observe" value="observe" {{ firewall_mode == 'observe' ? 'checked' }}>
+                        <label class="form-check-label" for="firewall-mode-observe"><strong>Observation</strong> — on compte ce qui serait bloqué, sans bloquer. <span class="text-body-secondary">(réglage d'une nouvelle installation)</span></label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="radio" name="mode" id="firewall-mode-active" value="active" {{ _is_active ? 'checked' }}>
+                        <label class="form-check-label" for="firewall-mode-active"><strong>Actif</strong> — une source repérée doit d'abord passer une vérification, puis est bloquée si elle insiste.</label>
+                    </div>
+                </fieldset>
+                <button type="submit" class="btn btn-primary btn-sm mt-3">Enregistrer</button>
+            </form>
+        </div>
+    </div>
+
+    {% if firewall_mode != 'off' %}
+        <div class="card mb-3" id="firewall-week">
+            <div class="card-body">
+                {{ m.section_header('Les 7 derniers jours') }}
+                <p class="small text-body-secondary mt-1 mb-3">
+                    {% if _is_active %}
+                        Ce qui a été arrêté.
+                        {% if active_since %}
+                            <span id="firewall-active-since">Le mode actif date du {{ active_since|datetime_fr }} : avant, ces requêtes étaient seulement comptées.</span>
+                        {% endif %}
+                    {% else %}
+                        Ce qui aurait été arrêté en mode actif.
+                    {% endif %}
+                </p>
+                {# One tile per detector. « Honeypots remplis » is the fourth of
+                   the mockup: nothing counts them before the second opinion. #}
+                <div class="row g-3">
+                    {{ _self.figure(week.probes, 'sonde de fichiers connus', 'sondes de fichiers connus', '/wp-login.php, /.env…', true) }}
+                    {{ _self.figure(week.parameters, "paramètre d'attaque", "paramètres d'attaque", 'traversée de chemin, injection…') }}
+                    {{ _self.figure(week.bursts, "rafale d'erreurs", "rafales d'erreurs", '404 ou refus en série') }}
+                </div>
+                <p class="small mt-3 mb-0" id="firewall-week-summary">
+                    {% if _is_active %}
+                        <strong>{{ week.sources }} source{{ week.sources > 1 ? 's' }}</strong> concernée{{ week.sources > 1 ? 's' }}
+                        · <strong>{{ week.checksPassed }} vérification{{ week.checksPassed > 1 ? 's' }} réussie{{ week.checksPassed > 1 ? 's' }}</strong>{{ week.checksPassed > 0 ? ' (des personnes, débloquées)' }}
+                        · {{ week.lifted }} blocage{{ week.lifted > 1 ? 's' }} levé{{ week.lifted > 1 ? 's' }} à la main.
+                    {% elseif week.sources == 0 %}
+                        Aucune source suspecte.
+                    {% else %}
+                        Ces requêtes venaient de <strong>{{ week.sources }} source{{ week.sources > 1 ? 's' }}</strong>.
+                        {% if week.signedInSources == 0 %}
+                            Aucune ne s'est ensuite connectée au site.
+                        {% else %}
+                            <strong>{{ week.signedInSources }}</strong> {{ week.signedInSources > 1 ? "d'entre elles ont" : "d'entre elles a" }}
+                            aussi servi à une connexion au site : sans doute des personnes. Regardez pourquoi avant de passer en mode actif.
+                        {% endif %}
+                    {% endif %}
+                    <a href="/admin/journal?level=security&amp;search=Pare-feu&amp;date_from={{ first_day }}">Voir dans le journal</a>
+                </p>
+            </div>
+        </div>
+
+        <div class="card mb-3" id="firewall-held-back">
+            <div class="card-body">
+                <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
+                    {{ m.section_header(_is_active ? 'Sources freinées en ce moment' : 'Sources qui seraient freinées') }}
+                    <span class="badge text-bg-secondary">{{ held_back_count }}</span>
+                </div>
+                {% if held_back is empty %}
+                    {% include 'partials/empty_state.html.twig' with { message: 'Aucune source en ce moment.', compact: true } only %}
+                {% else %}
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle small mb-0">
+                            <thead>
+                                <tr>
+                                    <th scope="col">Source</th>
+                                    <th scope="col">Pourquoi</th>
+                                    <th scope="col">Palier</th>
+                                    <th scope="col">Jusqu'au</th>
+                                    {% if _is_active %}<th scope="col"><span class="visually-hidden">Action</span></th>{% endif %}
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for source in held_back %}
+                                    {% set _name = source.address ?? 'une source sans adresse au journal' %}
+                                    <tr>
+                                        <td>
+                                            {% if source.address %}<span class="font-monospace">{{ source.address }}</span>
+                                            {% else %}<span class="text-body-secondary">plus au journal</span>{% endif %}
+                                        </td>
+                                        {# The second opinion's badges go under the reason. #}
+                                        <td>
+                                            {% if source.series %}{{ source.series }}<sup>e</sup> série de sondes{% else %}{{ source.reason }}{% endif %}
+                                            {% if source.detail %}<span class="text-body-secondary{{ source.isDetailPath ? ' font-monospace' }}">{{ source.isDetailPath ? source.detail : '(' ~ source.detail ~ ')' }}</span>{% endif %}
+                                        </td>
+                                        <td>{{ source.tierLabel }}</td>
+                                        <td>{{ source.until|datetime_fr }}</td>
+                                        {% if _is_active %}
+                                            <td>
+                                                <form method="post" action="/config/maintenance/pare-feu/lever">
+                                                    {{ csrf_field()|raw }}
+                                                    <input type="hidden" name="source" value="{{ source.sourceHash }}">
+                                                    <button type="submit" class="btn btn-sm btn-outline-success" title="Lever le blocage"
+                                                            aria-label="Lever le blocage de {{ _name }}"><i class="bi bi-unlock" aria-hidden="true"></i></button>
+                                                </form>
+                                            </td>
+                                        {% endif %}
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% if held_back_count > held_back|length %}
+                        <p class="small mt-2 mb-0">Seules les {{ held_back|length }} plus longues sont affichées.</p>
+                    {% endif %}
+                {% endif %}
+                <p class="small text-body-secondary mt-2 mb-0">
+                    Une source est une adresse IPv4, ou un bloc /64 en IPv6.
+                    <i class="bi bi-unlock" aria-hidden="true"></i> lève le blocage et efface ses récidives ; pour ne
+                    plus jamais la freiner, ajoutez-la à la liste blanche.
+                </p>
+            </div>
+        </div>
+
+        {# « Second avis » (lot 3 of #2108) goes HERE, between the two cards. #}
+
+        <div class="card mb-3" id="firewall-allowlist">
+            <div class="card-body">
+                {{ m.section_header('Jamais freinées') }}
+                <p class="small text-body-secondary mt-1 mb-3">Ces sources et ces adresses ne sont jamais examinées.</p>
+                <ul class="list-unstyled small mb-3 d-flex flex-column gap-1">
+                    <li><i class="bi bi-lock me-1 text-body-secondary" aria-hidden="true"></i>Toute personne connectée</li>
+                    <li><i class="bi bi-lock me-1 text-body-secondary" aria-hidden="true"></i>Le serveur lui-même{% if server_address %} <span class="font-monospace text-body-secondary">({{ server_address }})</span>{% endif %}</li>
+                    <li><i class="bi bi-lock me-1 text-body-secondary" aria-hidden="true"></i>Les appels entre installations et services : support, statistiques, webhooks, planificateur</li>
+                    {% for entry in allowlist %}
+                        <li class="d-flex flex-wrap gap-2 align-items-center" data-allowlist-entry>
+                            <span class="font-monospace text-break">{{ entry.range }}</span>
+                            {% if entry.note %}<span class="text-body-secondary text-break">— {{ entry.note }}</span>{% endif %}
+                            <form method="post" action="/config/maintenance/pare-feu/adresses/retirer"
+                                  data-confirm="Retirer {{ entry.range }} de la liste ? Le pare-feu pourra de nouveau la freiner."
+                                  data-confirm-label="Retirer">
+                                {{ csrf_field()|raw }}
+                                <input type="hidden" name="range" value="{{ entry.range }}">
+                                <button type="submit" class="btn btn-sm btn-outline-secondary py-0" title="Retirer" aria-label="Retirer {{ entry.range }}"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+                            </form>
+                        </li>
+                    {% endfor %}
+                </ul>
+                <form method="post" action="/config/maintenance/pare-feu/adresses/ajouter" class="row g-2 align-items-end">
+                    {{ csrf_field()|raw }}
+                    <div class="col-12 col-md-4">
+                        {% include 'partials/form_field.html.twig' with {
+                            field_id: 'firewall-allowlist-range', field_name: 'range', label: 'Adresse ou bloc',
+                            placeholder: '192.0.2.15 ou 2001:db8::/48', maxlength: 60, autocomplete: 'off', required: true,
+                            size: 'sm', wrapper_class: '', control_class_extra: 'font-monospace',
+                        } only %}
+                    </div>
+                    <div class="col-12 col-md-5">
+                        {% include 'partials/form_field.html.twig' with {
+                            field_id: 'firewall-allowlist-note', field_name: 'note', label: 'Pour mémoire',
+                            maxlength: note_max, autocomplete: 'off', size: 'sm', wrapper_class: '',
+                        } only %}
+                    </div>
+                    <div class="col-12 col-md-3">
+                        <button type="submit" class="btn btn-sm btn-outline-secondary w-100">Ajouter</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    {% endif %}
+{% endblock %}
+
+{% macro figure(count, singular, plural, examples, is_path) %}
+    <div class="col-6 col-md">
+        <div class="fs-3 fw-semibold lh-1">{{ count|number_format(0, ',', ' ') }}</div>
+        <div class="small">{{ count > 1 ? plural : singular }}</div>
+        <div class="small text-body-secondary{{ is_path ? ' font-monospace' }}">{{ examples }}</div>
+    </div>
+{% endmacro %}

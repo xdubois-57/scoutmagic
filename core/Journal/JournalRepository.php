@@ -232,6 +232,30 @@ class JournalRepository
     }
 
     /**
+     * The client addresses these events were written for since a moment, each
+     * once — for Core\Security\Firewall\FirewallOverview, which keeps none
+     * of its own (#2108).
+     *
+     * @param list<string> $eventTypes
+     * @param string $since 'Y-m-d H:i:s'
+     * @return list<string>
+     */
+    public function findAddresses(string $category, array $eventTypes, string $since): array
+    {
+        if ($eventTypes === []) {
+            return [];
+        }
+        $placeholders = implode(', ', array_fill(0, count($eventTypes), '?'));
+        $stmt = $this->pdo->prepare(
+            'SELECT DISTINCT ip_address FROM event_log WHERE category = ? AND event_type IN (' . $placeholders . ')'
+                . ' AND logged_at >= ? AND ip_address IS NOT NULL ORDER BY ip_address'
+        );
+        $stmt->execute([$category, ...$eventTypes, $since]);
+
+        return array_map(strval(...), array_values($stmt->fetchAll(\PDO::FETCH_COLUMN)));
+    }
+
+    /**
      * One page of the entries of the given event types, oldest first, after
      * `$afterId` — for a one-time rewrite of what such entries said
      * (Core\Debug\RequestTimelinePathScrub,

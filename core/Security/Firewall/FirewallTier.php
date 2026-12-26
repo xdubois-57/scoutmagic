@@ -45,6 +45,18 @@ enum FirewallTier: int
         };
     }
 
+    /** As « Sources freinées en ce moment » names it. */
+    public function label(): string
+    {
+        return match ($this) {
+            self::None => 'Aucun',
+            self::Check => 'Vérification',
+            self::OneHour => 'Bloquée 1 h',
+            self::OneDay => 'Bloquée 24 h',
+            self::OneWeek => 'Bloquée 7 jours',
+        };
+    }
+
     /** A suspension, as opposed to a check the visitor can pass. */
     public function isSuspension(): bool
     {

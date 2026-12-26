@@ -6175,7 +6175,7 @@ $router->addRoute(
     'superadmin',
     ['label' => 'Actions planifiées', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)]],
 );
-// Configuration > Maintenance — six sub-pages sharing one rail (issue #619,
+// Configuration > Maintenance — sub-pages sharing one rail (issue #619,
 // docs/chantiers/CHANTIER-maintenance.md), Santé de l'hébergement being the
 // landing one at /config/maintenance.
 //
@@ -6193,6 +6193,46 @@ $router->addRoute(
     'index',
     'superadmin',
     ['label' => 'Maintenance', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)]],
+);
+$router->addRoute(
+    'GET',
+    '/config/maintenance/pare-feu',
+    \Core\Http\Controller\FirewallController::class,
+    'index',
+    'superadmin',
+    [
+        'label' => 'Pare-feu',
+        'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)],
+        'ancestors' => [['label' => 'Maintenance', 'path' => '/config/maintenance']],
+    ],
+);
+$router->addRoute(
+    'POST',
+    '/config/maintenance/pare-feu/mode',
+    \Core\Http\Controller\FirewallController::class,
+    'changeMode',
+    'superadmin',
+);
+$router->addRoute(
+    'POST',
+    '/config/maintenance/pare-feu/lever',
+    \Core\Http\Controller\FirewallController::class,
+    'lift',
+    'superadmin',
+);
+$router->addRoute(
+    'POST',
+    '/config/maintenance/pare-feu/adresses/ajouter',
+    \Core\Http\Controller\FirewallController::class,
+    'allow',
+    'superadmin',
+);
+$router->addRoute(
+    'POST',
+    '/config/maintenance/pare-feu/adresses/retirer',
+    \Core\Http\Controller\FirewallController::class,
+    'disallow',
+    'superadmin',
 );
 $router->addRoute(
     'GET',
@@ -8063,6 +8103,31 @@ $frontController->registerController(
         $storagePath
     )
 );
+// The application firewall's screen, and its line in Santé de l'hébergement (#2108).
+$firewallSettings = new \Core\Security\Firewall\FirewallSettings($settingService);
+$firewallSources = new \Core\Security\Firewall\FirewallSourceRepository($pdo);
+$firewallCounters = new \Core\Security\Firewall\FirewallCounterRepository($pdo);
+$firewallLedger = new \Core\Security\Firewall\SourceLedger($firewallSources, $firewallCounters, $journalService);
+$firewallOverview = new \Core\Security\Firewall\FirewallOverview(
+    $firewallSettings,
+    $firewallSources,
+    $firewallCounters,
+    $journalRepo,
+    $encryptionService
+);
+$frontController->registerController(
+    \Core\Http\Controller\FirewallController::class,
+    new \Core\Http\Controller\FirewallController(
+        $twig,
+        $settingService,
+        $firewallSettings,
+        new \Core\Security\Firewall\FirewallModeSwitch($firewallSettings, $firewallSources),
+        $firewallOverview,
+        new \Core\Security\Firewall\FirewallAllowlist($firewallSettings, $firewallOverview, $firewallLedger),
+        $firewallLedger,
+        $journalService
+    )
+);
 $frontController->registerController(
     MaintenanceController::class,
     new MaintenanceController(
@@ -8107,7 +8172,8 @@ $frontController->registerController(
             $backupService,
             $connection->getPdo(),
             __DIR__
-        )
+        ),
+        firewall: $firewallOverview
     )
 );
 $frontController->registerController(VersionController::class, new VersionController(

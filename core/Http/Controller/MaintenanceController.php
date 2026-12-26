@@ -45,6 +45,8 @@ use Core\Maintenance\UpdateTargetSelector;
 use Core\Maintenance\VersionFile;
 use Core\Scheduler\CronHealth;
 use Core\Scheduler\SchedulerService;
+use Core\Security\Firewall\FirewallMode;
+use Core\Security\Firewall\FirewallOverview;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Core\Security\EncryptionService;
@@ -184,7 +186,9 @@ class MaintenanceController extends AbstractController
          * Last and optional like the others; null reads the same settings
          * through a store built here, since reading needs nothing else.
          */
-        private ?HostSecurityStore $hostSecurity = null
+        private ?HostSecurityStore $hostSecurity = null,
+        /** The « Pare-feu » line of Santé de l'hébergement (#2108); null shows none. */
+        private ?FirewallOverview $firewall = null
     ) {
     }
 
@@ -214,7 +218,7 @@ class MaintenanceController extends AbstractController
         ));
     }
 
-    /** The six sub-pages (issue #619): address => template. */
+    /** The sub-pages this controller answers (issue #619): address => template. */
     public const PAGE_HEALTH = '/config/maintenance';
     public const PAGE_UPDATE = '/config/maintenance/mise-a-jour';
     public const PAGE_MANUAL_BACKUP = '/config/maintenance/sauvegarde-manuelle';
@@ -224,7 +228,7 @@ class MaintenanceController extends AbstractController
 
     /**
      * GET /config/maintenance — Santé de l'hébergement, the landing page of
-     * the six (issue #619), as « Tableau de bord » is for /finance.
+     * them all (issue #619), as « Tableau de bord » is for /finance.
      *
      * @param array<string, string> $params
      */
@@ -261,6 +265,7 @@ class MaintenanceController extends AbstractController
             'config/maintenance/sante.html.twig',
             [
                 'host_checks' => $checks,
+                'firewall' => $this->firewallLine(new \DateTimeImmutable()),
                 'host_security' => $security,
                 'host_security_screen' => $securityScreen,
                 'host_security_points' => $security?->pointsToFix() ?? 0,
@@ -268,6 +273,26 @@ class MaintenanceController extends AbstractController
                 'host_security_stale' => $security?->isStale(time()) ?? false,
             ] + $this->pageContext()
         );
+    }
+
+    /**
+     * The « Pare-feu » line (#2108): information for the page, not one of
+     * HostHealth's checks — the site depends on nothing here.
+     *
+     * @return array{mode: string, requests: int, held_back: int}|null
+     */
+    private function firewallLine(\DateTimeImmutable $now): ?array
+    {
+        if ($this->firewall === null) {
+            return null;
+        }
+        $isOff = $this->firewall->mode() === FirewallMode::Off;
+
+        return [
+            'mode' => $this->firewall->mode()->value,
+            'requests' => $isOff ? 0 : $this->firewall->requestsThisWeek($now),
+            'held_back' => $isOff ? 0 : $this->firewall->countHeldBack($now),
+        ];
     }
 
     /**
@@ -410,10 +435,10 @@ class MaintenanceController extends AbstractController
 
     /**
      * What the Maintenance page used to render in one screen, now shared by
-     * its six sub-pages. The blocks moved as they were (issue #619), so
+     * its sub-pages. The blocks moved as they were (issue #619), so
      * each still finds every variable it read; all of it is local reads —
      * settings and a few short queries, no network — which is why one
-     * context for all six costs less than six that could drift apart.
+     * context for all costs less than several that could drift apart.
      *
      * @return array<string, mixed>
      */

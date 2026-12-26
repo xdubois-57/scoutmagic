@@ -18,6 +18,7 @@ use Core\Service\DateInput;
 class FirewallSourceRepository
 {
     private const FORMAT = 'Y-m-d H:i:s';
+    private const HASHES_PER_QUERY = 500;
 
     public function __construct(private \PDO $pdo)
     {
@@ -207,6 +208,26 @@ class FirewallSourceRepository
         $stmt->execute([$since->format(self::FORMAT)]);
 
         return (int) $stmt->fetchColumn();
+    }
+
+    /**
+     * How many of these sources sent at least one suspicious request since $since.
+     *
+     * @param list<string> $sourceHashes
+     */
+    public function countSeenAmong(array $sourceHashes, \DateTimeImmutable $since): int
+    {
+        $count = 0;
+        foreach (array_chunk($sourceHashes, self::HASHES_PER_QUERY) as $chunk) {
+            $stmt = $this->pdo->prepare(
+                'SELECT COUNT(*) FROM firewall_sources WHERE last_hit_at >= ? AND source_hash IN ('
+                    . implode(', ', array_fill(0, count($chunk), '?')) . ')'
+            );
+            $stmt->execute([$since->format(self::FORMAT), ...$chunk]);
+            $count += (int) $stmt->fetchColumn();
+        }
+
+        return $count;
     }
 
     public function deleteExpired(\DateTimeImmutable $now): int
