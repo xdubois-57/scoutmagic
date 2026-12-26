@@ -250,10 +250,13 @@ class AuthControllerPasswordTest extends TestCase
     public function testAResetCommittedDuringThePasswordCheckEndsTheSessionItOpens(): void
     {
         $racing = new class ($this->pdo, $this->encryption) extends UserAccountRepository {
+            public int $readSecond = 0;
+
             public function findByEmail(string $email): ?\Core\Security\UserAccount
             {
                 $account = parent::findByEmail($email);
                 if ($account !== null) {
+                    $this->readSecond = time();
                     $this->updatePasswordHash($account->id, password_hash('Reset-meanwhile-1', PASSWORD_DEFAULT));
                     sleep(1);
                 }
@@ -277,6 +280,10 @@ class AuthControllerPasswordTest extends TestCase
         ]), [])->getBody(), true);
 
         $this->assertTrue($data['success']);
+        // Dated from the read, not from the end of the check a second later:
+        // comparing with the reset's stamp alone would pass either way, the
+        // stamp being two seconds ahead.
+        $this->assertLessThanOrEqual($racing->readSecond, AuthSession::getIssuedAt());
         $stamp = $this->userRepo->findById($account->id)?->sessionsValidFrom?->getTimestamp();
         $this->assertLessThan($stamp, AuthSession::getIssuedAt(), 'SessionRevalidator must read it as revoked');
     }
