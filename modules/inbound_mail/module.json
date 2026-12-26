@@ -2,7 +2,7 @@
   "id": "inbound_mail",
   "name": "Courrier entrant",
   "description": "Relève les boîtes mail de l'unité et répartit les messages.",
-  "version": "1.19.0",
+  "version": "1.20.0",
   "privacy": {
     "declarations": "Modules\\InboundMail\\Privacy\\InboundMailProcessingDeclarations",
     "data_provider": "Modules\\InboundMail\\Privacy\\InboundMailPersonalDataProvider"
@@ -265,11 +265,11 @@
     },
     {
       "key": "inbound_mail_max_message_mb",
-      "default_value": "25",
+      "default_value": "8",
       "type": "number",
       "validation_regex": "^([1-9]\\d{0,2}|1000)$",
       "label": "Taille maximale d'un message relevé (Mo)",
-      "description": "Un message plus volumineux, pièces jointes comprises, n'est pas relevé : il reste sur le serveur de messagerie, intact, et le journal le signale avec sa boîte, son dossier et sa taille. Empêche qu'un seul message, envoyé par n'importe qui, épuise la mémoire de l'hébergement et bloque la relève à chaque passage. Entre 1 et 1000 ; 25 par défaut, la limite d'envoi de la plupart des messageries."
+      "description": "Un message plus volumineux, pièces jointes comprises, n'est pas lu : il apparaît dans la boîte avec son expéditeur, son objet, sa date et la mention « Non lu », et reste intact sur le serveur de messagerie. Lire un message demande une dizaine de fois sa taille en mémoire : quelle que soit la valeur choisie, le site ne lit pas un message que la mémoire de l'hébergement ne permet pas de lire. Entre 1 et 1000 ; 8 par défaut."
     },
     {
       "key": "inbound_mail_quota_alerted_at",

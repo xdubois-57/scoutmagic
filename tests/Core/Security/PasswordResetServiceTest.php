@@ -259,6 +259,42 @@ class PasswordResetServiceTest extends TestCase
         $this->assertFalse(\Core\Security\AuthSession::isAuthenticated(), 'the old session stays revoked');
     }
 
+    /**
+     * Issue #2099: a session opened with the old password in the very second
+     * of the reset is closed by it.
+     */
+    public function testASessionOpenedInTheSecondOfTheResetIsClosed(): void
+    {
+        $account = $this->userRepo->create('same-second@test.com', true);
+        $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES ('2025-2026', '2025-09-01', '2026-08-31', 1)");
+        $yearId = (int) $this->pdo->lastInsertId();
+        $revalidator = new \Core\Security\SessionRevalidator(
+            $this->userRepo,
+            new \Core\Security\RoleResolver(new \Core\Import\MemberYearRepository($this->pdo), $this->encryption, $this->pdo),
+            \Tests\SessionGenerationFixture::forPdo($this->pdo)
+        );
+        [$id, $rawToken] = $this->createRawToken('same-second@test.com');
+
+        $_SESSION = [];
+        \Core\Security\AuthSession::login(
+            $account->id,
+            $account->email,
+            'superadmin',
+            \Tests\SessionGenerationFixture::forPdo($this->pdo)->current()
+        );
+        $this->assertTrue($this->service->resetPassword($id, $rawToken, 'MyNewSecureP@ss1'));
+        // Dated to the second the password was written in, read back rather
+        // than hoped for: the reset's two bcrypts may straddle a second.
+        $written = $this->pdo->prepare('SELECT password_changed_at FROM user_accounts WHERE id = ?');
+        $written->execute([$account->id]);
+        $_SESSION['_auth']['issued_at'] = (new \DateTimeImmutable((string) $written->fetchColumn()))->getTimestamp();
+
+        $this->assertFalse($revalidator->revalidate(
+            fn(): \Core\ScoutYear\AuthorizationYears => new \Core\ScoutYear\AuthorizationYears($yearId, [$yearId])
+        ));
+        $this->assertFalse(\Core\Security\AuthSession::isAuthenticated());
+    }
+
     public function testResetPasswordConsumesTokenSoItCannotBeReused(): void
     {
         $this->userRepo->create('onceonly@test.com');

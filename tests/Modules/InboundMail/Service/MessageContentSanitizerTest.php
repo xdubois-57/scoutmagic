@@ -233,4 +233,33 @@ class MessageContentSanitizerTest extends TestCase
         $this->assertSame($again, $this->sanitizer->resanitizeStoredHtml($again));
         $this->assertSame('', $this->sanitizer->sanitizeHtml(str_repeat('<b>', 100_000)));
     }
+
+    /**
+     * Issue #2102: of a body too complex to parse, only the first megabyte is
+     * read, and it is said even when the text kept is short.
+     */
+    /** Nothing to show in what was kept, but the rest was cut: said, not called empty (#2102). */
+    public function testACutBodyWhoseStartIsBlankIsNotCalledEmpty(): void
+    {
+        $sanitizer = new MessageContentSanitizer(new HtmlSanitizer());
+
+        $this->assertSame(
+            MessageContentSanitizer::HTML_TRUNCATION_MARK,
+            $sanitizer->sanitizeHtml(str_repeat('<p> </p>', 140_000) . '<p>Important</p>')
+        );
+    }
+
+    public function testAComplexBodyOverAMegabyteIsCutAndSaidSo(): void
+    {
+        $body = '<p>Début</p>' . str_repeat('<i></i>', 200_000) . '<p>Fin</p>';
+        $this->assertTrue($this->sanitizer->keepsOnlyText($body));
+
+        $kept = $this->sanitizer->sanitizeHtml($body);
+
+        $this->assertStringContainsString('Début', $kept);
+        $this->assertStringNotContainsString('Fin', $kept);
+        $this->assertLessThan(MessageContentSanitizer::MAX_HTML_BYTES, strlen($kept));
+        $this->assertStringStartsWith(MessageContentSanitizer::SIMPLIFIED_MARK, $kept);
+        $this->assertStringEndsWith(MessageContentSanitizer::HTML_TRUNCATION_MARK, $kept);
+    }
 }

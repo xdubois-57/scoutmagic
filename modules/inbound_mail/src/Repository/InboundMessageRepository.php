@@ -22,6 +22,7 @@ use Modules\InboundMail\Api\MessageCandidate;
 use Modules\InboundMail\Api\MessageDirection;
 use Modules\InboundMail\Api\MessageLink;
 use Modules\InboundMail\Api\OmittedAttachment;
+use Modules\InboundMail\Api\UnreadReason;
 
 /**
  * The stored messages, their associations and their attachments.
@@ -126,7 +127,9 @@ class InboundMessageRepository
         bool $attachmentsPending = false,
         ?\DateTimeImmutable $claimedAt = null,
         ?SenderAuthentication $senderAuthentication = null,
-        ?string $contentIdentity = null
+        ?string $contentIdentity = null,
+        ?UnreadReason $unreadReason = null,
+        ?int $sizeBytes = null
     ): int {
         $stmt = $this->pdo->prepare(
             'INSERT INTO inbound_messages
@@ -135,8 +138,9 @@ class InboundMessageRepository
                  subject_encrypted, from_email_encrypted, from_name_encrypted, message_id_encrypted,
                  in_reply_to_encrypted, to_emails_encrypted, body_text_encrypted, body_html_encrypted,
                  raw_headers_encrypted, sent_at, received_at, is_bulk, direction, sender_verified,
-                 sender_auth, attachments_pending, attachments_claimed_at, content_blind_index)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                 sender_auth, attachments_pending, attachments_claimed_at, content_blind_index,
+                 unread_reason, size_bytes, stored_analysis_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $mailboxId,
@@ -172,6 +176,10 @@ class InboundMessageRepository
             // the moment it creates it (`MailboxSyncService::claimTime()`).
             $attachmentsPending ? ($claimedAt ?? new \DateTimeImmutable())->format('Y-m-d H:i:s') : null,
             $contentIdentity === null ? null : $this->contentIndex($contentIdentity),
+            $unreadReason?->value,
+            $sizeBytes,
+            // Nothing was read, so there is nothing to analyse later either.
+            $unreadReason === null ? null : (new \DateTimeImmutable())->format('Y-m-d H:i:s'),
         ]);
 
         return (int) $this->pdo->lastInsertId();
@@ -871,6 +879,7 @@ class InboundMessageRepository
         $stmt = $this->pdo->prepare(
             'SELECT m.* FROM inbound_messages m
               WHERE m.mailbox_id IN (' . $placeholders . ')
+                AND m.unread_reason IS NULL
                 AND NOT EXISTS (SELECT 1 FROM inbound_message_links l WHERE l.message_id = m.id)
            ORDER BY m.received_at DESC, m.id DESC
               LIMIT ' . max(1, $limit)
@@ -907,7 +916,7 @@ class InboundMessageRepository
             'UPDATE inbound_messages
                 SET stored_analysis_at = NULL, stored_analysis_attempts = 0,
                     stored_analysis_not_before = NULL, stored_analysis_deferrals = 0
-              WHERE id IN (' . $placeholders . ')'
+              WHERE unread_reason IS NULL AND id IN (' . $placeholders . ')'
         );
         $stmt->execute(array_map('intval', array_values($messageIds)));
     }
@@ -1006,7 +1015,8 @@ class InboundMessageRepository
     {
         $stmt = $this->pdo->query(
             'UPDATE inbound_messages SET stored_analysis_at = NULL, stored_analysis_attempts = 0,
-                    stored_analysis_not_before = NULL, stored_analysis_deferrals = 0'
+                    stored_analysis_not_before = NULL, stored_analysis_deferrals = 0
+              WHERE unread_reason IS NULL'
         );
 
         return $stmt === false ? 0 : $stmt->rowCount();
@@ -2860,7 +2870,9 @@ class InboundMessageRepository
             // row the reprise has not dated yet, which is what it will get.
             receivedAt: isset($row['received_at'])
                 ? DateInput::fromStorage((string) $row['received_at'])
-                : (isset($row['created_at']) ? DateInput::fromStorage((string) $row['created_at']) : null)
+                : (isset($row['created_at']) ? DateInput::fromStorage((string) $row['created_at']) : null),
+            unreadReason: UnreadReason::tryFrom((string) ($row['unread_reason'] ?? '')),
+            sizeBytes: isset($row['size_bytes']) ? (int) $row['size_bytes'] : null
         );
     }
 

@@ -498,6 +498,19 @@ class InboundMailboxRepository
     }
 
     /**
+     * When each folder of a box was last read. One never read is absent.
+     *
+     * @return array<string, string> folder => `Y-m-d H:i:s`
+     */
+    public function folderReadTimes(int $mailboxId): array
+    {
+        $stmt = $this->pdo->prepare('SELECT folder, updated_at FROM inbound_mailbox_cursors WHERE mailbox_id = ?');
+        $stmt->execute([$mailboxId]);
+
+        return $stmt->fetchAll(\PDO::FETCH_KEY_PAIR);
+    }
+
+    /**
      * Portable insert-or-update — a SELECT then a branch, never MySQL's
      * `INSERT ... ON DUPLICATE KEY UPDATE`, which SQLite does not
      * understand and which would make this the one repository its own tests

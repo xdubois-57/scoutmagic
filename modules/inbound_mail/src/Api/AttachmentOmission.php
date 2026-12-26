@@ -29,6 +29,9 @@ enum AttachmentOmission: string
     /** The server cannot decode and safely re-encode the received image. */
     case IMAGE_UNREADABLE = 'image_unreadable';
 
+    /** The message carried more images than one pass converts (issue #2102). */
+    case TOO_MANY_IMAGES = 'too_many_images';
+
     /**
      * The module's disk quota was already reached. The message is kept
      * whole; only the bytes are refused (D5).
@@ -70,6 +73,7 @@ enum AttachmentOmission: string
             self::TOO_LARGE => 'Fichier trop volumineux',
             self::MIME_REJECTED => 'Type de fichier non accepté',
             self::IMAGE_UNREADABLE => 'Image illisible par ce serveur',
+            self::TOO_MANY_IMAGES => 'Trop d\'images à convertir dans ce message',
             self::QUOTA_EXCEEDED => 'Espace de stockage atteint',
             self::INTAKE_BUDGET => 'Volume quotidien de pièces jointes atteint',
             self::STORAGE_ERROR => 'Échec de l\'enregistrement',

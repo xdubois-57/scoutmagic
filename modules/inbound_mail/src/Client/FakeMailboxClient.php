@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\InboundMail\Client;
 
+use Modules\InboundMail\Api\UnreadReason;
 use Modules\InboundMail\Mailbox\Mailbox;
 use Modules\InboundMail\Mailbox\MailboxCredentials;
 use Modules\InboundMail\Mime\MimeMessageParser;
@@ -17,11 +18,15 @@ use Modules\InboundMail\Mime\MimeMessageParser;
  *
  * **This is what makes the sync path testable in CI with no network**
  * (§ iteration 10). It is not a stub that returns canned `FetchedMessage`
- * objects: it runs real raw messages through the same
- * `Mime\MimeMessageParser` the wire path uses, so a test about
- * multipart/alternative, an RFC 2047 subject or an encoded filename is
- * testing the parser that production uses rather than a second one written
- * for tests.
+ * objects: it runs real raw messages through `Mime\MimeMessageParser`.
+ *
+ * **That is not the parser production reads a message with** (issue #2102):
+ * `ImapMailboxClient` hands the whole message to `webklex/php-imap`, and
+ * uses this one only for encoded words and for the header of a message it
+ * does not read. This one is bounded where the library is not, so a test
+ * about what a hostile message does to a collection proves nothing here: it
+ * belongs on `ImapMailboxClient` over a `ScriptedImapServer`
+ * (`Tests\Modules\InboundMail\HostileMail`).
  *
  * It also **records what was asked of it**, so a test can assert the sync
  * loop's behaviour — that a folder was examined before being read, that the
@@ -344,6 +349,23 @@ class FakeMailboxClient implements IncomingMailboxClientInterface
         }
 
         return $fetched;
+    }
+
+    public function fetchUnread(string $folder, int $uid, UnreadReason $reason): ?FetchedMessage
+    {
+        $this->calls[] = 'fetchUnread:' . $folder . ':' . $uid;
+
+        foreach ($this->foldersByPath[$folder] ?? [] as $entry) {
+            if ($entry['uid'] === $uid) {
+                $header = explode("\r\n\r\n", $entry['raw'], 2)[0];
+
+                return $this->parser->parse($header . "\r\n\r\n", $uid, $folder)
+                    ->withReceivedAt($entry['receivedAt'])
+                    ->unread($reason);
+            }
+        }
+
+        return null;
     }
 
     /**

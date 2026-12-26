@@ -251,6 +251,9 @@ final class BookingMailTimeline
      */
     private static function plainBodyOf(InboundMessage $message): string
     {
+        if ($message->unreadReason !== null) {
+            return $message->unreadReason->label();
+        }
         if (trim($message->bodyText) !== '' || trim($message->bodyHtml) === '') {
             return $message->bodyText;
         }

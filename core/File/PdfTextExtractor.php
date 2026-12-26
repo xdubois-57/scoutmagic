@@ -82,7 +82,7 @@ class PdfTextExtractor
 
     /**
      * @param string|null $phpBinary the PHP command line a child runs
-     *        under; null finds it ({@see childPhp()}), '' never starts one
+     *        under; null finds it ({@see ChildPhp::binary()}), '' never starts one
      */
     public function __construct(
         private ?JournalService $journal = null,
@@ -154,39 +154,19 @@ class PdfTextExtractor
         return $this->childPhp() !== null;
     }
 
-    /**
-     * The PHP command line a child runs under, or null when none can be
-     * started: `proc_open` disabled, or no command line found. Under the
-     * CLI (the cron, the tests) it is this very binary; under PHP-FPM
-     * `PHP_BINARY` is the FPM daemon, which runs no script, so the CLI
-     * installed beside it is used when there is one. Either way it must
-     * first be seen running the worker ({@see workerRuns()}).
-     */
     private function childPhp(): ?string
     {
-        if ($this->phpBinary === '' || !self::canUseProcOpen()) {
-            return null;
-        }
-        if ($this->phpBinary !== null) {
-            $candidate = $this->phpBinary;
-        } elseif (PHP_SAPI === 'cli') {
-            $candidate = PHP_BINARY;
-        } else {
-            $beside = PHP_BINDIR . DIRECTORY_SEPARATOR . 'php';
-            $candidate = is_file($beside) && is_executable($beside) ? $beside : null;
-        }
-
-        return $candidate !== null && self::workerRuns($candidate) ? $candidate : null;
+        return $this->child()->binary($this->phpBinary);
     }
 
-    private static function canUseProcOpen(): bool
+    private function child(): ChildPhp
     {
-        if (!function_exists('proc_open')) {
-            return false;
-        }
-        $disabled = array_map('trim', explode(',', (string) ini_get('disable_functions')));
-
-        return !in_array('proc_open', $disabled, true);
+        return new ChildPhp(
+            __DIR__ . '/pdf_text_worker.php',
+            self::CHILD_MEMORY_LIMIT,
+            $this->timeoutSeconds,
+            self::MAX_OUTPUT_BYTES
+        );
     }
 
     /**
@@ -199,7 +179,7 @@ class PdfTextExtractor
      */
     private function readInChild(string $php, string $pdfContent, array $context): ?string
     {
-        $run = self::runChild($php, $pdfContent, $this->timeoutSeconds);
+        $run = $this->child()->run($php, $pdfContent);
         if ($run === null) {
             return self::readInProcess($pdfContent);
         }
@@ -212,148 +192,6 @@ class PdfTextExtractor
         }
 
         return str_starts_with($output, self::ANSWER_TEXT) ? substr($output, 1) : null;
-    }
-
-    /**
-     * Whether $php runs the worker at all, asked once per process and per
-     * binary (PR #1645 review). A PHP found beside PHP-FPM may start and
-     * still not run it — another SAPI, a version `platform_check.php`
-     * refuses, an `open_basedir` that forbids the autoloader — and every
-     * PDF would then read as a refused, trapped file. An empty input must
-     * end with exit code 0 and no output; anything else means no child,
-     * and the reading happens in-process, bounded, as on a host without
-     * `proc_open`. A refusal is then only ever a child that worked.
-     */
-    private static function workerRuns(string $php): bool
-    {
-        if (!array_key_exists($php, self::$workerRuns)) {
-            $run = self::runChild($php, '');
-            // A child that could not be started at all (temporary space,
-            // a fork that failed), or a trial that ran out of time on a
-            // busy host, says nothing about this PHP: no child for this
-            // call, and the trial is made again at the next one (PR #1645
-            // review). Only what a started worker answered is remembered.
-            if ($run === null || $run[1] === 'timeout') {
-                return false;
-            }
-            self::$workerRuns[$php] = $run[1] === null && $run[0] === '';
-        }
-
-        return self::$workerRuns[$php];
-    }
-
-    /** @var array<string, bool> PHP binary => whether it runs the worker */
-    private static array $workerRuns = [];
-
-    /**
-     * One run of the worker: its output, why it was cut short (null when
-     * it ended by itself with exit code 0), and its exit code — or null
-     * when no process could be started.
-     *
-     * @return array{0: string, 1: ?string, 2: int}|null
-     */
-    private static function runChild(
-        string $php,
-        string $input,
-        int $timeoutSeconds = self::CHILD_TIMEOUT_SECONDS
-    ): ?array
-    {
-        $command = [
-            $php,
-            '-d', 'memory_limit=' . self::CHILD_MEMORY_LIMIT,
-            '-d', 'max_execution_time=' . self::CHILD_TIMEOUT_SECONDS,
-            '-d', 'display_errors=stderr',
-            '-d', 'log_errors=0',
-            __DIR__ . '/pdf_text_worker.php',
-        ];
-        // The input is a private temporary file, never a pipe (PR #1645
-        // review): a child that stalls before reading would block a write
-        // larger than the pipe's buffer, before any clock had started —
-        // and `max_execution_time` does not bound stream I/O. Handed over
-        // as the child's standard input, it costs the parent no wait.
-        $stdin = tmpfile();
-        if ($stdin === false || fwrite($stdin, $input) !== strlen($input) || !rewind($stdin)) {
-            if ($stdin !== false) {
-                fclose($stdin);
-            }
-
-            return null;
-        }
-
-        // One deadline for the whole life of the child: start, output, exit.
-        $deadline = microtime(true) + $timeoutSeconds;
-        $process = @proc_open($command, [0 => $stdin, 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-        fclose($stdin);
-        if (!is_resource($process)) {
-            return null;
-        }
-
-        [$output, $reason] = self::collect($pipes[1], $pipes[2], $deadline);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        // A child that closed its output but has not exited is still held
-        // to the same deadline.
-        while ($reason === null && proc_get_status($process)['running']) {
-            if (microtime(true) >= $deadline) {
-                $reason = 'timeout';
-                break;
-            }
-            usleep(10000);
-        }
-        if ($reason !== null) {
-            proc_terminate($process, 9);
-        }
-        $exitCode = proc_close($process);
-
-        if ($reason === null && $exitCode !== 0) {
-            $reason = 'child_died';
-        }
-
-        return [$output, $reason, $exitCode];
-    }
-
-    /**
-     * The child's answer, read until it closes its output, its clock runs
-     * out or it says too much.
-     *
-     * @param resource $stdout
-     * @param resource $stderr
-     * @param float $deadline the child's one deadline, from before it started
-     * @return array{0: string, 1: ?string} the output, and why it was cut short
-     */
-    private static function collect($stdout, $stderr, float $deadline): array
-    {
-        stream_set_blocking($stdout, false);
-        stream_set_blocking($stderr, false);
-        $output = '';
-        $open = [$stdout, $stderr];
-
-        while ($open !== []) {
-            $left = $deadline - microtime(true);
-            if ($left <= 0) {
-                return [$output, 'timeout'];
-            }
-            $read = $open;
-            $write = null;
-            $except = null;
-            if (@stream_select($read, $write, $except, 0, (int) min(200000, $left * 1_000_000)) === false) {
-                return [$output, 'child_died'];
-            }
-            foreach ($read as $stream) {
-                $chunk = fread($stream, 65536);
-                if ($stream === $stdout && is_string($chunk)) {
-                    $output .= $chunk;
-                }
-                if (feof($stream)) {
-                    $open = array_values(array_filter($open, static fn($s) => $s !== $stream));
-                }
-            }
-            if (strlen($output) > self::MAX_OUTPUT_BYTES) {
-                return ['', 'too_much_output'];
-            }
-        }
-
-        return [$output, null];
     }
 
     /**

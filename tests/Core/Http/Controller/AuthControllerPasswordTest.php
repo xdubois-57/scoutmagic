@@ -242,4 +242,49 @@ class AuthControllerPasswordTest extends TestCase
 
         return $request;
     }
+
+    /**
+     * Issue #2099: a reset that commits while the old password is being
+     * checked must end the session that check opens, however long it took.
+     */
+    public function testAResetCommittedDuringThePasswordCheckEndsTheSessionItOpens(): void
+    {
+        $racing = new class ($this->pdo, $this->encryption) extends UserAccountRepository {
+            public int $readSecond = 0;
+
+            public function findByEmail(string $email): ?\Core\Security\UserAccount
+            {
+                $account = parent::findByEmail($email);
+                if ($account !== null) {
+                    $this->readSecond = time();
+                    $this->updatePasswordHash($account->id, password_hash('Reset-meanwhile-1', PASSWORD_DEFAULT));
+                    sleep(1);
+                }
+
+                return $account;
+            }
+        };
+        $account = $this->userRepo->create('raced@example.com');
+        $this->userRepo->updatePasswordHash($account->id, password_hash('CorrectPassword', PASSWORD_DEFAULT));
+        $connection = $this->createStub(Connection::class);
+        $connection->method('getPdo')->willReturn($this->pdo);
+        $this->controller->setPasswordAuth(
+            new PasswordAuthMethod($racing, $this->encryption, new LoginThrottler($connection))
+        );
+
+        $data = json_decode($this->controller->loginWithPassword($this->createJsonRequest('/login/password', [
+            'email' => 'raced@example.com',
+            'password' => 'CorrectPassword',
+            '_csrf_token' => $this->csrfToken,
+            'policy_acknowledged' => true,
+        ]), [])->getBody(), true);
+
+        $this->assertTrue($data['success']);
+        // Dated from the read, not from the end of the check a second later:
+        // comparing with the reset's stamp alone would pass either way, the
+        // stamp being two seconds ahead.
+        $this->assertLessThanOrEqual($racing->readSecond, AuthSession::getIssuedAt());
+        $stamp = $this->userRepo->findById($account->id)?->sessionsValidFrom?->getTimestamp();
+        $this->assertLessThan($stamp, AuthSession::getIssuedAt(), 'SessionRevalidator must read it as revoked');
+    }
 }

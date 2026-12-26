@@ -22,13 +22,15 @@ class SyncOutcome
         public readonly int $messagesSeen,
         public readonly int $messagesStored,
         public readonly ?string $reason = null,
-        public readonly bool $skipped = false
+        public readonly bool $skipped = false,
+        /** Shown in the box without having been read (issue #2102). */
+        public readonly int $messagesUnread = 0
     ) {
     }
 
-    public static function succeeded(int $seen, int $stored): self
+    public static function succeeded(int $seen, int $stored, int $unread = 0): self
     {
-        return new self(true, $seen, $stored);
+        return new self(true, $seen, $stored, messagesUnread: $unread);
     }
 
     public static function failed(string $reason): self

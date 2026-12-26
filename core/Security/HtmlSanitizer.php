@@ -96,10 +96,31 @@ class HtmlSanitizer
     private const MAX_TAG_ATTRIBUTES = 1_000;
     private const MAX_PARSED_ATTRIBUTES = 100_000;
 
+    /**
+     * What parsing an input may take in memory, and what each thing in it
+     * costs (issue #2102, measured): the parser keeps a record of every
+     * error it meets, so a run of bare `<`, of NUL characters, or of
+     * slashes in a tag weighs a hundred and fifty times its size. What is
+     * escaped on the way out grows sixfold, and is held several times over.
+     */
+    private const MAX_PARSING_MEMORY = 64 * 1024 * 1024;
+    private const MEMORY_PER_BYTE = 5;
+    private const MEMORY_PER_TAG = 900;
+    private const MEMORY_PER_ATTRIBUTE = 300;
+    private const MEMORY_PER_ERROR = 200;
+    private const MEMORY_PER_ESCAPE = 24;
+
+    /** Each byte that is not UTF-8 becomes three. */
+    private const MEMORY_PER_INVALID_BYTE = 15;
+
+    /** What the tokenizer may record an error for, inside a tag. */
+    private const ERRORS_IN_A_TAG = '/=<"\'`';
+
     /** A tag's name, then one attribute, as the HTML5 tokenizer reads them. */
     private const TAG_NAME = '</?[a-z][^\t\n\f\r />]*+';
     private const ATTRIBUTE = '[\t\n\f\r /]*+[^\t\n\f\r />][^\t\n\f\r />=]*+'
-        . '(?:[\t\n\f\r ]*+=[\t\n\f\r ]*+(?:"[^"]*+"?|\'[^\']*+\'?|[^\t\n\f\r >"\'][^\t\n\f\r >]*+)?+)?+';
+        . '(?:([\t\n\f\r ]*+=[\t\n\f\r ]*+(?:"[^"]*+"?|\'[^\']*+\'?))'
+        . '|[\t\n\f\r ]*+=[\t\n\f\r ]*+(?:[^\t\n\f\r >"\'][^\t\n\f\r >]*+)?+)?+';
 
     /**
      * The formatting elements the HTML5 parser opens again, attributes
@@ -149,8 +170,19 @@ class HtmlSanitizer
     public function exceedsParsingBounds(string $html): bool
     {
         // `<!` and `<?` open comments, and so does `</` before anything else.
-        return (int) preg_match_all('~<[a-z/!?]~i', $html) > self::MAX_PARSED_TAGS
-            || self::exceedsAttributeBounds($html);
+        $tags = (int) preg_match_all('~<[a-z/!?]~i', $html);
+        if ($tags > self::MAX_PARSED_TAGS) {
+            return true;
+        }
+        $perByte = mb_check_encoding($html, 'UTF-8') ? self::MEMORY_PER_BYTE : self::MEMORY_PER_INVALID_BYTE;
+        $memory = $perByte * strlen($html)
+            + self::MEMORY_PER_TAG * $tags
+            + self::MEMORY_PER_ERROR
+                * (substr_count($html, '<') - $tags + substr_count($html, "\0") + substr_count($html, '&'))
+            + self::MEMORY_PER_ESCAPE
+                * (substr_count($html, '>') + substr_count($html, '"') + substr_count($html, "\u{A0}"));
+
+        return $memory > self::MAX_PARSING_MEMORY || self::exceedsAttributeBounds($html, $memory);
     }
 
     /**
@@ -158,11 +190,13 @@ class HtmlSanitizer
      * holds depends on nothing before it, so no tag the parser reads is
      * missed. A `<` standing in a value or a comment is read too, and an
      * input that makes the same bytes be read over and over is refused.
+     *
+     * @param int $memory what the rest of the input costs already
      */
-    private static function exceedsAttributeBounds(string $html): bool
+    private static function exceedsAttributeBounds(string $html, int $memory): bool
     {
         preg_match_all('~</?[a-z]~i', $html, $starts, PREG_OFFSET_CAPTURE);
-        $pattern = '~\G' . self::TAG_NAME . '((?:' . self::ATTRIBUTE . ')*+)~i';
+        $pattern = '~\G' . self::TAG_NAME . '((?:' . self::ATTRIBUTE . ')*+[\t\n\f\r /]*+)~i';
         $allowedReading = 4 * strlen($html) + 100_000;
         $read = 0;
         $total = 0;
@@ -172,18 +206,28 @@ class HtmlSanitizer
                 return true;
             }
             $read += strlen($tag[0]);
-            $count = (int) preg_match_all('~' . self::ATTRIBUTE . '~', $tag[1]);
+            $count = (int) preg_match_all('~' . self::ATTRIBUTE . '~', $tag[1], $attributes);
             $total += $count;
+            // Between quotes, a value holds no error.
+            $errors = self::errorsInATag($tag[1]) - self::errorsInATag(implode('', $attributes[1]));
+            $memory += self::MEMORY_PER_ATTRIBUTE * $count
+                + self::MEMORY_PER_ERROR * $errors;
             if (
                 $count > self::MAX_TAG_ATTRIBUTES
                 || $total > self::MAX_PARSED_ATTRIBUTES
                 || $read > $allowedReading
+                || $memory > self::MAX_PARSING_MEMORY
             ) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    private static function errorsInATag(string $text): int
+    {
+        return strlen($text) - strlen(str_replace(str_split(self::ERRORS_IN_A_TAG), '', $text));
     }
 
     /**

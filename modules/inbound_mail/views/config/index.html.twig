@@ -27,6 +27,13 @@
     consequence: "Une réponse arrivée dans la boîte n'apparaîtra jamais sur cette page.",
 } only %}
 
+{% if size_warning|default(null) %}
+    <div class="alert alert-warning small py-2">
+        {{ size_warning }}
+        <a href="/config/settings" class="alert-link">Modifier le réglage</a>
+    </div>
+{% endif %}
+
 {% if mailboxes is empty %}
     {% include 'partials/empty_state.html.twig' with {
         message: "Aucune adresse n'est relevée pour l'instant.",
