@@ -141,7 +141,7 @@ class MailboxSyncService
      * How many images of one message are converted, and for how long: each
      * is re-encoded, and a file of two kilobytes can hold fifty megapixels
      * (issue #2102). The rest is noted as not kept. With the pass's own
-     * budget and one conversion's deadline, a pass stays under thirty
+     * budget and one conversion's deadline, a pass stays around thirty
      * seconds.
      */
     public const MAX_CONVERTED_IMAGES = 20;

@@ -32,9 +32,16 @@ final class HostileMail
             'boundaries' => 'refused',
             'no_blank_line' => 'refused',
             'too_large' => 'refused',
+            'boundary_with_backslash' => 'refused',
+            'endless_name' => 'refused',
+            'endless_date' => 'refused',
             'many_attachments' => 'refused',
             'angle_brackets' => 'kept',
             'null_bytes' => 'kept',
+            'slashes_in_a_tag' => 'kept',
+            'backticks_in_a_value' => 'kept',
+            'closing_brackets' => 'kept',
+            'invalid_text' => 'kept',
             'many_images' => 'kept',
             'ordinary_large' => 'kept',
             'ordinary_large_nested' => 'kept',
@@ -45,6 +52,11 @@ final class HostileMail
     {
         return match ($shape) {
             'nesting' => self::nested(1500),
+            // The library drops a backslash and its letter from a boundary.
+            'boundary_with_backslash' => self::nested(1500, 'boundary="n\\s00000"'),
+            'endless_name' => self::HEAD . 'Reply-To: x' . str_repeat(' ', 125_000) . "y <a@b.be>\r\n\r\nBonjour",
+            'endless_date' => (string) preg_replace('/Date: .*/', 'Date: ' . str_repeat('+', 125_000), self::HEAD)
+                . "\r\nBonjour",
             'continuations' => self::HEAD . 'Content-Type: text/plain'
                 . self::numbered(100_000, static fn(int $i): string => ";\r\n name*{$i}=b") . "\r\n\r\nBonjour",
             'parameters' => self::HEAD . 'Content-Type: text/plain'
@@ -62,6 +74,12 @@ final class HostileMail
                     . "Content-Disposition: attachment; filename=a{$i}.pdf\r\n\r\nx\r\n") . "--frontiere--\r\n",
             'angle_brackets' => self::HEAD . "Content-Type: text/html\r\n\r\n" . str_repeat("\x3c", 1_000_000),
             'null_bytes' => self::HEAD . "Content-Type: text/html\r\n\r\n" . str_repeat("\0", 1_000_000) . 'fin',
+            'slashes_in_a_tag' => self::HEAD . "Content-Type: text/html\r\n\r\n<a "
+                . str_repeat('/', 600_000) . '>x</a>',
+            'backticks_in_a_value' => self::HEAD . "Content-Type: text/html\r\n\r\n<a href=x"
+                . str_repeat('`', 600_000) . '>x</a>',
+            'closing_brackets' => self::HEAD . "Content-Type: text/html\r\n\r\n" . str_repeat('>', 8_000_000),
+            'invalid_text' => self::HEAD . "Content-Type: text/html\r\n\r\n" . str_repeat("\xff", 8_000_000),
             'many_images' => self::manyImages(240),
             'ordinary_large' => self::withPdf(7.9),
             'ordinary_large_nested' => self::nestedWithPdf(7.9),
@@ -87,7 +105,7 @@ final class HostileMail
         return $out;
     }
 
-    private static function nested(int $levels): string
+    private static function nested(int $levels, ?string $first = null): string
     {
         // Same length for every name, so none is the prefix of another.
         $name = static fn(int $i): string => sprintf('n%05d', $i);
@@ -98,7 +116,8 @@ final class HostileMail
             $close = '--' . $name($i) . "--\r\n" . $close;
         }
 
-        return self::HEAD . "Content-Type: multipart/mixed; boundary={$name(0)}\r\n\r\n" . $open
+        return self::HEAD . 'Content-Type: multipart/mixed; ' . ($first ?? "boundary={$name(0)}") . "\r\n\r\n"
+            . "Un pr\u{E9}ambule.\r\n\r\n" . $open
             . '--' . $name($levels - 1) . "\r\n\r\nfond\r\n" . $close . '--' . $name(0) . "--\r\n";
     }
 

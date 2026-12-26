@@ -461,6 +461,23 @@ PHP;
     }
 
     /**
+     * #2102: what a tile holds is known to the decoder alone, so HEIC is
+     * decoded in a bounded child or not at all.
+     */
+    public function testHeicIsRefusedWhereNothingBoundsItsDecoding(): void
+    {
+        $photo = (string) base64_decode(self::TINY_HEIC, true);
+        foreach ([PhotoNormalizer::forThisServer(''), PhotoNormalizer::inThisProcess(false)] as $normalizer) {
+            try {
+                $normalizer->normalize($photo);
+                $this->fail('The photo must be refused.');
+            } catch (PhotoNormalizationException $e) {
+                $this->assertSame(PhotoNormalizer::HEIC_UNREADABLE, $e->getMessage());
+            }
+        }
+    }
+
+    /**
      * #2017: these bytes are HEIC to `finfo` and PostScript to ImageMagick,
      * which would run them in Ghostscript with no time limit.
      *

@@ -10,7 +10,10 @@ namespace Tests\Modules\InboundMail\Client;
 
 use Modules\InboundMail\Client\MessageShapeGuard;
 use Modules\InboundMail\Client\MessageSizeAdvice;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Webklex\PHPIMAP\Config;
+use Webklex\PHPIMAP\Header;
 
 /**
  * What is kept away from the mail library, and what is not (issue #2102).
@@ -41,6 +44,44 @@ final class MessageShapeGuardTest extends TestCase
         $this->assertTrue(MessageShapeGuard::refusesHeader(str_repeat(';a=b', 5_001)));
         $this->assertFalse(MessageShapeGuard::refusesHeader(str_repeat('a@b.be,', 5_000)));
         $this->assertTrue(MessageShapeGuard::refusesHeader(str_repeat('a@b.be,', 5_001)));
+    }
+
+    /** Each word of a displayed name is decoded, an empty one included. */
+    public function testTheWordsOfAHeaderAreBounded(): void
+    {
+        $from = static fn(string $name): string => "From: {$name}<a@b.be>\r\n\r\n";
+
+        $this->assertFalse(MessageShapeGuard::refusesHeader($from(str_repeat('a ', 9_990))));
+        $this->assertTrue(MessageShapeGuard::refusesHeader($from(str_repeat('a ', 10_010))));
+        $this->assertTrue(MessageShapeGuard::refusesHeader($from(str_repeat("a\r\n\t", 9_990) . str_repeat(' ', 20))));
+    }
+
+    #[TestWith(['Date: '])]
+    #[TestWith([" DATE\t:"])]
+    #[TestWith(["Subject: x\r\nDate:\r\n "])]
+    public function testADateIsBounded(string $start): void
+    {
+        $this->assertFalse(MessageShapeGuard::refusesHeader($start . str_repeat('+', 900) . "\r\n"));
+        $this->assertTrue(MessageShapeGuard::refusesHeader($start . str_repeat('+', 1_100) . "\r\n"));
+    }
+
+    /**
+     * The walk goes where the library goes: any other reading of the same
+     * header, and it looks for a line the body does not have.
+     */
+    #[TestWith(['boundary="simple"'])]
+    #[TestWith(['boundary="n\\s00000"'])]
+    #[TestWith(['boundary=a\\r\\nb\\sc; charset=x'])]
+    #[TestWith(['boundary="\\"s\\\\ss"'])]
+    #[TestWith(["BOUNDARY='a b'\r\n\tboundary=c"])]
+    #[TestWith(['boundary=;boundary=b'])]
+    #[TestWith(['boundary='])]
+    #[TestWith(['charset=utf-8'])]
+    public function testABoundaryIsReadAsTheLibraryReadsIt(string $parameters): void
+    {
+        $header = "Content-Type: multipart/mixed; {$parameters}\r\n\r\n";
+
+        $this->assertSame((new Header($header, Config::make([])))->getBoundary(), MessageShapeGuard::boundary($header));
     }
 
     public function testPartsAndNestingAreBounded(): void

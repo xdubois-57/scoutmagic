@@ -40,9 +40,9 @@ use Core\File\ChildPhp;
  * (`photo_worker.php`) has its own memory, its own address space and a
  * deadline; whatever it dies of refuses the photo. Where no child can be
  * started — `proc_open` disabled, or no PHP command line to run — an HEIC
- * photo is still read here, once {@see HeifStructure} has read what every
- * image of the file announces, and an image too large for the memory left is
- * refused.
+ * photo is refused as on a server that cannot read it, and so is an image
+ * too large for the memory left. The child refuses HEIC too when the kernel
+ * does not hold it to a size (`posix_setrlimit()` missing or disabled).
  *
  * Used before `UploadHandler::handle()`, on the model of
  * `Core\Photo\PhotoIngestionService` (process, then store). A caller that
@@ -137,10 +137,15 @@ final class PhotoNormalizer
         );
     }
 
-    /** What the child itself runs: the same reading, with no child of its own. */
-    public static function inThisProcess(): self
+    /**
+     * What the child itself runs: the same reading, with no child of its own.
+     *
+     * @param bool $isBounded whether the kernel holds this process to a size;
+     *        without that, HEIC is refused as on a server that cannot read it
+     */
+    public static function inThisProcess(bool $isBounded): self
     {
-        return new self(self::serverReadsHeic() ? self::imagickToJpeg(...) : null);
+        return new self($isBounded && self::serverReadsHeic() ? self::imagickToJpeg(...) : null);
     }
 
     public static function serverReadsHeic(): bool
@@ -184,8 +189,14 @@ final class PhotoNormalizer
             if ($this->heicToJpeg === null) {
                 throw new PhotoNormalizationException(self::HEIC_UNREADABLE);
             }
-            $php = $this->child?->binary($this->phpBinary);
-            if ($this->child !== null && $php !== null) {
+            if ($this->child !== null) {
+                // Never decoded here: what a tile really holds is known to
+                // the decoder alone, and nothing bounds it in this process.
+                // A server that starts no child does not read HEIC.
+                $php = $this->child->binary($this->phpBinary);
+                if ($php === null) {
+                    throw new PhotoNormalizationException(self::HEIC_UNREADABLE);
+                }
                 // Refused here when the file says enough: no child started.
                 HeifStructure::assertDecodable($bytes);
 

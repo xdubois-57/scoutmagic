@@ -25,13 +25,13 @@ if (PHP_SAPI !== 'cli') {
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
-if (function_exists('posix_setrlimit')) {
-    posix_setrlimit(
-        POSIX_RLIMIT_AS,
-        \Core\Image\PhotoNormalizer::CHILD_ADDRESS_SPACE,
-        \Core\Image\PhotoNormalizer::CHILD_ADDRESS_SPACE
-    );
-}
+// Without the bound, HEIC is not read: PHP's own images still are, which
+// `memory_limit` holds.
+$isBounded = function_exists('posix_setrlimit') && posix_setrlimit(
+    POSIX_RLIMIT_AS,
+    \Core\Image\PhotoNormalizer::CHILD_ADDRESS_SPACE,
+    \Core\Image\PhotoNormalizer::CHILD_ADDRESS_SPACE
+);
 
 $input = stream_get_contents(STDIN);
 $asked = is_string($input) && strlen($input) > 8 ? unpack('Nside/Nquality', $input) : false;
@@ -40,7 +40,7 @@ if (!is_string($input) || $asked === false) {
 }
 
 try {
-    $jpeg = \Core\Image\PhotoNormalizer::inThisProcess()
+    $jpeg = \Core\Image\PhotoNormalizer::inThisProcess($isBounded)
         ->normalize(substr($input, 8), $asked['side'], $asked['quality']);
     fwrite(STDOUT, \Core\Image\PhotoNormalizer::ANSWER_JPEG . $jpeg);
 } catch (\Core\Image\PhotoNormalizationException $e) {

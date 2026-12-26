@@ -46,6 +46,15 @@ final class MessageShapeGuard
      */
     private const MAX_ADDRESS_WORK = 25_000_000;
 
+    /**
+     * Words in the header blocks. The library decodes a displayed name word
+     * by word, an empty one included, a third of a millisecond each.
+     */
+    private const MAX_WORDS = 10_000;
+
+    /** A date the library cannot read costs it the square of its length. */
+    private const MAX_DATE_BYTES = 1_000;
+
     private const MAX_DEPTH = 10;
 
     private const MAX_PARTS = 500;
@@ -75,6 +84,7 @@ final class MessageShapeGuard
     private int $headerLines = 0;
     private int $parameters = 0;
     private int $addressWork = 0;
+    private int $words = 0;
     private int $parts = 0;
     private int $copied = 0;
 
@@ -161,15 +171,18 @@ final class MessageShapeGuard
 
     /**
      * The library's own reading of a boundary: the first `boundary=`
-     * anywhere in the block, up to a `;`, whatever header it stands in.
+     * anywhere in the block, up to a `;`, whatever header it stands in,
+     * then rid of the same strings in the same order. Two of them are a
+     * backslash and a letter: read otherwise, the walk looks for a line the
+     * body does not have, and passes what the library then descends into.
      */
-    private static function boundary(string $header): ?string
+    public static function boundary(string $header): ?string
     {
         if (preg_match('/boundary=(.*?(?=;)|(.*))/i', $header, $matches) !== 1) {
             return null;
         }
 
-        return str_replace(['"', "\n", "\r", ';'], '', $matches[1]);
+        return str_replace(['"', '\r', '\n', "\n", "\r", ';', '\s'], '', $matches[1]);
     }
 
     private function acceptsHeader(string $header): bool
@@ -179,12 +192,28 @@ final class MessageShapeGuard
         $this->headerLines += substr_count($header, "\n");
         $this->parameters += substr_count($header, ';');
         $this->addressWork += $commas * $commas;
+        // A fold reads as a space, a tab after it included.
+        $this->words += substr_count($header, ' ') + substr_count($header, "\r\n\t");
 
         return strlen($header) <= self::MAX_HEADER_BYTES
             && $this->headerBytes <= self::MAX_ALL_HEADER_BYTES
             && $this->headerLines <= self::MAX_HEADER_LINES
             && $this->parameters <= self::MAX_PARAMETERS
-            && $this->addressWork <= self::MAX_ADDRESS_WORK;
+            && $this->addressWork <= self::MAX_ADDRESS_WORK
+            && $this->words <= self::MAX_WORDS
+            && !self::hasEndlessDate($header);
+    }
+
+    private static function hasEndlessDate(string $header): bool
+    {
+        // Unfolded and split as the library does.
+        foreach (explode("\r\n", (string) preg_replace("/\r\n\s/", ' ', $header)) as $line) {
+            if (strlen($line) > self::MAX_DATE_BYTES && preg_match('/^\s*date\s*:/i', $line) === 1) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
