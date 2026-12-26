@@ -1022,6 +1022,37 @@ class MaintenanceControllerTest extends TestCase
         }
     }
 
+    /** An abandoned migration may have left the firewall's tables out: this page still opens. */
+    public function testTheHealthPageOpensWithoutTheFirewallsTables(): void
+    {
+        $harness = new \Tests\Core\Security\Firewall\FirewallHarness($this->pdo);
+        $overview = new \Core\Security\Firewall\FirewallOverview(
+            $harness->firewallSettings,
+            $harness->sources,
+            new \Core\Security\Firewall\FirewallCounterRepository($this->pdo),
+            new \Core\Journal\JournalRepository($this->pdo),
+            $harness->encryption
+        );
+        $controller = ($this->rebuildController)($this->backupService, firewall: $overview);
+        $request = new Request('GET', '/config/maintenance', [], [], [], []);
+        $this->assertStringContainsString('id="host-firewall"', $controller->index($request, [])->getBody());
+
+        $this->pdo->exec('DROP TABLE firewall_daily_counts');
+        $log = (string) tempnam(sys_get_temp_dir(), 'firewall_line_');
+        $previous = ini_set('error_log', $log);
+        try {
+            $response = $controller->index($request, []);
+        } finally {
+            ini_set('error_log', (string) $previous);
+        }
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringContainsString('id="host-check-cron"', $response->getBody());
+        $this->assertStringNotContainsString('id="host-firewall"', $response->getBody());
+        $this->assertStringContainsString('Firewall line could not be read', (string) file_get_contents($log));
+        unlink($log);
+    }
+
     // ————— Mises à jour et sécurité de l'hébergement (#1358) —————
 
     /** Before any check has run, the box says so — never « À jour ». */

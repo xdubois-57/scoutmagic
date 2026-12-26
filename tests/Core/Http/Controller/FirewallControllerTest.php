@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tests\Core\Http\Controller;
 
 use Core\Config\AppConfig;
+use Core\Config\SettingRepository;
+use Core\Config\SettingService;
 use Core\Http\Controller\FirewallController;
 use Core\Http\FlashMessage;
 use Core\Http\FrontController;
@@ -20,6 +22,7 @@ use Core\Security\Firewall\FirewallCounterRepository;
 use Core\Security\Firewall\FirewallMode;
 use Core\Security\Firewall\FirewallModeSwitch;
 use Core\Security\Firewall\FirewallOverview;
+use Core\Security\Firewall\FirewallSettings;
 use Core\Security\Firewall\FirewallTier;
 use Core\Security\Firewall\SourceLedger;
 use Core\Security\Role;
@@ -359,14 +362,39 @@ final class FirewallControllerTest extends TestCase
         $this->assertSame(['2001:db8::/48'], $this->ranges());
     }
 
+    /** The type ConfigurationParametersCollector writes as [REDACTED]. */
     public function testTheListNeverLeavesInASupportPackage(): void
     {
-        $type = $this->harness->pdo
-            ->query("SELECT setting_type FROM settings WHERE setting_key = 'firewall_allowlist'")
-            ->fetchColumn();
+        $this->assertSame('secret', $this->allowlistRow()['setting_type']);
+    }
 
-        // The type ConfigurationParametersCollector writes as [REDACTED].
-        $this->assertSame('secret', $type);
+    /** Lot 1 shipped the row as `text`: an installed site follows at its next boot, its list kept. */
+    public function testAnAlreadyInstalledListBecomesSecretToo(): void
+    {
+        $this->post('/adresses/ajouter', ['range' => '192.0.2.15', 'note' => 'Local']);
+        $this->harness->pdo->exec(
+            "UPDATE settings SET setting_type = 'text' WHERE setting_key = 'firewall_allowlist'"
+        );
+        $before = $this->allowlistRow();
+
+        FirewallSettings::declare(new SettingService(new SettingRepository($this->harness->pdo)));
+
+        $after = $this->allowlistRow();
+        $this->assertSame('text', $before['setting_type']);
+        $this->assertSame('secret', $after['setting_type']);
+        $this->assertSame($before['setting_value'], $after['setting_value']);
+        $this->assertStringContainsString('192.0.2.15', $after['setting_value']);
+    }
+
+    /** @return array{setting_type: string, setting_value: string} */
+    private function allowlistRow(): array
+    {
+        $row = $this->harness->pdo
+            ->query("SELECT setting_type, setting_value FROM settings WHERE setting_key = 'firewall_allowlist'")
+            ->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($row);
+
+        return ['setting_type' => (string) $row['setting_type'], 'setting_value' => (string) $row['setting_value']];
     }
 
     // ————— Helpers —————

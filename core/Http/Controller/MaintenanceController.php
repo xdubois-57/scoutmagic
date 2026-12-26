@@ -277,7 +277,8 @@ class MaintenanceController extends AbstractController
 
     /**
      * The « Pare-feu » line (#2108): information for the page, not one of
-     * HostHealth's checks — the site depends on nothing here.
+     * HostHealth's checks — the site depends on nothing here. Null, and no
+     * line, when it cannot be read.
      *
      * @return array{mode: string, requests: int, held_back: int}|null
      */
@@ -286,13 +287,21 @@ class MaintenanceController extends AbstractController
         if ($this->firewall === null) {
             return null;
         }
-        $isOff = $this->firewall->mode() === FirewallMode::Off;
+        try {
+            $isOff = $this->firewall->mode() === FirewallMode::Off;
 
-        return [
-            'mode' => $this->firewall->mode()->value,
-            'requests' => $isOff ? 0 : $this->firewall->requestsThisWeek($now),
-            'held_back' => $isOff ? 0 : $this->firewall->countHeldBack($now),
-        ];
+            return [
+                'mode' => $this->firewall->mode()->value,
+                'requests' => $isOff ? 0 : $this->firewall->requestsThisWeek($now),
+                'held_back' => $isOff ? 0 : $this->firewall->countHeldBack($now),
+            ];
+        } catch (\Throwable $e) {
+            // The page an abandoned migration sends a superadmin to: it opens
+            // even when the firewall's tables are what is missing.
+            error_log('Firewall line could not be read: ' . $e::class);
+
+            return null;
+        }
     }
 
     /**
