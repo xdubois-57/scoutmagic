@@ -194,8 +194,13 @@ class SessionRevalidatorTest extends TestCase
         AuthSession::login($account->id, $account->email, 'superadmin', \Tests\SessionGenerationFixture::forPdo($this->pdo)->current());
 
         $_SESSION['_auth']['issued_at'] = time() - 60;
-        $this->userRepo->updatePasswordHash($account->id, password_hash('BrandNewPassword1!', PASSWORD_DEFAULT));
-        AuthSession::refreshIssuedAt();
+        $stampedAt = $this->userRepo->updatePasswordHashFromSession(
+            $account->id,
+            password_hash('BrandNewPassword1!', PASSWORD_DEFAULT),
+            time()
+        );
+        $this->assertNotNull($stampedAt);
+        AuthSession::refreshIssuedAt($stampedAt);
 
         $this->assertTrue($this->revalidator->revalidate(fn(): AuthorizationYears => $this->authorizationYears()));
         $this->assertTrue(AuthSession::isAuthenticated());
@@ -503,9 +508,53 @@ class SessionRevalidatorTest extends TestCase
         $this->userRepo->deactivate($account->id);
         $this->userRepo->reactivate($account->id);
 
-        AuthSession::login($account->id, $account->email, 'superadmin', \Tests\SessionGenerationFixture::forPdo($this->pdo)->current());
+        // From the next second on: the one of the stamp is revoked with what
+        // came before it (issue #2099).
+        AuthSession::login(
+            $account->id,
+            $account->email,
+            'superadmin',
+            \Tests\SessionGenerationFixture::forPdo($this->pdo)->current(),
+            time() + 1
+        );
 
         $this->assertTrue($this->revalidator->revalidate(fn(): AuthorizationYears => $this->authorizationYears()));
         $this->assertTrue(AuthSession::isAuthenticated());
+    }
+
+    /**
+     * Issue #2099: a session opened in the very second of the write that was
+     * meant to end it survived, the stamp being « now » and the comparison
+     * strict.
+     *
+     * @param callable(UserAccountRepository, int): mixed $write
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('writesThatEndSessions')]
+    public function testASessionOpenedInTheSecondOfTheWriteIsRevoked(callable $write): void
+    {
+        $account = $this->userRepo->create('admin@test.com', true);
+        AuthSession::login($account->id, $account->email, 'superadmin', \Tests\SessionGenerationFixture::forPdo($this->pdo)->current());
+
+        $write($this->userRepo, $account->id);
+        // A deactivated account is refused for that alone: give it back its
+        // access, so that only the stamp answers.
+        $this->userRepo->reactivate($account->id);
+
+        $this->assertFalse($this->revalidator->revalidate(fn(): AuthorizationYears => $this->authorizationYears()));
+        $this->assertFalse(AuthSession::isAuthenticated());
+    }
+
+    /**
+     * @return iterable<string, array{callable(UserAccountRepository, int): mixed}>
+     */
+    public static function writesThatEndSessions(): iterable
+    {
+        yield 'a password reset' => [
+            static fn(UserAccountRepository $repo, int $id) => $repo->updatePasswordHash($id, 'hash'),
+        ];
+        yield 'a password change from another session' => [
+            static fn(UserAccountRepository $repo, int $id) => $repo->updatePasswordHashFromSession($id, 'hash', time()),
+        ];
+        yield 'a deactivation' => [static fn(UserAccountRepository $repo, int $id) => $repo->deactivate($id)];
     }
 }

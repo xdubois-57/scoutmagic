@@ -100,6 +100,10 @@ async function completeReset(page, link, newPassword) {
 
     await page.waitForURL('**/login', { waitUntil: 'domcontentloaded' });
     await expect(page.getByText('Votre mot de passe a été réinitialisé.', { exact: false })).toBeVisible();
+
+    // A reset ends every session of its own second (issue #2099), and the
+    // scenario signs in faster than a person could: let that second pass.
+    await page.waitForTimeout(1_100);
 }
 
 /**

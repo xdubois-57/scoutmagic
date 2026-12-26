@@ -309,7 +309,7 @@ class AccountControllerTest extends TestCase
         $this->userRepo->updatePasswordHash($this->userId, $hash);
         // The session was issued before this fixture's stamp: re-issue it, as a
         // real request is revalidated against the stamp on every click.
-        AuthSession::refreshIssuedAt();
+        $this->reissueAtTheStamp();
 
         $csrfToken = CsrfGuard::generateToken();
 
@@ -336,7 +336,7 @@ class AccountControllerTest extends TestCase
         $this->userRepo->updatePasswordHash($this->userId, $hash);
         // The session was issued before this fixture's stamp: re-issue it, as a
         // real request is revalidated against the stamp on every click.
-        AuthSession::refreshIssuedAt();
+        $this->reissueAtTheStamp();
 
         $csrfToken = CsrfGuard::generateToken();
 
@@ -365,7 +365,7 @@ class AccountControllerTest extends TestCase
     public function testRepeatedWrongCurrentPasswordsAreLockedOut(): void
     {
         $this->userRepo->updatePasswordHash($this->userId, password_hash('CorrectPassword', PASSWORD_DEFAULT));
-        AuthSession::refreshIssuedAt();
+        $this->reissueAtTheStamp();
         $controller = $this->controllerWithThrottler();
 
         for ($i = 0; $i < 5; $i++) {
@@ -389,7 +389,7 @@ class AccountControllerTest extends TestCase
     public function testAnInvalidNewPasswordIsRefusedBeforeTheCurrentOneIsChecked(): void
     {
         $this->userRepo->updatePasswordHash($this->userId, password_hash('CorrectPassword', PASSWORD_DEFAULT));
-        AuthSession::refreshIssuedAt();
+        $this->reissueAtTheStamp();
         $controller = $this->controllerWithThrottler();
 
         foreach (['CorrectPassword', 'WrongPassword'] as $current) {
@@ -541,7 +541,7 @@ class AccountControllerTest extends TestCase
         $this->userRepo->updatePasswordHash($this->userId, password_hash('CurrentP@ss1', PASSWORD_DEFAULT));
         // The session was issued before this fixture's stamp: re-issue it, as a
         // real request is revalidated against the stamp on every click.
-        AuthSession::refreshIssuedAt();
+        $this->reissueAtTheStamp();
         $stampBefore = $this->userRepo->findById($this->userId)->sessionsValidFrom;
         $this->assertNotNull($stampBefore);
 
@@ -705,7 +705,7 @@ class AccountControllerTest extends TestCase
         $this->userRepo->updatePasswordHash($this->userId, password_hash('OldPassword', PASSWORD_DEFAULT));
         // The session was issued before this fixture's stamp: re-issue it, as a
         // real request is revalidated against the stamp on every click.
-        AuthSession::refreshIssuedAt();
+        $this->reissueAtTheStamp();
         $controller = $this->controllerWithAlerts();
 
         $controller->updatePassword(new Request('POST', '/account/password', [], [
@@ -728,7 +728,7 @@ class AccountControllerTest extends TestCase
         $this->userRepo->updatePasswordHash($this->userId, password_hash('OldPassword', PASSWORD_DEFAULT));
         // The session was issued before this fixture's stamp: re-issue it, as a
         // real request is revalidated against the stamp on every click.
-        AuthSession::refreshIssuedAt();
+        $this->reissueAtTheStamp();
         $controller = $this->controllerWithAlerts();
 
         $controller->updatePassword(new Request('POST', '/account/password', [], [
@@ -994,7 +994,7 @@ class AccountControllerTest extends TestCase
         $this->userRepo->updatePasswordHash($this->userId, password_hash('OldPassword', PASSWORD_DEFAULT));
         // The session was issued before this fixture's stamp: re-issue it, as a
         // real request is revalidated against the stamp on every click.
-        AuthSession::refreshIssuedAt();
+        $this->reissueAtTheStamp();
         $this->makeLastLoginStale();
         $controller = $this->controllerWithAlerts();
 
@@ -1017,7 +1017,7 @@ class AccountControllerTest extends TestCase
         $this->userRepo->updatePasswordHash($this->userId, password_hash('OldPassword', PASSWORD_DEFAULT));
         // The session was issued before this fixture's stamp: re-issue it, as a
         // real request is revalidated against the stamp on every click.
-        AuthSession::refreshIssuedAt();
+        $this->reissueAtTheStamp();
         $this->makeLastLoginStale();
 
         $this->controller->updatePassword(new Request('POST', '/account/password', [], [
@@ -1796,5 +1796,11 @@ class AccountControllerTest extends TestCase
         $mock = new RequestWithInput('POST', '/account/passkey/delete', [], [], [], $server, (string) json_encode($body));
 
         return $mock;
+    }
+
+    /** What the controller does after writing a password: re-issue the tab at the write's stamp. */
+    private function reissueAtTheStamp(): void
+    {
+        AuthSession::refreshIssuedAt($this->userRepo->findById($this->userId)?->sessionsValidFrom?->getTimestamp());
     }
 }

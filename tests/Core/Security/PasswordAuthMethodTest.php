@@ -134,8 +134,60 @@ class PasswordAuthMethodTest extends TestCase
         $this->assertFalse(password_verify('', $dummy));
         $this->assertFalse(password_verify('irrelevant', $dummy));
 
-        // Memoized: same value across calls within a process.
-        $this->assertSame($dummy, $method->invoke(null));
+    }
+
+    /**
+     * Issue #2099: the dummy was computed with password_hash() and kept in a
+     * property, which PHP forgets at the end of the request — so an address
+     * with no password paid two bcrypts and one with a password paid one.
+     * Building it must cost next to nothing: a hundred of them are still far
+     * cheaper than a single hash.
+     */
+    public function testBuildingTheDummyHashComputesNoHash(): void
+    {
+        $method = new \ReflectionMethod(PasswordAuthMethod::class, 'dummyHash');
+
+        $start = hrtime(true);
+        password_hash('irrelevant', PASSWORD_DEFAULT);
+        $oneHash = hrtime(true) - $start;
+
+        $start = hrtime(true);
+        for ($i = 0; $i < 100; $i++) {
+            $method->invoke(null);
+        }
+        $aHundredDummies = hrtime(true) - $start;
+
+        $this->assertLessThan($oneHash / 2, $aHundredDummies);
+    }
+
+    /**
+     * The session a password login opens is dated from the moment the
+     * password was read, not from the end of its check (issue #2099).
+     */
+    public function testASuccessfulAttemptSaysWhenItReadThePassword(): void
+    {
+        $slow = new class ($this->pdo, $this->encryption) extends UserAccountRepository {
+            public function findByEmail(string $email): ?UserAccount
+            {
+                $account = parent::findByEmail($email);
+                sleep(1);
+
+                return $account;
+            }
+        };
+        $account = $this->userRepo->create('slow@example.com');
+        $this->userRepo->updatePasswordHash($account->id, password_hash('CorrectPassword', PASSWORD_DEFAULT));
+        $connection = $this->createStub(Connection::class);
+        $connection->method('getPdo')->willReturn($this->pdo);
+        $method = new PasswordAuthMethod($slow, $this->encryption, new LoginThrottler($connection));
+
+        $before = time();
+        $result = $method->attempt(['email' => 'slow@example.com', 'password' => 'CorrectPassword']);
+
+        $this->assertNotNull($result['account']);
+        $readAt = $result['credentials_read_at'] ?? null;
+        $this->assertGreaterThanOrEqual($before, $readAt);
+        $this->assertLessThan(time(), $readAt);
     }
 
     /**

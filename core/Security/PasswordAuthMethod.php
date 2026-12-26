@@ -14,26 +14,28 @@ class PasswordAuthMethod
 {
     private ?JournalService $journalService = null;
 
-    private static ?string $dummyHash = null;
-
     /**
      * Burned through password_verify() whenever there is no real hash to
-     * check against, so "no such account" and "account with no password
-     * set" cost the same wall-clock time as a wrong password instead of
-     * returning early. The uniform error message on its own doesn't buy
-     * no-enumeration if the response time still separates the two cases.
-     * Any valid bcrypt hash does — nothing can submit a password matching
-     * it, and the comparison result is discarded. Generated once per
-     * process (memoized) from random bytes rather than a literal constant,
-     * so no hash-shaped string sits in source/version control.
+     * check against, so « no such account » and « account with no password »
+     * cost one verification, exactly as a wrong password does. The uniform
+     * error message on its own doesn't buy no-enumeration if the response
+     * time still separates the cases.
+     *
+     * It is put together, never computed: a password_hash() here was a second
+     * bcrypt on every such request — a property does not outlive the request
+     * in PHP — and the response time told the two cases apart (issue #2099).
+     * bcrypt only reads the cost and the salt out of the string, so random
+     * characters of the right shape cost what a stored hash costs. Nothing
+     * matches it, and the result is discarded anyway. Random, so no
+     * hash-shaped constant sits in source control. The shape is bcrypt's,
+     * PASSWORD_DEFAULT today; PasswordAuthMethodTest fails if that changes.
      */
     private static function dummyHash(): string
     {
-        if (self::$dummyHash === null) {
-            self::$dummyHash = password_hash(bin2hex(random_bytes(32)), PASSWORD_DEFAULT);
-        }
+        // 22 characters of salt and 31 of digest, in bcrypt's alphabet.
+        $body = substr(strtr(base64_encode(random_bytes(40)), '+', '.'), 0, 53);
 
-        return self::$dummyHash;
+        return sprintf('$2y$%02d$%s', PASSWORD_BCRYPT_DEFAULT_COST, $body);
     }
 
     public function __construct(
@@ -52,7 +54,9 @@ class PasswordAuthMethod
      * Attempt login with email + password.
      *
      * @param array{email: string, password: string} $input
-     * @return array{account: UserAccount|null, locked_seconds: int}
+     * @return array{account: UserAccount|null, locked_seconds: int, credentials_read_at?: int}
+     *         credentials_read_at, on success, is when the password was read:
+     *         the session is dated from it (AuthSession::login())
      */
     public function attempt(array $input): array
     {
@@ -79,7 +83,9 @@ class PasswordAuthMethod
             return ['account' => null, 'locked_seconds' => $lockout];
         }
 
-        // Find user by email
+        // Find user by email. The time is taken BEFORE the read: a password
+        // replaced after it must end the session this attempt opens.
+        $readAt = time();
         $account = $this->userAccountRepo->findByEmail($email);
 
         // No account found, or an account with no password set — same
@@ -102,7 +108,7 @@ class PasswordAuthMethod
         // a login — the controller may still refuse an account no active
         // member is attached to. The line is written where access is
         // actually granted (AuthController::admit()).
-        return ['account' => $account, 'locked_seconds' => 0];
+        return ['account' => $account, 'locked_seconds' => 0, 'credentials_read_at' => $readAt];
     }
 
     /**

@@ -431,12 +431,28 @@ class UserAccountRepositoryTest extends TestCase
             $issuedAt
         ));
         $this->assertFalse($this->repo->hasPassword($account->id));
-        // A session opened the second after is a new sign-in, and writes.
+        // A session opened once the stamp is reached is a new sign-in.
         $this->assertNotNull($this->repo->updatePasswordHashFromSession(
             $account->id,
             password_hash('New-sign-in-1', PASSWORD_DEFAULT),
-            $issuedAt + 1
+            time() + 2
         ));
+    }
+
+    /**
+     * A password change re-issues its own tab at its stamp (issue #2099): a
+     * « Déconnecter partout » in the same second has to be dated later, or
+     * that tab would outlive it.
+     */
+    public function testASignOutEverywhereEndsTheTabThatChangedThePasswordInTheSameSecond(): void
+    {
+        $account = $this->repo->create('tab@test.com');
+        $reissuedAt = $this->repo->updatePasswordHashFromSession($account->id, 'hash', time());
+        $this->assertNotNull($reissuedAt);
+
+        $this->repo->revokeSessions($account->id);
+
+        $this->assertGreaterThan($reissuedAt, $this->repo->findById($account->id)?->sessionsValidFrom?->getTimestamp());
     }
 
     public function testAPasswordIsWrittenFromASessionIssuedAtOrAfterTheStamp(): void
