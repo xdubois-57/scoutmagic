@@ -634,7 +634,14 @@ class AuthController extends AbstractController
 
         $account = $result['account'];
 
-        if (!$this->admit($account->id, $account->email, LoginMethod::Password, policyShown: $policyShown)) {
+        $admitted = $this->admit(
+            $account->id,
+            $account->email,
+            LoginMethod::Password,
+            policyShown: $policyShown,
+            credentialsReadAt: $result['credentials_read_at'] ?? null
+        );
+        if (!$admitted) {
             return $this->json(['success' => false, 'error' => 'Aucun membre actif n\'est associé à cette adresse '
                 . 'email. Contactez un(e) responsable de l\'unité.']);
         }
@@ -822,7 +829,8 @@ class AuthController extends AbstractController
         string $email,
         LoginMethod $method,
         bool $reconfirmation = false,
-        ?string $policyShown = null
+        ?string $policyShown = null,
+        ?int $credentialsReadAt = null
     ): bool {
         if (!$this->isMemberAuthorized($email)) {
             $this->bestEffort(fn() => $this->authService->recordLoginRefused($accountId, $method), 'login refusal');
@@ -836,7 +844,7 @@ class AuthController extends AbstractController
             }
         } else {
             $role = $this->resolveRole($email, $accountId);
-            AuthSession::login($accountId, $email, $role, $this->installationGeneration);
+            AuthSession::login($accountId, $email, $role, $this->installationGeneration, $credentialsReadAt);
             $this->storeLinkedMembers($email);
         }
 

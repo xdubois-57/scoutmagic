@@ -431,12 +431,61 @@ class UserAccountRepositoryTest extends TestCase
             $issuedAt
         ));
         $this->assertFalse($this->repo->hasPassword($account->id));
-        // A session opened the second after is a new sign-in, and writes.
+        // A session opened once the stamp is reached is a new sign-in.
         $this->assertNotNull($this->repo->updatePasswordHashFromSession(
             $account->id,
             password_hash('New-sign-in-1', PASSWORD_DEFAULT),
-            $issuedAt + 1
+            time() + 2
         ));
+    }
+
+    /**
+     * Issue #2099: how far ahead each write dates the revocation. A change
+     * from « Mon compte » keeps its tab, re-issued at its stamp; everything
+     * that ends every session is dated strictly after that.
+     *
+     * @param callable(UserAccountRepository, int): mixed $write
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('revocationStamps')]
+    public function testEachWriteDatesTheRevocationAhead(callable $write, int $seconds): void
+    {
+        // Repeated until it runs within one second of the clock, so the
+        // distance is read exactly and not to within a second.
+        $attempt = 0;
+        do {
+            $account = $this->repo->create(sprintf('stamp-%d@test.com', ++$attempt));
+            $this->pdo->prepare("UPDATE user_accounts SET password_hash = 'x' WHERE id = ?")->execute([$account->id]);
+            $before = time();
+            $write($this->repo, $account->id);
+            $after = time();
+        } while ($after !== $before && $attempt < 20);
+
+        $this->assertSame($before, $after, 'No write stayed within one second: the distance cannot be read.');
+        $this->assertSame(
+            $before + $seconds,
+            $this->repo->findById($account->id)?->sessionsValidFrom?->getTimestamp()
+        );
+    }
+
+    /**
+     * @return iterable<string, array{callable(UserAccountRepository, int): mixed, int}>
+     */
+    public static function revocationStamps(): iterable
+    {
+        yield 'a change from « Mon compte »' => [
+            static fn(UserAccountRepository $repo, int $id) => $repo->updatePasswordHashFromSession($id, 'y', time()),
+            1,
+        ];
+        yield 'a reset' => [static fn(UserAccountRepository $repo, int $id) => $repo->updatePasswordHash($id, 'y'), 2];
+        yield 'a deactivation' => [static fn(UserAccountRepository $repo, int $id) => $repo->deactivate($id), 2];
+        yield 'a sign-out everywhere' => [
+            static fn(UserAccountRepository $repo, int $id) => $repo->revokeSessions($id),
+            2,
+        ];
+        yield 'a password removal' => [
+            static fn(UserAccountRepository $repo, int $id) => $repo->clearPassword($id),
+            2,
+        ];
     }
 
     public function testAPasswordIsWrittenFromASessionIssuedAtOrAfterTheStamp(): void
