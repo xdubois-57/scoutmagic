@@ -29,6 +29,14 @@ final class HeifStructure
     /** A 48-megapixel phone photo has some 200 tiles, plus its previews. */
     private const MAX_ITEMS = 2000;
 
+    /**
+     * Numbers read in the whole file. This runs in the caller's process, and
+     * a table may be long, name images that do not exist, or hold entries of
+     * no bytes that are read without end; a photo of 200 tiles takes some
+     * 2 400, one of 1 900 tiles some 23 000.
+     */
+    private const MAX_READS = 200_000;
+
     /** Tiles overlap the photo's edge; more than a quarter over is not a photo. */
     private const MAX_TILED_PIXELS = 62_500_000;
 
@@ -49,6 +57,8 @@ final class HeifStructure
 
     /** @var array<int, array{0: int, 1: int}> item id => offset and length of its data */
     private array $data = [];
+
+    private int $reads = 0;
 
     private function __construct(private string $bytes)
     {
@@ -357,6 +367,9 @@ final class HeifStructure
     {
         if ($offset < 0 || $offset + $size > strlen($this->bytes)) {
             throw new \UnexpectedValueException('past the end of the file');
+        }
+        if (++$this->reads > self::MAX_READS) {
+            throw new \UnexpectedValueException('a table without end');
         }
         $value = 0;
         for ($i = 0; $i < $size; $i++) {

@@ -12,6 +12,7 @@ use Core\Image\HeifStructure;
 use Core\Image\PhotoNormalizationException;
 use Core\Image\PhotoNormalizer;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /** An HEIC file is judged by all it would decode, not by the size it announces (issue #2102). */
@@ -81,6 +82,26 @@ final class HeifStructureTest extends TestCase
         $this->expectException(PhotoNormalizationException::class);
 
         HeifStructure::assertDecodable($bytes);
+    }
+
+    /** The tables are read in this process: a few megabytes of them cost next to nothing. */
+    #[TestWith(['references'])]
+    #[TestWith(['sizes'])]
+    #[TestWith(['extents'])]
+    public function testATableWithoutEndIsNotReadToItsEnd(string $table): void
+    {
+        $bytes = HeifFile::endlessTable($table);
+        memory_reset_peak_usage();
+        $held = memory_get_usage();
+        $started = microtime(true);
+
+        try {
+            HeifStructure::assertDecodable($bytes);
+            $this->fail('The file must be refused.');
+        } catch (PhotoNormalizationException) {
+            $this->assertLessThan(16 * 1024 * 1024, memory_get_peak_usage() - $held);
+            $this->assertLessThan(1.0, microtime(true) - $started);
+        }
     }
 
     /** Refused from its boxes: nothing is decoded, here or in a child. */

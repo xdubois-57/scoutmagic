@@ -129,6 +129,34 @@ final class HeifFile
         ));
     }
 
+    /**
+     * Tables written to be read, not to describe a picture: they come before
+     * anything says how many images there are.
+     *
+     * @param string $table « references », « sizes » or « extents »
+     */
+    public static function endlessTable(string $table): string
+    {
+        $box = static fn(string $type, string $payload): string => pack('N', 8 + strlen($payload)) . $type . $payload;
+        $entries = match ($table) {
+            'references' => $box('iref', "\0\0\0\0" . implode('', array_map(
+                static fn(int $id): string => $box('dimg', pack('nn', $id, 60_000) . str_repeat("\0\x02", 60_000)),
+                range(1, 60)
+            ))),
+            'sizes' => $box('iprp', $box('ipco', $box('ispe', pack('NNN', 0, 40, 40)))
+                . $box('ipma', "\x01\0\0\0" . pack('N', 1_000_000) . implode('', array_map(
+                    static fn(int $id): string => pack('N', $id) . "\x01\x01",
+                    range(1, 1_000_000)
+                )))),
+            // Extents of no bytes at all: the same place is read 65 535 times.
+            'extents' => $box('iloc', "\0\0\0\0\0\0" . pack('n', 60_000)
+                . str_repeat(pack('nnn', 1, 0, 65_535), 60_000)),
+            default => throw new \InvalidArgumentException($table),
+        };
+
+        return $box('ftyp', 'heic' . pack('N', 0) . 'mif1heic') . $box('meta', "\0\0\0\0" . $entries);
+    }
+
     /** An ordinary image first, or last, and one of 90 megapixels beside it. */
     public static function oneImageTooLarge(bool $last): string
     {
