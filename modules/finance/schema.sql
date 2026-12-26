@@ -177,7 +177,7 @@ CREATE TABLE IF NOT EXISTS finance_transactions (
     -- never by an import, so the row does not come back on the next one.
     not_a_receivable_at DATETIME NULL,
     not_a_receivable_by INT UNSIGNED NULL,
-    source ENUM('import', 'manual', 'typed') NOT NULL,
+    source ENUM('import', 'manual') NOT NULL,
     imported_at DATETIME NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE INDEX idx_ft_account_reference (account_id, bank_reference),
@@ -207,7 +207,7 @@ CREATE TABLE IF NOT EXISTS finance_balance_checkpoints (
     account_id INT UNSIGNED NOT NULL,
     checkpoint_date DATE NOT NULL,
     balance DECIMAL(12, 2) NOT NULL,
-    source ENUM('import', 'manual') NOT NULL,
+    source ENUM('import', 'manual', 'typed') NOT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_fbc_account_date (account_id, checkpoint_date),
     CONSTRAINT fk_fbc_account FOREIGN KEY (account_id) REFERENCES finance_accounts(id) ON DELETE CASCADE

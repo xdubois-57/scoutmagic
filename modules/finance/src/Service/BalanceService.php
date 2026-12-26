@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Finance\Service;
 
+use Core\Service\DateInput;
 use Modules\Finance\Repository\Account;
 use Modules\Finance\Repository\BalanceCheckpoint;
 use Modules\Finance\Repository\BalanceCheckpointRepository;
@@ -294,7 +295,10 @@ class BalanceService
         if ($balance === null) {
             $oldestMovement = $this->transactionRepository->firstMovementDate($account->id);
             $anchorDate = min($first->checkpointDate, $oldestMovement ?? $first->checkpointDate);
-            $balance = $this->getBalanceAt($account, new \DateTimeImmutable($anchorDate)) ?? $first->balance;
+            $balance = $this->getBalanceAt(
+                $account,
+                DateInput::requireFromStorage($anchorDate, 'first day on record')
+            ) ?? $first->balance;
         }
 
         // One per date, the last written, as everywhere else.
