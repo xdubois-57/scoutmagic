@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Tests\Modules\InboundMail\Client;
 
+use Modules\InboundMail\Api\UnreadReason;
 use Modules\InboundMail\Client\ImapMailboxClient;
 use Modules\InboundMail\Client\MailboxConnectionException;
 use Modules\InboundMail\Mailbox\Mailbox;
@@ -72,7 +73,7 @@ class ImapClientAgainstAServerTest extends TestCase
         $this->assertSame('Bonjour, est-ce libre ?', $fetched[0]->bodyText, 'the body came through BODY.PEEK');
         $this->assertSame([], $this->server->stored, 'no flag was set or removed');
         $this->assertContains('EXAMINE INBOX', $this->server->commands);
-        $this->assertContains('FETCH UID BODY.PEEK[TEXT]', $this->server->commands);
+        $this->assertContains('FETCH UID BODY.PEEK[TEXT]<0.524288>', $this->server->commands);
         foreach ($this->server->commands as $command) {
             $this->assertStringStartsNotWith('SELECT', $command);
             $this->assertNotSame('FETCH RFC822.TEXT', $command, 'RFC822.TEXT marks the message read');
@@ -138,7 +139,7 @@ class ImapClientAgainstAServerTest extends TestCase
         $this->assertCount(2, $fetched);
         $this->assertCount(2, array_filter(
             $this->server->commands,
-            static fn(string $command): bool => $command === 'FETCH UID BODY.PEEK[TEXT]'
+            static fn(string $command): bool => $command === 'FETCH UID BODY.PEEK[TEXT]<0.524288>'
         ));
     }
 
@@ -385,7 +386,7 @@ class ImapClientAgainstAServerTest extends TestCase
         $this->assertSame('Bonjour, est-ce libre ?', $fetched[0]->bodyText);
         $this->assertSame([], $this->server->stored, 'no flag was set or removed');
         $this->assertContains('EXAMINE INBOX', $this->server->commands);
-        $this->assertContains('FETCH UID BODY.PEEK[TEXT]', $this->server->commands);
+        $this->assertContains('FETCH UID BODY.PEEK[TEXT]<0.524288>', $this->server->commands);
         foreach ($this->server->commands as $command) {
             $this->assertStringStartsNotWith('SELECT', $command);
             $this->assertNotSame('FETCH RFC822.TEXT', $command, 'RFC822.TEXT marks the message read');
@@ -406,6 +407,73 @@ class ImapClientAgainstAServerTest extends TestCase
     /**
      * @param \Closure(): mixed $operation
      */
+    /** A server that ignores the slice asked for gives the whole section, once (#2102). */
+    public function testAServerThatIgnoresOffsetsIsReadOnce(): void
+    {
+        $this->server->ignoresOffsets = true;
+        $body = str_repeat('Bonjour. ', 70_000);
+        $this->server->folders['INBOX'][5] = str_replace('Bonjour, est-ce libre ?', $body, self::MESSAGE);
+
+        $fetched = $this->connected()->fetchUids('INBOX', [5]);
+
+        $this->assertSame(trim($body), trim($fetched[0]->bodyText));
+    }
+
+    public function testABodyLargerThanASliceComesWhole(): void
+    {
+        $body = str_repeat("0123456789abcdef\r\n", 80_000);
+        $this->server->folders['INBOX'][5] = str_replace("Bonjour, est-ce libre ?\r\n", $body, self::MESSAGE);
+
+        $fetched = $this->connected()->fetchUids('INBOX', [5]);
+
+        $this->assertSame(80_000, substr_count($fetched[0]->bodyText, '0123456789abcdef'));
+        $this->assertContains('FETCH UID BODY.PEEK[TEXT]<1048576.524288>', $this->server->commands);
+    }
+
+    /**
+     * A message too complex for the library is never handed to it, and its
+     * body never fetched when its header alone says so: it comes back with
+     * what that header says (#2102).
+     */
+    public function testAMessageWithAHostileHeaderComesBackUnread(): void
+    {
+        $this->server->folders['INBOX'][5] = str_replace(
+            "\r\n\r\n",
+            "\r\nTo: " . str_repeat('a@b.be, ', 20_000) . "c@d.be\r\n\r\n",
+            self::MESSAGE
+        );
+
+        $fetched = $this->connected()->fetchUids('INBOX', [5]);
+
+        $this->assertCount(1, $fetched);
+        $this->assertSame(UnreadReason::TOO_COMPLEX, $fetched[0]->unreadReason);
+        $this->assertSame('Demande de location', $fetched[0]->subject);
+        $this->assertSame('jeanne@example.be', $fetched[0]->fromEmail);
+        $this->assertSame([], $fetched[0]->toEmails);
+        $this->assertSame('', $fetched[0]->bodyText);
+        $this->assertNotContains('FETCH UID BODY.PEEK[TEXT]<0.524288>', $this->server->commands);
+    }
+
+    public function testAHeaderCanBeReadAlone(): void
+    {
+        $this->server->internalDates['INBOX'][5] = new \DateTimeImmutable('2025-03-04 05:06:07+00:00');
+        $client = $this->connected();
+
+        $unread = $client->fetchUnread('INBOX', 5, UnreadReason::TOO_LARGE);
+
+        $this->assertNotNull($unread);
+        $this->assertSame('Demande de location', $unread->subject);
+        $this->assertSame('Jeanne Martin', $unread->fromName);
+        $this->assertSame(UnreadReason::TOO_LARGE, $unread->unreadReason);
+        $this->assertSame(1_741_064_767, $unread->receivedAt?->getTimestamp());
+        $this->assertSame([], $this->server->stored);
+        foreach ($this->server->commands as $command) {
+            $this->assertStringNotContainsString('TEXT', $command);
+            $this->assertStringStartsNotWith('SELECT', $command);
+        }
+        $this->assertNull($client->fetchUnread('INBOX', 99, UnreadReason::TOO_LARGE));
+    }
+
     private function assertConnectionProblem(\Closure $operation, string $step): void
     {
         try {

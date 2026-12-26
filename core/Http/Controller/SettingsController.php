@@ -89,7 +89,15 @@ class SettingsController extends AbstractController
          * discovery; the page then falls back to the id, as it always
          * did.
          */
-        private ?\Core\Module\ModuleManager $moduleManager = null
+        private ?\Core\Module\ModuleManager $moduleManager = null,
+        /**
+         * What a module has to say about the value in force of one of its
+         * settings: « module_id::setting_key » => a closure that gets the
+         * value and answers a sentence, or null when all is well.
+         *
+         * @var array<string, \Closure(string): ?string>
+         */
+        private array $valueWarnings = []
     ) {
     }
 
@@ -162,8 +170,20 @@ class SettingsController extends AbstractController
             }
         }
 
+        $warnings = [];
+        foreach ($groups as $groupId => $group) {
+            foreach ($group['settings'] as $setting) {
+                $name = $groupId . '::' . $setting['setting_key'];
+                $warning = ($this->valueWarnings[$name] ?? null)?->__invoke((string) $setting['setting_value']);
+                if ($warning !== null) {
+                    $warnings[$name] = $warning;
+                }
+            }
+        }
+
         $html = $this->twig->render('config/settings.html.twig', [
             'setting_groups' => $groups,
+            'setting_warnings' => $warnings,
         ]);
         return new Response($html);
     }

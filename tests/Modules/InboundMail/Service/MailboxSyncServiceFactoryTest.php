@@ -281,7 +281,7 @@ class MailboxSyncServiceFactoryTest extends TestCase
             // Registered without module.json's pattern, so a value the
             // settings page would refuse — one written some other way —
             // still reaches the reader under test.
-            $this->settings->register('inbound_mail_max_message_mb', '25', 'text', 'Taille', '', 'inbound_mail');
+            $this->settings->register('inbound_mail_max_message_mb', '8', 'text', 'Taille', '', 'inbound_mail');
             $this->settings->set('inbound_mail_max_message_mb', $stored, 'inbound_mail');
         }
 

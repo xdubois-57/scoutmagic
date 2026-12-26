@@ -212,6 +212,14 @@ CREATE TABLE IF NOT EXISTS inbound_messages (
     -- fills them from `created_at`, and the nightly purge runs it again
     -- before it reads, so no row is ever judged on a NULL.
     received_at DATETIME NULL,
+    -- Why the site shows this message without having read it (issue #2102):
+    -- too large, too complex, of unknown size, or fatal to every pass that
+    -- tried (Api\UnreadReason). NULL for a message that was read. Such a row
+    -- holds what the header said and nothing else, and no module is asked
+    -- about it.
+    unread_reason VARCHAR(20) NULL,
+    -- The size the mail server gave it, for an unread message only.
+    size_bytes BIGINT UNSIGNED NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     -- Automatic mail: a newsletter, a bounce, an acknowledgement, spam.

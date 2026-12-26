@@ -35,7 +35,7 @@ use Core\Security\HtmlSanitizer;
  *   nothing else; once the image is gone there is nothing to show, and the
  *   screen has to be able to say so instead of rendering a blank card the
  *   reader cannot tell from a failure.
- * - **A body with more tags or attributes than `HtmlSanitizer` parses keeps
+ * - **A body with more tags, attributes or errors than `HtmlSanitizer` parses keeps
  *   its text only**, and says so (issue #2065): parsing it could stop the
  *   whole collection pass.
  */
@@ -59,6 +59,13 @@ class MessageContentSanitizer
     public const MAX_TEXT_BYTES = 256 * 1024;
     public const MAX_HTML_BYTES = 512 * 1024;
 
+    /**
+     * What is read of a body too complex to parse (issue #2102): only its
+     * text is kept, up to MAX_HTML_BYTES, and extracting it holds the body
+     * several times over.
+     */
+    private const MAX_COMPLEX_HTML_BYTES = 1024 * 1024;
+
     public const TEXT_TRUNCATION_MARK = "\n\n[…] Message tronqué : seul son début a été conservé.";
     public const HTML_TRUNCATION_MARK =
         '<p><em>[…] Message tronqué : seul son début a été conservé.</em></p>';
@@ -73,6 +80,11 @@ class MessageContentSanitizer
     {
         if (trim($html) === '') {
             return '';
+        }
+        $isCut = false;
+        if (strlen($html) > self::MAX_COMPLEX_HTML_BYTES && $this->keepsOnlyText($html)) {
+            $html = mb_strcut($html, 0, self::MAX_COMPLEX_HTML_BYTES, 'UTF-8');
+            $isCut = true;
         }
 
         // Images are removed from the PARSED tree, never from the text
@@ -96,7 +108,7 @@ class MessageContentSanitizer
             $sanitized = self::SIMPLIFIED_MARK . $sanitized;
         }
 
-        return $this->truncateHtml($sanitized);
+        return $this->truncateHtml($sanitized, $isCut);
     }
 
     /** Whether only the text of this body is kept, it being too complex to parse. */
@@ -153,10 +165,10 @@ class MessageContentSanitizer
      * offset does not produce well-formed HTML — the sanitizer closes what
      * the cut left open.
      */
-    private function truncateHtml(string $html): string
+    private function truncateHtml(string $html, bool $isCut): string
     {
         if (strlen($html) <= self::MAX_HTML_BYTES) {
-            return $html;
+            return $isCut ? $html . self::HTML_TRUNCATION_MARK : $html;
         }
 
         $cut = mb_strcut($html, 0, self::MAX_HTML_BYTES, 'UTF-8');

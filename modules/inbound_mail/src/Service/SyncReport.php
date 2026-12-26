@@ -20,6 +20,9 @@ class SyncReport
     /** @var array<int, SyncOutcome> */
     private array $outcomes = [];
 
+    /** The pass ran out of time and left something for the next one (issue #2102). */
+    public bool $stoppedOnBudget = false;
+
     public function add(int $mailboxId, SyncOutcome $outcome): void
     {
         $this->outcomes[$mailboxId] = $outcome;

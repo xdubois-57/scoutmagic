@@ -96,6 +96,18 @@ class HtmlSanitizer
     private const MAX_TAG_ATTRIBUTES = 1_000;
     private const MAX_PARSED_ATTRIBUTES = 100_000;
 
+    /**
+     * What parsing an input may take in memory, and what each thing in it
+     * costs (issue #2102, measured): the parser keeps a record of every
+     * error it meets, so a run of bare `<`, of NUL characters or of quotes
+     * where none belongs weighs two hundred times its size.
+     */
+    private const MAX_PARSING_MEMORY = 64 * 1024 * 1024;
+    private const MEMORY_PER_BYTE = 5;
+    private const MEMORY_PER_TAG = 900;
+    private const MEMORY_PER_ATTRIBUTE = 300;
+    private const MEMORY_PER_ERROR = 200;
+
     /** A tag's name, then one attribute, as the HTML5 tokenizer reads them. */
     private const TAG_NAME = '</?[a-z][^\t\n\f\r />]*+';
     private const ATTRIBUTE = '[\t\n\f\r /]*+[^\t\n\f\r />][^\t\n\f\r />=]*+'
@@ -149,8 +161,16 @@ class HtmlSanitizer
     public function exceedsParsingBounds(string $html): bool
     {
         // `<!` and `<?` open comments, and so does `</` before anything else.
-        return (int) preg_match_all('~<[a-z/!?]~i', $html) > self::MAX_PARSED_TAGS
-            || self::exceedsAttributeBounds($html);
+        $tags = (int) preg_match_all('~<[a-z/!?]~i', $html);
+        if ($tags > self::MAX_PARSED_TAGS) {
+            return true;
+        }
+        $memory = self::MEMORY_PER_BYTE * strlen($html)
+            + self::MEMORY_PER_TAG * $tags
+            + self::MEMORY_PER_ERROR
+                * (substr_count($html, '<') - $tags + substr_count($html, "\0") + substr_count($html, '&'));
+
+        return $memory > self::MAX_PARSING_MEMORY || self::exceedsAttributeBounds($html, $memory);
     }
 
     /**
@@ -158,8 +178,10 @@ class HtmlSanitizer
      * holds depends on nothing before it, so no tag the parser reads is
      * missed. A `<` standing in a value or a comment is read too, and an
      * input that makes the same bytes be read over and over is refused.
+     *
+     * @param int $memory what the rest of the input costs already
      */
-    private static function exceedsAttributeBounds(string $html): bool
+    private static function exceedsAttributeBounds(string $html, int $memory): bool
     {
         preg_match_all('~</?[a-z]~i', $html, $starts, PREG_OFFSET_CAPTURE);
         $pattern = '~\G' . self::TAG_NAME . '((?:' . self::ATTRIBUTE . ')*+)~i';
@@ -174,10 +196,14 @@ class HtmlSanitizer
             $read += strlen($tag[0]);
             $count = (int) preg_match_all('~' . self::ATTRIBUTE . '~', $tag[1]);
             $total += $count;
+            $quotes = substr_count($tag[1], '"') + substr_count($tag[1], "'") + substr_count($tag[1], '=');
+            $memory += self::MEMORY_PER_ATTRIBUTE * $count
+                + self::MEMORY_PER_ERROR * max(0, $quotes - 3 * $count);
             if (
                 $count > self::MAX_TAG_ATTRIBUTES
                 || $total > self::MAX_PARSED_ATTRIBUTES
                 || $read > $allowedReading
+                || $memory > self::MAX_PARSING_MEMORY
             ) {
                 return true;
             }

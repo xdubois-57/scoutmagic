@@ -13,14 +13,22 @@ use Core\Mail\MailService;
 use Core\Scheduler\TaskContext;
 use Core\Security\EncryptionService;
 use Core\Security\UserAccountRepository;
+use Modules\InboundMail\Client\FakeMailboxClient;
+use Modules\InboundMail\Mailbox\FolderCursor;
+use Modules\InboundMail\Mailbox\ProviderType;
+use Modules\InboundMail\Repository\InboundMailboxRepository;
+use Modules\InboundMail\Service\MailboxClientFactory;
+use Modules\InboundMail\Service\MailboxSyncService;
 use Modules\InboundMail\Service\MessageConsumerRegistry;
 use Modules\InboundMail\Task\SyncMailboxesHandler;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
+use Tests\Modules\InboundMail\FakeMessageConsumer;
+use Tests\Modules\InboundMail\InboundMailTestHelper;
 
 /**
  * What keeps the mailbox being read: the chain this task re-arms at the
- * end of every run.
+ * start of every run.
  *
  * The interval and its clamping are pinned next door
  * (SyncMailboxesIntervalTest). What was covered nowhere is `handle()`
@@ -129,7 +137,103 @@ class SyncMailboxesRearmTest extends TestCase
         );
     }
 
+    /**
+     * A message that ends the process runs nothing after it (issue #2102):
+     * the successor has to be there before the mail is read, or the box
+     * waits six hours for the scheduler to reclaim the dead row.
+     */
+    public function testTheNextRunIsArmedBeforeTheMailIsRead(): void
+    {
+        $armedWhenReading = null;
+        $registry = $this->createStub(MessageConsumerRegistry::class);
+        $registry->method('hasConsumers')->willReturnCallback(function () use (&$armedWhenReading): bool {
+            $armedWhenReading = $this->queuedRuns();
+
+            return false;
+        });
+
+        (new SyncMailboxesHandler($registry))->handle([], $this->context());
+
+        $this->assertSame(1, $armedWhenReading);
+    }
+
+    /**
+     * Three passes killed on the same message, each leaving the mark it
+     * saved before reading: the very next one steps over it and reads what
+     * follows (issue #2102).
+     */
+    public function testAfterThreeDeathsTheNextRunReadsOn(): void
+    {
+        [$client, $mailboxes, $id] = $this->boxWithTwoMessages();
+        $client->onFetch(static function (string $folder, int $uid): void {
+            if ($uid === 5) {
+                throw new \Error('killed here');
+            }
+        });
+
+        for ($death = 0; $death < 3; $death++) {
+            $mailboxes->saveCursor(new FolderCursor($id, 'INBOX', 1, 4, [], 5, $death + 1));
+        }
+        $this->runHandler($client);
+
+        $subjects = $this->pdo->query('SELECT imap_uid, unread_reason FROM inbound_messages ORDER BY imap_uid')
+            ->fetchAll(\PDO::FETCH_KEY_PAIR);
+        $this->assertSame([5 => 'interrupted', 6 => null], $subjects);
+        $this->assertSame(1, $this->queuedRuns());
+    }
+
+    /** A pass out of time leaves mail behind: the next one comes in five minutes, not fifteen (#2102). */
+    public function testAPassOutOfTimeBringsTheNextOneForward(): void
+    {
+        [$client] = $this->boxWithTwoMessages();
+
+        $this->runHandler($client, 0);
+
+        $this->assertSame(1, $this->queuedRuns());
+        $this->assertLessThanOrEqual(
+            (new \DateTimeImmutable('+' . SyncMailboxesHandler::MIN_INTERVAL_MINUTES . ' minutes'))
+                ->format('Y-m-d H:i:s'),
+            $this->nextRunAt()
+        );
+    }
+
     // ── harness ───────────────────────────────────────────────────────
+
+    /** @return array{0: FakeMailboxClient, 1: InboundMailboxRepository, 2: int} */
+    private function boxWithTwoMessages(): array
+    {
+        InboundMailTestHelper::createTables($this->pdo);
+        $client = new FakeMailboxClient();
+        foreach ([5, 6] as $uid) {
+            $client->addRawMessage('INBOX', $uid, InboundMailTestHelper::rawMessage([
+                'From' => 'Jeanne <jeanne@example.be>',
+                'Subject' => 'Message ' . $uid,
+                'Message-ID' => "<m{$uid}@example.be>",
+                'Date' => 'Mon, 12 Jul 2027 09:30:00 +0200',
+            ], 'Bonjour'));
+        }
+        $mailboxes = new InboundMailboxRepository(
+            $this->pdo,
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        );
+        $id = $mailboxes->create(
+            ProviderType::FAKE, 'imap.test', 993, 'ssl', 'contact@example.be', 'secret', ['INBOX'], true
+        );
+        $mailboxes->saveCursor(new FolderCursor($id, 'INBOX', 1, 4));
+
+        return [$client, $mailboxes, $id];
+    }
+
+    private function runHandler(FakeMailboxClient $client, ?int $budget = null): void
+    {
+        $registry = new MessageConsumerRegistry();
+        $registry->register(new FakeMessageConsumer('rental'));
+        $clients = new MailboxClientFactory();
+        $clients->register(ProviderType::FAKE, $client);
+
+        (new SyncMailboxesHandler($registry, $clients, $budget ?? MailboxSyncService::PASS_BUDGET_SECONDS))
+            ->handle([], $this->context());
+    }
 
     private function nextRunAt(): string
     {

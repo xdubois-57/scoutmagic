@@ -21,6 +21,7 @@ use Modules\InboundMail\Api\LinkOrigin;
 use Modules\InboundMail\Api\InboundMessage;
 use Modules\InboundMail\Api\MessageConsumerInterface;
 use Modules\InboundMail\Api\MessageDirection;
+use Modules\InboundMail\Api\UnreadReason;
 use Modules\InboundMail\Client\FakeMailboxClient;
 use Modules\InboundMail\Client\FetchedMessage;
 use Modules\InboundMail\Mime\MimeMessageParser;
@@ -100,7 +101,9 @@ class MailboxSyncServiceTest extends TestCase
         ?PhotoNormalizer $normalizer = null,
         ?JournalService $journal = null,
         ?UploadHandler $uploadHandler = null,
-        ?int $maxMessageMb = null
+        ?int $maxMessageMb = null,
+        int $passBudgetSeconds = MailboxSyncService::PASS_BUDGET_SECONDS,
+        int $imageBudgetSeconds = MailboxSyncService::IMAGE_BUDGET_SECONDS
     ): MailboxSyncService {
         $factory = new MailboxClientFactory();
         $factory->register(ProviderType::FAKE, $this->client);
@@ -117,7 +120,9 @@ class MailboxSyncServiceTest extends TestCase
             $uploadHandler ?? \Tests\Support\EncryptingUploads::handler(new FileRepository($this->pdo), $this->storagePath),
             photoNormalizer: $normalizer,
             journal: $journal,
-            maxMessageMb: $maxMessageMb
+            maxMessageMb: $maxMessageMb,
+            passBudgetSeconds: $passBudgetSeconds,
+            imageBudgetSeconds: $imageBudgetSeconds
         );
     }
 
@@ -633,7 +638,9 @@ class MailboxSyncServiceTest extends TestCase
                 bool $attachmentsPending = false,
                 ?\DateTimeImmutable $claimedAt = null,
                 ?\Core\Mail\SenderAuthentication $senderAuthentication = null,
-                ?string $contentIdentity = null
+                ?string $contentIdentity = null,
+                ?\Modules\InboundMail\Api\UnreadReason $unreadReason = null,
+                ?int $sizeBytes = null
             ): int {
                 if ($messageId === 'refuse@example.be') {
                     throw new \PDOException(
@@ -645,7 +652,7 @@ class MailboxSyncServiceTest extends TestCase
                     $mailboxId, $folder, $uidValidity, $imapUid, $messageId, $inReplyTo, $subject, $fromEmail,
                     $fromName, $bodyText, $bodyHtml, $sentAt, $toEmails, $isBulk, $rawHeaders, $direction,
                     $senderVerified, $receivedAt, $attachmentsPending, $claimedAt, $senderAuthentication,
-                    $contentIdentity
+                    $contentIdentity, $unreadReason, $sizeBytes
                 );
             }
         };
@@ -685,6 +692,97 @@ class MailboxSyncServiceTest extends TestCase
         $this->assertContains('uidsSince:INBOX:11', $this->client->calls);
     }
 
+    /** The line a message the site did not read leaves in the box (#2102). */
+    private function assertUnreadLine(int $uid, UnreadReason $reason, ?string $subject, ?int $size): void
+    {
+        $this->assertSame(2, $this->countMessages(), 'one line for each message, read or not');
+        $id = $this->pdo->query('SELECT id FROM inbound_messages WHERE imap_uid = ' . $uid)->fetchColumn();
+        $message = $this->messageRepository->findAnyForAnalysis((int) $id);
+        $this->assertNotNull($message);
+        $this->assertSame($reason, $message->unreadReason);
+        $this->assertSame('', $message->bodyText . $message->bodyHtml);
+        if ($subject !== null) {
+            $this->assertSame($subject, $message->subject);
+        }
+        if ($size !== null) {
+            $this->assertSame($size, $message->sizeBytes);
+        }
+        $this->assertStringStartsWith('<unread-message.', $message->messageId, 'never the key its sender wrote');
+        $this->assertNotContains((int) $id, $this->messageRepository->findMessagesAwaitingStoredAnalysis(50));
+        $this->messageRepository->queueAllForStoredAnalysis();
+        $this->messageRepository->queueForStoredAnalysis([(int) $id]);
+        $this->assertNotContains((int) $id, $this->messageRepository->findMessagesAwaitingStoredAnalysis(50));
+        $this->assertNotContains((int) $id, array_map(
+            static fn(InboundMessage $unlinked): int => $unlinked->id,
+            $this->messageRepository->findUnlinkedForReanalysis([$this->mailboxId], 50)
+        ));
+    }
+
+    /**
+     * A pass out of time leaves the rest to the next one (#2102): one
+     * message at least is read, and the cursor says where to go on.
+     */
+    public function testAPassOutOfTimeReadsOneMessageAndSaysSo(): void
+    {
+        $this->service = $this->createSyncService(passBudgetSeconds: 0);
+        $this->addMessage(10, messageId: 'premier@example.be');
+        $this->addMessage(11, messageId: 'second@example.be');
+        $this->mailboxRepository->saveCursor(new FolderCursor($this->mailboxId, 'INBOX', 1, 9));
+
+        $report = $this->service->syncAll(new \DateTimeImmutable());
+
+        $this->assertTrue($report->stoppedOnBudget);
+        $this->assertSame([10], $this->client->fetchedUids['INBOX']);
+        $this->assertSame(10, $this->mailboxRepository->findCursor($this->mailboxId, 'INBOX')->lastUid);
+
+        $this->service->syncAll(new \DateTimeImmutable());
+        $this->assertSame([10, 11], $this->client->fetchedUids['INBOX']);
+    }
+
+    /** The box a pass had no time for comes first in the next one (#2102). */
+    public function testTheBoxLeftOutOfAPassIsTheFirstOfTheNext(): void
+    {
+        $second = $this->mailboxRepository->create(
+            ProviderType::FAKE, 'imap.test', 993, 'ssl', 'seconde@example.be', 'secret', ['INBOX'], true
+        );
+        $this->service = $this->createSyncService(passBudgetSeconds: 0);
+        $this->addMessage(10, messageId: 'premier@example.be');
+
+        $first = $this->service->syncAll(new \DateTimeImmutable('2027-01-01 10:00:00'));
+        $next = $this->service->syncAll(new \DateTimeImmutable('2027-01-01 10:15:00'));
+
+        $this->assertSame([$this->mailboxId], array_keys($first->all()));
+        $this->assertSame([$second], array_keys($next->all()));
+        $this->assertTrue($first->stoppedOnBudget);
+    }
+
+    /** Images past the time one message may take are noted, not converted (#2102). */
+    public function testImagesPastTheirTimeAreRecordedAsNotKept(): void
+    {
+        $this->service = $this->createSyncService(imageBudgetSeconds: 0);
+        $this->addMessageWithAttachment(10, 'photos@example.be', self::photoBytes(), 'photo.png');
+
+        $this->sync();
+
+        $this->assertSame(
+            [AttachmentOmission::TOO_MANY_IMAGES->value],
+            $this->pdo->query('SELECT omission_reason FROM inbound_message_attachments')->fetchAll(\PDO::FETCH_COLUMN)
+        );
+    }
+
+    /** Large enough not to be taken for a signature. */
+    private static function photoBytes(): string
+    {
+        $image = imagecreatetruecolor(400, 300);
+        for ($i = 0; $i < 4_000; $i++) {
+            imagesetpixel($image, random_int(0, 399), random_int(0, 299), random_int(0, 0xffffff));
+        }
+        ob_start();
+        imagepng($image);
+
+        return (string) ob_get_clean();
+    }
+
     // ── a bounded read (#1542) ────────────────────────────────────────
 
     /**
@@ -706,7 +804,7 @@ class MailboxSyncServiceTest extends TestCase
 
         $this->assertFalse($outcome->isFailure());
         $this->assertSame([11], $this->client->fetchedUids['INBOX'], 'the large one was never fetched');
-        $this->assertSame(1, $this->countMessages());
+        $this->assertUnreadLine(10, UnreadReason::TOO_LARGE, 'Un énorme secret', 2 * 1024 * 1024);
         $this->assertSame(11, $this->mailboxRepository->findCursor($this->mailboxId, 'INBOX')->lastUid);
 
         $row = $this->pdo->query(
@@ -741,7 +839,7 @@ class MailboxSyncServiceTest extends TestCase
 
         $this->assertFalse($outcome->isFailure());
         $this->assertSame([11], $this->client->fetchedUids['INBOX'], 'the unknown one was never fetched');
-        $this->assertSame(1, $this->countMessages());
+        $this->assertUnreadLine(10, UnreadReason::SIZE_UNKNOWN, null, null);
         $this->assertSame(11, $this->mailboxRepository->findCursor($this->mailboxId, 'INBOX')->lastUid);
 
         $row = $this->pdo->query(
@@ -803,6 +901,7 @@ class MailboxSyncServiceTest extends TestCase
         $this->sync();
 
         $this->assertSame([11], $this->client->fetchedUids['INBOX'], 'three deaths: stepped over');
+        $this->assertUnreadLine(10, UnreadReason::INTERRUPTED, 'Le message qui tue', null);
         $cursor = $this->mailboxRepository->findCursor($this->mailboxId, 'INBOX');
         $this->assertSame([11, 0, 0], [$cursor->lastUid, $cursor->readAttemptUid, $cursor->readAttempts]);
         $row = $this->pdo->query(
@@ -893,7 +992,9 @@ class MailboxSyncServiceTest extends TestCase
                 bool $attachmentsPending = false,
                 ?\DateTimeImmutable $claimedAt = null,
                 ?\Core\Mail\SenderAuthentication $senderAuthentication = null,
-                ?string $contentIdentity = null
+                ?string $contentIdentity = null,
+                ?\Modules\InboundMail\Api\UnreadReason $unreadReason = null,
+                ?int $sizeBytes = null
             ): int {
                 if ($this->busy) {
                     $e = new \PDOException('SQLSTATE[' . $this->errorInfo[0] . ']: ' . $this->errorInfo[2]);
@@ -905,7 +1006,7 @@ class MailboxSyncServiceTest extends TestCase
                     $mailboxId, $folder, $uidValidity, $imapUid, $messageId, $inReplyTo, $subject, $fromEmail,
                     $fromName, $bodyText, $bodyHtml, $sentAt, $toEmails, $isBulk, $rawHeaders, $direction,
                     $senderVerified, $receivedAt, $attachmentsPending, $claimedAt, $senderAuthentication,
-                    $contentIdentity
+                    $contentIdentity, $unreadReason, $sizeBytes
                 );
             }
         };

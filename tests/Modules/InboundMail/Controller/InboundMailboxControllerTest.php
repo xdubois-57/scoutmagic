@@ -12,6 +12,7 @@ use Core\Security\AuthSession;
 use Core\Security\EncryptionService;
 use Modules\InboundMail\Api\AttachmentFate;
 use Modules\InboundMail\Api\LinkOrigin;
+use Modules\InboundMail\Api\UnreadReason;
 use Modules\InboundMail\Api\MessageCandidate;
 use Modules\InboundMail\Controller\InboundMailboxController;
 use Modules\InboundMail\Mailbox\ProviderType;
@@ -600,6 +601,38 @@ class InboundMailboxControllerTest extends TestCase
 
         $this->assertStringContainsString('envoyé le 01/01/2090', $body);
         $this->assertStringContainsString('reçu le 12/07/2027', $body);
+    }
+
+    /** A message the site did not read says so, on the list and on its page (#2102). */
+    public function testAnUnreadMessageSaysSoAndWhy(): void
+    {
+        $id = $this->messages->create(
+            mailboxId: $this->mailboxId,
+            folder: 'INBOX',
+            uidValidity: 1,
+            imapUid: 998,
+            messageId: 'lourd@x',
+            inReplyTo: null,
+            subject: 'Les photos du camp',
+            fromEmail: 'jeanne@example.be',
+            fromName: 'Jeanne Martin',
+            bodyText: '',
+            bodyHtml: '',
+            sentAt: new \DateTimeImmutable('2027-07-12 09:30:00'),
+            unreadReason: UnreadReason::TOO_LARGE,
+            sizeBytes: 12 * 1024 * 1024
+        );
+
+        $list = html_entity_decode($this->controller->index($this->get('/courrier'), [])->getBody());
+        $page = html_entity_decode($this->show($id));
+
+        foreach ([$list, $page] as $body) {
+            $this->assertStringContainsString('Les photos du camp', $body);
+            $this->assertStringContainsString('Non lu : trop volumineux', $body);
+            $this->assertStringContainsString('12', $body);
+        }
+        $this->assertStringContainsString("restent dans la boîte d'origine", html_entity_decode($page, ENT_QUOTES));
+        $this->assertStringNotContainsString('ne contient aucun texte', $page);
     }
 
     /**

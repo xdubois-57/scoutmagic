@@ -542,14 +542,34 @@ class HtmlSanitizerTest extends TestCase
         $this->assertSame('<p>Prix &lt;5 €, &lt;= 10 enfants à &lt; 2 ans fin</p>', $result);
     }
 
+    /**
+     * Issue #2102: the parser keeps a record of each error, two hundred
+     * bytes for one of input. None of these holds many tags.
+     */
+    #[\PHPUnit\Framework\Attributes\TestWith(['<'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(["\0"])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['&amp'])]
+    public function testARunOfErrorsIsNeverHandedToTheParser(string $error): void
+    {
+        $this->assertTrue($this->sanitizer->exceedsParsingBounds(str_repeat($error, 1_000_000)));
+        $this->assertFalse($this->sanitizer->exceedsParsingBounds('<p>' . str_repeat($error, 1_000) . '</p>'));
+    }
+
+    public function testARunOfQuotesInATagIsNeverHandedToTheParser(): void
+    {
+        $this->assertTrue($this->sanitizer->exceedsParsingBounds('<a ' . str_repeat('"', 1_000_000) . '>x</a>'));
+        $this->assertTrue($this->sanitizer->exceedsParsingBounds('<a b=c' . str_repeat("'", 1_000_000) . '>x</a>'));
+    }
+
     public function testAVeryLongValueIsEscapedWhole(): void
     {
         // `<1>`, not a tag name: the parsing bound counts every `<b` in the
         // input, quoted or not.
-        $result = $this->sanitizer->sanitize('<p><a href="/x" title="' . str_repeat('<1>', 700_000) . '">x</a></p>');
+        $result = $this->sanitizer->sanitize('<p><a href="/x" title="' . str_repeat('<1>12345678', 200_000)
+            . '">x</a></p>');
 
         $this->assertStringNotContainsString('<1>', $result);
-        $this->assertSame(700_000, substr_count($result, '&lt;1&gt;'));
+        $this->assertSame(200_000, substr_count($result, '&lt;1&gt;'));
     }
 
     /**

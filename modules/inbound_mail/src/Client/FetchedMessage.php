@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Modules\InboundMail\Client;
 
+use Modules\InboundMail\Api\UnreadReason;
+
 /**
  * One message as a client hands it over: decoded, but untrusted and
  * un-sanitised.
@@ -20,6 +22,8 @@ namespace Modules\InboundMail\Client;
  */
 class FetchedMessage
 {
+    private const MAX_UNREAD_TEXT_BYTES = 500;
+
     /**
      * @param string[] $references
      * @param string[] $toEmails
@@ -71,7 +75,12 @@ class FetchedMessage
          * listing order go by. Null when the server did not say: the
          * synchronisation then uses its own clock.
          */
-        public readonly ?\DateTimeImmutable $receivedAt = null
+        public readonly ?\DateTimeImmutable $receivedAt = null,
+        /**
+         * Set when only the header of the message was read (issue #2102):
+         * everything the sender put below it is then empty here.
+         */
+        public readonly ?UnreadReason $unreadReason = null
     ) {
     }
 
@@ -94,7 +103,36 @@ class FetchedMessage
             $this->attachments,
             $this->isBulk,
             $this->rawHeaders,
-            $receivedAt
+            $receivedAt,
+            $this->unreadReason
+        );
+    }
+
+    /**
+     * The same message without its content: what its header alone says, for
+     * a message the site does not read (issue #2102). The texts are cut, the
+     * sender having written them; nobody it was sent to is kept.
+     */
+    public function unread(UnreadReason $reason): self
+    {
+        return new self(
+            $this->uid,
+            $this->folder,
+            $this->messageId,
+            mb_strcut($this->subject, 0, self::MAX_UNREAD_TEXT_BYTES, 'UTF-8'),
+            mb_strcut($this->fromEmail, 0, self::MAX_UNREAD_TEXT_BYTES, 'UTF-8'),
+            $this->fromName === null ? null : mb_strcut($this->fromName, 0, self::MAX_UNREAD_TEXT_BYTES, 'UTF-8'),
+            [],
+            null,
+            [],
+            $this->sentAt,
+            '',
+            '',
+            [],
+            false,
+            $this->rawHeaders,
+            $this->receivedAt,
+            $reason
         );
     }
 }

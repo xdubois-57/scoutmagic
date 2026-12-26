@@ -82,7 +82,13 @@ than from this project:
 | PHP memory limit | **128 MiB** |
 
 A feature that cannot finish inside `max_execution_time` does not get a
-bigger budget: it gets split into passes that reschedule themselves.
+bigger budget: it gets split into passes that reschedule themselves. The
+mail collection starts no message after 10 s, and leaves the rest to a pass
+five minutes later (#2102).
+
+A file or a message written by a stranger is refused, or handled in a child
+process, before it can exceed the memory limit: 8 MB is the largest message
+collected by default, since reading one takes about ten times its size.
 
 ## 3. Recovery objectives
 
