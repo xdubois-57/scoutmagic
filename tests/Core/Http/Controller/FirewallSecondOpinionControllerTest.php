@@ -59,6 +59,37 @@ final class FirewallSecondOpinionControllerTest extends FirewallPageTestCase
         $this->assertCount($asked, $this->harness->http->requests, 'nothing was sent');
     }
 
+    /** A change nobody could trace is not made, and the list stays in place. */
+    public function testNothingChangesWhenItsJournalLineCannotBeWritten(): void
+    {
+        $this->saveAccess(200, "192.0.2.1\n");
+        $this->saveKey('reportedip', 200, self::VALID_KEY);
+        $before = $this->stored();
+        $this->harness->pdo->exec(
+            "CREATE TRIGGER journal_down BEFORE INSERT ON event_log BEGIN SELECT RAISE(ABORT, 'journal down'); END"
+        );
+
+        foreach (
+            [
+                ['/crowdsec/retirer', []],
+                ['/service', ['service' => 'none']],
+                ['/cle', ['service' => 'abuseipdb', 'key' => 'autre']],
+                ['/cle/retirer', []],
+                ['/seuil', ['threshold' => '50']],
+            ] as [$path, $body]
+        ) {
+            $this->harness->http->answer(200, '{"data":{"abuseConfidenceScore":0}}');
+            try {
+                $this->post('/second-avis' . $path, $body);
+                $this->fail($path . ' went through');
+            } catch (\PDOException $e) {
+                $this->assertStringContainsString('journal down', $e->getMessage());
+            }
+            $this->assertSame($before, $this->stored(), $path);
+        }
+        $this->assertStringContainsString('1 adresse', $this->text($this->card()));
+    }
+
     // ————— What the card shows —————
 
     public function testWithNothingSetUpItAsksForTheAccessAndProposesTheServices(): void

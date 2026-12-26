@@ -59,8 +59,10 @@ final class SecondOpinionAdministration
     {
         $outcome = $this->download->run($access, self::PAGE_TIMEOUT_SECONDS, $now);
         if ($outcome !== DownloadOutcome::Refused) {
-            $this->credentials->save(SecondOpinion::CROWDSEC, $access->toJson());
-            $this->journalChange('firewall_crowdsec_saved', 'Pare-feu : accès à la liste CrowdSec enregistré');
+            $this->settings->transactionally(function () use ($access): void {
+                $this->credentials->save(SecondOpinion::CROWDSEC, $access->toJson());
+                $this->journalChange('firewall_crowdsec_saved', 'Pare-feu : accès à la liste CrowdSec enregistré');
+            });
         }
 
         return $outcome;
@@ -82,10 +84,13 @@ final class SecondOpinionAdministration
     /** « Retirer »: the access goes, and the list with it. */
     public function removeCrowdSec(): void
     {
-        $this->credentials->delete(SecondOpinion::CROWDSEC);
+        $this->settings->transactionally(function (): void {
+            $this->credentials->delete(SecondOpinion::CROWDSEC);
+            $this->settings->forgetDownload();
+            $this->journalChange('firewall_crowdsec_removed', 'Pare-feu : liste CrowdSec retirée');
+        });
+        // A file: no rollback would bring it back.
         $this->blocklist->remove();
-        $this->settings->forgetDownload();
-        $this->journalChange('firewall_crowdsec_removed', 'Pare-feu : liste CrowdSec retirée');
     }
 
     /** @return non-empty-list<ReputationService> the choices, ReportedIP first */
@@ -117,12 +122,14 @@ final class SecondOpinionAdministration
         if ($this->settings->service() === $id) {
             return;
         }
-        $this->settings->setService($id);
-        $this->journalChange(
-            'firewall_reputation_service',
-            'Pare-feu : service de réputation choisi : ' . ($service?->label() ?? 'aucun'),
-            $id
-        );
+        $this->settings->transactionally(function () use ($id, $service): void {
+            $this->settings->setService($id);
+            $this->journalChange(
+                'firewall_reputation_service',
+                'Pare-feu : service de réputation choisi : ' . ($service?->label() ?? 'aucun'),
+                $id
+            );
+        });
     }
 
     /** « Enregistrer et tester »: chooses the service too. A key the service refuses is not kept. */
@@ -136,11 +143,13 @@ final class SecondOpinionAdministration
             ? $this->test($service, $key, $now)
             : ReputationReply::failed(ReputationProblem::KeyRefused);
         if ($reply->problem !== ReputationProblem::KeyRefused) {
-            $this->credentials->save($service->id(), $key);
-            $this->settings->clearPause();
-            $this->journalChange('firewall_reputation_key', 'Pare-feu : clé ' . $service->label()
-                . ' enregistrée', $service->id());
-            $this->chooseService($service);
+            $this->settings->transactionally(function () use ($service, $key): void {
+                $this->credentials->save($service->id(), $key);
+                $this->settings->clearPause();
+                $this->journalChange('firewall_reputation_key', 'Pare-feu : clé ' . $service->label()
+                    . ' enregistrée', $service->id());
+                $this->chooseService($service);
+            });
         }
 
         return $reply;
@@ -169,10 +178,12 @@ final class SecondOpinionAdministration
         if ($service === null) {
             return;
         }
-        $this->credentials->delete($service->id());
-        $this->settings->clearPause();
-        $this->journalChange('firewall_reputation_key_removed', 'Pare-feu : clé ' . $service->label()
-            . ' retirée', $service->id());
+        $this->settings->transactionally(function () use ($service): void {
+            $this->credentials->delete($service->id());
+            $this->settings->clearPause();
+            $this->journalChange('firewall_reputation_key_removed', 'Pare-feu : clé ' . $service->label()
+                . ' retirée', $service->id());
+        });
     }
 
     /** False when it is not from 25 to 100: nothing is changed. */
@@ -182,11 +193,13 @@ final class SecondOpinionAdministration
             return false;
         }
         if ($threshold !== $this->settings->threshold()) {
-            $this->settings->setThreshold($threshold);
-            $this->journalChange(
-                'firewall_reputation_threshold',
-                'Pare-feu : score de réputation qui bloque : ' . $threshold
-            );
+            $this->settings->transactionally(function () use ($threshold): void {
+                $this->settings->setThreshold($threshold);
+                $this->journalChange(
+                    'firewall_reputation_threshold',
+                    'Pare-feu : score de réputation qui bloque : ' . $threshold
+                );
+            });
         }
 
         return true;

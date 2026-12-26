@@ -50,6 +50,12 @@ final class OpinionSettings
         }
     }
 
+    /** A change and its journal line: neither stands alone. */
+    public function transactionally(\Closure $writes): void
+    {
+        $this->settings->transactionally($writes);
+    }
+
     /** The id of the service chosen, `none` when there is none. */
     public function service(): string
     {
