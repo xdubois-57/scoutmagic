@@ -307,30 +307,34 @@ class BalanceService
 
         // One per date, the last written, as everywhere else. A file may be
         // dated ahead: what is after today is not a balance reached.
-        $ahead = [];
+        $stated = [];
         foreach ($checkpoints as $checkpoint) {
             if ($checkpoint->checkpointDate > $anchorDate && $checkpoint->checkpointDate <= $today) {
-                $ahead[$checkpoint->checkpointDate] = $checkpoint->balance;
+                $stated[$checkpoint->checkpointDate] = $checkpoint->balance;
             }
         }
 
-        $lowest = $balance;
+        // The checkpoint in force on a day already includes that day's own
+        // movements, as everywhere else: they are not added to it, nor
+        // walked from the balance it corrects.
+        $lowest = $stated === [] ? $balance : min($balance, ...array_values($stated));
+        $ahead = $stated;
         foreach ($this->movementsAfter($account->id, $anchorDate) as $transaction) {
-            if ($transaction->transactionDate > $today) {
+            $day = $transaction->transactionDate;
+            if ($day > $today || isset($stated[$day])) {
                 continue;
             }
-            foreach ($ahead as $date => $stated) {
-                if ($date >= $transaction->transactionDate) {
+            foreach ($ahead as $date => $atThatDate) {
+                if ($date > $day) {
                     break;
                 }
-                $balance = $stated;
-                $lowest = min($lowest, $balance);
+                $balance = $atThatDate;
                 unset($ahead[$date]);
             }
             $balance += $transaction->amount;
             $lowest = min($lowest, $balance);
         }
 
-        return $ahead === [] ? $lowest : min($lowest, ...array_values($ahead));
+        return $lowest;
     }
 }

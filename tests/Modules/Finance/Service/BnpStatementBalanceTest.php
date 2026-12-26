@@ -269,6 +269,30 @@ final class BnpStatementBalanceTest extends TestCase
         $this->assertSame(70.0, $lowest(), '90 − 20: from the typed balance, not from 1200 − 100 − 20');
     }
 
+    /**
+     * A typed balance is dated from the statement's last line, so a movement
+     * of its own day is the ordinary case: already in it, and never walked
+     * from the balance it corrects — 1100 − 800 is held on no day.
+     */
+    public function testTheLowestBalanceIsOneTheAccountHeldOnSomeDay(): void
+    {
+        $this->import([['5', '10/11/2026', '-100,00']], 1100.0);
+        $this->import([['6', '20/11/2026', '30,00'], ['7', '28/11/2026', '-800,00']], 1200.0);
+        $this->import([['8', '29/11/2026', '-150,00'], ['9', '02/12/2026', '10,00']], null);
+
+        $balances = new BalanceService($this->checkpoints, $this->transactions);
+        $daily = [];
+        for ($day = new \DateTimeImmutable('2026-11-10'); $day->format('Y-m-d') <= '2026-12-05'; $day = $day->modify('+1 day')) {
+            $daily[] = $balances->getBalanceAt($this->account, $day);
+        }
+
+        $this->assertSame(1050.0, min($daily), 'the premise');
+        $this->assertSame(
+            1050.0,
+            $balances->getLowestBalanceSince($this->account, new \DateTimeImmutable('2025-06-01'))
+        );
+    }
+
     /** Dated ahead by the bank's file: not a balance the account has reached. */
     public function testALowerBalanceAfterTodayIsNotTheLowestReached(): void
     {
