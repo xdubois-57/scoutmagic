@@ -34,6 +34,10 @@ final class ModeratorBindingRowCountOnMysqlTest extends TestCase
         $groupId = (new GroupRepository($pdo))->create('Louveteaux', null, null, 1);
         $members = new GroupMemberRepository($pdo);
         $members->add($groupId, 42, true);
+        // The premise: a row matched but not changed counts for nothing here.
+        $untouched = $pdo->prepare('UPDATE discussion_group_members SET is_moderator = 1 WHERE group_id = ?');
+        $untouched->execute([$groupId]);
+        $this->assertSame(0, $untouched->rowCount());
 
         $this->assertTrue($members->bindModeratorAccount($groupId, 42, 7));
         $this->assertFalse($members->bindModeratorAccount($groupId, 42, 7));
