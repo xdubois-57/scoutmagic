@@ -885,6 +885,12 @@ for count in 1000 10000 100000; do
   previous="${took}"
 done
 rm -f "${pile_file}" "${out_file}"
+# Tags that never close are read once, not once per tag (the reviewer of #2089):
+# quadratic, a text of these went past the time limit of the filter.
+for unclosed in '</x t="<y>" ' $'<x t="<y u=\'<z>\'>" '; do
+  perl -e 'print $ARGV[0] x 4000' "${unclosed}" | timeout 10 bash "${root}/scripts/strip-hidden-issue-content.sh" >/dev/null \
+    || fail "a pile of unclosed tags took too long: ${unclosed}"
+done
 # A destination nests 32 parentheses deep, GitHub's own limit: deeper, the
 # text is no link, and shows.
 deep_open="$(repeat '(' 31)"; deep_close="$(repeat ')' 31)"
@@ -908,6 +914,122 @@ quick "[]($(repeat ' ' 65000)x" "[]($(repeat ' ' 65000)x"
 # Unicode spaces before, in and after an element change nothing.
 quick "é🙂 <video>${M}</video> é <rp>（</rp> ü <audio>${M}</audio> ñ" \
   "é🙂 <video>é</video> é <rp>（</rp> ü <audio>ü é</audio> ñ"
+
+# Issue #2087: HTML takes five blanks and no other before the `>` of a tag.
+# A closing tag written with a Unicode space or a vertical tab is text to a
+# browser: the element stays open, and what follows stays hidden.
+NBSP="$(codepoints a0)"; VT="$(codepoints b)"; EMSP="$(codepoints 2003)"; NNBSP="$(codepoints 202f)"
+IDSP="$(codepoints 3000)"; NEL="$(codepoints 85)"; FF="$(codepoints c)"
+for blank in "${NBSP}" "${VT}" "${EMSP}" "${NNBSP}" "${IDSP}" "${NEL}"; do
+  expect "a <video>${M}</video> b" "a <video>x</video${blank}>SECRET</video> b"
+done
+expect "a <video>${M}" "a <video>x</video${NBSP}>SECRET"
+expect "a <audio>${M}</audio> b" "a <audio>x</audio${NBSP}>SECRET</audio> b"
+expect "a <rp>${M}</rp> b" "a <rp>x</rp${NBSP}>SECRET</rp> b"
+# What stops an <rp> is read the same way.
+expect "a <rp>${M}</rp> b" "a <rp>x<rt${NBSP}>SECRET</rp> b"
+expect "a <rp>${M}</rp> b" "a <rp>x</ruby${NBSP}>SECRET</rp> b"
+# The real ends still end: what follows them shows, and stays.
+expect "a <video>${M}</video>shown b" 'a <video>x</video>shown b'
+expect "a <video>${M}</video >shown b" 'a <video>x</video >shown b'
+expect "a <video>${M}</video${FF}>shown b" "a <video>x</video${FF}>shown b"
+# An opening tag with a form feed, a vertical tab or a Unicode space is one
+# too: it was not seen at all, and what it hides stayed.
+expect "a <video${FF}>${M}</video> b" "a <video${FF}>SECRET</video> b"
+for attribute in "a${VT}b" "x=a${NBSP}b" "a${NBSP}b"; do
+  expect "a ${M}<video>${M}</video> b" "a <video ${attribute}>SECRET</video> b"
+done
+# A tag is read whole whatever its name, so an end quoted in it is none.
+expect "a <video>${M}</video> b" 'a <video>x<span_x t="</video>">SECRET</video> b'
+expect "a <video>${M}</video> b" "a <video>x<span${NBSP} t=\"</video>\">SECRET</video> b"
+# A quoted value nobody closes keeps its tag open to the end of the text: an
+# end written inside it is none (the reviewer of #2089).
+for unclosed in '<span t="b></video>SECRET' '<span t="b></video>SECRET"x' "<span t = 'b></video>SECRET" \
+  '</span t= "b></video>SECRET' '<x t="b></video>SECRET' '<img alt="b></video>SECRET' '<a t="b></a></video>SECRET'; do
+  expect "a <video>${M}" "a <video>x${unclosed}"
+done
+expect "a <rp>${M}" 'a <rp>x<rt t="a>SECRET</rp>'
+# A quote that opens no value changes nothing, and a closed one hides nothing.
+expect "a <video>${M}</video>shown" 'a <video>x<span t="</video>">y</video>shown'
+expect "a <video>${M}</video>shown" 'a <video>x<span t=a"b></video>shown'
+expect "a <video>${M}</video>shown" 'a <video>x<span "></video>shown'
+# An opening tag followed by a vertical tab is an element of another name: read
+# as `video`, it took the next opening tag with it and stopped hiding too soon.
+# An end carrying anything else is read one way in a block and another in a
+# paragraph: nothing after it is trusted (the reviewer of #2089).
+expect "a <video${VT}>x<audio>${M}</audio> b" "a <video${VT}>x<audio>y</video>SECRET</audio> b"
+expect "a <video>${M}" "a <video>x</video ${NBSP}><audio>z</video>SECRET</audio>"
+expect "a <video>${M}" 'a <video>x</video y><audio>z</video>SECRET</audio>'
+expect "a <rp>${M}" "a <rp>x</ruby ${NBSP}><video>y</rp>SECRET</video>"
+# A hidden element opened inside another: the browser keeps what follows inside
+# one of them, whichever end comes first.
+expect "a <video>${M}" 'a <video>x<audio>y</audio></video>SECRET'
+expect "a <video>${M}" 'a <video>x<video>y</video>SECRET'
+expect "a <audio>${M}" 'a <audio>x<audio>y</audio>SECRET'
+# A name that goes on with a non-breaking space or a vertical tab is another
+# element, which GitHub removes: what carries the title stays empty.
+for blank in "$NBSP" "$VT"; do
+    for name in source br img a x; do
+        expect "a ${M} b" "a <span title=\"SECRET\"><${name}${blank}></span> b"
+    done
+done
+expect "a ${M} b" "a [<source${NBSP}>](https://example.test \"SECRET\") b"
+expect '<span title="survol">été</span>' '<span title="survol">été</span>'
+# `</rp>` is left out only where HTML closes the element by itself: in a ruby,
+# with nothing opened inside still open.
+expect "a <rp>${M}</rp>" 'a <rp>x<rt>SECRET</rp>'
+expect "a <rp>${M}</rp>" 'a <rp>x</ruby>SECRET</rp>'
+expect "a <ruby><rp>${M}" 'a <ruby><rp><b>x<rt>SECRET</ruby>'
+expect "a <ruby><rp>${M}" 'a <ruby><rp><b>x</b><rp>SECRET</ruby>'
+expect "<div><ruby></div><rp>${M}</rp>" '<div><ruby></div><rp>x<rt>SECRET</rp>'
+expect "<ruby>x"$'\n\n'"<rp>${M}</rp>" '<ruby>x'$'\n\n''<rp>y<rt>SECRET</rp>'
+expect "<ruby>漢<rp>${M}<rt>kan</rt></ruby>" '<ruby>漢<rp>texte<br><rt>kan</rt></ruby>'
+expect "<ruby><rb>漢</rb><rp>${M}<rt>kan</rt><rp>)</rp></ruby>" '<ruby><rb>漢</rb><rp>texte<rt>kan</rt><rp>)</rp></ruby>'
+# A tag of any name GitHub does not render loses its attributes, `_`, `.` or a
+# non-breaking space included, and nothing written in one of its quoted values
+# is rewritten first (the reviewer of #2089).
+for name in a_b a.b "xy${NBSP}" 'a!' x:y; do
+    expect "${M}<${name}>x" "<${name} t=\"SECRET\">x"
+    expect "x${M}</${name}>" "x</${name} t=\"SECRET\">"
+    expect "a ${M} b" "a <span title=\"SECRET\"><${name}></${name}></span> b"
+done
+expect "${M}<x>" '<x t=">SECRET<div ">'
+expect "a ${M}<n> b" 'a <n t=">SECRET<div "> b'
+expect 'a <https://example.test/a_b?c=1> b' 'a <https://example.test/a_b?c=1> b'
+expect 'a <me@example.org> b' 'a <me@example.org> b'
+expect 'a `<b` puis une phrase, x > 0' 'a `<b` puis une phrase, x > 0'
+expect 'a `</sub`, `</sup` puis une phrase > 0' 'a `</sub`, `</sup` puis une phrase > 0'
+# A paragraph break in a quote, or a mark Markdown makes an element of, may
+# close the ruby or open something inside the `<rp>`: `</rp>` is then not
+# left out (the reviewer of #2089).
+expect $'> <ruby>a\n>\n> '"<rp>${M}</rp>" $'> <ruby>a\n>\n> <rp>y<rt>SECRET</rp>'
+expect "| <ruby>a | <rp>${M}</rp> |" '| <ruby>a | <rp>y<rt>SECRET</rp> |'
+expect "*<ruby>a* <rp>${M}</rp>" '*<ruby>a* <rp>y<rt>SECRET</rp>'
+for inside in '**a<rt>SECRET**</rp>' '`<rt>` SECRET</rp>' '[a<rt>SECRET](u)</rp>' '_a<rt>SECRET_</rp>' '~~a<rt>SECRET~~</rp>'; do
+    expect "a <ruby><rp>${M}</rp>" "a <ruby><rp>${inside}"
+done
+expect "<ruby>漢 ji (a)<rp>${M}<rt>kan</rt></ruby>" '<ruby>漢 ji (a)<rp>texte, ici.<rt>kan</rt></ruby>'
+# A tag written in a quoted value of a closing tag is part of that value: it
+# is not rewritten on its own, which took the closing quote with it (the
+# reviewer of #2089).
+for inner in a_b b zz; do
+    expect $'<div>\n'"${M}</span>x"$'\n</div>' $'<div>\n</span t="<b>SECRET>k<'"$inner"$' t="k">x\n</div>'
+    expect $'<div>\n'"${M}</span>x"$'\n</div>' $'<div>\n</span t=\x27<b>SECRET>k<'"$inner"$' t=\x27k\x27>x\n</div>'
+done
+# A quoted value nobody closes: in an HTML block, the browser shows nothing
+# after its tag.
+for quoted in '<span title="x>SECRET' "<span title='x>SECRET" '<a href = "x>SECRET' '</p title="x>SECRET' '<x y="1" z="SECRET'; do
+    expect "a ${M}" "a ${quoted}"
+done
+for shown in 'a <span title=a"b>shown' 'a <span title="x">shown' 'a <b "shown' 'a x<y and "shown' 'a `<a href="` shown'; do
+    expect "$shown" "$shown"
+done
+# `</sub` with a non-breaking space closes nothing: it cannot reset the count
+# of the nested levels, which stay reduced to the outermost one.
+expect "a <sub></sub${NBSP}></sub${NBSP}>tiny" "a <sub></sub${NBSP}><sub></sub${NBSP}><sub><sub>tiny"
+# A closing tag that is none is left as written, never turned into one.
+expect "a </video${NBSP}> b" "a </video${NBSP}> b"
+expect "a <video${NBSP}x> b" "a <video${NBSP}x> b"
 
 # Legitimate text is left exactly as it is.
 expect 'Le bouton <b>Envoyer</b> ne répond pas' 'Le bouton <b>Envoyer</b> ne répond pas'
