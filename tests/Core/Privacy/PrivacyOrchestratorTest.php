@@ -14,6 +14,7 @@ use Core\Database\Connection;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Mail\MailService;
+use Core\Privacy\Erasure\ErasureServices;
 use Core\Privacy\ErasureAction;
 use Core\Privacy\ErasureContext;
 use Core\Privacy\ErasureOrigin;
@@ -48,6 +49,7 @@ use Tests\Core\Privacy\Fixtures\OnceOnlyModuleIdDeclarations;
 use Tests\Core\Privacy\Fixtures\OwnerDataProvider;
 use Tests\Core\Privacy\Fixtures\OwnerProcessingDeclarations;
 use Tests\Core\Privacy\Fixtures\ThrowingCitingDataProvider;
+use Tests\Core\Privacy\Fixtures\ThrowingActivityDataProvider;
 use Tests\Core\Privacy\Fixtures\ThrowingDataProvider;
 use Tests\Core\Privacy\Fixtures\ThrowingModuleIdDataProvider;
 use Tests\DatabaseTestHelper;
@@ -496,6 +498,41 @@ final class PrivacyOrchestratorTest extends TestCase
             "INSERT INTO settings (module_id, setting_key, setting_value, label, description) VALUES (?, ?, ?, 'x', 'x')"
         )->execute([$moduleId, $key, $value]);
         $this->context->settings->clearCache();
+    }
+
+    /**
+     * A module whose activity check crashes keeps the person, and says so
+     * once in the journal — never with the subject or the exception's
+     * message (PR #2107 review).
+     */
+    public function testAnActivityCheckThatCrashesKeepsThePersonAndIsJournaledOnce(): void
+    {
+        $orchestrator = new PrivacyOrchestrator(
+            new PrivacyProviderRegistry(
+                new FixedPrivacySource([
+                    new ModulePrivacyEntry('broken', 'Cassé', true, null, ThrowingActivityDataProvider::class),
+                ]),
+                $this->context,
+                null,
+                new SilentCoreProvider()
+            ),
+            $this->context->settings,
+            ErasureServices::fromContext($this->context)
+        );
+        $since = new \DateTimeImmutable('2026-01-01 00:00:00');
+
+        $this->assertTrue($orchestrator->isActiveSince(new PrivacySubject([1]), $since));
+        $this->assertTrue($orchestrator->isActiveSince(new PrivacySubject([2]), $since));
+
+        $rows = $this->pdo
+            ->query("SELECT level, context FROM event_log WHERE event_type = 'privacy_retention_activity_failed'")
+            ->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $rows, 'Once per module, not once per person.');
+        $this->assertSame('warning', $rows[0]['level']);
+        $this->assertSame(
+            ['module_id' => 'broken', 'error_class' => \RuntimeException::class],
+            json_decode((string) $rows[0]['context'], true)
+        );
     }
 
     /** @param list<ModulePrivacyEntry> $entries */

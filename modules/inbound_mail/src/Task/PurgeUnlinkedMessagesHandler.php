@@ -12,6 +12,7 @@ use Core\Config\SettingService;
 use Core\File\EncryptedFileStorageService;
 use Core\File\FileRepository;
 use Core\Journal\JournalService;
+use Core\Privacy\Retention\RetentionSetting;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -57,6 +58,8 @@ class PurgeUnlinkedMessagesHandler implements TaskHandlerInterface
 
     public const SETTING_RETENTION_DAYS = 'inbound_mail_unlinked_retention_days';
     public const DEFAULT_RETENTION_DAYS = 90;
+    /** Past it a duration reads as this many days: date arithmetic on an absurd number wraps round. */
+    public const MAX_RETENTION_DAYS = 36500;
 
     /**
      * The value an installation that had Camps' own six-month setting
@@ -108,7 +111,8 @@ class PurgeUnlinkedMessagesHandler implements TaskHandlerInterface
             $context->storagePath
         );
 
-        $purged = $this->purge($messages, $files, $this->retentionDays($settings), new \DateTimeImmutable());
+        $days = $this->retentionDays($settings, $context->journal);
+        $purged = $this->purge($messages, $files, $days, new \DateTimeImmutable());
 
         if ($purged > 0) {
             // A count and nothing else. Naming a sender or a subject here
@@ -182,14 +186,29 @@ class PurgeUnlinkedMessagesHandler implements TaskHandlerInterface
      * 180 rather than a default that would quietly shorten it — and a unit
      * that never had one gets 90.
      */
-    public function retentionDays(SettingService $settings): int
+    public function retentionDays(SettingService $settings, ?JournalService $journal = null): int
     {
-        $configured = $settings->get(self::SETTING_RETENTION_DAYS, 'inbound_mail', '');
-        if ($configured !== null && trim((string) $configured) !== '') {
-            return max(1, (int) $configured);
+        // Never a cast (issue #2103): `0.5` or `-1` read as one day deleted
+        // every unlinked message the next night. A value that is not a whole
+        // number of days of at least one is the default, and the task says so.
+        $setting = RetentionSetting::read(
+            $settings->get(self::SETTING_RETENTION_DAYS, 'inbound_mail', ''),
+            self::DEFAULT_RETENTION_DAYS,
+            self::MAX_RETENTION_DAYS
+        );
+        if ($setting->invalid) {
+            $journal?->log(
+                'inbound_mail',
+                'inbound_mail_retention_setting_invalid',
+                'warning',
+                'Courrier entrant : la durée de conservation des messages non rattachés n\'est pas un nombre entier '
+                    . 'de jours supérieur ou égal à 1. La suppression applique ' . self::DEFAULT_RETENTION_DAYS
+                    . ' jours. Corrigez le réglage du module Courrier entrant.',
+                ['fallback_days' => self::DEFAULT_RETENTION_DAYS]
+            );
         }
 
-        return self::DEFAULT_RETENTION_DAYS;
+        return $setting->amount;
     }
 
     /**

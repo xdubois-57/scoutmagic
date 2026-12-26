@@ -13,6 +13,7 @@ use Core\File\ChunkedUploadStore;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Security\EncryptionService;
+use Core\Security\Role;
 use Modules\Calendar\Service\CalendarImportWriter;
 use Modules\DataMigration\Importer\IcsCalendarImporter;
 use Modules\DataMigration\Manifest\ManifestReader;
@@ -170,6 +171,45 @@ final class IcsCalendarImportOnMysqlTest extends TestCase
         $this->assertSame(0, $again->report['imported']);
         $this->assertSame(7, $again->report['present']);
         $this->assertSame(7, $this->eventCount());
+    }
+
+    /** Issue #2112: a calendar emptied to start again can be filled by the same address. */
+    public function testAnEmptiedCalendarIsFilledAgainByTheSameAddress(): void
+    {
+        $this->importAll(self::ADDRESS);
+        // A correspondence of another kind with the same target id, and one
+        // of an event elsewhere: neither is the emptied calendar's.
+        $id = (string) $this->pdo->query('SELECT MIN(id) FROM calendar_events')->fetchColumn();
+        $keep = $this->pdo->prepare(
+            "INSERT INTO data_migration_items
+                (installation_id, format, source_kind, source_id, target_type, target_id)
+             VALUES ('autre', 'f', 'k', ?, ?, ?)"
+        );
+        $keep->execute(['a', 'news_article', $id]);
+        $keep->execute(['b', 'calendar_event', '999999']);
+
+        $shown = $this->stack->emptying->contents()[$this->calendarId];
+        $this->assertSame(7, $this->stack->emptying->empty($this->calendarId, $shown->fingerprint));
+        $this->assertSame(0, $this->eventCount());
+        $this->assertSame(2, $this->countRows('SELECT COUNT(*) FROM data_migration_items'));
+
+        $run = $this->importAll(self::ADDRESS);
+
+        $this->assertSame(7, $run->report['imported']);
+        $this->assertSame(7, $this->eventCount());
+    }
+
+    /** …and an event deleted alone stays « déjà présent », as before. */
+    public function testAnEventDeletedAloneIsNotBroughtBack(): void
+    {
+        $this->importAll(self::ADDRESS);
+        $id = (int) $this->pdo->query('SELECT MIN(id) FROM calendar_events')->fetchColumn();
+        $this->stack->eventService->deleteEvent($id, Role::SUPERADMIN);
+
+        $run = $this->importAll(self::ADDRESS);
+
+        $this->assertSame(0, $run->report['imported']);
+        $this->assertSame(6, $this->eventCount());
     }
 
     public function testRestartingTheSameRunCreatesNothingEither(): void

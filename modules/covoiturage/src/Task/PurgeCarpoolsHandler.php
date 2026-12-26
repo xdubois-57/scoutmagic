@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Covoiturage\Task;
 
+use Core\Privacy\Retention\RetentionSetting;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
@@ -38,14 +39,25 @@ class PurgeCarpoolsHandler implements TaskHandlerInterface
     public function handle(array $payload, TaskContext $context): void
     {
         $pdo = $context->connection->getPdo();
-        $days = max(
-            1,
-            (int) ($context->settings->get(
-                CarpoolBoard::RETENTION_SETTING,
-                'covoiturage',
-                (string) CarpoolBoard::DEFAULT_RETENTION_DAYS
-            ) ?? CarpoolBoard::DEFAULT_RETENTION_DAYS)
+        // Never a cast (issue #2103): `0.5` or `-1` read as one day erased
+        // every carpool the day after its date. The default applies instead.
+        $setting = RetentionSetting::read(
+            $context->settings->get(CarpoolBoard::RETENTION_SETTING, 'covoiturage'),
+            CarpoolBoard::DEFAULT_RETENTION_DAYS,
+            CarpoolBoard::MAX_RETENTION_DAYS
         );
+        $days = $setting->amount;
+        if ($setting->invalid) {
+            $context->journal->log(
+                'covoiturage',
+                'carpools_retention_setting_invalid',
+                'warning',
+                'Covoiturage : la durée de conservation n\'est pas un nombre entier de jours supérieur ou égal à 1. '
+                    . 'L\'effacement applique ' . CarpoolBoard::DEFAULT_RETENTION_DAYS . ' jours. '
+                    . 'Corrigez le réglage du module Covoiturage.',
+                ['fallback_days' => CarpoolBoard::DEFAULT_RETENTION_DAYS]
+            );
+        }
         $cutoff = (new \DateTimeImmutable('today'))->modify('-' . $days . ' days')->format('Y-m-d');
 
         $deleted = (new CarpoolRepository($pdo))->deleteEndedBefore($cutoff);

@@ -35,9 +35,11 @@
     edit_chief_label -- the wording of the 'chief' option ("ses animateurs"
                         on a section calendar, "les animateurs" elsewhere)
 
-  Block `extra` -- filled through {% embed %} by the supplementary list
-  (its ICS link block and its Régénérer/Supprimer buttons), empty for a
-  section calendar, which has no individual ICS link of its own.
+    content          -- CalendarContent|null, for the `extra` block only
+
+  Block `extra` -- filled through {% embed %}: the ICS link and the buttons
+  of a supplementary calendar; « Supprimer tous les évènements » alone for
+  a section calendar, which has no individual ICS link of its own.
 #}
 <div class="border rounded-3 p-3" data-calendar-id="{{ calendar_id }}">
     <div class="d-flex align-items-center gap-2 flex-wrap mb-2">

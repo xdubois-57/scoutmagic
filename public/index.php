@@ -8526,6 +8526,10 @@ $calendarDescriptionEnrichers = null;
 // can do across two modules' tables.
 $calendarPresenceEventCleanup = null;
 
+// Who has a say when a whole calendar is emptied (issue #2112): the modules
+// that may refuse it, and those that must forget its events.
+$calendarEmptyingRegistry = null;
+
 // The calendar collaborators other modules consume, seeded null and
 // assigned inside the block below — same convention as
 // $financeExpectedReceivableForOthers above. Declaring them here rather
@@ -8552,6 +8556,7 @@ if ($isEnabled('calendar')) {
     // personal feed only: the one feed with an identified reader.
     $calendarDescriptionEnrichers = new \Modules\Calendar\Service\EventDescriptionEnricherRegistry();
     $calendarPresenceEventCleanup = new \Modules\Calendar\Service\PresenceEventCleanupRegistry();
+    $calendarEmptyingRegistry = new \Modules\Calendar\Service\CalendarEmptyingRegistry();
     $calendarRepo = new \Modules\Calendar\Repository\CalendarRepository($pdo, $encryptionService);
     $calendarEventRepo = new \Modules\Calendar\Repository\CalendarEventRepository($pdo);
     $calendarPersonalTokenRepo = new \Modules\Calendar\Repository\CalendarPersonalTokenRepository(
@@ -8717,7 +8722,14 @@ if ($isEnabled('calendar')) {
             $sectionService,
             $settingService,
             $journalService,
-            $calendarNotificationService
+            $calendarNotificationService,
+            new \Modules\Calendar\Service\CalendarEmptyingService(
+                $calendarEventRepo,
+                $calendarService,
+                $calendarEventService,
+                $calendarEmptyingRegistry,
+                $pdo
+            )
         )
     );
 
@@ -12829,6 +12841,11 @@ if ($isEnabled('camps')) {
 if ($isEnabled('covoiturage')) {
     \Core\Debug\RequestTimeline::mark('module_covoiturage');
     $covoiturageCarpoolRepo = new \Modules\Covoiturage\Repository\CarpoolRepository($pdo);
+    // A calendar is not emptied while one of its events has a carpool still
+    // to come (issue #2112).
+    $calendarEmptyingRegistry?->registerGuard(
+        new \Modules\Covoiturage\Service\CarpoolCalendarEmptyingGuard($covoiturageCarpoolRepo)
+    );
     $covoiturageOfferRepo = new \Modules\Covoiturage\Repository\OfferRepository($pdo, $encryptionService);
     $covoiturageRequestRepo = new \Modules\Covoiturage\Repository\SeatRequestRepository($pdo, $encryptionService);
     // Who each carpool is for (#1893): the events' « Mes évènements »,
@@ -15260,6 +15277,14 @@ if ($isEnabled('fees')) {
         )
     );
 }
+
+// An emptied calendar can be imported again (issue #2112). Wired whether or
+// not the module is enabled, for the reason given at the presences' event
+// cleanup above: a disabled module keeps its tables.
+$calendarEmptyingRegistry?->registerCleanup(new \Modules\DataMigration\Service\ImportedEventForgetter(
+    new \Modules\DataMigration\Repository\ItemMappingRepository($pdo),
+    static fn (): bool => $moduleRegistryRepo->findByModuleId('data_migration') !== null
+));
 
 // Data migration (chantier « Migration de données »). Placed after every
 // module whose data an import writes, so their Api\ write contracts are in

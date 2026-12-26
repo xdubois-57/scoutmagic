@@ -68,6 +68,22 @@ class ItemMappingRepository
         )->execute([$installationId, $format, $kind, $sourceId, $targetType, $targetId, $runId, $now]);
     }
 
+    /**
+     * Forgets which objects of the old site became these ones: they can be
+     * imported again.
+     *
+     * @param list<string> $targetIds
+     */
+    public function forgetTargets(string $targetType, array $targetIds): void
+    {
+        foreach (array_chunk($targetIds, 500) as $chunk) {
+            $placeholders = implode(',', array_fill(0, count($chunk), '?'));
+            $this->pdo->prepare(
+                "DELETE FROM data_migration_items WHERE target_type = ? AND target_id IN ({$placeholders})"
+            )->execute([$targetType, ...$chunk]);
+        }
+    }
+
     public function countForRun(int $runId): int
     {
         $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM data_migration_items WHERE run_id = ?');

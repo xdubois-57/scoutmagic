@@ -477,18 +477,6 @@ class CalendarServiceTest extends TestCase
         $this->service->delete($calendar->id);
     }
 
-    public function testGetCalendarIdsWithEventsOnlyReturnsOnesWithEvents(): void
-    {
-        $withEvents = $this->service->addCalendar('A', Calendar::VISIBILITY_PUBLIC);
-        $withoutEvents = $this->service->addCalendar('B', Calendar::VISIBILITY_PUBLIC);
-        $this->eventRepository->create($withEvents->id, 'Event', '2026-01-01', null, null, null, null, null, null);
-
-        $ids = $this->service->getCalendarIdsWithEvents();
-
-        $this->assertContains($withEvents->id, $ids);
-        $this->assertNotContains($withoutEvents->id, $ids);
-    }
-
     public function testIsVisibleToRolePublicIsAlwaysVisible(): void
     {
         $calendar = $this->service->addCalendar('Test', Calendar::VISIBILITY_PUBLIC);

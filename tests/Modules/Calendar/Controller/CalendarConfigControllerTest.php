@@ -26,6 +26,9 @@ use Modules\Calendar\Controller\CalendarConfigController;
 use Modules\Calendar\Repository\CalendarEventRepository;
 use Modules\Calendar\Repository\CalendarRepository;
 use Modules\Calendar\Repository\CalendarUnitFeedTokenRepository;
+use Modules\Calendar\Service\CalendarEmptyingRegistry;
+use Modules\Calendar\Service\CalendarEmptyingService;
+use Modules\Calendar\Service\CalendarEventService;
 use Modules\Calendar\Service\CalendarNotificationService;
 use Modules\Calendar\Service\CalendarService;
 use PHPUnit\Framework\TestCase;
@@ -110,7 +113,8 @@ class CalendarConfigControllerTest extends TestCase
             $sectionService,
             $this->settingService,
             $journalService,
-            $this->notificationService
+            $this->notificationService,
+            $this->emptyingService()
         );
 
         if (session_status() === PHP_SESSION_NONE) {
@@ -286,7 +290,7 @@ class CalendarConfigControllerTest extends TestCase
         $settingService->method('set')->willThrowException($failure);
         $controller = new CalendarConfigController(
             $this->twig, $this->calendarService, $this->sectionService,
-            $settingService, $this->journalService, $this->notificationService
+            $settingService, $this->journalService, $this->notificationService, $this->emptyingService()
         );
 
         $response = $controller->updateDefaults(
@@ -627,6 +631,13 @@ class CalendarConfigControllerTest extends TestCase
     {
         $router = new Router();
         $router->addRoute('GET', '/config/calendar', CalendarConfigController::class, 'index', 'superadmin');
+        $router->addRoute(
+            'POST',
+            '/config/calendar/empty',
+            CalendarConfigController::class,
+            'emptyCalendar',
+            'superadmin'
+        );
 
         $configFile = sys_get_temp_dir() . '/test_calendar_config_' . uniqid() . '.php';
         file_put_contents($configFile, "<?php\nreturn ['site_name' => 'Test', 'debug' => false];");
@@ -635,7 +646,15 @@ class CalendarConfigControllerTest extends TestCase
         $fc = new FrontController($router, $this->twig, $config);
         $fc->registerController(
             CalendarConfigController::class,
-            new CalendarConfigController($this->twig, $this->calendarService, $this->sectionService, $this->settingService, $this->journalService, $this->notificationService)
+            new CalendarConfigController(
+                $this->twig,
+                $this->calendarService,
+                $this->sectionService,
+                $this->settingService,
+                $this->journalService,
+                $this->notificationService,
+                $this->emptyingService()
+            )
         );
 
         return $fc;
@@ -727,6 +746,125 @@ class CalendarConfigControllerTest extends TestCase
         $response = $this->controller->updateEditRole($request, []);
 
         $this->assertSame(403, $response->getStatusCode());
+    }
+
+    // --- « Supprimer tous les évènements » (issue #2112) ---
+
+    private function emptyingService(): CalendarEmptyingService
+    {
+        return new CalendarEmptyingService(
+            $this->eventRepository,
+            $this->calendarService,
+            new CalendarEventService($this->eventRepository, $this->calendarService, $this->notificationService),
+            new CalendarEmptyingRegistry(),
+            $this->pdo
+        );
+    }
+
+    public function testEveryRealCalendarOffersToBeEmptiedAndTheUnitFeedDoesNot(): void
+    {
+        $this->createSection('BAL01', 'Renards');
+        $filled = $this->calendarService->addCalendar('Camps', 'public')->id;
+        $this->eventRepository->create($filled, 'Camp', '2020-07-01', null, null, null, null, null, null);
+        $this->eventRepository->create($filled, 'Camp', '2999-07-01', null, null, null, null, null, null);
+
+        $body = $this->controller->index(new Request('GET', '/config/calendar', [], [], [], []), [])->getBody();
+
+        // Renards, « Animateurs » and « Camps » — not « Unité complète ».
+        $this->assertSame(3, substr_count($body, 'empty-calendar-btn'));
+        $row = $this->emptyButton($body, $filled);
+        $this->assertStringContainsString('data-calendar-name="Camps"', $row);
+        $this->assertStringContainsString('data-past="1" data-upcoming="1"', $row);
+        $this->assertStringContainsString($this->emptyingService()->contents()[$filled]->fingerprint, $row);
+        $this->assertStringNotContainsString(' disabled', $row);
+        foreach ($this->calendarService->getSectionCalendars() as $calendar) {
+            $this->assertStringContainsString(' disabled', $this->emptyButton($body, $calendar->id));
+        }
+    }
+
+    public function testEmptyCalendarDeletesTheEventsKeepsTheCalendarAndIsJournalled(): void
+    {
+        $calendarId = $this->calendarService->addCalendar('Camps', 'public')->id;
+        $this->eventRepository->create($calendarId, 'Camp', '2999-07-01', null, null, null, null, null, null);
+        $token = bin2hex(random_bytes(32));
+        $_SESSION['_csrf_token'] = $token;
+
+        $response = $this->controller->emptyCalendar($this->createJsonRequest([
+            'calendar_id' => $calendarId,
+            'fingerprint' => $this->emptyingService()->contents()[$calendarId]->fingerprint,
+            '_csrf_token' => $token,
+        ]), []);
+
+        $this->assertSame(['success' => true, 'deleted' => 1], json_decode($response->getBody(), true));
+        $this->assertSame([], $this->eventRepository->findByCalendarId($calendarId));
+        $this->assertNotNull($this->calendarRepository->findById($calendarId));
+        $context = (string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'calendar_emptied'"
+        )->fetchColumn();
+        $this->assertSame(['calendar_id' => $calendarId, 'deleted_events' => 1], json_decode($context, true));
+    }
+
+    /** @return array<string, array{mixed}> */
+    public static function wrongFingerprints(): array
+    {
+        return ['absent' => [null], 'not a string' => [['x']], 'another calendar' => ['abc']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('wrongFingerprints')]
+    public function testEmptyCalendarRefusesWhatWasNotConfirmed(mixed $fingerprint): void
+    {
+        $calendarId = $this->calendarService->addCalendar('Camps', 'public')->id;
+        $this->eventRepository->create($calendarId, 'Camp', '2999-07-01', null, null, null, null, null, null);
+        $token = bin2hex(random_bytes(32));
+        $_SESSION['_csrf_token'] = $token;
+
+        $response = $this->controller->emptyCalendar($this->createJsonRequest([
+            'calendar_id' => $calendarId, 'fingerprint' => $fingerprint, '_csrf_token' => $token,
+        ]), []);
+
+        $this->assertSame(400, $response->getStatusCode());
+        $this->assertCount(1, $this->eventRepository->findByCalendarId($calendarId));
+        $this->assertSame(0, $this->journalCount('calendar_emptied'));
+    }
+
+    public function testEmptyCalendarValidatesCsrfAndIsClosedToAChefDUnite(): void
+    {
+        $calendarId = $this->calendarService->addCalendar('Camps', 'public')->id;
+        $this->eventRepository->create($calendarId, 'Camp', '2999-07-01', null, null, null, null, null, null);
+        $data = [
+            'calendar_id' => $calendarId,
+            'fingerprint' => $this->emptyingService()->contents()[$calendarId]->fingerprint,
+            '_csrf_token' => 'bad',
+        ];
+
+        $this->assertSame(403, $this->controller->emptyCalendar($this->createJsonRequest($data), [])->getStatusCode());
+
+        $token = bin2hex(random_bytes(32));
+        $_SESSION['_csrf_token'] = $token;
+        AuthSession::login(1, 'admin@test.be', 'admin');
+        $request = new RequestWithInput(
+            'POST',
+            '/config/calendar/empty',
+            [],
+            [],
+            [],
+            [],
+            json_encode(['_csrf_token' => $token] + $data)
+        );
+        $this->assertSame(403, $this->buildFrontController()->handle($request)->getStatusCode());
+        $this->assertCount(1, $this->eventRepository->findByCalendarId($calendarId));
+    }
+
+    private function emptyButton(string $body, int $calendarId): string
+    {
+        $found = preg_match(
+            '/<button[^>]*empty-calendar-btn[^>]*data-calendar-id="' . $calendarId . '"[^>]*>/',
+            $body,
+            $match
+        );
+        $this->assertSame(1, $found, 'No button for calendar ' . $calendarId);
+
+        return $match[0];
     }
 
     private function journalCount(string $eventType): int

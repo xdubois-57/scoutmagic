@@ -490,21 +490,24 @@
       "default_value": "12",
       "type": "number",
       "label": "Archivage automatique après inactivité (mois)",
-      "description": "Nombre de mois sans aucun message, réponse ni réaction au bout desquels un groupe est archivé automatiquement. Un groupe archivé passe dans « Archives » et reste entièrement visible et consultable par ses membres : il n'accepte simplement plus de nouvelle publication. Un groupe qui n'a jamais rien contenu est compté à partir de sa date de création, pas depuis toujours."
+      "description": "Nombre de mois sans aucun message, réponse ni réaction au bout desquels un groupe est archivé automatiquement. Un groupe archivé passe dans « Archives » et reste entièrement visible et consultable par ses membres : il n'accepte simplement plus de nouvelle publication. Un groupe qui n'a jamais rien contenu est compté à partir de sa date de création, pas depuis toujours. Nombre entier de mois, de 1 à 999.",
+      "validation_regex": "^[1-9][0-9]{0,2}$"
     },
     {
       "key": "groups_post_retention_months",
       "default_value": "24",
       "type": "number",
       "label": "Conservation des messages (mois)",
-      "description": "Nombre de mois après la dernière activité d'un message (sa publication, une réponse ou une réaction) au bout desquels ce message est supprimé définitivement, avec ses réponses, ses réactions, ses signalements, ses photos et l'image de son lien. Les messages épinglés ne sont jamais supprimés automatiquement, quel que soit leur âge."
+      "description": "Nombre de mois après la dernière activité d'un message (sa publication, une réponse ou une réaction) au bout desquels ce message est supprimé définitivement, avec ses réponses, ses réactions, ses signalements, ses photos et l'image de son lien. Les messages épinglés ne sont jamais supprimés automatiquement, quel que soit leur âge. Nombre entier de mois, de 1 à 999.",
+      "validation_regex": "^[1-9][0-9]{0,2}$"
     },
     {
       "key": "groups_closed_purge_months",
       "default_value": "12",
       "type": "number",
       "label": "Suppression des groupes archivés (mois)",
-      "description": "Nombre de mois après l'archivage d'un groupe au bout desquels ce groupe est supprimé définitivement, avec tout son contenu et sa galerie. Le délai part de la date d'archivage, que le groupe ait été archivé à la main, après inactivité ou à la fin de son année scoute. Un groupe de l'année scoute en cours ou d'une année à venir n'est jamais supprimé automatiquement, même archivé."
+      "description": "Nombre de mois après l'archivage d'un groupe au bout desquels ce groupe est supprimé définitivement, avec tout son contenu et sa galerie. Le délai part de la date d'archivage, que le groupe ait été archivé à la main, après inactivité ou à la fin de son année scoute. Un groupe de l'année scoute en cours ou d'une année à venir n'est jamais supprimé automatiquement, même archivé. Nombre entier de mois, de 1 à 999.",
+      "validation_regex": "^[1-9][0-9]{0,2}$"
     },
     {
       "key": "groups_max_created_per_member",

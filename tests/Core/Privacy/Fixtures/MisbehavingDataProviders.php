@@ -16,6 +16,7 @@ use Core\Privacy\ErasureResult;
 use Core\Privacy\PersonalDataExport;
 use Core\Privacy\PersonalDataProvider;
 use Core\Privacy\PrivacySubject;
+use Core\Privacy\RetentionActivity;
 use Core\Scheduler\TaskContext;
 
 /**
@@ -47,6 +48,39 @@ final class ThrowingDataProvider implements PersonalDataProvider
     public function erase(PrivacySubject $subject, ErasurePlan $plan, ErasureContext $context): ErasureResult
     {
         throw new \RuntimeException('never called by these tests');
+    }
+}
+
+/** A module whose retention activity check crashes (PR #2107 review). */
+final class ThrowingActivityDataProvider implements PersonalDataProvider, RetentionActivity
+{
+    public function __construct(TaskContext $context)
+    {
+    }
+
+    public function moduleId(): string
+    {
+        return 'broken';
+    }
+
+    public function export(PrivacySubject $subject): PersonalDataExport
+    {
+        return new PersonalDataExport([]);
+    }
+
+    public function erasurePreview(PrivacySubject $subject, ErasureContext $context): ErasurePreview
+    {
+        throw new \RuntimeException('never called by these tests');
+    }
+
+    public function erase(PrivacySubject $subject, ErasurePlan $plan, ErasureContext $context): ErasureResult
+    {
+        throw new \RuntimeException('never called by these tests');
+    }
+
+    public function isActiveSince(PrivacySubject $subject, \DateTimeImmutable $since): bool
+    {
+        throw new \RuntimeException('secret detail that must not reach the journal');
     }
 }
 
