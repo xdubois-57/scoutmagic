@@ -19,6 +19,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Tests\Architecture\Support\PublicRoutes;
 use Tests\DatabaseTestHelper;
 
 /** The guard as a whole: who is looked at, what follows, and in which mode (#2108). */
@@ -242,6 +243,25 @@ final class FirewallTest extends TestCase
         $this->assertTrue(self::isCheck($this->site->send('/')));
         $this->assertSame(1, $this->site->count(FirewallCounterRepository::BURSTS));
         $this->assertSame('waf_burst', $this->site->events()[0]['event_type']);
+    }
+
+    /**
+     * Every engine asks for it, often: it is an address of the site now, and
+     * stays out of the count whatever becomes of its route.
+     */
+    public function testAskingForRobotsTxtNeverCountsAsAnUnknownAddress(): void
+    {
+        $declared = array_column(PublicRoutes::all(), 'path');
+        $this->assertContains('/robots.txt', $declared);
+
+        for ($i = 1; $i <= SourceLedger::NOT_FOUND_BURST * 2; $i++) {
+            $firewall = $this->site->firewall();
+            $this->assertNull($firewall->intercept($this->site->request('/robots.txt'), false));
+            $firewall->recordOutcome(true, false);
+        }
+        $this->assertNull($this->site->send('/'));
+        $this->assertSame([], $this->site->events());
+        $this->assertSame(0, $this->site->count(FirewallCounterRepository::BURSTS));
     }
 
     public function testRefusedFormsAreABurstOfTheirOwn(): void

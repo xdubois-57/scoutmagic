@@ -48,6 +48,8 @@ final class SessionlessRequest
         // Calendar subscriptions, authenticated by the token in the address.
         '#^/calendar/feed/(unit/|personal/)?[^/]+\.ics$#',
         '#^/locations/suivi/[^/]+/[^/]+/calendrier\.ics$#',
+        // Core\Http\Controller\RobotsController — read by search engines.
+        '#^/robots\.txt$#',
     ];
 
     /**

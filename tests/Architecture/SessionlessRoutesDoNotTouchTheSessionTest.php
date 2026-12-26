@@ -34,6 +34,7 @@ final class SessionlessRoutesDoNotTouchTheSessionTest extends TestCase
             ['calendarFeed', 'unitFeed', 'personalFeed', 'icsResponse', 'virtualEventsFor'],
         ];
         yield 'renter feed' => [\Modules\Rental\Controller\RentalRequestController::class, ['renterFeed']];
+        yield 'robots.txt' => [\Core\Http\Controller\RobotsController::class, null];
     }
 
     /**

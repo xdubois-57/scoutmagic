@@ -69,6 +69,9 @@ declare(strict_types=1);
  *                              ahead, so the next scheduler pass does not
  *                              spend minutes archiving the instance; see
  *                              e2eDeferAutoBackup().
+ *   firewall-later             Move what the application firewall remembers
+ *                              eleven minutes back, as if they had passed;
+ *                              see e2eFirewallLater().
  *   relax-human-check          Lift the public-form rate limit and form
  *                              lifetime on the instance — scripts/dast.sh,
  *                              active profiles only; see e2eRelaxHumanCheck().
@@ -164,6 +167,10 @@ function e2eSupportMain(array $argv): void
             require_once $repoRoot . '/vendor/autoload.php';
             e2eApplyApplicationClock();
             echo e2eDeferAutoBackup(), "\n";
+            exit(0);
+
+        case 'firewall-later':
+            echo e2eFirewallLater(), "\n";
             exit(0);
 
         case 'fees-invoice-fixture':
@@ -2206,6 +2213,32 @@ function e2eHumanCheckMinDelaySeconds(string $instanceDir): int
  * which is why the caller runs this after the server first answers. Both are
  * written as one decision (setManyInternal()).
  */
+/**
+ * Lets eleven minutes pass for every source the application firewall knows:
+ * a series of probes ends after ten quiet minutes, and only a new one is a
+ * repeat offence. Nothing else moves, so a block in place keeps its end.
+ *
+ * @return int the sources moved
+ */
+function e2eFirewallLater(): int
+{
+    $config = e2eDatabaseConfig();
+    $pdo = new PDO(
+        sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $config['host'], $config['port'], $config['name']),
+        $config['user'],
+        $config['password'],
+        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+    );
+
+    return (int) $pdo->exec(
+        'UPDATE firewall_sources SET
+             score_since = score_since - INTERVAL 11 MINUTE,
+             burst_since = burst_since - INTERVAL 11 MINUTE,
+             last_hit_at = last_hit_at - INTERVAL 11 MINUTE,
+             last_offence_at = last_offence_at - INTERVAL 11 MINUTE'
+    );
+}
+
 /**
  * Moves the pending `core`/`auto_backup` row a day ahead and answers how
  * many rows it moved.
