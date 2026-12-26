@@ -7943,6 +7943,20 @@ The event of next year is prepared from this year's: `POST /news/{id}/dupliquer`
 
 **One transaction** for the article, its short link and its form; on any failure it is rolled back and the copied cover removed (`AttachedFileRemover::removeOrphan()`), so nothing is left behind. **One copy per click**: the editor's form carries a one-time token kept in the session (`news_duplicate_tokens`, 20 at most, each bound to its source). The controller reopens the session — and so takes its lock — before reading it; a second POST of the same token waits for the first and is sent to the copy it made. `submit-once.js` disables the button as well, but the server does not count on it. Journal: `news` / `article_duplicated` with `article_id` and `source_id`.
 
+### 8.133 The application firewall (`Core\Security\Firewall`, issue #2108)
+
+Why, the thresholds and the limits are SECURITY.md §42. This is how it is wired.
+
+**Where it stands.** `public/index.php` calls `Firewall::intercept()` once the database and the settings are there, and before the ~200 services, the modules and the router: a source held back costs one read by primary key and a small page, plus one counter when what it asks for is itself a probe. It is not in `FrontController` for that reason alone. A request without a session cookie, or whose cookie names no session, has nothing to read back, so its session is opened **after** the verdict; one that carries the cookie opens it before, because « signed in » is read from it. `Firewall::recordOutcome()` runs in the tail, after the answer was sent: a 404 counts only when **no route** answers that address (a deleted article is not a probe), and a refused form is read from `CsrfGuard::refusedThisRequest()`, since the controllers refuse in their own words.
+
+**The pieces.** `FirewallExemptions` (who is never looked at) → `ProbePaths` and `AttackSignatures` (pure functions of the request) → `SourceLedger` (score, bursts, offences by series, tiers, journal) → `Firewall` (the answer for the mode). The ledger decides the same thing in Observation and in Active mode; only the answer differs, which is what makes the observation figures honest. `CheckPage` answers `/verification-rapide` itself: that address is not a route. `FirewallFactory` builds the whole from what the boot already holds, and the Twig environment only when a page is shown.
+
+**Storage.** `firewall_sources` (one row per source: score and its window, bursts, tier and its end, offences), `firewall_used_puzzles` (the unique key is what refuses a puzzle handed in twice) and `firewall_daily_counts` (a date, a detector, a number — the figures of the last seven days, kept 62). Races are settled by the statement: `recordOffence()` and `claimJournalSlot()` succeed for one request of a burst. `FirewallStorageOnMysqlTest` runs them on the production engine.
+
+**The proof of work is written here** (`ProofOfWork`, `firewall-check.js`, `firewall-check-worker.js`), speaking the ALTCHA protocol rather than using its library: what is needed is one PHP class and one worker, against a package and a web component with its own design and texts. SHA-256 is computed by the worker itself, because `crypto.subtle` answers one promise per hash and does not exist over the plain `http://` some installations tolerate.
+
+**Adding a public route.** `MachineRoutesAreExemptFromTheFirewallTest` turns red until it is classified: a page, a browser's own request, or a program's — then `FirewallExemptions::MACHINE_PATTERNS`.
+
 ## 9. Installation / bootstrap
 
 ### 9.1 First install: bootstrap.php

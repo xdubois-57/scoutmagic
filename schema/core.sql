@@ -1604,6 +1604,56 @@ CREATE TABLE human_check_rate_limits (
     INDEX idx_human_check_rate_limits_lookup (ip_hash, form_key, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- firewall_sources: what the application firewall knows of one source
+-- (#2108, Core\Security\Firewall). `source_hash` is the blind index of an
+-- IPv4 address or an IPv6 /64, never the address: that one is read from
+-- event_log, which already holds it. No path, no parameter — `reason` is the
+-- name of a rule and `reason_detail` a label of ProbePaths' own list.
+--
+-- The primary key is the hash itself: it is the one thing every request
+-- without a signed-in account looks up, and the only read it costs.
+-- `expires_at` is when Core\Security\Firewall\Task\PurgeFirewallHandler may
+-- delete the row: an hour after a few 404, seven days after a suspicious
+-- request, thirty after an offence.
+CREATE TABLE firewall_sources (
+    source_hash CHAR(64) NOT NULL PRIMARY KEY,
+    score INT UNSIGNED NOT NULL DEFAULT 0,
+    score_since DATETIME NULL,
+    not_found_count INT UNSIGNED NOT NULL DEFAULT 0,
+    csrf_count INT UNSIGNED NOT NULL DEFAULT 0,
+    burst_since DATETIME NULL,
+    tier TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    tier_until DATETIME NULL,
+    offence_count INT UNSIGNED NOT NULL DEFAULT 0,
+    last_offence_at DATETIME NULL,
+    last_hit_at DATETIME NULL,
+    reason VARCHAR(40) NULL,
+    reason_detail VARCHAR(60) NULL,
+    journaled_at DATETIME NULL,
+    expires_at DATETIME NOT NULL,
+    INDEX idx_firewall_sources_tier_until (tier_until),
+    INDEX idx_firewall_sources_last_hit_at (last_hit_at),
+    INDEX idx_firewall_sources_expires_at (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- firewall_used_puzzles: the proofs of work already handed in, kept until the
+-- puzzle would have expired anyway (five minutes). The primary key is what
+-- refuses the second use, even when both arrive at once.
+CREATE TABLE firewall_used_puzzles (
+    challenge CHAR(64) NOT NULL PRIMARY KEY,
+    expires_at DATETIME NOT NULL,
+    INDEX idx_firewall_used_puzzles_expires_at (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- firewall_daily_counts: how many requests each detector recognised on a day.
+-- A date, a name and a number: no source, nothing personal.
+CREATE TABLE firewall_daily_counts (
+    count_date DATE NOT NULL,
+    counter VARCHAR(40) NOT NULL,
+    total INT UNSIGNED NOT NULL DEFAULT 0,
+    PRIMARY KEY (count_date, counter)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 
 -- gallery_link_preview_cache: what a page said about itself (Open Graph
 -- title, description and raw og:image URL, and its own <title>) for a URL,

@@ -651,6 +651,12 @@ body.cookie-banner-visible {
     overflow: hidden;
 }
 
+/* The check page of the application firewall (#2108): a thin bar, as the
+   check lasts a second or two. */
+.firewall-check-progress {
+    height: 6px;
+}
+
 /* iOS Safari auto-zooms the page on focus for any text input/select/
    textarea whose computed font-size is under 16px — Bootstrap's -sm form
    control variants are 0.875rem (14px), so every compact table (Passage,

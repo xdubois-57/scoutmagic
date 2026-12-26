@@ -46,6 +46,8 @@ class BackgroundWorkIsNotSilentTest extends TestCase
         // nightly line per module saying so would be pure housekeeping.
         'core/Help/Assistant/Task/PurgeHelpAssistantHandler.php' => 'rate-limit window and answer cache, not events',
         'core/Geo/Task/PurgeGeocodingHandler.php' => 'lookup quota and address cache, not events',
+        // A source held back is journaled when it is (waf_*, #2108).
+        'core/Security/Firewall/Task/PurgeFirewallHandler.php' => 'expired tiers, counters and puzzles, not events',
         'core/Security/HumanCheck/Task/PurgeHumanCheckRateLimitsHandler.php' => 'rate-limit counters, not events',
         // Expired single-use links: their requests and confirmations are
         // journaled when they happen; the row's removal tells nobody more.
