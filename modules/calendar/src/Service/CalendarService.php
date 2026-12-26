@@ -707,24 +707,6 @@ class CalendarService implements
     }
 
     /**
-     * Ids of supplementary calendars that have at least one event — used by
-     * the admin UI to disable the delete button instead of letting the
-     * user hit the server-side guard in delete().
-     *
-     * @return int[]
-     */
-    public function getCalendarIdsWithEvents(): array
-    {
-        $ids = [];
-        foreach ($this->calendarRepository->findSupplementaryCalendars() as $calendar) {
-            if ($this->eventRepository->calendarHasEvents($calendar->id)) {
-                $ids[] = $calendar->id;
-            }
-        }
-        return $ids;
-    }
-
-    /**
      * @param int[] $calendarIds
      * @return CalendarEvent[]
      */

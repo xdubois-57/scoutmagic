@@ -336,6 +336,42 @@ class CalendarEventRepository
         return new GeoPointStore($this->pdo, 'calendar_events');
     }
 
+    /**
+     * The last day of every stored event, by calendar and event id: what the
+     * configuration page counts and fingerprints (issue #2112).
+     *
+     * @return array<int, array<int, string>>
+     */
+    public function lastDaysByCalendar(): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT id, calendar_id, COALESCE(end_date, start_date) AS last_day FROM calendar_events ORDER BY id'
+        );
+        $stmt->execute();
+        $days = [];
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $days[(int) $row['calendar_id']][(int) $row['id']] = (string) $row['last_day'];
+        }
+
+        return $days;
+    }
+
+    /**
+     * The ids of a calendar's events, their rows — and the calendar's place
+     * in the index, so no event can be added either — locked until the
+     * caller's transaction ends. SQLite has no such clause and one writer.
+     *
+     * @return list<int>
+     */
+    public function lockIdsOfCalendar(int $calendarId): array
+    {
+        $lock = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+        $stmt = $this->pdo->prepare('SELECT id FROM calendar_events WHERE calendar_id = ? ORDER BY id' . $lock);
+        $stmt->execute([$calendarId]);
+
+        return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
     public function delete(int $id): void
     {
         $stmt = $this->pdo->prepare('DELETE FROM calendar_events WHERE id = ?');

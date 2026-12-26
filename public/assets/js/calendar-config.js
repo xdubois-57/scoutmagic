@@ -6,8 +6,8 @@
 // Calendar configuration page (modules/calendar/views/config.html.twig):
 // the event-defaults form, the multi-day reminder settings, the per-calendar
 // visibility selects, the ICS "copy link" buttons, ICS token regeneration
-// (per calendar and for the combined unit feed), calendar deletion and
-// calendar creation. Extracted from the template's inline <script> so the
+// (per calendar and for the combined unit feed), the emptying of a calendar,
+// its deletion and calendar creation. Extracted from the template's inline <script> so the
 // Vitest suite can exercise the production code directly
 // (tests/js/calendar-config.test.js).
 //
@@ -284,6 +284,77 @@
                 ? calendarList.querySelector('[data-calendar-id="' + btn.dataset.calendarId + '"]')
                 : null;
             if (row) row.remove();
+        });
+    });
+
+    /**
+     * « 3 évènements », « 1 évènement ».
+     *
+     * @param {number} count
+     * @returns {string}
+     */
+    function eventCount(count) {
+        return count + (count > 1 ? ' évènements' : ' évènement');
+    }
+
+    /**
+     * What « Supprimer tous les évènements » is about to destroy, from the
+     * counts the server wrote on the button.
+     *
+     * @param {HTMLButtonElement} btn
+     * @returns {string}
+     */
+    function emptyMessage(btn) {
+        var past = Number.parseInt(btn.dataset.past, 10);
+        var upcoming = Number.parseInt(btn.dataset.upcoming, 10);
+        return 'Le calendrier « ' + btn.dataset.calendarName + ' » contient ' + eventCount(past + upcoming)
+            + ' : ' + past + (past > 1 ? ' passés' : ' passé') + ' et ' + upcoming + ' en cours ou à venir.'
+            + ' Ils seront tous supprimés, avec les présences et les commentaires éventuellement encodés.'
+            + ' Cette action est irréversible. Le calendrier, ses réglages et ses liens d\'abonnement restent.';
+    }
+
+    /**
+     * Turns a row's buttons to those of an empty calendar: nothing left to
+     * delete, and a supplementary calendar that can now go itself.
+     *
+     * @param {HTMLButtonElement} btn
+     * @returns {void}
+     */
+    function showEmptied(btn) {
+        btn.disabled = true;
+        btn.classList.add('pe-none');
+        btn.parentElement.title = 'Ce calendrier ne contient aucun évènement.';
+        var deleteBtn = /** @type {HTMLButtonElement|null} */ (
+            document.querySelector('.delete-calendar-btn[data-calendar-id="' + btn.dataset.calendarId + '"]')
+        );
+        if (deleteBtn) {
+            deleteBtn.disabled = false;
+            deleteBtn.classList.remove('pe-none');
+            deleteBtn.parentElement.removeAttribute('title');
+        }
+    }
+
+    /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('.empty-calendar-btn')).forEach(function (btn) {
+        btn.addEventListener('click', async function () {
+            var confirmed = await window.ScoutMagicConfirm.ask({
+                title: 'Supprimer tous les évènements ?',
+                message: emptyMessage(btn),
+                confirmLabel: 'Supprimer tous les évènements'
+            });
+            if (!confirmed) return;
+
+            var res = await api.withDisabled(btn, function () {
+                return api.postJson('/config/calendar/empty', {
+                    calendar_id: Number.parseInt(btn.dataset.calendarId, 10),
+                    fingerprint: btn.dataset.fingerprint
+                });
+            });
+            if (!succeeded(res)) {
+                toastFailure(res);
+                return;
+            }
+            showEmptied(btn);
+            toastSuccess(eventCount(res.data.deleted) + (res.data.deleted > 1 ? ' supprimés.' : ' supprimé.'));
         });
     });
 

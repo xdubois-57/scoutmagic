@@ -233,3 +233,55 @@ test('a chief creates, edits and deletes an event through the modal, the grids r
     expect(serverErrors, 'the application returned a server error').toEqual([]);
     expect(pageErrors, 'uncaught JavaScript error in the browser').toEqual([]);
 });
+
+/**
+ * « Supprimer tous les évènements » (issue #2112), from a calendar created
+ * for the occasion to its own deletion: the confirmation's counts come from
+ * the page, the fingerprint must survive the round trip, and the row has to
+ * swap its two buttons without a reload.
+ */
+test('a site administrator empties a calendar, which can then be deleted itself', async ({ page }) => {
+    const name = `À vider E2E ${Date.now()}`;
+
+    await loginAsAdmin(page);
+    await answerCookieBanner(page);
+    await page.goto('/config/calendar', { waitUntil: 'load' });
+    await page.getByLabel('Nom du calendrier').fill(name);
+    await page.locator('#add-calendar-btn').click();
+    const empty = page.getByRole('button', { name: `Supprimer tous les évènements — ${name}` });
+    await expect(empty).toBeDisabled();
+
+    // One event, through the chiefs' dialog.
+    await page.goto('/chefs/calendar', { waitUntil: 'load' });
+    const modal = await openModal(page, 'eventModal', async () => {
+        await page.locator('.calendar-day-cell--clickable[data-date$="-15"]').first().focus();
+        await page.keyboard.press('Enter');
+    });
+    await modal.getByLabel('Titre').fill('À effacer E2E');
+    await modal.getByLabel('Calendrier').selectOption({ label: name });
+    await modal.getByRole('button', { name: 'Ajouter' }).click();
+    await expect(page.locator('.calendar-event-bar', { hasText: 'À effacer E2E' })).toBeVisible();
+
+    await page.goto('/config/calendar', { waitUntil: 'load' });
+    const row = page.locator('#supplementary-calendar-list > *', { has: empty });
+    const remove = row.locator('.delete-calendar-btn');
+    await expect(remove).toBeDisabled();
+
+    // « Annuler » leaves it all in place.
+    await empty.click();
+    expect(await answerConfirmation(page, { accept: false })).toContain(`« ${name} » contient 1 évènement`);
+    await expect(empty).toBeEnabled();
+
+    await empty.click();
+    await answerConfirmation(page);
+    await expect(page.getByText('1 évènement supprimé.')).toBeVisible();
+    await expect(empty).toBeDisabled();
+    await expect(remove).toBeEnabled();
+
+    await remove.click();
+    await answerConfirmation(page);
+    await expect(row).toHaveCount(0);
+
+    await page.goto('/chefs/calendar', { waitUntil: 'load' });
+    await expect(page.locator('.calendar-event-bar', { hasText: 'À effacer E2E' })).toHaveCount(0);
+});

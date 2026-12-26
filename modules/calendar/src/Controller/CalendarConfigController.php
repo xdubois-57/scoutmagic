@@ -19,7 +19,9 @@ use Core\Journal\JournalService;
 use Core\Member\SectionService;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
+use Core\Service\IntegerInput;
 use Modules\Calendar\Repository\Calendar;
+use Modules\Calendar\Service\CalendarEmptyingService;
 use Modules\Calendar\Service\CalendarException;
 use Modules\Calendar\Service\CalendarNotificationService;
 use Modules\Calendar\Service\CalendarService;
@@ -40,7 +42,8 @@ class CalendarConfigController extends AbstractController
         private SectionService $sectionService,
         private SettingService $settingService,
         private JournalService $journalService,
-        private CalendarNotificationService $notificationService
+        private CalendarNotificationService $notificationService,
+        private CalendarEmptyingService $emptyingService
     ) {
     }
 
@@ -74,8 +77,6 @@ class CalendarConfigController extends AbstractController
             ];
         }
 
-        $calendarIdsWithEvents = $this->calendarService->getCalendarIdsWithEvents();
-
         return $this->render('@calendar/config.html.twig', [
             'default_title' => (string) $this->settingService->get('event_default_title', 'calendar', 'Réunion'),
             'default_start_time' => (string) $this->settingService->get(
@@ -89,7 +90,7 @@ class CalendarConfigController extends AbstractController
             'notify_multiday_events_days_before' => $this->notificationService->getDaysBefore(),
             'section_calendars' => $sectionCalendars,
             'supplementary_calendars' => $this->calendarService->getSupplementaryCalendars(),
-            'calendar_ids_with_events' => $calendarIdsWithEvents,
+            'calendar_contents' => $this->emptyingService->contents(),
             'unit_feed_token' => $this->calendarService->getOrCreateUnitFeedToken(),
             // The multi-day reminder is due at an INSTANT; under the poor
             // man's cron it goes out at the occasion of a visit instead
@@ -359,6 +360,42 @@ class CalendarConfigController extends AbstractController
         );
 
         return $this->json(['success' => true]);
+    }
+
+    /**
+     * POST /config/calendar/empty — delete every event of one calendar and
+     * keep the calendar (issue #2112). `fingerprint` is what the page showed
+     * when the person confirmed: a calendar that changed since is refused
+     * (AJAX, JSON).
+     *
+     * @param array<string, string> $params
+     */
+    public function emptyCalendar(Request $request, array $params): Response
+    {
+        $data = $this->decodeAndAuthorize($request);
+        if ($data instanceof Response) {
+            return $data;
+        }
+
+        $calendarId = IntegerInput::id($data['calendar_id'] ?? null) ?? 0;
+        $fingerprint = $data['fingerprint'] ?? null;
+
+        try {
+            $deleted = $this->emptyingService->empty($calendarId, is_string($fingerprint) ? $fingerprint : '');
+        } catch (CalendarException $e) {
+            return $this->json(['success' => false, 'error' => $e->getMessage()], 400);
+        }
+
+        $this->journalService->log(
+            'calendar',
+            'calendar_emptied',
+            'info',
+            'Tous les évènements d\'un calendrier supprimés',
+            ['calendar_id' => $calendarId, 'deleted_events' => $deleted],
+            AuthSession::getUserAccountId()
+        );
+
+        return $this->json(['success' => true, 'deleted' => $deleted]);
     }
 
     /**

@@ -1,0 +1,23 @@
+{#
+ ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+#}
+{#
+  « Supprimer tous les évènements » of one calendar (issue #2112), on a
+  section calendar's row as on a supplementary one's. calendar-config.js
+  writes the confirmation from the counts and sends the fingerprint back,
+  so a calendar that changed since the page was shown is refused.
+
+  Params:
+    calendar_id -- int
+    name        -- string, displayed name
+    content     -- CalendarContent|null, null for a calendar without events
+#}
+<span class="d-inline-block"{% if content is null %} title="Ce calendrier ne contient aucun évènement."{% endif %}>
+    <button type="button" class="btn btn-sm btn-outline-danger empty-calendar-btn{{ content is null ? ' pe-none' }}"
+            data-calendar-id="{{ calendar_id }}" data-calendar-name="{{ name }}"
+            data-past="{{ content.past|default(0) }}" data-upcoming="{{ content.upcoming|default(0) }}"
+            data-fingerprint="{{ content.fingerprint|default('') }}"{{ content is null ? ' disabled' }}>
+        <i class="bi bi-calendar-x" aria-hidden="true"></i> Supprimer tous les évènements<span class="visually-hidden"> — {{ name }}</span>
+    </button>
+</span>

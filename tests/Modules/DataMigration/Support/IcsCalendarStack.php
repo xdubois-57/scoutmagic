@@ -34,11 +34,15 @@ use Modules\Calendar\Repository\CalendarEventRepository;
 use Modules\Calendar\Repository\CalendarRepository;
 use Modules\Calendar\Repository\CalendarUnitFeedTokenRepository;
 use Modules\Calendar\Service\AccountCalendarRights;
+use Modules\Calendar\Service\CalendarEmptyingRegistry;
+use Modules\Calendar\Service\CalendarEmptyingService;
 use Modules\Calendar\Service\CalendarEventService;
 use Modules\Calendar\Service\CalendarImportWriter;
 use Modules\Calendar\Service\CalendarNotificationService;
 use Modules\Calendar\Service\CalendarService;
 use Modules\DataMigration\Importer\IcsCalendarImporter;
+use Modules\DataMigration\Repository\ItemMappingRepository;
+use Modules\DataMigration\Service\ImportedEventForgetter;
 use Tests\DatabaseTestHelper;
 
 /**
@@ -56,6 +60,8 @@ final class IcsCalendarStack
 
     public readonly UserAccountRepository $accounts;
     public readonly CalendarImportWriter $writer;
+    public readonly CalendarEventService $eventService;
+    public readonly CalendarEmptyingService $emptying;
     public readonly IcsCalendarImporter $importer;
     public readonly int $calendarId;
     public readonly int $adminId;
@@ -111,8 +117,14 @@ final class IcsCalendarStack
             }
         };
 
+        $this->eventService = new CalendarEventService($events, $calendars, $notifications);
+        $registry = new CalendarEmptyingRegistry();
+        $registry->registerCleanup(
+            new ImportedEventForgetter(new ItemMappingRepository($pdo), static fn(): bool => true)
+        );
+        $this->emptying = new CalendarEmptyingService($events, $calendars, $this->eventService, $registry, $pdo);
         $this->writer = new CalendarImportWriter(
-            new CalendarEventService($events, $calendars, $notifications),
+            $this->eventService,
             $calendars,
             new AccountCalendarRights(
                 $this->accounts,
