@@ -70,6 +70,16 @@ class TransactionRepository
         return array_map([$this, 'hydrate'], $stmt->fetchAll(\PDO::FETCH_ASSOC));
     }
 
+    /** The day of the account's oldest movement (`Y-m-d`), null when it has none. */
+    public function firstMovementDate(int $accountId): ?string
+    {
+        $stmt = $this->pdo->prepare('SELECT MIN(transaction_date) FROM finance_transactions WHERE account_id = ?');
+        $stmt->execute([$accountId]);
+        $date = $stmt->fetchColumn();
+
+        return is_string($date) ? $date : null;
+    }
+
     /**
      * The debits of an account booked on or after $sinceDate (`Y-m-d`),
      * oldest first — what a refund made without its communication is

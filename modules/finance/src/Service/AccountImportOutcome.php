@@ -18,21 +18,22 @@ use Modules\Finance\Repository\StatementImport;
  * $balanceDiscrepancy is the difference (provided balance minus the
  * balance calculated from the previous checkpoint + transactions, before
  * this import's new checkpoint was created) — null when no balance was
- * provided, or when this was the account's first import (there is nothing
- * to compare against yet).
+ * provided, or when nothing on record says what it was on that day (the
+ * account's first import).
  *
  * $unimported holds the account's lines the file carries and the import did
  * not write (issue #2073), in the file's order.
  *
  * $linesRedated counts the lines already known whose date the file changed,
- * and $openingAdjustment what that moved into (or out of) the balance typed
- * at the first import — null when nothing crossed its date. $redatedLines
+ * and $typedAdjustments what that moved into (or out of) each balance typed
+ * by hand, with its date — empty when nothing crossed one. $redatedLines
  * names each of those lines, with its date before and after (issue #2101).
  */
 final class AccountImportOutcome
 {
     /**
      * @param list<UnimportedLine> $unimported
+     * @param list<array{date: string, amount: float}> $typedAdjustments
      * @param list<array{id: int, from: string, to: string, amount: float}> $redatedLines
      */
     public function __construct(
@@ -41,7 +42,7 @@ final class AccountImportOutcome
         public readonly ?float $balanceDiscrepancy = null,
         public readonly array $unimported = [],
         public readonly int $linesRedated = 0,
-        public readonly ?float $openingAdjustment = null,
+        public readonly array $typedAdjustments = [],
         public readonly array $redatedLines = []
     ) {
     }

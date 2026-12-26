@@ -54,20 +54,47 @@ final class CorrectedDateOnMysqlTest extends TestCase
         $this->imported('coda');
         $this->imported('bnp');
 
-        $this->assertSame($opening, $this->checkpoints->findTypedOpening($this->accountId, 'bnp')?->id);
+        $this->assertSame([[$opening, 1000.0]], $this->typed());
 
         $this->checkpoints->adjust($opening, -95.5);
-        $this->assertSame(904.5, $this->checkpoints->findTypedOpening($this->accountId, 'bnp')?->balance);
+        $this->assertSame([[$opening, 904.5]], $this->typed());
+    }
+
+    /** Issue #2113: every balance typed since, next to the first import's of an older version. */
+    public function testATypedBalanceTakesThePlaceOfWhateverItsDateHeld(): void
+    {
+        $opening = $this->checkpoint('2026-10-02', 1000.0);
+        $this->imported('bnp');
+        $this->checkpoint('2026-10-31', 1200.0);
+        $this->imported('coda');
+
+        $this->checkpoints->replaceWithTyped($this->accountId, '2026-10-31', 1150.25);
+        $this->checkpoints->replaceWithTyped($this->accountId, '2026-10-31', 1150.75);
+
+        $this->assertCount(2, $this->checkpoints->findByAccountId($this->accountId));
+        $this->assertSame([$opening, 1150.75], [$this->typed()[0][0], $this->typed()[1][1]]);
+
+        $this->checkpoints->replaceWithTyped($this->accountId, '2026-10-02', 990.0);
+        $this->assertSame([990.0, 1150.75], array_column($this->typed(), 1));
+    }
+
+    /** @return list<array{int, float}> */
+    private function typed(): array
+    {
+        return array_map(
+            static fn (BalanceCheckpoint $c): array => [$c->id, $c->balance],
+            $this->checkpoints->findTyped($this->accountId, 'bnp')
+        );
     }
 
     public function testABalanceStatedByACodaFileIsNotATypedOpening(): void
     {
         $this->checkpoint('2026-10-02', 1000.0);
         $this->imported('coda');
-        $this->assertNull($this->checkpoints->findTypedOpening($this->accountId, 'bnp'));
+        $this->assertSame([], $this->checkpoints->findTyped($this->accountId, 'bnp'));
 
         $this->imported('bnp');
-        $this->assertNull($this->checkpoints->findTypedOpening($this->accountId, 'bnp'));
+        $this->assertSame([], $this->checkpoints->findTyped($this->accountId, 'bnp'));
     }
 
     /**

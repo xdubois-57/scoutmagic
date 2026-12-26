@@ -12,6 +12,7 @@ final class BalanceCheckpoint
 {
     public const SOURCE_IMPORT = 'import';
     public const SOURCE_MANUAL = 'manual';
+    public const SOURCE_TYPED = 'typed';
 
     public function __construct(
         public readonly int $id,

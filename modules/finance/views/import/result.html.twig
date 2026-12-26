@@ -88,10 +88,10 @@
                         {% else %}
                             {{ outcome.linesRedated }} lignes déjà présentes ont changé de date : elles portent maintenant celle du fichier.
                         {% endif %}
-                        {% if outcome.openingAdjustment is not null %}
-                            Le solde saisi au premier import a été ajusté de
-                            {{ outcome.openingAdjustment > 0 ? '+' : '' }}{{ outcome.openingAdjustment|money }} en conséquence.
-                        {% endif %}
+                        {% for adjustment in outcome.typedAdjustments %}
+                            Le solde saisi pour le {{ adjustment.date|date_fr }} a été ajusté de
+                            {{ adjustment.amount > 0 ? '+' : '' }}{{ adjustment.amount|money }} en conséquence.
+                        {% endfor %}
                     </p>
                 {% endif %}
                 {% if outcome.balanceDiscrepancy is not null %}

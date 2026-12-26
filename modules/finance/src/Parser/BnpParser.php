@@ -10,6 +10,7 @@ namespace Modules\Finance\Parser;
 
 use Core\Service\DateInput;
 use Modules\Finance\Api\FinanceException;
+use Modules\Finance\Service\EuroAmount;
 use Modules\Finance\Service\IbanNormalizer;
 
 /**
@@ -48,14 +49,6 @@ use Modules\Finance\Service\IbanNormalizer;
  */
 final class BnpParser implements BankStatementParserInterface
 {
-    /**
-     * The largest amount `finance_transactions.amount` holds — DECIMAL(12, 2)
-     * in modules/finance/schema.sql. Beyond it the insert failed in the
-     * database, with no line named, or was clamped where the server is not
-     * strict.
-     */
-    private const MAX_AMOUNT = 9999999999.99;
-
     private const COL_EXECUTION_DATE = 1;
     private const COL_VALUE_DATE = 2;
     private const COL_AMOUNT = 3;
@@ -89,8 +82,8 @@ final class BnpParser implements BankStatementParserInterface
     }
 
     /**
-     * A BNP CSV states no balance: the first import of an account needs one
-     * typed by hand.
+     * A BNP CSV states no balance: it is typed by hand, at the first import
+     * of an account always, at a later one if one wishes.
      */
     public function closingBalances(string $filePath): array
     {
@@ -222,46 +215,14 @@ final class BnpParser implements BankStatementParserInterface
     }
 
     /**
-     * Belgian/French formatting: "." as thousands separator, "," as
-     * decimal separator (e.g. "1.234,56" or plain "35,98").
-     *
-     * Only the shapes a bank writes are read, and anything else refuses
-     * the file (#2038), because each other reading is a guess:
-     *
-     *  - with a decimal comma, the dots are thousands separators, in groups
-     *    of three ("1.234,56");
-     *  - without one, a single "." followed by one or two digits is the
-     *    decimal point ("35.98" — stripping it once turned that into
-     *    3598,00 €), and several dots in groups of three are thousands
-     *    separators ("1.234.567");
-     *  - "1.234" is refused: a decimal point with three digits after it is
-     *    1,234 € or 1 234 €, and nothing in the file says which. So are
-     *    "1e3", "0x1A", " 12" and the like, which is_numeric() accepted;
-     *  - and so is an amount beyond MAX_AMOUNT, which the column cannot hold.
-     *
-     * The refusal names the line, never the value: no amount leaves the
-     * import, not even in an error message (specifications.md §48.3).
+     * What Service\EuroAmount reads; anything else refuses the file. The
+     * refusal names the line, never the value: no amount leaves the import,
+     * not even in an error message (specifications.md §48.3).
      */
     private function parseAmount(string $raw, int $line): float
     {
-        $raw = trim($raw);
-
-        if (preg_match('/^-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{1,2}$/', $raw) === 1) {
-            $normalized = str_replace(['.', ','], ['', '.'], $raw);
-        } elseif (preg_match('/^-?\d+(?:\.\d{1,2})?$/', $raw) === 1) {
-            $normalized = $raw;
-        } elseif (preg_match('/^-?\d{1,3}(?:\.\d{3}){2,}$/', $raw) === 1) {
-            $normalized = str_replace('.', '', $raw);
-        } else {
-            throw new FinanceException("Montant invalide dans le relevé BNP (ligne {$line}).");
-        }
-
-        $amount = (float) $normalized;
-        if (abs($amount) > self::MAX_AMOUNT) {
-            throw new FinanceException("Montant invalide dans le relevé BNP (ligne {$line}).");
-        }
-
-        return $amount;
+        return EuroAmount::parse($raw)
+            ?? throw new FinanceException("Montant invalide dans le relevé BNP (ligne {$line}).");
     }
 
     /**

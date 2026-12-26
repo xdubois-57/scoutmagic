@@ -66,33 +66,51 @@ class BalanceCheckpointRepository
     }
 
     /**
-     * The balance typed at the account's first import, null when it is gone
-     * or was never typed. $bankCode is a format that states no balance: the
-     * checkpoint is a typed one when the account's first import, the one
-     * that wrote it, was in that format. Whatever a file states is the
-     * bank's own word and is never returned; nor is anything once the
-     * retention purge consolidated the account (its checkpoint is the only
-     * 'manual' one), since it deleted the typed balance.
+     * The balances typed by hand, oldest first — the ones a movement whose
+     * date changes takes along ({@see adjust()}). Whatever a file states is
+     * the bank's own word and is never returned.
+     *
+     * The one of a first import older than the 'typed' source was written
+     * 'import': it is recognised as the account's first checkpoint, when the
+     * import that wrote it was in $bankCode, a format that states no balance.
+     * Not once the retention purge consolidated the account (its checkpoint
+     * is the only 'manual' one), since it deleted that balance.
+     *
+     * @return list<BalanceCheckpoint>
      */
-    public function findTypedOpening(int $accountId, string $bankCode): ?BalanceCheckpoint
+    public function findTyped(int $accountId, string $bankCode): array
     {
         $stmt = $this->pdo->prepare(
             "SELECT c.* FROM finance_balance_checkpoints c
-             WHERE c.id = (SELECT MIN(f.id) FROM finance_balance_checkpoints f WHERE f.account_id = ?)
-               AND c.source = 'import'
-               AND NOT EXISTS (SELECT 1 FROM finance_balance_checkpoints m
-                               WHERE m.account_id = c.account_id AND m.source = 'manual')
-               AND (SELECT i.bank_code FROM finance_statement_imports i
-                    WHERE i.account_id = c.account_id AND i.imported_at >= c.created_at
-                    ORDER BY i.id LIMIT 1) = ?"
+             WHERE c.account_id = ?
+               AND (c.source = 'typed' OR (
+                   c.source = 'import'
+                   AND c.id = (SELECT MIN(f.id) FROM finance_balance_checkpoints f WHERE f.account_id = c.account_id)
+                   AND NOT EXISTS (SELECT 1 FROM finance_balance_checkpoints m
+                                   WHERE m.account_id = c.account_id AND m.source = 'manual')
+                   AND (SELECT i.bank_code FROM finance_statement_imports i
+                        WHERE i.account_id = c.account_id AND i.imported_at >= c.created_at
+                        ORDER BY i.id LIMIT 1) = ?))
+             ORDER BY c.checkpoint_date, c.id"
         );
         $stmt->execute([$accountId, $bankCode]);
-        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
 
-        return $row !== false ? $this->hydrate($row) : null;
+        return array_values(array_map([$this, 'hydrate'], $stmt->fetchAll(\PDO::FETCH_ASSOC)));
     }
 
-    /** Adds $amount, negative included, to a typed balance ({@see findTypedOpening()}). */
+    /**
+     * A typed balance is the account's one reference on its date (issue
+     * #2113): it takes the place of whatever that date held. Call it inside
+     * a transaction.
+     */
+    public function replaceWithTyped(int $accountId, string $date, float $balance): void
+    {
+        $this->pdo->prepare('DELETE FROM finance_balance_checkpoints WHERE account_id = ? AND checkpoint_date = ?')
+            ->execute([$accountId, $date]);
+        $this->create($accountId, $date, $balance, BalanceCheckpoint::SOURCE_TYPED);
+    }
+
+    /** Adds $amount, negative included, to a typed balance ({@see findTyped()}). */
     public function adjust(int $id, float $amount): void
     {
         $this->pdo->prepare('UPDATE finance_balance_checkpoints SET balance = balance + ? WHERE id = ?')
@@ -105,7 +123,7 @@ class BalanceCheckpointRepository
             'INSERT INTO finance_balance_checkpoints (account_id, checkpoint_date, balance, source, created_at)'
             . ' VALUES (?, ?, ?, ?, ?)'
         );
-        // PHP's clock, like the import's own row: findTypedOpening() compares
+        // PHP's clock, like the import's own row: findTyped() compares
         // the two, and the database server's may run a second ahead.
         $stmt->execute([$accountId, $checkpointDate, $balance, $source, date('Y-m-d H:i:s')]);
         return (int) $this->pdo->lastInsertId();

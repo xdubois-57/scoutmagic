@@ -51,8 +51,9 @@ use Modules\Finance\Repository\TransactionRepository;
  * checkpoint when a balance is known, and one statement import bookkeeping
  * row, the rows of one file sharing its upload id. The balance comes from
  * the file whenever the format states it (CODA) — a file covering three
- * accounts could never ask a form for three — and is typed by hand only
- * for a format that does not (the BNP CSV), on an account's first import.
+ * accounts could never ask a form for three — and is typed by hand for a
+ * format that does not (the BNP CSV): required on an account's first import,
+ * optional afterwards, where it corrects the balance (issue #2113).
  *
  * What follows the commit — matching the new credits to receivables and to
  * pending receipts, scheduling the categorization pass — is protected step
@@ -108,9 +109,9 @@ class ImportService
      *
      * $bankCode null detects the format from the file.
      *
-     * $balance is a balance typed by hand. It is only ever needed, and only
-     * accepted, for a format that states no balance, on the first import of
-     * the single account the file covers.
+     * $balance is a balance typed by hand, accepted only for a format that
+     * states none, for the single account the file covers. The account's
+     * first import needs one.
      *
      * Every refusal is journaled (`statement_import_refused`, its reason
      * code only), and so is every import that went through
@@ -189,7 +190,6 @@ class ImportService
                         $account,
                         $linesByIban[$iban],
                         $unimportedByIban[$iban],
-                        $firstImports[$iban],
                         $balances[$iban] ?? null,
                         $bankCode,
                         $originalFilename,
@@ -205,7 +205,7 @@ class ImportService
             }
 
             $outcomes = [];
-            foreach ($written as [$account, $statementImportId, $discrepancy, $unimported, $redated, $adjustment]) {
+            foreach ($written as [$account, $statementImportId, $discrepancy, $unimported, $redated, $adjustments]) {
                 $statementImport = $this->statementImportRepository->findById($statementImportId);
                 \assert($statementImport !== null);
                 $outcomes[] = new AccountImportOutcome(
@@ -214,7 +214,7 @@ class ImportService
                     $discrepancy,
                     $unimported,
                     count($redated),
-                    $adjustment,
+                    $adjustments,
                     $redated
                 );
             }
@@ -322,16 +322,16 @@ class ImportService
      * @param list<UnimportedLine> $unimported
      * @return array{
      *     0: Account, 1: int, 2: ?float, 3: list<UnimportedLine>,
-     *     4: list<array{id: int, from: string, to: string, amount: float}>, 5: ?float
+     *     4: list<array{id: int, from: string, to: string, amount: float}>,
+     *     5: list<array{date: string, amount: float}>
      * } the account, its statement import id, its balance discrepancy, its
      *         lines left out, the known ones that changed date and what that
-     *         moved in the typed opening balance
+     *         moved in the balances typed before
      */
     private function importAccountLines(
         Account $account,
         array $lines,
         array $unimported,
-        bool $isFirstImport,
         ?ImportBalance $balance,
         string $bankCode,
         string $originalFilename,
@@ -402,7 +402,7 @@ class ImportService
             $seen[$line->bankReference] = true;
         }
 
-        $openingAdjustment = $this->adjustTypedOpening($account->id, $bankCode, $redated);
+        $typedAdjustments = $this->adjustTypedBalances($account->id, $bankCode, $redated);
 
         // A balance the file states holds on its own date; a typed one, on
         // the day of the statement's last line.
@@ -412,17 +412,16 @@ class ImportService
 
         $balanceDiscrepancy = null;
         if ($balance !== null) {
-            if (!$isFirstImport) {
-                // Compared as-of the new checkpoint's own date, using only
-                // what was known before it — the ledger's own opinion of the
-                // balance on that day.
-                $calculatedBalance = $this->balanceService->getBalanceAt(
-                    $account,
-                    DateInput::requireFromStorage($checkpointDate, 'import checkpoint date')
-                );
-                if ($calculatedBalance !== null && abs($calculatedBalance - $balance->amount) > 0.01) {
-                    $balanceDiscrepancy = round($balance->amount - $calculatedBalance, 2);
-                }
+            // Compared as-of the new checkpoint's own date, using only what
+            // was known before it — the ledger's own opinion of the balance
+            // on that day, null when nothing says it yet (a first import).
+            $this->balanceService->forgetAccount($account->id);
+            $calculatedBalance = $this->balanceService->getBalanceAt(
+                $account,
+                DateInput::requireFromStorage($checkpointDate, 'import checkpoint date')
+            );
+            if ($calculatedBalance !== null && abs($calculatedBalance - $balance->amount) > 0.005) {
+                $balanceDiscrepancy = round($balance->amount - $calculatedBalance, 2);
             }
 
             // The same file imported twice states the same balance on the
@@ -431,7 +430,15 @@ class ImportService
             $existing = $this->checkpointRepository->findClosestBefore($account->id, $checkpointDate);
             $alreadyKnown = $existing !== null && $existing->checkpointDate === $checkpointDate
                 && abs($existing->balance - $balance->amount) < 0.005;
-            if (!$alreadyKnown) {
+            if (!$alreadyKnown && $balance->date === null) {
+                $this->checkpointRepository->replaceWithTyped($account->id, $checkpointDate, $balance->amount);
+                // It says what the balance is on that day: nothing is left
+                // of what a date moved in the one it takes the place of.
+                $typedAdjustments = array_values(array_filter(
+                    $typedAdjustments,
+                    static fn (array $adjustment): bool => $adjustment['date'] !== $checkpointDate
+                ));
+            } elseif (!$alreadyKnown) {
                 $this->checkpointRepository->create(
                     $account->id,
                     $checkpointDate,
@@ -458,7 +465,7 @@ class ImportService
             $balanceDiscrepancy,
             $unimported,
             $redated,
-            $openingAdjustment,
+            $typedAdjustments,
         ];
     }
 
@@ -585,38 +592,40 @@ class ImportService
 
     /**
      * A balance is the closest checkpoint plus what is dated after it, so a
-     * movement whose date crosses the balance typed at the first import
-     * would leave today's balance, or enter it twice. The typed balance
+     * movement whose date crosses a balance typed by hand would leave
+     * today's balance, or enter it twice. Each typed balance it crosses
      * takes the difference: only the days between the two dates change
-     * (issue #2073, the maintainer's decision). A balance a file states is
-     * the bank's own and never moves: a date crossing one changes today's
-     * balance, which was wrong by that amount.
+     * (issue #2073, the maintainer's decision; every typed balance since
+     * #2113). A balance a file states is the bank's own and never moves: a
+     * date crossing one changes today's balance, which was wrong by that
+     * amount.
      *
      * @param list<array{id: int, from: string, to: string, amount: float}> $redated
-     * @return ?float what was added to it, null when nothing crossed it
+     * @return list<array{date: string, amount: float}> what was added to each
      */
-    private function adjustTypedOpening(int $accountId, string $bankCode, array $redated): ?float
+    private function adjustTypedBalances(int $accountId, string $bankCode, array $redated): array
     {
-        $opening = $redated === [] ? null : $this->checkpointRepository->findTypedOpening($accountId, $bankCode);
-        if ($opening === null || $this->parserFactory->create($bankCode)->statesBalances()) {
-            return null;
+        if ($redated === [] || $this->parserFactory->create($bankCode)->statesBalances()) {
+            return [];
         }
 
-        $adjustment = 0.0;
-        foreach ($redated as ['from' => $from, 'to' => $to, 'amount' => $amount]) {
-            $wasIncluded = $from <= $opening->checkpointDate;
-            $isIncluded = $to <= $opening->checkpointDate;
-            if ($wasIncluded !== $isIncluded) {
-                $adjustment += $isIncluded ? $amount : -$amount;
+        $adjustments = [];
+        foreach ($this->checkpointRepository->findTyped($accountId, $bankCode) as $typed) {
+            $amounts = [];
+            foreach ($redated as ['from' => $from, 'to' => $to, 'amount' => $amount]) {
+                $isIncluded = $to <= $typed->checkpointDate;
+                if (($from <= $typed->checkpointDate) !== $isIncluded) {
+                    $amounts[] = $isIncluded ? $amount : -$amount;
+                }
+            }
+            $adjustment = round(array_sum($amounts), 2);
+            if (abs($adjustment) >= 0.005) {
+                $this->checkpointRepository->adjust($typed->id, $adjustment);
+                $adjustments[] = ['date' => $typed->checkpointDate, 'amount' => $adjustment];
             }
         }
-        $adjustment = round($adjustment, 2);
-        if (abs($adjustment) < 0.005) {
-            return null;
-        }
-        $this->checkpointRepository->adjust($opening->id, $adjustment);
 
-        return $adjustment;
+        return $adjustments;
     }
 
     /**
@@ -625,9 +634,9 @@ class ImportService
      *
      * A format stating balances gives every account its own — and a typed
      * one is refused rather than silently ignored. A format that does not
-     * takes a typed balance on the first import of the single account the
-     * file covers, and nowhere else: later imports recompute the balance
-     * from the movements.
+     * takes a typed balance for the single account the file covers: required
+     * on its first import, optional afterwards — without one, the balance is
+     * recomputed from the movements.
      *
      * @param array<string, Account> $targets
      * @param array<string, bool> $firstImports
@@ -667,18 +676,10 @@ class ImportService
 
         $balances = [];
         foreach ($targets as $iban => $account) {
-            if (!$firstImports[$iban]) {
-                if ($typed !== null) {
-                    throw new StatementImportRefused(
-                        "Le compte « {$account->name} » a déjà un solde de référence :"
-                        . ' les suivants se recalculent depuis les mouvements.'
-                        . ' Laissez le champ « Solde après ce relevé » vide.',
-                        StatementImportRefused::REASON_UNEXPECTED_BALANCE
-                    );
-                }
-                continue;
-            }
             if ($typed === null) {
+                if (!$firstImports[$iban]) {
+                    continue;
+                }
                 throw new StatementImportRefused(
                     "Le solde après ce relevé est obligatoire pour le premier import du compte « {$account->name} »."
                     . ' Indiquez-le dans le champ « Solde après ce relevé ».',

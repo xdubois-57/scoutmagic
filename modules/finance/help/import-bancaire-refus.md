@@ -30,8 +30,9 @@ related: importer-extraits, import-bancaire-lignes
   « Solde après ce relevé » : c'est le solde final de l'extrait, celui qui suit
   la dernière opération, et non le solde d'ouverture.
 - **Un solde saisi alors qu'il n'a pas lieu d'être** : le fichier le donne
-  déjà (CODA), il couvre plusieurs comptes, ou le compte a déjà un solde de
-  référence. Laissez le champ vide.
+  déjà (CODA) ou il couvre plusieurs comptes. Laissez le champ vide.
+- **Un solde illisible** : écrivez-le `1234,56`. `1.234` peut se lire de deux
+  façons.
 - **Un fichier CODA incohérent** : les mouvements d'un relevé ne mènent pas à
   son solde final. Le fichier est probablement tronqué ; exportez-le à
   nouveau.

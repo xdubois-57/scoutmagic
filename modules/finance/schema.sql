@@ -177,7 +177,7 @@ CREATE TABLE IF NOT EXISTS finance_transactions (
     -- never by an import, so the row does not come back on the next one.
     not_a_receivable_at DATETIME NULL,
     not_a_receivable_by INT UNSIGNED NULL,
-    source ENUM('import', 'manual') NOT NULL,
+    source ENUM('import', 'manual', 'typed') NOT NULL,
     imported_at DATETIME NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE INDEX idx_ft_account_reference (account_id, bank_reference),
@@ -199,7 +199,9 @@ CREATE TABLE IF NOT EXISTS finance_transactions (
 -- requested date and adds/subtracts only the transactions in between.
 -- The first import for an account must create one (module spec: "premier
 -- import... solde obligatoire"); later imports create one only when a
--- balance was actually supplied.
+-- balance was actually supplied. `source`: 'import' is stated by the file,
+-- 'typed' was typed beside a file that states none (issue #2113; the first
+-- import's was written 'import' before), 'manual' is the retention purge's.
 CREATE TABLE IF NOT EXISTS finance_balance_checkpoints (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     account_id INT UNSIGNED NOT NULL,
