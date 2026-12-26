@@ -112,6 +112,33 @@ class JournalRepositoryTest extends TestCase
         $this->assertSame('third, same second', $row['description'] ?? null);
     }
 
+    public function testFindAddressesGivesEachOnceForTheTypesAndThePeriodAsked(): void
+    {
+        $stmt = $this->pdo->prepare(
+            "INSERT INTO event_log (logged_at, ip_address, category, event_type, level, description)
+             VALUES (?, ?, ?, ?, 'security', '')"
+        );
+        foreach (
+            [
+                ['2026-08-20 10:00:00', '203.0.113.9', 'core', 'waf_probe'],
+                ['2026-08-21 10:00:00', '203.0.113.9', 'core', 'waf_burst'],
+                ['2026-08-21 10:00:00', '2001:db8::7', 'core', 'waf_burst'],
+                ['2026-08-21 10:00:00', null, 'core', 'waf_burst'],
+                ['2026-08-19 23:59:59', '198.51.100.1', 'core', 'waf_probe'],
+                ['2026-08-21 10:00:00', '198.51.100.2', 'core', 'login_success'],
+                ['2026-08-21 10:00:00', '198.51.100.3', 'rental', 'waf_probe'],
+            ] as $row
+        ) {
+            $stmt->execute($row);
+        }
+
+        $this->assertSame(
+            ['2001:db8::7', '203.0.113.9'],
+            $this->repo->findAddresses('core', ['waf_probe', 'waf_burst'], '2026-08-20 00:00:00')
+        );
+        $this->assertSame([], $this->repo->findAddresses('core', [], '2026-08-20 00:00:00'));
+    }
+
     public function testDeleteOlderThan(): void
     {
         // Seeded from PHP, not SQLite's datetime('now'): deleteOlderThan()

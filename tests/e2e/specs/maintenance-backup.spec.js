@@ -54,7 +54,7 @@ test('maintenance backups run to completion, the auto-save saves, and the danger
     await answerCookieBanner(page);
 
     // ---------------------------------------------------------------
-    // Six sub-pages since issue #619, one rail between them, Santé de
+    // Sub-pages since issue #619, one rail between them, Santé de
     // l'hébergement at /config/maintenance as the landing page.
     // ---------------------------------------------------------------
     await page.goto('/config/maintenance', { waitUntil: 'domcontentloaded' });
@@ -62,12 +62,19 @@ test('maintenance backups run to completion, the auto-save saves, and the danger
     const rail = page.getByRole('navigation', { name: 'Pages Maintenance' });
     await expect(rail.getByRole('link')).toHaveText([
         "Santé de l'hébergement",
+        'Pare-feu',
         'Mise à jour',
         'Sauvegarde manuelle',
         'Sauvegarde automatique',
         'Sauvegardes récentes',
         'Réinitialisation',
     ]);
+    // The firewall's page (#2108) has a controller of its own: opened once,
+    // because only a real boot proves it is wired.
+    await rail.getByRole('link', { name: 'Pare-feu' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Pare-feu' })).toBeVisible();
+    await expect(page.locator('#firewall-mode-observe')).toBeChecked();
+    await page.goto('/config/maintenance', { waitUntil: 'domcontentloaded' });
     // Every box arrives open on its own sub-page: asserted rather than
     // trusted, because every interaction below reaches into one, and a
     // folded box would make a control « not visible » for a reason that

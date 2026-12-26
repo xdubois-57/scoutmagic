@@ -114,7 +114,7 @@ final class HostHealth
     /**
      * Measures this host. Spawns a process or two for ffmpeg and ffprobe,
      * and writes then deletes a small zip: called for the one page that
-     * shows the result, never from the context the six sub-pages share.
+     * shows the result, never from the context the sub-pages share.
      */
     public function detect(): HostFacts
     {

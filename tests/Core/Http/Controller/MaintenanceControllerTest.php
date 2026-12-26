@@ -213,7 +213,8 @@ class MaintenanceControllerTest extends TestCase
             BackupService $service,
             ?HostHealth $hostHealth = null,
             ?RemoteBackupDestination $remoteDestination = null,
-            ?\Core\Storage\Location\StorageLocationService $storageLocations = null
+            ?\Core\Storage\Location\StorageLocationService $storageLocations = null,
+            ?\Core\Security\Firewall\FirewallOverview $firewall = null
         ) use (
             $fileRepository,
             $schedulerService,
@@ -232,7 +233,8 @@ class MaintenanceControllerTest extends TestCase
                 dirname($storagePath) . '/public',
                 remoteBackupDestination: $remoteDestination,
                 hostHealth: $hostHealth,
-                storageLocations: $storageLocations
+                storageLocations: $storageLocations,
+                firewall: $firewall
             );
         };
 
@@ -374,8 +376,8 @@ class MaintenanceControllerTest extends TestCase
     }
 
     /**
-     * The six sub-pages share one rail, each selecting itself, and each
-     * has its own title (issue #619).
+     * The sub-pages of this controller share one rail with « Pare-feu »
+     * (FirewallControllerTest), each selecting itself, and each has its own title (issue #619).
      */
     public function testEverySubPageCarriesTheSharedRailWithItselfSelected(): void
     {
@@ -392,7 +394,7 @@ class MaintenanceControllerTest extends TestCase
             $this->twig->addGlobal('current_path', $path);
             $body = $this->pageResponse($action, $path)->getBody();
             $this->assertStringContainsString('id="maintenance-page-picker"', $body);
-            $this->assertSame(6, preg_match_all('~<a href="/config/maintenance[a-z/-]*"[^>]*class="nav-link~', $body), $action);
+            $this->assertSame(7, preg_match_all('~<a href="/config/maintenance[a-z/-]*"[^>]*class="nav-link~', $body), $action);
             $this->assertMatchesRegularExpression(
                 '~<a href="' . preg_quote($path, '~') . '"[^>]*aria-current="page"~',
                 $body,
@@ -971,6 +973,53 @@ class MaintenanceControllerTest extends TestCase
         $this->assertStringContainsString("à régler chez l'hébergeur.", $body);
         $this->assertStringContainsString('<a href="/config/stockage">', $body);
         $this->assertStringNotContainsString('Espace disque :', $body);
+    }
+
+    /** The firewall's line (#2108) informs: never red, never one of the problems counted above it. */
+    public function testTheFirewallLineIsNeverAProblem(): void
+    {
+        $harness = new \Tests\Core\Security\Firewall\FirewallHarness($this->pdo);
+        $previousAddress = $_SERVER['REMOTE_ADDR'] ?? null;
+        $harness->scan();
+        if ($previousAddress === null) {
+            unset($_SERVER['REMOTE_ADDR']);
+        } else {
+            $_SERVER['REMOTE_ADDR'] = $previousAddress;
+        }
+        $overview = new \Core\Security\Firewall\FirewallOverview(
+            $harness->firewallSettings,
+            $harness->sources,
+            new \Core\Security\Firewall\FirewallCounterRepository($this->pdo),
+            new \Core\Journal\JournalRepository($this->pdo),
+            $harness->encryption
+        );
+        $summary = static function (string $body): string {
+            preg_match('~id="host-health-summary".*?</p>~s', $body, $found);
+
+            return $found[0] ?? '';
+        };
+        $without = $summary($this->page('index'));
+        $this->assertNotSame('', $without);
+        $this->assertStringNotContainsString('id="host-firewall"', $this->page('index'));
+
+        $expected = [
+            'observe' => ['En observation', '2 requêtes de robots auraient été freinées ces 7 derniers jours.'],
+            'active' => ['Actif', '2 requêtes de robots freinées ces 7 derniers jours, 1 source en ce moment.'],
+            'off' => ['Désactivé', 'Réglages'],
+        ];
+        foreach ($expected as $mode => [$label, $sentence]) {
+            $harness->firewallSettings->setMode(\Core\Security\Firewall\FirewallMode::from($mode));
+            $controller = ($this->rebuildController)($this->backupService, firewall: $overview);
+            $body = $controller->index(new Request('GET', '/config/maintenance', [], [], [], []), [])->getBody();
+
+            $this->assertSame(1, preg_match('~<li [^>]*id="host-firewall".*?</li>~s', $body, $line), $mode);
+            $text = (string) preg_replace('/\s+/u', ' ', strip_tags($line[0]));
+            $this->assertStringContainsString('Pare-feu — ' . $label, $text);
+            $this->assertStringContainsString($sentence, $text);
+            $this->assertStringContainsString('href="/config/maintenance/pare-feu"', $line[0]);
+            $this->assertDoesNotMatchRegularExpression('~danger|warning~', $line[0]);
+            $this->assertSame($without, $summary($body), 'the summary must not move');
+        }
     }
 
     // ————— Mises à jour et sécurité de l'hébergement (#1358) —————
@@ -4619,7 +4668,7 @@ class MaintenanceControllerTest extends TestCase
     }
 
     /**
-     * The six sub-pages (issue #619) through the real Router and this real
+     * This controller's sub-pages (issue #619) through the real Router and this real
      * controller, each at the floor `public/index.php` declares for it —
      * read from the file rather than restated, so the day the floor moves
      * this follows it — allowed at that floor and refused one level

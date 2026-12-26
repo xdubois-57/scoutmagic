@@ -108,7 +108,8 @@
                                     <th scope="col">Pourquoi</th>
                                     <th scope="col">Palier</th>
                                     <th scope="col">Jusqu'au</th>
-                                    {% if _is_active %}<th scope="col"><span class="visually-hidden">Action</span></th>{% endif %}
+                                    {# Positioned, or the hidden label escapes the scrolling table and widens the phone's page. #}
+                                    {% if _is_active %}<th scope="col" class="position-relative"><span class="visually-hidden">Action</span></th>{% endif %}
                                 </tr>
                             </thead>
                             <tbody>
