@@ -280,7 +280,7 @@ class BalanceService
      * known, this falls back to the oldest day that is — covering as much
      * history as is actually on record rather than reporting the whole
      * thing unknown just because it doesn't reach all the way back to
-     * $since. Null only when the account has no checkpoint at all.
+     * $since. Null when no balance is known up to today.
      */
     public function getLowestBalanceSince(Account $account, \DateTimeInterface $since): ?float
     {
@@ -290,11 +290,15 @@ class BalanceService
             return null;
         }
 
+        $today = date('Y-m-d');
         $anchorDate = $since->format('Y-m-d');
         $balance = $this->getBalanceAt($account, $since);
         if ($balance === null) {
             $oldestMovement = $this->transactionRepository->firstMovementDate($account->id);
             $anchorDate = min($first->checkpointDate, $oldestMovement ?? $first->checkpointDate);
+            if ($anchorDate > $today) {
+                return null;
+            }
             $balance = $this->getBalanceAt(
                 $account,
                 DateInput::requireFromStorage($anchorDate, 'first day on record')
@@ -303,7 +307,6 @@ class BalanceService
 
         // One per date, the last written, as everywhere else. A file may be
         // dated ahead: what is after today is not a balance reached.
-        $today = date('Y-m-d');
         $ahead = [];
         foreach ($checkpoints as $checkpoint) {
             if ($checkpoint->checkpointDate > $anchorDate && $checkpoint->checkpointDate <= $today) {

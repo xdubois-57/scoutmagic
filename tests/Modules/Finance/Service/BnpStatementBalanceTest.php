@@ -323,6 +323,15 @@ final class BnpStatementBalanceTest extends TestCase
         $this->assertSame(1000.0, $lowest);
     }
 
+    public function testAnAccountKnownOnlyFromTomorrowHasNoLowestBalance(): void
+    {
+        $tomorrow = (new \DateTimeImmutable('tomorrow'))->format('d/m/Y');
+        $this->import([['1', $tomorrow, '-10,00']], 500.0);
+
+        $this->assertNull((new BalanceService($this->checkpoints, $this->transactions))
+            ->getLowestBalanceSince($this->account, new \DateTimeImmutable('-18 months')));
+    }
+
     /** Only refused lines: the balance would have no date, and today's could be another's. */
     public function testALaterBalanceNeedsADatedLine(): void
     {
