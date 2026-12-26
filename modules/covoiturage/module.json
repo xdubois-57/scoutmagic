@@ -316,7 +316,8 @@
       "default_value": "30",
       "type": "number",
       "label": "Durée de conservation (jours)",
-      "description": "Nombre de jours après la dernière date d'un covoiturage au bout desquels il est effacé, avec ses voitures, ses demandes et les numéros de téléphone partagés. Les covoiturages passés restent visibles jusque-là, repliés."
+      "description": "Nombre de jours après la dernière date d'un covoiturage au bout desquels il est effacé, avec ses voitures, ses demandes et les numéros de téléphone partagés. Les covoiturages passés restent visibles jusque-là, repliés. Nombre entier de jours, de 1 à 9999.",
+      "validation_regex": "^[1-9][0-9]{0,3}$"
     },
     {
       "key": "covoiturage_geocoding_enabled",

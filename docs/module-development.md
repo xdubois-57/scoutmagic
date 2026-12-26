@@ -898,6 +898,17 @@ build a `PrivacySubject`, an `ErasurePlan`, nor call another provider or
 the orchestrator — `Tests\Architecture\PrivacyContractIsKeptTest` fails on
 a module that does.
 
+**Optionally, `Core\Privacy\RetentionActivity`** (issue #2103): when your
+tables record something the person is still doing — a registration
+request in progress, for example — implement `isActiveSince()` on the
+same provider class, and the core's retention purge leaves the person
+alone while it answers true. It is asked when a pass selects the person
+and again inside their erasure's transaction; it reads, never writes, and
+an exception keeps the person rather than erasing them, and is journaled
+once per pass as `privacy_retention_activity_failed` (your module's id and
+the exception's class, nothing else), so a crash is not mistaken for
+activity.
+
 **A family's address finds more than the person** (maintainer decision of
 5 December 2026). The address Desk gives a child is usually a parent's, and
 one mailbox serves the whole family. So a row you find **by an address

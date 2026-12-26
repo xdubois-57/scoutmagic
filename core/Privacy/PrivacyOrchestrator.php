@@ -45,6 +45,9 @@ final class PrivacyOrchestrator
      */
     public const MAX_ROUNDS = 64;
 
+    /** @var array<string, true> modules whose activity check failed, journaled once */
+    private array $activityFailuresJournaled = [];
+
     public function __construct(
         private readonly PrivacyProviderRegistry $registry,
         private readonly SettingService $settings,
@@ -124,6 +127,58 @@ final class PrivacyOrchestrator
         }
 
         return array_values(array_unique($cited));
+    }
+
+    /**
+     * Whether a module records an activity of $subject, still in progress
+     * or since $since, that keeps them out of the retention purge
+     * ({@see RetentionActivity}, issue #2103). A module that cannot answer
+     * keeps them: the doubt is resolved by not erasing, never by erasing.
+     */
+    public function isActiveSince(PrivacySubject $subject, \DateTimeImmutable $since): bool
+    {
+        foreach ($this->registry->dataProviders() as $key => $provider) {
+            if (!$provider instanceof RetentionActivity) {
+                continue;
+            }
+            try {
+                if ($provider->isActiveSince($subject, $since)) {
+                    return true;
+                }
+            } catch (\Throwable $e) {
+                $this->journalActivityFailure(self::moduleIdOf($key), $e::class);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * A module that cannot answer keeps everyone it is asked about, and
+     * nothing else would tell its crash from real activity (PR #2107
+     * review): journaled once per module for this orchestrator, a purge
+     * pass, with no subject and no message — only which module and what
+     * kind of failure.
+     */
+    private function journalActivityFailure(string $moduleId, string $errorClass): void
+    {
+        if ($this->erasure === null || isset($this->activityFailuresJournaled[$moduleId])) {
+            return;
+        }
+        $this->activityFailuresJournaled[$moduleId] = true;
+        try {
+            $this->erasure->journal->log(
+                'core',
+                'privacy_retention_activity_failed',
+                'warning',
+                'Un module n\'a pas pu dire si une personne a une activité récente : '
+                    . 'elle est gardée, la purge de conservation ne l\'efface pas.',
+                ['module_id' => $moduleId, 'error_class' => $errorClass]
+            );
+        } catch (\Throwable) {
+            // Keeping the person is what matters; the journal is the extra.
+        }
     }
 
     public function export(PrivacySubject $subject): PersonalDataReport

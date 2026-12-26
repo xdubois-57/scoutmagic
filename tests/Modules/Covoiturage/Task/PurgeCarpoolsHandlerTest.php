@@ -82,6 +82,28 @@ final class PurgeCarpoolsHandlerTest extends TestCase
         $this->assertSame([$kept], array_map('intval', $this->pdo->query('SELECT id FROM carpools')->fetchAll(\PDO::FETCH_COLUMN)));
     }
 
+    /**
+     * Issue #2103: `0.5`, `-1` or a word used to read as one day and erase
+     * every carpool the day after its date. The default applies instead,
+     * and the journal says so.
+     */
+    public function testAnInvalidRetentionIsTheDefaultAndSaidInTheJournal(): void
+    {
+        $this->pdo->exec(
+            "INSERT INTO settings (module_id, setting_key, setting_value, default_value, setting_type, label, description)
+             VALUES ('covoiturage', 'covoiturage_retention_days', '0.5', '30', 'number', 'x', 'x')"
+        );
+        $kept = H::carpool($this->pdo, -2);
+        H::carpool($this->pdo, -31);
+
+        (new PurgeCarpoolsHandler())->handle([], $this->context());
+
+        $this->assertSame([$kept], array_map('intval', $this->pdo->query('SELECT id FROM carpools')->fetchAll(\PDO::FETCH_COLUMN)));
+        $this->assertSame(1, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'carpools_retention_setting_invalid' AND level = 'warning'"
+        )->fetchColumn());
+    }
+
     public function testItReArmsItselfForTomorrow(): void
     {
         (new PurgeCarpoolsHandler())->handle([], $this->context());

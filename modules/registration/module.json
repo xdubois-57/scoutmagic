@@ -1058,7 +1058,8 @@
       "default_value": "2",
       "type": "number",
       "label": "Suppression définitive (années)",
-      "description": "Nombre d'années après le passage d'une demande dans son état final (encodée dans Desk, refusée ou retirée) avant sa suppression définitive et irréversible. Une demande non finalisée n'est jamais supprimée."
+      "description": "Nombre d'années après le passage d'une demande dans son état final (encodée dans Desk, refusée ou retirée) avant sa suppression définitive et irréversible. Une demande non finalisée n'est jamais supprimée. Nombre entier d'années, de 1 à 99.",
+      "validation_regex": "^[1-9][0-9]?$"
     },
     {
       "key": "registration_tracking_link_validity_months",
