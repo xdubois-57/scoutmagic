@@ -56,8 +56,11 @@ class SessionManager
      */
     public static function mayHold(string $id): bool
     {
-        return ini_get('session.save_handler') !== 'files'
-            || (preg_match('/^[A-Za-z0-9,-]{1,256}$/D', $id) === 1 && is_file(self::savePath() . '/sess_' . $id));
+        if (preg_match('/^[A-Za-z0-9,-]{1,256}$/D', $id) !== 1) {
+            return false;
+        }
+
+        return ini_get('session.save_handler') !== 'files' || is_file(self::savePath() . '/sess_' . $id);
     }
 
     /**
