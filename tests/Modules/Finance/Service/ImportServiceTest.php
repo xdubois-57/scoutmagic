@@ -1818,7 +1818,11 @@ class ImportServiceTest extends TestCase
             {
                 $now = parent::findKnown($accountId, $bankReference);
 
-                return $now === null ? null : new KnownMovement($now->id, '2025-03-15', $now->amount, $now->fiscalYearId, false);
+                if ($now === null) {
+                    return null;
+                }
+
+                return new KnownMovement($now->id, '2025-03-15', $now->amount, $now->fiscalYearId, false);
             }
         };
         $this->transactionRepository = $stale;

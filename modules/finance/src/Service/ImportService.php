@@ -393,7 +393,9 @@ class ImportService
                 ) {
                     $from = $this->changeDate($known->id, $line, $fiscalYear);
                     if ($from !== null) {
-                        $redated[] = ['id' => $known->id, 'from' => $from, 'to' => $dateStr, 'amount' => $known->amount];
+                        $redated[] = [
+                            'id' => $known->id, 'from' => $from, 'to' => $dateStr, 'amount' => $known->amount,
+                        ];
                     }
                 }
             }
