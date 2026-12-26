@@ -178,6 +178,23 @@ final class BnpStatementBalanceTest extends TestCase
         $this->assertCount(1, $this->checkpointsNow());
     }
 
+    /** The typed balance counts, and what the bank said that day stays on record. */
+    public function testABalanceTheBankStatedForTheDayIsNotErased(): void
+    {
+        $this->import(self::OLD, self::BALANCE_AFTER_OLD);
+        $this->checkpoints->create($this->account->id, '2026-11-10', 1100.0, BalanceCheckpoint::SOURCE_IMPORT);
+
+        $this->import(self::RECENT, 900.0);
+        $outcome = $this->import(self::RECENT, 950.0);
+
+        $this->assertSame(50.0, $outcome->balanceDiscrepancy);
+        $this->assertSame(
+            [['2026-10-10', 1120.0, 'typed'], ['2026-11-10', 1100.0, 'import'], ['2026-11-10', 950.0, 'typed']],
+            $this->checkpointsNow()
+        );
+        $this->assertSame(950.0, $this->balanceAt('2026-12-26'));
+    }
+
     /** An installation of before the 'typed' source: its opening balance is corrected the same way. */
     public function testABalanceTypedBeforeTheUpdateIsReplacedToo(): void
     {

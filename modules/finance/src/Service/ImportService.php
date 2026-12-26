@@ -449,7 +449,12 @@ class ImportService
             $alreadyKnown = $existing !== null && $existing->checkpointDate === $checkpointDate
                 && abs($existing->balance - $balance->amount) < 0.005;
             if (!$alreadyKnown && $balance->date === null) {
-                $this->checkpointRepository->replaceWithTyped($account->id, $checkpointDate, $balance->amount);
+                $this->checkpointRepository->replaceWithTyped(
+                    $account->id,
+                    $checkpointDate,
+                    $balance->amount,
+                    $bankCode
+                );
                 // It says what the balance is on that day: nothing is left
                 // of what a date moved in the one it takes the place of.
                 $typedAdjustments = array_values(array_filter(

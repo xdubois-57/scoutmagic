@@ -99,30 +99,41 @@ class BalanceCheckpointRepository
     }
 
     /**
-     * A typed balance is the account's one reference on its date (issue
-     * #2113): it takes the place of whatever that date held. In the row
-     * already there, so that the account's first checkpoint stays the first:
-     * findTyped() reads an older opening balance from that. Call it inside a
-     * transaction.
+     * A typed balance is what the account holds on its date from now on
+     * (issue #2113). It takes the place of the one typed for that date
+     * before, never of one a file stated or the purge consolidated: that row
+     * stays, as the evidence of what the bank said, and the typed one is
+     * written after it — the latest of a date is the one that is read.
+     *
+     * In the row already there when it can, so that the account's first
+     * checkpoint stays the first: findTyped() reads an older opening balance
+     * from that. $bankCode is findTyped()'s. Call it inside a transaction.
      */
-    public function replaceWithTyped(int $accountId, string $date, float $balance): void
+    public function replaceWithTyped(int $accountId, string $date, float $balance, string $bankCode): void
     {
-        $stmt = $this->pdo->prepare(
-            'SELECT MIN(id) FROM finance_balance_checkpoints WHERE account_id = ? AND checkpoint_date = ?'
-        );
-        $stmt->execute([$accountId, $date]);
-        $id = $stmt->fetchColumn();
-        if (!is_numeric($id)) {
+        $typedIds = [];
+        foreach ($this->findTyped($accountId, $bankCode) as $typed) {
+            if ($typed->checkpointDate === $date) {
+                $typedIds[] = $typed->id;
+            }
+        }
+
+        $latest = $this->findClosestBefore($accountId, $date);
+        $delete = $this->pdo->prepare('DELETE FROM finance_balance_checkpoints WHERE id = ?');
+        if ($latest === null || !in_array($latest->id, $typedIds, true)) {
+            foreach ($typedIds as $id) {
+                $delete->execute([$id]);
+            }
             $this->create($accountId, $date, $balance, BalanceCheckpoint::SOURCE_TYPED);
 
             return;
         }
 
-        $this->pdo->prepare(
-            'DELETE FROM finance_balance_checkpoints WHERE account_id = ? AND checkpoint_date = ? AND id <> ?'
-        )->execute([$accountId, $date, (int) $id]);
+        foreach (array_diff($typedIds, [$latest->id]) as $id) {
+            $delete->execute([$id]);
+        }
         $this->pdo->prepare('UPDATE finance_balance_checkpoints SET balance = ?, source = ? WHERE id = ?')
-            ->execute([$balance, BalanceCheckpoint::SOURCE_TYPED, (int) $id]);
+            ->execute([$balance, BalanceCheckpoint::SOURCE_TYPED, $latest->id]);
     }
 
     /** Adds $amount, negative included, to a typed balance ({@see findTyped()}). */

@@ -61,20 +61,28 @@ final class CorrectedDateOnMysqlTest extends TestCase
     }
 
     /** Issue #2113: every balance typed since, next to the first import's of an older version. */
-    public function testATypedBalanceTakesThePlaceOfWhateverItsDateHeld(): void
+    public function testATypedBalanceTakesThePlaceOfTheOneTypedBeforeAndNotOfTheBanks(): void
     {
         $opening = $this->checkpoint('2026-10-02', 1000.0);
         $this->imported('bnp');
         $this->checkpoint('2026-10-31', 1200.0);
         $this->imported('coda');
 
-        $this->checkpoints->replaceWithTyped($this->accountId, '2026-10-31', 1150.25);
-        $this->checkpoints->replaceWithTyped($this->accountId, '2026-10-31', 1150.75);
+        $this->checkpoints->replaceWithTyped($this->accountId, '2026-10-31', 1150.25, 'bnp');
+        $this->checkpoints->replaceWithTyped($this->accountId, '2026-10-31', 1150.75, 'bnp');
 
-        $this->assertCount(2, $this->checkpoints->findByAccountId($this->accountId));
+        $this->assertSame(
+            [1000.0, 1200.0, 1150.75],
+            array_values(array_column($this->checkpoints->findByAccountId($this->accountId), 'balance')),
+            'the balance the CODA stated is still on record'
+        );
+        $this->assertSame(
+            1150.75,
+            $this->checkpoints->findClosestBefore($this->accountId, '2026-10-31')?->balance
+        );
         $this->assertSame([$opening, 1150.75], [$this->typed()[0][0], $this->typed()[1][1]]);
 
-        $this->checkpoints->replaceWithTyped($this->accountId, '2026-10-02', 990.0);
+        $this->checkpoints->replaceWithTyped($this->accountId, '2026-10-02', 990.0, 'bnp');
         $this->assertSame([[$opening, 990.0], 1150.75], [$this->typed()[0], $this->typed()[1][1]]);
     }
 
@@ -86,7 +94,7 @@ final class CorrectedDateOnMysqlTest extends TestCase
         $this->checkpoint('2026-10-31', 1200.0);
         $this->imported('bnp');
 
-        $this->checkpoints->replaceWithTyped($this->accountId, '2026-10-02', 990.0);
+        $this->checkpoints->replaceWithTyped($this->accountId, '2026-10-02', 990.0, 'bnp');
 
         $this->assertSame([990.0], array_column($this->typed(), 1));
     }
