@@ -650,9 +650,10 @@ class UserAccountRepository
      * strictly BEFORE the stamp, and both have the resolution of a second:
      * stamped « now », a session opened with the old password in the very
      * second of a reset survived it. Dated one second ahead, it ends every
-     * session issued up to and including that second. The only other
-     * sessions it can catch are those opened in the rest of that second,
-     * which a person cannot do: signing in again means typing the password.
+     * session issued up to and including that second. It also ends a sign-in
+     * made with the NEW password in the rest of that second — a password
+     * manager that submits by itself can be that quick; signing in once more
+     * works.
      */
     private static function credentialStamp(): \DateTimeImmutable
     {
