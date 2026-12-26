@@ -47,7 +47,8 @@ créez un compte gratuit sur son site, puis une clé API. Chacun autorise
 
 Le service reçoit l'adresse IP suspecte, et rien d'autre : ni la page
 demandée, ni un contenu, ni un compte. Votre page de protection des
-données le mentionne dès qu'une clé est enregistrée.
+données le mentionne dès qu'une clé est enregistrée. **En mode
+Observation aussi**, il est interrogé ; en mode Désactivé, jamais.
 
 Le **score** va de 0 à 100. À 75, le réglage de départ, seules les
 adresses souvent signalées sont bloquées d'emblée. Plus bas, vous
