@@ -15,10 +15,12 @@ use Core\Http\Response;
 use Core\Journal\JournalService;
 use Core\Security\CsrfGuard;
 use Modules\InboundMail\Api\MailboxPurpose;
+use Modules\InboundMail\Client\MessageSizeAdvice;
 use Modules\InboundMail\Mailbox\Mailbox;
 use Modules\InboundMail\Service\MailboxAdminService;
 use Modules\InboundMail\Service\MailboxPasswordRequiredException;
 use Modules\InboundMail\Service\MailboxReservationRefusedException;
+use Modules\InboundMail\Service\MailboxSyncService;
 use Modules\InboundMail\Service\MailProviderRecognizer;
 use Modules\InboundMail\Service\MessageConsumerRegistry;
 use Twig\Environment;
@@ -109,6 +111,13 @@ class InboundMailConfigController extends AbstractController
             'mailboxes' => $mailboxes,
             'usages' => $usages,
             'cron_detected' => $this->cronDetected(),
+            'size_warning' => $this->settings === null ? null : MessageSizeAdvice::warningFor(
+                (string) ($this->settings->get(
+                    'inbound_mail_max_message_mb',
+                    'inbound_mail',
+                    (string) MailboxSyncService::DEFAULT_MAX_MESSAGE_MB
+                ) ?? '')
+            ),
             'csrf_token' => CsrfGuard::generateToken(),
         ]);
     }

@@ -95,7 +95,8 @@ class SettingsControllerTest extends TestCase
     /**
      * The same controller, told where the modules are.
      */
-    private function controllerKnowingItsModules(): SettingsController
+    /** @param array<string, \Closure(string): ?string> $valueWarnings */
+    private function controllerKnowingItsModules(array $valueWarnings = []): SettingsController
     {
         return new SettingsController(
             $this->twigForModuleNames,
@@ -112,7 +113,8 @@ class SettingsControllerTest extends TestCase
                 new \Core\Module\ModuleRegistryRepository($this->pdo),
                 $this->journalService,
                 new \Core\Http\Router()
-            )
+            ),
+            $valueWarnings
         );
     }
 
@@ -162,6 +164,29 @@ class SettingsControllerTest extends TestCase
         $this->assertSame(200, $response->getStatusCode());
         $this->assertStringContainsString('Paramètres', $response->getBody());
         $this->assertStringContainsString('Test Key', $response->getBody());
+    }
+
+    /** What a module says about a value in force stands under its setting (#2102). */
+    public function testAValueItsModuleQuestionsCarriesTheWarning(): void
+    {
+        $this->settingService->register('ceiling', '25', 'number', 'Plafond', 'Texte.', 'demo');
+        $this->settingService->clearCache();
+        $controller = new SettingsController(
+            $this->twigForModuleNames,
+            $this->settingService,
+            $this->journalService,
+            $this->unitLogoService,
+            $this->notificationService,
+            $this->userAccountRepository,
+            null,
+            ['demo::ceiling' => static fn(string $value): ?string => $value === '25' ? 'Trop pour ce serveur.' : null]
+        );
+        $request = new Request('GET', '/config/settings', [], [], [], []);
+
+        $this->assertStringContainsString('Trop pour ce serveur.', $controller->index($request, [])->getBody());
+
+        $this->settingService->set('ceiling', '8', 'demo');
+        $this->assertStringNotContainsString('Trop pour ce serveur.', $controller->index($request, [])->getBody());
     }
 
     /**
@@ -720,7 +745,11 @@ class SettingsControllerTest extends TestCase
         $this->settingService->register('un_reglage', 'x', 'text', 'Un réglage', 'x', 'module_disparu');
         $this->settingService->clearCache();
 
-        $body = $this->controllerKnowingItsModules()->index(
+        // Nor is it asked about a value (#2102): the class that would answer
+        // left the disk too.
+        $body = $this->controllerKnowingItsModules([
+            'module_disparu::un_reglage' => static fn(string $value): string => throw new \Error('Class not found'),
+        ])->index(
             new Request('GET', '/config/settings', [], [], [], []),
             []
         )->getBody();

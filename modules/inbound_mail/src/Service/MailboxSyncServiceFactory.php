@@ -63,7 +63,8 @@ final class MailboxSyncServiceFactory
         JournalService $journal,
         MessageConsumerRegistry $registry,
         ?NotificationService $notifications,
-        ?MailboxClientFactory $clientFactory = null
+        ?MailboxClientFactory $clientFactory = null,
+        int $passBudgetSeconds = MailboxSyncService::PASS_BUDGET_SECONDS
     ): MailboxSyncService {
         $mailboxes = new InboundMailboxRepository($pdo, $encryption);
         $messages = new InboundMessageRepository($pdo, $encryption);
@@ -91,7 +92,8 @@ final class MailboxSyncServiceFactory
             // recipients before any consumer is asked (§8.58).
             new ReplyAddressService($mailboxes, $encryption, $settings),
             journal: $journal,
-            maxMessageMb: self::maxMessageMb($settings)
+            maxMessageMb: self::maxMessageMb($settings),
+            passBudgetSeconds: $passBudgetSeconds
         );
     }
 

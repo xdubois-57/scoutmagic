@@ -110,7 +110,15 @@ class InboundMessage
          * « not verified » for every decision. `Unknown` for a message
          * stored before the reading existed.
          */
-        public readonly SenderAuthentication $senderAuthentication = SenderAuthentication::Unknown
+        public readonly SenderAuthentication $senderAuthentication = SenderAuthentication::Unknown,
+        /**
+         * Set when the site did not read the message (issue #2102): its
+         * bodies are empty and its attachments unknown, which is not the same
+         * as a message that carried none.
+         */
+        public readonly ?UnreadReason $unreadReason = null,
+        /** The size the mail server gave an unread message, when it gave one. */
+        public readonly ?int $sizeBytes = null
     ) {
     }
 

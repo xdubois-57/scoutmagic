@@ -20,6 +20,9 @@ class SyncReport
     /** @var array<int, SyncOutcome> */
     private array $outcomes = [];
 
+    /** The pass ran out of time and left something for the next one (issue #2102). */
+    public bool $stoppedOnBudget = false;
+
     public function add(int $mailboxId, SyncOutcome $outcome): void
     {
         $this->outcomes[$mailboxId] = $outcome;
@@ -41,6 +44,12 @@ class SyncReport
     public function totalStored(): int
     {
         return array_sum(array_map(static fn(SyncOutcome $o) => $o->messagesStored, $this->outcomes));
+    }
+
+    /** How many messages the box now shows without having read them (issue #2102). */
+    public function totalUnread(): int
+    {
+        return array_sum(array_map(static fn(SyncOutcome $o) => $o->messagesUnread, $this->outcomes));
     }
 
     /**

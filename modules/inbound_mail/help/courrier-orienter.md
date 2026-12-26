@@ -27,14 +27,13 @@ ou « Reçu identique supprimé dans Finance — non recréé ».
 **Les propositions** — ce qu'un module pense pouvoir rattacher, sans en
 être sûr, avec ce sur quoi il s'appuie. « Rattacher » la confirme ;
 « Écarter » la retire définitivement. Quand plusieurs cibles sont
-possibles, le site n'en choisit aucune : un message sur le mauvais
+possibles, aucune n'est choisie : un message sur le mauvais
 dossier est pire qu'un message non rattaché.
 
 Sur l'adresse générale de l'unité, c'est **ici seulement** que ces
 propositions se traitent : les responsables du module ne les voient
 pas. Une fois confirmé, le message rejoint le dossier, et le module le
-voit. Sur une adresse réservée à un module, ses responsables les
-traitent eux-mêmes.
+voit. Sur une adresse réservée, les responsables les traitent.
 
 **« Rattacher à… »** — pour un message qu'aucun module n'a reconnu ni
 proposé. Choisissez le module, tapez ce que vous diriez à voix haute (un
@@ -55,13 +54,18 @@ Les photos reçues sont converties en JPEG, sans métadonnées ni position
 GPS ; le HEIC l'est si le serveur sait le lire. Les plus anciennes
 gardent leur format d'origine.
 
+## Un message « Non lu »
+
+Trop volumineux ou trop complexe pour le site : seuls son expéditeur,
+son objet, sa date et sa taille s'affichent. Ouvrez-le depuis la
+messagerie.
+
 ## Une pièce jointe non conservée
 
-Une image illisible, un fichier trop volumineux, d'un type refusé,
-arrivé après saturation du stockage ou au-delà du volume quotidien d'un
-expéditeur n'est pas conservé. Son nom, son
-type, sa taille et la raison s'affichent : le fichier reste dans la
-boîte d'origine. Les logos de signature sont écartés sans être signalés.
+Une image illisible ou de trop, un fichier trop volumineux, d'un type
+refusé, ou arrivé au-delà des limites de stockage n'est pas conservé.
+Son nom et la raison s'affichent ; il reste dans la boîte
+d'origine. Les logos de signature sont écartés sans être signalés.
 
 ## Ce qui disparaît, et quand
 
@@ -70,9 +74,7 @@ Un message rattaché suit la durée de vie de son dossier. Un message que
 supprimé au terme du délai réglé dans *Configuration > Réglages* (90
 jours par défaut), compté depuis sa réception, pas depuis la date écrite
 par l'expéditeur. Détacher un vieux message ne lui rend pas ce
-délai, mais lui laisse trente jours, le temps qu'une fausse manœuvre
-soit remarquée.
+délai, mais lui laisse trente jours.
 
 « Supprimer ce message », en bas de sa page, retire tout de suite un
-message que rien ne rattache, avec ses pièces jointes. L'original reste
-dans la boîte de l'unité.
+message que rien ne rattache. L'original reste dans la boîte.

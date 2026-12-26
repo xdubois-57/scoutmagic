@@ -76,6 +76,8 @@ class InboundMailTestHelper
             raw_headers_encrypted BLOB,
             sent_at TEXT NOT NULL,
             received_at TEXT NULL,
+            unread_reason TEXT NULL,
+            size_bytes INTEGER NULL,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             stored_analysis_at TEXT,
             stored_analysis_attempts INTEGER NOT NULL DEFAULT 0,

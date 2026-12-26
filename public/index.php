@@ -8308,7 +8308,11 @@ $frontController->registerController(
         $unitLogoService,
         $notificationService,
         $userAccountRepo,
-        $moduleManager
+        $moduleManager,
+        [
+            'inbound_mail::inbound_mail_max_message_mb' => static fn(string $value): ?string
+                => \Modules\InboundMail\Client\MessageSizeAdvice::warningFor($value),
+        ]
     )
 );
 $frontController->registerController(
