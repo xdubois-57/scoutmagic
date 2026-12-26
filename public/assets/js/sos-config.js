@@ -172,6 +172,30 @@
         }
     }
 
+    /**
+     * Shows the link OVH just gave, under either button that asks for a key.
+     *
+     * @param {unknown} raw
+     * @returns {boolean} false when there was no web link to show
+     */
+    function showValidationLink(raw) {
+        var url = safeHttpUrl(raw);
+        if (!url) {
+            showError(consumerKeyError, 'Erreur : réponse serveur invalide.');
+            return false;
+        }
+
+        var link = /** @type {HTMLAnchorElement|null} */ (document.getElementById('consumer-key-validation-link'));
+        if (link) {
+            link.href = url;
+            link.textContent = url;
+        }
+        document.getElementById('consumer-key-pending')?.classList.add('d-none');
+        document.getElementById('consumer-key-validation-steps')?.classList.remove('d-none');
+        document.getElementById('consumer-key-validation')?.classList.remove('d-none');
+        return true;
+    }
+
     var generateBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById('generate-consumer-key-btn'));
     if (generateBtn) {
         generateBtn.addEventListener('click', async function () {
@@ -185,18 +209,7 @@
                 return;
             }
 
-            var url = safeHttpUrl(res.data.validation_url);
-            if (!url) {
-                showError(consumerKeyError, 'Erreur : réponse serveur invalide.');
-                return;
-            }
-
-            var link = /** @type {HTMLAnchorElement|null} */ (document.getElementById('consumer-key-validation-link'));
-            if (link) {
-                link.href = url;
-                link.textContent = url;
-            }
-            document.getElementById('consumer-key-validation')?.classList.remove('d-none');
+            showValidationLink(res.data.validation_url);
         });
     }
 
@@ -217,10 +230,15 @@
             var res = await api.withDisabled(regenerateBtn, function () {
                 return api.postJson('/config/sos/ovh/generate-consumer-key', {});
             });
-            if (succeeded(res)) {
-                window.location.reload();
-            } else {
+            if (!succeeded(res)) {
                 toastFailure(res);
+                return;
+            }
+
+            // No reload: the link is in this answer and nowhere else, and a
+            // reloaded page would lose it (issue #2120).
+            if (showValidationLink(res.data.validation_url)) {
+                document.getElementById('consumer-key-validated')?.classList.add('d-none');
             }
         });
     }

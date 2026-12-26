@@ -6,6 +6,7 @@ namespace Tests\Modules\SosStaff\Provider\Ovh;
 
 use Modules\SosStaff\Provider\Ovh\OvhApiClient;
 use Modules\SosStaff\Provider\Ovh\OvhApiException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 class OvhApiClientTest extends TestCase
@@ -144,6 +145,155 @@ class OvhApiClientTest extends TestCase
 
         $this->assertSame('newck', $result['consumerKey']);
         $this->assertSame('https://ovh.example/auth/newck', $result['validationUrl']);
+    }
+
+    /**
+     * Issue #2120: OVH answers 400 « Redirection should be a valid URI » to
+     * an empty `redirection`, and 200 to the same request without it. The
+     * double below does the same, so the old body would fail here.
+     */
+    public function testRequestConsumerKeyWithoutAReturnAddressSendsNoRedirectionField(): void
+    {
+        $sent = [];
+        $rules = [['method' => 'GET', 'path' => '/telephony*']];
+
+        $result = $this->clientRefusingAnEmptyRedirection($sent)->requestConsumerKey($rules);
+
+        self::assertSame(['accessRules' => $rules], $sent['body']);
+        self::assertSame(
+            ['Content-Type' => 'application/json', 'X-Ovh-Application' => 'testappkey'],
+            $sent['headers']
+        );
+        self::assertSame('newck', $result['consumerKey']);
+    }
+
+    public function testAnEmptyReturnAddressIsNotSentEither(): void
+    {
+        $sent = [];
+
+        $this->clientRefusingAnEmptyRedirection($sent)->requestConsumerKey([], '');
+
+        self::assertArrayNotHasKey('redirection', $sent['body']);
+    }
+
+    public function testAGivenReturnAddressIsSent(): void
+    {
+        $sent = [];
+
+        $this->clientRefusingAnEmptyRedirection($sent)->requestConsumerKey([], 'https://unite.example.test/config/sos');
+
+        self::assertSame('https://unite.example.test/config/sos', $sent['body']['redirection']);
+    }
+
+    /**
+     * @return iterable<string, array{int, string}>
+     */
+    public static function refusedConsumerKeyStatuses(): iterable
+    {
+        yield 'invalid request' => [400, "jugé la demande d'autorisation invalide (erreur HTTP 400)"];
+        yield 'unauthorised' => [401, "n'a pas accepté l'Application Key (erreur HTTP 401)"];
+        yield 'forbidden' => [403, "n'a pas accepté l'Application Key (erreur HTTP 403)"];
+        yield 'throttled' => [429, 'limite temporairement les demandes (erreur HTTP 429)'];
+        yield 'OVH down' => [503, 'rencontre une panne (erreur HTTP 503)'];
+        yield 'anything else' => [418, "L'API OVH a refusé la requête (erreur HTTP 418)"];
+    }
+
+    #[DataProvider('refusedConsumerKeyStatuses')]
+    public function testARefusedConsumerKeyIsExplainedForThatStep(int $status, string $expected): void
+    {
+        $captured = [];
+        $client = new OvhApiClient(
+            'testappkey',
+            'testsecret',
+            transport: $this->fakeTransport(
+                $captured,
+                '{"class":"Client::BadRequest","message":"Rejected for someone@example.test"}',
+                $status
+            )
+        );
+
+        try {
+            $client->requestConsumerKey([]);
+            self::fail('Expected an OvhApiException.');
+        } catch (OvhApiException $e) {
+            self::assertStringContainsString($expected, $e->getMessage());
+            self::assertStringNotContainsString('someone@example.test', $e->getMessage());
+            self::assertSame($status, $e->httpStatus);
+            self::assertSame('Client::BadRequest', $e->errorCode);
+            self::assertSame('Rejected for someone@example.test', $e->detail);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, ?string}>
+     */
+    public static function refusalCodes(): iterable
+    {
+        yield 'errorCode first' => ['{"errorCode":"INVALID_KEY","class":"Client::Forbidden"}', 'INVALID_KEY'];
+        yield 'a key is not a code' => ['{"errorCode":"a1B2c3D4e5F6g7H8"}', null];
+        yield 'an address is not a code' => ['{"errorCode":"someone@example.test"}', null];
+        yield 'a link is not a code' => ['{"class":"https://ovh.example.test/auth/x"}', null];
+        yield 'too long' => ['{"errorCode":"' . str_repeat('A', 65) . '"}', null];
+        yield 'not a string' => ['{"errorCode":["INVALID_KEY"]}', null];
+        yield 'not JSON' => ['<html>Bad gateway</html>', null];
+    }
+
+    #[DataProvider('refusalCodes')]
+    public function testOnlySomethingShapedLikeACodeIsKeptAsTheErrorCode(string $body, ?string $expected): void
+    {
+        $captured = [];
+        $client = new OvhApiClient('testappkey', 'testsecret', transport: $this->fakeTransport($captured, $body, 400));
+
+        try {
+            $client->requestConsumerKey([]);
+            self::fail('Expected an OvhApiException.');
+        } catch (OvhApiException $e) {
+            self::assertSame($expected, $e->errorCode);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function incompleteAnswers(): iterable
+    {
+        yield 'no key' => ['{"validationUrl":"https://ovh.example.test/auth/x"}'];
+        yield 'no link' => ['{"consumerKey":"newck"}'];
+        yield 'empty' => [''];
+    }
+
+    #[DataProvider('incompleteAnswers')]
+    public function testASuccessWithoutBothTheKeyAndTheLinkIsAFailure(string $body): void
+    {
+        $captured = [];
+        $client = new OvhApiClient('testappkey', 'testsecret', transport: $this->fakeTransport($captured, $body));
+
+        $this->expectException(OvhApiException::class);
+        $this->expectExceptionMessage("La réponse d'OVH est incomplète");
+
+        $client->requestConsumerKey([]);
+    }
+
+    /**
+     * @param array<string, mixed> $sent what the client put on the wire
+     */
+    private function clientRefusingAnEmptyRedirection(array &$sent): OvhApiClient
+    {
+        return new OvhApiClient(
+            'testappkey',
+            'testsecret',
+            transport: function (string $method, string $url, array $headers, ?string $body) use (&$sent): array {
+                $sent = ['headers' => $headers, 'body' => json_decode((string) $body, true)];
+                if (($sent['body']['redirection'] ?? null) === '') {
+                    return ['status' => 400, 'body' => '{"message":"Redirection should be a valid URI"}'];
+                }
+
+                return [
+                    'status' => 200,
+                    'body' => '{"consumerKey":"newck","validationUrl":"https://ovh.example.test/auth/newck"}',
+                ];
+            }
+        );
     }
 
     public function testGetPropagatesEmptyBodyIntoSignature(): void

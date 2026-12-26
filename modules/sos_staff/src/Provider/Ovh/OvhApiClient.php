@@ -58,12 +58,22 @@ class OvhApiClient
      * Unauthenticated (application key/secret only — no consumer key yet):
      * this IS how a consumer key is obtained (module spec §1.2 étape 2).
      *
+     * `redirection` is where OVH sends the browser once the rights are
+     * approved. It is sent only when there is such an address: OVH refuses
+     * an empty one (« Redirection should be a valid URI », HTTP 400), which
+     * made every generation fail (issue #2120).
+     *
      * @param array<int, array{method: string, path: string}> $accessRules
      * @return array{consumerKey: string, validationUrl: string}
+     * @throws OvhApiException with a sentence written for this step
      */
-    public function requestConsumerKey(array $accessRules, string $redirection = ''): array
+    public function requestConsumerKey(array $accessRules, ?string $redirection = null): array
     {
-        $body = json_encode(['accessRules' => $accessRules, 'redirection' => $redirection]);
+        $payload = ['accessRules' => $accessRules];
+        if ($redirection !== null && $redirection !== '') {
+            $payload['redirection'] = $redirection;
+        }
+        $body = json_encode($payload);
         \assert($body !== false);
         $url = $this->endpoint . '/auth/credential';
 
@@ -72,12 +82,22 @@ class OvhApiClient
             'X-Ovh-Application' => $this->applicationKey,
         ], $body);
 
-        $decoded = $this->decodeJsonResponse($response);
+        try {
+            $decoded = $this->decodeJsonResponse($response);
+        } catch (OvhApiException $e) {
+            throw OvhApiException::consumerKeyRefused($e);
+        }
 
-        return [
-            'consumerKey' => (string) ($decoded['consumerKey'] ?? ''),
-            'validationUrl' => (string) ($decoded['validationUrl'] ?? ''),
-        ];
+        $consumerKey = $decoded['consumerKey'] ?? null;
+        $validationUrl = $decoded['validationUrl'] ?? null;
+        // A success without both is nothing to store: the empty key would
+        // replace the one already approved.
+        if (!is_string($consumerKey) || $consumerKey === ''
+            || !is_string($validationUrl) || $validationUrl === '') {
+            throw OvhApiException::incompleteConsumerKey($response['status']);
+        }
+
+        return ['consumerKey' => $consumerKey, 'validationUrl' => $validationUrl];
     }
 
     /**
@@ -206,7 +226,12 @@ class OvhApiClient
             $detail = is_array($decoded) && isset($decoded['message'])
                 ? (string) $decoded['message']
                 : $response['body'];
-            throw OvhApiException::httpError($response['status'], $detail);
+            $errorCode = is_array($decoded) ? ($decoded['errorCode'] ?? $decoded['class'] ?? null) : null;
+            throw OvhApiException::httpError(
+                $response['status'],
+                $detail,
+                is_string($errorCode) ? $errorCode : null
+            );
         }
 
         return is_array($decoded) ? $decoded : [];
