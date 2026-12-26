@@ -882,6 +882,30 @@ class FinanceServiceTest extends TestCase
         $this->assertSame([['label' => 'Matériel', 'net' => -50.0]], $breakdown['negative']);
     }
 
+    /** Issue #2092 reorders the summary by net; the pie still names the larger incomes on a tie. */
+    public function testBuildNetCategoryBreakdownSettlesEqualNetsByIncome(): void
+    {
+        $summary = [];
+        // Alphabetical, as getCategorySummary() now hands equal nets over.
+        foreach (['Alpha' => 100.0, 'Whiskey' => 200.0, 'Xray' => 300.0, 'Yankee' => 400.0, 'Zulu' => 500.0] as $name => $in) {
+            $summary[] = ['category_id' => null, 'category_name' => $name, 'income' => $in,
+                'expense' => $in - 100.0, 'total' => 100.0];
+            $summary[] = ['category_id' => null, 'category_name' => $name . ' -', 'income' => $in,
+                'expense' => $in + 100.0, 'total' => -100.0];
+        }
+
+        $breakdown = $this->service->buildNetCategoryBreakdown($summary);
+
+        $this->assertSame(
+            ['Zulu', 'Yankee', 'Xray', 'Whiskey', 'Autres (+)'],
+            array_column($breakdown['positive'], 'label')
+        );
+        $this->assertSame(
+            ['Zulu -', 'Yankee -', 'Xray -', 'Whiskey -', 'Autres (-)'],
+            array_column($breakdown['negative'], 'label')
+        );
+    }
+
     public function testBuildNetCategoryBreakdownExcludesZeroNetCategories(): void
     {
         $summary = [

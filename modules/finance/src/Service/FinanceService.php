@@ -927,14 +927,19 @@ class FinanceService
         foreach ($categorySummary as $row) {
             $label = $row['category_name'] ?? 'Non catégorisé';
             if ($row['total'] > 0.0) {
-                $positive[] = ['label' => $label, 'net' => $row['total']];
+                $positive[] = ['label' => $label, 'net' => $row['total'], 'income' => $row['income']];
             } elseif ($row['total'] < 0.0) {
-                $negative[] = ['label' => $label, 'net' => $row['total']];
+                $negative[] = ['label' => $label, 'net' => $row['total'], 'income' => $row['income']];
             }
         }
 
-        usort($positive, fn(array $a, array $b) => $b['net'] <=> $a['net']);
-        usort($negative, fn(array $a, array $b) => $a['net'] <=> $b['net']);
+        // Equal nets: the larger income first, whatever order the summary
+        // arrives in — it decides which categories get their own slice.
+        usort($positive, fn(array $a, array $b) => [$b['net'], $b['income']] <=> [$a['net'], $a['income']]);
+        usort($negative, fn(array $a, array $b) => [$a['net'], $b['income']] <=> [$b['net'], $a['income']]);
+        $slice = fn(array $row) => ['label' => $row['label'], 'net' => $row['net']];
+        $positive = array_map($slice, $positive);
+        $negative = array_map($slice, $negative);
 
         return [
             'positive' => $this->capWithOthers($positive, 'Autres (+)'),
