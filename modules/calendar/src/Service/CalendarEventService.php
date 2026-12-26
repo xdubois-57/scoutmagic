@@ -451,22 +451,34 @@ class CalendarEventService
         $pdo?->beginTransaction();
 
         try {
-            $this->notificationService->cancelReminderForEvent($id);
-            $this->notificationService->cancelActivityReminderForEvent($id);
-            $this->retroAutoCreateService?->cancelAutoCreateForEvent($id);
-            // The sheet of an evening that no longer exists: states,
-            // encrypted comments and the short code it was reached by. No
-            // foreign key does this — a module never constrains another
-            // module's table — so it is erased here or never
-            // (Modules\Presences\Api\PresenceEventCleanupInterface).
-            $this->presenceEventCleanup?->forgetEvent($id);
-            $this->eventRepository->delete($id);
+            $this->eraseEvent($id);
         } catch (\Throwable $e) {
             $pdo?->rollBack();
             throw $e;
         }
 
         $pdo?->commit();
+    }
+
+    /**
+     * Everything that goes with an event, then the event: the one rule a
+     * single deletion and the emptying of a calendar share (issue #2112).
+     * No right is checked and no transaction opened: both are the caller's,
+     * and a caller without a transaction can leave an event whose sheet is
+     * already gone.
+     */
+    public function eraseEvent(int $id): void
+    {
+        $this->notificationService->cancelReminderForEvent($id);
+        $this->notificationService->cancelActivityReminderForEvent($id);
+        $this->retroAutoCreateService?->cancelAutoCreateForEvent($id);
+        // The sheet of an evening that no longer exists: states,
+        // encrypted comments and the short code it was reached by. No
+        // foreign key does this — a module never constrains another
+        // module's table — so it is erased here or never
+        // (Modules\Presences\Api\PresenceEventCleanupInterface).
+        $this->presenceEventCleanup?->forgetEvent($id);
+        $this->eventRepository->delete($id);
     }
 
     /**

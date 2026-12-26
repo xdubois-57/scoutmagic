@@ -44,5 +44,8 @@ page « Organiser les covoiturages » et le formulaire de modification le
 signalent, et le Staff d'unité le retrouve dans les points d'attention.
 Retirez l'évènement en cause pour le rendre aux familles.
 
+Un calendrier ne peut pas être vidé d'un coup tant qu'un covoiturage à venir
+est lié à l'un de ses évènements.
+
 Retirer tous les évènements en fait un trajet libre, visible par tous : le
 site vous demande de le confirmer.

@@ -109,6 +109,12 @@
         utilisez «&nbsp;Régénérer&nbsp;» pour rendre inutilisable un lien déjà partagé.
     </div>
 
+    <p class="text-body-secondary small mb-3">
+        «&nbsp;Supprimer tous les évènements&nbsp;» vide un calendrier sans le supprimer&nbsp;: ses réglages et son lien
+        d'abonnement restent. Les locations et les gardes qui s'y affichent ne sont pas supprimées&nbsp;: elles se gèrent
+        dans leur propre page.
+    </p>
+
     {# 5.2 Section calendars #}
     <h2 class="h5 mb-3">Calendriers de section</h2>
     <p class="text-body-secondary small mb-3">
@@ -133,7 +139,16 @@
                 edit_role_min: item.calendar.editRoleMin,
                 edit_chief_label: 'Ses animateurs',
                 admin_offered: item.admin_offered,
-            } only %}{% endembed %}
+                content: calendar_contents[item.calendar.id] ?? null,
+            } only %}
+                {% block extra %}
+                    <div class="mt-3">
+                        {% include '@calendar/partials/_empty_calendar_button.html.twig' with {
+                            calendar_id: calendar_id, name: name, content: content,
+                        } only %}
+                    </div>
+                {% endblock %}
+            {% endembed %}
         {% else %}
             {% include 'partials/empty_state.html.twig' with {
                 message: 'Aucune section active pour le moment.',
@@ -157,7 +172,7 @@
                 edit_role_min: calendar.editRoleMin,
                 edit_chief_label: 'Les animateurs',
                 calendar: calendar,
-                calendar_ids_with_events: calendar_ids_with_events,
+                content: calendar_contents[calendar.id] ?? null,
             } only %}
                 {% block extra %}
                     <div class="input-group input-group-sm mt-3 mb-2" style="max-width:520px;">
@@ -168,23 +183,21 @@
                             <i class="bi bi-clipboard" aria-hidden="true"></i> Copier
                         </button>
                     </div>
-                    <div class="d-flex gap-2">
+                    <div class="d-flex flex-wrap gap-2">
                         <button type="button" class="btn btn-sm btn-outline-danger regenerate-btn" data-calendar-id="{{ calendar.id }}">
                             Régénérer
                         </button>
+                        {% include '@calendar/partials/_empty_calendar_button.html.twig' with {
+                            calendar_id: calendar_id, name: name, content: content,
+                        } only %}
                         {% if not calendar.isDefault %}
-                            {% set hasEvents = calendar.id in calendar_ids_with_events %}
-                            {% if hasEvents %}
-                                <span class="d-inline-block" title="Ce calendrier contient des évènements — il ne peut pas être supprimé.">
-                                    <button type="button" class="btn btn-sm btn-outline-danger" disabled style="pointer-events:none;">
-                                        <i class="bi bi-trash" aria-hidden="true"></i> Supprimer
-                                    </button>
-                                </span>
-                            {% else %}
-                                <button type="button" class="btn btn-sm btn-outline-danger delete-calendar-btn" data-calendar-id="{{ calendar.id }}">
+                            {# Enabled by calendar-config.js once the calendar is emptied. #}
+                            <span class="d-inline-block"{% if content is not null %} title="Ce calendrier contient des évènements — il ne peut pas être supprimé."{% endif %}>
+                                <button type="button" class="btn btn-sm btn-outline-danger delete-calendar-btn{{ content is not null ? ' pe-none' }}"
+                                        data-calendar-id="{{ calendar.id }}"{{ content is not null ? ' disabled' }}>
                                     <i class="bi bi-trash" aria-hidden="true"></i> Supprimer
                                 </button>
-                            {% endif %}
+                            </span>
                         {% endif %}
                     </div>
                 {% endblock %}

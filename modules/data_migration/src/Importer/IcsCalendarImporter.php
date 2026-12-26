@@ -31,7 +31,7 @@ use Modules\DataMigration\Ics\IcsUnreadableException;
  *
  * The deduplication key is (hash of the address, `ics`, `event`, hash of
  * the UID): the same address imported again finds its events « déjà
- * présents ». The
+ * présents » — unless their calendar was emptied since (issue #2112). The
  * address itself is not kept — it may carry a private calendar's secret —
  * only its hash and the host it pointed to.
  */
@@ -302,7 +302,8 @@ final class IcsCalendarImporter implements FormSourceImporter
         return [
             'Les événements sont copiés une fois dans le calendrier choisi : ce n\'est pas un abonnement.',
             'Aucune notification, aucun rappel pour les événements passés.',
-            'Relancé plus tard avec la même adresse, l\'import ne recrée pas ces événements.',
+            'Relancé plus tard avec la même adresse, l\'import ne recrée pas ces événements, '
+                . 'sauf si le calendrier a été vidé entre-temps.',
         ];
     }
 

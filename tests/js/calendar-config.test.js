@@ -81,7 +81,12 @@ function buildDom() {
                     <button type="button" class="copy-link-btn">Copier</button>
                 </div>
                 <button type="button" class="regenerate-btn" data-calendar-id="7">Régénérer</button>
-                <button type="button" class="delete-calendar-btn" data-calendar-id="7">Supprimer</button>
+                <span title="Ce calendrier ne contient aucun évènement."><button type="button" class="empty-calendar-btn pe-none" data-calendar-id="7" data-calendar-name="Fêtes" data-past="0" data-upcoming="0" data-fingerprint="" disabled>Supprimer tous les évènements</button></span>
+                <span><button type="button" class="delete-calendar-btn" data-calendar-id="7">Supprimer</button></span>
+            </div>
+            <div class="border" data-calendar-id="8">
+                <span><button type="button" class="empty-calendar-btn" id="empty-8" data-calendar-id="8" data-calendar-name="Camps" data-past="2" data-upcoming="1" data-fingerprint="f00d">Supprimer tous les évènements</button></span>
+                <span title="Ce calendrier contient des évènements — il ne peut pas être supprimé."><button type="button" class="delete-calendar-btn pe-none" id="delete-8" data-calendar-id="8" disabled>Supprimer</button></span>
             </div>
             <div class="border">
                 <div class="input-group">
@@ -609,6 +614,65 @@ describe('calendar-config.js: deleting a supplementary calendar', () => {
             { variant: 'error' },
         );
         expect(document.querySelector('#supplementary-calendar-list [data-calendar-id="7"]')).not.toBeNull();
+    });
+});
+
+describe('calendar-config.js: emptying a calendar', () => {
+    /** @param {string} id */
+    const button = (id) => /** @type {HTMLButtonElement} */ (document.getElementById(id));
+
+    it('names the calendar, what is past and what is to come, and that it is final', async () => {
+        await boot();
+
+        click('#empty-8');
+        await settle();
+
+        const options = vi.mocked(window.ScoutMagicConfirm.ask).mock.calls[0][0];
+        expect(options.confirmLabel).toBe('Supprimer tous les évènements');
+        expect(options.message).toContain('« Camps » contient 3 évènements : 2 passés et 1 en cours ou à venir.');
+        expect(options.message).toContain('présences');
+        expect(options.message).toContain('irréversible');
+    });
+
+    it('sends nothing when the confirmation resolves false', async () => {
+        window.ScoutMagicConfirm.ask = vi.fn(() => Promise.resolve(false));
+        await boot();
+
+        click('#empty-8');
+        await settle();
+
+        expect(fetch).not.toHaveBeenCalled();
+        expect(button('empty-8').disabled).toBe(false);
+    });
+
+    it('posts what was shown, then offers to delete the calendar itself', async () => {
+        global.fetch = vi.fn(() => jsonResponse({ success: true, deleted: 3 }));
+        await boot();
+
+        click('#empty-8');
+        await settle();
+
+        expect(postsTo('/config/calendar/empty')).toEqual([
+            { calendar_id: 8, fingerprint: 'f00d', _csrf_token: 'tok' },
+        ]);
+        expect(window.ScoutMagicToast.show).toHaveBeenCalledWith('3 évènements supprimés.', { variant: 'success' });
+        expect(button('empty-8').disabled).toBe(true);
+        expect(button('empty-8').parentElement.title).toBe('Ce calendrier ne contient aucun évènement.');
+        expect(button('delete-8').disabled).toBe(false);
+        expect(button('delete-8').classList.contains('pe-none')).toBe(false);
+        expect(button('delete-8').parentElement.hasAttribute('title')).toBe(false);
+    });
+
+    it('says why the server refused and leaves both buttons as they were', async () => {
+        global.fetch = vi.fn(() => jsonResponse({ success: false, error: 'Un covoiturage à venir est lié.' }));
+        await boot();
+
+        click('#empty-8');
+        await settle();
+
+        expect(window.ScoutMagicToast.show).toHaveBeenCalledWith('Un covoiturage à venir est lié.', { variant: 'error' });
+        expect(button('empty-8').disabled).toBe(false);
+        expect(button('delete-8').disabled).toBe(true);
     });
 });
 

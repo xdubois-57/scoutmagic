@@ -6,6 +6,7 @@ category: Configuration
 role_min: superadmin
 question: Comment créer un calendrier réservé aux animateurs ?
 question: Qui a le droit de modifier un calendrier ?
+question: Comment vider un calendrier sans le supprimer ?
 paths: /config/calendar
 related: calendrier, calendrier-animateurs
 ---
@@ -37,20 +38,25 @@ dans tous les cas. C'est ce second réglage qui permet un calendrier
 que toute l'équipe consulte mais que seule l'équipe d'unité tient à
 jour.
 
-Les deux réglages ne sont pas indépendants dans un sens : on ne peut
-pas confier la modification à des personnes qui ne voient pas le
-calendrier. Restreindre « Vu par » aux chefs d'unité remonte donc
+On ne peut pas confier la modification à des personnes qui ne voient
+pas le calendrier. Restreindre « Vu par » aux chefs d'unité remonte donc
 « Modifié par » avec lui ; l'inverse est refusé avec un message.
 
 Les deux **s'enregistrent dès que vous les changez** : pas de bouton
 « Enregistrer », un message confirme.
 
+## Vider un calendrier
+
+**Supprimer tous les évènements** efface définitivement les évènements
+et leurs présences ; le calendrier et ses liens restent. Refusé tant
+qu'un covoiturage à venir y est lié. Un calendrier importé peut ensuite
+l'être à nouveau. Locations et gardes restent affichées.
+
 ## Les valeurs par défaut
 
 Le titre, les heures et le lieu proposés quand un animateur crée un
 évènement se règlent ici — « Réunion », 14:00, 17:45 et « Local »
-d'origine. Adaptez-les à vos réunions : autant de saisie économisée
-chaque semaine.
+d'origine.
 
 ## Les liens d'agenda
 
@@ -67,9 +73,7 @@ les membres ont leur lien personnel sur la page publique.
 
 Un seul rappel se règle ici : le **rappel avant un évènement de
 plusieurs jours** — un e-mail aux responsables de la section, un
-nombre de jours à l'avance (quatorze par défaut). Désactivé d'origine :
-activez-le si vos week-ends et camps méritent une piqûre de rappel
-d'intendance.
+nombre de jours à l'avance (quatorze par défaut). Désactivé d'origine.
 
 Le **rappel de veille** (« votre activité a lieu demain ») part tout
 seul à 18 h aux personnes liées à la section, sans rien à régler ici :

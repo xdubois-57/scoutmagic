@@ -204,6 +204,38 @@ class CarpoolRepository
     }
 
     /**
+     * The titles, as copied at link time, of those of $eventIds a carpool
+     * whose last trip is on $day or later serves — first trip first.
+     *
+     * @param list<int> $eventIds
+     * @return list<string>
+     */
+    public function eventTitlesOfCarpoolsFrom(array $eventIds, string $day): array
+    {
+        $rows = [];
+        foreach (array_chunk($eventIds, 500) as $chunk) {
+            $placeholders = implode(',', array_fill(0, count($chunk), '?'));
+            $stmt = $this->pdo->prepare(
+                "SELECT e.event_title, c.outbound_date, e.calendar_event_id
+                   FROM carpool_events e JOIN carpools c ON c.id = e.carpool_id
+                  WHERE e.calendar_event_id IN ({$placeholders})
+                    AND COALESCE(c.return_date, c.outbound_date) >= ?"
+            );
+            $stmt->execute([...$chunk, $day]);
+            foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+                $rows[] = [
+                    (string) $row['outbound_date'],
+                    (int) $row['calendar_event_id'],
+                    (string) $row['event_title'],
+                ];
+            }
+        }
+        sort($rows);
+
+        return array_column($rows, 2);
+    }
+
+    /**
      * Deletes every carpool whose last date is before $cutoff — its offers,
      * requests and phone numbers with it (ON DELETE CASCADE).
      *

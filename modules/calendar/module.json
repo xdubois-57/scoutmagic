@@ -2,7 +2,7 @@
   "id": "calendar",
   "name": "Calendrier",
   "description": "Un calendrier par section, abonnable depuis un téléphone.",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "privacy": {
     "declarations": "Modules\\Calendar\\Privacy\\CalendarProcessingDeclarations",
     "data_provider": "Modules\\Calendar\\Privacy\\CalendarPersonalDataProvider"
@@ -184,6 +184,15 @@
       "method": "POST",
       "controller": "Modules\\Calendar\\Controller\\CalendarConfigController",
       "action": "deleteCalendar",
+      "menu": "configuration",
+      "role_min": "superadmin",
+      "label": ""
+    },
+    {
+      "path": "/config/calendar/empty",
+      "method": "POST",
+      "controller": "Modules\\Calendar\\Controller\\CalendarConfigController",
+      "action": "emptyCalendar",
       "menu": "configuration",
       "role_min": "superadmin",
       "label": ""
