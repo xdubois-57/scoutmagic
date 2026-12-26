@@ -500,11 +500,13 @@ class ImapClientAgainstAServerTest extends TestCase
         $this->assertNull($fetched[0]->unreadReason);
     }
 
-    /** Its bytes never given, the message is said unread, not empty (#2102). */
-    public function testABodyTheServerNeverGivesLeavesTheMessageUnread(): void
+    /** Its bytes never given, the message is said unread, neither empty nor passed over (#2102). */
+    #[\PHPUnit\Framework\Attributes\TestWith(['HEADER'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['TEXT'])]
+    public function testAPartTheServerNeverGivesLeavesTheMessageUnread(string $part): void
     {
-        $this->server->beforeFetch = static function (ScriptedImapServer $server, array $items): void {
-            $server->unsolicitedFlags = str_contains((string) end($items), 'TEXT') ? [5] : [];
+        $this->server->beforeFetch = static function (ScriptedImapServer $server, array $items) use ($part): void {
+            $server->unsolicitedFlags = str_contains((string) end($items), $part) ? [5] : [];
         };
 
         $fetched = $this->connected()->fetchUids('INBOX', [5]);

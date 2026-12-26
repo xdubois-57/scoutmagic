@@ -144,7 +144,9 @@ final class TolerantMessageQuery extends WhereQuery
             if (is_array($header)) {
                 $headers[(int) $uid] = $header[0];
             } elseif ($header === false) {
-                $this->unreadable[] = (int) $uid;
+                // There, but never given: said unread, with nothing to show
+                // of it, rather than passed over in silence.
+                $this->refuse((int) $uid, '');
             }
         }
 
