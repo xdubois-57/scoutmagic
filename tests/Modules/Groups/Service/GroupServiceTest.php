@@ -183,4 +183,26 @@ class GroupServiceTest extends TestCase
                 ['group_id' => $created, 'member_id' => 6, 'user_account_id' => 600], 600],
         ], $lines);
     }
+
+    /**
+     * An invitation landing between the grant's read and its insert leaves a
+     * row the insert must not replace: the grant is applied to it, so the
+     * journal line stays true.
+     */
+    public function testAGrantRacedByAnInvitationIsStillApplied(): void
+    {
+        $this->memberRepo->add($this->groupId, 7);
+        $raced = $this->getMockBuilder(GroupMemberRepository::class)
+            ->setConstructorArgs([$this->pdo])
+            ->onlyMethods(['find'])
+            ->getMock();
+        // The grant's own read and add()'s both predate the invitation for
+        // the first call only.
+        $real = $this->memberRepo->find($this->groupId, 7);
+        $raced->expects($this->exactly(2))->method('find')->willReturnOnConsecutiveCalls(null, $real);
+
+        $raced->setModerator($this->groupId, 7, true, 3, 700);
+
+        $this->assertSame(700, $this->memberRepo->find($this->groupId, 7)?->moderatorUserAccountId);
+    }
 }

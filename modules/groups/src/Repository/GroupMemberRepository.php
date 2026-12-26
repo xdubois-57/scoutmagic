@@ -90,6 +90,8 @@ class GroupMemberRepository
      * Idempotent on (group, member): inviting someone already invited
      * leaves the existing row (and its moderator flag) untouched rather
      * than failing on the unique index.
+     *
+     * @return bool false when the row already existed and nothing was written
      */
     public function add(
         int $groupId,
@@ -97,9 +99,9 @@ class GroupMemberRepository
         bool $isModerator = false,
         ?int $invitedByMemberId = null,
         ?int $moderatorUserAccountId = null
-    ): void {
+    ): bool {
         if ($this->find($groupId, $memberId) !== null) {
-            return;
+            return false;
         }
 
         $stmt = $this->pdo->prepare(
@@ -115,6 +117,8 @@ class GroupMemberRepository
             $invitedByMemberId,
             Timestamps::now(),
         ]);
+
+        return true;
     }
 
     public function find(int $groupId, int $memberId): ?GroupMember
@@ -215,9 +219,12 @@ class GroupMemberRepository
             return;
         }
 
-        if ($this->find($groupId, $memberId) === null) {
-            $this->add($groupId, $memberId, $isModerator, $grantedByMemberId, $moderatorUserAccountId);
-
+        // add() writes nothing when an invitation got there between the two
+        // reads: the UPDATE below then applies the grant to that row.
+        if (
+            $this->find($groupId, $memberId) === null
+            && $this->add($groupId, $memberId, $isModerator, $grantedByMemberId, $moderatorUserAccountId)
+        ) {
             return;
         }
 
@@ -242,14 +249,18 @@ class GroupMemberRepository
      *
      * Guarded on the column still being NULL so it can never overwrite a
      * deliberate grant, whatever raced with it.
+     *
+     * @return bool whether this call bound the row
      */
-    public function bindModeratorAccount(int $groupId, int $memberId, int $userAccountId): void
+    public function bindModeratorAccount(int $groupId, int $memberId, int $userAccountId): bool
     {
         $stmt = $this->pdo->prepare(
             'UPDATE discussion_group_members SET moderator_user_account_id = ?
              WHERE group_id = ? AND member_id = ? AND is_moderator = 1 AND moderator_user_account_id IS NULL'
         );
         $stmt->execute([$userAccountId, $groupId, $memberId]);
+
+        return $stmt->rowCount() > 0;
     }
 
     /**

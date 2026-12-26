@@ -126,6 +126,25 @@ class ModeratorBindingServiceTest extends TestCase
         $this->service([42 => [7]], $journal)->run();
     }
 
+    /** Two page loads at once: only the one that bound the row writes a line. */
+    public function testARowBoundByAnotherPassIsNeitherCountedNorJournaled(): void
+    {
+        $this->memberRepo->add($this->groupId, 42, true);
+        $unbound = $this->memberRepo->findUnboundModerators(10);
+        $this->memberRepo->bindModeratorAccount($this->groupId, 42, 7);
+        $stale = $this->getMockBuilder(GroupMemberRepository::class)
+            ->setConstructorArgs([$this->pdo])
+            ->onlyMethods(['findUnboundModerators'])
+            ->getMock();
+        $stale->expects($this->once())->method('findUnboundModerators')->willReturn($unbound);
+        $journal = $this->createMock(\Core\Journal\JournalService::class);
+        $journal->expects($this->never())->method('log');
+        $resolver = $this->createStub(GroupRecipientResolver::class);
+        $resolver->method('accountIdsForMember')->willReturn([7]);
+
+        $this->assertSame(0, (new ModeratorBindingService($stale, $resolver, $journal))->run());
+    }
+
     /**
      * @param array<int, int[]> $accountsByMember
      */

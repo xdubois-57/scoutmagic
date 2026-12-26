@@ -62,7 +62,10 @@ class ModeratorBindingService
                 continue;
             }
 
-            $this->memberRepository->bindModeratorAccount($row->groupId, $row->memberId, $accountIds[0]);
+            // Another page load may have bound this row since it was read.
+            if (!$this->memberRepository->bindModeratorAccount($row->groupId, $row->memberId, $accountIds[0])) {
+                continue;
+            }
             $this->journalService->log('groups', 'group_moderator_granted', 'security', 'Modération attribuée', [
                 'group_id' => $row->groupId,
                 'member_id' => $row->memberId,
