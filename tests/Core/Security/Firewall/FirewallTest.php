@@ -11,6 +11,7 @@ use Core\Security\Firewall\AddressRange;
 use Core\Security\Firewall\CheckPage;
 use Core\Security\Firewall\FirewallCounterRepository;
 use Core\Security\Firewall\FirewallMode;
+use Core\Security\Firewall\FirewallModeSwitch;
 use Core\Security\Firewall\FirewallSettings;
 use Core\Security\Firewall\FirewallTier;
 use Core\Security\Firewall\SourceLedger;
@@ -363,15 +364,112 @@ final class FirewallTest extends TestCase
         $this->assertTrue(self::isSuspended($this->site->send(CheckPage::PATH, [], $body, 'POST')));
     }
 
-    public function testATabLeftOpenIsAskedAgainNotPunished(): void
+    /** @return iterable<string, array{\Closure(FirewallHarness): void}> */
+    public static function whatAPersonCanMeet(): iterable
+    {
+        yield 'a tab left open' => [static fn(FirewallHarness $site) => $site->advance('+6 minutes')];
+        yield 'a page reloaded' => [static function (FirewallHarness $site): void {
+            $site->pdo->exec('INSERT INTO firewall_used_puzzles SELECT challenge, expires_at FROM handed_in');
+        }];
+        yield 'a form sent by another site' => [static function (FirewallHarness $site): void {
+            $site->server = ['HTTP_ORIGIN' => 'https://example.org', 'HTTP_HOST' => 'unite.example'];
+        }];
+    }
+
+    /** @param \Closure(FirewallHarness): void $meanwhile */
+    #[DataProvider('whatAPersonCanMeet')]
+    public function testWhatAPersonCanMeetIsAskedAgainNotPunished(\Closure $meanwhile): void
     {
         $page = $this->site->scan();
         $this->assertNotNull($page);
         $body = FirewallHarness::solve($page);
-        $this->site->advance('+6 minutes');
+        $proof = json_decode((string) base64_decode($body['proof'], true), true);
+        $this->pdo->exec('CREATE TABLE handed_in (challenge TEXT, expires_at TEXT)');
+        $this->pdo->prepare("INSERT INTO handed_in VALUES (?, '2099-01-01')")->execute([$proof['challenge']]);
+        $meanwhile($this->site);
 
         $this->assertTrue(self::isCheck($this->site->send(CheckPage::PATH, [], $body, 'POST')));
         $this->assertSame(FirewallTier::Check, $this->site->source()?->tier);
+    }
+
+    public function testAForeignFormIsNotHeldAgainstThePersonEvenForged(): void
+    {
+        $this->site->scan();
+        $this->site->server = ['HTTP_ORIGIN' => 'null', 'HTTP_HOST' => 'unite.example'];
+        $this->assertTrue(self::isCheck($this->site->send(CheckPage::PATH, [], ['proof' => 'x'], 'POST')));
+        // The site's own page, by contrast.
+        $this->site->server = ['HTTP_ORIGIN' => 'https://unite.example', 'HTTP_HOST' => 'unite.example'];
+        $this->assertTrue(self::isSuspended($this->site->send(CheckPage::PATH, [], ['proof' => 'x'], 'POST')));
+    }
+
+    public function testTheSecondOfTwoClicksGoesThroughToo(): void
+    {
+        $page = $this->site->scan();
+        $this->assertNotNull($page);
+        $body = FirewallHarness::solve($page);
+        $this->assertSame(303, $this->site->send(CheckPage::PATH, [], $body, 'POST')?->getStatusCode());
+        $this->assertSame(303, $this->site->send(CheckPage::PATH, [], $body, 'POST')?->getStatusCode());
+        $this->assertSame(1, $this->site->source()?->offenceCount);
+    }
+
+    public function testAPuzzleSolvedOnAnotherNetworkIsAskedAgain(): void
+    {
+        $page = $this->site->scan();
+        $this->assertNotNull($page);
+        $body = FirewallHarness::solve($page);
+        $this->site->scan('198.51.100.20');
+
+        $answer = $this->site->send(CheckPage::PATH, [], $body, 'POST', '198.51.100.20');
+        $this->assertTrue(self::isCheck($answer));
+        $this->assertSame(FirewallTier::Check, $this->site->source('198.51.100.20')?->tier);
+    }
+
+    /** An image tag on somebody else's page must not get its visitors held back. */
+    public function testWhatAnotherSiteMakesABrowserAskForIsNotCounted(): void
+    {
+        $this->site->server = ['HTTP_SEC_FETCH_SITE' => 'cross-site'];
+        $this->assertNull($this->site->scan());
+        $this->refuse(SourceLedger::NOT_FOUND_BURST, '/absent');
+        $this->assertNull($this->site->source());
+
+        $this->site->server = [];
+        $this->site->scan();
+        $this->site->server = ['HTTP_SEC_FETCH_SITE' => 'cross-site'];
+        $this->assertTrue(self::isCheck($this->site->send('/')), 'a tier already reached still applies');
+    }
+
+    public function testTheOldWordPressPhotosAreNotABurst(): void
+    {
+        $this->refuse(SourceLedger::NOT_FOUND_BURST, '/wp-content/uploads/2014/05/camp.jpg');
+        $this->assertNull($this->site->source());
+    }
+
+    /** Nobody could pass a check while nothing was shown: Active starts everybody from it. */
+    public function testGoingActiveForgetsWhatWasOnlyObserved(): void
+    {
+        $modes = new FirewallModeSwitch($this->site->firewallSettings, $this->site->sources);
+        $modes->to(FirewallMode::Observe);
+        for ($i = 0; $i < 3; $i++) {
+            $this->site->scan();
+            $this->site->advance('+1 hour');
+        }
+        $this->assertSame(FirewallTier::OneDay, $this->site->source()?->activeTier($this->site->now));
+
+        $modes->to(FirewallMode::Active);
+        $this->assertNull($this->site->send('/'));
+        $this->assertTrue(self::isCheck($this->site->scan()));
+        // Saying « Active » again changes nothing.
+        $modes->to(FirewallMode::Active);
+        $this->assertTrue(self::isCheck($this->site->send('/')));
+    }
+
+    private function refuse(int $times, string $path): void
+    {
+        for ($i = 0; $i < $times; $i++) {
+            $firewall = $this->site->firewall();
+            $firewall->intercept($this->site->request($path), false);
+            $firewall->recordOutcome(true, false);
+        }
     }
 
     public function testAnAnswerSentTooFastIsAskedAgainNotPunished(): void

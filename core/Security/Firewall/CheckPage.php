@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Security\Firewall;
 
+use Core\Http\InsecureBrowserAccess;
 use Core\Http\Request;
 use Core\Http\Response;
 use Core\Http\SafeRedirect;
@@ -72,13 +73,26 @@ final class CheckPage
     /**
      * The proof first, HumanCheck second: only a source that did the work
      * gets as far as a write and a journal line.
+     *
+     * Held against the source: a proof that is not one of ours, a filled
+     * honeypot, a made-up token. Everything a person can meet — a reload, a
+     * second click, a tab left open, another network — shows the page again.
+     * So does a form another site made the browser send: it proves nothing
+     * about the person whose browser it is.
      */
     public function judge(Request $request, string $sourceHash, \DateTimeImmutable $now): CheckOutcome
     {
+        $origin = $request->getServer('HTTP_ORIGIN');
+        if (is_string($origin) && $origin !== ''
+            && !InsecureBrowserAccess::isSameOrigin($origin, (string) $request->getServer('HTTP_HOST', ''))
+        ) {
+            return CheckOutcome::TryAgain;
+        }
+
         $proof = $request->getBody(self::PROOF_FIELD);
         $verdict = $this->proofOfWork->verify(is_string($proof) ? $proof : '', $sourceHash, $now);
         if ($verdict !== PuzzleVerdict::Valid) {
-            return $verdict === PuzzleVerdict::Expired ? CheckOutcome::TryAgain : CheckOutcome::Failed;
+            return $verdict === PuzzleVerdict::Invalid ? CheckOutcome::Failed : CheckOutcome::TryAgain;
         }
 
         $result = $this->humanCheck->verify(

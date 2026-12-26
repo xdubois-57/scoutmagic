@@ -139,5 +139,10 @@ final class MachineRoutesAreExemptFromTheFirewallTest extends TestCase
         $sorted = $places;
         sort($sorted);
         $this->assertSame($sorted, $places);
+        // Its pages get an environment of their own: rendering freezes one.
+        $this->assertMatchesRegularExpression(
+            '/static function \(\) use \(\$config, \$settingService\)[^}]+TwigFactory::create\(/',
+            $index
+        );
     }
 }

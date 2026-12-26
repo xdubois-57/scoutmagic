@@ -36,7 +36,8 @@ class Firewall
 
     /** What intercept() found out about this request, for recordOutcome(). */
     private ?string $sourceHash = null;
-    private bool $wasSuspicious = false;
+    /** Whether its refusal counts towards a burst: not when its signature already did. */
+    private bool $isCounted = false;
 
     /** @param \Closure(): \DateTimeImmutable $clock */
     public function __construct(
@@ -81,7 +82,7 @@ class Firewall
      */
     public function recordOutcome(bool $unknownAddress, bool $csrfRefused): void
     {
-        if ($this->sourceHash === null || $this->wasSuspicious || (!$unknownAddress && !$csrfRefused)) {
+        if ($this->sourceHash === null || !$this->isCounted || (!$unknownAddress && !$csrfRefused)) {
             return;
         }
         try {
@@ -112,10 +113,16 @@ class Firewall
             return $this->answerCheck($request, $sourceHash, $source, $mode, $now);
         }
 
+        // Asked for by a page of ANOTHER site: whoever sits behind this
+        // address did not choose it, and an image tag must not be enough to
+        // get a visitor held back. A tier already reached still applies.
+        $isForeign = $request->getServer('HTTP_SEC_FETCH_SITE') === 'cross-site';
+        $this->isCounted = !$isForeign && !ProbePaths::isLeftover($request->getPath());
+
         $probe = ProbePaths::match($request->getPath());
         $rules = [...($probe === null ? [] : [FirewallRule::ProbePath]), ...AttackSignatures::match($request)];
-        if ($rules !== []) {
-            $this->wasSuspicious = true;
+        if ($rules !== [] && !$isForeign) {
+            $this->isCounted = false;
             $source = $this->ledger->recordSignatures($sourceHash, $source, $rules, $probe, $mode, $now);
         }
 
@@ -155,6 +162,12 @@ class Firewall
 
                 return $this->sendBack($request);
             case CheckOutcome::TryAgain:
+                // The first of two clicks may have lifted it meanwhile.
+                $source = $this->sources->find($sourceHash);
+                if ($source?->activeTier($now) !== FirewallTier::Check) {
+                    return $this->sendBack($request);
+                }
+
                 return $this->page->renderCheck($sourceHash, $source, $returnTo, $now);
             default:
                 return $this->page->renderSuspended(

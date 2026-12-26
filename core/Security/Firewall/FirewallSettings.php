@@ -55,6 +55,7 @@ final class FirewallSettings
         return FirewallMode::fromSetting($this->settings->get(self::MODE));
     }
 
+    /** Through FirewallModeSwitch, which also deals with what the previous mode left behind. */
     public function setMode(FirewallMode $mode): void
     {
         $this->settings->setInternal(self::MODE, $mode->value);

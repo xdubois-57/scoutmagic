@@ -48,6 +48,16 @@ final class ProbePaths
         '/*.sql, /*.zip' => '#^/[^/]+\.(?:sql|zip|tar|tgz|gz|bz2|rar|7z|bak|old|swp)$#i',
     ];
 
+    /**
+     * An address of the unit's former WordPress site, which search engines
+     * and other sites still link to: it answers 404 and that is all. A
+     * crawler checking thirty of them is doing its work.
+     */
+    public static function isLeftover(string $path): bool
+    {
+        return preg_match('#^/(?:[^/]+/)?wp-content/uploads/#i', $path) === 1;
+    }
+
     /** The label of the entry this path matches, or null. */
     public static function match(string $path): ?string
     {

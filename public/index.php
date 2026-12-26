@@ -698,9 +698,11 @@ $firewall = \Core\Security\Firewall\FirewallFactory::create(
     $settingService,
     $encryptionService,
     $migrationJournal,
-    // Only when a page is shown: the globals its two templates read, which
-    // the rest of this file sets further down.
-    static function () use ($twig, $settingService): \Twig\Environment {
+    // Only when a page is shown, and never the environment above: rendering
+    // freezes one, and should the page fail the request goes on and still
+    // has functions to add to it.
+    static function () use ($config, $settingService): \Twig\Environment {
+        $twig = TwigFactory::create(__DIR__ . '/../core/View/templates', $config->isDebug());
         $twig->addGlobal('site_name', (string) ($settingService->get('site_name') ?: 'Unité scoute'));
         $twig->addGlobal('short_name', (string) $settingService->get('short_name', null, ''));
         $twig->addGlobal('asset_version', \Core\Maintenance\AssetVersion::forProject(
@@ -15975,9 +15977,13 @@ $afterResponse->flush();
 
 // The application firewall counts what this answer says about its source
 // (#2108): an address the site does not have, or a refused form. Nothing for
-// an ordinary answer, and never for a signed-in person.
+// an ordinary answer, and never for a signed-in person. No route is declared
+// for HEAD: what a link checker or a monitor asks for that way answers 404
+// although the page exists, and says nothing about who asks.
 $firewall->recordOutcome(
-    $response->getStatusCode() === 404 && $frontController->getLastResolvedRoute() === null,
+    $response->getStatusCode() === 404
+        && $request->getMethod() !== 'HEAD'
+        && $frontController->getLastResolvedRoute() === null,
     \Core\Security\CsrfGuard::refusedThisRequest()
 );
 

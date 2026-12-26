@@ -165,6 +165,15 @@ class FirewallSourceRepository
         return $stmt->rowCount() === 1;
     }
 
+    /** What was only observed is not held against anybody (FirewallModeSwitch). The figures stay. */
+    public function forgetOffences(): void
+    {
+        $this->pdo->exec(
+            'UPDATE firewall_sources SET tier = 0, tier_until = NULL, score = 0, not_found_count = 0, csrf_count = 0,
+                offence_count = 0, last_offence_at = NULL'
+        );
+    }
+
     /** @return list<FirewallSource> the sources held back now, the longest first */
     public function findHeldBack(\DateTimeImmutable $now, int $limit): array
     {

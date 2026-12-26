@@ -48,10 +48,10 @@ final class ProofOfWorkTest extends TestCase
         );
     }
 
-    public function testAPuzzleSolvedElsewhereIsRefused(): void
+    public function testAPuzzleSolvedElsewhereIsToldApartFromAForgedOne(): void
     {
         $answer = FirewallHarness::proof($this->proof->issue('source', 0, $this->now));
-        $this->assertSame(PuzzleVerdict::Invalid, $this->proof->verify($answer, 'other', $this->now));
+        $this->assertSame(PuzzleVerdict::Elsewhere, $this->proof->verify($answer, 'other', $this->now));
     }
 
     /** @return iterable<string, array{\Closure(array<string, mixed>): mixed}> */
@@ -62,6 +62,9 @@ final class ProofOfWorkTest extends TestCase
         yield 'a negative number' => [static fn(array $a): array => ['number' => -1] + $a];
         yield 'a later expiry' => [static fn(array $a): array => [
             'salt' => preg_replace('/expires=\d+/', 'expires=1999999999', $a['salt']),
+        ] + $a];
+        yield 'another source' => [static fn(array $a): array => [
+            'salt' => preg_replace('/source=[0-9a-f]+/', 'source=0123456789abcdef', $a['salt']),
         ] + $a];
         // CVE-2025-68113: digits moved between the salt and the number.
         yield 'digits moved' => [static fn(array $a): array => [

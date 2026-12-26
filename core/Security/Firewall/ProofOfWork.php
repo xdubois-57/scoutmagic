@@ -26,8 +26,9 @@ use Core\Security\EncryptionService;
  *   a delimiter, `…expires=170` + `0123` and `…expires=1700` + `123` are the
  *   same bytes, and a solved puzzle could be given a later expiry
  *   (CVE-2025-68113);
- * - **the signature covers the source**, so a puzzle solved elsewhere cannot
- *   be handed in by a robot.
+ * - **the salt names the source**, as an index of its own, so a puzzle solved
+ *   elsewhere is told apart from a forged one: it passes nobody, and is held
+ *   against nobody — a phone changes address between two pages.
  *
  * **Difficulty.** The number is drawn from 0..BASE_MAX_NUMBER. The worker
  * computes some 150 000 to 300 000 hashes a second on a modest phone, so
@@ -58,14 +59,15 @@ final class ProofOfWork
     {
         $maxNumber = self::maxNumber($level);
         $salt = bin2hex(random_bytes(12))
-            . '?expires=' . ($now->getTimestamp() + self::VALIDITY_SECONDS) . '&';
+            . '?expires=' . ($now->getTimestamp() + self::VALIDITY_SECONDS)
+            . '&source=' . $this->sourceMark($sourceHash) . '&';
         $challenge = hash('sha256', $salt . random_int(0, $maxNumber));
 
         return [
             'algorithm' => 'SHA-256',
             'challenge' => $challenge,
             'salt' => $salt,
-            'signature' => $this->sign($challenge, $sourceHash),
+            'signature' => $this->sign($challenge),
             'maxnumber' => $maxNumber,
         ];
     }
@@ -83,17 +85,21 @@ final class ProofOfWork
             || !is_string($answer['signature'] ?? null)
             || !is_int($answer['number'] ?? null)
             || $answer['number'] < 0
-            || preg_match('/^[0-9a-f]{24}\?expires=(\d{10})&$/D', $answer['salt'], $salt) !== 1
+            || preg_match('/^[0-9a-f]{24}\?expires=(\d{10})&source=([0-9a-f]{16})&$/D', $answer['salt'], $salt) !== 1
         ) {
             return PuzzleVerdict::Invalid;
         }
 
-        if (!hash_equals($this->sign($answer['challenge'], $sourceHash), $answer['signature'])
+        if (!hash_equals($this->sign($answer['challenge']), $answer['signature'])
             || !hash_equals($answer['challenge'], hash('sha256', $answer['salt'] . $answer['number']))
         ) {
             return PuzzleVerdict::Invalid;
         }
 
+        // From here on it is a puzzle of ours, solved.
+        if (!hash_equals($this->sourceMark($sourceHash), $salt[2])) {
+            return PuzzleVerdict::Elsewhere;
+        }
         $expiresAt = (int) $salt[1];
         if ($expiresAt <= $now->getTimestamp()) {
             return PuzzleVerdict::Expired;
@@ -112,8 +118,15 @@ final class ProofOfWork
         }
     }
 
-    private function sign(string $challenge, string $sourceHash): string
+    /** The challenge is a hash of the whole salt: signing it signs the expiry and the source too. */
+    private function sign(string $challenge): string
     {
-        return $this->encryption->blindIndex($challenge . '|' . $sourceHash, self::PURPOSE);
+        return $this->encryption->blindIndex($challenge, self::PURPOSE);
+    }
+
+    /** Never the source's own index: this one is shown to the browser. */
+    private function sourceMark(string $sourceHash): string
+    {
+        return substr($this->encryption->blindIndex($sourceHash, 'firewall_puzzle_source'), 0, 16);
     }
 }

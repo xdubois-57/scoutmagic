@@ -14,8 +14,10 @@ enum PuzzleVerdict
     case Valid;
     /** Genuine and solved, but too late: a tab left open, not a robot. */
     case Expired;
-    /** Forged, issued to another source, or not solved. */
+    /** Genuine and solved, but issued to another source: a phone that changed network. */
+    case Elsewhere;
+    /** Forged, or not solved. */
     case Invalid;
-    /** Solved, and spent before. */
+    /** Solved, and spent before: a page reloaded, a button pressed twice. */
     case Reused;
 }
