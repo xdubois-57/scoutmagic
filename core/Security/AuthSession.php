@@ -30,8 +30,13 @@ class AuthSession
      * drift apart: refreshIssuedAt() moves the revocation stamp without
      * moving this one.
      */
-    public static function login(int $userAccountId, string $email, string $role, ?string $generation = null): void
-    {
+    public static function login(
+        int $userAccountId,
+        string $email,
+        string $role,
+        ?string $generation = null,
+        ?int $credentialsReadAt = null
+    ): void {
         SessionStore::ensureWritable();
         session_regenerate_id(true);
 
@@ -40,7 +45,11 @@ class AuthSession
             'user_account_id' => $userAccountId,
             'email' => $email,
             'role' => $role,
-            'issued_at' => $now,
+            // The date revocation is judged on. A password login gives the
+            // time it READ the password, not the time it finished checking
+            // it: a reset committing in between must still end this session
+            // (issue #2099).
+            'issued_at' => $credentialsReadAt ?? $now,
             'authenticated_at' => $now,
             'generation' => $generation,
         ]);
@@ -162,7 +171,7 @@ class AuthSession
      * checked a secret — the current password — says so itself with
      * markAuthenticatedNow().
      *
-     * **$at is the time of the write that authorises the refresh, never the
+     * **$at is the stamp of the write that authorises the refresh, never the
      * time the refresh happens to run.** Between the write and this call
      * another request may have signed everywhere out; re-issuing at « now »
      * would date the session after that revocation and revive it. Re-issued at
