@@ -22,6 +22,7 @@ use Core\Privacy\Request\PrivacyRequest;
 use Core\Privacy\Request\PrivacyRequestRepository;
 use Core\Privacy\Statistics\ErasedMemberStatisticsRepository;
 use Core\Scheduler\TaskContext;
+use Core\Service\DateInput;
 
 /**
  * One pass of the retention purge (decisions D1, D2, D7): what the
@@ -40,7 +41,9 @@ use Core\Scheduler\TaskContext;
  * 3. **Nobody is erased by the duration until a superadmin confirmed it**
  *    on the preview page ({@see FormerMemberRetention::isConfirmedFor()}).
  * 4. Then at most {@see BATCH} former members, then at most as many unused
- *    accounts — each one its own erasure, its own transaction, in which
+ *    accounts — those a module keeps by an activity of theirs left alone
+ *    (a registration request in progress or received since the cutoff,
+ *    issue #2103, {@see \Core\Privacy\RetentionActivity}) — each one its own erasure, its own transaction, in which
  *    its eligibility is checked again under the erasure's locks (a sign-in,
  *    a superadmin role, a scout year imported since the selection keeps
  *    it). One that is refused is journaled by the engine and skipped; the
@@ -142,10 +145,16 @@ class RetentionPurge
                 $batch,
                 $memberCursor
             );
+            $since = DateInput::requireFromStorage($cutoff . ' 00:00:00', 'retention cutoff');
             foreach ($members as $memberId) {
-                $stillEligible = fn(): bool => $this->retention->isFormerMember($memberId, $cutoff);
-                $this->eraseOne($this->resolver->forMember($memberId), $now, $stillEligible) ? $erased++ : $skipped++;
                 $memberCursor = $memberId;
+                $subject = $this->resolver->forMember($memberId);
+                if ($subject !== null && $this->isActive($subject, $since)) {
+                    continue;
+                }
+                $stillEligible = fn(): bool => $this->retention->isFormerMember($memberId, $cutoff)
+                    && ($subject === null || !$this->isActive($subject, $since));
+                $this->eraseOne($subject, $now, $stillEligible) ? $erased++ : $skipped++;
             }
             $accounts = FormerMemberRetention::fromCursor(
                 fn(int $limit, int $after, int $upTo): array
@@ -154,17 +163,21 @@ class RetentionPurge
                 $accountCursor
             );
             foreach ($accounts as $accountId) {
-                $stillEligible = fn(): bool => $this->retention->isUnusedAccount($accountId, $cutoff);
-                $this->eraseOne($this->resolver->forUserAccount($accountId), $now, $stillEligible)
-                    ? $erased++
-                    : $skipped++;
                 $accountCursor = $accountId;
+                $subject = $this->resolver->forUserAccount($accountId);
+                if ($subject !== null && $this->isActive($subject, $since)) {
+                    continue;
+                }
+                $stillEligible = fn(): bool => $this->retention->isUnusedAccount($accountId, $cutoff)
+                    && ($subject === null || !$this->isActive($subject, $since));
+                $this->eraseOne($subject, $now, $stillEligible) ? $erased++ : $skipped++;
             }
             // More than a batch, or a refusal that the next pass may not
             // meet: come back soon. A subject refused every time stays
-            // counted, and the journal says why each time.
-            $left = $this->retention->counts($cutoff);
-            $remaining = $left['members'] + count($this->retention->unusedAccounts($cutoff, $batch + 1));
+            // counted, and the journal says why each time. One a module
+            // keeps is not counted: it is not waiting for this task, and
+            // would bring it back every hour for as long as it is kept.
+            $remaining = $this->countErasable($cutoff, $since, $batch + 1);
         }
         $this->retention->saveCursor($memberCursor, $accountCursor, $replayMemberCursor, $replayAccountCursor);
         // The replay's backlog too — a restore from an old backup can bring
@@ -209,6 +222,7 @@ class RetentionPurge
      *     rows_to_anonymise: int,
      *     rows_kept: int,
      *     to_check_by_hand: int,
+     *     kept_by_activity: int,
      *     incomplete: bool
      * }
      */
@@ -233,8 +247,16 @@ class RetentionPurge
         foreach ($this->retention->unusedAccounts($cutoff, self::BATCH) as $accountId) {
             $subjects[] = $this->resolver->forUserAccount($accountId);
         }
+        $since = DateInput::requireFromStorage($cutoff . ' 00:00:00', 'retention cutoff');
+        $kept = 0;
         foreach ($subjects as $subject) {
             if ($subject === null) {
+                continue;
+            }
+            if ($this->isActive($subject, $since)) {
+                // Kept by a module's activity (issue #2103): not erased,
+                // so not in the sample of what would be.
+                $kept++;
                 continue;
             }
             $report = $this->context->privacy()->erasurePreview($subject, $context);
@@ -258,6 +280,7 @@ class RetentionPurge
             'members' => $counts['members'],
             'accounts' => $counts['accounts'],
             ...$totals,
+            'kept_by_activity' => $kept,
             'incomplete' => $incomplete,
         ];
     }
@@ -280,6 +303,36 @@ class RetentionPurge
             $limit,
             $afterId
         );
+    }
+
+    /**
+     * Whether a module keeps $subject by an activity the core's tables do
+     * not show — a registration request in progress or received since the
+     * cutoff (issue #2103, {@see \Core\Privacy\RetentionActivity}).
+     */
+    private function isActive(PrivacySubject $subject, \DateTimeImmutable $since): bool
+    {
+        return $this->context->privacy()->isActiveSince($subject, $since);
+    }
+
+    /**
+     * Former members and unused accounts still to erase, at most $limit of
+     * each, leaving out those a module keeps: a count to tell the task to
+     * come back soon, not a total.
+     */
+    private function countErasable(string $cutoff, \DateTimeImmutable $since, int $limit): int
+    {
+        $count = 0;
+        foreach ($this->retention->formerMembers($cutoff, $limit) as $memberId) {
+            $subject = $this->resolver->forMember($memberId);
+            $count += $subject !== null && $this->isActive($subject, $since) ? 0 : 1;
+        }
+        foreach ($this->retention->unusedAccounts($cutoff, $limit) as $accountId) {
+            $subject = $this->resolver->forUserAccount($accountId);
+            $count += $subject !== null && $this->isActive($subject, $since) ? 0 : 1;
+        }
+
+        return $count;
     }
 
     /** Whether $memberId and every record merged with it are, each, erased records a restore brought back. */

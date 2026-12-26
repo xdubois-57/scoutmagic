@@ -27,6 +27,9 @@
             <li><strong>{{ preview.members }}</strong> ancien(s) membre(s) dont la dernière année scoute s'est terminée avant le {{ preview.cutoff|date_fr }}</li>
             <li><strong>{{ preview.accounts }}</strong> compte(s) d'accès inutilisé(s) depuis cette date, qu'aucune fiche gardée ne porte</li>
         </ul>
+        {% if preview.kept_by_activity > 0 %}
+        <p class="mb-3">Parmi les premières personnes concernées, <strong>{{ preview.kept_by_activity }}</strong> ne seront pas effacées pour l'instant : une activité récente les garde, par exemple une demande d'inscription en cours ou reçue après le {{ preview.cutoff|date_fr }}.</p>
+        {% endif %}
         {% if preview.sampled > 0 %}
         <p class="mb-2">Pour les {{ preview.sampled }} premières personnes, traitées lors de la première exécution :</p>
         <ul class="mb-3">

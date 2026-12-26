@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Covoiturage\Service;
 
+use Core\Privacy\Retention\RetentionSetting;
 use Core\Config\SettingService;
 use Core\Member\MemberProfile;
 use Core\Member\MemberService;
@@ -37,6 +38,8 @@ class CarpoolBoard
 {
     public const RETENTION_SETTING = 'covoiturage_retention_days';
     public const DEFAULT_RETENTION_DAYS = 30;
+    /** Past it a duration reads as this many days: date arithmetic on an absurd number wraps round. */
+    public const MAX_RETENTION_DAYS = 36500;
 
     private const STATUS_LABELS = [
         SeatRequest::PENDING => 'en attente',
@@ -110,13 +113,12 @@ class CarpoolBoard
 
     public function retentionDays(): int
     {
-        $days = (int) $this->settings->get(
-            self::RETENTION_SETTING,
-            'covoiturage',
-            (string) self::DEFAULT_RETENTION_DAYS
-        );
-
-        return max(1, $days);
+        // The duration the purge applies, read the same way (issue #2103).
+        return RetentionSetting::read(
+            $this->settings->get(self::RETENTION_SETTING, 'covoiturage'),
+            self::DEFAULT_RETENTION_DAYS,
+            self::MAX_RETENTION_DAYS
+        )->amount;
     }
 
     /**

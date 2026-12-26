@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Registration\Task;
 
+use Core\Privacy\Retention\RetentionSetting;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -23,9 +24,19 @@ use Modules\Registration\Repository\RegistrationRequestRepository;
  * first-class recurring task (same pattern as Core\Maintenance\Task\
  * AutoBackupHandler), bootstrapped once from public/index.php AND
  * public/cron.php (ARCHITECTURE.md §8.17/§8.20).
+ *
+ * The duration is read by {@see RetentionSetting} (issue #2103): a value
+ * that is not a whole number of years of at least one purges with the
+ * default and says so in the journal, never with a cast — `0.5` read as
+ * 0, or `-1` as a cutoff in the future, deleted every closed request.
  */
 class PurgeRegistrationRequestsHandler implements TaskHandlerInterface
 {
+    public const SETTING_KEY = 'registration_purge_retention_years';
+    public const DEFAULT_YEARS = 2;
+    /** A cutoff further back selects nothing anyway; date arithmetic past it wraps round. */
+    public const MAX_YEARS = 200;
+
     private const REFERENCE = 'daily';
     private const INTERVAL_SECONDS = 86400;
 
@@ -37,7 +48,23 @@ class PurgeRegistrationRequestsHandler implements TaskHandlerInterface
         $pdo = $context->connection->getPdo();
         $repository = new RegistrationRequestRepository($pdo, $context->encryption);
 
-        $years = (int) ($context->settings->get('registration_purge_retention_years', 'registration') ?: 2);
+        $setting = RetentionSetting::read(
+            $context->settings->get(self::SETTING_KEY, 'registration'),
+            self::DEFAULT_YEARS,
+            self::MAX_YEARS
+        );
+        $years = $setting->amount;
+        if ($setting->invalid) {
+            $context->journal->log(
+                'registration',
+                'registration_purge_setting_invalid',
+                'warning',
+                'Suppression des demandes d\'inscription clôturées : la durée réglée n\'est pas un nombre entier '
+                    . 'd\'années supérieur ou égal à 1. La suppression applique ' . self::DEFAULT_YEARS . ' ans. '
+                    . 'Corrigez le réglage « Suppression définitive (années) » du module Inscriptions.',
+                ['fallback_years' => self::DEFAULT_YEARS]
+            );
+        }
         $cutoff = (new \DateTimeImmutable())->modify("-{$years} years");
 
         $ids = $repository->findFinalIdsOlderThan($cutoff);

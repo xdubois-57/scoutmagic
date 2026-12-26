@@ -84,6 +84,72 @@ class PurgeRegistrationRequestsHandlerTest extends TestCase
         $this->assertNull($this->requestRepository->findById($id));
     }
 
+    /** @return iterable<string, array{string}> */
+    public static function invalidDurations(): iterable
+    {
+        yield 'zero' => ['0'];
+        yield 'half a year' => ['0.5'];
+        yield 'negative' => ['-1'];
+        yield 'a word' => ['deux'];
+    }
+
+    /**
+     * Issue #2103: a value that is not a whole number of years of at least
+     * one is never cast — `0.5` read as 0, `-1` as a cutoff in the future,
+     * deleted every closed request. The default applies, and the journal
+     * says which setting to correct.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidDurations')]
+    public function testAnInvalidDurationPurgesWithTheDefaultAndSaysSo(string $value): void
+    {
+        $recent = $this->createRequest('refused', new \DateTimeImmutable('-1 year'), 'Recent');
+        $today = $this->createRequest('withdrawn', new \DateTimeImmutable(), 'Today');
+        $old = $this->createRequest('refused', new \DateTimeImmutable('-3 years'), 'Old');
+        $this->pdo->prepare("UPDATE settings SET setting_value = ? WHERE setting_key = 'registration_purge_retention_years'")
+            ->execute([$value]);
+
+        (new PurgeRegistrationRequestsHandler())->handle([], $this->contextWithFreshSettings());
+
+        $this->assertNotNull($this->requestRepository->findById($recent), 'Within the default two years.');
+        $this->assertNotNull($this->requestRepository->findById($today));
+        $this->assertNull($this->requestRepository->findById($old), 'Past the default: purged as usual.');
+        $warning = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'registration_purge_setting_invalid'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $warning);
+        $this->assertSame('warning', $warning[0]['level']);
+        $this->assertSame(['fallback_years' => 2], json_decode((string) $warning[0]['context'], true));
+    }
+
+    public function testAValidDurationIsAppliedWithoutAWarning(): void
+    {
+        $twoYearsAgo = $this->createRequest('refused', new \DateTimeImmutable('-2 years -1 day'), 'Two');
+        $this->pdo->prepare("UPDATE settings SET setting_value = '3' WHERE setting_key = 'registration_purge_retention_years'")
+            ->execute();
+
+        (new PurgeRegistrationRequestsHandler())->handle([], $this->contextWithFreshSettings());
+
+        $this->assertNotNull($this->requestRepository->findById($twoYearsAgo), 'Three years apply.');
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'registration_purge_setting_invalid'"
+        )->fetchColumn());
+    }
+
+    private function contextWithFreshSettings(): TaskContext
+    {
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+
+        return new TaskContext(
+            Connection::withPdo($this->pdo),
+            $encryption,
+            $this->createStub(MailService::class),
+            new JournalService(new JournalRepository($this->pdo)),
+            new SettingService(new SettingRepository($this->pdo)),
+            new UserAccountRepository($this->pdo, $encryption),
+            sys_get_temp_dir()
+        );
+    }
+
     public function testKeepsFinalRequestsWithinRetention(): void
     {
         $id = $this->createRequest('refused', new \DateTimeImmutable('-1 year'));

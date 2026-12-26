@@ -11,11 +11,19 @@ namespace Tests\Modules\Registration\Privacy;
 use Core\Member\NameDobKey;
 use Core\Privacy\CoreProvider\CorePersonalDataProvider;
 use Core\Privacy\CoreProvider\CorePersonalDataRepository;
+use Core\Privacy\PersonalDataBlock;
+use Core\Privacy\PersonalDataExport;
 use Core\Privacy\PrivacySubject;
+use Core\Privacy\PrivacySubjectRepository;
+use Core\Privacy\PrivacySubjectResolver;
 use Modules\Registration\Privacy\RegistrationPersonalDataProvider;
 use Modules\Registration\Privacy\RegistrationProcessingDeclarations;
 use Modules\Registration\Repository\RegistrationPrivacyRepository;
+use Modules\Registration\Repository\RegistrationRequest;
 use Modules\Registration\Repository\RegistrationRequestRepository;
+use Modules\Registration\Repository\RegistrationSecondaryEmail;
+use Modules\Registration\Repository\RegistrationSecondaryEmailRepository;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Support\Privacy\ModulePrivacyTestCase;
 
@@ -144,6 +152,186 @@ final class RegistrationPrivacyTest extends ModulePrivacyTestCase
 
         $this->assertSame(1, $this->countWhere('registration_requests', 'id = ?', [$hugosRequest]), 'The brother keeps his request.');
         $this->assertSame(0, $this->countWhere('registration_requests', 'id IN (?, ?)', [$leasRequest, $neverAMember]));
+    }
+
+    /**
+     * Issue #2103: a follow-up address the family typed and nobody ever
+     * confirmed, or one deactivated since, is nobody the family's request
+     * concerns. Its copy holds the address and nothing of the request, and
+     * its erasure removes the address alone.
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function unconfirmedStatuses(): iterable
+    {
+        yield 'never confirmed' => [RegistrationSecondaryEmail::STATUS_PENDING];
+        yield 'deactivated' => [RegistrationSecondaryEmail::STATUS_INACTIVE];
+    }
+
+    #[DataProvider('unconfirmedStatuses')]
+    public function testAnUnconfirmedFollowUpAddressGetsNothingOfTheRequestAndErasesOnlyItself(string $status): void
+    {
+        $familyB = $this->request('Martin', 'Tom', '2016-02-03', 'famille-b@example.org');
+        $address = $this->followUp($familyB, 'inconnu@example.org', $status);
+        $subject = new PrivacySubject([], [], ['inconnu@example.org']);
+        $provider = new RegistrationPersonalDataProvider($this->context);
+
+        $export = $provider->export($subject);
+        $this->assertNotContains('Demandes d\'inscription', self::titles($export));
+        $unconfirmed = self::block($export, 'Adresses de suivi non confirmées sur la demande d\'une autre famille');
+        $this->assertCount(1, $unconfirmed->records);
+        $copy = (string) json_encode($export->blocks, JSON_UNESCAPED_UNICODE);
+        foreach (['Tom', 'Martin', '2016-02-03', 'famille-b@example.org', 'Rue du Bois', '0470'] as $ofFamilyB) {
+            $this->assertStringNotContainsString($ofFamilyB, $copy, 'Nothing of the other family\'s request.');
+        }
+
+        $preview = $provider->erasurePreview($subject, self::erasureContext());
+        $this->assertSame(0, self::lineCount($preview, 'registration_requests'));
+        $this->assertSame(1, self::lineCount($preview, 'follow_up_addresses'));
+
+        $result = $this->eraseAsPreviewed($provider, $subject);
+
+        $this->assertSame(1, $result->deleted);
+        $this->assertSame(1, $this->countWhere('registration_requests', 'id = ?', [$familyB]), 'The request stays.');
+        $this->assertSame(0, $this->countWhere('registration_secondary_emails', 'id = ?', [$address]));
+    }
+
+    /**
+     * Issue #2103: a confirmed follow-up address is a party to the
+     * request. Its copy holds it, under a heading that says it is another
+     * family's, and its erasure removes the address alone.
+     */
+    public function testAConfirmedFollowUpAddressSeesTheRequestAsAnotherFamilysAndErasesOnlyItself(): void
+    {
+        $familyB = $this->request('Martin', 'Tom', '2016-02-03', 'famille-b@example.org');
+        $address = $this->followUp($familyB, 'autre-parent@example.org', RegistrationSecondaryEmail::STATUS_VALID);
+        $kept = $this->followUp($familyB, 'grand-pere@example.org', RegistrationSecondaryEmail::STATUS_VALID);
+        $subject = new PrivacySubject([], [], ['autre-parent@example.org']);
+        $provider = new RegistrationPersonalDataProvider($this->context);
+
+        $export = $provider->export($subject);
+        $this->assertNotContains('Demandes d\'inscription', self::titles($export), 'Not under the person\'s own.');
+        $followed = self::block($export, 'Demandes d\'inscription d\'une autre famille dont vous êtes l\'adresse de suivi');
+        $this->assertSame(['Tom Martin'], array_column($followed->records, 'Enfant'));
+
+        $preview = $provider->erasurePreview($subject, self::erasureContext());
+        $this->assertSame(0, self::lineCount($preview, 'registration_requests'));
+        $this->assertSame(1, self::lineCount($preview, 'follow_up_addresses'));
+
+        $this->eraseAsPreviewed($provider, $subject);
+
+        $this->assertSame(1, $this->countWhere('registration_requests', 'id = ?', [$familyB]), 'The family keeps it.');
+        $this->assertSame(0, $this->countWhere('registration_secondary_emails', 'id = ?', [$address]));
+        $this->assertSame(1, $this->countWhere('registration_secondary_emails', 'id = ?', [$kept]), 'Only theirs.');
+    }
+
+    /** A follow-up address on the person's own request goes with the request, and is not counted twice. */
+    public function testAFollowUpAddressOnTheirOwnRequestGoesWithIt(): void
+    {
+        $own = $this->request('Dupont', 'Zoé', '2019-01-01', 'parent@example.org');
+        $this->followUp($own, 'parent@example.org', RegistrationSecondaryEmail::STATUS_VALID);
+        $subject = new PrivacySubject([], [], ['parent@example.org']);
+        $provider = new RegistrationPersonalDataProvider($this->context);
+
+        $preview = $provider->erasurePreview($subject, self::erasureContext());
+        $this->assertSame(1, self::lineCount($preview, 'registration_requests'));
+        $this->assertSame(0, self::lineCount($preview, 'follow_up_addresses'));
+        $this->assertSame(1, $this->eraseAsPreviewed($provider, $subject)->deleted);
+        $this->assertSame(0, $this->countWhere('registration_requests', 'id = ?', [$own]));
+    }
+
+    /**
+     * An erasure asked for a former member takes the requests about them
+     * alone — linked to their record, or with their name and birth date —
+     * never a sibling's request sent from the family address (the
+     * maintainer's question of 26 December 2026 on #2103). The subject is
+     * built the way a request builds it: the record, without any address.
+     */
+    public function testAFormerMembersErasureLeavesTheRequestsFiledFromTheFamilyAddressForSomeoneElse(): void
+    {
+        $lea = $this->member('DESK-1');
+        $this->pdo->prepare('UPDATE member_years SET birth_date_encrypted = ?, email_blind_index = ? WHERE member_id = ?')
+            ->execute([
+                $this->encryption->encrypt('2015-03-04', 'member_years.birth_date'),
+                $this->encryption->blindIndex('famille@example.org', 'email'),
+                $lea,
+            ]);
+        $linked = $this->request('Dupont', 'Léa', '2015-03-04', 'autre@example.org');
+        $this->pdo->prepare('UPDATE registration_requests SET linked_member_id = ? WHERE id = ?')->execute([$lea, $linked]);
+        $sameChild = $this->request('Dupont', 'Léa', '2015-03-04', 'grand-mere@example.org');
+        $sibling = $this->request('Dupont', 'Zoé', '2019-01-01', 'famille@example.org');
+        $subject = (new PrivacySubjectResolver(new PrivacySubjectRepository($this->pdo, $this->encryption)))->forMember($lea);
+        $this->assertNotNull($subject);
+        $this->assertSame([], $subject->emailAddresses(), 'A member subject carries no address.');
+        $provider = new RegistrationPersonalDataProvider($this->context);
+
+        $this->assertSame(2, self::lineCount($provider->erasurePreview($subject, self::erasureContext()), 'registration_requests'));
+        $this->eraseAsPreviewed($provider, $subject);
+
+        $this->assertSame(0, $this->countWhere('registration_requests', 'id IN (?, ?)', [$linked, $sameChild]));
+        $this->assertSame(1, $this->countWhere('registration_requests', 'id = ?', [$sibling]), 'Zoé\'s request stays.');
+    }
+
+    /**
+     * Issue #2103: what keeps a person out of the retention purge — a
+     * request of theirs in progress, whatever its age, or a closed one
+     * received since the cutoff (maintainer's decisions of 26 December 2026).
+     */
+    public function testARequestInProgressOrReceivedSinceTheCutoffIsActivity(): void
+    {
+        $provider = new RegistrationPersonalDataProvider($this->context);
+        $since = new \DateTimeImmutable('2026-01-01 00:00:00');
+        $subject = new PrivacySubject([], [], ['parent@example.org']);
+
+        $pending = $this->request('Dupont', 'Zoé', '2019-01-01', 'parent@example.org');
+        $this->receivedAndClosed($pending, '2015-05-05 10:00:00', null);
+        $this->assertTrue($provider->isActiveSince($subject, $since), 'In progress, however old.');
+
+        $this->receivedAndClosed($pending, '2026-03-01 10:00:00', RegistrationRequest::STATUS_REFUSED);
+        $this->assertTrue($provider->isActiveSince($subject, $since), 'Closed, but received since the cutoff.');
+
+        $this->receivedAndClosed($pending, '2025-12-31 23:00:00', RegistrationRequest::STATUS_ENCODED);
+        $this->assertFalse($provider->isActiveSince($subject, $since), 'Closed and received before the cutoff.');
+
+        $familyB = $this->request('Martin', 'Tom', '2016-02-03', 'famille-b@example.org');
+        $address = $this->followUp($familyB, 'parent@example.org', RegistrationSecondaryEmail::STATUS_PENDING);
+        $this->assertFalse($provider->isActiveSince($subject, $since), 'An address nobody confirmed is nobody\'s activity.');
+        $this->pdo->prepare("UPDATE registration_secondary_emails SET status = 'valid' WHERE id = ?")->execute([$address]);
+        $this->assertTrue($provider->isActiveSince($subject, $since), 'A confirmed follow-up address follows it.');
+
+        $lea = $this->member('DESK-1');
+        $linked = $this->request('Dupont', 'Léa', '2015-03-04', 'autre@example.org');
+        $this->pdo->prepare('UPDATE registration_requests SET linked_member_id = ? WHERE id = ?')->execute([$lea, $linked]);
+        $this->assertTrue($provider->isActiveSince(new PrivacySubject([$lea], [], []), $since), 'By the record.');
+        $byName = new PrivacySubject([999999], [], [], [NameDobKey::normalize('Dupont', 'Léa', '2015-03-04')]);
+        $this->assertTrue($provider->isActiveSince($byName, $since), 'By the name and birth date.');
+        $this->assertFalse($provider->isActiveSince(new PrivacySubject([], [], ['personne@example.org']), $since));
+    }
+
+    /** @return list<string> */
+    private static function titles(PersonalDataExport $export): array
+    {
+        return array_map(static fn(PersonalDataBlock $block): string => $block->title, $export->blocks);
+    }
+
+    private function followUp(int $requestId, string $email, string $status): int
+    {
+        $id = (new RegistrationSecondaryEmailRepository($this->pdo, $this->encryption))
+            ->createImported($requestId, $email, RegistrationSecondaryEmail::STATUS_PENDING);
+        $this->pdo->prepare('UPDATE registration_secondary_emails SET status = ? WHERE id = ?')->execute([$status, $id]);
+
+        return $id;
+    }
+
+    private function receivedAndClosed(int $requestId, string $receivedAt, ?string $finalStatus): void
+    {
+        $this->pdo->prepare('UPDATE registration_requests SET received_at = ?, status = ?, final_at = ? WHERE id = ?')
+            ->execute([
+                $receivedAt,
+                $finalStatus ?? RegistrationRequest::STATUS_PENDING,
+                $finalStatus === null ? null : $receivedAt,
+                $requestId,
+            ]);
     }
 
     /** @param list<int> $siblings */

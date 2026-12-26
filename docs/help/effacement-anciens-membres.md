@@ -25,6 +25,8 @@ La durée se règle dans **Paramètres**, « Conservation des anciens
 membres (années) ». Elle vaut 5 ans par défaut ; une valeur illisible
 revient à 5 ans, et le journal le signale.
 
+Une **demande d'inscription** en cours ou récente garde sa personne.
+
 ## Rien ne part avant votre confirmation
 
 La première fois, la page « Effacement des anciens membres » montre ce

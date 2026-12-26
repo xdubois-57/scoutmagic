@@ -126,6 +126,30 @@ final class PrivacyOrchestrator
         return array_values(array_unique($cited));
     }
 
+    /**
+     * Whether a module records an activity of $subject, still in progress
+     * or since $since, that keeps them out of the retention purge
+     * ({@see RetentionActivity}, issue #2103). A module that cannot answer
+     * keeps them: the doubt is resolved by not erasing, never by erasing.
+     */
+    public function isActiveSince(PrivacySubject $subject, \DateTimeImmutable $since): bool
+    {
+        foreach ($this->registry->dataProviders() as $provider) {
+            if (!$provider instanceof RetentionActivity) {
+                continue;
+            }
+            try {
+                if ($provider->isActiveSince($subject, $since)) {
+                    return true;
+                }
+            } catch (\Throwable) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function export(PrivacySubject $subject): PersonalDataReport
     {
         self::assertSubject($subject);

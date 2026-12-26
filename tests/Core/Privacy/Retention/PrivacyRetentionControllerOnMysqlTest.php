@@ -98,6 +98,29 @@ final class PrivacyRetentionControllerOnMysqlTest extends ModulePrivacyTestCase
         $this->assertSame(1, $this->countWhere('event_log', "event_type = 'privacy_erasure_previewed' AND level = 'info'"));
     }
 
+    /**
+     * Issue #2103: the people a module keeps by their activity (a
+     * registration request in progress) are said, as a number.
+     */
+    public function testThePreviewSaysHowManyPeopleAnActivityKeeps(): void
+    {
+        $preview = [
+            'years' => 5, 'cutoff' => '2021-08-31', 'members' => 3, 'accounts' => 1, 'sampled' => 0,
+            'rows_to_delete' => 0, 'rows_to_anonymise' => 0, 'rows_kept' => 0, 'to_check_by_hand' => 0,
+            'incomplete' => false,
+        ];
+        $render = fn (int $kept): string => TestTwig::create()->render('config/rgpd_purge.html.twig', [
+            'preview' => [...$preview, 'kept_by_activity' => $kept],
+            'confirmed_years' => null,
+            'is_confirmed' => false,
+            'batch' => 50,
+        ]);
+
+        $this->assertStringContainsString('<strong>2</strong> ne seront pas effacées pour l\'instant', $render(2));
+        $this->assertStringContainsString('demande d\'inscription en cours', $render(2));
+        $this->assertStringNotContainsString('ne seront pas effacées', $render(0));
+    }
+
     public function testTheConfirmationStoresTheDurationShownAndRefusesAnother(): void
     {
         $this->controller->confirm($this->form(['years' => '7']), []);
