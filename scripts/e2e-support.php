@@ -2576,9 +2576,9 @@ function e2eSeedSharedAddressSiblings(string $instanceDir, string $stamp): array
         $accounts->updateProfile($account->id, 'Parent', 'Jungle');
 
         $pdo->commit();
-        // The scenario signs in right after this: let the second the password
+        // The scenario signs in right after this: let the seconds the password
         // was stamped in go by (issue #2099).
-        sleep(1);
+        sleep(2);
     } catch (Throwable $e) {
         $pdo->rollBack();
         throw $e;
@@ -2676,9 +2676,9 @@ function e2eSeedIncompleteProfileAccount(string $instanceDir, string $stamp): ar
         $accounts->updatePasswordHash($account->id, password_hash($password, PASSWORD_DEFAULT));
 
         $pdo->commit();
-        // The scenario signs in right after this: let the second the password
+        // The scenario signs in right after this: let the seconds the password
         // was stamped in go by (issue #2099).
-        sleep(1);
+        sleep(2);
     } catch (Throwable $e) {
         $pdo->rollBack();
         throw $e;

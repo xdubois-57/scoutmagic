@@ -101,10 +101,11 @@ async function completeReset(page, link, newPassword) {
     await page.waitForURL('**/login', { waitUntil: 'domcontentloaded' });
     await expect(page.getByText('Votre mot de passe a été réinitialisé.', { exact: false })).toBeVisible();
 
-    // A reset ends every session opened up to the second after it was written
-    // (issue #2099), and the scenario can sign in that fast: wait for the clock to be past the second the confirmation was read in.
+    // A reset ends every session opened before the second second after it was
+    // written (issue #2099), and the scenario can sign in that fast: wait for
+    // the clock to be two seconds past the one the confirmation was read in.
     const resetSecond = Math.floor(Date.now() / 1000);
-    await expect.poll(() => Math.floor(Date.now() / 1000)).toBeGreaterThan(resetSecond);
+    await expect.poll(() => Math.floor(Date.now() / 1000)).toBeGreaterThan(resetSecond + 1);
 }
 
 /**

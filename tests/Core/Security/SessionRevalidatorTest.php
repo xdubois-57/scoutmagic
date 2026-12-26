@@ -508,14 +508,14 @@ class SessionRevalidatorTest extends TestCase
         $this->userRepo->deactivate($account->id);
         $this->userRepo->reactivate($account->id);
 
-        // From the next second on: the one of the stamp is revoked with what
-        // came before it (issue #2099).
+        // From the stamp on: what was issued before it stays revoked
+        // (issue #2099).
         AuthSession::login(
             $account->id,
             $account->email,
             'superadmin',
             \Tests\SessionGenerationFixture::forPdo($this->pdo)->current(),
-            time() + 1
+            time() + 2
         );
 
         $this->assertTrue($this->revalidator->revalidate(fn(): AuthorizationYears => $this->authorizationYears()));

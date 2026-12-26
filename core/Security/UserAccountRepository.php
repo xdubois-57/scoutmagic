@@ -18,7 +18,7 @@ class UserAccountRepository
      * expression taking the new stamp twice. **A revocation stamp never moves
      * back**: an account's stamp is the latest of every revocation written for
      * it, so a write dated earlier cannot lower a stamp that a « Déconnecter
-     * partout » dated further ahead (see signOutStamp()), and with it let a
+     * partout » dated further ahead (see endingStamp()), and with it let a
      * session that stamp had revoked read as valid again (review of #1374).
      * Portable CASE, not GREATEST(): SQLite has no such function.
      */
@@ -539,12 +539,13 @@ class UserAccountRepository
      * comparable to the PHP-side login timestamp held in the session, and
      * so it works identically on the SQLite test database (same convention
      * as Core\Security\MagicLinkRepository). The stamp itself is
-     * credentialStamp(); password_changed_at is the time shown on the page.
+     * endingStamp() — this write keeps no session; password_changed_at is the
+     * time shown on the page.
      */
     public function updatePasswordHash(int $id, string $passwordHash): void
     {
         $now = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
-        $stamp = self::credentialStamp()->format('Y-m-d H:i:s');
+        $stamp = self::endingStamp();
         $stmt = $this->pdo->prepare(
             'UPDATE user_accounts SET password_hash = ?, password_changed_at = ?, sessions_valid_from = '
                 . self::LATEST_STAMP . ' WHERE id = ?'
@@ -569,7 +570,7 @@ class UserAccountRepository
      * write is refused.
      *
      * @param int|null $sessionIssuedAt AuthSession::getIssuedAt()
-     * @return int|null the stamp of the write (credentialStamp()) — the one
+     * @return int|null the stamp of the write (keepingTabStamp()) — the one
      *         the writing session must be re-issued AT, never later (see
      *         AuthSession::refreshIssuedAt()) — or null when the password was
      *         not written
@@ -581,7 +582,7 @@ class UserAccountRepository
         }
 
         $now = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
-        $stampedAt = self::credentialStamp();
+        $stampedAt = self::keepingTabStamp();
         $stamp = $stampedAt->format('Y-m-d H:i:s');
         $issuedAt = (new \DateTimeImmutable('@' . $sessionIssuedAt))
             ->setTimezone(new \DateTimeZone(date_default_timezone_get()))
@@ -598,7 +599,7 @@ class UserAccountRepository
 
     /**
      * Withdraw an account's access: is_active goes to false AND
-     * sessions_valid_from is stamped (credentialStamp()), in one write.
+     * sessions_valid_from is stamped (endingStamp()), in one write.
      *
      * The flag alone would only close the door for the NEXT login. A
      * session already open carries a 30-day cookie and would keep working
@@ -618,7 +619,7 @@ class UserAccountRepository
      */
     public function deactivate(int $id): void
     {
-        $stamp = self::credentialStamp()->format('Y-m-d H:i:s');
+        $stamp = self::endingStamp();
         $stmt = $this->pdo->prepare(
             'UPDATE user_accounts SET is_active = 0, sessions_valid_from = ' . self::LATEST_STAMP . ' WHERE id = ?'
         );
@@ -634,7 +635,7 @@ class UserAccountRepository
      */
     public function revokeSessions(int $id): void
     {
-        $stamp = self::signOutStamp();
+        $stamp = self::endingStamp();
         $stmt = $this->pdo->prepare(
             'UPDATE user_accounts SET sessions_valid_from = ' . self::LATEST_STAMP . ' WHERE id = ?'
         );
@@ -642,36 +643,33 @@ class UserAccountRepository
     }
 
     /**
-     * The stamp of a write that changes the credentials, or the access,
-     * behind the sessions already open — a password set, changed or reset,
-     * a deactivation: the NEXT second, not this one (issue #2099).
+     * The stamp of the one write that keeps a session: a password change from
+     * « Mon compte », whose tab is re-issued AT it. The NEXT second, not this
+     * one (issue #2099).
      *
      * SessionRevalidator reads a session as revoked only when it was issued
      * strictly BEFORE the stamp, and both have the resolution of a second:
-     * stamped « now », a session opened with the old password in the very
-     * second of a reset survived it. Dated one second ahead, it ends every
-     * session issued up to and including that second. It also ends a sign-in
-     * made with the NEW password in the rest of that second — a password
-     * manager that submits by itself can be that quick; signing in once more
-     * works.
+     * stamped « now », a session opened in the very second of the write
+     * survived it.
      */
-    private static function credentialStamp(): \DateTimeImmutable
+    private static function keepingTabStamp(): \DateTimeImmutable
     {
         return new \DateTimeImmutable('+1 second');
     }
 
     /**
-     * The stamp of a « Déconnecter partout »: one second further than
-     * credentialStamp().
+     * The stamp of a write that ends EVERY session — a password reset or
+     * removal, a deactivation, « Déconnecter partout »: one second further
+     * than keepingTabStamp().
      *
-     * A password change re-issues its own tab AT its stamp. A sign-out
-     * everywhere in the same second must still end that tab (review of
-     * #1374), so it has to be dated strictly later. What it can catch beyond
-     * the sessions it is meant for are those opened in the next two seconds,
-     * which after a sign-out everywhere means nobody: signing back in goes
-     * through a link sent by e-mail.
+     * A tab that changed the password in the same second was re-issued at
+     * that stamp, so these have to be dated strictly later to end it (review
+     * of #1374 for the sign-out, of #2099 for the reset). What they can catch
+     * beyond the sessions they are meant for are sign-ins made in the next
+     * two seconds — a password manager that submits by itself can be that
+     * quick; signing in once more works.
      */
-    private static function signOutStamp(): string
+    private static function endingStamp(): string
     {
         return (new \DateTimeImmutable('+2 seconds'))->format('Y-m-d H:i:s');
     }
@@ -692,7 +690,7 @@ class UserAccountRepository
      */
     public function clearPassword(int $id): bool
     {
-        $now = self::signOutStamp();
+        $now = self::endingStamp();
         // One conditional statement rather than « read hasPassword(), then
         // clear »: whether a password was there, and its removal, are decided
         // by the same write under the same row lock, so a password written by
