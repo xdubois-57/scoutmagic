@@ -562,15 +562,9 @@ class TransactionRepository
         ?string $extraDetails = null,
         ?string $structuredCommunication = null
     ): ?KnownMovement {
-        $stmt = $this->pdo->prepare(
-            'SELECT id, transaction_date, amount, fiscal_year_id, fiscal_year_by_hand'
-            . ' FROM finance_transactions'
-            . ' WHERE account_id = ? AND bank_reference = ?'
-        );
-        $stmt->execute([$accountId, $bankReference]);
-        $known = $stmt->fetch(\PDO::FETCH_ASSOC);
-        if ($known !== false) {
-            return self::knownMovement($known);
+        $known = $this->findKnown($accountId, $bankReference);
+        if ($known !== null) {
+            return $known;
         }
 
         $this->create(
@@ -591,6 +585,19 @@ class TransactionRepository
             $structuredCommunication
         );
         return null;
+    }
+
+    /** The movement an account already holds under a bank reference. */
+    public function findKnown(int $accountId, string $bankReference): ?KnownMovement
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT id, transaction_date, amount, fiscal_year_id, fiscal_year_by_hand'
+            . ' FROM finance_transactions WHERE account_id = ? AND bank_reference = ?'
+        );
+        $stmt->execute([$accountId, $bankReference]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        return $row !== false ? self::knownMovement($row) : null;
     }
 
     /**

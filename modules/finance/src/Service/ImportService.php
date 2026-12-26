@@ -25,6 +25,7 @@ use Modules\Finance\Repository\FiscalYear;
 use Modules\Finance\Repository\FiscalYearRepository;
 use Modules\Finance\Repository\StatementImport;
 use Modules\Finance\Repository\StatementImportRepository;
+use Modules\Finance\Repository\KnownMovement;
 use Modules\Finance\Repository\TransactionRepository;
 
 /**
@@ -81,7 +82,9 @@ class ImportService
         private BulkCategorizationService $bulkCategorizationService,
         private ReceivableAllocationService $allocationService,
         private SettingService $settings,
-        private FinanceJournal $journal = new FinanceJournal()
+        private FinanceJournal $journal = new FinanceJournal(),
+        /** The day the re-dating bound is judged from; the real one unless a test fixes it. */
+        private ?\DateTimeImmutable $today = null
     ) {
     }
 
@@ -165,6 +168,7 @@ class ImportService
 
             $this->assertEveryDateHasAScoutYear($targets, $linesByIban, $unimportedByIban);
             $this->assertEveryDateIsWithinRetention($targets, $linesByIban, $unimportedByIban);
+            $this->assertNoMovementIsMovedTooFarBack($targets, $linesByIban);
 
             /** @var array<string, bool> $firstImports */
             $firstImports = [];
@@ -209,8 +213,9 @@ class ImportService
                     $statementImport,
                     $discrepancy,
                     $unimported,
-                    $redated,
-                    $adjustment
+                    count($redated),
+                    $adjustment,
+                    $redated
                 );
             }
 
@@ -315,10 +320,12 @@ class ImportService
      *
      * @param StatementLine[] $lines
      * @param list<UnimportedLine> $unimported
-     * @return array{0: Account, 1: int, 2: ?float, 3: list<UnimportedLine>, 4: int, 5: ?float}
-     *         the account, its statement import id, its balance discrepancy,
-     *         its lines left out, how many known ones changed date and what
-     *         that moved in the typed opening balance
+     * @return array{
+     *     0: Account, 1: int, 2: ?float, 3: list<UnimportedLine>,
+     *     4: list<array{id: int, from: string, to: string, amount: float}>, 5: ?float
+     * } the account, its statement import id, its balance discrepancy, its
+     *         lines left out, the known ones that changed date and what that
+     *         moved in the typed opening balance
      */
     private function importAccountLines(
         Account $account,
@@ -334,7 +341,7 @@ class ImportService
         $linesNew = 0;
         $linesDuplicate = 0;
         $latestDate = null;
-        /** @var list<array{from: string, to: string, amount: float}> $redated */
+        /** @var list<array{id: int, from: string, to: string, amount: float}> $redated */
         $redated = [];
         $seen = [];
 
@@ -382,11 +389,13 @@ class ImportService
                 if (
                     $known->transactionDate !== $dateStr
                     && !isset($seen[$line->bankReference])
-                    && abs($known->amount - $line->amount) < 0.005
+                    && self::isSamePayment($known, $line)
                 ) {
-                    $from = $this->changeDate($known->id, $dateStr, $fiscalYear);
+                    $from = $this->changeDate($known->id, $line, $fiscalYear);
                     if ($from !== null) {
-                        $redated[] = ['from' => $from, 'to' => $dateStr, 'amount' => $known->amount];
+                        $redated[] = [
+                            'id' => $known->id, 'from' => $from, 'to' => $dateStr, 'amount' => $known->amount,
+                        ];
                     }
                 }
             }
@@ -448,7 +457,7 @@ class ImportService
             $statementImportId,
             $balanceDiscrepancy,
             $unimported,
-            count($redated),
+            $redated,
             $openingAdjustment,
         ];
     }
@@ -462,18 +471,25 @@ class ImportService
      *
      * Decided from the row under its lock: two imports of one corrected
      * file at once would otherwise both move its amount into the balance.
+     * The bound of assertNoMovementIsMovedTooFarBack() is judged again here
+     * for the same reason: the row may have changed since that reading, and
+     * refusing now rolls the whole file back.
      *
      * @return ?string the date it had, null when there was nothing to change
+     * @throws StatementImportRefused
      */
-    private function changeDate(int $id, string $date, FiscalYear $fiscalYear): ?string
+    private function changeDate(int $id, StatementLine $line, FiscalYear $fiscalYear): ?string
     {
+        $date = $line->transactionDate->format('Y-m-d');
         $known = $this->transactionRepository->lockKnown($id);
         if ($known === null || $known->transactionDate === $date) {
             return null;
         }
 
-        $previous = $this->fiscalYearRepository->findForDate($known->transactionDate);
-        $byHand = $known->fiscalYearByHand || ($previous !== null && $previous->id !== $known->fiscalYearId);
+        $byHand = $this->isYearSetByHand($known);
+        if (!$byHand && $this->isMovedTooFarBack($known, $fiscalYear)) {
+            throw self::movedTooFarBack($line, $known->transactionDate);
+        }
 
         $this->transactionRepository->changeDate(
             $known->id,
@@ -485,6 +501,88 @@ class ImportService
         return $known->transactionDate;
     }
 
+    private function isYearSetByHand(KnownMovement $known): bool
+    {
+        $dated = $this->fiscalYearRepository->findForDate($known->transactionDate);
+
+        return $known->fiscalYearByHand || ($dated !== null && $dated->id !== $known->fiscalYearId);
+    }
+
+    private static function isSamePayment(KnownMovement $known, StatementLine $line): bool
+    {
+        return abs($known->amount - $line->amount) < 0.005;
+    }
+
+    /**
+     * A known line takes the file's date and its fiscal year follows it, and
+     * the purge goes by fiscal year: a line re-dated years back would be
+     * deleted while what it settled stays paid (issue #2101). Same bound as
+     * a movement edited by hand (#1533) — never back to a year older than
+     * the previous one, which also keeps it after the receivables it may
+     * settle (#2019). The file is refused whole, before any write.
+     *
+     * Only the lines changeDate() would move are judged: the first of a
+     * reference in the file, the same amount, a year not set by hand.
+     *
+     * @param array<string, Account> $targets
+     * @param array<string, StatementLine[]> $linesByIban
+     * @throws FinanceException
+     */
+    private function assertNoMovementIsMovedTooFarBack(array $targets, array $linesByIban): void
+    {
+        /** @var list<array{StatementLine, string}> $tooFar each line with the date it has now */
+        $tooFar = [];
+        foreach ($targets as $iban => $account) {
+            $seen = [];
+            foreach ($linesByIban[$iban] as $line) {
+                if (isset($seen[$line->bankReference])) {
+                    continue;
+                }
+                $seen[$line->bankReference] = true;
+
+                $known = $this->transactionRepository->findKnown($account->id, $line->bankReference);
+                $date = $line->transactionDate->format('Y-m-d');
+                if ($known === null || !self::isSamePayment($known, $line) || $this->isYearSetByHand($known)) {
+                    continue;
+                }
+                $new = $this->fiscalYearRepository->findForDate($date);
+                \assert($new !== null);
+                if ($this->isMovedTooFarBack($known, $new)) {
+                    $tooFar[] = [$line, $known->transactionDate];
+                }
+            }
+        }
+
+        if ($tooFar === []) {
+            return;
+        }
+
+        throw self::movedTooFarBack($tooFar[0][0], $tooFar[0][1], count($tooFar) - 1);
+    }
+
+    /** Into a fiscal year older than the previous one, and older than the one it is dated in now. */
+    private function isMovedTooFarBack(KnownMovement $known, FiscalYear $new): bool
+    {
+        $floor = ScoutYearService::previousYearStart($this->today ?? new \DateTimeImmutable());
+        $current = $this->fiscalYearRepository->findForDate($known->transactionDate);
+
+        return $new->startDate < $floor && ($current === null || $new->startDate < $current->startDate);
+    }
+
+    private static function movedTooFarBack(StatementLine $line, string $from, int $others = 0): StatementImportRefused
+    {
+        return new StatementImportRefused(
+            'Ce fichier ferait passer le mouvement de ' . number_format($line->amount, 2, ',', ' ')
+            . ' € (référence ' . $line->bankReference . ') du '
+            . DateInput::requireFromStorage($from, 'movement date')->format('d/m/Y') . ' au '
+            . $line->transactionDate->format('d/m/Y')
+            . ($others > 0 ? " (et {$others} autre(s) ligne(s) de la même façon)" : '')
+            . ' : un mouvement déjà importé ne recule pas avant l\'exercice précédent.'
+            . ' Aucun mouvement n\'a été importé. Vérifiez la date dans le fichier.',
+            StatementImportRefused::REASON_DATE_MOVED_TOO_FAR_BACK
+        );
+    }
+
     /**
      * A balance is the closest checkpoint plus what is dated after it, so a
      * movement whose date crosses the balance typed at the first import
@@ -494,7 +592,7 @@ class ImportService
      * the bank's own and never moves: a date crossing one changes today's
      * balance, which was wrong by that amount.
      *
-     * @param list<array{from: string, to: string, amount: float}> $redated
+     * @param list<array{id: int, from: string, to: string, amount: float}> $redated
      * @return ?float what was added to it, null when nothing crossed it
      */
     private function adjustTypedOpening(int $accountId, string $bankCode, array $redated): ?float
