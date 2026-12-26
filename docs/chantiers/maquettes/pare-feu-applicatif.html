@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pare-feu applicatif</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<!-- The site's own Bootstrap and icons, from this checkout: open this file from the repository. -->
+<link rel="stylesheet" href="../../../public/assets/vendor/bootstrap/css/bootstrap.min.css">
+<link rel="stylesheet" href="../../../public/assets/vendor/bootstrap-icons/bootstrap-icons.min.css">
+<style>
+  [hidden] { display: none !important; }
+/* Mockup chrome only: control bar, phone frame, annotation boxes. Everything inside .frame is plain Bootstrap 5, as on the site. */
+:root{--mk-bg:#eef0f4;--mk-bar:#f8f9fb;--mk-line:#cfd5df;--mk-note:#fff8e1;--mk-note-line:#e0c26a;--mk-note-fg:#5c4710;--mk-accent:#2f5bd3;--mk-accent-fg:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--mk-bg:#101216;--mk-bar:#1a1d23;--mk-line:#3a3f4a;--mk-note:#2d2612;--mk-note-line:#7a6326;--mk-note-fg:#f0d99a;--mk-accent:#7196f3;--mk-accent-fg:#0e1220;color-scheme:dark}}
+:root[data-theme="dark"]{--mk-bg:#101216;--mk-bar:#1a1d23;--mk-line:#3a3f4a;--mk-note:#2d2612;--mk-note-line:#7a6326;--mk-note-fg:#f0d99a;--mk-accent:#7196f3;--mk-accent-fg:#0e1220;color-scheme:dark}
+body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:16px}
+.mk-bar{max-width:1080px;margin:0 auto 12px;background:var(--mk-bar);border:1px dashed var(--mk-line);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;font-size:13px}
+.mk-row{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.mk-lbl{font-weight:700;text-transform:uppercase;letter-spacing:.06em;font-size:11px;opacity:.7;min-width:62px}
+.mk-seg{display:inline-flex;flex-wrap:wrap;border:1px solid var(--mk-line);border-radius:6px;overflow:hidden}
+.mk-seg button{border:0;background:transparent;color:inherit;padding:4px 10px;font-size:13px}
+.mk-seg button[aria-pressed="true"]{background:var(--mk-accent);color:var(--mk-accent-fg)}
+.frame{max-width:1080px;margin:0 auto;border:1px solid var(--mk-line);border-radius:10px;overflow:hidden;transition:max-width .2s;position:relative;min-height:420px}
+.frame.phone{max-width:390px}
+.mk-note{background:var(--mk-note);border:1px dashed var(--mk-note-line);color:var(--mk-note-fg);border-radius:8px;padding:8px 10px;font-size:13px}
+.mk-note b{font-weight:700}
+.mk-note ul{margin:4px 0 0;padding-left:18px}
+.tabs-scroll{overflow-x:auto;white-space:nowrap}
+.tabs-scroll .nav{flex-wrap:nowrap}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85em;overflow-wrap:anywhere}
+.stat{min-width:0}
+.stat .n{font-size:1.5rem;font-weight:600;line-height:1.1}
+.visitor-wrap{max-width:460px}
+.table-wrap{overflow-x:auto}
+.frame.phone [class*="col-md-"],.frame.phone [class*="col-sm-"]{flex:0 0 100%;max-width:100%}
+.frame.phone .stat{flex:0 0 50%!important;max-width:50%!important}
+.frame.phone .stack-phone{flex-direction:column!important;align-items:stretch!important}
+</style>
+
+</head>
+<body>
+<div class="mk-bar" role="group" aria-label="Commandes de la maquette">
+  <div class="mk-row"><span class="mk-lbl">Écran</span>
+    <span class="mk-seg" id="seg-screen">
+      <button type="button" data-v="admin" aria-pressed="true">Superadmin — Pare-feu</button>
+      <button type="button" data-v="health" aria-pressed="false">Superadmin — Santé</button>
+      <button type="button" data-v="check" aria-pressed="false">Visiteur — vérification</button>
+      <button type="button" data-v="blocked" aria-pressed="false">Visiteur — bloqué</button>
+    </span></div>
+  <div class="mk-row" data-variants-for="admin health"><span class="mk-lbl">Mode</span>
+    <span class="mk-seg" id="seg-mode">
+      <button type="button" data-v="observe" aria-pressed="true">Observation</button>
+      <button type="button" data-v="active" aria-pressed="false">Actif</button>
+      <button type="button" data-v="off" aria-pressed="false">Désactivé</button>
+    </span></div>
+  <div class="mk-row" data-variants-for="admin"><span class="mk-lbl">Second avis</span>
+    <span class="mk-seg" id="seg-src">
+      <button type="button" data-v="both" aria-pressed="true">CrowdSec + ReportedIP</button>
+      <button type="button" data-v="crowdsec" aria-pressed="false">CrowdSec seul</button>
+      <button type="button" data-v="api" aria-pressed="false">ReportedIP seul</button>
+      <button type="button" data-v="none" aria-pressed="false">Aucun</button>
+    </span></div>
+  <div class="mk-row" data-variants-for="check" hidden><span class="mk-lbl">Navigateur</span>
+    <span class="mk-seg" id="seg-js">
+      <button type="button" data-v="js" aria-pressed="true">JavaScript actif</button>
+      <button type="button" data-v="nojs" aria-pressed="false">Sans JavaScript</button>
+      <button type="button" data-v="replay" aria-pressed="false">↻ Rejouer le calcul</button>
+    </span></div>
+  <div class="mk-row"><span class="mk-lbl">Largeur</span>
+    <span class="mk-seg" id="seg-width">
+      <button type="button" data-v="desk" aria-pressed="true">Ordinateur</button>
+      <button type="button" data-v="phone" aria-pressed="false">Téléphone</button>
+    </span>
+    <span class="mk-lbl" style="min-width:0;margin-left:8px">Notes</span>
+    <span class="mk-seg" id="seg-notes">
+      <button type="button" data-v="on" aria-pressed="true">Visibles</button>
+      <button type="button" data-v="off" aria-pressed="false">Masquées</button>
+    </span></div>
+</div>
+
+<div class="frame bg-body" id="frame">
+
+  <!-- ================= SUPERADMIN — PARE-FEU ================= -->
+  <section data-screen="admin">
+    <div class="border-bottom bg-body-tertiary px-3 py-2 small text-truncate"><strong>25 SV</strong> <span class="text-body-secondary">Configuration › Maintenance</span></div>
+    <div class="px-3 pt-3">
+      <div class="tabs-scroll border-bottom"><ul class="nav nav-underline small">
+        <li class="nav-item"><a class="nav-link" href="#" data-goto="health">Santé de l'hébergement</a></li>
+        <li class="nav-item"><a class="nav-link active" href="#" aria-current="page">Pare-feu</a></li>
+        <li class="nav-item"><a class="nav-link" href="#" tabindex="-1">Mise à jour</a></li>
+        <li class="nav-item"><a class="nav-link" href="#" tabindex="-1">Sauvegarde manuelle</a></li>
+        <li class="nav-item"><a class="nav-link" href="#" tabindex="-1">Sauvegarde automatique</a></li>
+        <li class="nav-item"><a class="nav-link" href="#" tabindex="-1">Sauvegardes récentes</a></li>
+        <li class="nav-item"><a class="nav-link" href="#" tabindex="-1">Réinitialisation</a></li>
+      </ul></div>
+      <h1 class="h4 mt-3 mb-1">Pare-feu</h1>
+      <p class="text-body-secondary mb-0">Repère les robots qui sondent le site et freine leurs visites. Ne concerne jamais une personne connectée.</p>
+    </div>
+
+    <div class="p-3 d-flex flex-column gap-3">
+
+      <div class="alert alert-info mb-0" data-mode="observe">
+        <strong>Mode observation.</strong> Rien n'est bloqué : chaque requête qui l'aurait été est seulement comptée et journalisée. Regardez ce qui suit pendant deux à quatre semaines, puis passez en mode actif.
+      </div>
+      <div class="alert alert-secondary mb-0" data-mode="off">
+        <strong>Pare-feu désactivé.</strong> Aucune requête n'est examinée. Les protections habituelles (connexion, formulaires, droits) restent en place.
+      </div>
+
+      <!-- mode -->
+      <div class="card"><div class="card-body">
+        <h2 class="h5 mb-3">Fonctionnement</h2>
+        <div class="d-flex flex-column gap-2" role="radiogroup" aria-label="Mode du pare-feu">
+          <div class="form-check"><input class="form-check-input" type="radio" name="mode" id="m-off" value="off"><label class="form-check-label" for="m-off"><strong>Désactivé</strong> — aucune requête n'est examinée.</label></div>
+          <div class="form-check"><input class="form-check-input" type="radio" name="mode" id="m-observe" value="observe"><label class="form-check-label" for="m-observe"><strong>Observation</strong> — on compte ce qui serait bloqué, sans bloquer. <span class="text-body-secondary">(réglage d'une nouvelle installation)</span></label></div>
+          <div class="form-check"><input class="form-check-input" type="radio" name="mode" id="m-active" value="active"><label class="form-check-label" for="m-active"><strong>Actif</strong> — une source repérée doit d'abord passer une vérification, puis est bloquée si elle insiste.</label></div>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm mt-3">Enregistrer</button>
+      </div></div>
+
+      <!-- stats -->
+      <div class="card" data-mode="observe active"><div class="card-body">
+        <h2 class="h5 mb-1">Les 7 derniers jours</h2>
+        <p class="small text-body-secondary mb-3" data-mode="observe">Ce qui aurait été arrêté en mode actif.</p>
+        <p class="small text-body-secondary mb-3" data-mode="active">Ce qui a été arrêté.</p>
+        <div class="row g-3">
+          <div class="col-6 col-md-3 stat"><div class="n">412</div><div class="small">sondes de fichiers connus</div><div class="small text-body-secondary mono">/wp-login.php, /.env…</div></div>
+          <div class="col-6 col-md-3 stat"><div class="n">37</div><div class="small">paramètres d'attaque</div><div class="small text-body-secondary">traversée de chemin, injection…</div></div>
+          <div class="col-6 col-md-3 stat"><div class="n">9</div><div class="small">rafales d'erreurs</div><div class="small text-body-secondary">404 ou refus en série</div></div>
+          <div class="col-6 col-md-3 stat" data-src="both crowdsec api"><div class="n">5</div><div class="small">honeypots remplis</div><div class="small text-body-secondary" data-src="both">dont 3 confirmés (CrowdSec 2, ReportedIP 1)</div><div class="small text-body-secondary" data-src="crowdsec">dont 2 confirmés par CrowdSec</div><div class="small text-body-secondary" data-src="api">dont 2 confirmés par ReportedIP</div></div>
+          <div class="col-6 col-md-3 stat" data-src="none"><div class="n">5</div><div class="small">honeypots remplis</div><div class="small text-body-secondary">refusés seulement : aucun second avis</div></div>
+        </div>
+        <p class="small mt-3 mb-0"><span data-mode="observe">Ces requêtes venaient de <strong>63 sources</strong>. Aucune ne s'est ensuite connectée au site.</span><span data-mode="active"><strong>63 sources</strong> concernées · <strong>2 vérifications réussies</strong> (des personnes, débloquées) · 0 blocage levé à la main.</span> <a href="#" tabindex="-1">Voir dans le journal</a></p>
+      </div></div>
+
+      <!-- bans -->
+      <div class="card" data-mode="observe active"><div class="card-body">
+        <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
+          <h2 class="h5 mb-0"><span data-mode="active">Sources freinées en ce moment</span><span data-mode="observe">Sources qui seraient freinées</span></h2>
+          <span class="badge text-bg-secondary">5</span>
+        </div>
+        <div class="table-wrap">
+          <table class="table table-sm align-middle small mb-0">
+            <thead><tr><th scope="col">Source</th><th scope="col">Pourquoi</th><th scope="col">Palier</th><th scope="col">Jusqu'au</th><th scope="col"><span class="visually-hidden">Action</span></th></tr></thead>
+            <tbody>
+              <tr><td class="mono">185.220.101.47</td><td>Paramètre d'attaque <span class="text-body-secondary">(traversée de chemin)</span><br><span class="badge text-bg-danger" data-src="both crowdsec">Liste CrowdSec</span> <span class="badge text-bg-danger" data-src="api">ReportedIP 100</span></td><td>Bloquée 7 jours</td><td>01/01/2027 03:12</td><td><button type="button" class="btn btn-sm btn-outline-success" data-mode="active" title="Lever le blocage" aria-label="Lever le blocage de 185.220.101.47"><i class="bi bi-unlock" aria-hidden="true"></i></button></td></tr>
+              <tr><td class="mono">45.148.10.0</td><td>3<sup>e</sup> série de sondes <span class="mono text-body-secondary">/.git/config</span></td><td>Bloquée 24 h</td><td>26/12/2026 22:40</td><td><button type="button" class="btn btn-sm btn-outline-success" data-mode="active" title="Lever le blocage" aria-label="Lever le blocage de 45.148.10.0"><i class="bi bi-unlock" aria-hidden="true"></i></button></td></tr>
+              <tr data-src="both api"><td class="mono">103.77.192.18</td><td>Honeypot rempli <span class="text-body-secondary">(formulaire de contact)</span><br><span class="badge bg-body-tertiary text-body-secondary border" data-src="both">Absente de la liste CrowdSec</span> <span class="badge text-bg-danger">ReportedIP 92</span></td><td>Bloquée 24 h</td><td>26/12/2026 21:05</td><td><button type="button" class="btn btn-sm btn-outline-success" data-mode="active" title="Lever le blocage" aria-label="Lever le blocage de 103.77.192.18"><i class="bi bi-unlock" aria-hidden="true"></i></button></td></tr>
+              <tr><td class="mono">2a02:a03f:6b2:9c00::/64</td><td>Sondes <span class="mono text-body-secondary">/wp-admin/</span><br><span class="badge text-bg-success" data-src="both crowdsec">Absente de la liste CrowdSec</span> <span class="badge text-bg-success" data-src="both api">ReportedIP 0</span></td><td>Vérification</td><td>26/12/2026 10:15</td><td><button type="button" class="btn btn-sm btn-outline-success" data-mode="active" title="Lever le blocage" aria-label="Lever le blocage de 2a02:a03f:6b2:9c00::/64"><i class="bi bi-unlock" aria-hidden="true"></i></button></td></tr>
+              <tr><td class="mono">91.183.4.22</td><td>Rafale de 404</td><td>Vérification</td><td>26/12/2026 09:58</td><td><button type="button" class="btn btn-sm btn-outline-success" data-mode="active" title="Lever le blocage" aria-label="Lever le blocage de 91.183.4.22"><i class="bi bi-unlock" aria-hidden="true"></i></button></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="small text-body-secondary mt-2 mb-0">Une source est une adresse IPv4, ou un bloc /64 en IPv6. <i class="bi bi-unlock" aria-hidden="true"></i> lève le blocage et efface ses récidives ; pour ne plus jamais la freiner, ajoutez-la à la liste blanche.</p>
+      </div></div>
+
+      <!-- second opinion -->
+      <div class="card" data-mode="observe active"><div class="card-body">
+        <h2 class="h5 mb-1">Second avis</h2>
+        <p class="small text-body-secondary mb-3">Facultatif, et seulement pour une requête déjà suspecte. Le site regarde d'abord la liste CrowdSec, qu'il garde sur place ; si l'adresse n'y est pas, il interroge le service de réputation. Une adresse confirmée par l'un ou l'autre passe directement au blocage, et un honeypot rempli ne freine une source que si l'un des deux la connaît.</p>
+
+        <div class="border rounded p-3 mb-3">
+          <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
+            <h3 class="h6 mb-0">Liste CrowdSec <span class="badge bg-body-tertiary text-body-secondary border fw-normal">consultée sur place</span></h3>
+          </div>
+          <p class="small text-body-secondary mb-2">Une liste d'adresses malveillantes publiée par CrowdSec (France), téléchargée chaque nuit. Aucune adresse de visiteur ne quitte le site.</p>
+          <div data-src="both crowdsec">
+            <p class="mb-2 small"><i class="bi bi-check-circle-fill text-success me-1" aria-hidden="true"></i>Liste du <strong>26/12/2026 à 03:14</strong> · <strong>14 812</strong> adresses · prochaine mise à jour cette nuit</p>
+            <div class="d-flex gap-2 flex-wrap">
+              <button type="button" class="btn btn-sm btn-outline-secondary">Tester l'accès</button>
+              <button type="button" class="btn btn-sm btn-link text-danger">Retirer</button>
+            </div>
+          </div>
+          <div data-src="api none">
+            <div class="row g-2 align-items-end">
+              <div class="col-12 col-md-4"><label class="form-label small mb-1" for="cs-url">Adresse de l'intégration</label><input class="form-control form-control-sm mono" id="cs-url" placeholder="https://admin.api.crowdsec.net/v1/integrations/…/content"></div>
+              <div class="col-6 col-md-3"><label class="form-label small mb-1" for="cs-user">Identifiant</label><input class="form-control form-control-sm" id="cs-user" autocomplete="off"></div>
+              <div class="col-6 col-md-3"><label class="form-label small mb-1" for="cs-pass">Mot de passe</label><input class="form-control form-control-sm" id="cs-pass" type="password" autocomplete="off"></div>
+              <div class="col-12 col-md-2"><button type="button" class="btn btn-sm btn-primary w-100 text-nowrap">Enregistrer et tester</button></div>
+            </div>
+            <p class="form-text mb-0">Créez un compte gratuit sur la console CrowdSec, puis une intégration « Raw IP List » abonnée à une liste gratuite : elle donne ces trois valeurs. Le compte gratuit autorise un téléchargement par jour.</p>
+          </div>
+        </div>
+
+        <div class="border rounded p-3">
+          <h3 class="h6 mb-2">Service de réputation <span class="badge bg-body-tertiary text-body-secondary border fw-normal">interrogé si l'adresse n'est pas dans la liste</span></h3>
+          <div class="row g-2 align-items-end mb-2">
+            <div class="col-12 col-md-5">
+              <label class="form-label small mb-1" for="provider">Service</label>
+              <select class="form-select form-select-sm" id="provider">
+                <option value="reportedip">ReportedIP — Allemagne, 1 000 consultations par jour gratuites</option>
+                <option value="abuseipdb">AbuseIPDB — États-Unis, 1 000 consultations par jour gratuites</option>
+                <option value="none">Aucun</option>
+              </select>
+            </div>
+          </div>
+          <div data-src="both api">
+            <p class="mb-2 small"><i class="bi bi-check-circle-fill text-success me-1" aria-hidden="true"></i>Clé enregistrée · <strong>21</strong> consultations aujourd'hui sur 1 000 · résultats gardés 24 h</p>
+            <div class="row g-2 align-items-end">
+              <div class="col-12 col-sm-6 col-md-4">
+                <label class="form-label small mb-1" for="score">Score à partir duquel bloquer d'emblée</label>
+                <div class="input-group input-group-sm"><input class="form-control" id="score" type="number" min="25" max="100" value="75"><span class="input-group-text">/ 100</span></div>
+              </div>
+              <div class="col-12 col-sm-auto d-flex gap-2 flex-wrap">
+                <button type="button" class="btn btn-sm btn-outline-secondary">Enregistrer</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary">Tester la clé</button>
+                <button type="button" class="btn btn-sm btn-link text-danger">Retirer la clé</button>
+              </div>
+            </div>
+          </div>
+          <div data-src="crowdsec none">
+            <label class="form-label small mb-1" for="key">Clé API ReportedIP</label>
+            <div class="d-flex gap-2 stack-phone align-items-start">
+              <input class="form-control form-control-sm" id="key" type="password" autocomplete="off" aria-describedby="key-help">
+              <button type="button" class="btn btn-sm btn-primary text-nowrap">Enregistrer et tester</button>
+            </div>
+            <p class="form-text mb-0" id="key-help">Une clé gratuite suffit. Elle se crée sur le site du service et reste chiffrée ici.</p>
+          </div>
+        </div>
+      </div></div>
+
+      <!-- whitelist -->
+      <div class="card" data-mode="observe active"><div class="card-body">
+        <h2 class="h5 mb-1">Jamais freinées</h2>
+        <p class="small text-body-secondary mb-3">Ces sources et ces adresses ne sont jamais examinées.</p>
+        <ul class="list-unstyled small mb-3 d-flex flex-column gap-1">
+          <li><i class="bi bi-lock me-1 text-body-secondary" aria-hidden="true"></i>Toute personne connectée</li>
+          <li><i class="bi bi-lock me-1 text-body-secondary" aria-hidden="true"></i>Le serveur lui-même <span class="mono text-body-secondary">(87.98.154.12)</span></li>
+          <li><i class="bi bi-lock me-1 text-body-secondary" aria-hidden="true"></i>Les appels entre installations et services : support, statistiques, webhooks, planificateur</li>
+          <li class="d-flex flex-wrap gap-2 align-items-center"><span class="mono">81.82.200.0/24</span><span class="text-body-secondary">— local de l'unité</span><button type="button" class="btn btn-sm btn-outline-secondary py-0" aria-label="Retirer 81.82.200.0/24"><i class="bi bi-x-lg" aria-hidden="true"></i></button></li>
+        </ul>
+        <div class="row g-2 align-items-end">
+          <div class="col-12 col-md-4"><label class="form-label small mb-1" for="wl-ip">Adresse ou bloc</label><input class="form-control form-control-sm mono" id="wl-ip" placeholder="81.82.200.15 ou 2a02:a03f::/48"></div>
+          <div class="col-12 col-md-5"><label class="form-label small mb-1" for="wl-note">Pour mémoire</label><input class="form-control form-control-sm" id="wl-note" maxlength="80"></div>
+          <div class="col-12 col-md-3"><button type="button" class="btn btn-sm btn-outline-secondary w-100">Ajouter</button></div>
+        </div>
+      </div></div>
+
+      <div class="mk-note" data-note>
+        <b>Ce que la page montre.</b>
+        <ul>
+          <li><b>Une page de Maintenance de plus</b>, juste après « Santé de l'hébergement », réservée au superadmin.</li>
+          <li><b>Les adresses affichées viennent du journal</b> (sa colonne d'adresse existe déjà). Le pare-feu, lui, ne garde que l'index aveugle de la source, et les lignes sont purgées à leur échéance.</li>
+          <li><b>Paliers</b> : vérification (1 h) → 1 h bloquée → 24 h → 7 jours, sur 30 jours de récidive. Une adresse de la liste CrowdSec, ou un score au moins égal au seuil, saute à 24 h ; un score de 100, à 7 jours.</li>
+          <li><b>Honeypot</b> : sans second avis, simple refus comme aujourd'hui ; sinon freiné seulement si la liste CrowdSec contient l'adresse ou si le score atteint le seuil.</li>
+          <li><b>CrowdSec ET un service</b>, chacun facultatif : la liste d'abord (gratuite, locale, sans quota), le service seulement si l'adresse n'y est pas, ce qui ménage son quota. Les identifiants et la clé sont des secrets chiffrés, jamais réaffichés.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= SUPERADMIN — SANTÉ ================= -->
+  <section data-screen="health" hidden>
+    <div class="border-bottom bg-body-tertiary px-3 py-2 small text-truncate"><strong>25 SV</strong> <span class="text-body-secondary">Configuration › Maintenance</span></div>
+    <div class="px-3 pt-3">
+      <div class="tabs-scroll border-bottom"><ul class="nav nav-underline small">
+        <li class="nav-item"><a class="nav-link active" href="#" aria-current="page">Santé de l'hébergement</a></li>
+        <li class="nav-item"><a class="nav-link" href="#" data-goto="admin">Pare-feu</a></li>
+        <li class="nav-item"><a class="nav-link" href="#" tabindex="-1">Mise à jour</a></li>
+        <li class="nav-item"><a class="nav-link" href="#" tabindex="-1">Sauvegarde manuelle</a></li>
+      </ul></div>
+      <h1 class="h4 mt-3 mb-3">Santé de l'hébergement</h1>
+    </div>
+    <div class="p-3 pt-0 d-flex flex-column gap-3">
+      <div class="alert alert-success mb-0">Tout ce dont le site dépend chez l'hébergeur répond.</div>
+      <ul class="list-group">
+        <li class="list-group-item d-flex gap-2"><i class="bi bi-check-circle-fill text-success" aria-hidden="true"></i><div><strong>Base de données</strong> <span class="text-body-secondary small">— En ordre</span></div></li>
+        <li class="list-group-item d-flex gap-2"><i class="bi bi-check-circle-fill text-success" aria-hidden="true"></i><div><strong>Tâches planifiées</strong> <span class="text-body-secondary small">— En ordre</span></div></li>
+        <li class="list-group-item d-flex gap-2" data-mode="observe"><i class="bi bi-eye text-info" aria-hidden="true"></i><div><strong>Pare-feu</strong> <span class="text-body-secondary small">— En observation</span><div class="small">458 requêtes de robots auraient été freinées ces 7 derniers jours. <a href="#" data-goto="admin">Voir et passer en mode actif</a></div></div></li>
+        <li class="list-group-item d-flex gap-2" data-mode="active"><i class="bi bi-shield-check text-success" aria-hidden="true"></i><div><strong>Pare-feu</strong> <span class="text-body-secondary small">— Actif</span><div class="small">458 requêtes de robots freinées ces 7 derniers jours, 5 sources en ce moment. <a href="#" data-goto="admin">Voir</a></div></div></li>
+        <li class="list-group-item d-flex gap-2" data-mode="off"><i class="bi bi-dash-circle text-body-secondary" aria-hidden="true"></i><div><strong>Pare-feu</strong> <span class="text-body-secondary small">— Désactivé</span><div class="small"><a href="#" data-goto="admin">Réglages</a></div></div></li>
+      </ul>
+      <div class="mk-note" data-note><b>Santé</b> : une ligne d'information, jamais rouge — un pare-feu en observation n'est pas une panne. Aucune notification n'est envoyée pour une sonde ou un blocage : ce sont des événements ordinaires sur Internet.</div>
+    </div>
+  </section>
+
+  <!-- ================= VISITEUR — VÉRIFICATION ================= -->
+  <section data-screen="check" hidden>
+    <div class="border-bottom bg-body-tertiary px-3 py-2 small"><strong>25 SV</strong> · Unité scoute</div>
+    <div class="p-3 d-flex flex-column align-items-center gap-3">
+      <div class="card visitor-wrap w-100 mt-3"><div class="card-body">
+        <h1 class="h5 mb-3"><i class="bi bi-shield-check me-1" aria-hidden="true"></i>Vérification rapide</h1>
+        <p>Votre connexion a envoyé au site des requêtes qui ressemblent à celles d'un robot. Votre appareil fait une petite vérification, puis vous pouvez continuer.</p>
+
+        <div data-pow="js">
+          <div class="d-flex align-items-center gap-2 mb-1 small" aria-live="polite">
+            <span class="spinner-border spinner-border-sm" aria-hidden="true" data-pow-spinner></span>
+            <i class="bi bi-check-circle-fill text-success" aria-hidden="true" data-pow-done hidden></i>
+            <span data-pow-label>Vérification en cours…</span>
+          </div>
+          <div class="progress mb-3" role="progressbar" aria-label="Avancement de la vérification" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" style="height:6px" data-pow-bar>
+            <div class="progress-bar" data-pow-fill></div>
+          </div>
+          <form onsubmit="return false">
+            <button type="submit" class="btn btn-primary" data-pow-button disabled>Continuer vers le site</button>
+          </form>
+        </div>
+
+        <div data-pow="nojs" hidden>
+          <div class="alert alert-warning small mb-0">
+            Cette vérification a besoin de JavaScript, qui semble désactivé dans votre navigateur. Activez-le puis rechargez la page.
+          </div>
+        </div>
+
+        <p class="small text-body-secondary mt-3 mb-0">Si vous partagez votre connexion (réseau mobile, école, wifi public), quelqu'un d'autre l'a peut-être déclenchée. Rien n'est enregistré à votre sujet. Si le problème se répète, contactez le staff d'unité.</p>
+      </div></div>
+      <div class="mk-note visitor-wrap w-100" data-note>
+        <b>Vérification.</b>
+        <ul>
+          <li><b>Preuve de travail</b> (ALTCHA ou équivalent, servi par le site lui-même, sans service tiers) : le calcul démarre à l'affichage dans un worker ; le bouton devient actif quand il est fini. Cible : moins de 2 à 3 secondes sur un téléphone modeste ; difficulté plus élevée pour une source qui récidive.</li>
+          <li><b>Plus les barrières de HumanCheck</b> : formulaire signé, honeypot, délai minimum, plafond par adresse.</li>
+          <li><b>Réussie</b> : palier levé, retour à la page demandée (redirection sûre). <b>Échouée</b> : palier suivant.</li>
+          <li><b>Sans JavaScript</b> : la vérification est impossible, la page le dit. Aucune adresse e-mail n'est affichée : la page invite à contacter le staff d'unité si le problème se répète.</li>
+          <li>Réponse HTTP 403, sans session ni cookie. Une énigme ne sert qu'une fois et expire après 5 minutes.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= VISITEUR — BLOQUÉ ================= -->
+  <section data-screen="blocked" hidden>
+    <div class="border-bottom bg-body-tertiary px-3 py-2 small"><strong>25 SV</strong> · Unité scoute</div>
+    <div class="p-3 d-flex flex-column align-items-center gap-3">
+      <div class="card visitor-wrap w-100 mt-3"><div class="card-body">
+        <h1 class="h5 mb-3"><i class="bi bi-slash-circle me-1" aria-hidden="true"></i>Accès momentanément suspendu</h1>
+        <p>Votre connexion a envoyé au site trop de requêtes inhabituelles. L'accès reprendra de lui-même le <strong>26/12/2026 à 22:40</strong>.</p>
+        <p class="mb-0">Vous êtes un parent, un animateur ou un locataire et vous devez accéder au site d'ici là ? Contactez le staff d'unité.</p>
+      </div></div>
+      <div class="mk-note visitor-wrap w-100" data-note>
+        <b>Bloqué.</b> Une page minuscule, rendue sans session, sans base de données au-delà de la lecture du palier, en 403. Aucune adresse e-mail n'est affichée : la page invite à contacter le staff d'unité. Rien n'indique quelle règle a été déclenchée.
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+(function () {
+  var state = { screen: 'admin', mode: 'observe', src: 'both', width: 'desk', notes: 'on' };
+  var root = document.documentElement;
+  function syncTheme() {
+    var t = root.getAttribute('data-theme');
+    var dark = t ? t === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+    root.setAttribute('data-bs-theme', dark ? 'dark' : 'light');
+  }
+  syncTheme();
+  try { window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncTheme); } catch (e) {}
+  new MutationObserver(syncTheme).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+
+  var SCREENS = ['admin', 'health', 'check', 'blocked'];
+  var MODES = ['observe', 'active', 'off'];
+  function pick(list, v, fallback) { var i = list.indexOf(v); return i >= 0 ? list[i] : fallback; }
+  function press(el, v) { el.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-pressed', x.dataset.v === v ? 'true' : 'false'); }); }
+  function bindSeg(id, apply) {
+    var el = document.getElementById(id);
+    el.addEventListener('click', function (ev) {
+      var b = ev.target.closest('button'); if (!b) return;
+      var v = String(b.dataset.v || '');
+      press(el, v); apply(v); render();
+    });
+  }
+  bindSeg('seg-screen', function (v) { state.screen = pick(SCREENS, v, 'admin'); if (state.screen === 'check' && state.js === 'js') setTimeout(runPow, 0); });
+  bindSeg('seg-mode', function (v) { state.mode = pick(MODES, v, 'observe'); });
+  var SOURCES = ['both', 'crowdsec', 'api', 'none'];
+  bindSeg('seg-src', function (v) { state.src = pick(SOURCES, v, 'both'); document.getElementById('provider').value = (state.src === 'both' || state.src === 'api') ? 'reportedip' : 'none'; });
+  state.js = 'js';
+  var powTimer = null;
+  function runPow() {
+    clearInterval(powTimer);
+    var fill = document.querySelector('[data-pow-fill]'), bar = document.querySelector('[data-pow-bar]');
+    var btn = document.querySelector('[data-pow-button]'), label = document.querySelector('[data-pow-label]');
+    var spin = document.querySelector('[data-pow-spinner]'), done = document.querySelector('[data-pow-done]');
+    var p = 0;
+    btn.disabled = true; spin.hidden = false; done.hidden = true; label.textContent = 'Vérification en cours\u2026';
+    fill.style.width = '0%'; bar.setAttribute('aria-valuenow', '0');
+    powTimer = setInterval(function () {
+      p = Math.min(100, p + 4 + Math.random() * 6);
+      fill.style.width = p + '%'; bar.setAttribute('aria-valuenow', String(Math.round(p)));
+      if (p >= 100) {
+        clearInterval(powTimer);
+        btn.disabled = false; spin.hidden = true; done.hidden = false;
+        label.textContent = 'Vérification terminée : vous pouvez continuer.';
+      }
+    }, 90);
+  }
+  bindSeg('seg-js', function (v) {
+    if (v === 'replay') { state.js = 'js'; press(document.getElementById('seg-js'), 'js'); runPow(); return; }
+    state.js = v === 'nojs' ? 'nojs' : 'js';
+    if (state.js === 'js') runPow();
+  });
+  bindSeg('seg-width', function (v) { state.width = v === 'phone' ? 'phone' : 'desk'; });
+  bindSeg('seg-notes', function (v) { state.notes = v === 'off' ? 'off' : 'on'; });
+
+  document.querySelectorAll('input[name="mode"]').forEach(function (r) {
+    r.addEventListener('change', function () { state.mode = pick(MODES, r.value, 'observe'); press(document.getElementById('seg-mode'), state.mode); render(); });
+  });
+  document.querySelectorAll('[data-goto]').forEach(function (a) {
+    a.addEventListener('click', function (e) {
+      e.preventDefault();
+      state.screen = a.dataset.goto === 'health' ? 'health' : 'admin';
+      press(document.getElementById('seg-screen'), state.screen);
+      render();
+    });
+  });
+
+  function among(el, attr, v) { return String(el.getAttribute(attr)).split(' ').indexOf(v) >= 0; }
+  function render() {
+    document.querySelectorAll('[data-screen]').forEach(function (s) { s.hidden = s.dataset.screen !== state.screen; });
+    document.querySelectorAll('[data-variants-for]').forEach(function (r) { r.hidden = !among(r, 'data-variants-for', state.screen); });
+    document.querySelectorAll('[data-mode]').forEach(function (el) { el.hidden = !among(el, 'data-mode', state.mode); });
+    document.querySelectorAll('[data-src]').forEach(function (el) {
+      if (el.hasAttribute('data-mode') && !among(el, 'data-mode', state.mode)) return;
+      el.hidden = !among(el, 'data-src', state.src);
+    });
+    document.querySelectorAll('input[name="mode"]').forEach(function (r) { r.checked = r.value === state.mode; });
+    document.querySelectorAll('[data-pow]').forEach(function (el) { el.hidden = el.getAttribute('data-pow') !== state.js; });
+    document.getElementById('frame').classList.toggle('phone', state.width === 'phone');
+    document.querySelectorAll('[data-note]').forEach(function (n) { n.hidden = state.notes !== 'on'; });
+  }
+  render();
+})();
+</script>
+
+</body>
+</html>

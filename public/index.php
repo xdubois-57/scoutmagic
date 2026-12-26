@@ -274,9 +274,17 @@ $isSetupRoute = str_starts_with($request->getPath(), '/setup');
 // Start session for setup routes or when initialized — except for a
 // machine endpoint called without a session cookie (issue #1537), which
 // would only leave one more empty file in storage/temp/sessions.
-if (($isInitialized || $isSetupRoute)
-    && !\Core\Security\SessionlessRequest::applies($request->getPath(), $_COOKIE)
-) {
+//
+// A request whose cookie names no session has nothing to read back, so on an
+// initialised site its session waits for the application firewall's verdict
+// (#2108, below): a source held back gets neither a session nor a cookie.
+$opensSession = ($isInitialized || $isSetupRoute)
+    && !\Core\Security\SessionlessRequest::applies($request->getPath(), $_COOKIE);
+$sessionAwaitsFirewall = $opensSession && $isInitialized
+    && !SessionManager::mayHold((string) (is_string($_COOKIE[\Core\Security\SessionlessRequest::COOKIE_NAME] ?? null)
+        ? $_COOKIE[\Core\Security\SessionlessRequest::COOKIE_NAME]
+        : ''));
+if ($opensSession && !$sessionAwaitsFirewall) {
     \Core\Debug\RequestTimeline::mark('session_start_begin');
     SessionManager::start();
     \Core\Debug\RequestTimeline::mark('session_start_done');
@@ -679,6 +687,48 @@ $settingService->register(
     'Nom de l\'unité',
     'Nom complet de l\'unité, affiché dans le header et le titre du site.'
 );
+
+// The application firewall (Core\Security\Firewall, #2108): as early as the
+// database and the settings allow, and before the ~200 services below — a
+// robot held back costs one read and a small page. Whether somebody is signed
+// in is read from the session opened above; its revocation is checked much
+// later, and a revoked session is worth one unexamined request.
+\Core\Security\Firewall\FirewallSettings::declare($settingService);
+\Core\Security\Firewall\FailureNotice::declare($settingService);
+$firewall = \Core\Security\Firewall\FirewallFactory::create(
+    $pdo,
+    $settingService,
+    $encryptionService,
+    $migrationJournal,
+    // Only when a page is shown, and never the environment above: rendering
+    // freezes one, and should the page fail the request goes on and still
+    // has functions to add to it.
+    static function () use ($config, $settingService): \Twig\Environment {
+        $twig = TwigFactory::create(__DIR__ . '/../core/View/templates', $config->isDebug());
+        $twig->addGlobal('site_name', (string) ($settingService->get('site_name') ?: 'Unité scoute'));
+        $twig->addGlobal('short_name', (string) $settingService->get('short_name', null, ''));
+        $twig->addGlobal('asset_version', \Core\Maintenance\AssetVersion::forProject(
+            dirname(__DIR__),
+            \Core\Maintenance\VersionFile::read(dirname(__DIR__))
+        ));
+
+        return $twig;
+    }
+);
+$firewallResponse = $firewall->intercept($request, \Core\Security\AuthSession::isAuthenticated());
+if ($firewallResponse !== null) {
+    // Whatever the session opened above had to send is not.
+    header_remove('Set-Cookie');
+    $firewallResponse->setCspNonce($cspNonce)->send();
+    exit;
+}
+if ($sessionAwaitsFirewall) {
+    \Core\Debug\RequestTimeline::mark('session_start_begin');
+    SessionManager::start();
+    session_write_close();
+    \Core\Debug\RequestTimeline::mark('session_start_done');
+}
+
 // The unit's legal postal address and its premises (issue #497). Declared
 // by the class that reads them, so a test registers the real thing.
 \Core\Config\UnitAddresses::register($settingService);
@@ -4502,6 +4552,15 @@ $schedulerService->seed(
     'core',
     'purge_human_check_rate_limits',
     \Core\Security\HumanCheck\Task\PurgeHumanCheckRateLimitsHandler::REFERENCE,
+    new DateTimeImmutable()
+);
+
+// Same bootstrap for the application firewall's hourly purge (Core\Security\
+// Firewall\Task\PurgeFirewallHandler, #2108).
+$schedulerService->seed(
+    'core',
+    \Core\Security\Firewall\Task\PurgeFirewallHandler::TASK_KEY,
+    \Core\Security\Firewall\Task\PurgeFirewallHandler::REFERENCE,
     new DateTimeImmutable()
 );
 
@@ -15916,6 +15975,18 @@ if (session_status() === PHP_SESSION_ACTIVE) {
 // is closed first where the host can (fastcgi_finish_request); where it cannot,
 // nothing was kept and this does nothing. It never throws.
 $afterResponse->flush();
+
+// The application firewall counts what this answer says about its source
+// (#2108): an address the site does not have, or a refused form. Nothing for
+// an ordinary answer, and never for a signed-in person. No route is declared
+// for HEAD: what a link checker or a monitor asks for that way answers 404
+// although the page exists, and says nothing about who asks.
+$firewall->recordOutcome(
+    $response->getStatusCode() === 404
+        && $request->getMethod() !== 'HEAD'
+        && $frontController->getLastResolvedRoute() === null,
+    \Core\Security\CsrfGuard::refusedThisRequest()
+);
 
 // The poor man's cron used to run here: a once-a-minute, visit-triggered
 // scheduler slice followed by the journal cleanup and the two stale-artifact

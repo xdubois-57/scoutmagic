@@ -48,6 +48,22 @@ class SessionManager
     }
 
     /**
+     * Whether this cookie names a session the site still has. A made-up or
+     * expired id has none: opening it would only create a new one.
+     *
+     * Only PHP's `files` handler has a file to look for; with another one the
+     * answer is « maybe », and that is yes.
+     */
+    public static function mayHold(string $id): bool
+    {
+        if (preg_match('/^[A-Za-z0-9,-]{1,256}$/D', $id) !== 1) {
+            return false;
+        }
+
+        return ini_get('session.save_handler') !== 'files' || is_file(self::savePath() . '/sess_' . $id);
+    }
+
+    /**
      * Start the session with secure settings.
      * Called once in the front controller boot sequence.
      */

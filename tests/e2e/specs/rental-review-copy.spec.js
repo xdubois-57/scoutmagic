@@ -131,16 +131,31 @@ test.describe('Rentals — a signed PDF flattened in the manager\'s browser', ()
         await renter.context().close();
 
         // ── The server says the browser must prepare it ──────────────────
-        let rewritten = false;
-        await page.route('**/mes-locations/copie-preparer', async (route) => {
-            const response = await route.fetch();
-            const answer = await response.json();
-            if (!rewritten && answer.success) {
-                rewritten = true;
+        // Rewritten in the page, so the browser itself sends the request.
+        // `route.fetch()` sent it from Playwright's own HTTP client instead,
+        // on a tunnel of its own through the dynamic scan's proxy, which
+        // now and then dropped it (« socket hang up »).
+        await page.addInitScript(() => {
+            const send = window.fetch;
+            window.fetch = async (...request) => {
+                const response = await send(...request);
+                const state = document.documentElement.dataset;
+                if (!response.url.endsWith('/mes-locations/copie-preparer') || state.e2eRewritten) {
+                    return response;
+                }
+                const answer = await response.clone().json();
+                if (!answer.success) {
+                    return response;
+                }
+                state.e2eRewritten = 'yes';
                 Object.assign(answer, { state: 'browser', review_file_id: null, review_url: null, flattened: false });
-            }
-            await route.fulfill({ response, json: answer });
+                return new Response(JSON.stringify(answer), { status: response.status, headers: response.headers });
+            };
         });
+
+        // Sent on untouched: only an intercepted request shows the bytes of
+        // the copy it carries, which are read below.
+        await page.route('**/mes-locations/copie-aplatie', (route) => route.continue());
 
         await page.goto(dashboard, { waitUntil: 'load' });
         await expect(milestone(page, 'Contrat signé reçu')).toContainText(DONE);
@@ -174,7 +189,7 @@ test.describe('Rentals — a signed PDF flattened in the manager\'s browser', ()
         // dynamic scan's), Ghostscript's own drawing where it has one.
         const drawnByTheBrowser = keptAnswer.confirmation === 'browser';
         expect([null, 'browser']).toContain(keptAnswer.confirmation);
-        expect(rewritten).toBe(true);
+        await expect(page.locator('html')).toHaveAttribute('data-e2e-rewritten', 'yes');
 
         const area = page.locator('[data-review-copy]');
         await expect(area.locator('[data-review-copy-status]'))

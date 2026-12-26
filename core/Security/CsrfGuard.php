@@ -13,6 +13,27 @@ class CsrfGuard
     private const TOKEN_KEY = '_csrf_token';
 
     /**
+     * Whether this request handed in a token that was refused and none that
+     * was accepted — what the application firewall counts as a refused form
+     * (Core\Security\Firewall, #2108). Kept here because ~120 controllers
+     * refuse in their own words and none reports it.
+     */
+    private static bool $refused = false;
+    private static bool $accepted = false;
+
+    public static function refusedThisRequest(): bool
+    {
+        return self::$refused && !self::$accepted;
+    }
+
+    /** For the tests, which serve several requests in one process. */
+    public static function forgetOutcome(): void
+    {
+        self::$refused = false;
+        self::$accepted = false;
+    }
+
+    /**
      * Get or generate a CSRF token. Reuses existing session token if present.
      */
     public static function generateToken(): string
@@ -33,6 +54,18 @@ class CsrfGuard
      * Returns true if valid, false if invalid or missing.
      */
     public static function validateToken(?string $submittedToken): bool
+    {
+        $valid = self::matches($submittedToken);
+        if ($valid) {
+            self::$accepted = true;
+        } else {
+            self::$refused = true;
+        }
+
+        return $valid;
+    }
+
+    private static function matches(?string $submittedToken): bool
     {
         if ($submittedToken === null || $submittedToken === '') {
             return false;

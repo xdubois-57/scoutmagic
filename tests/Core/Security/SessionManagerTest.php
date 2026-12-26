@@ -42,6 +42,31 @@ class SessionManagerTest extends TestCase
         $this->assertTrue(SessionManager::isActive());
     }
 
+    public function testOnlyACookieThatNamesASessionMayHoldOne(): void
+    {
+        @SessionManager::start();
+        $id = (string) session_id();
+        session_write_close();
+
+        $this->assertTrue(SessionManager::mayHold($id));
+        $this->assertFalse(SessionManager::mayHold(str_repeat('0', 32)));
+        $this->assertFalse(SessionManager::mayHold(''));
+        $this->assertFalse(SessionManager::mayHold('../sessions/sess_' . $id));
+
+        session_start();
+    }
+
+    /** Another handler has no file to look for: only what cannot be an id is ruled out. */
+    #[RunInSeparateProcess]
+    public function testWithAnotherHandlerAWellFormedIdMayHoldOne(): void
+    {
+        session_set_save_handler(new \SessionHandler());
+
+        $this->assertSame('user', ini_get('session.save_handler'));
+        $this->assertTrue(SessionManager::mayHold(str_repeat('0', 32)));
+        $this->assertFalse(SessionManager::mayHold(''));
+    }
+
     public function testStartDoesNotRestartActiveSession(): void
     {
         @SessionManager::start();

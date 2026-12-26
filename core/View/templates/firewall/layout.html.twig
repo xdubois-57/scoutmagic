@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    <title>{% block title %}{% endblock %} — {{ site_name }}</title>
+    {# Deliberately NOT extending base.html.twig (#2108): that one opens a
+       session for its CSRF token and reads the menus, the account and the
+       cookie choice. This page is shown to a source held back, before any of
+       it exists, and must set no cookie. Everything it loads is a file of the
+       site served without PHP, so it still loads while the source is held
+       back. theme.js applies the colour scheme, as on pwa/offline.html.twig. #}
+    <script src="{{ asset('/assets/js/theme.js') }}"></script>
+    <link rel="stylesheet" href="{{ asset('/assets/vendor/bootstrap/css/bootstrap.min.css') }}">
+    <link rel="stylesheet" href="{{ asset('/assets/vendor/bootstrap-icons/bootstrap-icons.min.css') }}">
+    <link rel="stylesheet" href="{{ asset('/assets/css/app.css') }}">
+</head>
+<body>
+    <header class="border-bottom bg-body-tertiary px-3 py-2 small">
+        {% if short_name|default('') %}<strong>{{ short_name }}</strong> · {% endif %}{{ site_name }}
+    </header>
+    <main class="container py-4">
+        <div class="row justify-content-center">
+            <div class="col-12 col-sm-10 col-md-8 col-lg-6">
+                <div class="card">
+                    <div class="card-body">
+                        {% block card %}{% endblock %}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

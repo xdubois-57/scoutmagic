@@ -63,6 +63,9 @@ final class CoreTaskHandlers
             \Core\Notification\Task\PruneShutOutPushDevicesHandler::TASK_KEY =>
                 \Core\Notification\Task\PruneShutOutPushDevicesHandler::class,
             'purge_human_check_rate_limits' => \Core\Security\HumanCheck\Task\PurgeHumanCheckRateLimitsHandler::class,
+            // The application firewall's lapsed rows (#2108).
+            \Core\Security\Firewall\Task\PurgeFirewallHandler::TASK_KEY =>
+                \Core\Security\Firewall\Task\PurgeFirewallHandler::class,
             'purge_expired_magic_links' => \Core\Security\Task\PurgeExpiredMagicLinksHandler::class,
             \Core\Security\Task\PurgeExpiredPasswordResetTokensHandler::TASK_KEY =>
                 \Core\Security\Task\PurgeExpiredPasswordResetTokensHandler::class,
