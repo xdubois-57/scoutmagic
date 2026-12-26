@@ -137,7 +137,7 @@ Le détail de chaque module est dans son propre fichier, `modules/<id>/PRIVACY.m
 
 **Finalité** : Détecter et prévenir les abus, assurer la sécurité du site.
 
-**Données traitées** : Journal d'audit contenant l'adresse IP, l'identifiant du compte (jamais l'email en clair), la date et l'action effectuée.
+**Données traitées** : Journal d'audit contenant l'adresse IP, l'identifiant du compte (jamais l'email en clair), la date et l'action effectuée. Le site reconnaît aussi les robots qui cherchent des failles : il garde alors un index chiffré de l'adresse IP, jamais l'adresse elle-même dans ce relevé, et le nom de la règle reconnue. Selon le réglage choisi, il peut demander une courte vérification au navigateur, ou suspendre l'accès pour une durée limitée. Rien n'est transmis à un tiers et aucun cookie n'est déposé pour cela.
 
 **Base légale** : Intérêt légitime (sécurité du système).
 
@@ -340,6 +340,7 @@ Passé ce délai, toutes les données sont supprimées de manière irréversible
 ### 3.3. Journaux et traces techniques
 
 - **Journal d'audit (actions sensibles)** : Conservé pendant une durée configurable, par défaut 2 ans, puis suppression automatique. Contient l'adresse IP, l'identifiant du compte (pas l'email), la date et l'action.
+- **Pare-feu applicatif** : L'index chiffré d'une adresse IP est conservé au plus 7 jours, ou 30 jours après un comportement de robot, puis supprimé automatiquement.
 - **Tentatives de connexion échouées** : Conservées 7 jours puis supprimées automatiquement. Ne contiennent jamais l'adresse email ni l'adresse IP en clair — uniquement leurs index de recherche chiffrés, utilisés pour la protection contre les attaques par force brute.
 - **Demandes de lien de connexion ou de réinitialisation du mot de passe refusées par la limite horaire** : pour n'inscrire au journal qu'une seule ligne par adresse et par heure, le site retient l'index de recherche chiffré de l'adresse (jamais l'adresse elle-même) et l'heure du dernier signalement. Supprimé automatiquement une fois l'heure écoulée, au plus tard le lendemain. La ligne du journal ne contient ni l'adresse ni l'identifiant du compte.
 - **Gestes limités par heure** : pour empêcher qu'une personne en importune une autre en répétant un geste (envoyer un e-mail de test, retirer puis refaire une demande de covoiturage, changer l'absence d'un enfant), le site retient le compte, le geste concerné et l'heure — jamais l'adresse visée ni ce qui a été écrit. Ces lignes sont effacées après 24 heures, au geste suivant de n'importe quel compte.

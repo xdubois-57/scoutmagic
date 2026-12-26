@@ -1,0 +1,95 @@
+<?php
+/**
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Core\Security\Firewall;
+
+/**
+ * One address, or a CIDR block, IPv4 or IPv6 — what the « never held back »
+ * list is made of (#2108, D6), and how an address is looked up in it.
+ *
+ * Compared on the packed bytes, never on the text: `2001:DB8::1` and
+ * `2001:db8:0:0::1` are one address.
+ */
+final class AddressRange
+{
+    private function __construct(
+        private readonly string $network,
+        public readonly int $prefix
+    ) {
+    }
+
+    /** Null for anything that is not an address or a block. Host bits are dropped, not refused. */
+    public static function parse(string $text): ?self
+    {
+        $parts = explode('/', trim($text));
+        if (count($parts) > 2) {
+            return null;
+        }
+        $packed = self::pack($parts[0]);
+        if ($packed === null) {
+            return null;
+        }
+        $bits = strlen($packed) * 8;
+        $prefix = $bits;
+        if (isset($parts[1])) {
+            if (preg_match('/^\d{1,3}$/D', $parts[1]) !== 1 || (int) $parts[1] > $bits) {
+                return null;
+            }
+            $prefix = (int) $parts[1];
+        }
+
+        return new self(self::mask($packed, $prefix), $prefix);
+    }
+
+    public function contains(string $address): bool
+    {
+        $packed = self::pack($address);
+
+        return $packed !== null
+            && strlen($packed) === strlen($this->network)
+            && self::mask($packed, $this->prefix) === $this->network;
+    }
+
+    public function isIpv6(): bool
+    {
+        return strlen($this->network) === 16;
+    }
+
+    public function toString(): string
+    {
+        $address = (string) inet_ntop($this->network);
+
+        return $this->prefix === strlen($this->network) * 8 ? $address : $address . '/' . $this->prefix;
+    }
+
+    /** An IPv4 address written inside an IPv6 one is that IPv4 address (Core\Security\RateLimitAddress). */
+    private static function pack(string $address): ?string
+    {
+        if (filter_var($address, FILTER_VALIDATE_IP) === false) {
+            return null;
+        }
+        $packed = inet_pton($address);
+        if ($packed === false) {
+            return null;
+        }
+        $mapped = str_repeat("\0", 10) . "\xff\xff";
+
+        return strlen($packed) === 16 && str_starts_with($packed, $mapped) ? substr($packed, 12) : $packed;
+    }
+
+    private static function mask(string $packed, int $prefix): string
+    {
+        $masked = '';
+        foreach (str_split($packed) as $index => $byte) {
+            $kept = max(0, min(8, $prefix - $index * 8));
+            $masked .= chr(ord($byte) & ((0xff << (8 - $kept)) & 0xff));
+        }
+
+        return $masked;
+    }
+}

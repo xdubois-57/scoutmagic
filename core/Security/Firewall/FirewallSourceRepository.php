@@ -1,0 +1,239 @@
+<?php
+/**
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Core\Security\Firewall;
+
+use Core\Database\ConstraintViolation;
+use Core\Service\DateInput;
+
+/**
+ * `firewall_sources` (#2108). Every instant is computed in PHP and bound:
+ * one clock on both sides of each comparison.
+ */
+class FirewallSourceRepository
+{
+    private const FORMAT = 'Y-m-d H:i:s';
+
+    public function __construct(private \PDO $pdo)
+    {
+    }
+
+    /** The one read an ordinary request costs: a lookup on the primary key. */
+    public function find(string $sourceHash): ?FirewallSource
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM firewall_sources WHERE source_hash = ?');
+        $stmt->execute([$sourceHash]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        return $row === false ? null : self::hydrate($row);
+    }
+
+    /**
+     * Adds to the score of the current window, or opens a new window when the
+     * last one started before $windowStart.
+     *
+     * The counter is assigned before its window's start: MySQL evaluates the
+     * assignments left to right on the values already changed.
+     */
+    public function addScore(
+        string $sourceHash,
+        int $points,
+        \DateTimeImmutable $now,
+        \DateTimeImmutable $windowStart,
+        \DateTimeImmutable $expiresAt
+    ): void {
+        $this->ensureRow($sourceHash, $expiresAt);
+        $this->pdo->prepare(
+            'UPDATE firewall_sources SET
+                score = CASE WHEN score_since IS NULL OR score_since <= ? THEN ? ELSE score + ? END,
+                score_since = CASE WHEN score_since IS NULL OR score_since <= ? THEN ? ELSE score_since END,
+                last_hit_at = ?,
+                expires_at = CASE WHEN expires_at < ? THEN ? ELSE expires_at END
+             WHERE source_hash = ?'
+        )->execute([
+            $windowStart->format(self::FORMAT), $points, $points,
+            $windowStart->format(self::FORMAT), $now->format(self::FORMAT),
+            $now->format(self::FORMAT),
+            $expiresAt->format(self::FORMAT), $expiresAt->format(self::FORMAT),
+            $sourceHash,
+        ]);
+    }
+
+    /** Counts one refused answer — a 404, or a CSRF refusal — in the current burst window. */
+    public function addRefusal(
+        string $sourceHash,
+        FirewallRule $rule,
+        \DateTimeImmutable $now,
+        \DateTimeImmutable $windowStart,
+        \DateTimeImmutable $expiresAt
+    ): void {
+        $this->ensureRow($sourceHash, $expiresAt);
+        $start = $windowStart->format(self::FORMAT);
+        $this->pdo->prepare(
+            'UPDATE firewall_sources SET
+                not_found_count = CASE WHEN burst_since IS NULL OR burst_since <= ? THEN ? ELSE not_found_count + ? END,
+                csrf_count = CASE WHEN burst_since IS NULL OR burst_since <= ? THEN ? ELSE csrf_count + ? END,
+                burst_since = CASE WHEN burst_since IS NULL OR burst_since <= ? THEN ? ELSE burst_since END,
+                expires_at = CASE WHEN expires_at < ? THEN ? ELSE expires_at END
+             WHERE source_hash = ?'
+        )->execute([
+            $start, $notFound = $rule === FirewallRule::NotFoundBurst ? 1 : 0, $notFound,
+            $start, $csrf = $rule === FirewallRule::CsrfBurst ? 1 : 0, $csrf,
+            $start, $now->format(self::FORMAT),
+            $expiresAt->format(self::FORMAT), $expiresAt->format(self::FORMAT),
+            $sourceHash,
+        ]);
+    }
+
+    /**
+     * Moves the source to a tier, unless another request of the same burst
+     * already did: the row must still carry the offence this one was decided
+     * on. True for the one that wins.
+     */
+    public function recordOffence(
+        FirewallSource $seen,
+        int $offenceNumber,
+        FirewallTier $tier,
+        FirewallRule $reason,
+        ?string $reasonDetail,
+        \DateTimeImmutable $now
+    ): bool {
+        $previous = $seen->lastOffenceAt?->format(self::FORMAT);
+        $stmt = $this->pdo->prepare(
+            'UPDATE firewall_sources SET
+                tier = ?, tier_until = ?, offence_count = ?, last_offence_at = ?, last_hit_at = ?,
+                reason = ?, reason_detail = ?, expires_at = ?
+             WHERE source_hash = ? AND offence_count = ? AND '
+                . ($previous === null ? 'last_offence_at IS NULL' : 'last_offence_at = ?')
+        );
+        $stmt->execute([
+            $tier->value,
+            $now->modify('+' . $tier->durationSeconds() . ' seconds')->format(self::FORMAT),
+            $offenceNumber,
+            $now->format(self::FORMAT),
+            $now->format(self::FORMAT),
+            $reason->value,
+            $reasonDetail,
+            $now->modify('+' . FirewallTier::OFFENCE_MEMORY_DAYS . ' days')->format(self::FORMAT),
+            $seen->sourceHash,
+            $seen->offenceCount,
+            ...($previous === null ? [] : [$previous]),
+        ]);
+
+        return $stmt->rowCount() === 1;
+    }
+
+    /** One journal line per source and per hour: true for the request that may write it. */
+    public function claimJournalSlot(string $sourceHash, \DateTimeImmutable $now, \DateTimeImmutable $since): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE firewall_sources SET journaled_at = ?
+             WHERE source_hash = ? AND (journaled_at IS NULL OR journaled_at <= ?)'
+        );
+        $stmt->execute([$now->format(self::FORMAT), $sourceHash, $since->format(self::FORMAT)]);
+
+        return $stmt->rowCount() === 1;
+    }
+
+    /** The check was passed: the tier goes, the memory of the offence stays (D3). */
+    public function clearCheck(string $sourceHash): void
+    {
+        $this->pdo->prepare(
+            'UPDATE firewall_sources SET tier = 0, tier_until = NULL, score = 0, not_found_count = 0, csrf_count = 0
+             WHERE source_hash = ? AND tier = ?'
+        )->execute([$sourceHash, FirewallTier::Check->value]);
+    }
+
+    /**
+     * The superadmin lifts it: the tier and the offences go. The hour of the
+     * last journal line stays, so that lifting does not reopen the journal.
+     */
+    public function lift(string $sourceHash): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE firewall_sources SET tier = 0, tier_until = NULL, score = 0, not_found_count = 0, csrf_count = 0,
+                offence_count = 0, last_offence_at = NULL
+             WHERE source_hash = ? AND tier <> 0'
+        );
+        $stmt->execute([$sourceHash]);
+
+        return $stmt->rowCount() === 1;
+    }
+
+    /** @return list<FirewallSource> the sources held back now, the longest first */
+    public function findHeldBack(\DateTimeImmutable $now, int $limit): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT * FROM firewall_sources WHERE tier_until > ? AND tier <> 0
+             ORDER BY tier DESC, tier_until DESC, source_hash LIMIT ' . max(1, $limit)
+        );
+        $stmt->execute([$now->format(self::FORMAT)]);
+
+        return array_map(self::hydrate(...), array_values($stmt->fetchAll(\PDO::FETCH_ASSOC)));
+    }
+
+    public function countHeldBack(\DateTimeImmutable $now): int
+    {
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM firewall_sources WHERE tier_until > ? AND tier <> 0');
+        $stmt->execute([$now->format(self::FORMAT)]);
+
+        return (int) $stmt->fetchColumn();
+    }
+
+    /** Sources that sent at least one suspicious request since $since. */
+    public function countSeenSince(\DateTimeImmutable $since): int
+    {
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM firewall_sources WHERE last_hit_at >= ?');
+        $stmt->execute([$since->format(self::FORMAT)]);
+
+        return (int) $stmt->fetchColumn();
+    }
+
+    public function deleteExpired(\DateTimeImmutable $now): int
+    {
+        $stmt = $this->pdo->prepare('DELETE FROM firewall_sources WHERE expires_at <= ?');
+        $stmt->execute([$now->format(self::FORMAT)]);
+
+        return $stmt->rowCount();
+    }
+
+    /** Two first requests at once: the second INSERT meets the key, and the row is there. */
+    private function ensureRow(string $sourceHash, \DateTimeImmutable $expiresAt): void
+    {
+        $exists = $this->pdo->prepare('SELECT 1 FROM firewall_sources WHERE source_hash = ?');
+        $exists->execute([$sourceHash]);
+        if ($exists->fetchColumn() !== false) {
+            return;
+        }
+        try {
+            $this->pdo->prepare('INSERT INTO firewall_sources (source_hash, expires_at) VALUES (?, ?)')
+                ->execute([$sourceHash, $expiresAt->format(self::FORMAT)]);
+        } catch (\PDOException $e) {
+            if (!ConstraintViolation::isDuplicateKey($e)) {
+                throw $e;
+            }
+        }
+    }
+
+    /** @param array<string, mixed> $row */
+    private static function hydrate(array $row): FirewallSource
+    {
+        return new FirewallSource(
+            (string) $row['source_hash'],
+            (int) $row['score'],
+            (int) $row['not_found_count'],
+            (int) $row['csrf_count'],
+            FirewallTier::tryFrom((int) $row['tier']) ?? FirewallTier::None,
+            DateInput::fromStorage($row['tier_until']),
+            (int) $row['offence_count'],
+            DateInput::fromStorage($row['last_offence_at']),
+            FirewallRule::tryFrom((string) $row['reason']),
+            $row['reason_detail'] === null ? null : (string) $row['reason_detail']
+        );
+    }
+}

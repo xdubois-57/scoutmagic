@@ -1,0 +1,44 @@
+{% extends "firewall/layout.html.twig" %}
+
+{% block title %}Vérification rapide{% endblock %}
+
+{% block card %}
+<h1 class="h5 mb-3"><i class="bi bi-shield-check me-1" aria-hidden="true"></i>Vérification rapide</h1>
+<p>Votre connexion a envoyé au site des requêtes qui ressemblent à celles d'un robot. Votre appareil fait une petite vérification, puis vous pouvez continuer.</p>
+
+{# Hidden until firewall-check.js runs: without JavaScript the check cannot be
+   done, and the sentence below is the whole answer. #}
+<div class="d-none" id="firewall-check"
+     data-worker-url="{{ asset('/assets/js/firewall-check-worker.js') }}"
+     data-puzzle="{{ puzzle|json_encode }}"
+     data-min-delay="{{ min_delay_seconds }}">
+    <div class="d-flex align-items-center gap-2 mb-1 small" aria-live="polite">
+        <span class="spinner-border spinner-border-sm" aria-hidden="true" data-check-spinner></span>
+        <i class="bi bi-check-circle-fill text-success d-none" aria-hidden="true" data-check-done></i>
+        <span data-check-label>Vérification en cours…</span>
+    </div>
+    <div class="progress firewall-check-progress mb-3" role="progressbar" aria-label="Avancement de la vérification" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-check-progress>
+        <div class="progress-bar" data-check-fill></div>
+    </div>
+    <form method="post" action="{{ form_action }}">
+        {# No CSRF token: it would need a session. The signed puzzle and the
+           human check are what this form is judged on, and it changes nothing
+           but this connection's own waiting time (SECURITY.md § 42). #}
+        {% include 'partials/human_check_fields.html.twig' with { human_check: human_check } %}
+        <input type="hidden" name="proof" value="" data-check-proof>
+        <input type="hidden" name="return" value="{{ return_to }}">
+        <button type="submit" class="btn btn-primary" data-check-button disabled>Continuer vers le site</button>
+    </form>
+</div>
+<noscript>
+    <div class="alert alert-warning small mb-0">
+        Cette vérification a besoin de JavaScript, qui semble désactivé dans votre navigateur. Activez-le puis rechargez la page.
+    </div>
+</noscript>
+
+<p class="small text-body-secondary mt-3 mb-0">Si vous partagez votre connexion (réseau mobile, école, wifi public), quelqu'un d'autre l'a peut-être déclenchée. Rien n'est enregistré à votre sujet. Si le problème se répète, contactez le staff d'unité.</p>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ asset('/assets/js/firewall-check.js') }}"></script>
+{% endblock %}

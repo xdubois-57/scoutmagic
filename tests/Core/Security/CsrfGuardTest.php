@@ -133,4 +133,18 @@ class CsrfGuardTest extends TestCase
         // to act on.
         session_start();
     }
+
+    /** What the application firewall counts (#2108): a refusal, unless a token of the same request was good. */
+    public function testARefusalIsRememberedForTheRequestUnlessATokenWasAccepted(): void
+    {
+        CsrfGuard::forgetOutcome();
+        $this->assertFalse(CsrfGuard::refusedThisRequest());
+
+        CsrfGuard::validateToken('forged');
+        $this->assertTrue(CsrfGuard::refusedThisRequest());
+
+        CsrfGuard::validateToken(CsrfGuard::generateToken());
+        $this->assertFalse(CsrfGuard::refusedThisRequest());
+        CsrfGuard::forgetOutcome();
+    }
 }
