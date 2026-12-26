@@ -267,7 +267,8 @@ class GroupMemberController extends AbstractController
                     $memberId,
                     $grant,
                     $context->linkedMemberIds[0] ?? 0,
-                    $grant ? $accountId : null
+                    $grant ? $accountId : null,
+                    $context->userAccountId
                 );
 
                 // The same rule as leaving (LeaveOutcome::LAST_MODERATOR),

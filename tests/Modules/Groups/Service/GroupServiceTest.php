@@ -43,7 +43,8 @@ class GroupServiceTest extends TestCase
         $this->service = new GroupService(
             $this->groupRepo,
             new GroupSectionRepository($this->pdo),
-            $this->memberRepo
+            $this->memberRepo,
+            $this->createStub(\Core\Journal\JournalService::class)
         );
 
         $yearId = GroupsTestHelper::createScoutYear($this->pdo, '2025-2026', true);
@@ -143,5 +144,43 @@ class GroupServiceTest extends TestCase
 
         $this->assertNull($this->memberRepo->find($this->groupId, 3));
         $this->assertSame(1, $this->memberRepo->countModerators($this->groupId));
+    }
+
+    /** Issue #2100: every grant of moderation is written down, ids only. */
+    public function testEveryGrantOfModerationIsJournaledAsSecurity(): void
+    {
+        $lines = [];
+        $journal = $this->createMock(\Core\Journal\JournalService::class);
+        $journal->expects($this->exactly(2))->method('log')->willReturnCallback(
+            static function (
+                string $category,
+                string $type,
+                string $level,
+                string $description,
+                array $context = [],
+                ?int $userId = null
+            ) use (&$lines): void {
+                $lines[] = [$category, $type, $level, $context, $userId];
+            }
+        );
+        $service = new GroupService(
+            $this->groupRepo,
+            new GroupSectionRepository($this->pdo),
+            $this->memberRepo,
+            $journal
+        );
+
+        $service->setModerator($this->group(), 4, true, 3, 400, 300);
+        // Revoking and a grant naming no account are no grant.
+        $service->setModerator($this->group(), 4, false, 3, null, 300);
+        $service->setModerator($this->group(), 5, true, 3, null, 300);
+        $created = $service->createInvitationGroup('Camp', null, 6, 600);
+
+        $this->assertSame([
+            ['groups', 'group_moderator_granted', 'security',
+                ['group_id' => $this->groupId, 'member_id' => 4, 'user_account_id' => 400], 300],
+            ['groups', 'group_moderator_granted', 'security',
+                ['group_id' => $created, 'member_id' => 6, 'user_account_id' => 600], 600],
+        ], $lines);
     }
 }

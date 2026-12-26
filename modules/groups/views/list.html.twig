@@ -38,16 +38,18 @@
                             placeholder: 'Ex. : Louveteaux 2025-2026', wrapper_class: '',
                         } only %}
                     </div>
-                    <div class="col-12 col-md-4">
-                        {% include 'partials/form_field.html.twig' with {
-                            field_id: 'group-section', field_name: 'section_id', label: 'Section',
-                            type: 'select', wrapper_class: '',
-                            options: [{ value: 0, label: 'Sur invitation (sans section)' }]
-                                |merge(sections|default([])|map(section => {
-                                    value: section.id, label: section.name ?? section.desk_code,
-                                })),
-                        } only %}
-                    </div>
+                    {% if sections is not empty %}
+                        <div class="col-12 col-md-4">
+                            {% include 'partials/form_field.html.twig' with {
+                                field_id: 'group-section', field_name: 'section_id', label: 'Section',
+                                type: 'select', wrapper_class: '',
+                                options: [{ value: 0, label: 'Sur invitation (sans section)' }]
+                                    |merge(sections|default([])|map(section => {
+                                        value: section.id, label: section.name ?? section.desk_code,
+                                    })),
+                            } only %}
+                        </div>
+                    {% endif %}
                     <div class="col-12 col-md-3 d-flex align-items-end">
                         <button type="submit" class="btn btn-primary w-100">Créer</button>
                     </div>

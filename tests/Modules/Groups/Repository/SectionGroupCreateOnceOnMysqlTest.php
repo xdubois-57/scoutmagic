@@ -74,7 +74,8 @@ final class SectionGroupCreateOnceOnMysqlTest extends TestCase
                 $manual = (new GroupService(
                     new GroupRepository($other),
                     new GroupSectionRepository($other),
-                    new GroupMemberRepository($other)
+                    new GroupMemberRepository($other),
+                    $this->createStub(\Core\Journal\JournalService::class)
                 ))->createSectionGroup('Louveteaux', self::SECTION, self::YEAR, 99, 5);
 
                 return $groupId;
@@ -89,7 +90,8 @@ final class SectionGroupCreateOnceOnMysqlTest extends TestCase
         $this->assertNull((new GroupService(
             new GroupRepository($other),
             new GroupSectionRepository($other),
-            new GroupMemberRepository($other)
+            new GroupMemberRepository($other),
+            $this->createStub(\Core\Journal\JournalService::class)
         ))->createSectionGroup('Louveteaux', self::SECTION, self::YEAR, 99, 5));
         $this->assertSame(0, (int) $pdo->query('SELECT COUNT(*) FROM discussion_group_members')->fetchColumn());
     }

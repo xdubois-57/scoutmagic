@@ -82,7 +82,8 @@ class PostControllerTest extends TestCase
         $this->groupService = new GroupService(
             $this->groupRepo,
             new GroupSectionRepository($this->pdo),
-            new GroupMemberRepository($this->pdo)
+            new GroupMemberRepository($this->pdo),
+            $this->createStub(\Core\Journal\JournalService::class)
         );
 
         $this->moderatorMemberId = GroupsTestHelper::createMember($this->pdo, 'MOD');

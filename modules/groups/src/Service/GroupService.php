@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Groups\Service;
 
+use Core\Journal\JournalService;
 use Modules\Groups\Repository\DiscussionGroup;
 use Modules\Groups\Repository\GroupMemberRepository;
 use Modules\Groups\Repository\GroupRepository;
@@ -24,14 +25,16 @@ class GroupService
     public function __construct(
         private GroupRepository $groupRepository,
         private GroupSectionRepository $sectionRepository,
-        private GroupMemberRepository $memberRepository
+        private GroupMemberRepository $memberRepository,
+        private JournalService $journalService
     ) {
     }
 
     /**
      * A section group: scoped to one section AND one scout year, its
-     * section linked as a derived-membership source. The creating chief
-     * becomes a moderator — the only way a group starts with one.
+     * section linked as a derived-membership source. Only a chef d'unité
+     * reaches this by hand (issue #2100, checked by the Controller) and
+     * becomes its moderator.
      *
      * Returns null, and writes nothing, when that section already has its
      * group for that year or another request is creating it right now
@@ -46,7 +49,7 @@ class GroupService
         int $createdByMemberId,
         ?int $createdByUserAccountId = null
     ): ?int {
-        return $this->groupRepository->createSectionGroupOnce(
+        $groupId = $this->groupRepository->createSectionGroupOnce(
             $sectionId,
             $scoutYearId,
             function () use ($name, $sectionId, $scoutYearId, $createdByMemberId, $createdByUserAccountId): int {
@@ -57,6 +60,19 @@ class GroupService
                 return $groupId;
             }
         );
+
+        // Written once the group is committed: a line must not describe a
+        // group the transaction rolled back (issue #2100).
+        if ($groupId !== null) {
+            $this->journal('group_section_created', 'Groupe de section créé à la main', [
+                'group_id' => $groupId,
+                'section_id' => $sectionId,
+                'scout_year_id' => $scoutYearId,
+            ], $createdByUserAccountId);
+            $this->journalModeratorGrant($groupId, $createdByMemberId, $createdByUserAccountId);
+        }
+
+        return $groupId;
     }
 
     /**
@@ -75,6 +91,7 @@ class GroupService
         // the login they created it with — not their membership, which
         // another address could also reach.
         $this->memberRepository->add($groupId, $createdByMemberId, true, null, $createdByUserAccountId);
+        $this->journalModeratorGrant($groupId, $createdByMemberId, $createdByUserAccountId);
 
         return $groupId;
     }
@@ -153,7 +170,8 @@ class GroupService
         int $memberId,
         bool $isModerator,
         int $grantedByMemberId,
-        ?int $moderatorUserAccountId = null
+        ?int $moderatorUserAccountId = null,
+        ?int $actorUserAccountId = null
     ): bool {
         if (!$isModerator) {
             return $this->memberRepository->demoteUnlessLastModerator($group->id, $memberId);
@@ -166,6 +184,10 @@ class GroupService
             $grantedByMemberId,
             $moderatorUserAccountId
         );
+        // The repository stores no grant that names no account.
+        if ($moderatorUserAccountId !== null) {
+            $this->journalModeratorGrant($group->id, $memberId, $moderatorUserAccountId, $actorUserAccountId);
+        }
 
         return true;
     }
@@ -187,5 +209,25 @@ class GroupService
     public function removeMember(DiscussionGroup $group, int $memberId): bool
     {
         return $this->memberRepository->removeUnlessLastModerator($group->id, $memberId);
+    }
+
+    /** Ids only: never a name or an address in the journal. */
+    private function journalModeratorGrant(
+        int $groupId,
+        int $memberId,
+        ?int $moderatorUserAccountId,
+        ?int $actorUserAccountId = null
+    ): void {
+        $this->journal('group_moderator_granted', 'Modération attribuée', [
+            'group_id' => $groupId,
+            'member_id' => $memberId,
+            'user_account_id' => $moderatorUserAccountId,
+        ], $actorUserAccountId ?? $moderatorUserAccountId);
+    }
+
+    /** @param array<string, mixed> $context */
+    private function journal(string $type, string $description, array $context, ?int $actorAccountId): void
+    {
+        $this->journalService->log('groups', $type, 'security', $description, $context, $actorAccountId);
     }
 }

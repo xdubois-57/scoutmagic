@@ -66,7 +66,8 @@ class HomeActivityServiceTest extends TestCase
         $this->groupService = new GroupService(
             $this->groupRepo,
             new GroupSectionRepository($this->pdo),
-            new GroupMemberRepository($this->pdo)
+            new GroupMemberRepository($this->pdo),
+            $this->createStub(\Core\Journal\JournalService::class)
         );
 
         $this->currentYearId = GroupsTestHelper::createScoutYear($this->pdo, '2025-2026', true);

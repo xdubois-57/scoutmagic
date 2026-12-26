@@ -153,7 +153,10 @@ class GroupController extends AbstractController
             'items' => $this->decorate($this->listService->findCurrent($context), $context),
             'archived_count' => count($this->listService->findArchived($context)),
             'can_create' => $context->role->hasAccess(Role::CHIEF),
-            'sections' => $this->sectionService->getAllWithBranches(),
+            // Only the chef d'unité may create a section's group (#2100).
+            'sections' => $context->role->hasAccess(Role::ADMIN)
+                ? $this->sectionService->getAllWithBranches()
+                : [],
             'is_archive_tab' => false,
         ]);
     }
@@ -591,8 +594,8 @@ class GroupController extends AbstractController
     }
 
     /**
-     * POST /groups — chief only (RBAC gates the route); a section group
-     * when a section is chosen, an invitation group otherwise.
+     * POST /groups — chief only (RBAC gates the route); an invitation
+     * group, or a section group when a chef d'unité chooses a section.
      *
      * @param array<string, string> $params
      */
@@ -603,6 +606,15 @@ class GroupController extends AbstractController
         }
 
         $context = $this->context();
+        $sectionId = (int) $request->getBody('section_id', 0);
+        // A section group is the chef d'unité's to create by hand (issue
+        // #2100): the route's floor is `chief`, which says nothing about
+        // WHICH section an animateur animates, and the creator becomes the
+        // group's moderator. Animateurs wait for the automatic creation.
+        if ($sectionId !== 0 && !$context->role->hasAccess(Role::ADMIN)) {
+            return $this->forbidden('Seul le Staff d\'Unité peut créer un groupe de section.', $request);
+        }
+
         $creatorMemberId = $context->linkedMemberIds[0] ?? null;
         if ($creatorMemberId === null) {
             return $this->forbidden('Aucun membre n\'est associé à votre compte pour cette année scoute.', $request);
@@ -614,14 +626,11 @@ class GroupController extends AbstractController
         }
         $name = mb_substr($name, 0, 150);
 
-        $sectionId = (int) $request->getBody('section_id', 0);
-
         // The quota covers invitation groups only, and is checked here
         // rather than in the service because refusing needs a French
         // sentence naming the limit. A section group is created by the
-        // scheduled task, never by a person — a chief creating one by
-        // hand is filling a gap that task will fill anyway, so it is not
-        // clutter one person chose to make.
+        // scheduled task, or by a chef d'unité filling a gap it leaves (a
+        // hidden section), so it is not clutter one person chose to make.
         if ($sectionId === 0 && $this->membershipService !== null
             && !$this->membershipService->canCreateAnotherGroup($creatorMemberId)
         ) {
@@ -646,22 +655,13 @@ class GroupController extends AbstractController
                 $context->userAccountId
             );
             if ($groupId === null) {
-                // A section has one group per year (issue #1685): the chief
-                // is sent to the one that exists, and is not made its
-                // moderator for having asked. Absent too, it is being
-                // created by another request at this very moment.
+                // A section has one group per year (issue #1685): the chef
+                // d'unité, who reads every group, is sent to the one that
+                // exists. Absent too, it is being created by another request
+                // at this very moment.
                 $existing = $this->groupRepository->findSectionGroup($sectionId, $context->effectiveScoutYearId);
                 if ($existing === null) {
                     FlashMessage::set('error', 'Ce groupe est en cours de création. Réessayez dans un instant.');
-
-                    return $this->redirect('/groups');
-                }
-                // The section picker offers every section, so the group may
-                // well be one this chief cannot read (not a member of that
-                // section): saying so beats a redirect to a 404, and the
-                // flag is still not handed out for having asked.
-                if (!$this->accessService->canRead($existing, $context)) {
-                    FlashMessage::set('warning', 'Cette section a déjà son groupe pour cette année.');
 
                     return $this->redirect('/groups');
                 }

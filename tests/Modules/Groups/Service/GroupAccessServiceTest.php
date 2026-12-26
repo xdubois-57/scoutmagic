@@ -48,7 +48,12 @@ class GroupAccessServiceTest extends TestCase
         $sectionRepo = new GroupSectionRepository($this->pdo);
         $this->memberRepo = new GroupMemberRepository($this->pdo);
         $this->access = new GroupAccessService($this->memberRepo, $sectionRepo, new SectionMembershipRepository($this->pdo), \Tests\Modules\Groups\GroupsTestHelper::archiveRule($this->pdo));
-        $this->groupService = new GroupService($this->groupRepo, $sectionRepo, $this->memberRepo);
+        $this->groupService = new GroupService(
+            $this->groupRepo,
+            $sectionRepo,
+            $this->memberRepo,
+            $this->createStub(\Core\Journal\JournalService::class)
+        );
 
         $this->currentYearId = GroupsTestHelper::createScoutYear($this->pdo, '2025-2026', true);
         $this->pastYearId = GroupsTestHelper::createScoutYear($this->pdo, '2024-2025', false);

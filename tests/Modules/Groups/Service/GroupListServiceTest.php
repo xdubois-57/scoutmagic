@@ -58,7 +58,12 @@ class GroupListServiceTest extends TestCase
             \Tests\Modules\Groups\GroupsTestHelper::archiveRule($this->pdo),
             $this->readRepo
         );
-        $this->groupService = new GroupService($groupRepo, $sectionRepo, $memberRepo);
+        $this->groupService = new GroupService(
+            $groupRepo,
+            $sectionRepo,
+            $memberRepo,
+            $this->createStub(\Core\Journal\JournalService::class)
+        );
         $this->groupRepo = $groupRepo;
 
         $this->currentYearId = GroupsTestHelper::createScoutYear($this->pdo, '2025-2026', true);
