@@ -155,10 +155,9 @@ final class MessageShapeGuard
         }
         $perByte = self::MEMORY_PER_BYTE + self::ORDINARY_DEPTH * self::MEMORY_PER_NESTED_BYTE;
 
-        return max(1, intdiv(
-            (int) (($limit - self::MEMORY_OF_A_PASS - self::MEMORY_RESERVE) / $perByte),
-            1024 * 1024
-        ));
+        $bytes = (int) (($limit - self::MEMORY_OF_A_PASS - self::MEMORY_RESERVE) / $perByte);
+
+        return max(1, intdiv($bytes, 1024 * 1024));
     }
 
     /** Bytes `memory_limit` leaves this process, null when it has none. */

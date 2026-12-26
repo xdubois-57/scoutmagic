@@ -267,8 +267,8 @@ class MailboxSyncService
     private function leastRecentlyPolledFirst(): array
     {
         $mailboxes = array_values($this->mailboxRepository->findEnabled());
-        usort($mailboxes, static fn(Mailbox $a, Mailbox $b): int
-            => [max($a->lastSyncedAt, $a->lastErrorAt), $a->id] <=> [max($b->lastSyncedAt, $b->lastErrorAt), $b->id]);
+        $polled = static fn(Mailbox $box): array => [max($box->lastSyncedAt, $box->lastErrorAt), $box->id];
+        usort($mailboxes, static fn(Mailbox $a, Mailbox $b): int => $polled($a) <=> $polled($b));
 
         return $mailboxes;
     }
