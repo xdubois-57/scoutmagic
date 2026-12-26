@@ -185,6 +185,11 @@ class ImportService
             $this->pdo->beginTransaction();
 
             try {
+                // Two imports typing a balance for the same day would each
+                // find none there and leave two references.
+                $this->accountRepository->lockAll(
+                    array_values(array_map(static fn (Account $account): int => $account->id, $targets))
+                );
                 foreach ($targets as $iban => $account) {
                     $written[] = $this->importAccountLines(
                         $account,

@@ -162,11 +162,7 @@ class AccountRepository
         }
 
         try {
-            if (!$isSqlite) {
-                $lock = $this->pdo->prepare('SELECT id FROM finance_accounts WHERE id = ? FOR UPDATE');
-                $lock->execute([$id]);
-                $lock->fetchAll();
-            }
+            $this->lockRow($id);
 
             $result = $work();
             if ($ownTransaction) {
@@ -180,6 +176,37 @@ class AccountRepository
             }
             throw $e;
         }
+    }
+
+    /**
+     * Holds each account's row until the open transaction ends, in ascending
+     * id order so that two callers naming the same accounts never wait on
+     * each other in a circle. Call it before the transaction's first read:
+     * what is read afterwards is then what the previous holder committed.
+     *
+     * While it is held, nothing can be created on the account: every insert
+     * naming it waits. So it is for a short transaction — the retention
+     * purge, which must let receivables be created meanwhile, takes none.
+     *
+     * @param list<int> $ids
+     */
+    public function lockAll(array $ids): void
+    {
+        sort($ids);
+        foreach (array_unique($ids) as $id) {
+            $this->lockRow($id);
+        }
+    }
+
+    private function lockRow(int $id): void
+    {
+        if ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+            return;
+        }
+
+        $lock = $this->pdo->prepare('SELECT id FROM finance_accounts WHERE id = ? FOR UPDATE');
+        $lock->execute([$id]);
+        $lock->fetchAll();
     }
 
     public function updateStatus(int $id, string $status): void

@@ -8,35 +8,15 @@ declare(strict_types=1);
 
 namespace Tests\Modules\Finance\Service;
 
-use Core\Config\ScoutYearService;
-use Core\Config\SettingRepository;
-use Core\Config\SettingService;
-use Core\Journal\JournalRepository;
-use Core\Journal\JournalService;
-use Core\Scheduler\SchedulerRepository;
-use Core\Scheduler\SchedulerService;
 use Core\Security\EncryptionService;
-use Modules\Finance\Parser\BankStatementParserFactory;
 use Modules\Finance\Repository\Account;
 use Modules\Finance\Repository\AccountRepository;
-use Modules\Finance\Repository\AiCategorySuggestionRepository;
-use Modules\Finance\Repository\AttachmentRepository;
 use Modules\Finance\Repository\BalanceCheckpoint;
 use Modules\Finance\Repository\BalanceCheckpointRepository;
-use Modules\Finance\Repository\CategoryRepository;
-use Modules\Finance\Repository\CategoryRuleRepository;
-use Modules\Finance\Repository\FiscalYearRepository;
-use Modules\Finance\Repository\StatementImportRepository;
-use Modules\Finance\Repository\TransactionAttachmentRepository;
 use Modules\Finance\Repository\TransactionRepository;
 use Modules\Finance\Service\AccountImportOutcome;
-use Modules\Finance\Service\AiCategorizationService;
 use Modules\Finance\Service\BalanceService;
-use Modules\Finance\Service\BulkCategorizationService;
-use Modules\Finance\Service\CategoryRuleEngine;
-use Modules\Finance\Service\FinanceJournal;
 use Modules\Finance\Service\ImportService;
-use Modules\Finance\Service\ReceiptMatchingService;
 use Modules\Finance\Service\StatementImportRefused;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
@@ -75,45 +55,7 @@ final class BnpStatementBalanceTest extends TestCase
         $accounts = new AccountRepository($this->pdo, $encryption);
         $this->transactions = new TransactionRepository($this->pdo, $encryption);
         $this->checkpoints = new BalanceCheckpointRepository($this->pdo);
-        $settings = new SettingService(new SettingRepository($this->pdo));
-        $settings->register('finance_retention_years', '100', 'number', 'Durée de conservation', 'Test', 'finance');
-        $journal = new JournalService(new JournalRepository($this->pdo));
-        $rules = new CategoryRuleEngine($this->transactions, new CategoryRuleRepository($this->pdo));
-
-        $this->service = new ImportService(
-            $this->pdo,
-            $encryption,
-            new BankStatementParserFactory(),
-            $accounts,
-            $this->transactions,
-            $this->checkpoints,
-            new StatementImportRepository($this->pdo),
-            new FiscalYearRepository($this->pdo, new ScoutYearService($this->pdo)),
-            $rules,
-            new BalanceService($this->checkpoints, $this->transactions),
-            new ReceiptMatchingService(
-                new AttachmentRepository($this->pdo, $encryption),
-                $this->transactions,
-                new TransactionAttachmentRepository($this->pdo),
-                $journal
-            ),
-            new BulkCategorizationService(
-                $this->transactions,
-                $rules,
-                new AiCategorizationService(
-                    null,
-                    new CategoryRepository($this->pdo),
-                    new AiCategorySuggestionRepository($this->pdo),
-                    $journal
-                ),
-                $settings,
-                new SchedulerService(new SchedulerRepository($this->pdo))
-            ),
-            FinanceTestHelper::allocationService($this->pdo, $encryption),
-            $settings,
-            new FinanceJournal($journal),
-            new \DateTimeImmutable('2026-11-15')
-        );
+        $this->service = FinanceTestHelper::bnpImportService($this->pdo, $encryption);
 
         $id = $accounts->create('Compte', Account::TYPE_BANK, null, self::IBAN, 'Titulaire', 'intendant');
         $this->pdo->prepare("UPDATE finance_accounts SET status = 'active' WHERE id = ?")->execute([$id]);
