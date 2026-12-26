@@ -177,15 +177,15 @@ class GroupService
             return $this->memberRepository->demoteUnlessLastModerator($group->id, $memberId);
         }
 
-        $this->memberRepository->setModerator(
+        $granted = $this->memberRepository->setModerator(
             $group->id,
             $memberId,
             true,
             $grantedByMemberId,
             $moderatorUserAccountId
         );
-        // The repository stores no grant that names no account.
-        if ($moderatorUserAccountId !== null) {
+        // Only a grant that stands is written down.
+        if ($granted) {
             $this->journalModeratorGrant($group->id, $memberId, $moderatorUserAccountId, $actorUserAccountId);
         }
 

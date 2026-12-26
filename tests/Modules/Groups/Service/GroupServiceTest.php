@@ -192,17 +192,41 @@ class GroupServiceTest extends TestCase
     public function testAGrantRacedByAnInvitationIsStillApplied(): void
     {
         $this->memberRepo->add($this->groupId, 7);
-        $raced = $this->getMockBuilder(GroupMemberRepository::class)
+        // The grant's own read predates the invitation; every later read is real.
+        $raced = new class ($this->pdo) extends GroupMemberRepository {
+            private bool $first = true;
+
+            public function find(int $groupId, int $memberId): ?\Modules\Groups\Repository\GroupMember
+            {
+                if ($this->first) {
+                    $this->first = false;
+
+                    return null;
+                }
+
+                return parent::find($groupId, $memberId);
+            }
+        };
+
+        $this->assertTrue($raced->setModerator($this->groupId, 7, true, 3, 700));
+
+        $this->assertSame(700, $this->memberRepo->find($this->groupId, 7)?->moderatorUserAccountId);
+    }
+
+    /** A member removed while being named: nothing was granted, nothing is written. */
+    public function testAGrantOnARowRemovedMeanwhileIsNotJournaled(): void
+    {
+        $this->memberRepo->add($this->groupId, 8);
+        $row = $this->memberRepo->find($this->groupId, 8);
+        $gone = $this->getMockBuilder(GroupMemberRepository::class)
             ->setConstructorArgs([$this->pdo])
             ->onlyMethods(['find'])
             ->getMock();
-        // The grant's own read and add()'s both predate the invitation for
-        // the first call only.
-        $real = $this->memberRepo->find($this->groupId, 7);
-        $raced->expects($this->exactly(2))->method('find')->willReturnOnConsecutiveCalls(null, $real);
+        $gone->expects($this->exactly(2))->method('find')->willReturnOnConsecutiveCalls($row, null);
+        $journal = $this->createMock(\Core\Journal\JournalService::class);
+        $journal->expects($this->never())->method('log');
+        $service = new GroupService($this->groupRepo, new GroupSectionRepository($this->pdo), $gone, $journal);
 
-        $raced->setModerator($this->groupId, 7, true, 3, 700);
-
-        $this->assertSame(700, $this->memberRepo->find($this->groupId, 7)?->moderatorUserAccountId);
+        $this->assertTrue($service->setModerator($this->group(), 8, true, 3, 800));
     }
 }

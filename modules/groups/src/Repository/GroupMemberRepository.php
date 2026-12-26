@@ -207,6 +207,9 @@ class GroupMemberRepository
      * flag nobody holds (schema.sql, and the NULL rows this replaces).
      * Revoking clears both, so re-granting later is always a fresh,
      * deliberate choice of who.
+     *
+     * @return bool whether the row now says what was asked — false for a
+     *         grant naming no account, or a row removed meanwhile
      */
     public function setModerator(
         int $groupId,
@@ -214,9 +217,9 @@ class GroupMemberRepository
         bool $isModerator,
         ?int $grantedByMemberId = null,
         ?int $moderatorUserAccountId = null
-    ): void {
+    ): bool {
         if ($isModerator && $moderatorUserAccountId === null) {
-            return;
+            return false;
         }
 
         // add() writes nothing when an invitation got there between the two
@@ -225,7 +228,7 @@ class GroupMemberRepository
             $this->find($groupId, $memberId) === null
             && $this->add($groupId, $memberId, $isModerator, $grantedByMemberId, $moderatorUserAccountId)
         ) {
-            return;
+            return true;
         }
 
         $stmt = $this->pdo->prepare(
@@ -238,6 +241,12 @@ class GroupMemberRepository
             $groupId,
             $memberId,
         ]);
+
+        // Read back rather than rowCount(), which counts changed rows on
+        // MySQL and matched rows on SQLite.
+        $row = $this->find($groupId, $memberId);
+
+        return $row !== null && $row->isModerator === $isModerator;
     }
 
     /**
