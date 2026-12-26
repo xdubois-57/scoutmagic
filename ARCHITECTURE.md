@@ -5649,7 +5649,8 @@ every sender was told their message left, and none of them has. The
 authentication one is the sharpest case there is for routing an alert
 away from e-mail: it fires precisely when nothing on the site can carry a
 message. The lane check deliberately does NOT consult the breaker, for
-the reason above — the chain tries the last entry anyway, so an open
+the reason above — the chain still tries the one candidate D15 keeps
+(the local send if the lane has it, otherwise the last entry), so an open
 circuit is not a missing provider, and counting it as one would raise the
 alarm during exactly the outage the breaker is riding out.
 
