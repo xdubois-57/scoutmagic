@@ -124,6 +124,15 @@ final class SourceLedger
         }
     }
 
+    /**
+     * What a page of another site made a browser ask for, or a robot that
+     * says so: a number for the superadmin, and nothing about the source.
+     */
+    public function recordForeign(\DateTimeImmutable $now): void
+    {
+        $this->counters->increment(FirewallCounterRepository::FOREIGN, $now);
+    }
+
     /** The check was passed: the tier is lifted, the offence still counts for the next one. */
     public function checkPassed(string $sourceHash, \DateTimeImmutable $now): void
     {

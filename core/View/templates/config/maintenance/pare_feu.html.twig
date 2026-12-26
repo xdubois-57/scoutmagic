@@ -44,6 +44,14 @@
                         <label class="form-check-label" for="firewall-mode-active"><strong>Actif</strong> — une source repérée doit d'abord passer une vérification, puis est bloquée si elle insiste.</label>
                     </div>
                 </fieldset>
+                {% if not _is_active %}
+                    <p class="small mt-3 mb-0" id="firewall-active-warning">
+                        <i class="bi bi-exclamation-triangle-fill text-warning me-1" aria-hidden="true"></i><strong>Avant de passer en actif :</strong>
+                        la page de connexion est freinée elle aussi. Si votre propre connexion internet est
+                        suspendue un jour, une session déjà ouverte continue de fonctionner ; sinon, connectez-vous
+                        depuis un autre réseau, par exemple les données mobiles d'un téléphone.
+                    </p>
+                {% endif %}
                 <button type="submit" class="btn btn-primary btn-sm mt-3">Enregistrer</button>
             </form>
         </div>
@@ -82,6 +90,10 @@
                     {% endif %}
                     <a href="/admin/journal?level=security&amp;search=Pare-feu&amp;date_from={{ first_day }}">Voir dans le journal</a>
                 </p>
+                {# A robot can say so too: the figure tells whether that door is used. #}
+                <p class="small text-body-secondary mt-1 mb-0" id="firewall-week-foreign">
+                    Non comptée{{ week.foreign > 1 ? 's' }} ici : <strong>{{ week.foreign|number_format(0, ',', ' ') }}</strong> requête{{ week.foreign > 1 ? 's' }} suspecte{{ week.foreign > 1 ? 's' }} qui se {{ week.foreign > 1 ? 'disent venues' : 'dit venue' }} d'un autre site.
+                </p>
             </div>
         </div>
 
@@ -118,6 +130,7 @@
                                         <td>
                                             {% if source.series %}{{ source.series }}<sup>e</sup> série de sondes{% else %}{{ source.reason }}{% endif %}
                                             {% if source.detail %}<span class="text-body-secondary{{ source.isDetailPath ? ' font-monospace' }}">{{ source.isDetailPath ? source.detail : '(' ~ source.detail ~ ')' }}</span>{% endif %}
+                                            {% if source.hasSignedIn %}<div><span class="badge text-bg-warning text-wrap text-start">A aussi servi à une connexion au site</span></div>{% endif %}
                                         </td>
                                         <td>{{ source.tierLabel }}</td>
                                         <td>{{ source.until|datetime_fr }}</td>

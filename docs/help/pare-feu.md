@@ -7,6 +7,7 @@ role_min: superadmin
 question: Quand passer le pare-feu en mode actif ?
 question: Comment débloquer une personne que le pare-feu a freinée ?
 question: Comment ne jamais freiner l'adresse du local scout ?
+question: Que faire si ma propre connexion est suspendue ?
 paths: /config/maintenance/pare-feu
 related: sante-hebergement, journal, installation-serveur
 ---
@@ -44,6 +45,13 @@ c'est-à-dire toute une connexion.
 
 « plus au journal » signale une source dont l'adresse a été effacée du
 journal avec le temps ; elle peut quand même être débloquée.
+
+## Si votre propre connexion est suspendue
+
+La page de connexion est freinée comme les autres. Une session déjà
+ouverte ne l'est jamais : si vous êtes connecté, levez le blocage.
+Sinon, connectez-vous depuis un autre réseau, comme les données mobiles
+de votre téléphone.
 
 ## Ne jamais freiner une adresse
 

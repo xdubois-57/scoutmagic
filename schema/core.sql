@@ -1645,7 +1645,8 @@ CREATE TABLE firewall_used_puzzles (
     INDEX idx_firewall_used_puzzles_expires_at (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- firewall_daily_counts: how many requests each detector recognised on a day.
+-- firewall_daily_counts: how many requests each detector recognised on a day,
+-- and how many were set aside.
 -- A date, a name and a number: no source, nothing personal.
 CREATE TABLE firewall_daily_counts (
     count_date DATE NOT NULL,

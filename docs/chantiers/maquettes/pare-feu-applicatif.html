@@ -115,6 +115,7 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
           <div class="form-check"><input class="form-check-input" type="radio" name="mode" id="m-observe" value="observe"><label class="form-check-label" for="m-observe"><strong>Observation</strong> — on compte ce qui serait bloqué, sans bloquer. <span class="text-body-secondary">(réglage d'une nouvelle installation)</span></label></div>
           <div class="form-check"><input class="form-check-input" type="radio" name="mode" id="m-active" value="active"><label class="form-check-label" for="m-active"><strong>Actif</strong> — une source repérée doit d'abord passer une vérification, puis est bloquée si elle insiste.</label></div>
         </div>
+        <p class="small mt-3 mb-0" data-mode="off observe"><i class="bi bi-exclamation-triangle-fill text-warning me-1" aria-hidden="true"></i><strong>Avant de passer en actif :</strong> la page de connexion est freinée elle aussi. Si votre propre connexion internet est suspendue un jour, une session déjà ouverte continue de fonctionner ; sinon, connectez-vous depuis un autre réseau, par exemple les données mobiles d'un téléphone.</p>
         <button type="button" class="btn btn-primary btn-sm mt-3">Enregistrer</button>
       </div></div>
 
@@ -130,6 +131,7 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
           <div class="col-6 col-md-3 stat" data-src="none"><div class="n">5</div><div class="small">honeypots remplis</div><div class="small text-body-secondary">refusés seulement : aucun second avis</div></div>
         </div>
         <p class="small mt-3 mb-0"><span data-mode="observe">Ces requêtes venaient de <strong>63 sources</strong>. Aucune ne s'est ensuite connectée au site.</span><span data-mode="active"><strong>63 sources</strong> concernées · <strong>2 vérifications réussies</strong> (des personnes, débloquées) · 0 blocage levé à la main.</span> <a href="#" tabindex="-1">Voir dans le journal</a></p>
+        <p class="small text-body-secondary mt-1 mb-0">Non comptées ici : <strong>18</strong> requêtes suspectes qui se disent venues d'un autre site.</p>
       </div></div>
 
       <!-- bans -->
@@ -146,7 +148,7 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
               <tr><td class="mono">45.148.10.0</td><td>3<sup>e</sup> série de sondes <span class="mono text-body-secondary">/.git/config</span></td><td>Bloquée 24 h</td><td>26/12/2026 22:40</td><td><button type="button" class="btn btn-sm btn-outline-success" data-mode="active" title="Lever le blocage" aria-label="Lever le blocage de 45.148.10.0"><i class="bi bi-unlock" aria-hidden="true"></i></button></td></tr>
               <tr data-src="both api"><td class="mono">103.77.192.18</td><td>Honeypot rempli <span class="text-body-secondary">(formulaire de contact)</span><br><span class="badge bg-body-tertiary text-body-secondary border" data-src="both">Absente de la liste CrowdSec</span> <span class="badge text-bg-danger">ReportedIP 92</span></td><td>Bloquée 24 h</td><td>26/12/2026 21:05</td><td><button type="button" class="btn btn-sm btn-outline-success" data-mode="active" title="Lever le blocage" aria-label="Lever le blocage de 103.77.192.18"><i class="bi bi-unlock" aria-hidden="true"></i></button></td></tr>
               <tr><td class="mono">2a02:a03f:6b2:9c00::/64</td><td>Sondes <span class="mono text-body-secondary">/wp-admin/</span><br><span class="badge text-bg-success" data-src="both crowdsec">Absente de la liste CrowdSec</span> <span class="badge text-bg-success" data-src="both api">ReportedIP 0</span></td><td>Vérification</td><td>26/12/2026 10:15</td><td><button type="button" class="btn btn-sm btn-outline-success" data-mode="active" title="Lever le blocage" aria-label="Lever le blocage de 2a02:a03f:6b2:9c00::/64"><i class="bi bi-unlock" aria-hidden="true"></i></button></td></tr>
-              <tr><td class="mono">91.183.4.22</td><td>Rafale de 404</td><td>Vérification</td><td>26/12/2026 09:58</td><td><button type="button" class="btn btn-sm btn-outline-success" data-mode="active" title="Lever le blocage" aria-label="Lever le blocage de 91.183.4.22"><i class="bi bi-unlock" aria-hidden="true"></i></button></td></tr>
+              <tr><td class="mono">91.183.4.22</td><td>Rafale de 404<br><span class="badge text-bg-warning">A aussi servi à une connexion au site</span></td><td>Vérification</td><td>26/12/2026 09:58</td><td><button type="button" class="btn btn-sm btn-outline-success" data-mode="active" title="Lever le blocage" aria-label="Lever le blocage de 91.183.4.22"><i class="bi bi-unlock" aria-hidden="true"></i></button></td></tr>
             </tbody>
           </table>
         </div>

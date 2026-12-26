@@ -10,7 +10,7 @@ namespace Core\Security\Firewall;
 
 /**
  * `firewall_daily_counts`: how many requests each detector recognised on a
- * day. A date, a name and a number — no source, nothing personal.
+ * day, and how many were set aside. A date, a name and a number — no source, nothing personal.
  */
 class FirewallCounterRepository
 {
@@ -20,6 +20,8 @@ class FirewallCounterRepository
     public const CHECKS_PASSED = 'checks_passed';
     public const CHECKS_FAILED = 'checks_failed';
     public const LIFTED = 'lifted';
+    /** Suspicious, but asked for by another site's page: held against nobody. */
+    public const FOREIGN = 'foreign';
 
     public function __construct(private \PDO $pdo)
     {

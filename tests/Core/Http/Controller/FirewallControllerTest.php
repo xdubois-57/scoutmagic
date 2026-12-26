@@ -281,6 +281,50 @@ final class FirewallControllerTest extends TestCase
         $this->assertSame(1, $this->overview()->week($this->harness->now)->signedInSources);
     }
 
+    /** In Active mode it may be the superadmin's own connection: its line says so, and no other. */
+    public function testAHeldBackSourceThatAlsoSignedInIsMarked(): void
+    {
+        $this->harness->scan();
+        $this->harness->scan('198.51.100.4');
+        $this->assertStringNotContainsString('A aussi servi à une connexion au site', $this->page());
+
+        $_SERVER['REMOTE_ADDR'] = FirewallHarness::VISITOR;
+        (new JournalService($this->journal()))->log('core', 'login_success', 'security', 'Connexion');
+
+        $marked = [];
+        foreach ($this->overview()->heldBack($this->harness->now) as $source) {
+            $marked[$source->address] = $source->hasSignedIn;
+        }
+        $this->assertSame(true, $marked[FirewallHarness::VISITOR]);
+        $this->assertSame(false, $marked['198.51.100.4']);
+        $this->assertSame(1, substr_count($this->page(), 'A aussi servi à une connexion au site'));
+    }
+
+    public function testWhatSaysItComesFromAnotherSiteIsAFigureApart(): void
+    {
+        $this->harness->server = ['HTTP_REFERER' => 'https://ailleurs.example/', 'HTTP_HOST' => 'unite.example'];
+        $this->harness->scan();
+
+        $week = $this->overview()->week($this->harness->now);
+        $this->assertSame([2, 0, 0], [$week->foreign, $week->probes, $week->sources]);
+        $this->assertSame(0, $this->overview()->requestsThisWeek($this->harness->now));
+        $said = "Non comptées ici : 2 requêtes suspectes qui se disent venues d'un autre site.";
+        $this->assertStringContainsString($said, $this->text($this->page()));
+        $this->harness->firewallSettings->setMode(FirewallMode::Observe);
+        $this->assertStringContainsString($said, $this->text($this->page()));
+    }
+
+    /** Before the switch, not after: then it is too late to be told. */
+    public function testTheSuperadminIsWarnedAboutTheirOwnConnectionBeforeGoingActive(): void
+    {
+        foreach ([FirewallMode::Off, FirewallMode::Observe] as $mode) {
+            $this->harness->firewallSettings->setMode($mode);
+            $this->assertStringContainsString('id="firewall-active-warning"', $this->page());
+        }
+        $this->harness->firewallSettings->setMode(FirewallMode::Active);
+        $this->assertStringNotContainsString('id="firewall-active-warning"', $this->page());
+    }
+
     // ————— Lifting —————
 
     public function testLiftingForgetsTheOffencesAndIsJournalled(): void

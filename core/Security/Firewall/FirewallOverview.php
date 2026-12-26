@@ -55,20 +55,16 @@ final class FirewallOverview
     {
         $since = self::firstDay($now);
         $totals = $this->counters->totalsSince($since);
-        $signedIn = $this->byHash($this->journal->findAddresses(
-            'core',
-            [AuthService::EVENT_LOGIN_SUCCESS],
-            $since->format('Y-m-d H:i:s')
-        ));
 
         return new FirewallWeek(
             $totals[FirewallCounterRepository::PROBES] ?? 0,
             $totals[FirewallCounterRepository::PARAMETERS] ?? 0,
             $totals[FirewallCounterRepository::BURSTS] ?? 0,
             $this->sources->countSeenSince($since),
-            $this->sources->countSeenAmong(array_keys($signedIn), $since),
+            $this->sources->countSeenAmong(array_keys($this->signedIn($now)), $since),
             $totals[FirewallCounterRepository::CHECKS_PASSED] ?? 0,
-            $totals[FirewallCounterRepository::LIFTED] ?? 0
+            $totals[FirewallCounterRepository::LIFTED] ?? 0,
+            $totals[FirewallCounterRepository::FOREIGN] ?? 0
         );
     }
 
@@ -92,13 +88,15 @@ final class FirewallOverview
     {
         $held = $this->sources->findHeldBack($now, self::SHOWN);
         $addresses = $held === [] ? [] : $this->byHash($this->offenders($now));
+        $signedIn = $held === [] ? [] : $this->signedIn($now);
         $lines = [];
         foreach ($held as $source) {
             if ($source->tierUntil !== null) {
                 $lines[] = HeldBackSource::from(
                     $source,
                     $source->tierUntil,
-                    $addresses[$source->sourceHash] ?? null
+                    $addresses[$source->sourceHash] ?? null,
+                    isset($signedIn[$source->sourceHash])
                 );
             }
         }
@@ -133,6 +131,16 @@ final class FirewallOverview
         }
 
         return array_keys($hashes);
+    }
+
+    /** @return array<string, string> the sources somebody signed in from this week: source hash => address */
+    private function signedIn(\DateTimeImmutable $now): array
+    {
+        return $this->byHash($this->journal->findAddresses(
+            'core',
+            [AuthService::EVENT_LOGIN_SUCCESS],
+            self::firstDay($now)->format('Y-m-d H:i:s')
+        ));
     }
 
     /** @return list<string> the addresses of the offences still able to hold a source back */

@@ -432,6 +432,13 @@ final class FirewallTest extends TestCase
         $this->assertNull($this->site->scan());
         $this->refuse(SourceLedger::NOT_FOUND_BURST, '/absent');
         $this->assertNull($this->site->source());
+        // Two probes and the refusals: a figure, and nothing else anywhere.
+        $this->assertSame(
+            2 + SourceLedger::NOT_FOUND_BURST,
+            $this->site->count(FirewallCounterRepository::FOREIGN)
+        );
+        $this->assertSame(0, $this->site->count(FirewallCounterRepository::PROBES));
+        $this->assertSame([], $this->site->events());
 
         $this->site->server = [];
         $this->site->scan();
@@ -454,6 +461,21 @@ final class FirewallTest extends TestCase
 
         $this->site->server = ['HTTP_HOST' => 'unite.example:8080', 'HTTP_REFERER' => 'http://Unite.example:8080/'];
         $this->assertTrue(self::isCheck($this->site->scan()), 'its own pages are not another site');
+    }
+
+    /** A visitor who follows a link is not suspicious, and costs no write. */
+    public function testAnOrdinaryVisitFromAnotherSiteIsNotAFigure(): void
+    {
+        $this->site->server = ['HTTP_SEC_FETCH_SITE' => 'cross-site'];
+        $this->assertNull($this->site->send('/'));
+        $this->refuse(1, '/wp-content/uploads/2014/05/camp.jpg');
+        $firewall = $this->site->firewall();
+        $firewall->intercept($this->site->request('/actualites'), false);
+        $firewall->recordOutcome(false, false);
+        // Signed in: not looked at, whatever it asks for.
+        $this->site->send('/.env', identified: true);
+
+        $this->assertSame(0, $this->site->count(FirewallCounterRepository::FOREIGN));
     }
 
     #[TestWith(['/wp-content/uploads/2014/05/camp.jpg'])]

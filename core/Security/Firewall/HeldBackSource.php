@@ -18,6 +18,8 @@ final class HeldBackSource
      *   the journal line that held it is gone
      * @param int $series the number of the series of probes, 0 when it says nothing
      * @param bool $isDetailPath whether the detail is an address, shown as code
+     * @param bool $hasSignedIn whether somebody signed in from it this week:
+     *   a person, most likely
      */
     private function __construct(
         public readonly string $sourceHash,
@@ -27,13 +29,18 @@ final class HeldBackSource
         public readonly ?string $detail,
         public readonly bool $isDetailPath,
         public readonly string $tierLabel,
-        public readonly \DateTimeImmutable $until
+        public readonly \DateTimeImmutable $until,
+        public readonly bool $hasSignedIn
     ) {
     }
 
     /** @param ?string $address the address the journal holds for this source */
-    public static function from(FirewallSource $source, \DateTimeImmutable $until, ?string $address): self
-    {
+    public static function from(
+        FirewallSource $source,
+        \DateTimeImmutable $until,
+        ?string $address,
+        bool $hasSignedIn
+    ): self {
         $rule = $source->reason;
         $isProbe = $rule === FirewallRule::ProbePath;
         [$reason, $detail] = match (true) {
@@ -52,7 +59,8 @@ final class HeldBackSource
             $detail,
             $isProbe,
             $source->tier->label(),
-            $until
+            $until,
+            $hasSignedIn
         );
     }
 }
