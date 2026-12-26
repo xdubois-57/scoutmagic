@@ -111,13 +111,19 @@ final class RentalPrivacyTest extends ModulePrivacyTestCase
     public function testTheFingerprintOfAReplacedAddressIsKeptAndSaid(): void
     {
         $foreign = $this->booking('LOC-3', 'other@example.org', 'Tom Martin', 'received');
-        $this->pdo->prepare(
+        // One on the subject's own booking too: it goes with that booking,
+        // and is not counted as kept (issue #2094).
+        $own = $this->booking('LOC-1', 'renter@example.org', 'Léa Dupont', 'received');
+        $retire = $this->pdo->prepare(
             'INSERT INTO rental_booking_retired_emails (booking_id, email_blind_index, retired_at) VALUES (?, ?, ?)'
-        )->execute([
-            $foreign,
-            $this->encryption->blindIndex('renter@example.org', 'rental_renter_email'),
-            '2026-12-01 10:00:00',
-        ]);
+        );
+        foreach ([$foreign, $own] as $bookingId) {
+            $retire->execute([
+                $bookingId,
+                $this->encryption->blindIndex('renter@example.org', 'rental_renter_email'),
+                '2026-12-01 10:00:00',
+            ]);
+        }
         $subject = new PrivacySubject([], [], ['renter@example.org']);
         $provider = new RentalPersonalDataProvider($this->context);
 

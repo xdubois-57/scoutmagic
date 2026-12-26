@@ -2019,6 +2019,48 @@ class RentalManagementControllerTest extends TestCase
         $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
     }
 
+    /**
+     * The address is read again once the tracking token is in hand (issues
+     * #2076 and #2094): a manager replacing it in between would otherwise
+     * send the new link to the address just set aside.
+     */
+    public function testRenvoyerIsRefusedWhenTheRentersAddressChangedMeanwhile(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $id = $this->logEmail($this->withSentLog(), $booking, \Modules\Rental\Mail\SentEmail::STATUS_FAILED);
+        $service = new class (
+            $this->bookingRepository,
+            new JournalService(new JournalRepository($this->pdo))
+        ) extends RentalBookingService {
+            public ?\Closure $meanwhile = null;
+
+            public function trackingTokenFor(int $bookingId): ?string
+            {
+                if ($this->meanwhile !== null) {
+                    ($this->meanwhile)();
+                }
+
+                return parent::trackingTokenFor($bookingId);
+            }
+        };
+        $service->meanwhile = fn() => $this->bookingRepository->replaceRenterEmail($booking, 'corrigee@example.be');
+        (new \ReflectionProperty(RentalManagementController::class, 'bookingService'))
+            ->setValue($this->controller, $service);
+
+        $this->post('/mes-locations/courrier/renvoyer', 'resendEmail', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'booking_page' => 'messages',
+            'sent_email_id' => (string) $id,
+        ]);
+
+        $this->assertSame([], $this->resends);
+        $flash = \Core\Http\FlashMessage::get();
+        $this->assertSame('error', $flash['type'] ?? null);
+        $this->assertStringContainsString('vient de changer', (string) ($flash['message'] ?? ''));
+    }
+
     public function testAnotherBookingsEmailIsNotResentFromThisOne(): void
     {
         $this->loginAsManager();
