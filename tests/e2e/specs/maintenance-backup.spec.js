@@ -74,6 +74,14 @@ test('maintenance backups run to completion, the auto-save saves, and the danger
     await rail.getByRole('link', { name: 'Pare-feu' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Pare-feu' })).toBeVisible();
     await expect(page.getByRole('radio', { name: /^Observation/ })).toBeChecked();
+    // Its « Second avis » card posts to another one. Choosing a service sends
+    // nothing outside: no key, no lookup.
+    const secondOpinion = page.locator('#firewall-second-opinion');
+    for (const [service, keys] of [['reportedip', 1], ['none', 0]]) {
+        await secondOpinion.getByLabel('Service', { exact: true }).selectOption(service);
+        await secondOpinion.getByRole('button', { name: 'Choisir' }).click();
+        await expect(secondOpinion.getByLabel('Clé API ReportedIP')).toHaveCount(keys);
+    }
     await page.goto('/config/maintenance', { waitUntil: 'domcontentloaded' });
     // Every box arrives open on its own sub-page: asserted rather than
     // trusted, because every interaction below reaches into one, and a

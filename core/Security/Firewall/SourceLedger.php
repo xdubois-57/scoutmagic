@@ -259,7 +259,7 @@ final class SourceLedger
             $isNew = $this->startsASeries($source, $now);
             $number = $source->offencesInMemory($now) + ($isNew ? 1 : 0);
             $tier = FirewallTier::forOffence($number)->atLeast($opinion->tier);
-            if ($this->sources->recordOffence($source, $number, $tier, $rule, $detail, $now)) {
+            if ($this->sources->recordOffence($source, $number, $tier, $rule, $detail, $now, $opinion->by)) {
                 $this->journalOffence($sourceHash, $rule, $detail, $tier, $mode, $now, $opinion);
 
                 return $isNew;

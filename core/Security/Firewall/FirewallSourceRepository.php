@@ -162,10 +162,24 @@ class FirewallSourceRepository
         return $stmt->rowCount();
     }
 
+    /** Who confirmed an offence is only of use while the source is held back. */
+    public function forgetConfirmations(\DateTimeImmutable $now): int
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE firewall_sources SET confirmed_by = NULL
+             WHERE confirmed_by IS NOT NULL AND (tier_until IS NULL OR tier_until <= ?)'
+        );
+        $stmt->execute([$now->format(self::FORMAT)]);
+
+        return $stmt->rowCount();
+    }
+
     /**
      * Moves the source to a tier, unless another request of the same burst
      * already did: the row must still carry the offence this one was decided
      * on. True for the one that wins.
+     *
+     * @param ?string $confirmedBy who confirmed it, kept while the source is held back
      */
     public function recordOffence(
         FirewallSource $seen,
@@ -173,13 +187,14 @@ class FirewallSourceRepository
         FirewallTier $tier,
         FirewallRule $reason,
         ?string $reasonDetail,
-        \DateTimeImmutable $now
+        \DateTimeImmutable $now,
+        ?string $confirmedBy = null
     ): bool {
         $previous = $seen->lastOffenceAt?->format(self::FORMAT);
         $stmt = $this->pdo->prepare(
             'UPDATE firewall_sources SET
                 tier = ?, tier_until = ?, offence_count = ?, last_offence_at = ?, last_hit_at = ?,
-                reason = ?, reason_detail = ?, expires_at = ?
+                reason = ?, reason_detail = ?, confirmed_by = ?, expires_at = ?
              WHERE source_hash = ? AND offence_count = ? AND '
                 . ($previous === null ? 'last_offence_at IS NULL' : 'last_offence_at = ?')
         );
@@ -191,6 +206,7 @@ class FirewallSourceRepository
             $now->format(self::FORMAT),
             $reason->value,
             $reasonDetail,
+            $confirmedBy,
             $now->modify('+' . FirewallTier::OFFENCE_MEMORY_DAYS . ' days')->format(self::FORMAT),
             $seen->sourceHash,
             $seen->offenceCount,
@@ -229,7 +245,7 @@ class FirewallSourceRepository
     {
         $stmt = $this->pdo->prepare(
             'UPDATE firewall_sources SET tier = 0, tier_until = NULL, score = 0, not_found_count = 0, csrf_count = 0,
-                offence_count = 0, last_offence_at = NULL
+                offence_count = 0, last_offence_at = NULL, confirmed_by = NULL
              WHERE source_hash = ? AND tier <> 0'
         );
         $stmt->execute([$sourceHash]);
@@ -242,7 +258,7 @@ class FirewallSourceRepository
     {
         $this->pdo->prepare(
             'UPDATE firewall_sources SET tier = 0, tier_until = NULL, score = 0, not_found_count = 0, csrf_count = 0,
-                offence_count = 0, last_offence_at = NULL'
+                offence_count = 0, last_offence_at = NULL, confirmed_by = NULL'
         )->execute();
     }
 
@@ -363,7 +379,8 @@ class FirewallSourceRepository
             $row['is_listed'] === null ? null : (bool) $row['is_listed'],
             $row['reputation_service'] === null ? null : (string) $row['reputation_service'],
             $row['reputation_score'] === null ? null : (int) $row['reputation_score'],
-            DateInput::fromStorage($row['reputation_at'])
+            DateInput::fromStorage($row['reputation_at']),
+            $row['confirmed_by'] === null ? null : (string) $row['confirmed_by']
         );
     }
 }

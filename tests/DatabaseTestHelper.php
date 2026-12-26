@@ -1163,6 +1163,7 @@ class DatabaseTestHelper
             reputation_service TEXT NULL,
             reputation_score INTEGER NULL,
             reputation_at TEXT NULL,
+            confirmed_by TEXT NULL,
             journaled_at TEXT NULL,
             expires_at TEXT NOT NULL
         )');

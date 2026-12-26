@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Core\Security\Firewall\SecondOpinion;
 
 use Core\Journal\JournalService;
+use Core\Security\AuthSession;
 use Core\Security\Firewall\FirewallCounterRepository;
 
 /**
@@ -206,6 +207,7 @@ final class SecondOpinionAdministration
 
     private function journalChange(string $type, string $description, ?string $service = null): void
     {
-        $this->journal->log('core', $type, 'security', $description, $service === null ? [] : ['service' => $service]);
+        $context = $service === null ? [] : ['service' => $service];
+        $this->journal->log('core', $type, 'security', $description, $context, AuthSession::getUserAccountId());
     }
 }

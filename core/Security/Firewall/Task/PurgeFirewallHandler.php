@@ -55,6 +55,7 @@ class PurgeFirewallHandler implements TaskHandlerInterface
         $sources = new FirewallSourceRepository($pdo);
         $sources->deleteExpired($now);
         $sources->forgetReputations($now->modify('-' . SecondOpinion::SCORE_KEPT_HOURS . ' hours'));
+        $sources->forgetConfirmations($now);
         (new UsedPuzzleRepository($pdo))->deleteExpired($now);
         (new FirewallCounterRepository($pdo))->deleteBefore($now->modify('-' . self::COUNTER_RETENTION_DAYS . ' days'));
     }

@@ -11,6 +11,7 @@ namespace Core\Security\Firewall\SecondOpinion;
 use Core\Config\SettingService;
 use Core\Http\BoundedHttpClient;
 use Core\Journal\JournalService;
+use Core\Scheduler\SchedulerRepository;
 use Core\Security\EncryptionService;
 use Core\Security\Firewall\FailureNotice;
 use Core\Security\Firewall\FirewallCounterRepository;
@@ -61,6 +62,17 @@ final class SecondOpinionFactory
     public function chosenReputationService(): ?ReputationService
     {
         return $this->services->chosen();
+    }
+
+    /** What the Pare-feu page shows of it. */
+    public function panel(): SecondOpinionPanel
+    {
+        return new SecondOpinionPanel(
+            $this->administration(),
+            new SchedulerRepository($this->pdo),
+            $this->journal,
+            new FailureNotice($this->settings)
+        );
     }
 
     public function administration(): SecondOpinionAdministration

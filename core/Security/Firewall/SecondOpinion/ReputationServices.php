@@ -41,6 +41,17 @@ final class ReputationServices
         return null;
     }
 
+    /** Its name on the page, for a source it once confirmed: neither a key nor a setting is read. */
+    public static function labelOf(string $id): string
+    {
+        return match ($id) {
+            ReportedIpService::ID => ReportedIpService::LABEL,
+            AbuseIpDbService::ID => AbuseIpDbService::LABEL,
+            // A service this version no longer has.
+            default => 'Service de réputation',
+        };
+    }
+
     /** The one that would be asked: chosen, and with a key. */
     public function chosen(): ?ReputationService
     {

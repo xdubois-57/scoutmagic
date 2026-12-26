@@ -30,7 +30,9 @@ final class FirewallSource
         /** The service asked, the score it gave — null when it gave none — and when. */
         public readonly ?string $reputationService = null,
         public readonly ?int $reputationScore = null,
-        public readonly ?\DateTimeImmutable $reputationAt = null
+        public readonly ?\DateTimeImmutable $reputationAt = null,
+        /** Who confirmed the last offence, SecondOpinion::CROWDSEC or a service; null when nobody did. */
+        public readonly ?string $confirmedBy = null
     ) {
     }
 

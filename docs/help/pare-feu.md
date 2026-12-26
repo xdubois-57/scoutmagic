@@ -9,7 +9,7 @@ question: Comment débloquer une personne que le pare-feu a freinée ?
 question: Comment ne jamais freiner l'adresse du local scout ?
 question: Que faire si ma propre connexion est suspendue ?
 paths: /config/maintenance/pare-feu
-related: sante-hebergement, journal, installation-serveur
+related: pare-feu-second-avis, sante-hebergement, journal, installation-serveur
 ---
 
 Des robots visitent tous les sites du web pour y chercher une page
@@ -42,6 +42,9 @@ et l'échéance. Le bouton au cadenas ouvert lève le blocage et efface les
 récidives. Une personne bloquée peut trouver son adresse IP en la
 demandant à un moteur de recherche. En IPv6, une source est un bloc /64,
 c'est-à-dire toute une connexion.
+
+Une source connue du second avis sera bloquée à sa prochaine requête
+suspecte : pour elle, « Jamais freinées » est le bon moyen.
 
 « plus au journal » signale une source dont l'adresse a été effacée du
 journal avec le temps ; elle peut quand même être débloquée.

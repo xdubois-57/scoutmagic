@@ -16,6 +16,8 @@ final class FirewallWeek
      *   the site: people, most likely
      * @param int $foreign suspicious requests set aside, said to come from
      *   another site: in none of the other figures
+     * @param array<string, int> $honeypotsConfirmed who confirmed them, as the
+     *   page names it => how many; nobody with none
      */
     public function __construct(
         public readonly int $probes,
@@ -25,7 +27,9 @@ final class FirewallWeek
         public readonly int $signedInSources,
         public readonly int $checksPassed,
         public readonly int $lifted,
-        public readonly int $foreign
+        public readonly int $foreign,
+        public readonly int $honeypots,
+        public readonly array $honeypotsConfirmed
     ) {
     }
 }

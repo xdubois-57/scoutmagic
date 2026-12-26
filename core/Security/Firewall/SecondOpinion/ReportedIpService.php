@@ -18,6 +18,7 @@ use Core\Http\BoundedHttpClient;
 final class ReportedIpService implements ReputationService
 {
     public const ID = 'reportedip';
+    public const LABEL = 'ReportedIP';
     private const BASE = 'https://reportedip.com/wp-json/reportedip/v2/';
     private const MAX_BYTES = 65536;
 
@@ -32,12 +33,17 @@ final class ReportedIpService implements ReputationService
 
     public function label(): string
     {
-        return 'ReportedIP';
+        return self::LABEL;
     }
 
     public function processorName(): string
     {
         return 'ReportedIP (Allemagne, UE)';
+    }
+
+    public function country(): string
+    {
+        return 'Allemagne';
     }
 
     public function transfersOutsideEea(): bool

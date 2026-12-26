@@ -25,6 +25,9 @@ interface ReputationService
     /** Its name and location as the privacy notice states them. */
     public function processorName(): string;
 
+    /** Where it is, as the list of choices says it. */
+    public function country(): string;
+
     public function transfersOutsideEea(): bool;
 
     /** The free account's lookups per day, which the site never goes past. */

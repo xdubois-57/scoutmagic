@@ -11,6 +11,9 @@ namespace Core\Security\Firewall;
 use Core\Journal\JournalRepository;
 use Core\Security\AuthService;
 use Core\Security\EncryptionService;
+use Core\Security\Firewall\SecondOpinion\AbuseIpDbService;
+use Core\Security\Firewall\SecondOpinion\ReportedIpService;
+use Core\Security\Firewall\SecondOpinion\SecondOpinion;
 
 /**
  * What the superadmin's screens show of the firewall (#2108): the figures of
@@ -64,8 +67,29 @@ final class FirewallOverview
             $this->sources->countSeenAmong(array_keys($this->signedIn($now)), $since),
             $totals[FirewallCounterRepository::CHECKS_PASSED] ?? 0,
             $totals[FirewallCounterRepository::LIFTED] ?? 0,
-            $totals[FirewallCounterRepository::FOREIGN] ?? 0
+            $totals[FirewallCounterRepository::FOREIGN] ?? 0,
+            $totals[FirewallCounterRepository::HONEYPOTS] ?? 0,
+            self::honeypotsConfirmed($totals)
         );
+    }
+
+    /**
+     * @param array<string, int> $totals
+     * @return array<string, int>
+     */
+    private static function honeypotsConfirmed(array $totals): array
+    {
+        $names = [
+            SecondOpinion::CROWDSEC => 'CrowdSec',
+            ReportedIpService::ID => ReportedIpService::LABEL,
+            AbuseIpDbService::ID => AbuseIpDbService::LABEL,
+        ];
+        $confirmed = [];
+        foreach ($names as $id => $name) {
+            $confirmed[$name] = $totals[FirewallCounterRepository::honeypotsConfirmedBy($id)] ?? 0;
+        }
+
+        return array_filter($confirmed);
     }
 
     /** What the line of Santé de l'hébergement counts: everything the detectors recognised. */

@@ -6254,6 +6254,62 @@ $router->addRoute(
     'superadmin',
 );
 $router->addRoute(
+    'POST',
+    '/config/maintenance/pare-feu/second-avis/crowdsec',
+    \Core\Http\Controller\FirewallSecondOpinionController::class,
+    'saveCrowdSec',
+    'superadmin',
+);
+$router->addRoute(
+    'POST',
+    '/config/maintenance/pare-feu/second-avis/crowdsec/tester',
+    \Core\Http\Controller\FirewallSecondOpinionController::class,
+    'testCrowdSec',
+    'superadmin',
+);
+$router->addRoute(
+    'POST',
+    '/config/maintenance/pare-feu/second-avis/crowdsec/retirer',
+    \Core\Http\Controller\FirewallSecondOpinionController::class,
+    'removeCrowdSec',
+    'superadmin',
+);
+$router->addRoute(
+    'POST',
+    '/config/maintenance/pare-feu/second-avis/service',
+    \Core\Http\Controller\FirewallSecondOpinionController::class,
+    'chooseService',
+    'superadmin',
+);
+$router->addRoute(
+    'POST',
+    '/config/maintenance/pare-feu/second-avis/cle',
+    \Core\Http\Controller\FirewallSecondOpinionController::class,
+    'saveKey',
+    'superadmin',
+);
+$router->addRoute(
+    'POST',
+    '/config/maintenance/pare-feu/second-avis/cle/tester',
+    \Core\Http\Controller\FirewallSecondOpinionController::class,
+    'testKey',
+    'superadmin',
+);
+$router->addRoute(
+    'POST',
+    '/config/maintenance/pare-feu/second-avis/cle/retirer',
+    \Core\Http\Controller\FirewallSecondOpinionController::class,
+    'removeKey',
+    'superadmin',
+);
+$router->addRoute(
+    'POST',
+    '/config/maintenance/pare-feu/second-avis/seuil',
+    \Core\Http\Controller\FirewallSecondOpinionController::class,
+    'changeThreshold',
+    'superadmin',
+);
+$router->addRoute(
     'GET',
     '/config/maintenance/mise-a-jour',
     MaintenanceController::class,
@@ -8131,7 +8187,12 @@ $frontController->registerController(
 $firewallSettings = new \Core\Security\Firewall\FirewallSettings($settingService);
 $firewallSources = new \Core\Security\Firewall\FirewallSourceRepository($pdo);
 $firewallCounters = new \Core\Security\Firewall\FirewallCounterRepository($pdo);
-$firewallLedger = new \Core\Security\Firewall\SourceLedger($firewallSources, $firewallCounters, $journalService);
+$firewallLedger = new \Core\Security\Firewall\SourceLedger(
+    $firewallSources,
+    $firewallCounters,
+    $journalService,
+    $firewallSecondOpinion->secondOpinion()
+);
 $firewallOverview = new \Core\Security\Firewall\FirewallOverview(
     $firewallSettings,
     $firewallSources,
@@ -8149,7 +8210,15 @@ $frontController->registerController(
         $firewallOverview,
         new \Core\Security\Firewall\FirewallAllowlist($firewallSettings, $firewallOverview, $firewallLedger),
         $firewallLedger,
-        $journalService
+        $journalService,
+        $firewallSecondOpinion->panel()
+    )
+);
+$frontController->registerController(
+    \Core\Http\Controller\FirewallSecondOpinionController::class,
+    new \Core\Http\Controller\FirewallSecondOpinionController(
+        $twig,
+        $firewallSecondOpinion->administration()
     )
 );
 $frontController->registerController(

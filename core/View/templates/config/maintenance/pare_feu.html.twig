@@ -11,6 +11,11 @@
 #}
 {% block maintenance_content %}
     {% set _is_active = firewall_mode == 'active' %}
+    {% set _badge_classes = {
+        'bad': 'text-bg-danger',
+        'good': 'text-bg-success',
+        'neutral': 'bg-body-tertiary text-body-secondary border'
+    } %}
 
     {% if firewall_mode == 'observe' %}
         <div class="alert alert-info" id="firewall-state">
@@ -65,12 +70,12 @@
                     {# Neutral in both modes: the figures count what was spotted, held back or not. #}
                     Requêtes suspectes repérées.
                 </p>
-                {# One tile per detector. « Honeypots remplis » is the fourth of
-                   the mockup: nothing counts them before the second opinion. #}
+                {# One tile per detector. #}
                 <div class="row g-3">
                     {{ _self.figure(week.probes, 'sonde de fichiers connus', 'sondes de fichiers connus', '/wp-login.php, /.env…', true) }}
                     {{ _self.figure(week.parameters, "paramètre d'attaque", "paramètres d'attaque", 'traversée de chemin, injection…') }}
                     {{ _self.figure(week.bursts, "rafale d'erreurs", "rafales d'erreurs", '404 ou refus en série') }}
+                    {{ _self.figure(week.honeypots, 'honeypot rempli', 'honeypots remplis', _self.honeypots(week.honeypotsConfirmed, second_opinion)) }}
                 </div>
                 <p class="small mt-3 mb-0" id="firewall-week-summary">
                     {% if _is_active %}
@@ -126,11 +131,17 @@
                                             {% if source.address %}<span class="font-monospace">{{ source.address }}</span>
                                             {% else %}<span class="text-body-secondary">plus au journal</span>{% endif %}
                                         </td>
-                                        {# The second opinion's badges go under the reason. #}
                                         <td>
                                             {% if source.series %}{{ source.series }}<sup>e</sup> série de sondes{% else %}{{ source.reason }}{% endif %}
                                             {% if source.detail %}<span class="text-body-secondary{{ source.isDetailPath ? ' font-monospace' }}">{{ source.isDetailPath ? source.detail : '(' ~ source.detail ~ ')' }}</span>{% endif %}
                                             {% if source.hasSignedIn %}<div><span class="badge text-bg-warning text-wrap text-start">A aussi servi à une connexion au site</span></div>{% endif %}
+                                            {% if source.badges is not empty %}
+                                                <div class="d-flex flex-wrap gap-1 mt-1">
+                                                    {% for badge in source.badges %}
+                                                        <span class="badge {{ _badge_classes[badge.tone] }}">{{ badge.label }}</span>
+                                                    {% endfor %}
+                                                </div>
+                                            {% endif %}
                                         </td>
                                         <td>{{ source.tierLabel }}</td>
                                         <td>{{ source.until|datetime_fr }}</td>
@@ -161,7 +172,7 @@
             </div>
         </div>
 
-        {# « Second avis » (lot 3 of #2108) goes HERE, between the two cards. #}
+        {% include 'config/maintenance/_pare_feu_second_avis.html.twig' with { opinion: second_opinion } only %}
 
         <div class="card mb-3" id="firewall-allowlist">
             <div class="card-body">
@@ -215,4 +226,17 @@
         <div class="small">{{ count > 1 ? plural : singular }}</div>
         <div class="small text-body-secondary{{ is_path ? ' font-monospace' }}">{{ examples }}</div>
     </div>
+{% endmacro %}
+
+{# What the second opinion said of the honeypots; nothing when it cannot be read. #}
+{% macro honeypots(confirmed, opinion) %}
+    {%- set _total = confirmed|reduce((sum, count) => sum + count, 0) -%}
+    {%- set _verb = _total > 1 ? 'confirmés' : 'confirmé' -%}
+    {%- if confirmed|length > 1 -%}
+        dont {{ _total }} {{ _verb }} ({% for name, count in confirmed %}{{ name }} {{ count }}{{ loop.last ? '' : ', ' }}{% endfor %})
+    {%- elseif confirmed|length == 1 -%}
+        dont {{ _total }} {{ _verb }} par {{ confirmed|keys|first }}
+    {%- elseif opinion is not null -%}
+        {{ opinion.is_set_up ? 'aucun confirmé par le second avis' : 'refusés seulement : aucun second avis' }}
+    {%- endif -%}
 {% endmacro %}

@@ -24,13 +24,15 @@ use Core\Security\Firewall\FirewallMode;
 use Core\Security\Firewall\FirewallModeSwitch;
 use Core\Security\Firewall\FirewallOverview;
 use Core\Security\Firewall\FirewallSettings;
+use Core\Security\Firewall\SecondOpinion\SecondOpinionPanel;
 use Core\Security\Firewall\SourceLedger;
 use Twig\Environment;
 
 /**
  * Configuration › Maintenance › Pare-feu (#2108): the mode, the figures of
  * the week, the sources held back, and the addresses that never are. Each
- * change and its journal line are one transaction: neither stands alone.
+ * change and its journal line are one transaction: neither stands alone. The
+ * « Second avis » card's buttons are FirewallSecondOpinionController's.
  */
 final class FirewallController extends AbstractController
 {
@@ -44,7 +46,8 @@ final class FirewallController extends AbstractController
         private readonly FirewallOverview $overview,
         private readonly FirewallAllowlist $allowlist,
         private readonly SourceLedger $ledger,
-        private readonly JournalService $journal
+        private readonly JournalService $journal,
+        private readonly SecondOpinionPanel $secondOpinion
     ) {
         parent::__construct($twig);
     }
@@ -66,6 +69,8 @@ final class FirewallController extends AbstractController
             'first_day' => FirewallOverview::firstDay($now)->format('Y-m-d'),
             'held_back' => $isOn ? $this->overview->heldBack($now) : [],
             'held_back_count' => $isOn ? $this->overview->countHeldBack($now) : 0,
+            // Null when it cannot be read: the card says so.
+            'second_opinion' => $isOn ? $this->secondOpinion->state($now) : null,
             'server_address' => filter_var($serverAddress, FILTER_VALIDATE_IP) !== false ? $serverAddress : null,
             'allowlist' => array_map(
                 static fn(array $entry): array => ['range' => $entry['range']->toString(), 'note' => $entry['note']],

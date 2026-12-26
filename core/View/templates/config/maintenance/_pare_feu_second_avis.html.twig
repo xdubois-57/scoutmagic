@@ -1,0 +1,183 @@
+{#
+ ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+#}
+{#
+  The « Second avis » card of the Pare-feu page (#2108). `opinion` is
+  Core\Security\Firewall\SecondOpinion\SecondOpinionPanel::state(), null when
+  it cannot be read. No credential is ever in it: a field here is always
+  empty.
+#}
+{% import 'config/maintenance/_macros.html.twig' as m %}
+{% set _action = '/config/maintenance/pare-feu/second-avis' %}
+<div class="card mb-3" id="firewall-second-opinion">
+    <div class="card-body">
+        {{ m.section_header('Second avis') }}
+        <p class="small text-body-secondary mt-1 mb-3">
+            Facultatif, et seulement pour une requête déjà suspecte. Le site regarde d'abord la liste CrowdSec,
+            qu'il garde sur place ; si l'adresse n'y est pas, il interroge le service de réputation. Une adresse
+            confirmée par l'un ou l'autre passe directement au blocage, et un honeypot rempli ne freine une source
+            que si l'un des deux la connaît.
+        </p>
+
+        {% if opinion is null %}
+            <div class="alert alert-warning small mb-0" id="firewall-second-opinion-unreadable">
+                Le second avis ne peut pas être lu en ce moment. Le pare-feu juge les requêtes suspectes sans lui.
+            </div>
+        {% else %}
+            {% set _list = opinion.list %}
+            <div class="border rounded p-3 mb-3" id="firewall-crowdsec">
+                <h3 class="h6 mb-2">Liste CrowdSec <span class="badge bg-body-tertiary text-body-secondary border fw-normal text-wrap">consultée sur place</span></h3>
+                <p class="small text-body-secondary mb-2">
+                    Une liste d'adresses malveillantes publiée par CrowdSec (France), téléchargée chaque nuit.
+                    Aucune adresse de visiteur ne quitte le site.
+                </p>
+                {% if _list.is_configured %}
+                    <p class="mb-2 small">
+                        {% if _list.updated_at is null %}
+                            <i class="bi bi-hourglass-split text-body-secondary me-1" aria-hidden="true"></i>Accès enregistré, aucune liste sur place pour l'instant
+                        {% elseif _list.is_too_old %}
+                            <i class="bi bi-exclamation-triangle-fill text-warning me-1" aria-hidden="true"></i>Liste du
+                            <strong>{{ _list.updated_at|date_fr }} à {{ _list.updated_at|time_fr }}</strong> · plus consultée
+                            après {{ _list.max_age_days }} jours sans mise à jour
+                        {% else %}
+                            <i class="bi bi-check-circle-fill text-success me-1" aria-hidden="true"></i>Liste du
+                            <strong>{{ _list.updated_at|date_fr }} à {{ _list.updated_at|time_fr }}</strong> ·
+                            <strong>{{ _list.entries|number_format(0, ',', ' ') }}</strong> adresse{{ _list.entries > 1 ? 's' }}
+                        {% endif %}
+                        {% if _list.next_update %}
+                            · prochaine mise à jour
+                            {% if _list.is_update_due %}au prochain passage des tâches planifiées
+                            {% else %}le {{ _list.next_update|date_fr }} à {{ _list.next_update|time_fr }}{% endif %}
+                        {% endif %}
+                    </p>
+                    {% if _list.last_attempt %}
+                        <p class="mb-2 small{{ _list.is_last_attempt_ordinary ? ' text-body-secondary' }}" id="firewall-crowdsec-attempt">
+                            {% if not _list.is_last_attempt_ordinary %}<i class="bi bi-exclamation-triangle-fill text-warning me-1" aria-hidden="true"></i>{% endif %}Dernier essai{% if _list.last_attempt_at %} le {{ _list.last_attempt_at|date_fr }} à {{ _list.last_attempt_at|time_fr }}{% endif %} : {{ _list.last_attempt }}
+                        </p>
+                    {% endif %}
+                    <div class="d-flex gap-2 flex-wrap">
+                        <form method="post" action="{{ _action }}/crowdsec/tester">
+                            {{ csrf_field()|raw }}
+                            <button type="submit" class="btn btn-sm btn-outline-secondary">Tester l'accès</button>
+                        </form>
+                        <form method="post" action="{{ _action }}/crowdsec/retirer"
+                              data-confirm="Retirer l'accès à CrowdSec et sa liste ? Le compte gratuit n'autorise qu'un téléchargement par jour : une nouvelle liste pourrait n'arriver que demain."
+                              data-confirm-label="Retirer">
+                            {{ csrf_field()|raw }}
+                            <button type="submit" class="btn btn-sm btn-link text-danger" aria-label="Retirer l'accès à CrowdSec">Retirer</button>
+                        </form>
+                    </div>
+                {% else %}
+                    <form method="post" action="{{ _action }}/crowdsec" class="row g-2 align-items-end">
+                        {{ csrf_field()|raw }}
+                        <div class="col-12 col-lg-4">
+                            {% include 'partials/form_field.html.twig' with {
+                                field_id: 'firewall-crowdsec-url', field_name: 'url', label: "Adresse de l'intégration",
+                                placeholder: 'https://admin.api.crowdsec.net/v1/integrations/…/content', maxlength: 200,
+                                autocomplete: 'off', required: true, size: 'sm', wrapper_class: '',
+                                control_class_extra: 'font-monospace',
+                            } only %}
+                        </div>
+                        <div class="col-6 col-lg-3">
+                            {% include 'partials/form_field.html.twig' with {
+                                field_id: 'firewall-crowdsec-username', field_name: 'username', label: 'Identifiant',
+                                maxlength: 200, autocomplete: 'off', required: true, size: 'sm', wrapper_class: '',
+                            } only %}
+                        </div>
+                        <div class="col-6 col-lg-3">
+                            {% include 'partials/form_field.html.twig' with {
+                                field_id: 'firewall-crowdsec-password', field_name: 'password', label: 'Mot de passe',
+                                type: 'password', maxlength: 500, autocomplete: 'off', required: true, size: 'sm',
+                                wrapper_class: '',
+                            } only %}
+                        </div>
+                        <div class="col-12 col-lg-2">
+                            <button type="submit" class="btn btn-sm btn-primary w-100 text-nowrap">Enregistrer et tester</button>
+                        </div>
+                    </form>
+                    <p class="form-text mb-0">
+                        Créez un compte gratuit sur la console CrowdSec, puis une intégration « Raw IP List » abonnée à
+                        une liste gratuite : elle donne ces trois valeurs. Le compte gratuit autorise un téléchargement
+                        par jour.
+                    </p>
+                {% endif %}
+            </div>
+
+            {% set _reputation = opinion.reputation %}
+            <div class="border rounded p-3" id="firewall-reputation">
+                <h3 class="h6 mb-2">Service de réputation <span class="badge bg-body-tertiary text-body-secondary border fw-normal text-wrap">interrogé si l'adresse n'est pas dans la liste</span></h3>
+                <form method="post" action="{{ _action }}/service" class="row g-2 align-items-end mb-2">
+                    {{ csrf_field()|raw }}
+                    <div class="col-12 col-md-7 col-lg-6">
+                        {% include 'partials/form_field.html.twig' with {
+                            field_id: 'firewall-reputation-service', field_name: 'service', label: 'Service',
+                            type: 'select', options: _reputation.choices, value: _reputation.service, size: 'sm',
+                            wrapper_class: '',
+                        } only %}
+                    </div>
+                    <div class="col-12 col-md-auto">
+                        <button type="submit" class="btn btn-sm btn-outline-secondary">Choisir</button>
+                    </div>
+                </form>
+                {% if _reputation.has_key %}
+                    <p class="mb-2 small">
+                        <i class="bi {{ _reputation.problem ? 'bi-exclamation-triangle-fill text-warning' : 'bi-check-circle-fill text-success' }} me-1" aria-hidden="true"></i>Clé enregistrée ·
+                        <strong>{{ _reputation.lookups|number_format(0, ',', ' ') }}</strong> consultation{{ _reputation.lookups > 1 ? 's' }}
+                        aujourd'hui sur {{ _reputation.quota|number_format(0, ',', ' ') }} · résultats gardés 24 h
+                    </p>
+                    {% if _reputation.problem %}
+                        <p class="mb-2 small" id="firewall-reputation-problem">{{ _reputation.problem }}</p>
+                    {% endif %}
+                    <div class="row g-2 align-items-end">
+                        <div class="col-12 col-sm-auto">
+                            <form method="post" action="{{ _action }}/seuil">
+                                {{ csrf_field()|raw }}
+                                <label class="form-label small mb-1" for="firewall-reputation-threshold">Score à partir duquel bloquer d'emblée</label>
+                                <div class="d-flex gap-2">
+                                    <div class="input-group input-group-sm">
+                                        <input class="form-control" id="firewall-reputation-threshold" name="threshold" type="number"
+                                               min="{{ _reputation.threshold_min }}" max="{{ _reputation.threshold_max }}" step="1"
+                                               value="{{ _reputation.threshold }}" required>
+                                        <span class="input-group-text">/ 100</span>
+                                    </div>
+                                    <button type="submit" class="btn btn-sm btn-outline-secondary">Enregistrer</button>
+                                </div>
+                            </form>
+                        </div>
+                        <div class="col-12 col-sm-auto d-flex gap-2 flex-wrap">
+                            <form method="post" action="{{ _action }}/cle/tester">
+                                {{ csrf_field()|raw }}
+                                <button type="submit" class="btn btn-sm btn-outline-secondary">Tester la clé</button>
+                            </form>
+                            <form method="post" action="{{ _action }}/cle/retirer"
+                                  data-confirm="Retirer la clé {{ _reputation.label }} ? Le service ne sera plus interrogé."
+                                  data-confirm-label="Retirer">
+                                {{ csrf_field()|raw }}
+                                <button type="submit" class="btn btn-sm btn-link text-danger">Retirer la clé</button>
+                            </form>
+                        </div>
+                    </div>
+                    {% if _reputation.test_costs %}
+                        <p class="form-text mb-0">Chaque test de la clé compte pour une consultation du jour.</p>
+                    {% endif %}
+                {% elseif _reputation.label %}
+                    <form method="post" action="{{ _action }}/cle">
+                        {{ csrf_field()|raw }}
+                        <input type="hidden" name="service" value="{{ _reputation.service }}">
+                        <label class="form-label small mb-1" for="firewall-reputation-key">Clé API {{ _reputation.label }}</label>
+                        <div class="d-flex flex-column flex-sm-row gap-2 align-items-sm-start">
+                            <input class="form-control form-control-sm" id="firewall-reputation-key" name="key" type="password"
+                                   maxlength="500" autocomplete="off" required aria-describedby="firewall-reputation-key-help">
+                            <button type="submit" class="btn btn-sm btn-primary text-nowrap">Enregistrer et tester</button>
+                        </div>
+                        <p class="form-text mb-0" id="firewall-reputation-key-help">
+                            Une clé gratuite suffit. Elle se crée sur le site du service et reste chiffrée ici.
+                            {% if _reputation.test_costs %}Le test compte pour une consultation du jour.{% endif %}
+                        </p>
+                    </form>
+                {% endif %}
+            </div>
+        {% endif %}
+    </div>
+</div>

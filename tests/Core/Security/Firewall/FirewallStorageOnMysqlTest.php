@@ -103,6 +103,31 @@ final class FirewallStorageOnMysqlTest extends TestCase
         $this->assertSame(0, $sources->deleteExpired($start->modify('+71 hours')), 'kept as long as its score');
     }
 
+    public function testWhoConfirmedAnOffenceIsKeptWhileItHoldsAndNoLonger(): void
+    {
+        $sources = new FirewallSourceRepository($this->productionEngine());
+        $now = new \DateTimeImmutable('2027-01-10 12:00:00');
+        $sources->remember(self::SOURCE, $now->modify('+1 hour'));
+        $seen = $sources->find(self::SOURCE);
+        $this->assertNotNull($seen);
+        $offend = static fn(): bool => $sources->recordOffence(
+            $seen,
+            1,
+            FirewallTier::OneDay,
+            FirewallRule::ProbePath,
+            null,
+            $now,
+            'reportedip'
+        );
+
+        $this->assertTrue($offend());
+        $this->assertFalse($offend(), 'the offence it was decided on has changed');
+        $this->assertSame(0, $sources->forgetConfirmations($now->modify('+23 hours')));
+        $this->assertSame('reportedip', $sources->find(self::SOURCE)?->confirmedBy);
+        $this->assertSame(1, $sources->forgetConfirmations($now->modify('+24 hours')));
+        $this->assertNull($sources->find(self::SOURCE)?->confirmedBy);
+    }
+
     public function testTheDailyQuotaIsNeverPassed(): void
     {
         $counters = new FirewallCounterRepository($this->productionEngine());

@@ -19,6 +19,7 @@ use Core\Http\BoundedHttpClient;
 final class AbuseIpDbService implements ReputationService
 {
     public const ID = 'abuseipdb';
+    public const LABEL = 'AbuseIPDB';
     private const CHECK = 'https://api.abuseipdb.com/api/v2/check?';
     private const MAX_BYTES = 65536;
 
@@ -33,12 +34,17 @@ final class AbuseIpDbService implements ReputationService
 
     public function label(): string
     {
-        return 'AbuseIPDB';
+        return self::LABEL;
     }
 
     public function processorName(): string
     {
         return 'AbuseIPDB (États-Unis, hors UE)';
+    }
+
+    public function country(): string
+    {
+        return 'États-Unis';
     }
 
     public function transfersOutsideEea(): bool
