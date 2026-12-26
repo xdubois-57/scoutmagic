@@ -1,0 +1,9 @@
+{% extends "firewall/layout.html.twig" %}
+
+{% block title %}Accès momentanément suspendu{% endblock %}
+
+{% block card %}
+<h1 class="h5 mb-3"><i class="bi bi-slash-circle me-1" aria-hidden="true"></i>Accès momentanément suspendu</h1>
+<p>Votre connexion a envoyé au site trop de requêtes inhabituelles.{% if until %} L'accès reprendra de lui-même le <strong>{{ until|date_fr }} à {{ until|time_fr }}</strong>.{% endif %}</p>
+<p class="mb-0">Vous êtes un parent, un animateur ou un locataire et vous devez accéder au site d'ici là ? Contactez le staff d'unité.</p>
+{% endblock %}

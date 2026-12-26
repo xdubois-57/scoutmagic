@@ -1144,6 +1144,35 @@ class DatabaseTestHelper
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )');
 
+        // The application firewall (#2108, schema/core.sql).
+        $pdo->exec('CREATE TABLE firewall_sources (
+            source_hash TEXT NOT NULL PRIMARY KEY,
+            score INTEGER NOT NULL DEFAULT 0,
+            score_since TEXT NULL,
+            not_found_count INTEGER NOT NULL DEFAULT 0,
+            csrf_count INTEGER NOT NULL DEFAULT 0,
+            burst_since TEXT NULL,
+            tier INTEGER NOT NULL DEFAULT 0,
+            tier_until TEXT NULL,
+            offence_count INTEGER NOT NULL DEFAULT 0,
+            last_offence_at TEXT NULL,
+            last_hit_at TEXT NULL,
+            reason TEXT NULL,
+            reason_detail TEXT NULL,
+            journaled_at TEXT NULL,
+            expires_at TEXT NOT NULL
+        )');
+        $pdo->exec('CREATE TABLE firewall_used_puzzles (
+            challenge TEXT NOT NULL PRIMARY KEY,
+            expires_at TEXT NOT NULL
+        )');
+        $pdo->exec('CREATE TABLE firewall_daily_counts (
+            count_date TEXT NOT NULL,
+            counter TEXT NOT NULL,
+            total INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (count_date, counter)
+        )');
+
         // What a linked page said about itself, and the per-account budget
         // of the link dialog's « baguette magique » (schema/core.sql:
         // gallery_link_preview_cache — core's since #840, prefix kept —

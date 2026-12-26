@@ -128,6 +128,8 @@ SectionPicker → section header (name/code, branch badge, count) → section st
 
 **import_journal**: `scout_year_id`, `user_account_id`, `line_count`, `new_functions_count`, `imported_at`.
 
+**firewall_sources**: `source_hash` (blind index of the address), `score`, `score_since`, `not_found_count`, `csrf_count`, `burst_since`, `tier`, `tier_until`, `offence_count`, `last_offence_at`, `last_hit_at`, `reason`, `reason_detail`, `journaled_at`, `expires_at`. With **firewall_used_puzzles** and **firewall_daily_counts**: the application firewall (ARCHITECTURE.md §8.133).
+
 ### 2.5.1 Usage-statistics entities
 
 Present on every installation, as `settings` keys rather than tables (ARCHITECTURE.md §8.47): `statistics_enabled`, `statistics_destination`, `statistics_installation_id`, `support_email`, `installed_at`, plus the three send-state keys `statistics_last_success_at`, `statistics_last_failure_at`, `statistics_last_failure_reason`. The authentication secret is **not** among them — it lives only in `secrets.enc`.
