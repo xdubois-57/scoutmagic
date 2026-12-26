@@ -56,8 +56,11 @@ final class FirewallSecondOpinionController extends AbstractController
             self::text($request, 'password')
         );
         if ($access === null) {
-            return $this->back('error', "Copiez les trois valeurs de l'intégration. Son adresse commence par "
-                . 'https://admin.api.crowdsec.net/v1/integrations/ et se termine par /content.');
+            return $this->back(
+                'error',
+                "Copiez les trois valeurs de l'intégration. Son adresse commence par "
+                    . 'https://admin.api.crowdsec.net/v1/integrations/ et se termine par /content.'
+            );
         }
 
         return match ($this->administration->saveCrowdSec($access, new \DateTimeImmutable())) {
@@ -66,15 +69,27 @@ final class FirewallSecondOpinionController extends AbstractController
                 "L'accès à CrowdSec est enregistré, et la liste est en place."
             ),
             // The refusal for coming too soon says nothing of the password.
-            DownloadOutcome::AlreadyToday => $this->back('warning', "L'accès est enregistré, sans avoir pu être "
-                . 'vérifié : CrowdSec a répondu que la liste a déjà été téléchargée depuis moins de 24 heures. La '
-                . 'prochaine mise à jour la prendra.'),
-            DownloadOutcome::Refused => $this->back('error', "CrowdSec a refusé cet accès : il n'est pas enregistré. "
-                . "Vérifiez l'identifiant et le mot de passe."),
-            DownloadOutcome::EmptyList => $this->back('warning', "L'accès est enregistré, mais l'intégration n'a donné "
-                . 'aucune adresse. Abonnez-la à une liste sur la console CrowdSec.'),
-            DownloadOutcome::Unavailable => $this->back('warning', "L'accès est enregistré, sans avoir pu être "
-                . "vérifié : CrowdSec n'a pas répondu. La prochaine mise à jour réessaiera."),
+            DownloadOutcome::AlreadyToday => $this->back(
+                'warning',
+                "L'accès est enregistré, sans avoir pu être "
+                    . 'vérifié : CrowdSec a répondu que la liste a déjà été téléchargée depuis moins de 24 heures. La '
+                    . 'prochaine mise à jour la prendra.'
+            ),
+            DownloadOutcome::Refused => $this->back(
+                'error',
+                "CrowdSec a refusé cet accès : il n'est pas enregistré. "
+                    . "Vérifiez l'identifiant et le mot de passe."
+            ),
+            DownloadOutcome::EmptyList => $this->back(
+                'warning',
+                "L'accès est enregistré, mais l'intégration n'a donné "
+                    . 'aucune adresse. Abonnez-la à une liste sur la console CrowdSec.'
+            ),
+            DownloadOutcome::Unavailable => $this->back(
+                'warning',
+                "L'accès est enregistré, sans avoir pu être "
+                    . "vérifié : CrowdSec n'a pas répondu. La prochaine mise à jour réessaiera."
+            ),
         };
     }
 
@@ -90,19 +105,33 @@ final class FirewallSecondOpinionController extends AbstractController
         }
 
         return match ($this->administration->refreshBlocklist(new \DateTimeImmutable())) {
-            null => $this->back('warning', "Aucun accès utilisable n'est enregistré. Retirez-le, puis enregistrez-le "
-                . 'de nouveau.'),
-            DownloadOutcome::Updated => $this->back('success', "L'accès fonctionne : la liste vient d'être mise à "
-                . 'jour.'),
-            DownloadOutcome::AlreadyToday => $this->back('success', 'CrowdSec répond, et indique que la liste a déjà '
-                . "été téléchargée depuis moins de 24 heures. Ce n'est pas une panne : un compte gratuit n'a droit "
-                . "qu'à un téléchargement par jour."),
-            DownloadOutcome::Refused => $this->back('error', "CrowdSec refuse l'accès enregistré. Retirez-le, puis "
-                . 'enregistrez de nouveaux identifiants.'),
-            DownloadOutcome::EmptyList => $this->back('warning', "CrowdSec répond, mais l'intégration n'a donné aucune "
-                . 'adresse. Abonnez-la à une liste sur la console CrowdSec.'),
-            DownloadOutcome::Unavailable => $this->back('warning', "CrowdSec n'a pas répondu. La prochaine mise à jour "
-                . 'réessaiera.'),
+            null => $this->back(
+                'warning',
+                "Aucun accès utilisable n'est enregistré. Retirez-le, puis enregistrez-le de nouveau."
+            ),
+            DownloadOutcome::Updated => $this->back(
+                'success',
+                "L'accès fonctionne : la liste vient d'être mise à jour."
+            ),
+            DownloadOutcome::AlreadyToday => $this->back(
+                'success',
+                'CrowdSec répond, et indique que la liste a déjà '
+                    . "été téléchargée depuis moins de 24 heures. Ce n'est pas une panne : un compte gratuit n'a droit "
+                    . "qu'à un téléchargement par jour."
+            ),
+            DownloadOutcome::Refused => $this->back(
+                'error',
+                "CrowdSec refuse l'accès enregistré. Retirez-le, puis enregistrez de nouveaux identifiants."
+            ),
+            DownloadOutcome::EmptyList => $this->back(
+                'warning',
+                "CrowdSec répond, mais l'intégration n'a donné aucune "
+                    . 'adresse. Abonnez-la à une liste sur la console CrowdSec.'
+            ),
+            DownloadOutcome::Unavailable => $this->back(
+                'warning',
+                "CrowdSec n'a pas répondu. La prochaine mise à jour réessaiera."
+            ),
         };
     }
 
@@ -119,8 +148,11 @@ final class FirewallSecondOpinionController extends AbstractController
 
         return $this->administration->removeCrowdSec()
             ? $this->back('success', "L'accès à CrowdSec et sa liste sont retirés.")
-            : $this->back('warning', "L'accès à CrowdSec est retiré et sa liste n'est plus consultée, mais le fichier "
-                . "de la liste n'a pas pu être supprimé du serveur.");
+            : $this->back(
+                'warning',
+                "L'accès à CrowdSec est retiré et sa liste n'est plus consultée, mais le fichier "
+                    . "de la liste n'a pas pu être supprimé du serveur."
+            );
     }
 
     /**
@@ -141,9 +173,12 @@ final class FirewallSecondOpinionController extends AbstractController
         }
         $this->administration->chooseService($service);
 
-        return $this->back('success', $service === null
-            ? "Aucun service de réputation n'est interrogé."
-            : 'Service de réputation choisi : ' . $service->label() . '.');
+        return $this->back(
+            'success',
+            $service === null
+                ? "Aucun service de réputation n'est interrogé."
+                : 'Service de réputation choisi : ' . $service->label() . '.'
+        );
     }
 
     /**
@@ -169,10 +204,15 @@ final class FirewallSecondOpinionController extends AbstractController
 
         return match ($reply->problem) {
             null => $this->back('success', 'La clé ' . $service->label() . ' fonctionne : elle est enregistrée.'),
-            ReputationProblem::KeyRefused => $this->back('error', $service->label() . " a refusé cette clé : elle n'est "
-                . 'pas enregistrée.'),
-            ReputationProblem::RateLimited, ReputationProblem::Unavailable => $this->back('warning', 'La clé '
-                . $service->label() . ' est enregistrée, sans avoir pu être vérifiée. ' . self::why($service, $reply)),
+            ReputationProblem::KeyRefused => $this->back(
+                'error',
+                $service->label() . " a refusé cette clé : elle n'est pas enregistrée."
+            ),
+            ReputationProblem::RateLimited, ReputationProblem::Unavailable => $this->back(
+                'warning',
+                'La clé ' . $service->label() . ' est enregistrée, sans avoir pu être vérifiée. '
+                    . self::why($service, $reply)
+            ),
         };
     }
 
@@ -193,14 +233,18 @@ final class FirewallSecondOpinionController extends AbstractController
         }
         $reply = $this->administration->testKey($service, new \DateTimeImmutable());
         if ($reply === null) {
-            return $this->back('warning', "Aucune clé utilisable n'est enregistrée. Retirez-la, puis enregistrez-la de "
-                . 'nouveau.');
+            return $this->back(
+                'warning',
+                "Aucune clé utilisable n'est enregistrée. Retirez-la, puis enregistrez-la de nouveau."
+            );
         }
 
         return match ($reply->problem) {
             null => $this->back('success', 'La clé ' . $service->label() . ' fonctionne.'),
-            ReputationProblem::KeyRefused => $this->back('error', $service->label() . ' refuse la clé enregistrée. '
-                . 'Retirez-la, puis enregistrez-en une autre.'),
+            ReputationProblem::KeyRefused => $this->back(
+                'error',
+                $service->label() . ' refuse la clé enregistrée. Retirez-la, puis enregistrez-en une autre.'
+            ),
             ReputationProblem::RateLimited, ReputationProblem::Unavailable => $this->back(
                 'warning',
                 "La clé n'a pas pu être vérifiée. " . self::why($service, $reply)
@@ -224,8 +268,10 @@ final class FirewallSecondOpinionController extends AbstractController
         }
         $this->administration->removeKey($service);
 
-        return $this->back('success', 'La clé ' . $service->label() . " est retirée : le service n'est plus "
-            . 'interrogé.');
+        return $this->back(
+            'success',
+            'La clé ' . $service->label() . " est retirée : le service n'est plus interrogé."
+        );
     }
 
     /**
@@ -241,8 +287,11 @@ final class FirewallSecondOpinionController extends AbstractController
 
         $threshold = filter_var(self::text($request, 'threshold'), FILTER_VALIDATE_INT);
         if ($threshold === false || !$this->administration->setThreshold($threshold)) {
-            return $this->back('error', 'Le score doit être un nombre entier de ' . OpinionSettings::LOWEST_THRESHOLD
-                . ' à ' . OpinionSettings::HIGHEST_THRESHOLD . '.');
+            return $this->back(
+                'error',
+                'Le score doit être un nombre entier de ' . OpinionSettings::LOWEST_THRESHOLD
+                    . ' à ' . OpinionSettings::HIGHEST_THRESHOLD . '.'
+            );
         }
 
         return $this->back('success', "Une adresse suspecte est bloquée d'emblée à partir d'un score de $threshold.");

@@ -182,8 +182,11 @@ final class SecondOpinionAdministration
             $this->settings->transactionally(function () use ($service, $key): void {
                 $this->credentials->save($service->id(), $key);
                 $this->settings->clearPause();
-                $this->journalChange('firewall_reputation_key', 'Pare-feu : clé ' . $service->label()
-                    . ' enregistrée', $service->id());
+                $this->journalChange(
+                    'firewall_reputation_key',
+                    'Pare-feu : clé ' . $service->label() . ' enregistrée',
+                    $service->id()
+                );
                 $this->chooseService($service);
             });
         }
@@ -212,8 +215,11 @@ final class SecondOpinionAdministration
         $this->settings->transactionally(function () use ($service): void {
             $this->credentials->delete($service->id());
             $this->settings->clearPause();
-            $this->journalChange('firewall_reputation_key_removed', 'Pare-feu : clé ' . $service->label()
-                . ' retirée', $service->id());
+            $this->journalChange(
+                'firewall_reputation_key_removed',
+                'Pare-feu : clé ' . $service->label() . ' retirée',
+                $service->id()
+            );
         });
     }
 

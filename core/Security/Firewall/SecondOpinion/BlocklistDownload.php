@@ -60,11 +60,14 @@ final class BlocklistDownload
         }
         $entries = self::parse($response->body);
 
-        return new DownloadedList(match ($entries) {
-            null => DownloadOutcome::Unavailable,
-            [] => DownloadOutcome::EmptyList,
-            default => DownloadOutcome::Updated,
-        }, $entries ?? []);
+        return new DownloadedList(
+            match ($entries) {
+                null => DownloadOutcome::Unavailable,
+                [] => DownloadOutcome::EmptyList,
+                default => DownloadOutcome::Updated,
+            },
+            $entries ?? []
+        );
     }
 
     /** @return list<string>|null Blocklist records; null when it is not a list of addresses: an error page */
