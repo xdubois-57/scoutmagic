@@ -51,4 +51,57 @@ final class ModeratorGrantLockOnMysqlTest extends TestCase
         $this->assertSame(1205, $refused, 'the removal waits for the grant instead of slipping in');
         $this->assertSame(7, $members->find($groupId, 42)?->moderatorUserAccountId);
     }
+
+    /**
+     * Under READ COMMITTED nothing holds the place of an absent row: another
+     * request can add it and take it away again between the two looks.
+     */
+    public function testARowThatCameAndWentUnderReadCommittedStillTakesTheGrant(): void
+    {
+        $pdo = $this->productionEngine();
+        $other = self::productionEngineConnection(self::$productionEngineDatabase)->getPdo();
+        $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
+        $other->exec('SET FOREIGN_KEY_CHECKS = 0');
+        $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED');
+        $groupId = (new GroupRepository($pdo))->create('Louveteaux', null, null, 1);
+        $members = new class ($pdo, $other) extends GroupMemberRepository {
+            public int $raced = 0;
+
+            public function __construct(\PDO $pdo, private \PDO $other)
+            {
+                parent::__construct($pdo);
+            }
+
+            public function add(
+                int $groupId,
+                int $memberId,
+                bool $isModerator = false,
+                ?int $invitedByMemberId = null,
+                ?int $moderatorUserAccountId = null
+            ): bool {
+                if ($this->raced > 0) {
+                    return parent::add($groupId, $memberId, $isModerator, $invitedByMemberId, $moderatorUserAccountId);
+                }
+                $this->raced++;
+                (new GroupMemberRepository($this->other))->add($groupId, $memberId);
+                $added = parent::add($groupId, $memberId, $isModerator, $invitedByMemberId, $moderatorUserAccountId);
+                $this->other->exec('DELETE FROM discussion_group_members');
+
+                return $added;
+            }
+        };
+        $writtenDown = [];
+
+        try {
+            $members->setModerator($groupId, 42, true, 1, 7, function () use ($members, $groupId, &$writtenDown): void {
+                $writtenDown[] = $members->find($groupId, 42)?->moderatorUserAccountId;
+            });
+        } finally {
+            $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        }
+
+        $this->assertSame(1, $members->raced);
+        $this->assertSame([7], $writtenDown, 'one line, for the account that holds the grant');
+        $this->assertSame(7, $members->find($groupId, 42)?->moderatorUserAccountId);
+    }
 }
