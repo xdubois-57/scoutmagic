@@ -1719,7 +1719,7 @@ section 8) ; le tableau de la section 8 ci-dessous en tient compte.
 > | Communiquer avec les familles | Adresse e-mail, téléphone | Intérêt légitime ; vous pouvez vous désinscrire des envois groupés |
 > | Traiter une demande d'inscription (si actif) | Identité de l'enfant et des parents, coordonnées | Mesures prises à votre demande avant l'inscription |
 > | Percevoir les cotisations et les paiements (si actif) | Identité, montants, références de paiement | Intérêt légitime ; obligations comptables |
-> | Louer nos locaux (si actif) | Identité et coordonnées du locataire, contrat, paiements | Exécution du contrat ; obligations comptables |
+> | Louer nos locaux (si actif) | Identité, coordonnées, contrat, paiements | Exécution du contrat ; obligations comptables |
 > | Conserver une fiche santé (si actif) | Allergies, traitements, personnes à prévenir, médecin | Votre consentement explicite |
 > | Partager les photos des activités dans des espaces réservés (si actif) | Photos et vidéos | Intérêt légitime ; vous pouvez vous y opposer ou demander un retrait |
 > | Publier une photo publiquement | Photos | Votre accord |
