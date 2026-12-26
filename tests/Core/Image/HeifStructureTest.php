@@ -104,6 +104,34 @@ final class HeifStructureTest extends TestCase
         }
     }
 
+    /**
+     * Wherever the reading stops, in the tables or in the check that follows
+     * them, the photo is refused in words: callers catch nothing else.
+     */
+    public function testTheBoundIsAnsweredInWordsWhereverItIsMet(): void
+    {
+        $refused = 0;
+        // Two reads an extent: one of these ends in the grid's check.
+        for ($extents = 49_960; $extents < 50_000; $extents++) {
+            try {
+                HeifStructure::assertDecodable(HeifFile::endlessTable('grids', $extents));
+            } catch (PhotoNormalizationException) {
+                $refused++;
+            }
+        }
+
+        $this->assertSame(40, $refused);
+    }
+
+    /** The sentence names the limit that was passed: the tiles have their own. */
+    public function testTheSentenceNamesTheLimitThatWasPassed(): void
+    {
+        $this->expectException(PhotoNormalizationException::class);
+        $this->expectExceptionMessage('Image trop grande (8192×8192 pixels) : la limite est de 62 mégapixels.');
+
+        HeifStructure::assertDecodable(HeifFile::phonePhoto([7000, 7000], 16, 16));
+    }
+
     /** Refused from its boxes: nothing is decoded, here or in a child. */
     public function testALyingFileCostsNoMemoryToRefuse(): void
     {

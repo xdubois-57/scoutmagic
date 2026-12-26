@@ -73,10 +73,10 @@ final class HeifStructure
         $file = new self($bytes);
         try {
             $file->read();
+            $file->check();
         } catch (\UnexpectedValueException $e) {
             throw new PhotoNormalizationException(PhotoNormalizer::UNREADABLE, 0, $e);
         }
-        $file->check();
     }
 
     private function check(): void
@@ -164,7 +164,7 @@ final class HeifStructure
                 'Image trop grande (%d×%d pixels) : la limite est de %d mégapixels.',
                 $width,
                 $height,
-                intdiv(ImageDimensionGuard::MAX_PIXELS, 1_000_000)
+                intdiv($most, 1_000_000)
             ));
         }
     }

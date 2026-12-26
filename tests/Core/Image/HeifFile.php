@@ -133,9 +133,9 @@ final class HeifFile
      * Tables written to be read, not to describe a picture: they come before
      * anything says how many images there are.
      *
-     * @param string $table « references », « sizes » or « extents »
+     * @param string $table « references », « sizes », « extents » or « grids »
      */
-    public static function endlessTable(string $table): string
+    public static function endlessTable(string $table, int $extents = 0): string
     {
         $box = static fn(string $type, string $payload): string => pack('N', 8 + strlen($payload)) . $type . $payload;
         $entries = match ($table) {
@@ -143,6 +143,15 @@ final class HeifFile
                 static fn(int $id): string => $box('dimg', pack('nn', $id, 60_000) . str_repeat("\0\x02", 60_000)),
                 range(1, 60)
             ))),
+            // Its reading ends just under the bound, its checking passes it.
+            'grids' => $box('iinf', "\0\0\0\0" . pack('n', 1)
+                . $box('infe', "\x02\0\0\0" . pack('nn', 1, 0) . "grid\0"))
+                . $box('iprp', $box('ipco', $box('ispe', pack('NNN', 0, 40, 40)))
+                    . $box('ipma', "\0\0\0\0" . pack('N', 1) . pack('n', 1) . "\x01\x01"))
+                . $box('idat', "\0\0\0\0" . pack('nn', 40, 40))
+                . $box('iloc', "\x01\0\0\0\x44\0" . pack('n', 3) . pack('nnnnNN', 1, 1, 0, 1, 0, 8)
+                    . pack('nnnn', 2, 0, 0, 50_000) . str_repeat("\0", 8 * 50_000)
+                    . pack('nnnn', 3, 0, 0, $extents) . str_repeat("\0", 8 * $extents)),
             'sizes' => $box('iprp', $box('ipco', $box('ispe', pack('NNN', 0, 40, 40)))
                 . $box('ipma', "\x01\0\0\0" . pack('N', 1_000_000) . implode('', array_map(
                     static fn(int $id): string => pack('N', $id) . "\x01\x01",
