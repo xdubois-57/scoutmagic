@@ -171,7 +171,7 @@ final class PrivacyOrchestrator
             $this->erasure->journal->log(
                 'core',
                 'privacy_retention_activity_failed',
-                'error',
+                'warning',
                 'Un module n\'a pas pu dire si une personne a une activité récente : '
                     . 'elle est gardée, la purge de conservation ne l\'efface pas.',
                 ['module_id' => $moduleId, 'error_class' => $errorClass]

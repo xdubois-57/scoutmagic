@@ -528,7 +528,7 @@ final class PrivacyOrchestratorTest extends TestCase
             ->query("SELECT level, context FROM event_log WHERE event_type = 'privacy_retention_activity_failed'")
             ->fetchAll(\PDO::FETCH_ASSOC);
         $this->assertCount(1, $rows, 'Once per module, not once per person.');
-        $this->assertSame('error', $rows[0]['level']);
+        $this->assertSame('warning', $rows[0]['level']);
         $this->assertSame(
             ['module_id' => 'broken', 'error_class' => \RuntimeException::class],
             json_decode((string) $rows[0]['context'], true)
