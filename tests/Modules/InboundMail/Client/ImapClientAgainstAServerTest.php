@@ -472,6 +472,62 @@ class ImapClientAgainstAServerTest extends TestCase
             $this->assertStringStartsNotWith('SELECT', $command);
         }
         $this->assertNull($client->fetchUnread('INBOX', 99, UnreadReason::TOO_LARGE));
+
+        $this->server->refuseInternalDate = true;
+        $undated = $client->fetchUnread('INBOX', 5, UnreadReason::TOO_LARGE);
+        $this->assertSame('Demande de location', $undated?->subject, 'a refused date costs the date alone');
+        $this->assertNull($undated->receivedAt);
+    }
+
+    /**
+     * Another client changes the flags while the header, then the body, is
+     * read (#2102): the answer that takes their place costs one more command,
+     * never the message.
+     */
+    public function testAnUnsolicitedFlagsAnswerDoesNotLoseTheMessage(): void
+    {
+        $asked = [];
+        $this->server->beforeFetch = static function (ScriptedImapServer $server, array $items) use (&$asked): void {
+            $item = (string) end($items);
+            $asked[$item] = ($asked[$item] ?? 0) + 1;
+            $server->unsolicitedFlags = $asked[$item] === 1 ? [5] : [];
+        };
+
+        $fetched = $this->connected()->fetchUids('INBOX', [5]);
+
+        $this->assertCount(1, $fetched);
+        $this->assertSame('Bonjour, est-ce libre ?', $fetched[0]->bodyText);
+        $this->assertNull($fetched[0]->unreadReason);
+    }
+
+    /** Its bytes never given, the message is said unread, not empty (#2102). */
+    public function testABodyTheServerNeverGivesLeavesTheMessageUnread(): void
+    {
+        $this->server->beforeFetch = static function (ScriptedImapServer $server, array $items): void {
+            $server->unsolicitedFlags = str_contains((string) end($items), 'TEXT') ? [5] : [];
+        };
+
+        $fetched = $this->connected()->fetchUids('INBOX', [5]);
+
+        $this->assertCount(1, $fetched);
+        $this->assertNotNull($fetched[0]->unreadReason);
+    }
+
+    /** Deleted by another client between two slices (#2102): half a body is not the message. */
+    public function testAMessageDeletedWhileItIsReadIsNotHandedOverInPart(): void
+    {
+        $this->server->folders['INBOX'][5] = str_replace(
+            "Bonjour, est-ce libre ?\r\n",
+            str_repeat("0123456789abcdef\r\n", 80_000),
+            self::MESSAGE
+        );
+        $this->server->beforeFetch = static function (ScriptedImapServer $server, array $items): void {
+            if (str_contains((string) end($items), 'TEXT]<524288')) {
+                unset($server->folders['INBOX'][5]);
+            }
+        };
+
+        $this->assertSame([], $this->connected()->fetchUids('INBOX', [5]));
     }
 
     private function assertConnectionProblem(\Closure $operation, string $step): void

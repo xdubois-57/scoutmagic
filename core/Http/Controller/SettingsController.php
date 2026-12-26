@@ -164,7 +164,8 @@ class SettingsController extends AbstractController
         // « Intelligence artificielle » in the menu. The map is the manifests' own
         // answer, and a module whose settings outlived its removal from
         // disk keeps the id it had.
-        foreach ($this->moduleManager?->moduleNames() ?? [] as $moduleId => $name) {
+        $moduleNames = $this->moduleManager?->moduleNames();
+        foreach ($moduleNames ?? [] as $moduleId => $name) {
             if (isset($groups[$moduleId])) {
                 $groups[$moduleId]['label'] = $name;
             }
@@ -172,6 +173,10 @@ class SettingsController extends AbstractController
 
         $warnings = [];
         foreach ($groups as $groupId => $group) {
+            if ($moduleNames !== null && $groupId !== 'core' && !isset($moduleNames[$groupId])) {
+                // Its code left the disk with it: nothing can be asked of it.
+                continue;
+            }
             foreach ($group['settings'] as $setting) {
                 $name = $groupId . '::' . $setting['setting_key'];
                 $warning = ($this->valueWarnings[$name] ?? null)?->__invoke((string) $setting['setting_value']);

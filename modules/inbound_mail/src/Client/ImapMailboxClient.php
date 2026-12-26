@@ -484,9 +484,14 @@ class ImapMailboxClient implements IncomingMailboxClientInterface, PruningMailbo
                 throw new \RuntimeException('Reading a header alone needs the IMAP protocol.');
             }
             $header = TolerantMessageQuery::headerOnly($connection, $uid);
-            $dates = $connection->fetch(['INTERNALDATE'], [$uid], null, IMAP::ST_UID)->validatedData();
         } catch (\Throwable $e) {
             throw MailboxConnectionException::at(MailboxConnectionException::STEP_FETCH, $e);
+        }
+        try {
+            $dates = $connection->fetch(['INTERNALDATE'], [$uid], null, IMAP::ST_UID)->validatedData();
+        } catch (\Throwable) {
+            // Costs the date, never the line, as in TolerantMessageQuery.
+            $dates = null;
         }
         $date = is_array($dates) ? ($dates[$uid] ?? null) : null;
 

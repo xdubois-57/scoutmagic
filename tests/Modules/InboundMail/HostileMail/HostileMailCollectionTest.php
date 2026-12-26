@@ -25,6 +25,9 @@ final class HostileMailCollectionTest extends TestCase
     /** The scheduler runs one pass at a time: past this, everything waits. */
     private const PASS_SECONDS = 30;
 
+    /** Two passes and the start of a process: past this, it is stuck. */
+    private const WORKER_SECONDS = 90;
+
     private string $file;
 
     protected function setUp(): void
@@ -72,10 +75,7 @@ final class HostileMailCollectionTest extends TestCase
             $this->assertNull($message['unread_reason']);
         }
         if ($shape === 'many_images') {
-            // Its pass may be out of time: the next one goes on from here.
             $this->assertContains('too_many_images', array_column($result['attachments'], 0));
-
-            return;
         }
         $this->assertSame('Demande de location', $result['rows'][1]['subject'] ?? null, 'the next message is read');
         if (str_starts_with($shape, 'ordinary_')) {
@@ -95,15 +95,23 @@ final class HostileMailCollectionTest extends TestCase
                 PHP_BINARY, '-d', 'memory_limit=128M', '-d', 'pcov.enabled=0', '-d', 'display_errors=stderr',
                 __DIR__ . '/collect_worker.php', $this->file,
             ],
-            [1 => ['pipe', 'w'], 2 => ['file', $this->file . '.err', 'w']],
+            [1 => ['file', $this->file . '.out', 'w'], 2 => ['file', $this->file . '.err', 'w']],
             $pipes
         );
         $this->assertIsResource($process);
-        $output = (string) stream_get_contents($pipes[1]);
-        fclose($pipes[1]);
-        $exit = proc_close($process);
+        $deadline = microtime(true) + self::WORKER_SECONDS;
+        while (($status = proc_get_status($process))['running'] && microtime(true) < $deadline) {
+            usleep(20_000);
+        }
+        if ($status['running']) {
+            proc_terminate($process, 9);
+        }
+        proc_close($process);
+        $output = (string) file_get_contents($this->file . '.out');
         $errors = (string) file_get_contents($this->file . '.err');
+        unlink($this->file . '.out');
         unlink($this->file . '.err');
+        $exit = $status['running'] ? 'stuck' : $status['exitcode'];
 
         $this->assertSame(0, $exit, 'the pass came to its end: ' . substr($errors, 0, 500));
 

@@ -100,9 +100,10 @@ class MessageContentSanitizer
         // ScoutMagic ne le dit pas », indistinguishable from a body that
         // failed to arrive. Returning nothing instead lets the screen say
         // out loud that the message carried no text, which is the true
-        // answer and the one a reader can act on.
+        // answer and the one a reader can act on — unless the text may be
+        // in the part that was cut.
         if (self::rendersNothing($sanitized)) {
-            return '';
+            return $isCut ? self::HTML_TRUNCATION_MARK : '';
         }
         if ($this->keepsOnlyText($html)) {
             $sanitized = self::SIMPLIFIED_MARK . $sanitized;

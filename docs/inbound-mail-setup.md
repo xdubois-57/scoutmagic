@@ -276,7 +276,9 @@ conservation.
 Elle tourne par lots, en repartant de sa position précédente, à
 l'intervalle réglé dans *Configuration > Réglages* sous « Intervalle
 entre deux relèves du courrier » — quinze minutes par défaut, entre 5
-minutes et 24 heures.
+minutes et 24 heures. Une relève programmée qui s'arrête faute de temps, avec du
+courrier encore à lire, avance la suivante à cinq minutes, le plus court de
+ces intervalles ; l'intervalle réglé reprend dès que tout est lu.
 
 Descendre trop bas n'accélère rien et se retourne contre vous :
 plusieurs hébergeurs de messagerie ralentissent ou bloquent
@@ -300,7 +302,8 @@ enregistrant sa position après chacun. Un message plus lourd que la « Taille
 maximale d'un message relevé (Mo) » (8 Mo par défaut, *Configuration >
 Réglages*) n'est pas téléchargé : il reste dans la boîte d'origine, et
 « Courrier reçu » en montre l'expéditeur, l'objet, la date et la taille avec
-la mention « Non lu ». Lire un message demande une dizaine de fois sa taille
+la mention « Non lu ». Si le serveur ne donne même pas son en-tête, seul le
+journal garde sa trace. Lire un message demande une dizaine de fois sa taille
 en mémoire : si le réglage dépasse ce que la mémoire de l'hébergement permet,
 le site l'indique et s'en tient à ce qu'il peut lire. Une ligne du journal
 donne la boîte, le dossier, le numéro du message et sa taille — jamais

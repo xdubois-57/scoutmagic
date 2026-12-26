@@ -756,6 +756,65 @@ class MailboxSyncServiceTest extends TestCase
         $this->assertTrue($first->stoppedOnBudget);
     }
 
+    /** A folder that takes a whole pass leaves the next one to the others (#2102). */
+    public function testTheFolderLeftOutOfAPassIsTheFirstOfTheNext(): void
+    {
+        $box = $this->mailboxRepository->create(
+            ProviderType::FAKE, 'imap.test', 993, 'ssl', 'seconde@example.be', 'secret', ['INBOX', 'Locations'], true
+        );
+        $this->pdo->exec('UPDATE inbound_mailboxes SET is_enabled = 0 WHERE id = ' . $this->mailboxId);
+        foreach (['INBOX', 'Locations'] as $folder) {
+            foreach ([10, 11, 12] as $uid) {
+                $this->client->addRawMessage($folder, $uid, InboundMailTestHelper::rawMessage([
+                    'From' => 'Jeanne <jeanne@example.be>',
+                    'Subject' => 'Demande',
+                    'Message-ID' => '<' . $folder . $uid . '@example.be>',
+                    'Date' => 'Mon, 12 Jul 2027 09:30:00 +0200',
+                ], 'Bonjour'));
+            }
+            $this->mailboxRepository->saveCursor(new FolderCursor($box, $folder, 1, 9));
+        }
+        $this->pdo->exec("UPDATE inbound_mailbox_cursors SET updated_at = '2027-01-01 10:00:00'");
+        $this->service = $this->createSyncService(passBudgetSeconds: 0);
+
+        $read = [];
+        for ($pass = 0; $pass < 3; $pass++) {
+            $this->client->fetchedUids = [];
+            $this->assertTrue($this->service->syncAll(new \DateTimeImmutable())->stoppedOnBudget);
+            $read[] = $this->client->fetchedUids;
+            // The clock counts in seconds, and these passes take none.
+            $this->pdo->exec('UPDATE inbound_mailbox_cursors SET updated_at = '
+                . "CASE folder WHEN '" . array_key_first($this->client->fetchedUids) . "' THEN '2027-01-01 10:0"
+                . ($pass + 1) . ":00' ELSE updated_at END");
+        }
+
+        $this->assertSame([['INBOX' => [10]], ['Locations' => [10]], ['INBOX' => [11]]], $read);
+    }
+
+    /**
+     * Two messages that begin alike, their header cut to a bound, are two
+     * lines; one read twice is still one (#2102).
+     */
+    public function testUnreadMessagesWithTheSameHeaderAreToldApart(): void
+    {
+        $this->service = $this->createSyncService(maxMessageMb: 1);
+        $this->addMessage(10, messageId: 'jumeau@example.be');
+        $this->addMessage(11, messageId: 'jumeau@example.be');
+        $this->client->reportSize('INBOX', 10, 2 * 1024 * 1024);
+        $this->client->reportSize('INBOX', 11, 3 * 1024 * 1024);
+
+        $outcome = $this->sync();
+
+        $this->assertSame([0, 0, 2], [
+            $outcome->messagesSeen, $outcome->messagesStored, $outcome->messagesUnread,
+        ]);
+        $this->assertSame(2, $this->countMessages());
+
+        $this->mailboxRepository->saveCursor(new FolderCursor($this->mailboxId, 'INBOX', 1, 9));
+        $this->assertSame(0, $this->sync()->messagesUnread);
+        $this->assertSame(2, $this->countMessages());
+    }
+
     /** Images past the time one message may take are noted, not converted (#2102). */
     public function testImagesPastTheirTimeAreRecordedAsNotKept(): void
     {

@@ -301,9 +301,9 @@ final class PhotoNormalizer
         if ($limit <= 0 || $size === false) {
             return true;
         }
-        // Four bytes a pixel; a PNG is first read whole beside it, and a
-        // quarter turn holds both images at once.
-        $copies = $mimeType === 'image/png' || $orientation >= 5 ? 2 : 1;
+        // Four bytes a pixel; a PNG is first read whole beside it, and
+        // turning an image (3 and above, see upright()) holds both at once.
+        $copies = $mimeType === 'image/png' || $orientation >= 3 ? 2 : 1;
         $canvas = 4 * min($size[0] * $size[1], self::MAX_LONG_SIDE ** 2);
 
         return $size[0] * $size[1] * 4 * $copies + $canvas + self::DECODE_OVERHEAD_BYTES

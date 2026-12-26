@@ -629,7 +629,7 @@ class InboundMailboxControllerTest extends TestCase
         foreach ([$list, $page] as $body) {
             $this->assertStringContainsString('Les photos du camp', $body);
             $this->assertStringContainsString('Non lu : trop volumineux', $body);
-            $this->assertStringContainsString('12', $body);
+            $this->assertStringContainsString('12,0 Mo', str_replace("\u{a0}", ' ', $body));
         }
         $this->assertStringContainsString("restent dans la boîte d'origine", html_entity_decode($page, ENT_QUOTES));
         $this->assertStringNotContainsString('ne contient aucun texte', $page);

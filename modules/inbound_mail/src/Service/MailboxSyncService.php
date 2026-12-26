@@ -273,6 +273,23 @@ class MailboxSyncService
         return $mailboxes;
     }
 
+    /**
+     * The folders of one box in the order that lets each have its turn, one
+     * never read coming first: a folder that takes a whole pass must not
+     * take the next one too.
+     *
+     * @template T of array{0: string, 1: MessageConsumerInterface[], 2: MessageDirection}
+     * @param list<T> $reads
+     * @return list<T>
+     */
+    private function leastRecentlyReadFirst(int $mailboxId, array $reads): array
+    {
+        $readAt = $this->mailboxRepository->folderReadTimes($mailboxId);
+        usort($reads, static fn(array $a, array $b): int => ($readAt[$a[0]] ?? '') <=> ($readAt[$b[0]] ?? ''));
+
+        return $reads;
+    }
+
     /** Whether the running pass has had its time (issue #2102). */
     private function outOfTime(): bool
     {
@@ -340,40 +357,45 @@ class MailboxSyncService
         $client = $this->clientFactory->forMailbox($mailbox);
         $stored = 0;
         $seen = 0;
+        $unread = 0;
 
         try {
             $client->connect($mailbox, $credentials);
 
-            foreach ($mailbox->watchedFolders() as $folder) {
-                [$folderSeen, $folderStored] = $this->readFolder(
-                    $mailbox,
-                    $client,
-                    $folder,
-                    $consumers,
-                    MessageDirection::RECEIVED,
-                    $now
-                );
-                $seen += $folderSeen;
-                $stored += $folderStored;
-            }
+            $reads = array_map(
+                static fn(string $folder): array => [$folder, $consumers, MessageDirection::RECEIVED],
+                array_values($mailbox->watchedFolders())
+            );
 
             // **The box's sent mail, for the consumers that asked for it**
             // (#720) — and only for them. A box offered to none of them
             // never has its « Envoyés » listed, let alone read: Camps and
             // Finance see exactly what they always saw.
             $outbound = self::outboundConsumers($consumers);
-            $sentFolder = $outbound === [] ? null : $this->sentFolderOf($mailbox, $client);
-            if ($sentFolder !== null) {
-                [$folderSeen, $folderStored] = $this->readFolder(
-                    $mailbox,
-                    $client,
-                    $sentFolder,
-                    $outbound,
-                    MessageDirection::SENT,
-                    $now
-                );
-                $seen += $folderSeen;
-                $stored += $folderStored;
+            $listingFailure = null;
+            try {
+                $sentFolder = $outbound === [] ? null : $this->sentFolderOf($mailbox, $client);
+                if ($sentFolder !== null) {
+                    $reads[] = [$sentFolder, $outbound, MessageDirection::SENT];
+                }
+            } catch (\Throwable $e) {
+                // Said once the watched folders are read.
+                $listingFailure = $e;
+            }
+
+            foreach ($this->leastRecentlyReadFirst($mailbox->id, $reads) as $index => [$folder, $readers, $direction]) {
+                // Left untouched, so that it comes first next time.
+                if ($index > 0 && $this->outOfTime()) {
+                    $this->stoppedOnBudget = true;
+                    break;
+                }
+                $tally = $this->readFolder($mailbox, $client, $folder, $readers, $direction, $now);
+                $seen += $tally['seen'];
+                $stored += $tally['stored'];
+                $unread += $tally['unread'];
+            }
+            if ($listingFailure !== null) {
+                throw $listingFailure;
             }
         } catch (\Throwable $e) {
             // \Throwable, not the two exception classes this used to name:
@@ -427,7 +449,7 @@ class MailboxSyncService
             );
         }
 
-        return SyncOutcome::succeeded($seen, $stored);
+        return SyncOutcome::succeeded($seen, $stored, $unread);
     }
 
     /** @param array<string, mixed> $context */
@@ -482,7 +504,7 @@ class MailboxSyncService
      * the message it died on.
      *
      * @param MessageConsumerInterface[] $consumers
-     * @return array{0: int, 1: int} messages seen, messages stored
+     * @return array{seen: int, stored: int, unread: int, read: int, stopped: bool} the messages counted
      */
     private function readFolder(
         Mailbox $mailbox,
@@ -498,7 +520,7 @@ class MailboxSyncService
             $cursor = $this->firstRead($mailbox, $client, $folder, $now);
         }
 
-        $tally = ['seen' => 0, 'stored' => 0, 'read' => 0, 'stopped' => false];
+        $tally = ['seen' => 0, 'stored' => 0, 'unread' => 0, 'read' => 0, 'stopped' => false];
         $pass = new FolderPass($mailbox, $client, $folder, $consumers, $direction, $now);
 
         // New arrivals first, so a long first read never holds this week's
@@ -516,7 +538,7 @@ class MailboxSyncService
 
         $this->mailboxRepository->saveCursor($cursor);
 
-        return [$tally['seen'], $tally['stored']];
+        return $tally;
     }
 
     /**
@@ -526,7 +548,7 @@ class MailboxSyncService
      * cursor: a `*` range on an empty tail hands back the last message,
      * for nothing.
      *
-     * @param array{seen: int, stored: int, read: int, stopped: bool} $tally
+     * @param array{seen: int, stored: int, unread: int, read: int, stopped: bool} $tally
      */
     private function readNewArrivals(
         FolderPass $pass,
@@ -561,7 +583,7 @@ class MailboxSyncService
      * or not, so none is read twice and none blocks the rest. They are all
      * at or below the cursor: it does not move.
      *
-     * @param array{seen: int, stored: int, read: int, stopped: bool} $tally
+     * @param array{seen: int, stored: int, unread: int, read: int, stopped: bool} $tally
      */
     private function readPending(FolderPass $pass, FolderCursor $cursor, array &$tally): FolderCursor
     {
@@ -601,7 +623,7 @@ class MailboxSyncService
      *   cursor back as it was, so only a death — which no `catch` sees —
      *   leaves it behind.
      *
-     * @param array{seen: int, stored: int, read: int, stopped: bool} $tally
+     * @param array{seen: int, stored: int, unread: int, read: int, stopped: bool} $tally
      * @return bool false when the folder stops here for this pass, the
      *         cursor short of $uid
      */
@@ -636,7 +658,7 @@ class MailboxSyncService
                     'attempts' => $cursor->readAttempts,
                 ]
             );
-            $this->keepUnread($pass, $uid, $size, UnreadReason::INTERRUPTED);
+            $tally['unread'] += (int) $this->keepUnread($pass, $uid, $size, UnreadReason::INTERRUPTED);
 
             return true;
         }
@@ -651,7 +673,7 @@ class MailboxSyncService
                     . ' ; il n\'est pas relevé et reste sur le serveur.',
                 ['mailbox_id' => $mailboxId, 'folder' => $pass->folder, 'uid' => $uid]
             );
-            $this->keepUnread($pass, $uid, null, UnreadReason::SIZE_UNKNOWN);
+            $tally['unread'] += (int) $this->keepUnread($pass, $uid, null, UnreadReason::SIZE_UNKNOWN);
 
             return true;
         }
@@ -670,7 +692,7 @@ class MailboxSyncService
                         . 'serveur ; il n\'est pas relevé et reste sur le serveur.',
                 ['mailbox_id' => $mailboxId, 'folder' => $pass->folder, 'uid' => $uid, 'size_bytes' => $size]
             );
-            $this->keepUnread($pass, $uid, $size, UnreadReason::TOO_LARGE);
+            $tally['unread'] += (int) $this->keepUnread($pass, $uid, $size, UnreadReason::TOO_LARGE);
 
             return true;
         }
@@ -686,7 +708,7 @@ class MailboxSyncService
                             . 'il n\'est pas relevé et reste sur le serveur.',
                         ['mailbox_id' => $mailboxId, 'folder' => $pass->folder, 'uid' => $uid, 'size_bytes' => $size]
                     );
-                    $this->storeUnread($pass, $message, $size);
+                    $tally['unread'] += (int) $this->storeUnread($pass, $message, $size);
                     continue;
                 }
                 if ($this->storeAlone(
@@ -726,22 +748,23 @@ class MailboxSyncService
      * A line in the box for a message this pass steps over (issue #2102).
      * Its header is read again on its own, bounded; when even that fails,
      * the journal line written before is what remains.
+     *
+     * @return bool whether the box shows a line it did not have
      */
-    private function keepUnread(FolderPass $pass, int $uid, ?int $size, UnreadReason $reason): void
+    private function keepUnread(FolderPass $pass, int $uid, ?int $size, UnreadReason $reason): bool
     {
         if ($pass->direction !== MessageDirection::RECEIVED) {
-            return;
+            return false;
         }
         try {
             $message = $pass->client->fetchUnread($pass->folder, $uid, $reason);
         } catch (\Throwable $e) {
             error_log('ScoutMagic: inbound unread message header failed (' . $e::class . ').');
 
-            return;
+            return false;
         }
-        if ($message !== null) {
-            $this->storeUnread($pass, $message, $size);
-        }
+
+        return $message !== null && $this->storeUnread($pass, $message, $size);
     }
 
     /**
@@ -749,17 +772,23 @@ class MailboxSyncService
      * module is asked about it, and it is never kept under the Message-ID
      * its sender wrote: that would let it stand in the way of the message
      * that really carries it. Never stops the pass.
+     *
+     * The key holds the size and the reception date with the header block:
+     * that block is cut to a bound, and two messages may share its start.
+     *
+     * @return bool whether a line was written
      */
-    private function storeUnread(FolderPass $pass, FetchedMessage $message, ?int $size): void
+    private function storeUnread(FolderPass $pass, FetchedMessage $message, ?int $size): bool
     {
         // Sent mail is stored only when a module files it (#720).
         if ($pass->direction !== MessageDirection::RECEIVED) {
-            return;
+            return false;
         }
-        $key = '<unread-message.' . hash('sha256', $message->rawHeaders) . '@scoutmagic.invalid>';
+        $identity = implode("\0", [$message->rawHeaders, (string) $size, $message->receivedAt?->format('U') ?? '']);
+        $key = '<unread-message.' . hash('sha256', $identity) . '@scoutmagic.invalid>';
         try {
             if ($this->messageRepository->findIdByMessageId($pass->mailbox->id, $key) !== null) {
-                return;
+                return false;
             }
             $authentication = MailAuthenticationResults::senderAuthentication(
                 $message->rawHeaders,
@@ -784,11 +813,15 @@ class MailboxSyncService
                 unreadReason: $message->unreadReason,
                 sizeBytes: $size
             );
+
+            return true;
         } catch (\Throwable $e) {
             if (self::isTransientDatabaseFailure($e)) {
                 throw $e;
             }
             error_log('ScoutMagic: inbound unread message not kept (' . $e::class . ').');
+
+            return false;
         }
     }
 

@@ -46,6 +46,12 @@ class SyncReport
         return array_sum(array_map(static fn(SyncOutcome $o) => $o->messagesStored, $this->outcomes));
     }
 
+    /** How many messages the box now shows without having read them (issue #2102). */
+    public function totalUnread(): int
+    {
+        return array_sum(array_map(static fn(SyncOutcome $o) => $o->messagesUnread, $this->outcomes));
+    }
+
     /**
      * How many messages were read, stored or not. What « Rafraîchir
      * maintenant » tells the operator alongside the stored count: a run

@@ -537,6 +537,24 @@ PHP;
         }
     }
 
+    /**
+     * #2102: a half turn holds the image twice, as a quarter turn does. With
+     * room for one copy and the canvas, it must be decoded elsewhere.
+     */
+    #[RunInSeparateProcess]
+    public function testAHalfTurnCountsTheImageTwice(): void
+    {
+        $upright = $this->jpegWithExif(4000, 3000, 1);
+        $turned = $this->jpegWithExif(4000, 3000, 3);
+        // 46 MB an image, 22 MB the canvas: enough for one and not for two.
+        $this->assertNotFalse(ini_set('memory_limit', (string) (memory_get_usage(true) + 90 * 1024 * 1024)));
+
+        $withoutChild = PhotoNormalizer::forThisServer('');
+        $this->assertNotSame('', $withoutChild->normalize($upright));
+        $this->expectExceptionMessage(PhotoNormalizer::TOO_LARGE_HERE);
+        $withoutChild->normalize($turned);
+    }
+
     public function testAnUploadIsNormalisedIntoATemporaryJpeg(): void
     {
         $path = $this->temporary($this->jpegWithExif(40, 30, 1));

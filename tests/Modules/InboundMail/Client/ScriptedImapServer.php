@@ -72,6 +72,9 @@ final class ScriptedImapServer extends ImapProtocol
     /** A server that answers a slice with the whole section, offset left out. */
     public bool $ignoresOffsets = false;
 
+    /** @var (\Closure(self, list<string>): void)|null run before each FETCH of named items is answered */
+    public ?\Closure $beforeFetch = null;
+
     private ?string $selected = null;
 
     /** @var list<int> */
@@ -223,6 +226,7 @@ final class ScriptedImapServer extends ImapProtocol
     ): Response {
         $items = (array) $items;
         $this->commands[] = 'FETCH ' . implode(' ', $items);
+        $this->beforeFetch?->__invoke($this, array_values($items));
         if (in_array('fetch', $this->refuse, true) || ($this->refuseInternalDate && $items === ['INTERNALDATE'])) {
             return $this->no('UID FETCH');
         }

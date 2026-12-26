@@ -83,8 +83,8 @@ than from this project:
 
 A feature that cannot finish inside `max_execution_time` does not get a
 bigger budget: it gets split into passes that reschedule themselves. The
-mail collection starts no message after 10 s, and leaves the rest to a pass
-five minutes later (#2102).
+mail collection starts no message after 10 s and leaves the rest to the next
+pass, which a scheduled one brings forward to five minutes later (#2102).
 
 A file or a message written by a stranger is refused, or handled in a child
 process, before it can exceed the memory limit: 8 MB is the largest message

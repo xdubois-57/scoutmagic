@@ -74,6 +74,9 @@ final class TolerantMessageQuery extends WhereQuery
      */
     private const BODY_SLICE_BYTES = 512 * 1024;
 
+    /** How often a slice is asked for before the server is taken not to give it. */
+    private const SECTION_ATTEMPTS = 3;
+
     /** What is read of the header of a message the site does not read. */
     public const HEADER_ONLY_BYTES = 64 * 1024;
 
@@ -138,8 +141,10 @@ final class TolerantMessageQuery extends WhereQuery
         $headers = [];
         foreach ($uids as $uid) {
             $header = self::section($connection, (int) $uid, 'HEADER', 0, MessageShapeGuard::MAX_HEADER_BYTES + 1);
-            if ($header !== null) {
+            if (is_array($header)) {
                 $headers[(int) $uid] = $header[0];
+            } elseif ($header === false) {
+                $this->unreadable[] = (int) $uid;
             }
         }
 
@@ -170,7 +175,16 @@ final class TolerantMessageQuery extends WhereQuery
                     $this->refuse($uid, $header);
                     continue;
                 }
-                $contents[$uid] = self::body($connection, $uid);
+                $body = self::body($connection, $uid);
+                if ($body === null) {
+                    // Deleted while it was read: its first slices are not
+                    // the message.
+                    $this->unreadable[] = $uid;
+                } elseif ($body === false) {
+                    $this->refuse($uid, $header);
+                } else {
+                    $contents[$uid] = $body;
+                }
             }
         }
 
@@ -183,14 +197,21 @@ final class TolerantMessageQuery extends WhereQuery
         ];
     }
 
-    /** A whole body, one slice after another until one comes back short. */
-    private static function body(ImapProtocol $connection, int $uid): string
+    /**
+     * A whole body, one slice after another until one comes back short —
+     * never the part of one that stopped coming: null and false as
+     * `section()` answers them.
+     */
+    private static function body(ImapProtocol $connection, int $uid): string|false|null
     {
         $body = '';
         do {
             $slice = self::section($connection, $uid, 'TEXT', strlen($body), self::BODY_SLICE_BYTES);
-            $body .= $slice[0] ?? '';
-        } while ($slice !== null && $slice[1] && strlen($slice[0]) === self::BODY_SLICE_BYTES);
+            if (!is_array($slice)) {
+                return $slice;
+            }
+            $body .= $slice[0];
+        } while ($slice[1] && strlen($slice[0]) === self::BODY_SLICE_BYTES);
 
         return $body;
     }
@@ -203,8 +224,14 @@ final class TolerantMessageQuery extends WhereQuery
      * FETCH response), which a single-item request would never match. One that
      * answers without the offset gave the whole section.
      *
-     * @return array{0: string, 1: bool}|null the bytes, and whether they are
-     *         a slice; null when the server did not answer for this UID
+     * With two items the library files under the UID the last answer it got,
+     * so an unsolicited FLAGS one (another client changed them) takes the
+     * place of the bytes: they are then asked for again. Such an update is
+     * sent once.
+     *
+     * @return array{0: string, 1: bool}|false|null the bytes, and whether they
+     *         are a slice; null when the server has no such message any more;
+     *         false when it answers for it but never with the bytes
      */
     private static function section(
         ImapProtocol $connection,
@@ -212,13 +239,14 @@ final class TolerantMessageQuery extends WhereQuery
         string $section,
         int $offset,
         int $length
-    ): ?array {
-        $answers = $connection
-            ->fetch(['UID', "BODY.PEEK[{$section}]<{$offset}.{$length}>"], [$uid], null, IMAP::ST_UID)
-            ->validatedData();
-        foreach (is_array($answers) ? $answers : [] as $answered => $parts) {
-            if ((int) $answered !== $uid || !is_array($parts)) {
-                continue;
+    ): array|false|null {
+        for ($attempt = 1; $attempt <= self::SECTION_ATTEMPTS; $attempt++) {
+            $answers = $connection
+                ->fetch(['UID', "BODY.PEEK[{$section}]<{$offset}.{$length}>"], [$uid], null, IMAP::ST_UID)
+                ->validatedData();
+            $parts = is_array($answers) ? ($answers[$uid] ?? null) : null;
+            if (!is_array($parts)) {
+                return null;
             }
             foreach (["BODY[{$section}]<{$offset}>" => true, "BODY[{$section}]" => false] as $name => $isSlice) {
                 if (array_key_exists($name, $parts)) {
@@ -230,18 +258,18 @@ final class TolerantMessageQuery extends WhereQuery
             }
         }
 
-        return null;
+        return false;
     }
 
     /**
      * The header block alone of a message the site will not read, cut to a
-     * bound; null when the server no longer has it.
+     * bound; null when the server no longer has it, or does not give it.
      */
     public static function headerOnly(ImapProtocol $connection, int $uid): ?string
     {
         $header = self::section($connection, $uid, 'HEADER', 0, self::HEADER_ONLY_BYTES);
 
-        return $header === null ? null : self::cutHeader($header[0]);
+        return is_array($header) ? self::cutHeader($header[0]) : null;
     }
 
     /** Cut at a line's end: a half line would read as another header. */
@@ -289,7 +317,7 @@ final class TolerantMessageQuery extends WhereQuery
      */
     protected function make(int $uid, int $msglist, string $header, string $content, array $flags): ?Message
     {
-        if (isset($this->refused[$uid])) {
+        if (isset($this->refused[$uid]) || in_array($uid, $this->unreadable, true)) {
             return null;
         }
         if (MessageShapeGuard::refuses($header, $content)) {

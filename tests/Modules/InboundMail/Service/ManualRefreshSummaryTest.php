@@ -42,6 +42,20 @@ class ManualRefreshSummaryTest extends TestCase
         $this->assertStringContainsString('Il reste du courrier à lire', $summary['message']);
     }
 
+    /** A message shown without having been read (#2102) is neither read nor kept. */
+    public function testUnreadMessagesAreCountedApart(): void
+    {
+        $summary = ManualRefreshService::summarise($this->report(
+            SyncOutcome::succeeded(0, 0, 1),
+            SyncOutcome::succeeded(4, 2, 1)
+        ));
+
+        $this->assertStringContainsString(
+            '4 message(s) lu(s), 2 conservé(s). 2 affiché(s) « Non lu », sans leur contenu.',
+            $summary['message']
+        );
+    }
+
     public function testTheOneBoxFailingIsAFailureAndNotAGreenZero(): void
     {
         $summary = ManualRefreshService::summarise($this->report(SyncOutcome::failed('Le serveur…')));
