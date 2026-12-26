@@ -25,6 +25,7 @@ use Modules\Finance\Repository\BalanceCheckpointRepository;
 use Modules\Finance\Repository\CategoryRepository;
 use Modules\Finance\Repository\CategoryRuleRepository;
 use Modules\Finance\Repository\FiscalYearRepository;
+use Modules\Finance\Repository\KnownMovement;
 use Modules\Finance\Repository\StatementImportRepository;
 use Modules\Finance\Repository\TransactionAttachmentRepository;
 use Modules\Finance\Repository\TransactionRepository;
@@ -1796,6 +1797,47 @@ class ImportServiceTest extends TestCase
         $this->assertSame(1, $this->countStatementImports());
         $refusals = $this->journalLines(FinanceJournal::STATEMENT_IMPORT_REFUSED);
         $this->assertSame('date_moved_too_far_back', $refusals[0]['context']['reason']);
+    }
+
+    /**
+     * The first reading of a known line is taken without a lock: the bound is
+     * judged again on the locked row, and refusing there writes nothing.
+     */
+    public function testTheBoundIsJudgedAgainOnTheRowUnderItsLock(): void
+    {
+        FinanceTestHelper::createScoutYear($this->pdo, '2024-2025', '2024-09-01', '2025-08-31');
+        $this->parserFactory->ibans = [$this->account->iban];
+        $this->parserFactory->lines = [$this->line('R1', '2026-10-02', -10.0, 'Achat')];
+        $this->import(1000.0);
+        $id = $this->transactionRepository->findByAccountId($this->account->id)[0]->id;
+        // What another import leaves between the two readings: the first
+        // still sees the movement in the old year, the locked one does not.
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $stale = new class ($this->pdo, $encryption) extends TransactionRepository {
+            public function findKnown(int $accountId, string $bankReference): ?KnownMovement
+            {
+                $now = parent::findKnown($accountId, $bankReference);
+
+                return $now === null ? null : new KnownMovement($now->id, '2025-03-15', $now->amount, $now->fiscalYearId, false);
+            }
+        };
+        $this->transactionRepository = $stale;
+        $this->service = ($this->makeService)(FinanceTestHelper::allocationService($this->pdo, $encryption));
+
+        $this->parserFactory->lines = [
+            $this->line('R2', '2026-10-03', 5.0, 'Nouvelle'),
+            $this->line('R1', '2025-03-14', -10.0, 'Achat'),
+        ];
+        try {
+            $this->import(null);
+            $this->fail('The locked row says the movement would go back too far.');
+        } catch (StatementImportRefused $e) {
+            $this->assertSame(StatementImportRefused::REASON_DATE_MOVED_TOO_FAR_BACK, $e->reason);
+        }
+
+        $movements = $this->transactionRepository->findByAccountId($this->account->id);
+        $this->assertSame([$id], array_column($movements, 'id'));
+        $this->assertSame(['2026-10-02'], array_column($movements, 'transactionDate'));
     }
 
     public function testAKnownLineMovedIntoThePreviousYearIsAcceptedAndJournaledLineByLine(): void

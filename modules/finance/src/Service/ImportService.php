@@ -391,7 +391,7 @@ class ImportService
                     && !isset($seen[$line->bankReference])
                     && self::isSamePayment($known, $line)
                 ) {
-                    $from = $this->changeDate($known->id, $dateStr, $fiscalYear);
+                    $from = $this->changeDate($known->id, $line, $fiscalYear);
                     if ($from !== null) {
                         $redated[] = ['id' => $known->id, 'from' => $from, 'to' => $dateStr, 'amount' => $known->amount];
                     }
@@ -469,17 +469,25 @@ class ImportService
      *
      * Decided from the row under its lock: two imports of one corrected
      * file at once would otherwise both move its amount into the balance.
+     * The bound of assertNoMovementIsMovedTooFarBack() is judged again here
+     * for the same reason: the row may have changed since that reading, and
+     * refusing now rolls the whole file back.
      *
      * @return ?string the date it had, null when there was nothing to change
+     * @throws StatementImportRefused
      */
-    private function changeDate(int $id, string $date, FiscalYear $fiscalYear): ?string
+    private function changeDate(int $id, StatementLine $line, FiscalYear $fiscalYear): ?string
     {
+        $date = $line->transactionDate->format('Y-m-d');
         $known = $this->transactionRepository->lockKnown($id);
         if ($known === null || $known->transactionDate === $date) {
             return null;
         }
 
         $byHand = $this->isYearSetByHand($known);
+        if (!$byHand && $this->isMovedTooFarBack($known, $fiscalYear)) {
+            throw self::movedTooFarBack($line, $known->transactionDate);
+        }
 
         $this->transactionRepository->changeDate(
             $known->id,
@@ -520,8 +528,6 @@ class ImportService
      */
     private function assertNoMovementIsMovedTooFarBack(array $targets, array $linesByIban): void
     {
-        $floor = ScoutYearService::previousYearStart($this->today ?? new \DateTimeImmutable());
-
         /** @var list<array{StatementLine, string}> $tooFar each line with the date it has now */
         $tooFar = [];
         foreach ($targets as $iban => $account) {
@@ -539,8 +545,7 @@ class ImportService
                 }
                 $new = $this->fiscalYearRepository->findForDate($date);
                 \assert($new !== null);
-                $current = $this->fiscalYearRepository->findForDate($known->transactionDate);
-                if ($new->startDate < $floor && ($current === null || $new->startDate < $current->startDate)) {
+                if ($this->isMovedTooFarBack($known, $new)) {
                     $tooFar[] = [$line, $known->transactionDate];
                 }
             }
@@ -550,10 +555,21 @@ class ImportService
             return;
         }
 
-        [$line, $from] = $tooFar[0];
-        $others = count($tooFar) - 1;
+        throw self::movedTooFarBack($tooFar[0][0], $tooFar[0][1], count($tooFar) - 1);
+    }
 
-        throw new StatementImportRefused(
+    /** Into a fiscal year older than the previous one, and older than the one it is dated in now. */
+    private function isMovedTooFarBack(KnownMovement $known, FiscalYear $new): bool
+    {
+        $floor = ScoutYearService::previousYearStart($this->today ?? new \DateTimeImmutable());
+        $current = $this->fiscalYearRepository->findForDate($known->transactionDate);
+
+        return $new->startDate < $floor && ($current === null || $new->startDate < $current->startDate);
+    }
+
+    private static function movedTooFarBack(StatementLine $line, string $from, int $others = 0): StatementImportRefused
+    {
+        return new StatementImportRefused(
             'Ce fichier ferait passer le mouvement de ' . number_format($line->amount, 2, ',', ' ')
             . ' € (référence ' . $line->bankReference . ') du '
             . DateInput::requireFromStorage($from, 'movement date')->format('d/m/Y') . ' au '
