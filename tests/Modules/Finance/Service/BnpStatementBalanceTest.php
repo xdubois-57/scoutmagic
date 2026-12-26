@@ -282,8 +282,8 @@ final class BnpStatementBalanceTest extends TestCase
 
         $balances = new BalanceService($this->checkpoints, $this->transactions);
         $daily = [];
-        for ($day = new \DateTimeImmutable('2026-11-10'); $day->format('Y-m-d') <= '2026-12-05'; $day = $day->modify('+1 day')) {
-            $daily[] = $balances->getBalanceAt($this->account, $day);
+        for ($day = 0; $day <= 25; $day++) {
+            $daily[] = $balances->getBalanceAt($this->account, new \DateTimeImmutable("2026-11-10 +{$day} days"));
         }
 
         $this->assertSame(1050.0, min($daily), 'the premise');
