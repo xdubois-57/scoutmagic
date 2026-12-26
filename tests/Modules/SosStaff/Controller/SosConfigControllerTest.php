@@ -267,6 +267,80 @@ class SosConfigControllerTest extends TestCase
     }
 
     /**
+     * Issue #2120: a refused generation is explained to the admin and leaves
+     * a journal line with the status and OVH's code — never the body OVH
+     * answered with.
+     */
+    public function testARefusedConsumerKeyIsExplainedAndJournaledWithoutOvhsAnswer(): void
+    {
+        $token = $this->csrfToken();
+        $this->controller->saveOvhCredentials(
+            $this->jsonRequest(['application_key' => 'ak', 'application_secret' => 'as', '_csrf_token' => $token]),
+            []
+        );
+        $controller = $this->controllerWithTransport(static fn (): array => [
+            'status' => 400,
+            'body' => '{"class":"Client::BadRequest","message":"see https://ovh.example.test/auth/secret-link"}',
+        ]);
+
+        $response = $controller->generateConsumerKey($this->jsonRequest(['_csrf_token' => $token]), []);
+
+        $this->assertSame(400, $response->getStatusCode());
+        $decoded = json_decode($response->getBody(), true);
+        $this->assertFalse($decoded['success']);
+        $this->assertStringContainsString('erreur HTTP 400', $decoded['error']);
+        $this->assertStringNotContainsString('secret-link', $response->getBody());
+        $this->assertSame(
+            ['http_status' => 400, 'ovh_error_code' => 'Client::BadRequest'],
+            $this->lastJournalContext('ovh_consumer_key_failed')
+        );
+        $line = $this->pdo->query("SELECT * FROM event_log WHERE event_type = 'ovh_consumer_key_failed'")
+            ->fetch(\PDO::FETCH_ASSOC);
+        $this->assertSame('warning', $line['level']);
+        $this->assertStringNotContainsString('secret-link', json_encode($line, JSON_THROW_ON_ERROR));
+        $this->assertSame(0, $this->journalCount('ovh_consumer_key_generated'));
+        $this->assertArrayNotHasKey('consumer_key', $this->credentialRepository->findByProvider('ovh')?->config);
+    }
+
+    /**
+     * A key waiting for approval is found on a later visit: OVH's link is
+     * not stored, so the page offers none rather than a link to nowhere,
+     * and keeps « J'ai validé, vérifier » in reach.
+     */
+    public function testAPendingConsumerKeyIsShownWithoutADeadLink(): void
+    {
+        $token = $this->csrfToken();
+        $this->controller->saveOvhCredentials(
+            $this->jsonRequest(['application_key' => 'ak', 'application_secret' => 'as', '_csrf_token' => $token]),
+            []
+        );
+        $this->controller->generateConsumerKey($this->jsonRequest(['_csrf_token' => $token]), []);
+
+        $body = $this->buildFrontController()->handle(new Request('GET', '/config/sos', [], [], [], []))->getBody();
+
+        $this->assertStringContainsString('<div id="consumer-key-validation" class="mt-2 ">', $body);
+        $this->assertStringContainsString('<div id="consumer-key-validation-steps" class="d-none">', $body);
+        $this->assertStringContainsString('Une autorisation est en attente', $body);
+        $this->assertStringContainsString('id="validate-consumer-key-btn"', $body);
+    }
+
+    /** « Régénérer » needs somewhere to show its link without a reload. */
+    public function testAValidatedConsumerKeyPageCarriesTheHiddenValidationBlock(): void
+    {
+        $this->credentialRepository->save('ovh', [
+            'application_key' => 'ak',
+            'application_secret' => 'as',
+            'consumer_key' => 'ck',
+            'consumer_key_validated' => true,
+        ]);
+
+        $body = $this->buildFrontController()->handle(new Request('GET', '/config/sos', [], [], [], []))->getBody();
+
+        $this->assertStringContainsString('id="regenerate-consumer-key-btn"', $body);
+        $this->assertStringContainsString('<div id="consumer-key-validation" class="mt-2 d-none">', $body);
+    }
+
+    /**
      * Step 2b while the key is still waiting for its approval on OVH's
      * site: OVH refuses the authenticated call, and the admin is told to
      * approve it first. The key stays unvalidated.

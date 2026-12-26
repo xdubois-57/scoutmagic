@@ -37,6 +37,19 @@ page vous donne un lien à ouvrir chez OVH pour la valider, puis
 « J'ai validé, vérifier » confirme le tout. Cette autorisation permet
 au site de programmer les renvois d'appel — rien d'autre.
 
+Le lien de validation n'est affiché qu'au moment de la génération, y
+compris après « Régénérer la Consumer Key ». S'il est perdu (page
+rechargée), générez une nouvelle Consumer Key.
+
+Si OVH refuse la demande, la page dit pourquoi :
+
+- **l'Application Key n'est pas acceptée** : revenez à l'étape 1 et
+  vérifiez que l'application a été créée sur la console d'OVH Europe ;
+- **trop de demandes** ou **panne chez OVH** : patientez, puis
+  réessayez ;
+- **demande invalide** : vérifiez que le site est à jour. Le code de
+  l'erreur est inscrit au journal, à transmettre si le refus persiste.
+
 ## Étape 3 — La ligne
 
 « Récupérer mes lignes OVH » liste les lignes du compte :
