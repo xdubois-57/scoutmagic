@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Groups\Service;
 
+use Core\Privacy\Retention\RetentionSetting;
 use Core\Config\AppClock;
 use Core\Config\ScoutYearService;
 use Core\ScoutYear\ScoutYearResolver;
@@ -62,6 +63,8 @@ class GroupLifecycleService
     // what it measures is now the time since the ARCHIVE date.
     public const SETTING_ARCHIVED_PURGE_MONTHS = 'groups_closed_purge_months';
 
+    /** Past it a duration reads as this many months: date arithmetic on an absurd number wraps round. */
+    private const MAX_MONTHS = 2400;
     private const DEFAULT_INACTIVITY_MONTHS = 12;
     private const DEFAULT_POST_RETENTION_MONTHS = 24;
     private const DEFAULT_ARCHIVED_PURGE_MONTHS = 12;
@@ -318,12 +321,32 @@ class GroupLifecycleService
      * the next run, which is never what somebody meant to type. Same
      * posture as Service\ReportService::threshold().
      */
+    /**
+     * A duration in whole months of at least one (issue #2103): a value
+     * that is not one — `0.5`, `-3`, a word — is never cast to one month,
+     * which would archive or delete almost everything at once. The default
+     * applies, and the journal says which setting to correct.
+     */
     private function months(string $key, int $default): int
     {
-        $raw = $this->settingService->get($key, 'groups', $default);
-        $configured = is_numeric($raw) ? (int) $raw : $default;
+        $setting = RetentionSetting::read($this->settingService->get($key, 'groups'), $default, self::MAX_MONTHS);
+        if ($setting->invalid) {
+            $this->journalService->log(
+                'groups',
+                'groups_duration_setting_invalid',
+                'warning',
+                sprintf(
+                    'Groupes : le réglage %s n\'est pas un nombre entier de mois supérieur ou égal à 1. '
+                        . 'La tâche applique %d mois. Corrigez-le dans les paramètres du module Groupes.',
+                    $key,
+                    $default
+                ),
+                ['setting' => $key, 'fallback_months' => $default],
+                null
+            );
+        }
 
-        return max(1, $configured);
+        return $setting->amount;
     }
 
     private function now(): \DateTimeImmutable

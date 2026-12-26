@@ -18,10 +18,12 @@ use Core\Privacy\PersonalDataBlock;
 use Core\Privacy\PersonalDataExport;
 use Core\Privacy\PersonalDataProvider;
 use Core\Privacy\PrivacySubject;
+use Core\Privacy\RetentionActivity;
 use Core\Scheduler\TaskContext;
 use Modules\Registration\Repository\RegistrationPrivacyRepository;
 use Modules\Registration\Repository\RegistrationRequest;
 use Modules\Registration\Repository\RegistrationRequestRepository;
+use Modules\Registration\Repository\RegistrationSecondaryEmail;
 
 /**
  * What the registration module holds on a person, copied and erased
@@ -40,14 +42,25 @@ use Modules\Registration\Repository\RegistrationRequestRepository;
  * - **Re-enrolments, passage notes, section transfers** are deleted.
  * - **Friend wishes** of other children that name the member are
  *   anonymised: the wish stays, the name goes.
+ * - **A follow-up address** on another family's request (issue #2103,
+ *   maintainer's decisions of 26 December 2026) never makes the request
+ *   the person's. Confirmed, the person is a party to it: the copy holds
+ *   it, under its own heading, and the erasure removes the address alone.
+ *   Not confirmed or no longer active, the copy holds the address and
+ *   nothing of the request; the erasure removes the address alone.
+ *
+ * And the retention purge ({@see RetentionActivity}) leaves a person alone
+ * while a request of theirs is in progress, or was received since its
+ * cutoff (maintainer's decision of 26 December 2026).
  */
-final class RegistrationPersonalDataProvider implements PersonalDataProvider
+final class RegistrationPersonalDataProvider implements PersonalDataProvider, RetentionActivity
 {
     private const REQUESTS = 'registration_requests';
     private const SIBLING_LINKS = 'sibling_links';
     private const MEMBER_ROWS = 'reenrollments_and_passages';
     private const FRIEND_WISHES = 'friend_wishes_naming';
     private const SHARED_ADDRESS_REQUESTS = 'requests_on_shared_address';
+    private const FOLLOW_UP_ADDRESSES = 'follow_up_addresses';
 
     private const EMAIL_PURPOSE = 'registration_email';
 
@@ -60,6 +73,20 @@ final class RegistrationPersonalDataProvider implements PersonalDataProvider
      */
     private const STAFF_TEXT_WITHHELD = 'Le contenu des notes écrites par le Staff d\'unité n\'est pas joint à cette '
         . 'copie : sa communication se décide lors de la demande d\'accès.';
+
+    /**
+     * A request found because the person is its confirmed follow-up
+     * address is said to be someone else's, in so many words (issue #2103):
+     * the superadmin who reviews the copy must see it is another family's.
+     */
+    private const FOLLOW_UP_TITLE = 'Demandes d\'inscription d\'une autre famille dont vous êtes l\'adresse de suivi';
+    private const FOLLOW_UP_NOTE = 'Ces demandes ont été déposées par une autre personne, qui a indiqué votre adresse '
+        . 'pour suivre la demande et que vous avez confirmée. Elles restent les siennes : l\'effacement de vos données '
+        . 'retire seulement votre adresse.';
+    private const UNCONFIRMED_TITLE = 'Adresses de suivi non confirmées sur la demande d\'une autre famille';
+    private const UNCONFIRMED_NOTE = 'Une autre personne a indiqué votre adresse sur sa demande d\'inscription, sans '
+        . 'que vous l\'ayez confirmée ou après que vous l\'avez désactivée : rien de cette demande ne vous est '
+        . 'communiqué, et l\'effacement de vos données retire seulement votre adresse.';
 
     private RegistrationPrivacyRepository $repository;
     private RegistrationRequestRepository $requests;
@@ -84,25 +111,37 @@ final class RegistrationPersonalDataProvider implements PersonalDataProvider
             $this->requestIdsOf($subject)
         )));
         $reenrollments = $this->repository->reenrollmentsOf($members);
+        $followUps = $this->repository->secondaryAddressesOf(
+            $this->emailIndexes($subject),
+            array_map(static fn(RegistrationRequest $r): int => $r->id, $requests)
+        );
+        $confirmed = array_values(array_filter(array_map(
+            fn(array $row): ?RegistrationRequest => $row['status'] === RegistrationSecondaryEmail::STATUS_VALID
+                ? $this->requests->findById($row['request_id'])
+                : null,
+            $followUps
+        )));
 
         return new PersonalDataExport([
-            new PersonalDataBlock('Demandes d\'inscription', array_map(static fn(RegistrationRequest $r): array => [
-                'Reçue le' => $r->receivedAt->format('Y-m-d H:i'),
-                'État' => $r->statusLabel(),
-                'Parent' => $r->parentName,
-                'Enfant' => trim($r->childFirstName . ' ' . $r->childLastName),
-                'Date de naissance' => $r->birthDate,
-                'Genre' => $r->gender,
-                'Adresse' => trim($r->street . ' ' . $r->number . ', ' . $r->postalCode . ' ' . $r->city),
-                'Adresse e-mail' => $r->email,
-                'Téléphone' => $r->phone1,
-                'Second téléphone' => $r->phone2,
-                'Remarques' => $r->remarks,
-                'Notes internes du Staff d\'unité' => $r->internalNotes === null || trim($r->internalNotes) === ''
-                    ? 'non'
-                    : 'oui',
-                'Motif du refus' => $r->refusalReason,
-            ], $requests), self::STAFF_TEXT_WITHHELD),
+            new PersonalDataBlock(
+                'Demandes d\'inscription',
+                array_map(self::requestRecord(...), $requests),
+                self::STAFF_TEXT_WITHHELD
+            ),
+            new PersonalDataBlock(
+                self::FOLLOW_UP_TITLE,
+                array_map(self::requestRecord(...), $confirmed),
+                self::FOLLOW_UP_NOTE
+            ),
+            new PersonalDataBlock(self::UNCONFIRMED_TITLE, array_map(static fn(array $row): array => [
+                'État de l\'adresse' => $row['status'] === RegistrationSecondaryEmail::STATUS_PENDING
+                    ? 'Jamais confirmée'
+                    : 'Désactivée',
+                'Ajoutée le' => $row['created_at'],
+            ], array_values(array_filter(
+                $followUps,
+                static fn(array $row): bool => $row['status'] !== RegistrationSecondaryEmail::STATUS_VALID
+            ))), self::UNCONFIRMED_NOTE),
             new PersonalDataBlock('Réinscriptions', array_map(fn(array $row): array => [
                 'Année scoute' => (string) $row['year_label'],
                 'Réponse' => $row['decision'] === 'leaving' ? 'Ne revient pas' : 'Revient',
@@ -125,7 +164,8 @@ final class RegistrationPersonalDataProvider implements PersonalDataProvider
         $members = $subject->memberIds();
         $requestIds = $this->requestIdsOf($subject);
         $toCheck = $this->repository->addressOnlyRequestIdsOf($requestIds, $this->emailIndexes($subject));
-        if ($members === [] && $requestIds === [] && $toCheck === []) {
+        $followUps = $this->repository->secondaryAddressesOf($this->emailIndexes($subject), $requestIds);
+        if ($members === [] && $requestIds === [] && $toCheck === [] && $followUps === []) {
             return ErasurePreview::none();
         }
         $memberRows = $this->repository->countMemberRowsOf($members);
@@ -156,6 +196,13 @@ final class RegistrationPersonalDataProvider implements PersonalDataProvider
                 ErasureAction::Anonymise,
                 count($wishes['reenrollment']) + count($wishes['request'])
             ),
+            new ErasurePreviewLine(
+                self::FOLLOW_UP_ADDRESSES,
+                'Votre adresse comme adresse de suivi sur la demande d\'inscription d\'une autre famille : '
+                    . 'l\'adresse est retirée, la demande reste à cette famille',
+                ErasureAction::Delete,
+                count($followUps)
+            ),
             ErasurePreviewLine::toCheckByHand(
                 self::SHARED_ADDRESS_REQUESTS,
                 'Demandes d\'inscription d\'un autre enfant, envoyées depuis la même adresse e-mail',
@@ -185,6 +232,14 @@ final class RegistrationPersonalDataProvider implements PersonalDataProvider
             $this->repository->deleteSiblingLinksOf($members);
             $deleted += $count;
         }
+        if ($plan->covers(self::FOLLOW_UP_ADDRESSES)) {
+            // Read before the person's own requests go: an address on one
+            // of them goes with it, and is not counted twice.
+            $deleted += $this->repository->deleteSecondaryAddresses(array_column(
+                $this->repository->secondaryAddressesOf($this->emailIndexes($subject), $requestIds),
+                'id'
+            ));
+        }
         if ($plan->covers(self::REQUESTS)) {
             $deleted += $this->repository->deleteRequests($requestIds);
         }
@@ -193,6 +248,39 @@ final class RegistrationPersonalDataProvider implements PersonalDataProvider
         }
 
         return new ErasureResult($deleted, $anonymised);
+    }
+
+    public function isActiveSince(PrivacySubject $subject, \DateTimeImmutable $since): bool
+    {
+        return $this->repository->hasRequestSince(
+            $subject->memberIds(),
+            $this->emailIndexes($subject),
+            $subject->nameDobKeys(),
+            $since,
+            RegistrationRequest::FINAL_STATUSES
+        );
+    }
+
+    /** @return array<string, ?string> */
+    private static function requestRecord(RegistrationRequest $r): array
+    {
+        return [
+            'Reçue le' => $r->receivedAt->format('Y-m-d H:i'),
+            'État' => $r->statusLabel(),
+            'Parent' => $r->parentName,
+            'Enfant' => trim($r->childFirstName . ' ' . $r->childLastName),
+            'Date de naissance' => $r->birthDate,
+            'Genre' => $r->gender,
+            'Adresse' => trim($r->street . ' ' . $r->number . ', ' . $r->postalCode . ' ' . $r->city),
+            'Adresse e-mail' => $r->email,
+            'Téléphone' => $r->phone1,
+            'Second téléphone' => $r->phone2,
+            'Remarques' => $r->remarks,
+            'Notes internes du Staff d\'unité' => $r->internalNotes === null || trim($r->internalNotes) === ''
+                ? 'non'
+                : 'oui',
+            'Motif du refus' => $r->refusalReason,
+        ];
     }
 
     /** @return list<int> */

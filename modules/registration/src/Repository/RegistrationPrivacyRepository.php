@@ -16,10 +16,11 @@ use Core\Security\EncryptionService;
  * What the registration module holds on one person, for its RGPD provider.
  *
  * A request is the person's when it was linked to their member record,
- * when its child has their name and birth date, or when its address or one
- * of its secondary addresses has one of their e-mail indexes and its child
- * is no member. Found by the address while its child IS another member, it
- * is a sibling's on a family address, and is only listed to be checked. The
+ * when its child has their name and birth date, or when the address it was
+ * filed with has one of their e-mail indexes and its child is no member. A
+ * follow-up address never makes a request its holder's (issue #2103).
+ * Found by the address while its child IS another member, it is a
+ * sibling's on a family address, and is only listed to be checked. The
  * rest is keyed on the member: re-enrolments, passage notes, section
  * transfers, the sibling links a family's request makes to them, and the
  * friend wishes that name them.
@@ -87,6 +88,12 @@ class RegistrationPrivacyRepository
     }
 
     /**
+     * Requests found by their own address — the one the family filed them
+     * with. A follow-up address ({@see secondaryAddressesOf()}) never makes a
+     * request its holder's (issue #2103): a family types it, nobody checks
+     * whose it is until it is confirmed, and even confirmed it is the other
+     * parent's way of following the family's request, not a request of theirs.
+     *
      * @param list<string> $emailIndexes
      * @return list<int>
      */
@@ -94,17 +101,94 @@ class RegistrationPrivacyRepository
     {
         $link = $unlinked ? 'r.linked_member_id IS NULL' : 'r.linked_member_id IS NOT NULL';
 
-        return array_values(array_unique([
-            ...$this->rows->ids(
-                "SELECT r.id FROM registration_requests r WHERE {$link} AND r.email_blind_index IN ({in})",
-                $emailIndexes
-            ),
-            ...$this->rows->ids(
+        return $this->rows->ids(
+            "SELECT r.id FROM registration_requests r WHERE {$link} AND r.email_blind_index IN ({in})",
+            $emailIndexes
+        );
+    }
+
+    /**
+     * The follow-up addresses (`registration_secondary_emails`) the person
+     * is, on requests that are not theirs (issue #2103, maintainer's
+     * decisions of 26 December 2026). Confirmed (`valid`), the address is a
+     * party to the request: its copy holds the request, and its erasure
+     * removes the address alone — the request stays the family's. Not
+     * confirmed (`pending`) or no longer active (`inactive`), it is nobody
+     * the family's request concerns: its copy holds the address and nothing
+     * of the request, and its erasure removes the address alone.
+     *
+     * @param list<string> $emailIndexes
+     * @param list<int> $ownRequestIds requests deleted anyway, with their addresses
+     * @return list<array{id: int, request_id: int, status: string, created_at: string, confirmed_at: ?string}>
+     */
+    public function secondaryAddressesOf(array $emailIndexes, array $ownRequestIds): array
+    {
+        return array_map(static fn(array $row): array => [
+            'id' => (int) $row['id'],
+            'request_id' => (int) $row['registration_request_id'],
+            'status' => (string) $row['status'],
+            'created_at' => (string) $row['created_at'],
+            'confirmed_at' => $row['confirmed_at'] === null ? null : (string) $row['confirmed_at'],
+        ], $this->rows->fetchAll(
+            'SELECT id, registration_request_id, status, created_at, confirmed_at
+             FROM registration_secondary_emails WHERE email_blind_index IN ({in})'
+                . self::notIn('registration_request_id', $ownRequestIds)
+                . ' ORDER BY id',
+            $emailIndexes
+        ));
+    }
+
+    /** @param list<int> $secondaryAddressIds */
+    public function deleteSecondaryAddresses(array $secondaryAddressIds): int
+    {
+        return $this->rows->execute(
+            'DELETE FROM registration_secondary_emails WHERE id IN ({in})',
+            $secondaryAddressIds
+        );
+    }
+
+    /**
+     * Whether the person has a registration request in progress, or one
+     * received since $since (issue #2103): the retention purge leaves them
+     * alone while they do (maintainer's decision of 26 December 2026). A
+     * request is theirs here when it is linked to their record, carries
+     * their name and birth date, was filed from their address, or has their
+     * address as a confirmed follow-up address — a family registering a
+     * younger child from an address an old account still signs in with.
+     *
+     * @param list<int> $memberIds
+     * @param list<string> $emailIndexes under the module's `registration_email` purpose
+     * @param list<string> $nameDobKeys
+     * @param list<string> $finalStatuses
+     */
+    public function hasRequestSince(
+        array $memberIds,
+        array $emailIndexes,
+        array $nameDobKeys,
+        \DateTimeImmutable $since,
+        array $finalStatuses
+    ): bool {
+        // Bound ahead of the keys: the statuses that close a request, then $since.
+        $placeholders = implode(',', array_fill(0, count($finalStatuses), '?'));
+        $before = [...$finalStatuses, $since->format('Y-m-d H:i:s')];
+        $nameDobIndexes = array_map(
+            fn(string $key): string => $this->encryption->blindIndex($key, NameDobKey::BLIND_INDEX_CONTEXT),
+            $nameDobKeys
+        );
+        $requests = "SELECT r.id FROM registration_requests r
+             WHERE (r.status NOT IN ({$placeholders}) OR r.received_at >= ?) AND ";
+        $found = fn(string $sql, array $keys): bool => $this->rows->ids($sql . ' LIMIT 1', $keys, $before) !== [];
+
+        return $found($requests . 'r.linked_member_id IN ({in})', $memberIds)
+            || $found($requests . 'r.name_dob_blind_index IN ({in})', $nameDobIndexes)
+            || $found($requests . 'r.email_blind_index IN ({in})', $emailIndexes)
+            || $found(
                 "SELECT r.id FROM registration_requests r JOIN registration_secondary_emails s
-                 ON s.registration_request_id = r.id WHERE {$link} AND s.email_blind_index IN ({in})",
+                 ON s.registration_request_id = r.id
+                 WHERE (r.status NOT IN ({$placeholders}) OR r.received_at >= ?)
+                 AND s.status = 'valid' AND s.email_blind_index IN ({in})",
                 $emailIndexes
-            ),
-        ]));
+            );
     }
 
     /** The family's comment on a re-enrolment, in clear; `PrivacyRows::UNREADABLE` when it no longer decrypts. */

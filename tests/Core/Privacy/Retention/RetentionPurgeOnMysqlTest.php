@@ -28,6 +28,8 @@ use Core\Privacy\Retention\RetentionPurge;
 use Core\Privacy\Task\PurgeFormerMembersHandler;
 use Core\Scheduler\TaskContext;
 use Core\Security\UserAccountRepository;
+use Modules\Registration\Privacy\RegistrationPersonalDataProvider;
+use Modules\Registration\Repository\RegistrationRequestRepository;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Core\Privacy\Fixtures\InterleavingDataProvider;
 use Tests\Support\Privacy\ModulePrivacyTestCase;
@@ -120,6 +122,47 @@ final class RetentionPurgeOnMysqlTest extends ModulePrivacyTestCase
             'The pass folds what it counted: one person alone in a year leaves nothing (D3).'
         );
         $this->assertSame(1, $this->countWhere('event_log', "event_type = 'privacy_retention_pass'"));
+    }
+
+    /**
+     * Issue #2103 (maintainer's decisions of 26 December 2026): a
+     * registration request in progress, or received since the cutoff, is
+     * activity. The account that filed it, and a former member it is about,
+     * are left alone — the request with them — and do not bring the task
+     * back every hour. A request closed and received before the cutoff
+     * keeps nobody. Run with the real registration provider.
+     */
+    public function testARegistrationRequestInProgressOrRecentKeepsItsAccountAndItsFormerMember(): void
+    {
+        $this->purgeContext = $this->contextOn($this->pdo, [RegistrationPersonalDataProvider::class => 'registration']);
+        $requests = new RegistrationRequestRepository($this->pdo, $this->encryption);
+        $pendingAccount = $this->oldAccount('cadet@example.org');
+        $pending = $this->registration($requests, 'cadet@example.org', '2034-09-01 18:00:00', null);
+        $recentAccount = $this->oldAccount('recent@example.org');
+        $recent = $this->registration($requests, 'recent@example.org', '2031-05-01 10:00:00', 'refused');
+        $oldAccount = $this->oldAccount('ancienne@example.org');
+        $old = $this->registration($requests, 'ancienne@example.org', '2027-05-01 10:00:00', 'encoded');
+        $witness = $this->oldAccount('temoin@example.org');
+        $former = $this->member('DESK-1');
+        $reEnrolment = $this->registration($requests, 'famille@example.org', '2020-01-10 10:00:00', null);
+        $this->pdo->prepare('UPDATE registration_requests SET linked_member_id = ? WHERE id = ?')->execute([$former, $reEnrolment]);
+        $this->confirm(5);
+
+        $result = $this->pass();
+
+        $this->assertSame(['erased' => 2, 'skipped' => 0, 'remaining' => 0], array_intersect_key($result, ['erased' => 0, 'skipped' => 0, 'remaining' => 0]));
+        $this->assertSame(1, $this->countWhere('user_accounts', 'id = ?', [$pendingAccount]), 'A request filed today keeps it.');
+        $this->assertSame(1, $this->countWhere('registration_requests', 'id = ?', [$pending]));
+        $this->assertSame(1, $this->countWhere('user_accounts', 'id = ?', [$recentAccount]), 'Received since the cutoff.');
+        $this->assertSame(1, $this->countWhere('registration_requests', 'id = ?', [$recent]));
+        $this->assertSame(1, $this->countWhere('members', 'id = ?', [$former]), 'A request about them still in progress.');
+        $this->assertSame(1, $this->countWhere('registration_requests', 'id = ?', [$reEnrolment]));
+        $this->assertSame(0, $this->countWhere('user_accounts', 'id IN (?, ?)', [$oldAccount, $witness]));
+        $this->assertSame(0, $this->countWhere('registration_requests', 'id = ?', [$old]), 'Closed and old: it goes with them.');
+
+        $preview = (new RetentionPurge($this->purgeContext))->preview(new \DateTimeImmutable(self::NOW));
+        $this->assertSame(3, $preview['kept_by_activity']);
+        $this->assertSame(0, $preview['sampled'], 'Nobody else is left to erase.');
     }
 
     public function testAccountsAreKeptWhileARecordOrTheSuperadminRoleCarriesThem(): void
@@ -701,6 +744,21 @@ final class RetentionPurgeOnMysqlTest extends ModulePrivacyTestCase
         }
 
         return $memberId;
+    }
+
+    /** A registration request filed from $email at $receivedAt, closed in $finalStatus (null: in progress). */
+    private function registration(RegistrationRequestRepository $requests, string $email, string $receivedAt, ?string $finalStatus): int
+    {
+        $id = $requests->create($this->yearId, [
+            'parent_name' => 'Parent', 'child_last_name' => 'Dupont', 'child_first_name' => 'Zoé',
+            'gender' => 'F', 'birth_date' => '2028-01-01', 'street' => 'Rue du Bois', 'number' => '1',
+            'postal_code' => '1340', 'city' => 'Ottignies', 'email' => $email,
+            'phone1' => '0470 00 00 00', 'phone2' => null, 'remarks' => null,
+        ], null, [])['id'];
+        $this->pdo->prepare('UPDATE registration_requests SET received_at = ?, status = ?, final_at = ? WHERE id = ?')
+            ->execute([$receivedAt, $finalStatus ?? 'pending', $finalStatus === null ? null : $receivedAt, $id]);
+
+        return $id;
     }
 
     private function oldAccount(string $email, bool $superAdmin = false, ?string $lastLogin = null): int

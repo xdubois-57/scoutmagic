@@ -148,13 +148,34 @@ class GroupLifecycleServiceTest extends TestCase
         $this->assertNotNull($this->groupRepo->findById($groupId)->archivedAt);
     }
 
-    public function testAZeroWindowIsFlooredAtOneMonthRatherThanArchivingEverything(): void
+    /** @return iterable<string, array{string}> */
+    public static function invalidWindows(): iterable
     {
-        $groupId = $this->group('Louveteaux', lastActivity: '-2 days');
-        $this->setSetting(GroupLifecycleService::SETTING_INACTIVITY_MONTHS, '0');
+        yield 'zero' => ['0'];
+        yield 'a fraction' => ['0.5'];
+        yield 'negative' => ['-3'];
+        yield 'a word' => ['douze'];
+    }
 
-        $this->assertSame(0, $this->service()->archiveInactive());
-        $this->assertNull($this->groupRepo->findById($groupId)->archivedAt);
+    /**
+     * Issue #2103: a value that is not a whole number of months of at
+     * least one was cast to one month, and archived every group quiet for
+     * a few weeks. The default (twelve months) applies, and the journal
+     * says which setting to correct.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidWindows')]
+    public function testAnInvalidWindowIsTheDefaultRatherThanOneMonth(string $value): void
+    {
+        $quietForWeeks = $this->group('Louveteaux', lastActivity: '-6 weeks');
+        $idleForYears = $this->group('Baladins', lastActivity: '-18 months');
+        $this->setSetting(GroupLifecycleService::SETTING_INACTIVITY_MONTHS, $value);
+
+        $this->assertSame(1, $this->service()->archiveInactive());
+        $this->assertNull($this->groupRepo->findById($quietForWeeks)->archivedAt);
+        $this->assertNotNull($this->groupRepo->findById($idleForYears)->archivedAt);
+        $this->assertSame(1, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'groups_duration_setting_invalid' AND level = 'warning'"
+        )->fetchColumn());
     }
 
     // ---- archiving at the end of the scout year (issue #1350) ----
