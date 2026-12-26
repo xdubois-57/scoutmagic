@@ -25,9 +25,9 @@ jamais réaffiché — laissez le champ vide pour garder celui qui est
 enregistré. L'**identifiant**, lui, reste visible : sans cela vous ne
 sauriez pas quel compte sert.
 
-L'**envoi local** est toujours présent, en bas de liste : le serveur
-expédie lui-même, sans relais. Il ne se supprime pas, seulement se
-désactive ou se déplace. Gardez-le en dernier recours : beaucoup
+L'**envoi local** est toujours présent : le serveur expédie lui-même,
+sans relais. Il ne se supprime pas, seulement se désactive ou se
+déplace, même en tête. Gardez-le en dernier recours : beaucoup
 d'hébergeurs bloquent la sortie, et la réputation de leur adresse IP ne
 vous appartient pas.
 

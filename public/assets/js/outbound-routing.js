@@ -42,14 +42,12 @@
             }
             row.classList.toggle('text-body-secondary', !active);
 
-            var local = row.dataset.local === '1';
-            var next = rows[index + 1];
             var up = /** @type {HTMLButtonElement} */ (row.querySelector('[data-move="up"]'));
             var down = /** @type {HTMLButtonElement} */ (row.querySelector('[data-move="down"]'));
-            // The local send stays where it is, last: it is the last resort
-            // of every lane (mock-up), never something to put in front.
-            up.disabled = index === 0 || local;
-            down.disabled = local || !next || next.dataset.local === '1';
+            // The local send moves like any relay (issue #2117): keeping it
+            // last is advice the page gives, not a rule it enforces.
+            up.disabled = index === 0;
+            down.disabled = index === rows.length - 1;
 
             var discouraged = row.querySelector('[data-discouraged]');
             if (discouraged) {

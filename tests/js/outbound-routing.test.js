@@ -83,15 +83,67 @@ beforeEach(() => {
 });
 
 describe('the default order dialog', () => {
-    it('numbers only the active relays and keeps the local send last', async () => {
+    it('numbers only the active relays and disables the arrows only at the ends', async () => {
         await boot();
 
         expect(ranks('authentication')).toEqual(['1.', '2.', '3.']);
         expect(ranks('bulk')).toEqual(['1.', '', '']);
-        const local = lane('authentication').querySelector('li[data-id="0"]');
-        expect(local.querySelector('[data-move="up"]').disabled).toBe(true);
-        expect(lane('authentication').querySelector('li[data-id="2"] [data-move="down"]').disabled).toBe(true);
+        const button = (id, move) => lane('authentication').querySelector(`li[data-id="${id}"] [data-move="${move}"]`);
+        expect(button(1, 'up').disabled).toBe(true);
+        expect(button(1, 'down').disabled).toBe(false);
+        // Issue #2117: the local send moves like any relay, and the relay
+        // just above it can go below it.
+        expect(button(2, 'down').disabled).toBe(false);
+        expect(button(0, 'up').disabled).toBe(false);
+        expect(button(0, 'down').disabled).toBe(true);
         expect(lane('bulk').querySelector('[data-discouraged]').classList.contains('d-none')).toBe(true);
+    });
+
+    it('moves the local send to the top and back, in each lane on its own (issue #2117)', async () => {
+        await boot();
+        const up = () => lane('authentication').querySelector('li[data-id="0"] [data-move="up"]');
+
+        up().click();
+        up().click();
+
+        expect(names('authentication')).toEqual(['Envoi local', 'Brevo', 'Mailjet']);
+        expect(up().disabled).toBe(true);
+        expect(ranks('authentication')).toEqual(['1.', '2.', '3.']);
+        expect(names('bulk')).toEqual(['Brevo', 'Mailjet', 'Envoi local']);
+
+        const down = () => lane('authentication').querySelector('li[data-id="0"] [data-move="down"]');
+        down().click();
+        down().click();
+
+        expect(names('authentication')).toEqual(['Brevo', 'Mailjet', 'Envoi local']);
+        expect(global.fetch).not.toHaveBeenCalled();
+    });
+
+    it('saves a lane with the local send first, and only that lane', async () => {
+        await boot();
+        const up = () => lane('authentication').querySelector('li[data-id="0"] [data-move="up"]');
+        up().click();
+        up().click();
+
+        document.querySelector('[data-save-default]').click();
+        await flush();
+
+        const calls = global.fetch.mock.calls.map(([url, init]) => [url, JSON.parse(init.body)]);
+        expect(calls.map(([url]) => url)).toEqual(['/config/courrier-sortant/acheminement/authentication/ordre']);
+        expect(calls[0][1].ids).toEqual([0, 1, 2]);
+        expect(window.location.reload).toHaveBeenCalled();
+    });
+
+    it('puts a local send moved to the top back where it was when the dialog is cancelled', async () => {
+        await boot();
+        const up = () => lane('authentication').querySelector('li[data-id="0"] [data-move="up"]');
+        up().click();
+        up().click();
+
+        document.getElementById('routing-default').dispatchEvent(new Event('hidden.bs.modal'));
+
+        expect(names('authentication')).toEqual(['Brevo', 'Mailjet', 'Envoi local']);
+        expect(global.fetch).not.toHaveBeenCalled();
     });
 
     it('moves a relay in the draft without saving anything', async () => {

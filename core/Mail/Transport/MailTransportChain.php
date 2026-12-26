@@ -483,11 +483,14 @@ final class MailTransportChain implements MailTransportInterface
      * the exact failure the whole chain was built to end, so the breaker
      * is not allowed to cause it.
      *
-     * The last entry is the one kept, not the first: lane order is
-     * preference order, and the last is where the local send sits by
-     * construction (TransportSeeder), so « everything is shut » falls
-     * back to the server's own `mail()` rather than to the relay that
-     * has been refusing all morning.
+     * The one kept is the local send when the lane still has it, wherever
+     * the administrator put it, and otherwise the last entry: « everything
+     * is shut » falls back to the server's own `mail()` rather than to the
+     * relay that has been refusing all morning. It used to be the last
+     * entry alone, which said the same while the local send could not
+     * leave the bottom; since it can (issue #2117, maintainer's decision
+     * of 26 December 2026), the last entry of a lane that starts with it
+     * is exactly that relay. The chain is never reordered to get there.
      *
      * @param array<int, MailProvider> $candidates
      * @return array<int, MailProvider>
@@ -514,7 +517,16 @@ final class MailTransportChain implements MailTransportInterface
             }
         }
 
-        return $closed === [] ? [$candidates[count($candidates) - 1]] : $closed;
+        if ($closed !== []) {
+            return $closed;
+        }
+        foreach ($candidates as $provider) {
+            if ($provider->isLocal()) {
+                return [$provider];
+            }
+        }
+
+        return [$candidates[count($candidates) - 1]];
     }
 
     /**

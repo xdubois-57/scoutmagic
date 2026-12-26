@@ -5584,12 +5584,22 @@ are in `MailFailure::RECIPIENT_CODES`.
 longer than the last.
 
 **A lane is never emptied by the breaker.** `withoutOpenCircuits()`
-returns the last candidate when every entry's circuit is open, so the
+returns one candidate when every entry's circuit is open, so the
 chain always tries something. That rule is not a nicety: an
 authentication lane whose providers are all shut out would be a site
 nobody can sign into, produced by the mechanism meant to protect it — and
 the cost of the rule is one attempt against a relay that is probably
 still down.
+
+**The candidate kept is the local send when the lane still has it**
+(issue #2117, maintainer's decision of 26 December 2026), wherever it
+stands, and otherwise the last entry. The local send can now be moved
+anywhere in a lane, first included — the editor's arrows treat it like
+any relay, and keeping it last is advice the page gives, not a rule.
+« The last entry » was the local send only while it could not leave the
+bottom; in a lane that starts with it, the last entry is the relay that
+has been refusing. The chain is never reordered to reach it, and an
+exception (D1) still only reorders what this rule left.
 
 **A message nobody could send is kept rather than lost** (D9, D16, D18,
 `DeferredMailQueue`, `DeferredMailRepository`, `mail_deferred_messages`).
