@@ -13,9 +13,8 @@ paths: /mass-mail, /mass-mail/new, /mass-mail/*, /mass-mail/*/tracking, /mass-ma
 related: publipostage, listes-de-diffusion, membres-par-section
 ---
 
-La page « Envoi de mails » gère les e-mails groupés de l'unité :
-courriers de section, annonces, informations de camp. Un envoi suit
-toujours le même chemin : brouillon, test, envoi.
+La page « Envoi de mails » gère les e-mails groupés de l'unité. Un envoi
+suit toujours le même chemin : brouillon, test, envoi.
 
 ## Composer
 
@@ -25,9 +24,10 @@ le sujet et le message. Les listes proposées : une par section, les
 membres actifs, les animateurs, les listes créées par l'unité — et,
 si le module Inscriptions est actif, la liste des inscriptions
 encodées de l'année. Un animateur envoie depuis sa propre section, à
-sa section ou aux animateurs ; le Staff d'Unité n'a pas cette limite.
+sa section ou aux animateurs ; le Staff d'Unité n'a pas cette limite (proposée :
+celle de sa fiche au rôle le plus élevé, sinon le Staff d'U).
 
-Seules les années précédente, en cours et suivante sont proposées.
+Seules trois années sont proposées : précédente, en cours, suivante.
 
 Un message part à une seule adresse, une seule fois : deux animés
 qui partagent l'adresse familiale n'y reçoivent qu'un exemplaire, un
@@ -41,7 +41,7 @@ de membres : ses groupes de contacts reçoivent l'e-mail quelle que soit
 l'année cochée. Une phrase sous les années le rappelle dès que la liste
 choisie contient des contacts.
 
-Chaque envoi a sa page, dont le lien se partage pour relecture.
+Le lien de sa page se partage pour relecture.
 
 ## Tester avant d'envoyer
 
@@ -63,10 +63,10 @@ L'onglet « Suivi » montre une ligne par message : son adresse, les
 animés qu'il concerne, son état — envoyé, en attente, ou en erreur avec
 le motif. Un animé ciblé sans adresse valide y figure « Non envoyée ».
 Quand le fournisseur d'envoi n'accepte plus rien, l'envoi se
-suspend puis reprend seul ; un message mis de côté figure « En attente
-chez le fournisseur » jusqu'à son départ ou son abandon.
-« Renvoyer » relance ce message vers son adresse, sans nouvelle
-notification, sauf vers une adresse désinscrite.
+suspend puis reprend seul ; un message mis de côté reste « En attente
+chez le fournisseur » jusqu'à son départ ou abandon.
+« Renvoyer » le relance vers son adresse, sans notification, sauf
+adresse désinscrite.
 
 Le « Journal » garde une ligne par message, parti ou non, avec le
 numéro de l'e-mail et le motif d'un échec.

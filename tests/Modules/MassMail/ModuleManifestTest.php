@@ -84,10 +84,10 @@ class ModuleManifestTest extends TestCase
         );
     }
 
-    /** 1.20.1 limits the scout years and keeps a merge file to its owner (#2035). */
+    /** 1.20.2 proposes the sender section from the account's own record (#2124). */
     public function testTheVersionNamesAddressWideReactivation(): void
     {
-        $this->assertSame('1.20.1', $this->manifest->version);
+        $this->assertSame('1.20.2', $this->manifest->version);
     }
 
     /**

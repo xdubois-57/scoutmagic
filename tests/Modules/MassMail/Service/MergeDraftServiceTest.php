@@ -358,6 +358,23 @@ class MergeDraftServiceTest extends TestCase
         $this->createDraft([['email' => 'a@test.be', 'values' => ['Contact' => 'a@test.be']]]);
     }
 
+    /** #2124: the same default as the composer's, for a draft another module creates. */
+    public function testADraftOfAUnitChiefWithNoLinkedMemberStartsFromTheStaffDu(): void
+    {
+        $this->pdo->exec("INSERT INTO age_branches (desk_code, label, sort_order) VALUES ('STAFFDU', 'Staff', 50)");
+        $branchId = (int) $this->pdo->lastInsertId();
+        $this->pdo->exec(
+            "INSERT INTO sections (desk_code, age_branch_id, name) VALUES ('STAFFDU', {$branchId}, 'Staff')"
+        );
+        $staffId = (int) $this->pdo->lastInsertId();
+
+        $url = $this->createDraft([['email' => 'a@test.be', 'values' => ['Contact' => 'a@test.be']]]);
+
+        $email = $this->emailRepository->findById((int) substr($url, strrpos($url, '/') + 1));
+        $this->assertNotNull($email);
+        $this->assertSame($staffId, $email->sectionId);
+    }
+
     // --- fixtures ---
 
     private function createMember(string $deskId): int

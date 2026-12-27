@@ -29,6 +29,7 @@ use Core\View\SectionPickerHelper;
 use Modules\MassMail\Repository\Email;
 use Modules\MassMail\Repository\EmailAttachment;
 use Modules\MassMail\Repository\ListBlock;
+use Modules\MassMail\Service\DefaultSenderSection;
 use Modules\MassMail\Service\AudienceImportException;
 use Modules\MassMail\Service\AudienceImportService;
 use Modules\MassMail\Service\ListBlockService;
@@ -1017,7 +1018,8 @@ class MassMailController extends AbstractController
 
     /**
      * A blank composition form: the account's own section (the only one a
-     * non chef d'unité may send from anyway), the first list it is allowed
+     * non chef d'unité may send from anyway; DefaultSenderSection for the
+     * others), the first list it is allowed
      * to target, and the current scout year.
      *
      * The first ALLOWED list, not simply the first: a browser does not
@@ -1031,7 +1033,13 @@ class MassMailController extends AbstractController
     {
         $authorization = $this->buildAuthorization();
         $sections = $this->sectionService->getAllWithBranches();
-        $sectionId = $authorization->forcedSenderSectionId ?? (int) ($sections[0]['id'] ?? 0);
+        $sectionId = $authorization->forcedSenderSectionId ?? (int) DefaultSenderSection::resolve(
+            $this->memberService->getLinkedMembers(
+                AuthSession::getEmail() ?? '',
+                $this->massMailAccessService->authorizationYearId()
+            ),
+            $sections
+        );
 
         $list = '';
         foreach ($this->buildListOptions($authorization, '') as $option) {
