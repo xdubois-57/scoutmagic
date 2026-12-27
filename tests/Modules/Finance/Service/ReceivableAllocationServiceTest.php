@@ -736,7 +736,7 @@ class ReceivableAllocationServiceTest extends TestCase
 
         $this->assertSame(
             [$held => ['allocated' => 4500, 'surplus' => 1000, 'refunded' => 0, 'held' => 0, 'unvouched' => 0]],
-            $this->service->sharesToFreeze($this->accountId, $this->fiscalYearId, [$held])
+            $this->service->sharesToFreeze($this->accountId, '2026-08-31', [$held])
         );
     }
 
@@ -884,7 +884,7 @@ class ReceivableAllocationServiceTest extends TestCase
             $this->accountId, $otherYear, null, '2026-10-01', 'Virement ' . $c, 20.00, null, null, 'import', null
         );
 
-        $shares = $this->service->sharesToFreeze($this->accountId, $this->fiscalYearId, [$first, $second, $third]);
+        $shares = $this->service->sharesToFreeze($this->accountId, '2026-08-31', [$first, $second, $third]);
 
         $this->assertSame(
             [
@@ -946,7 +946,7 @@ class ReceivableAllocationServiceTest extends TestCase
         $id = $this->receivable(4500, '+++123/4567/89012+++');
         $this->datedMovement('2024-08-31', 'Virement +++123/4567/89012+++', 45.00);
 
-        $shares = $this->service->sharesToFreeze($this->accountId, $this->fiscalYearId, [$id]);
+        $shares = $this->service->sharesToFreeze($this->accountId, '2026-08-31', [$id]);
 
         $this->assertSame([], $shares);
     }

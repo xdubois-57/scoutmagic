@@ -87,13 +87,13 @@ class FiscalYearRepositoryTest extends TestCase
         $this->assertSame(0, (int) $stmt->fetchColumn());
     }
 
-    public function testFindOldestWithMovementsEndingBefore(): void
+    public function testFindOldestWithPurgeableMovements(): void
     {
         $older = FinanceTestHelper::createScoutYear($this->pdo, '2018-2019', '2018-09-01', '2019-08-31');
         FinanceTestHelper::createScoutYear($this->pdo, '2019-2020', '2019-09-01', '2020-08-31');
         $this->movementIn($older);
 
-        $oldest = $this->repository->findOldestWithMovementsEndingBefore('2021-01-01');
+        $oldest = $this->repository->findOldestWithPurgeableMovements('2021-01-01');
 
         $this->assertNotNull($oldest);
         $this->assertSame('2018-2019', $oldest->label);
@@ -110,19 +110,33 @@ class FiscalYearRepositoryTest extends TestCase
         $withMovements = FinanceTestHelper::createScoutYear($this->pdo, '2018-2019', '2018-09-01', '2019-08-31');
         $this->movementIn($withMovements);
 
-        $oldest = $this->repository->findOldestWithMovementsEndingBefore('2021-01-01');
+        $oldest = $this->repository->findOldestWithPurgeableMovements('2021-01-01');
 
         $this->assertNotNull($oldest);
         $this->assertSame($withMovements, $oldest->id);
     }
 
-    public function testFindOldestWithMovementsEndingBeforeReturnsNullWhenNoneQualify(): void
+    public function testFindOldestWithPurgeableMovementsReturnsNullWhenNoneQualify(): void
     {
         $recent = FinanceTestHelper::createScoutYear($this->pdo, '2020-2021', '2020-09-01', '2021-08-31');
         $this->movementIn($recent);
         FinanceTestHelper::createScoutYear($this->pdo, '2017-2018', '2017-09-01', '2018-08-31');
 
-        $this->assertNull($this->repository->findOldestWithMovementsEndingBefore('2019-01-01'));
+        $this->assertNull($this->repository->findOldestWithPurgeableMovements('2019-01-01'));
+    }
+
+    /**
+     * Issue #2122: a year whose movements are all dated after its end has
+     * nothing to purge — the year of their date takes them.
+     */
+    public function testAYearHoldingOnlyLaterDatedMovementsIsSkipped(): void
+    {
+        $attachedTo = FinanceTestHelper::createScoutYear($this->pdo, '2017-2018', '2017-09-01', '2018-08-31');
+        $dated = FinanceTestHelper::createScoutYear($this->pdo, '2018-2019', '2018-09-01', '2019-08-31');
+        $this->movementIn($attachedTo);
+
+        self::assertSame($dated, $this->repository->findOldestWithPurgeableMovements('2021-01-01')?->id);
+        self::assertNull($this->repository->findOldestWithPurgeableMovements('2019-01-01'));
     }
 
     private function movementIn(int $fiscalYearId): void

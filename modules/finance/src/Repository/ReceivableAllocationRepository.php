@@ -184,7 +184,7 @@ class ReceivableAllocationRepository
      *
      * @return array<int, array{allocated: int, refunded: int, unvouched: int}> receivable id => shares
      */
-    public function sharesOnFiscalYear(int $accountId, int $fiscalYearId): array
+    public function sharesOnPurgeable(int $accountId, string $periodEnd): array
     {
         $stmt = $this->pdo->prepare(
             'SELECT a.receivable_id,
@@ -194,11 +194,11 @@ class ReceivableAllocationRepository
                         THEN a.amount_cents ELSE 0 END) AS unvouched
              FROM finance_receivable_allocations a
              JOIN finance_transactions t ON t.id = a.transaction_id
-             WHERE t.account_id = ? AND t.fiscal_year_id = ? AND a.amount_cents <> 0
+             WHERE t.account_id = ? AND ' . TransactionRepository::PURGEABLE . ' AND a.amount_cents <> 0
              GROUP BY a.receivable_id
              ORDER BY a.receivable_id ASC'
         );
-        $stmt->execute([$accountId, $fiscalYearId]);
+        $stmt->execute([$accountId, $periodEnd, $periodEnd]);
 
         $shares = [];
         foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
@@ -213,20 +213,20 @@ class ReceivableAllocationRepository
     }
 
     /**
-     * Deletes the allocations on one account's movements of one fiscal
-     * year, once sharesOnFiscalYear() has been frozen on the receivables
+     * Deletes the allocations on the movements the purge of one year takes
+     * from one account, once sharesOnPurgeable() has been frozen on the receivables
      * (issue #1442). `fk_fra_transaction` would cascade anyway on a real
      * installation; saying it here keeps the purge from depending on a
      * constraint for what it means — a receivable must never count a
      * share both frozen and still on file.
      */
-    public function deleteOnFiscalYear(int $accountId, int $fiscalYearId): int
+    public function deletePurgeable(int $accountId, string $periodEnd): int
     {
         $stmt = $this->pdo->prepare(
             'DELETE FROM finance_receivable_allocations WHERE transaction_id IN '
-            . '(SELECT id FROM finance_transactions WHERE account_id = ? AND fiscal_year_id = ?)'
+            . '(SELECT id FROM finance_transactions WHERE account_id = ? AND ' . TransactionRepository::PURGEABLE . ')'
         );
-        $stmt->execute([$accountId, $fiscalYearId]);
+        $stmt->execute([$accountId, $periodEnd, $periodEnd]);
 
         return $stmt->rowCount();
     }

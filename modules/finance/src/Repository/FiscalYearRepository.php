@@ -105,21 +105,25 @@ class FiscalYearRepository
 
     /**
      * The oldest scout year (by end_date) whose end_date is strictly
-     * before $date AND that still has at least one finance movement —
-     * used by Task\PurgeOldMovementsHandler to purge one complete fiscal
-     * year at a time, oldest first, rather than a day-by-day cutoff.
+     * before $date AND whose purge would delete at least one finance
+     * movement ({@see TransactionRepository::PURGEABLE}) — used by
+     * Task\PurgeOldMovementsHandler to purge one year at a time, oldest
+     * first, rather than a day-by-day cutoff.
      *
-     * "Still has a movement" is the point (issue #1442): a scout year row
-     * is never deleted, so the plain oldest year out of retention is the
-     * same year on every run once its movements are gone — or when it
-     * never had any — and the purge stood still on it for ever while the
-     * years after it kept their movements past the retention.
+     * "Would delete" is the point (issue #1442): a scout year row is never
+     * deleted, so the plain oldest year out of retention is the same year
+     * on every run once its movements are gone — or when it never had any
+     * — and the purge stood still on it for ever while the years after it
+     * kept their movements past the retention. A year left holding only
+     * movements dated after its end is such a year (issue #2122).
      */
-    public function findOldestWithMovementsEndingBefore(string $date): ?FiscalYear
+    public function findOldestWithPurgeableMovements(string $date): ?FiscalYear
     {
         $stmt = $this->pdo->prepare(
             'SELECT sy.* FROM scout_years sy WHERE sy.end_date < ? '
-            . 'AND EXISTS (SELECT 1 FROM finance_transactions ft WHERE ft.fiscal_year_id = sy.id) '
+            . 'AND EXISTS (SELECT 1 FROM finance_transactions ft '
+            . 'JOIN scout_years own ON own.id = ft.fiscal_year_id '
+            . 'WHERE ft.transaction_date <= sy.end_date AND own.end_date <= sy.end_date) '
             . 'ORDER BY sy.end_date ASC, sy.id ASC LIMIT 1'
         );
         $stmt->execute([$date]);

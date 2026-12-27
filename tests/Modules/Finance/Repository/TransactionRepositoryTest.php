@@ -193,29 +193,39 @@ class TransactionRepositoryTest extends TestCase
         $this->assertSame([], $this->repository->findByIds([]));
     }
 
-    public function testFindIdsByAccountAndFiscalYear(): void
+    /**
+     * What the purge of a year takes (issue #2122): dated on or before its
+     * end and attached to it or to an earlier year. Both halves are needed:
+     * the later-dated movement of the year and the early-dated movement of
+     * a later year each stay.
+     */
+    public function testPurgeableMovementsAreThoseDatedByTheEndAndAttachedNoLater(): void
     {
-        $id1 = $this->repository->create($this->accountId, $this->fiscalYearId, 'R1', '2026-10-01', 'A', -1.0, null, null, Transaction::SOURCE_MANUAL, null);
-        $otherFiscalYearId = FinanceTestHelper::createScoutYear($this->pdo, 'other', '2020-01-01', '2020-12-31');
-        $this->repository->create($this->accountId, $otherFiscalYearId, 'R2', '2020-06-01', 'B', -2.0, null, null, Transaction::SOURCE_MANUAL, null);
+        $earlier = FinanceTestHelper::createScoutYear($this->pdo, '2025-2026', '2025-09-01', '2026-08-31');
+        $later = FinanceTestHelper::createScoutYear($this->pdo, '2027-2028', '2027-09-01', '2028-08-31');
+        $ofTheYear = $this->movement($this->fiscalYearId, 'IN', '2027-08-31');
+        $ofAnEarlierYear = $this->movement($earlier, 'EARLIER', '2026-10-01');
+        $this->movement($this->fiscalYearId, 'DATED-LATER', '2027-09-01');
+        $this->movement($later, 'ATTACHED-LATER', '2027-08-01');
 
-        $ids = $this->repository->findIdsByAccountAndFiscalYear($this->accountId, $this->fiscalYearId);
+        $ids = $this->repository->findPurgeableIds($this->accountId, '2027-08-31');
+        sort($ids);
+        self::assertSame([$ofTheYear, $ofAnEarlierYear], $ids);
 
-        $this->assertSame([$id1], $ids);
+        self::assertSame(2, $this->repository->deletePurgeable($this->accountId, '2027-08-31'));
+        $labels = array_map(
+            static fn(Transaction $transaction): string => $transaction->label,
+            $this->repository->findByAccountId($this->accountId)
+        );
+        sort($labels);
+        self::assertSame(['ATTACHED-LATER', 'DATED-LATER'], $labels);
     }
 
-    public function testDeleteByAccountAndFiscalYearOnlyTouchesThatFiscalYear(): void
+    private function movement(int $fiscalYearId, string $label, string $date): int
     {
-        $this->repository->create($this->accountId, $this->fiscalYearId, 'R1', '2026-10-01', 'A', -1.0, null, null, Transaction::SOURCE_MANUAL, null);
-        $otherFiscalYearId = FinanceTestHelper::createScoutYear($this->pdo, 'other', '2020-01-01', '2020-12-31');
-        $this->repository->create($this->accountId, $otherFiscalYearId, 'R2', '2020-06-01', 'B', -2.0, null, null, Transaction::SOURCE_MANUAL, null);
-
-        $deleted = $this->repository->deleteByAccountAndFiscalYear($this->accountId, $this->fiscalYearId);
-
-        $this->assertSame(1, $deleted);
-        $remaining = $this->repository->findByAccountId($this->accountId);
-        $this->assertCount(1, $remaining);
-        $this->assertSame('B', $remaining[0]->label);
+        return $this->repository->create(
+            $this->accountId, $fiscalYearId, $label, $date, $label, -1.0, null, null, Transaction::SOURCE_MANUAL, null
+        );
     }
 
     public function testCommentIsStoredEncryptedNotInPlaintext(): void

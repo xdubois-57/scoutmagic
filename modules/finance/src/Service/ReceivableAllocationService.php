@@ -2114,11 +2114,11 @@ class ReceivableAllocationService
      *
      * @return array<int, array{allocated: int, surplus: int, refunded: int, held: int, unvouched: int}>
      */
-    public function sharesToFreeze(int $accountId, int $fiscalYearId, array $lockedReceivableIds): array
+    public function sharesToFreeze(int $accountId, string $periodEnd, array $lockedReceivableIds): array
     {
         $locked = array_flip($lockedReceivableIds);
         $shares = [];
-        $sharesOnYear = $this->allocationRepository->sharesOnFiscalYear($accountId, $fiscalYearId);
+        $sharesOnYear = $this->allocationRepository->sharesOnPurgeable($accountId, $periodEnd);
         foreach ($sharesOnYear as $receivableId => $share) {
             $shares[$receivableId] = [
                 'allocated' => $share['allocated'],
@@ -2129,10 +2129,10 @@ class ReceivableAllocationService
             ];
         }
 
+        $purged = array_flip($this->transactionRepository->findPurgeableIds($accountId, $periodEnd));
         $credits = array_values(array_filter(
             $this->transactionRepository->findByAccountId($accountId),
-            static fn(Transaction $transaction): bool
-                => $transaction->fiscalYearId === $fiscalYearId && $transaction->amount > 0
+            static fn(Transaction $transaction): bool => isset($purged[$transaction->id]) && $transaction->amount > 0
         ));
         if ($credits === []) {
             return $shares;
