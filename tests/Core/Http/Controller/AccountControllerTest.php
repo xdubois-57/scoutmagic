@@ -852,6 +852,7 @@ class AccountControllerTest extends TestCase
         yield 'an empty name' => [['device_label' => '']];
         yield 'spaces only' => [['device_label' => '   ']];
         yield 'non-breaking and em spaces only' => [['device_label' => "\u{00A0}\u{2003}"]];
+        yield 'zero-width characters only' => [['device_label' => "\u{200B}\u{200C}\u{200D}\u{2060}\u{FEFF}"]];
     }
 
     /**

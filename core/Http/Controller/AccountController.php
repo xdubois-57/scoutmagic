@@ -520,9 +520,9 @@ class AccountController extends AbstractController
         }
         // The name is required (#2110), here as in both forms: it is how the
         // holder tells a key they did not add from their own.
-        // Blank in Unicode's sense, as the forms' trim() reads it: a name of
-        // non-breaking or em spaces is no name either.
-        if (preg_match('/^[\s\p{Z}\x{FEFF}]*$/u', $deviceLabel) === 1) {
+        // Something must show: a letter, a digit, a sign or a symbol. Spaces
+        // and zero-width characters alone would list the key as nothing.
+        if (preg_match('/[\p{L}\p{N}\p{P}\p{S}]/u', $deviceLabel) !== 1) {
             return $this->json(['success' => false, 'error' => 'Donnez un nom à cette clé.'], 400);
         }
         $deviceLabel = trim($deviceLabel);
